@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import unittest
 from contextlib import redirect_stdout
+from unittest.mock import patch
 
 from lib.config import SetupConfig
 from lib.display import (
@@ -12,6 +13,51 @@ from lib.display import (
     print_service_access_summary,
     print_setup_summary,
 )
+
+
+class TestAgentDisplay(unittest.TestCase):
+    def test_info_lists_saved_providers_and_honors_removals(self) -> None:
+        import basaltwater
+
+        config = SetupConfig(
+            host="agent.example", username="agent", system_type="agent_code_vm",
+            agent_tools=["gh", "codex", "opencode", "antigravity"],
+        )
+        for args, expected in (
+            (config.to_dict(), "GitHub CLI, Codex CLI, OpenCode, Antigravity CLI"),
+            ({"install_claude": True}, "Claude Code"),
+            ({"agent_tools": ["codex", "antigravity"], "agent_tools_removed": ["antigravity"],
+              "install_antigravity": True}, "Codex CLI"),
+        ):
+            with self.subTest(expected=expected), patch(
+                "basaltwater.get_all_configs", return_value=[{"args": args}],
+            ), redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(basaltwater.show_info(), 0)
+                self.assertIn(f"Features: {expected}\n", output.getvalue())
+
+    def test_t3_first_connection_guidance_matches_selected_providers(self) -> None:
+        for tools, t3 in (
+            (["antigravity"], True),
+            (["codex", "opencode", "antigravity"], True),
+            (["codex"], True),
+            (["antigravity"], False),
+        ):
+            with self.subTest(tools=tools, t3=t3):
+                config = SetupConfig(
+                    host="agent.example", username="agent", system_type="agent_vm",
+                    agent_tools=tools, web_interfaces=["t3code"] if t3 else None,
+                )
+                with redirect_stdout(io.StringIO()) as output:
+                    print_service_access_summary(config)
+                rendered = output.getvalue()
+                self.assertEqual(rendered.count("T3 Code first connection:"), int(t3))
+                self.assertEqual("refresh Codex provider status" in rendered, "codex" in tools)
+                self.assertEqual("Antigravity" in rendered, t3 and "antigravity" in tools)
+                if t3 and "antigravity" in tools:
+                    self.assertIn("Settings → Providers", rendered)
+                    self.assertIn("Google account", rendered)
+                    self.assertIn("Gemini", rendered)
+                    self.assertNotIn("agy acp --login", rendered)
 
 
 class TestRdpDisplay(unittest.TestCase):

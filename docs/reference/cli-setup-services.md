@@ -40,7 +40,10 @@ The panel does not automate major release transitions.
 
 Select coding providers with `--codex`, `--claude`, or `--opencode`.
 Debian agent, CachyOS, and Ubuntu WSL profiles also support `--antigravity`
-for the standalone `agy` CLI.
+for the standalone `agy` CLI. When you select both Antigravity and T3 Code
+on a Debian agent, the access summary explains
+[Gemini sign-in](../agents/t3-providers.md#gemini-through-antigravity).
+Use `basaltw info HOST` on the controller to review saved agent selections.
 The general `--agent-tool` selector also accepts repeatable or comma-separated
 values. The agent profiles default to `gh` only; coding providers are explicit;
 supplied tools add to that set, while `--no-agent-tool` removes selected

@@ -319,12 +319,18 @@ def print_service_access_summary(
             suffix = f" — {note}" if note else ""
             print(f"    {label}: {address}{suffix}")
 
-    if (
-        "t3code" in (config.web_interfaces or [])
-        and "codex" in config.selected_agent_tools()
-    ):
-        print("T3 Code first connection:")
-        print("  If the model list is empty or Codex provider status times out,")
+    if "t3code" not in (config.web_interfaces or []):
+        return
+    tools = config.selected_agent_tools()
+    if "codex" not in tools and "antigravity" not in tools:
+        return
+    print("T3 Code first connection:")
+    if "antigravity" in tools:
+        print("  In Settings → Providers, select this environment and enable Antigravity.")
+        print("  For Gemini, choose Google account and sign in through T3.")
+        print("  T3 sign-in is separate from the terminal login.")
+    if "codex" in tools:
+        print("  If the Codex model list is empty or Codex provider status times out,")
         print("  let setup activity settle, then open Settings → Providers in T3")
         print("  and refresh Codex provider status. Try a prompt after models appear.")
 

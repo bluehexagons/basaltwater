@@ -1009,14 +1009,18 @@ def show_info(pattern: Optional[str] = None, *, compact: bool = False) -> int:
             features.append("Remmina")
         if args.get("install_sysadmin_tools"):
             features.append("Sysadmin tools")
-        if args.get("install_gh"):
-            features.append("GitHub CLI")
-        if args.get("install_codex"):
-            features.append("Codex CLI")
-        if args.get("install_claude"):
-            features.append("Claude Code")
-        if args.get("install_opencode"):
-            features.append("OpenCode")
+        # Current records store a list. Older records used per-tool flags.
+        selected = args.get("agent_tools") or []
+        removed = args.get("agent_tools_removed") or []
+        for tool, label in (
+            ("gh", "GitHub CLI"),
+            ("codex", "Codex CLI"),
+            ("claude", "Claude Code"),
+            ("opencode", "OpenCode"),
+            ("antigravity", "Antigravity CLI"),
+        ):
+            if tool not in removed and (tool in selected or args.get(f"install_{tool}")):
+                features.append(label)
         for interface in args.get("web_interfaces", []) or []:
             features.append(f"Web {interface}")
         for provider in args.get("device_pairing_providers", []) or []:

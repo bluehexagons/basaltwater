@@ -4,8 +4,9 @@
 
 ## Provider updates and records
 
-For one requested provider use **Settings → Providers** or
-`basaltw agent update HOST USER --tool TOOL`. Sidebar **Update all** spans
+For one requested provider use **Settings → Providers**. For Codex, Claude
+Code or OpenCode you can also use `basaltw agent update HOST USER --tool TOOL`.
+Sidebar **Update all** spans
 connected environments. Preserve the installer, including mise. Refresh
 discovery, confirm the selected binary and version and verify a turn.
 
@@ -21,6 +22,11 @@ Only Basaltwater updates automatically maintain its readiness and rollback histo
   model and client support, including image tools. CLI login changes leave
   managed ChatGPT (Standard speed) intact. A shadow home shares config and
   sessions but has its own login. Separate homes isolate sessions.
+- [Gemini through Antigravity](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/t3-providers.md#gemini-through-antigravity)
+  — check the selected environment, runtime and Google sign-in in T3.
+  For a standalone install, `basaltw agent doctor --tool antigravity`
+  checks the `agy` version. T3 can also use a managed runtime and has
+  its own sign-in. Verify the Gemini model list and skill discovery in T3.
 - [ACP](https://github.com/pingdotgg/t3code/blob/v0.1.10/docs/user/providers-acp.md) — **Settings → Providers → Add provider → Show more**.
   Registry agents own authentication and sandboxing. Local commands take
   literal arguments. Both run on the environment host. Verify negotiated
