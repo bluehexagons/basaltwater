@@ -51,17 +51,26 @@ def binary_architecture() -> str:
 
 
 def latest_release() -> tuple[GuacamoleBuild, str, str]:
+    def build_for_tag(tag: str) -> GuacamoleBuild | None:
+        if not tag.startswith("v"):
+            return None
+        try:
+            return GuacamoleBuild(tag[1:])
+        except ValueError:
+            return None
+
     def asset_matches(tag: str, name: str) -> bool:
-        if tag.startswith("v"):
-            try:
-                return name == GuacamoleBuild(tag[1:]).filename
-            except ValueError:
-                pass
-        return False
+        build = build_for_tag(tag)
+        return build is not None and name == build.filename
+
+    def release_version(tag: str) -> tuple[int, ...]:
+        build = build_for_tag(tag)
+        return build.order if build is not None else ()
 
     tag, url, digest = fetch_latest_verified_github_release_asset(
         BUILD_REPOSITORY, asset_matches=asset_matches,
         missing_asset_description="No supported stable Guacamole binary package",
+        release_version=release_version,
     )
     build = GuacamoleBuild(tag[1:])
     expected_url = f"https://github.com/{BUILD_REPOSITORY}/releases/download/{tag}/{quote(build.filename, safe='')}"

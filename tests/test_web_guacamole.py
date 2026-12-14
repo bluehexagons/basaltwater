@@ -123,15 +123,29 @@ class InstallerTests(unittest.TestCase):
                 self.assertFalse(any("apt-get" in call.args[0] for call in run.call_args_list))
 
     def test_release_selects_exact_versioned_asset_from_the_build_repository(self):
-        def published(repo, *, asset_matches, missing_asset_description):
-            self.assertEqual(repo, setup.BUILD_REPOSITORY)
-            self.assertTrue(asset_matches("v" + self.latest.version, self.latest.filename))
-            self.assertFalse(asset_matches("v1.5.0-bw1", self.latest.filename))
-            self.assertFalse(asset_matches("v" + self.latest.version, self.latest.filename + ".sha256"))
-            return "v" + self.latest.version, self.url, "1" * 64
+        def published(build, **fields):
+            tag = f"v{build.version}"
+            url = f"https://github.com/{setup.BUILD_REPOSITORY}/releases/download/{tag}/{quote(build.filename)}"
+            return dict(tag_name=tag, assets=[dict(name=build.filename, browser_download_url=url,
+                                                  digest="sha256:" + "1" * 64)], **fields)
 
-        with patch.object(setup, "fetch_latest_verified_github_release_asset", side_effect=published):
+        current = published(self.latest)
+        asset = current["assets"][0]
+        current["assets"].insert(0, asset | {"name": self.latest.filename + ".sha256"})
+        releases = [published(GuacamoleBuild("1.9.9-bw10")),
+                    published(GuacamoleBuild("1.13.0-bw1"), prerelease=True),
+                    published(GuacamoleBuild("1.14.0-bw1"), draft=True),
+                    current,
+                    published(GuacamoleBuild("1.15.0-bw1")) | {"tag_name": "v2.0.0-bw1"}]
+        with patch("lib.release_management.fetch_github_releases", return_value=releases) as fetch:
             self.assertEqual(setup.latest_release(), (self.latest, self.url, "1" * 64))
+            self.assertEqual(fetch.call_args.args, (setup.BUILD_REPOSITORY,))
+
+            newest = GuacamoleBuild("1.12.3-bw10")
+            candidate = published(newest)
+            fetch.return_value = [published(GuacamoleBuild("1.12.3-bw9")), candidate]
+            self.assertEqual(setup.latest_release(), (newest, candidate["assets"][0]["browser_download_url"], "1" * 64))
+
         with patch.object(setup, "fetch_latest_verified_github_release_asset",
                           return_value=("v" + self.latest.version, "https://example.com/package.deb", "1" * 64)):
             with self.assertRaisesRegex(RuntimeError, "asset URL"):

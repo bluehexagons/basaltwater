@@ -40,11 +40,12 @@ valid Unix account login.
 
 ## Installation and service isolation
 
-Setup selects a stable Guacamole runtime from
+Setup selects the highest compatible stable Guacamole runtime version from
 [the dedicated build repository](https://github.com/bluehexagons/basaltwater-guacamole).
-Its CI checks Apache's signed source releases weekly and builds and tests RDP,
-SSH and the JavaScript client together for Debian 13 amd64. Historical arm64
-downloads are outside the supported platform.
+Maintainers run the workflow manually to check for a new Apache release. CI
+verifies the Apache source signatures and builds and tests RDP, SSH and the
+JavaScript client together for Debian 13 amd64. Historical arm64 downloads are
+outside the supported platform.
 
 Setup verifies the SHA-256 from GitHub's release API against the specific
 versioned asset and checks the Debian package name, version and architecture.
