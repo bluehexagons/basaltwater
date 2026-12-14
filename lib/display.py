@@ -322,9 +322,15 @@ def print_service_access_summary(
     if "t3code" not in (config.web_interfaces or []):
         return
     tools = config.selected_agent_tools()
-    if "codex" not in tools and "antigravity" not in tools:
+    if not {"codex", "claude", "antigravity"}.intersection(tools):
         return
     print("T3 Code first connection:")
+    if "claude" in tools:
+        print("  Open Settings → Providers → Claude Code on this environment.")
+        print("  Use the default ~/.claude directory for managed settings and skills.")
+        print("  If sign-in is needed, choose Claude subscription or Anthropic Console")
+        print("  in T3, or run claude auth login as the target user.")
+        print("  Verify the account and billing with /status in Claude Code before testing.")
     if "antigravity" in tools:
         print("  In Settings → Providers, select this environment and enable Antigravity.")
         print("  For Gemini, choose Google account and sign in through T3.")

@@ -82,10 +82,8 @@ PRs created through `gh` and each layer of a stack.
 
 ### Provider sign-in
 
-- **Claude Code.** Run `claude auth login` as the target user. T3 uses Claude
-  Code's login and configuration on that environment. If the selected
-  instance sets `CLAUDE_CONFIG_DIR`, use the same directory for the native
-  sign-in and status check. [Basaltwater's attended procedure](agent-authentication.md#claude-code-attended-testing) · [T3 Claude provider](https://github.com/pingdotgg/t3code/blob/v0.1.11/docs/user/providers-claude.md)
+- **Claude Code.** Follow [Claude Code through T3](#claude-code-through-t3)
+  for setup, account selection and an attended check.
 - **Antigravity.** Follow [Gemini through Antigravity](#gemini-through-antigravity)
   to select the runtime, sign in with Google and check skill discovery.
 - **Grok Build.** T3 0.1.14 uses its bundled Cursor SDK and retains the
@@ -102,6 +100,36 @@ PRs created through `gh` and each layer of a stack.
   requires permission to manage providers and reconnects the MCP server on
   that provider instance. [Codex MCP sign-in](https://github.com/pingdotgg/t3code/blob/v0.1.12/docs/user/providers-codex.md#sign-in-to-an-mcp-server)
   · [Claude MCP sign-in](https://github.com/pingdotgg/t3code/blob/v0.1.12/docs/user/providers-claude.md#sign-in-to-an-mcp-server)
+
+### Claude Code through T3
+
+Add `--claude` to the full Linux setup command, keeping the existing
+providers and access options. `agent_code_vm` already includes T3.
+No credential import or experimental task flag is needed. Finish active
+turns before setup refreshes the service.
+
+1. From the controller run
+   `basaltw agent doctor HOST USER --tool claude --capability t3code`.
+   This checks the CLI, service and managed skills. It can pass before login.
+2. Open **Settings → Providers → Claude Code** on the project environment.
+   Use the default config directory for Basaltwater's `~/.claude/settings.json`
+   and `~/.claude/skills`. A custom `CLAUDE_CONFIG_DIR` has its own login,
+   settings and skills. Match it in any terminal checks.
+3. In T3 0.1.16, sign in with **Claude subscription** or **Anthropic Console**
+   as intended. For **Another device**, return the code only to the T3
+   sign-in prompt. Alternatively run `claude auth login` as the target user.
+   Both paths use Claude Code's native login on that environment.
+4. Check the instance's environment variables and launch arguments for
+   overrides. In a terminal on the target run `claude auth status --text`
+   and check the account and billing with `/status` inside `claude`.
+   Keep account details private.
+5. Start a fresh **Supervised** Claude thread in a disposable project.
+   Use `$` to select `basaltwater-t3code` and ask Claude to read its
+   operations reference. Approve one test file creation and deny another.
+   Check the actual files and tool results.
+
+[T3 Claude provider](https://github.com/pingdotgg/t3code/blob/v0.1.16/docs/user/providers-claude.md)
+· [Attended terminal checks](agent-authentication.md#claude-code-attended-testing)
 
 ### Gemini through Antigravity
 

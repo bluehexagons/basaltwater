@@ -38,9 +38,11 @@ class TestAgentDisplay(unittest.TestCase):
     def test_t3_first_connection_guidance_matches_selected_providers(self) -> None:
         for tools, t3 in (
             (["antigravity"], True),
-            (["codex", "opencode", "antigravity"], True),
+            (["claude"], True),
+            (["codex", "claude", "opencode", "antigravity"], True),
             (["codex"], True),
             (["antigravity"], False),
+            (["claude"], False),
         ):
             with self.subTest(tools=tools, t3=t3):
                 config = SetupConfig(
@@ -53,6 +55,14 @@ class TestAgentDisplay(unittest.TestCase):
                 self.assertEqual(rendered.count("T3 Code first connection:"), int(t3))
                 self.assertEqual("refresh Codex provider status" in rendered, "codex" in tools)
                 self.assertEqual("Antigravity" in rendered, t3 and "antigravity" in tools)
+                self.assertEqual("Claude Code" in rendered, t3 and "claude" in tools)
+                if t3 and "claude" in tools:
+                    self.assertIn("Settings → Providers → Claude Code", rendered)
+                    self.assertIn("~/.claude", rendered)
+                    self.assertIn("Claude subscription or Anthropic Console", rendered)
+                    self.assertIn("claude auth login", rendered)
+                    self.assertIn("/status", rendered)
+                    self.assertNotIn("basaltw agent auth login", rendered)
                 if t3 and "antigravity" in tools:
                     self.assertIn("Settings → Providers", rendered)
                     self.assertIn("Google account", rendered)
