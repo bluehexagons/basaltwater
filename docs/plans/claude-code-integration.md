@@ -7,7 +7,21 @@ skills, and inventory. The account holder signs in through Claude Code on the
 target. Native terminal and T3 provider turns still need Basaltwater
 qualification. The saved and scheduled task executor supports Codex only.
 
-The December 2026 CLI review checked Claude Code 2.1.340 on Linux x64 in a
+On 2026-12-14, Claude Code 2.1.347 installed through Basaltwater
+in a temporary Linux x64 home. The managed updater verified the current
+version. Two passes through Claude context setup and T3 skill installation
+left the second pass unchanged. The skill checks and CLI version check
+passed while `claude auth status --json` reported a signed-out account.
+
+In that home, a standalone initialization check using the
+[T3 0.1.16 SDK version](https://github.com/pingdotgg/t3code/blob/v0.1.16/pnpm-lock.yaml)
+(0.3.321) and [probe settings](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/server/src/provider/ClaudeProvider.ts)
+found all 13 installed workflow skills, including `basaltwater-t3code`.
+The SDK reported the managed context windows and compaction percentage.
+The check sent no prompt. The running T3 provider, login, billing and
+[attended turns](../agents/t3-providers.md#claude-code-through-t3) remain unverified.
+
+An earlier December 2026 CLI review checked Claude Code 2.1.340 on Linux x64 in a
 temporary home. The native CLI started, recognized the custom
 `CLAUDE_CONFIG_DIR` in `auth status --json`, and exposed `update` for native
 installs. The installer and updater continue to use Anthropic's native
@@ -64,7 +78,7 @@ qualification work below remains open.
 | Authentication | The recommended path is native sign-in on the target. An explicit `.credentials.json` import and rotation mechanism still exists for authorized files. SSH status reports standard-path metadata and selected override names without invoking Claude. | `lib/setup_common.py`, `lib/agent_auth.py`, `docs/agents/agent-authentication.md`, `tests/test_agent_setup.py`, `tests/test_agent_auth_validation.py` |
 | Settings and skills | Selected installations receive managed context defaults and the chosen skill catalog under `~/.claude`. Existing user settings are preserved according to the context ownership rules. | `common/agent_context_steps.py`, `lib/agent_skill_bundles.py`, `tests/test_agent_context.py`, `tests/test_agent_skills.py` |
 | Agent inventory | The web panel can display Claude Code installation, version, and whether local credential metadata exists. This does not launch Claude or validate provider authentication. | `common/service_tools/web_panel_agents.py`, `tests/test_web_panel_agents.py` |
-| T3 Code | Upstream uses Claude Code's target-side login and configuration. Check the selected provider instance and its `CLAUDE_CONFIG_DIR` on that environment. | [T3 Code 0.1.11 Claude provider](https://github.com/pingdotgg/t3code/blob/v0.1.11/docs/user/providers-claude.md) |
+| T3 Code | Sign in through T3 or Claude Code on the target. Check the selected provider instance and its `CLAUDE_CONFIG_DIR` on that environment. | [T3 Code 0.1.16 Claude provider](https://github.com/pingdotgg/t3code/blob/v0.1.16/docs/user/providers-claude.md) |
 | Saved and unattended tasks | Task validation, CLI/MCP capabilities, and execution launch Codex only. Claude is not an executor. | `lib/agent_tasks.py`, `lib/agent_task_api.py`, `lib/agent_tasks_mcp.py`, `docs/agents/agent-tasks.md`, `common/agent_skills/basaltwater-agent-operations/references/unattended-tasks.md` |
 | Activity observation | The activity reader recognizes `claude -p` / `claude --print` as one-shot work for activity reporting. This observes an existing process; it does not launch one. | `lib/agent_activity.py`, `tests/test_agent_activity.py` |
 

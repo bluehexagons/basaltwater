@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import io
 import os
+from pathlib import Path
 import shlex
 import sys
 import tempfile
@@ -72,6 +73,90 @@ class TestExperimentalClaudeTaskGate(unittest.TestCase):
 
 
 class TestAgentPayloadPreparation(unittest.TestCase):
+    def test_claude_active_config_skips_account_overrides_without_disclosing_them(self):
+        config = SetupConfig(
+            host="agent.example", username="agent", system_type="agent_code_vm",
+            agent_tools=["claude"], copy_agent_config=True, git_identity_source="none",
+        )
+        for override in (
+            {"env": {"ANTHROPIC_API_KEY": "private-fixture"}},
+            {"env": {"CLAUDE_CODE_OAUTH_TOKEN": "private-fixture"}},
+            {"env": {"ANTHROPIC_BASE_URL": "private-fixture"}},
+            {"env": {"AWS_SECRET_ACCESS_KEY": "private-fixture"}},
+            {"env": {"AWS_BEARER_TOKEN_BEDROCK": "private-fixture"}},
+            {"env": {"OTEL_EXPORTER_OTLP_HEADERS": "private-fixture"}},
+            {"inferenceIdpOidc": {"issuer": "private-fixture"}},
+            {"apiKeyHelper": "private-fixture"},
+            {"forceLoginOrgUUID": "private-fixture"},
+        ):
+            with (
+                self.subTest(override=list(override.get("env", override))),
+                tempfile.TemporaryDirectory() as home,
+                tempfile.TemporaryDirectory() as payload,
+                patch("lib.setup_common._local_user_home", return_value=home),
+                patch("sys.stdout", new_callable=io.StringIO) as output,
+            ):
+                source = Path(home) / ".claude"
+                source.mkdir()
+                (source / "settings.json").write_text(json.dumps(override))
+                (source / "CLAUDE.md").write_text("Project guidance")
+                (source / ".credentials.json").write_text("private-fixture")
+                prepare_agent_payload(config, payload)
+                target = Path(payload) / "config/claude"
+                self.assertEqual(list(target.iterdir()), [target / "CLAUDE.md"])
+                self.assertFalse((Path(payload) / "secrets").exists())
+                self.assertIn("Skipping Claude settings.json", output.getvalue())
+                self.assertNotIn("private-fixture", output.getvalue())
+                self.assertEqual(json.loads((source / "settings.json").read_text()), override)
+
+    def test_claude_active_settings_require_unambiguous_regular_json(self):
+        config = SetupConfig(
+            host="agent.example", username="agent", system_type="agent_vm",
+            agent_tools=["claude"], copy_agent_config=True, git_identity_source="none",
+        )
+        with (
+            tempfile.TemporaryDirectory() as home,
+            tempfile.TemporaryDirectory() as payload,
+            patch("lib.setup_common._local_user_home", return_value=home),
+        ):
+            settings = Path(home) / ".claude/settings.json"
+            settings.parent.mkdir()
+            target = Path(payload) / "config/claude/settings.json"
+            settings.symlink_to(Path(home) / "other")
+            with self.assertRaisesRegex(ValueError, "symlinked source"):
+                prepare_agent_payload(config, payload)
+            settings.unlink()
+            for invalid in ('{"env": {}, "env": {}}', '{"env": []}', '[]'):
+                settings.write_text(invalid)
+                with self.assertRaises(ValueError):
+                    prepare_agent_payload(config, payload)
+                self.assertFalse(target.exists())
+            settings.write_text('{"model":"sonnet","env":{"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE":"80"}}')
+            prepare_agent_payload(config, payload)
+            self.assertEqual(target.read_bytes(), settings.read_bytes())
+            self.assertEqual(target.stat().st_mode & 0o777, 0o600)
+
+    def test_setup_transport_excludes_controller_claude_overrides(self):
+        from lib import setup_common
+
+        config = SetupConfig(
+            host="agent.example", username="agent", system_type="agent_vm",
+            agent_tools=["claude"], git_identity_source="none",
+        )
+        overrides = {"ANTHROPIC_API_KEY": "private-fixture", "CLAUDE_CONFIG_DIR": "/private/fixture"}
+        with (
+            tempfile.TemporaryDirectory() as workspace,
+            patch.dict(os.environ, {"BASALTWATER_WORKSPACE": workspace, **overrides}),
+            patch.object(setup_common, "copy_project_files"),
+            patch.object(setup_common, "ensure_remote_sudo", return_value=True),
+            patch.object(setup_common, "build_ssh_command", return_value=["ssh"]),
+            patch("lib.setup_releases.stage_release_pages"),
+            patch.object(setup_common, "run_streamed", return_value=0) as stream,
+        ):
+            self.assertEqual(setup_common.run_remote_setup(config), 0)
+            self.assertTrue(overrides.keys().isdisjoint(stream.call_args.kwargs["env"]))
+            self.assertEqual(os.environ["ANTHROPIC_API_KEY"], "private-fixture")
+
     def test_github_credentials_stage_only_global_git_identity(self):
         with (
             tempfile.TemporaryDirectory() as home,

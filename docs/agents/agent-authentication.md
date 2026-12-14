@@ -124,10 +124,11 @@ login can use a different path or credential store. For T3, check the environmen
 configuration directory of the selected Claude instance. Its service
 environment, project settings, and key helpers can differ from the diagnostic
 SSH process. Keep native status output with account details private.
-[Claude environment variables](https://code.claude.com/docs/en/env-vars) · [T3 Claude provider](https://github.com/pingdotgg/t3code/blob/v0.1.11/docs/user/providers-claude.md)
+[Claude environment variables](https://code.claude.com/docs/en/env-vars) · [Claude Code through T3](t3-providers.md#claude-code-through-t3)
 
 Basaltwater's `agent auth login` command remains Codex-specific. Saved and
-scheduled tasks remain Codex-only; the Claude test is attended terminal use.
+scheduled tasks remain Codex-only. Test Claude in an attended terminal
+or T3 thread.
 
 ### Experimental task opt-in
 
@@ -339,6 +340,19 @@ least-privilege, per-VM credentials where practical.
 and extensions for selected tools. It excludes auth files and `gh` `hosts.yml`.
 A setting that selects a keyring backend does not make a portable credential
 file appear. Missing configuration is skipped.
+
+When copying Claude configuration, setup warns and skips the entire
+`settings.json` if it detects a credential helper, forced login, a known
+Claude account or endpoint override, or a credential-like environment key.
+This keeps the target's existing settings intact. Review any skipped
+permissions on the target before starting a session. The setup command
+also drops known Claude authentication overrides from the environment
+it passes to the local setup process or SSH transport.
+
+This check cannot identify arbitrary secrets in hooks, plugins, instructions
+or other copied files. Review the controller configuration before sharing it.
+Omit `--agent-config active` for a clean attended test. Basaltwater installs
+managed skills and context defaults independently.
 
 T3 Code uses the target-side Claude Code login for its Claude provider. T3's
 managed Antigravity provider has its own sign-in. Pairing state stays with the

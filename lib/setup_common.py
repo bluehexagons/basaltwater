@@ -27,8 +27,9 @@ try:
 except ImportError:
     argcomplete = None
 
+from lib.agent_auth import CLAUDE_AUTH_ENVIRONMENT
 from lib.agent_github import environment as github_environment
-from lib.atomic_io import write_json_atomic
+from lib.atomic_io import DEFAULT_JSON_MAX_BYTES, parse_json, read_regular_file, write_json_atomic
 from lib.streamed_process import run_streamed
 from lib.setup_prompts import PROMPT_RELAY_ENV, answer_setup_prompt
 from lib.setup_payloads import PAYLOAD_NAMES, link_payloads, move_payloads, payload_workspace
@@ -1079,6 +1080,34 @@ def _copy_existing_path_value(value: bytes, destination: str) -> None:
     os.chmod(destination, 0o600)
 
 
+def _stage_claude_settings(source: str, destination: str) -> bool:
+    """Keep controller credentials and provider selection out of the target login."""
+    if not os.path.lexists(source):
+        return False
+    if os.path.islink(source):
+        raise ValueError(f"Refusing to stage symlinked source path: {source}")
+    # Stage only the bytes we checked, even if the controller CLI rewrites its file.
+    content = read_regular_file(source, max_bytes=DEFAULT_JSON_MAX_BYTES, label="Claude settings")
+    settings = parse_json(content)
+    if not isinstance(settings, dict) or not isinstance(settings.get("env", {}), dict):
+        raise ValueError("Claude settings and env must be JSON objects")
+    auth_settings = {
+        "apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "gcpAuthRefresh",
+        "enforceAnthropicSignIn", "forceLoginGatewayUrl", "forceLoginMethod",
+        "forceLoginOrgUUID", "inferenceIdpOidc", "otelHeadersHelper",
+    }
+    credential_suffixes = ("_API_KEY", "_TOKEN", "_SECRET", "_PASSWORD", "_ACCESS_KEY", "_HEADERS")
+    if auth_settings.intersection(settings) or any(
+        name.upper() in CLAUDE_AUTH_ENVIRONMENT or name.upper().endswith(credential_suffixes)
+        for name in settings.get("env", {})
+    ):
+        print("  Warning: Skipping Claude settings.json with credential or provider overrides. "
+              "Review settings and sign in on the target.")
+        return False
+    _copy_existing_path_value(content, destination)
+    return True
+
+
 def _stage_active_agent_config(config: SetupConfig, payload_dir: str, local_home: str) -> None:
     config_sources = {
         "codex": (os.path.join(local_home, ".codex"), ("config.toml", "AGENTS.md", "skills", "rules")),
@@ -1089,16 +1118,20 @@ def _stage_active_agent_config(config: SetupConfig, payload_dir: str, local_home
     for tool, (source_dir, names) in config_sources.items():
         if tool not in config.selected_agent_tools():
             continue
+        if tool == "claude" and os.path.islink(source_dir):
+            raise ValueError(f"Refusing to stage symlinked source path: {source_dir}")
         destination = os.path.join(payload_dir, "config", tool)
         staged = False
         if names is None:
             staged = _copy_existing_path(source_dir, destination)
         else:
             for name in names:
-                staged = _copy_existing_path(
-                    os.path.join(source_dir, name),
-                    os.path.join(destination, name),
-                ) or staged
+                source = os.path.join(source_dir, name)
+                target = os.path.join(destination, name)
+                if tool == "claude" and name == "settings.json":
+                    staged = _stage_claude_settings(source, target) or staged
+                else:
+                    staged = _copy_existing_path(source, target) or staged
         if staged:
             print(f"  Staged {tool} config")
 
@@ -1670,10 +1703,10 @@ def _run_remote_setup_locked(config: SetupConfig, *, expected_releases: object =
 
             stage_release_pages(config, Path(build_dir))
 
-        # gh can use token overrides on the controller. Keep those out of
+        # Keep the controller's provider overrides out of
         # both local setup children and SSH's optional environment forwarding.
         setup_env = os.environ.copy()
-        for name in ("GH_TOKEN", "GITHUB_TOKEN"):
+        for name in ("GH_TOKEN", "GITHUB_TOKEN", *CLAUDE_AUTH_ENVIRONMENT):
             setup_env.pop(name, None)
         setup_env["LC_ALL"] = "C"
         if is_local:
