@@ -13,6 +13,17 @@ The dashboard links to unresolved remote notifications from **Needs attention**.
 The count and the notification history use the same receipts at page load.
 Reload the dashboard to check for updates.
 
+Expand **Sender health and last contact** to see each reported system's latest
+receipt and source address. A receipt older than 14 days is marked stale;
+silence may be intentional because the panel has no sender schedule or
+heartbeat to compare against. The panel cannot observe requests that fail
+before reaching it. “No delivery failure reported” means no failure was
+included in a received event, not that every attempt succeeded. When a sender
+includes `data.sender_delivery`, the panel shows its reported count and most
+recent category/time for earlier failed attempts. This evidence is supplied by
+the sender and is not independently verified. `Notification history` retains
+the received events, including sender test and maintenance events.
+
 Repeated firing reports with the same source address,
 reported system, event type, and deduplication key appear once with an episode
 count and first/latest receipt times. A matching recovery or successful report

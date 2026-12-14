@@ -5,6 +5,7 @@ from __future__ import annotations
 import html
 import re
 import urllib.parse
+from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
 
 from lib.notification_trust import CA_SUFFIX
@@ -343,6 +344,11 @@ def _render_notification_row(
     source = html.escape(record["source_ip"])
     received = refresh_ui.render_log_time(record["received_at"])
     timing = []
+    data = notification.get("data")
+    delivery = data.get("sender_delivery") if isinstance(data, dict) else None
+    if isinstance(delivery, dict) and type(delivery.get("previous_failures")) is int and delivery["previous_failures"] > 0:
+        timing.append(f"<span>Earlier delivery failures reported: {delivery['previous_failures']} "
+                      f"({html.escape(str(delivery.get('last_failure', 'unknown')))})</span>")
     if occurred_at := event.get("occurred_at"):
         timing.append(f"<span>Reported occurrence {refresh_ui.render_log_time(occurred_at)}</span>")
     if count is None:
@@ -376,6 +382,83 @@ def _render_notification_row(
     )
 
 
+def _render_sender_health(events: list[dict[str, Any]]) -> str:
+    """Show per-machine receipt and sender-reported delivery evidence."""
+    latest_by_sender: dict[tuple[str, str] | tuple[str, int], dict[str, Any]] = {}
+    for index, record in enumerate(events):
+        notification = record.get("notification", {})
+        operator = notification.get("operator", {})
+        system = operator.get("system")
+        source = record.get("source_ip")
+        if not isinstance(system, str) or not system.strip():
+            continue
+        identity: tuple[str, str] | tuple[str, int]
+        if isinstance(source, str) and source and source != "unknown":
+            identity = (source, system)
+        else:
+            identity = (system, index)
+        latest_by_sender.setdefault(identity, record)
+
+    if not latest_by_sender:
+        return ""
+    now = datetime.now(timezone.utc)
+    rows = []
+    for record in latest_by_sender.values():
+        notification = record["notification"]
+        operator = notification["operator"]
+        event = notification["event"]
+        received = str(record.get("received_at", "Unknown time"))
+        age: timedelta | None = None
+        try:
+            received_time = datetime.fromisoformat(received)
+            if received_time.tzinfo is not None and received_time.utcoffset() is not None:
+                age = now - received_time.astimezone(timezone.utc)
+        except (ValueError, OverflowError):
+            pass
+        stale = age is not None and age >= timedelta(days=14)
+        data = notification.get("data", {})
+        delivery = data.get("sender_delivery") if isinstance(data, dict) else None
+        failures = delivery.get("previous_failures") if isinstance(delivery, dict) else None
+        has_failures = isinstance(failures, int) and not isinstance(failures, bool) and failures > 0
+        if has_failures:
+            state = f"{failures} earlier delivery failure{'s' if failures != 1 else ''} reported"
+            if stale:
+                state += " · stale"
+            tone = "warning"
+        elif stale:
+            state, tone = "No recent contact", "warning"
+        else:
+            state, tone = "No delivery failure reported", ""
+        detail = ""
+        if has_failures:
+            last_failure = delivery.get("last_failure_at")
+            category = delivery.get("last_failure")
+            facts = []
+            if isinstance(last_failure, str) and last_failure:
+                facts.append("last reported " + refresh_ui.render_log_time(last_failure))
+            if isinstance(category, str) and category:
+                facts.append("category " + html.escape(category))
+            detail = " · " + " · ".join(facts) if facts else ""
+        elif not stale and event.get("status") in {"warning", "error"}:
+            state, tone = f"Latest event reported {event['status']}", "warning"
+        machine = html.escape(operator["system"])
+        source = html.escape(str(record.get("source_ip", "unknown")))
+        last_contact = refresh_ui.render_log_time(received)
+        rows.append(
+            f'<li class="event"><div class="event-head"><strong>{machine}</strong>'
+            f'<span class="badge {tone}">{html.escape(state)}</span></div>'
+            f'<p class="event-meta">Last contact {last_contact} · from {source} · '
+            f'{html.escape(str(operator.get("job", "unknown")))} · '
+            f'latest event {html.escape(str(event.get("type", "unknown")))} '
+            f'({html.escape(str(event.get("state", "unknown")))}){detail}</p></li>'
+        )
+    return ('<details class="history sender-health"><summary>Sender health and last contact '
+            f'({len(rows)} machines)</summary><p class="endpoint">Based on the latest 100 receipts. '
+            'The panel cannot observe attempts that never reach it. After 14 days without a receipt, '
+            'a sender appears stale. Silence may be intentional.</p>'
+            + _render_event_history(rows) + '</details>')
+
+
 def _render_notification_section(
     state: WebPanelState, trust: dict[str, str | bool] | None = None,
 ) -> tuple[str, int]:
@@ -399,6 +482,7 @@ def _render_notification_section(
         content = '<details class="history"><summary>Notification history ({} received)</summary>{}</details>'.format(
             len(events), _render_event_history(rows),
         )
+    sender_health = _render_sender_health(events)
     count = len(events)
     full_link = state.notification_ingest_url()
     link_help = ""
@@ -422,6 +506,7 @@ def _render_notification_section(
 <span class="count">{len(alerts)} unresolved · {count} received</span></div>
 <p class="endpoint">Latest 100 receipts at page load. Matching recovery reports clear alerts. Senders supply their own names. Use the receipt address when investigating.</p>
 {alert_content}{content}
+{sender_health}
 {link_help}
 <details class="notification-help"><summary>Configure a Basaltwater sender</summary>
 <p>Ingest endpoint <code>{WEB_PANEL_NOTIFICATION_ENDPOINT}</code></p>

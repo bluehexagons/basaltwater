@@ -9,6 +9,7 @@ import os
 import tempfile
 import threading
 import unittest
+from datetime import datetime, timedelta, timezone
 from unittest.mock import Mock, patch
 
 from common.service_tools.web_panel_refresh import SCRIPT_TAG
@@ -179,6 +180,31 @@ class WebPanelNotificationIdempotencyTest(unittest.TestCase):
         self.assertIn("Executables</dt><dd>/usr/bin/kmod", alerts)
         self.assertIn("Automatic module loading can produce audit records", alerts)
         self.assertNotIn("Security monitor found activity or source coverage", alerts)
+
+    def test_sender_health_uses_receipts_and_only_sender_reported_failures(self) -> None:
+        recent = self._record(source="192.0.2.10")
+        recent["received_at"] = datetime.now(timezone.utc).isoformat()
+        recent["notification"]["data"]["sender_delivery"] = {
+            "previous_failures": 2,
+            "last_failure_at": datetime.now(timezone.utc).isoformat(),
+            "last_failure": "http_503 <retry>",
+        }
+        stale = self._record(source="192.0.2.11")
+        stale["notification"]["operator"]["system"] = "quiet-host"
+        stale["received_at"] = (datetime.now(timezone.utc) - timedelta(days=15)).isoformat()
+        state = Mock()
+        state.notification_events.return_value = [recent, stale]
+        state.notification_ingest_url.return_value = None
+
+        page, _count = _render_notification_section(state)
+
+        self.assertIn("Sender health and last contact (2 machines)", page)
+        self.assertIn("2 earlier delivery failures reported", page)
+        self.assertIn("http_503 &lt;retry&gt;", page)
+        self.assertIn("quiet-host", page)
+        self.assertIn("No recent contact", page)
+        self.assertIn("cannot observe attempts that never reach it", page)
+        self.assertNotIn("delivery failed", page)
 
     def test_duplicate_event_id_is_retained_only_once(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
