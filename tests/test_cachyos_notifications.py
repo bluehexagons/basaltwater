@@ -40,6 +40,8 @@ class CachyOSNotificationTests(unittest.TestCase):
     def setUp(self):
         stack = ExitStack()
         self.addCleanup(stack.close)
+        # A Debian host would otherwise run urllib under the panel TLS mocks.
+        stack.enter_context(patch("lib.setup_release_notice.release_notices", return_value=[]))
         self.home = Path(stack.enter_context(tempfile.TemporaryDirectory()))
         account = SimpleNamespace(pw_dir=str(self.home), pw_name="human")
         stack.enter_context(patch.object(refresh, "_account", return_value=account))

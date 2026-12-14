@@ -321,7 +321,9 @@ class PanelFeatureTest(unittest.TestCase):
         self.state.manifest.update(system_type="server_github_runner", features={})
         handler = object.__new__(panel.WebPanelHandler)
         handler.state, handler.path, handler._send = self.state, "/admin", Mock()
-        with patch("common.service_tools.web_panel_admin.exchange") as broker, patch.object(self.state.agent_tasks, "snapshot") as tasks:
+        with patch("lib.setup_release_notice.release_notices", return_value=[]), \
+                patch("common.service_tools.web_panel_admin.exchange") as broker, \
+                patch.object(self.state.agent_tasks, "snapshot") as tasks:
             handler.do_GET()
         status, page, content_type = handler._send.call_args.args
         self.assertEqual(status, panel.HTTPStatus.OK)

@@ -31,6 +31,7 @@ class CachyOSRefreshTests(unittest.TestCase):
     def setUp(self):
         stack = ExitStack()
         self.addCleanup(stack.close)
+        stack.enter_context(patch("lib.setup_release_notice.release_notices", return_value=[]))
         self.home = Path(stack.enter_context(tempfile.TemporaryDirectory()))
         self.account = SimpleNamespace(pw_dir=str(self.home), pw_name="human")
         self.real_account = refresh._account
