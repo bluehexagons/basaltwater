@@ -16,10 +16,11 @@ from lib.gogs_repository import (
     gogs_origin,
     normalize_repository_url,
     trusted_ca_path,
+    validate_mirror_ref,
     validate_mirror_remote,
 )
 from lib.types import JSONDict
-from lib.validation import validate_filesystem_path, validate_git_ref_name
+from lib.validation import validate_filesystem_path
 
 
 def run_git(
@@ -87,7 +88,7 @@ def published_refs(root: Path, remote: str) -> PublishedRefs:
     for line in output.splitlines():
         value, sep, name = line.partition("\t")
         if name == "HEAD" and value.startswith("ref: refs/heads/"):
-            default = validate_git_ref_name(value.removeprefix("ref: refs/heads/"))
+            default = validate_mirror_ref(value.removeprefix("ref: refs/heads/"))
         elif name == "HEAD" or name.endswith("^{}"):
             continue
         elif (
@@ -97,7 +98,7 @@ def published_refs(root: Path, remote: str) -> PublishedRefs:
         ):
             raise RuntimeError("Unexpected Git ref advertisement")
         else:
-            validate_git_ref_name(name.split("/", 2)[2])
+            validate_mirror_ref(name.split("/", 2)[2])
             refs[name] = value
     return PublishedRefs(default, refs)
 

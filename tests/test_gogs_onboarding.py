@@ -229,6 +229,7 @@ class TestGogsSetupCommand(unittest.TestCase):
 
     def test_argument_rejection_precedes_secrets_and_effects(self):
         for options in (("--default-branch", "../wrong"), ("--token-stdin",),
+                        ("--mirror-remote", "bad..name"), ("--mirror-remote", "gogs.lock"),
                         ("--create-private", "--write-lfsconfig"), ("--password-stdin",),
                         ("--keyring", "--write-lfsconfig")):
             with self.subTest(options=options), patch.object(GogsClient, "authenticate") as auth:
@@ -236,6 +237,13 @@ class TestGogsSetupCommand(unittest.TestCase):
                 self.assertEqual(code, 2)
                 self.assertEqual(result["effect"], "none")
                 auth.assert_not_called()
+
+    def test_disabled_lfs_uploads_block_seeding_before_creation(self):
+        with patch.dict(os.environ, {"GIT_LFS_SKIP_PUSH": "1"}), patch.object(GogsClient, "authenticate") as auth:
+            for mode in ([], ["--dry-run"]):
+                code, result = self.invoke("--create-private", "--seed", *mode)
+                self.assertEqual((code, result["stage"], result["effect"]), (2, "preflight", "none"))
+            auth.assert_not_called()
 
     def test_unsafe_transport_stops_before_authentication_or_remote_setup(self):
         for key, value in (

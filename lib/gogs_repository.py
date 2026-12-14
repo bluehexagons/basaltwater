@@ -8,6 +8,7 @@ import shlex
 import ssl
 import stat
 import subprocess
+import tempfile
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -17,7 +18,9 @@ from lib.git_credentials import (
     validate_git_ca_pem,
 )
 from lib.types import JSONDict, NestedStrList, StrList
-from lib.validation import validate_filesystem_path, validate_no_control_characters
+from lib.validation import (
+    validate_filesystem_path, validate_git_ref_name, validate_no_control_characters,
+)
 from lib.validators import validate_username
 
 
@@ -80,8 +83,29 @@ def gogs_origin(url: str) -> str:
 
 
 def validate_mirror_remote(name: str) -> None:
-    if not _REMOTE_NAME_PATTERN.fullmatch(name) or name == "origin":
+    if (
+        not _REMOTE_NAME_PATTERN.fullmatch(name) or name == "origin"
+        or ".." in name or name.endswith(".lock")
+    ):
         raise ValueError("Gogs mirror remote must be a safe name other than 'origin'")
+
+
+def validate_mirror_ref(name: str) -> str:
+    """Allow published Git names beyond the narrower deployment naming policy."""
+    try:
+        return validate_git_ref_name(name)
+    except ValueError:
+        pass
+    validate_no_control_characters(name, "Git reference")
+    if not name or name.startswith("-") or len(name.encode("utf-8")) > 1024:
+        raise ValueError("Invalid Git branch or tag name")
+    result = subprocess.run(
+        ["git", "check-ref-format", f"refs/heads/{name}"],
+        capture_output=True, check=False, timeout=10,
+    )
+    if result.returncode:
+        raise ValueError("Invalid Git branch or tag name")
+    return name
 
 
 def check_git_environment() -> None:
@@ -117,6 +141,7 @@ def _run(
     command: StrList,
     *,
     timeout: int = 60,
+    env: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
     result = subprocess.run(
         command,
@@ -124,6 +149,7 @@ def _run(
         capture_output=True,
         text=True,
         timeout=timeout,
+        env=env,
     )
     if result.returncode != 0:
         # Git diagnostics may quote a credential-bearing URL from existing config.
@@ -133,6 +159,23 @@ def _run(
 
 def _git(repository: str, arguments: StrList) -> subprocess.CompletedProcess[str]:
     return _run(["git", "-C", repository, *arguments])
+
+
+def _probe_worktree(repository: str, arguments: StrList) -> subprocess.CompletedProcess[str]:
+    # Even "lfs env" initializes storage. Status can run clean filters and
+    # refresh the index, including during an offline preview or a failed setup.
+    with tempfile.TemporaryDirectory(prefix="basaltwater-lfs-probe-") as storage:
+        env = os.environ.copy()
+        count = int(env.get("GIT_CONFIG_COUNT") or "0")
+        env.update({
+            "GIT_CONFIG_COUNT": str(count + 1),
+            f"GIT_CONFIG_KEY_{count}": "lfs.storage",
+            f"GIT_CONFIG_VALUE_{count}": storage,
+            "GIT_OPTIONAL_LOCKS": "0",
+            "GIT_NO_LAZY_FETCH": "1",
+            "GIT_TERMINAL_PROMPT": "0",
+        })
+        return _run(["git", "-C", repository, *arguments], env=env)
 
 
 def _validate_transport(repository: str, url: str) -> None:
@@ -570,7 +613,7 @@ def configure_github_gogs_repository(
     discovered_root = _git(root, ["rev-parse", "--show-toplevel"]).stdout.strip()
     if os.path.realpath(discovered_root) != root:
         raise ValueError("Repository path must be the root of a Git worktree")
-    if _git(root, ["status", "--porcelain", "--untracked-files=all"]).stdout.strip():
+    if _probe_worktree(root, ["status", "--porcelain", "--untracked-files=all"]).stdout.strip():
         raise ValueError("Repository worktree must be clean before configuration")
 
     filesystem = _run(
@@ -627,7 +670,7 @@ def configure_github_gogs_repository(
         write_lfsconfig=write_lfsconfig,
     )
     _git(root, ["lfs", "version"])
-    _git(root, ["lfs", "env"])
+    _probe_worktree(root, ["lfs", "env"])
     actions: NestedStrList = [["lfs", "install", "--local"]]
     actions.append(
         ["config", "--replace-all", "remote.origin.url", github]

@@ -17,9 +17,9 @@ from urllib.request import (
     HTTPCookieProcessor, HTTPRedirectHandler, HTTPSHandler, Request, build_opener,
 )
 
-from lib.gogs_repository import gogs_origin, normalize_repository_url
+from lib.gogs_repository import gogs_origin, normalize_repository_url, validate_mirror_ref
 from lib.types import JSONDict
-from lib.validation import validate_git_ref_name, validate_no_control_characters
+from lib.validation import validate_no_control_characters
 from lib.validators import validate_username
 
 
@@ -198,7 +198,7 @@ class GogsClient:
 
     def set_default_branch(self, branch: str, *, password_stdin: bool) -> None:
         """Gogs exposes this setting through its browser session, outside API v1."""
-        validate_git_ref_name(branch)
+        validate_mirror_ref(branch)
         login = "/user/login"
         csrf = self._form_token(login, login)
         data = urlencode({

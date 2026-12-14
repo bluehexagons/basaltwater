@@ -14,6 +14,7 @@ from unittest.mock import patch
 
 from lib import gogs_recovery as recovery
 from lib.gogs_recovery import PublishedRefs
+from lib.gogs_repository import configure_github_gogs_repository, validate_mirror_ref
 
 
 GOGS = "https://git.example.test/team/project.git"
@@ -22,6 +23,11 @@ MAIN = {"refs/heads/main": OID}
 
 
 class TestGogsRecovery(unittest.TestCase):
+    def test_native_name_validation_rejects_unsafe_refspecs(self):
+        for invalid in ("../branch", "topic:refs/heads/main", "bad*name", "bad\nname", "a.lock"):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                validate_mirror_ref(invalid)
+
     def test_symbolic_head_and_annotated_tag(self):
         advertisement = (
             f"ref: refs/heads/main\tHEAD\n{OID}\tHEAD\n{OID}\trefs/heads/main\n"
@@ -112,6 +118,28 @@ class TestGogsRecovery(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("git-lfs"), "native Git LFS fixture requires git-lfs")
 class TestGogsFileTransport(unittest.TestCase):
+    def test_clean_preview_leaves_no_cache_and_does_not_refresh_index(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {
+            "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_ALLOW_PROTOCOL": "file",
+        }):
+            root = Path(directory).resolve()
+            git = ["git", "-C", str(root)]
+            subprocess.run([*git, "init", "--quiet"], check=True)
+            tracked = root / "file"
+            tracked.write_text("example")
+            subprocess.run([*git, "add", "file"], check=True)
+            subprocess.run([*git, "-c", "user.name=Alice", "-c", "user.email=alice@example.test",
+                            "commit", "--quiet", "-m", "first"], check=True)
+            os.utime(tracked, (1, 1))
+            index = root / ".git/index"
+            before = index.read_bytes()
+            configure_github_gogs_repository(
+                str(root), "https://github.com/team/project.git", GOGS, dry_run=True,
+            )
+            self.assertEqual(before, index.read_bytes())
+            self.assertFalse((root / ".git/lfs").exists())
+
     def test_seed_published_snapshot_and_recover_without_source_cache(self):
         """Substitute disposable file transports for HTTPS, retaining native Git and LFS."""
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {
@@ -147,9 +175,10 @@ class TestGogsFileTransport(unittest.TestCase):
                 (work / name).write_bytes(b"original")
             local("add", ".")
             local("commit", "-m", "Publish assets")
-            local("tag", "-a", "v1", "-m", "first")
+            local("tag", "-a", "v1+linux", "-m", "first")
+            local("branch", "feature/traducción")
             # GitHub holds only the pointers.
-            local("push", "--no-verify", "origin", "main", "v1")
+            local("push", "--no-verify", "origin", "main", "feature/traducción", "v1+linux")
             local("branch", "local-only")
             local("tag", "unpublished")
             (work / "one.asset").write_bytes(b"local edit")
@@ -164,7 +193,7 @@ class TestGogsFileTransport(unittest.TestCase):
                 patch.object(recovery, "remote_url", return_value=GOGS),
                 patch.object(recovery, "run_git", side_effect=file_transport),
             ):
-                self.assertEqual(recovery.seed_repository(work, "gogs", GOGS, "main"), 2)
+                self.assertEqual(recovery.seed_repository(work, "gogs", GOGS, "main"), 3)
                 self.assertEqual(recovery.seed_repository(work, "gogs", GOGS, "main"), 0)
                 self.assertEqual(recovery.published_refs(work, "gogs"), recovery.published_refs(work, "origin"))
             self.assertFalse((source / "lfs" / "objects").exists())
@@ -177,5 +206,6 @@ class TestGogsFileTransport(unittest.TestCase):
             ):
                 result = recovery.verify_repository(str(work))
             self.assertEqual(result["lfs"], {"paths": 2, "objects": 1, "bytes": 8})
-            self.assertEqual(result["revision"], local("rev-parse", "v1^{}"))
+            self.assertEqual(result["revision"], local("rev-parse", "v1+linux^{}"))
+            self.assertEqual((result["branches"], result["tags"]), (2, 1))
             self.assertEqual((work / "one.asset").read_bytes(), b"local edit")

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shlex
 import subprocess
 import sys
@@ -18,10 +19,9 @@ from lib.gogs_recovery import (
     seed_repository,
     verify_repository,
 )
-from lib.gogs_repository import configure_github_gogs_repository
+from lib.gogs_repository import configure_github_gogs_repository, validate_mirror_ref
 from lib.ssh_utils import build_ssh_command, ssh_batch_mode
 from lib.types import JSONDict
-from lib.validation import validate_git_ref_name
 from lib.validators import validate_host, validate_username
 
 
@@ -493,6 +493,8 @@ def _format_health(value: dict[str, Any], host: str) -> str:
 
 def _configure(args: argparse.Namespace, result: JSONDict) -> None:
     auth = bool(args.keyring or args.create_private or args.seed or args.default_branch)
+    if args.seed and os.environ.get("GIT_LFS_SKIP_PUSH"):
+        raise ValueError("Unset GIT_LFS_SKIP_PUSH before seeding Gogs")
     if (args.username or args.token_stdin) and not auth:
         raise ValueError("Gogs credentials require a keyring or server setup step")
     if args.password_stdin and not args.default_branch:
@@ -573,7 +575,7 @@ def _run_repository_command(args: argparse.Namespace) -> int:
     }
     try:
         if args.default_branch is not None:
-            validate_git_ref_name(args.default_branch)
+            validate_mirror_ref(args.default_branch)
         configure = args.gogs_command == "repo-configure"
         if configure:
             _configure(args, result)
