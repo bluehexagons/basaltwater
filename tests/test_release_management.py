@@ -136,6 +136,22 @@ class TestControllerReleasePages(unittest.TestCase):
         self.gh.assert_called_once()
         self.assertEqual(len({(build / setup_payloads.RELEASE_PAGES).read_bytes() for build in builds}), 1)
 
+    def test_controller_throttle_stops_uncached_requests_but_keeps_fresh_pages(self):
+        setup_releases.stage_release_pages(self.config, self.build)
+        initial = self.payload.read_bytes()
+        self.payload.unlink()
+        self.config.enable_github_runner = True
+        self.config.install_godot = True
+        self.gh.reset_mock()
+        self.gh.return_value = subprocess.CompletedProcess(
+            [], 1, 'HTTP/2.0 403 Forbidden\r\nRetry-After: 120\r\n\r\nprivate response', "")
+        with patch("sys.stdout", new_callable=io.StringIO) as output:
+            setup_releases.stage_release_pages(self.config, self.build)
+        self.gh.assert_called_once()
+        self.assertIn("Retry in 120 seconds", output.getvalue())
+        self.assertNotIn("private response", output.getvalue())
+        self.assertEqual(self.payload.read_bytes(), initial)
+
     def test_unsafe_cache_tree_cannot_supply_metadata_or_receive_writes(self):
         unrelated = self.root / "other"
         unrelated.mkdir()
@@ -207,6 +223,28 @@ class TestControllerReleasePages(unittest.TestCase):
 
 
 class TestGitHubReleaseLookup(unittest.TestCase):
+    @patch("lib.release_management.time.time", return_value=1700000000)
+    @patch("lib.release_management.run")
+    def test_secondary_limit_without_retry_headers_pauses_other_lookups_in_this_run(self, run, now):
+        run.return_value = SimpleNamespace(returncode=22, stderr="403:12::",
+            stdout='{"message":"You have exceeded a secondary rate limit. Private details."}')
+        with releases.setup_release_pages({"example/cached": [{"tag_name": "v1"}]}):
+            with self.assertRaisesRegex(releases.GitHubRateLimit, "Retry in 60 seconds") as failure:
+                releases.fetch_github_releases("example/one")
+            self.assertNotIn("Private", str(failure.exception))
+            self.assertIn("--fail-with-body", run.call_args.args[0])
+            self.assertEqual(releases.fetch_github_releases("example/cached")[0]["tag_name"], "v1")
+            with self.assertRaises(releases.GitHubRateLimit):
+                releases.fetch_github_releases("example/two")
+            run.assert_called_once()
+            now.return_value += 61
+            run.return_value = SimpleNamespace(returncode=0, stderr="200:10::", stdout="[]")
+            for _ in range(3):
+                self.assertEqual(releases.fetch_github_releases("example/two"), [])
+            self.assertEqual(run.call_count, 2)
+        self.assertEqual(releases.fetch_github_releases("example/two"), [])
+        self.assertEqual(run.call_count, 3)
+
     @patch("lib.release_management.time.sleep")
     @patch("lib.release_management.run")
     def test_retries_network_and_service_failures_with_fresh_response(self, run, sleep):

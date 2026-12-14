@@ -38,14 +38,18 @@ class ButlerRerunTests(unittest.TestCase):
     def setUp(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.digest = "a" * 64
-        self.release = root / "releases" / ("v1-" + self.digest[:12])
-        self.release.mkdir(parents=True, mode=0o700)
+        install = root / "install"
+        install.mkdir(mode=0o755)
+        self.release = install / "releases" / ("v1-" + self.digest[:12])
+        self.release.parent.mkdir(mode=0o755)
+        self.release.mkdir(mode=0o700)
         for name in ("butler", "7z.so", "libc7zip.so"):
             path = self.release / name
             path.write_bytes(b"fixture")
             path.chmod(0o755 if name == "butler" else 0o644)
-        (root / "current").symlink_to(self.release)
-        for name, path in (("BUTLER_RELEASES_DIR", self.release.parent), ("BUTLER_CURRENT_DIR", root / "current"),
+        (install / "current").symlink_to(self.release)
+        for name, path in (("BUTLER_INSTALL_ROOT", install), ("BUTLER_RELEASES_DIR", self.release.parent),
+                           ("BUTLER_CURRENT_DIR", install / "current"),
                            ("BUTLER_BINARY_LINK", root / "butler"), ("BUTLER_STATE_FILE", root / "state.json")):
             self.enterContext(patch.object(godot_steps, name, str(path)))
         godot_steps.write_butler_state("v1", self.digest)
@@ -92,6 +96,12 @@ class ButlerRerunTests(unittest.TestCase):
             steps.install_publishing_tools(self.config)
         self.run.assert_not_called()
         self.assertEqual(steps.selections(), {})
+
+    def test_writable_release_parent_blocks_rerun_during_outage(self):
+        self.release.parent.chmod(0o777)
+        with self.assertRaisesRegex(ValueError, "Unsafe privileged source"):
+            steps.install_publishing_tools(self.config)
+        self.run.assert_not_called()
 
     def test_invalid_publisher_metadata_is_fatal_even_with_local_install(self):
         self.fetch.return_value = SimpleNamespace(returncode=0, stderr="200:::",

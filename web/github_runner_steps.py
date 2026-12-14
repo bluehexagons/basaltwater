@@ -567,12 +567,12 @@ def _setup_runner(policy: dict, token: bytes | None, paths: RunnerPaths | None =
 
 def _prepare_runner_release(desired: dict[str, dict], lease: ExitStack) -> Path | None:
     """Resolve every instance before changing any registrations or services."""
+    from lib.github_runner_gate import check_installation
+
     installed = {instance: _installed_policy(_paths(instance).policy) for instance in desired}
     try:
         version, url, digest = _latest_runner_release()
     except GitHubReleaseUnavailable as exc:
-        from lib.github_runner_gate import check_installation
-
         for instance, previous in installed.items():
             if previous is None:
                 raise
@@ -586,7 +586,11 @@ def _prepare_runner_release(desired: dict[str, dict], lease: ExitStack) -> Path 
     download = False
     for instance, previous in installed.items():
         if previous and runner_version_tuple(previous["runner_version"], allow_outdated=True) > target:
-            raise ValueError("Refusing to downgrade the installed GitHub runner")
+            # A scheduled update can be newer than the controller's cached page.
+            check_installation(require_registration=False, instance=instance)
+            desired[instance]["runner_version"] = previous["runner_version"]
+            print(f"  Keeping installed GitHub runner {previous['runner_version']} because the release check selected older {version}")
+            continue
         if previous is None or previous["runner_version"] != version:
             download = True
         desired[instance]["runner_version"] = version

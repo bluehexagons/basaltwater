@@ -16,12 +16,14 @@ from common.godot_steps import (
 )
 from lib.logging_utils import get_service_logger, log_event
 from lib.notifications import load_notification_configs_from_state, send_notification_safe
+from lib.release_management import setup_release_pages
 from common.publishing_steps import PUBLISHING_TOOL_STATE, update_registered_publishing_tools
 
 
 logger = get_service_logger("auto_update_godot", "common", use_syslog=True)
 
 
+@setup_release_pages({})
 def main() -> int:
     """Maintain installed game tools without requiring the Godot engine."""
     notification_configs = load_notification_configs_from_state(logger)

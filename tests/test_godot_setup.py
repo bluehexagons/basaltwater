@@ -155,6 +155,17 @@ class TestGodotSetup(unittest.TestCase):
             ["192.0.2.0/24"],
         )
 
+    def test_web_identity_repair_keeps_publishing_registered_for_separate_maintenance(self):
+        with (patch.object(godot_steps, "_validated_registered_bundles",
+                           return_value=(["web", "publishing"], ["agent"], [])),
+              patch.object(godot_steps, "_validated_registered_web_access_sources", return_value=[]),
+              patch("common.godot_web_steps.discover_local_web_identities", return_value=["games.example"]),
+              patch.object(godot_steps, "write_godot_bundle_state") as save,
+              patch.object(godot_steps, "_install_selected_godot_bundles") as install):
+            godot_steps.update_registered_godot_bundles(include_publishing=False)
+        self.assertEqual(save.call_args.args[0], ["web", "publishing"])
+        self.assertEqual(install.call_args.args[0], ["web"])
+
     def test_agent_profile_can_add_graphical_and_headless_godot_steps(self):
         for system_type in ("agent_vm", "agent_workstation"):
             with self.subTest(system_type=system_type):
@@ -427,7 +438,7 @@ class TestGodotSetup(unittest.TestCase):
                 expected_sha256 = hashlib.sha256(archive_file.read()).hexdigest()
 
             with patch.object(godot_steps, "BUTLER_RELEASES_DIR", releases_dir):
-                godot_steps._extract_verified_butler_archive(
+                hashes = godot_steps._extract_verified_butler_archive(
                     archive_path,
                     expected_sha256=expected_sha256,
                     asset_arch="amd64",
@@ -436,25 +447,74 @@ class TestGodotSetup(unittest.TestCase):
 
             self.assertTrue(os.access(os.path.join(release_dir, "butler"), os.X_OK))
             self.assertFalse(os.path.exists(os.path.join(release_dir, "unrelated")))
+            self.assertEqual(hashes["butler"], hashlib.sha256(b"butler").hexdigest())
+            Path(release_dir, "butler").write_bytes(b"changed")
+            with (patch.object(godot_steps, "BUTLER_RELEASES_DIR", releases_dir),
+                  self.assertRaisesRegex(RuntimeError, "disagrees with the verified archive")):
+                godot_steps._extract_verified_butler_archive(
+                    archive_path, expected_sha256=expected_sha256, asset_arch="amd64", release_dir=release_dir)
 
     def test_current_butler_release_repairs_private_mode_without_redownloading(self):
         with tempfile.TemporaryDirectory() as temporary_dir:
-            root = Path(temporary_dir)
+            root = Path(temporary_dir) / "butler"
+            root.mkdir(mode=0o700)
             sha = "0" * 64
             release = root / "releases" / ("v15.30.0-" + sha[:12])
-            release.mkdir(mode=0o700, parents=True)
-            (release / "butler").touch(mode=0o755)
+            release.parent.mkdir(mode=0o700)
+            release.mkdir(mode=0o700)
+            for name in ("butler", "7z.so", "libc7zip.so"):
+                (release / name).write_bytes(name.encode())
+                (release / name).chmod(0o755 if name == "butler" else 0o644)
             current = root / "current"
             current.symlink_to(release, target_is_directory=True)
-            with patch.object(godot_steps, "BUTLER_RELEASES_DIR", str(release.parent)), \
+            with patch.object(godot_steps, "BUTLER_INSTALL_ROOT", str(root)), \
+                    patch.object(godot_steps, "BUTLER_RELEASES_DIR", str(release.parent)), \
                     patch.object(godot_steps, "BUTLER_CURRENT_DIR", str(current)), \
                     patch.object(godot_steps, "detect_release_arch", return_value="amd64"), \
                     patch.object(godot_steps, "fetch_latest_butler_release", return_value=("v15.30.0", "", sha)), \
                     patch.object(godot_steps, "read_butler_state", return_value={"tag_name": "v15.30.0", "archive_sha256": sha}), \
                     patch.object(godot_steps, "run") as run:
                 self.assertEqual(godot_steps.install_or_update_butler_release(), ("v15.30.0", False, sha))
+            self.assertEqual(root.stat().st_mode & 0o777, 0o711)
+            self.assertEqual(release.parent.stat().st_mode & 0o777, 0o711)
             self.assertEqual(release.stat().st_mode & 0o777, 0o755)
             self.assertEqual(run.call_count, 2)
+
+    def test_butler_rerun_keeps_newer_release_and_rejects_damage_online_and_offline(self):
+        with tempfile.TemporaryDirectory() as temporary_dir:
+            root = Path(temporary_dir) / "butler"
+            root.mkdir(mode=0o755)
+            tag, digest = "v15.32.0", "a" * 64
+            release = root / "releases" / f"{tag}-{digest[:12]}"
+            release.parent.mkdir(mode=0o755)
+            release.mkdir(mode=0o755)
+            (root / "current").symlink_to(release)
+            for name in ("butler", "7z.so", "libc7zip.so"):
+                (release / name).write_bytes(name.encode())
+                (release / name).chmod(0o755 if name == "butler" else 0o644)
+            with (patch.object(godot_steps, "BUTLER_INSTALL_ROOT", str(root)),
+                  patch.object(godot_steps, "BUTLER_RELEASES_DIR", str(release.parent)),
+                  patch.object(godot_steps, "BUTLER_CURRENT_DIR", str(root / "current")),
+                  patch.object(godot_steps, "BUTLER_STATE_FILE", str(root / "state.json")),
+                  patch.object(godot_steps, "detect_release_arch", return_value="amd64"),
+                  patch.object(godot_steps, "fetch_latest_butler_release") as fetch,
+                  patch.object(godot_steps, "run") as run):
+                godot_steps.write_butler_state(tag, digest, runtime_sha256=godot_steps._butler_runtime_hashes(str(release)))
+                fetch.return_value = "v15.9.0", "", "b" * 64
+                self.assertEqual(godot_steps.install_or_update_butler_release(), (tag, False, digest))
+                self.assertEqual(run.call_count, 2)
+                run.reset_mock()
+                fetch.return_value = tag, "", "b" * 64
+                with self.assertRaisesRegex(RuntimeError, "Publisher SHA-256 changed"):
+                    godot_steps.install_or_update_butler_release()
+                fetch.return_value = tag, "", digest
+                (release / "7z.so").write_bytes(b"changed")
+                with self.assertRaisesRegex(RuntimeError, "disagrees with saved state"):
+                    godot_steps.install_or_update_butler_release()
+                fetch.side_effect = godot_steps.GitHubReleaseUnavailable("outage")
+                with self.assertRaises(godot_steps.GitHubReleaseUnavailable):
+                    godot_steps.install_or_update_butler_release(allow_installed=True)
+                run.assert_not_called()
 
     def test_pinned_steamcmd_bootstrap_extracts_expected_files(self):
         with tempfile.TemporaryDirectory() as temporary_dir:
@@ -643,6 +703,28 @@ class TestGodotAutoUpdater(unittest.TestCase):
         publishing_update = patch.object(auto_update_godot, "update_registered_publishing_tools", return_value=False)
         publishing_update.start()
         self.addCleanup(publishing_update.stop)
+
+    def test_engine_and_multiple_users_share_one_anonymous_lookup_per_timer_run(self):
+        from lib.release_management import fetch_github_releases
+
+        def engine():
+            fetch_github_releases("godotengine/godot")
+            return "4.7-stable", False, "a" * 64
+
+        def bundles(**kwargs):
+            for _ in range(2):
+                fetch_github_releases("godotengine/godot")
+            return False
+
+        with (patch.object(auto_update_godot, "load_notification_configs_from_state", return_value=[]),
+              patch.object(auto_update_godot.os.path, "exists", return_value=True),
+              patch.object(auto_update_godot, "install_or_update_godot_release", side_effect=engine),
+              patch.object(auto_update_godot, "update_registered_godot_bundles", side_effect=bundles),
+              patch("lib.release_management.run", return_value=SimpleNamespace(
+                  returncode=0, stderr="200:::", stdout="[]")) as lookup):
+            self.assertEqual(auto_update_godot.main(), 0)
+            self.assertEqual(auto_update_godot.main(), 0)
+        self.assertEqual(lookup.call_count, 2)
 
     @patch(
         "common.service_tools.auto_update_godot.update_registered_godot_bundles",

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+from pathlib import Path
 import re
 import shlex
 import shutil
@@ -26,6 +27,7 @@ from lib.release_management import (
     write_json_state,
 )
 from lib.remote_utils import get_user_home, is_dry_run, run
+from lib.runtime_source import ensure_source_directory, require_source_parent
 from lib.setup_directories import directory_fd
 from lib.validation import validate_filesystem_path, validate_network_ip_or_cidr
 from lib.validators import validate_username
@@ -194,13 +196,12 @@ def read_butler_state() -> Mapping[str, Any]:
     )
 
 
-def write_butler_state(tag_name: str, archive_sha256: str) -> None:
+def write_butler_state(tag_name: str, archive_sha256: str, *, runtime_sha256: dict[str, str] | None = None) -> None:
     """Persist the active verified Butler release."""
-    write_json_state(
-        BUTLER_STATE_FILE,
-        {"tag_name": tag_name, "archive_sha256": archive_sha256},
-        mode=0o600,
-    )
+    receipt: dict[str, Any] = {"tag_name": tag_name, "archive_sha256": archive_sha256}
+    if runtime_sha256 is not None:
+        receipt["runtime_sha256"] = runtime_sha256
+    write_json_state(BUTLER_STATE_FILE, receipt, mode=0o600)
 
 
 def _sha256_file(path: str) -> str:
@@ -800,10 +801,10 @@ def _extract_verified_butler_archive(
     expected_sha256: str,
     asset_arch: str,
     release_dir: str,
-) -> None:
+) -> dict[str, str]:
     """Verify and atomically stage the expected Butler runtime files."""
     _validate_archive_digest(archive_path, expected_sha256, "Butler release")
-    os.makedirs(BUTLER_RELEASES_DIR, mode=0o755, exist_ok=True)
+    ensure_source_directory(Path(BUTLER_RELEASES_DIR), mode=0o755)
     staging_dir = tempfile.mkdtemp(prefix=".butler-", dir=BUTLER_RELEASES_DIR)
     try:
         with zipfile.ZipFile(archive_path) as archive:
@@ -827,17 +828,16 @@ def _extract_verified_butler_archive(
                     dest.flush()
                     os.fsync(dest.fileno())
                 os.chmod(destination_path, 0o755 if file_name == "butler" else 0o644)
-        if os.path.exists(release_dir):
-            if not all(
-                os.path.isfile(os.path.join(release_dir, name))
-                for name in _BUTLER_RUNTIME_FILES
-            ):
-                raise RuntimeError(
-                    f"Existing Butler release cache is incomplete: {release_dir}"
-                )
-            return
+        hashes = _butler_runtime_hashes(staging_dir)
+        if not hashes:
+            raise RuntimeError("Invalid Butler runtime in the verified archive")
+        if os.path.lexists(release_dir):
+            if _butler_runtime_hashes(release_dir) != hashes:
+                raise RuntimeError(f"Existing Butler release cache disagrees with the verified archive: {release_dir}")
+            return hashes
         os.replace(staging_dir, release_dir)
         staging_dir = ""
+        return hashes
     finally:
         if staging_dir:
             shutil.rmtree(staging_dir, ignore_errors=True)
@@ -859,29 +859,30 @@ def _managed_butler_release() -> str | None:
 
 
 def _install_butler_links(release_dir: str) -> None:
-    # Older installs exposed mkdtemp's private mode on the active release.
+    # A private setup umask can also leave both parents inaccessible to the
+    # publishing user. Grant traversal only on Butler's managed directories.
+    require_source_parent(Path(release_dir))
+    for parent in (BUTLER_INSTALL_ROOT, BUTLER_RELEASES_DIR):
+        with directory_fd(parent) as parent_fd:
+            mode = stat.S_IMODE(os.fstat(parent_fd).st_mode)
+            if mode & 0o111 != 0o111:
+                os.fchmod(parent_fd, mode | 0o111)
     with directory_fd(release_dir) as release_fd:
         os.fchmod(release_fd, 0o755)
     run(
-        f"ln -sfn {shlex.quote(release_dir)} {shlex.quote(BUTLER_CURRENT_DIR)}",
+        f"ln -sfn -T {shlex.quote(release_dir)} {shlex.quote(BUTLER_CURRENT_DIR)}",
         check=True,
     )
     run(
-        f"ln -sfn {shlex.quote(BUTLER_CURRENT_DIR)}/butler "
+        f"ln -sfn -T {shlex.quote(BUTLER_CURRENT_DIR)}/butler "
         f"{shlex.quote(BUTLER_BINARY_LINK)}",
         check=True,
     )
 
 
-def _installed_butler_release() -> tuple[str, str] | None:
-    """Require a complete managed installation matching the saved archive receipt."""
-    state = read_butler_state()
-    tag, digest = state.get("tag_name"), state.get("archive_sha256")
-    if not isinstance(tag, str) or not isinstance(digest, str):
-        return None
-    release = _butler_release_dir(tag, digest)
-    if _managed_butler_release() != release:
-        return None
+def _butler_runtime_hashes(release: str) -> dict[str, str] | None:
+    hashes = {}
+    require_source_parent(Path(release).parent)
     with directory_fd(release) as directory:
         root = os.fstat(directory)
         if root.st_uid != os.geteuid() or root.st_mode & 0o022:
@@ -893,9 +894,34 @@ def _installed_butler_release() -> tuple[str, str] | None:
                 return None
             required = 0o555 if name == "butler" else 0o444
             if (not stat.S_ISREG(info.st_mode) or not info.st_size or info.st_uid != os.geteuid()
-                    or info.st_mode & 0o022 or info.st_mode & required != required):
+                    or info.st_nlink != 1 or info.st_mode & 0o6022 or info.st_mode & required != required):
                 return None
+            fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+            with os.fdopen(fd, "rb") as stream:
+                if not os.path.samestat(info, os.fstat(fd)):
+                    return None
+                hashes[name] = hashlib.file_digest(stream, "sha256").hexdigest()
+    return hashes
+
+
+def _installed_butler_release(state: Mapping[str, Any]) -> tuple[str, str] | None:
+    """Older receipts have only the archive hash. Never invent file hashes for them."""
+    tag, digest = state.get("tag_name"), state.get("archive_sha256")
+    if not isinstance(tag, str) or not isinstance(digest, str):
+        return None
+    release = _butler_release_dir(tag, digest)
+    if _managed_butler_release() != release:
+        return None
+    hashes = _butler_runtime_hashes(release)
+    if not hashes or state.get("runtime_sha256", hashes) != hashes:
+        return None
     return tag, digest
+
+
+def _butler_version(tag: object) -> tuple[int, ...]:
+    if not isinstance(tag, str) or not re.fullmatch(r"v?[0-9]{1,9}(?:\.[0-9]{1,9}){0,2}", tag):
+        return ()
+    return tuple(int(part) for part in tag.removeprefix("v").split("."))
 
 
 def install_or_update_butler_release(*, allow_installed: bool = False) -> tuple[str, bool, str]:
@@ -904,7 +930,7 @@ def install_or_update_butler_release(*, allow_installed: bool = False) -> tuple[
     try:
         tag_name, download_url, expected_sha256 = fetch_latest_butler_release(asset_arch)
     except GitHubReleaseUnavailable as exc:
-        if not allow_installed or not (installed := _installed_butler_release()):
+        if not allow_installed or not (installed := _installed_butler_release(read_butler_state())):
             raise
         tag_name, expected_sha256 = installed
         _install_butler_links(_butler_release_dir(tag_name, expected_sha256))
@@ -912,15 +938,23 @@ def install_or_update_butler_release(*, allow_installed: bool = False) -> tuple[
         return tag_name, False, expected_sha256
     release_dir = _butler_release_dir(tag_name, expected_sha256)
     installed_state = read_butler_state()
+    installed_tag = installed_state.get("tag_name")
+    if not _butler_version(tag_name):
+        raise RuntimeError("Unexpected Butler release version")
+    if _butler_version(installed_tag) > _butler_version(tag_name):
+        installed = _installed_butler_release(installed_state)
+        if not installed:
+            raise RuntimeError("The newer Butler release disagrees with saved state")
+        _install_butler_links(_butler_release_dir(*installed))
+        print(f"  ✓ Keeping installed Butler {installed[0]} because the release check selected older {tag_name}")
+        return installed[0], False, installed[1]
+    if installed_tag == tag_name and installed_state.get("archive_sha256") not in (None, expected_sha256):
+        raise RuntimeError(f"Publisher SHA-256 changed for Butler {tag_name}")
     current_release = _managed_butler_release()
     expected_release = os.path.realpath(release_dir)
-    current_binary = os.path.join(BUTLER_CURRENT_DIR, "butler")
-    if (
-        installed_state.get("tag_name") == tag_name
-        and installed_state.get("archive_sha256") == expected_sha256
-        and current_release == expected_release
-        and os.path.exists(current_binary)
-    ):
+    if installed_tag == tag_name and current_release == expected_release and installed_state.get("archive_sha256"):
+        if not _installed_butler_release(installed_state):
+            raise RuntimeError("Installed Butler runtime is incomplete, unsafe or disagrees with saved state")
         _install_butler_links(release_dir)
         print(f"  ✓ Butler already up to date ({tag_name})")
         return tag_name, False, expected_sha256
@@ -936,7 +970,7 @@ def install_or_update_butler_release(*, allow_installed: bool = False) -> tuple[
                 f"-o {archive_path} <release URL>"
             ),
         )
-        _extract_verified_butler_archive(
+        hashes = _extract_verified_butler_archive(
             archive_path,
             expected_sha256=expected_sha256,
             asset_arch=asset_arch,
@@ -950,7 +984,7 @@ def install_or_update_butler_release(*, allow_installed: bool = False) -> tuple[
 
     try:
         _install_butler_links(release_dir)
-        write_butler_state(tag_name, expected_sha256)
+        write_butler_state(tag_name, expected_sha256, runtime_sha256=hashes)
     except Exception:
         if current_release and current_release != expected_release:
             _install_butler_links(current_release)
@@ -1355,9 +1389,8 @@ def update_registered_godot_bundles(*, include_publishing: bool = True) -> bool:
     """Reconcile saved Godot bundles during the weekly Godot update."""
     from common.godot_web_steps import discover_local_web_identities
 
-    bundles, users, web_identities = _validated_registered_bundles()
-    if not include_publishing:
-        bundles = [bundle for bundle in bundles if bundle != "publishing"]
+    registered, users, web_identities = _validated_registered_bundles()
+    bundles = [bundle for bundle in registered if include_publishing or bundle != "publishing"]
     web_access_sources = _validated_registered_web_access_sources()
     if not bundles:
         return False
@@ -1366,7 +1399,7 @@ def update_registered_godot_bundles(*, include_publishing: bool = True) -> bool:
     if "web" in bundles and not web_identities:
         web_identities = discover_local_web_identities()
         write_godot_bundle_state(
-            bundles,
+            registered,
             users,
             web_identities,
             web_access_sources,

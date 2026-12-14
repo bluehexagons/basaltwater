@@ -125,6 +125,24 @@ class MultipleInstallationTests(unittest.TestCase):
         with self.assertRaises(GitHubReleaseUnavailable):
             steps.update_github_runners()
 
+    def test_older_release_page_keeps_newer_runner_while_updating_an_older_peer(self) -> None:
+        steps.setup_github_runner(multiple())
+        primary = Path(steps.POLICY)
+        secondary = Path(self.paths("owner/second").policy)
+        for path, version in ((primary, "2.338.0"), (secondary, "2.340.1")):
+            path.write_text(json.dumps(json.loads(path.read_text()) | {"runner_version": version}))
+        listener = Path(self.paths("owner/second").app, "bin/Runner.Listener")
+        listener.write_bytes(b"newer")
+        with (patch.object(steps, "_download_release", wraps=steps._download_release) as download,
+              patch.object(fixtures.gate, "check_installation") as check):
+            steps.setup_github_runner(multiple(ci_allowed_users=["bob"]))
+        download.assert_called_once()
+        check.assert_any_call(require_registration=False, instance=repository_instance("owner/second"))
+        self.assertEqual(json.loads(primary.read_text())["runner_version"], fixtures.VERSION)
+        self.assertEqual(json.loads(secondary.read_text())["runner_version"], "2.340.1")
+        self.assertEqual(json.loads(secondary.read_text())["allowed_users"], ["bob"])
+        self.assertEqual(listener.read_bytes(), b"newer")
+
     def test_outage_blocks_new_or_outdated_instances_before_mutating_services(self) -> None:
         self.latest.side_effect = GitHubReleaseUnavailable("HTTP 429")
         with self.assertRaises(GitHubReleaseUnavailable):

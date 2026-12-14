@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import os
 import re
 import shlex
@@ -14,11 +13,12 @@ import time
 from collections.abc import Callable, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import urlsplit
 
-from lib.atomic_io import _fsync_directory, fsync_tree, read_json_file, rename_path_durable, write_json_atomic
+from lib.atomic_io import _fsync_directory, fsync_tree, parse_json, read_json_file, rename_path_durable, write_json_atomic
 from lib.operation_state import OperationStateStore
 from lib.remote_utils import run
 from lib.state_read import StateReadError
@@ -29,17 +29,25 @@ from lib.validation import validate_filesystem_path, validate_no_control_charact
 _RELEASE_TAG_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$")
 _SHA256_DIGEST_PATTERN = re.compile(r"^sha256:([0-9a-fA-F]{64})$")
 RELEASE_PAGE_SIZE = 20
-_setup_pages: ContextVar[dict[str, list[dict]] | None] = ContextVar("setup_release_pages", default=None)
+
+
+@dataclass
+class _ReleaseChecks:
+    pages: dict[str, list[dict]]
+    retry_at: float = 0
+
+
+_checks: ContextVar[_ReleaseChecks | None] = ContextVar("release_checks", default=None)
 
 
 @contextmanager
 def setup_release_pages(pages: dict[str, list[dict]]):
-    """Limit controller-provided metadata to the current setup invocation."""
-    token = _setup_pages.set(pages)
+    """Share successful lookups and anonymous backoff only within one run."""
+    token = _checks.set(_ReleaseChecks(pages.copy()))
     try:
         yield
     finally:
-        _setup_pages.reset(token)
+        _checks.reset(token)
 
 
 def validate_release_tag(value: str) -> str:
@@ -97,16 +105,51 @@ class GitHubReleaseUnavailable(RuntimeError):
     """Release discovery was temporarily unavailable before asset selection."""
 
 
+class GitHubRateLimit(GitHubReleaseUnavailable):
+    def __init__(self, message: str, retry_at: float):
+        super().__init__(message)
+        self.retry_at = retry_at
+
+
+def check_github_rate_limit(repo: str, status: str, remaining: str, reset: str, retry_after: str, body: str) -> None:
+    """Recognize primary and secondary limits without logging provider content."""
+    if status not in {"403", "429"}:
+        return
+    delay = int(retry_after) if re.fullmatch(r"[0-9]{1,8}", retry_after) else 0
+    if status == "403" and remaining != "0" and not delay:
+        try:
+            error = parse_json(body)
+        except ValueError:
+            return
+        detail = error.get("message") if isinstance(error, dict) else None
+        if not isinstance(detail, str) or not re.search(
+            r"\b(?:exceeded (?:a |the )?(?:secondary |API )?rate limit|(?:secondary |API )?rate limit exceeded)\b",
+            detail, re.I,
+        ):
+            return
+    message = f"Failed to fetch {repo} release data from GitHub (HTTP {status}) GitHub API rate limit reached"
+    now = time.time()
+    if remaining == "0" and re.fullmatch(r"[0-9]{10}", reset):
+        when = datetime.fromtimestamp(int(reset), timezone.utc)
+        message += f". Quota resets at {when:%Y-%m-%d %H:%M:%S} UTC"
+        retry_at = max(int(reset), now + delay)
+    else:
+        delay = delay or 60
+        message += f". Retry in {delay} seconds"
+        retry_at = now + delay
+    raise GitHubRateLimit(message, retry_at)
+
+
 def _request_releases(repo: str, api_url: str) -> str:
     # Keep status separate from the JSON. Never echo response bodies, proxy
     # diagnostics or arbitrary header values into setup reports.
     result = run(
-        ["curl", "-q", "-sf", "--connect-timeout", "5", "--max-time", "15",
+        ["curl", "-q", "-s", "--fail-with-body", "--connect-timeout", "5", "--max-time", "15",
          "--write-out", "%{stderr}%{http_code}:%header{x-ratelimit-remaining}:"
                         "%header{x-ratelimit-reset}:%header{retry-after}", api_url],
         check=False,
         capture_output=True,
-        display_cmd=f"curl -sf {api_url}",
+        display_cmd=f"curl -s --fail-with-body {api_url}",
     )
     status, _, headers = (result.stderr or "").partition(":")
     remaining, _, headers = headers.partition(":")
@@ -114,14 +157,7 @@ def _request_releases(repo: str, api_url: str) -> str:
     message = f"Failed to fetch {repo} release data from GitHub"
     if result.returncode == 22 and re.fullmatch(r"[45][0-9]{2}", status):
         message += f" (HTTP {status})"
-        if status == "429" or (status == "403" and (remaining == "0" or retry_after)):
-            message += " GitHub API rate limit reached"
-            if re.fullmatch(r"[0-9]{1,8}", retry_after):
-                message += f". Retry in {retry_after} seconds"
-            elif remaining == "0" and re.fullmatch(r"[0-9]{10}", reset):
-                when = datetime.fromtimestamp(int(reset), timezone.utc)
-                message += f". Quota resets at {when:%Y-%m-%d %H:%M:%S} UTC"
-            raise GitHubReleaseUnavailable(message)
+        check_github_rate_limit(repo, status, remaining, reset, retry_after, result.stdout or "")
         if status == "408" or status.startswith("5"):
             if retry_after:
                 raise GitHubReleaseUnavailable(f"{message} GitHub requested a later retry")
@@ -141,24 +177,35 @@ def _request_releases(repo: str, api_url: str) -> str:
 
 def fetch_github_releases(repo: str, *, per_page: int = RELEASE_PAGE_SIZE) -> list[Mapping[str, Any]]:
     """Retry short network interruptions without retrying a rate limit."""
-    pages = _setup_pages.get()
-    if pages and per_page == RELEASE_PAGE_SIZE and repo in pages:
-        return pages[repo]
+    checks = _checks.get()
+    if checks is not None:
+        if per_page == RELEASE_PAGE_SIZE and repo in checks.pages:
+            return checks.pages[repo]
+        if time.time() < checks.retry_at:
+            when = datetime.fromtimestamp(checks.retry_at, timezone.utc)
+            raise GitHubRateLimit(f"GitHub API rate limit reached. Retry after {when:%Y-%m-%d %H:%M:%S} UTC",
+                                  checks.retry_at)
     api_url = f"https://api.github.com/repos/{repo}/releases?per_page={per_page}"
     for attempt in range(3):
         try:
             body = _request_releases(repo, api_url)
             break
+        except GitHubRateLimit as exc:
+            if checks is not None:
+                checks.retry_at = exc.retry_at
+            raise
         except ConnectionError as exc:
             if attempt == 2:
                 raise GitHubReleaseUnavailable(f"{exc} after 3 attempts") from exc
             time.sleep(2 ** attempt)
     try:
-        payload = json.loads(body)
-    except json.JSONDecodeError as exc:
-        raise RuntimeError(f"Failed to parse {repo} release data: {exc}") from exc
+        payload = parse_json(body)
+    except ValueError:
+        raise RuntimeError(f"Failed to parse {repo} release data") from None
     if not isinstance(payload, list) or not all(isinstance(item, dict) for item in payload):
         raise RuntimeError(f"Unexpected {repo} release response payload")
+    if checks is not None and per_page == RELEASE_PAGE_SIZE:
+        checks.pages[repo] = payload
     return payload
 
 

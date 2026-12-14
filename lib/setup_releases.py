@@ -17,7 +17,7 @@ from lib.concurrency import ResourceLockSafetyError, resource_lock
 from lib.config import SetupConfig
 from lib.github_runner_config import PROFILE
 from lib.guacamole_config import BUILD_REPOSITORY
-from lib.release_management import RELEASE_PAGE_SIZE, validate_release_download_url
+from lib.release_management import GitHubRateLimit, RELEASE_PAGE_SIZE, check_github_rate_limit, validate_release_download_url
 from lib.runtime_source import ensure_source_directory
 from lib.streamed_process import run_captured
 from lib.validation import validate_filesystem_path, validate_github_runner_repository
@@ -93,6 +93,13 @@ def _fetch(gh: str, repo: str, etag: str, cached: list[dict] | None) -> tuple[st
     # gh api exits nonzero for 304. Only a conditional request may reuse bytes.
     if status and status[1] == "304" and etag and cached:
         return etag, cached
+    if status and status[1] in {"403", "429"}:
+        fields = {}
+        for line in headers.splitlines()[1:]:
+            key, _, value = line.partition(":")
+            fields[key.lower()] = value.strip()
+        check_github_rate_limit(repo, status[1], fields.get("x-ratelimit-remaining", ""),
+                                fields.get("x-ratelimit-reset", ""), fields.get("retry-after", ""), body)
     if result.returncode or not status or status[1] != "200":
         raise ValueError("Controller GitHub lookup unavailable")
     tag = re.search(r"^etag: (.+)$", headers, re.IGNORECASE | re.MULTILINE)
@@ -106,7 +113,7 @@ def _read_cache(path: Path, repo: str) -> tuple[int, str, list[dict] | None]:
                 and not info.st_mode & 0o077 and info.st_nlink == 1):
             saved = read_json_file(str(path), max_bytes=_PAGE_BYTES)
             if (isinstance(saved, dict) and saved.get("repo") == repo
-                    and type(saved.get("checked")) is int and saved["checked"] <= time.time()):
+                    and type(saved.get("checked")) is int and 0 < saved["checked"] <= time.time()):
                 tag = saved.get("etag")
                 etag = tag if isinstance(tag, str) and _ETAG.fullmatch(tag) else ""
                 return saved["checked"], etag, _public_page(repo, saved.get("page"))
@@ -115,18 +122,22 @@ def _read_cache(path: Path, repo: str) -> tuple[int, str, list[dict] | None]:
     return 0, "", None
 
 
-def _release_page(gh: str, repo: str, *, refresh: bool) -> list[dict]:
+def _release_page(gh: str | None, repo: str, *, refresh: bool) -> list[dict] | None:
     validate_github_runner_repository(repo)
     root = Path.home() / ".cache/basaltwater/github-releases"
     path = root / f"{repo.replace('/', '@')}-{RELEASE_PAGE_SIZE}.json"
+    if not gh and (refresh or not path.exists()):
+        return None
     with resource_lock("github-releases", str(path), wait=True):
         try:
             ensure_source_directory(root, mode=0o700)
         except (OSError, ValueError):
-            return _fetch(gh, repo, "", None)[1]
+            return _fetch(gh, repo, "", None)[1] if gh else None
         checked, etag, cached = _read_cache(path, repo)
         if cached and not refresh and time.time() - checked < _TTL:
             return cached
+        if not gh:
+            return None
         etag, page = _fetch(gh, repo, etag, cached)
         try:
             write_json_atomic(str(path), dict(repo=repo, checked=int(time.time()), etag=etag, page=page),
@@ -142,12 +153,15 @@ def stage_release_pages(config: SetupConfig, build: Path) -> None:
     if config.dry_run or not (repos := _repositories(config)):
         return
     gh = shutil.which("gh")
-    if not gh:
-        return
     pages = {}
     for repo in repos:
         try:
-            pages[repo] = _release_page(gh, repo, refresh=config.deploy_latest)
+            if page := _release_page(gh, repo, refresh=config.deploy_latest):
+                pages[repo] = page
+        except GitHubRateLimit as exc:
+            # Other repositories share this quota. Still use fresh cached pages.
+            print(f"  {exc}. Using target lookups for uncached releases.")
+            gh = None
         except (OSError, ValueError, ResourceLockSafetyError, subprocess.SubprocessError):
             # gh errors may include credentials or provider response bodies.
             print(f"  Controller release data unavailable for {repo}. Using the target lookup.")
