@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass
+import json
 import os
 from pathlib import Path
 import re
@@ -125,24 +126,54 @@ def _surplus_archives(keep: int) -> list[PackageArchive]:
     return surplus
 
 
-def prune_package_cache(*, dry_run: bool, pressure: bool = False) -> int:
+def prune_package_cache(
+    *, dry_run: bool, pressure: bool = False, summary: dict[str, object] | None = None,
+) -> int:
     """Prune old top-level archives after retaining complete cached versions."""
     if not dry_run and os.geteuid() != 0:
         raise RuntimeError("Package-cache removal must run as root through the setup step")
+    def report(text: str) -> None:
+        if summary is None:
+            print(text)
+
+    def capacity() -> tuple[int | None, bool | None]:
+        try:
+            stats = os.statvfs(PACKAGE_CACHE)
+        except OSError:
+            return None, None
+        free = max(0, stats.f_bavail * stats.f_frsize)
+        low = free < PRESSURE_TARGET_BYTES or (stats.f_files > 0 and stats.f_favail < PRESSURE_MIN_INODES)
+        return free, low
+
     if not _cache_available():
-        print("  Pacman package cache absent; nothing to prune")
+        report("  Pacman package cache absent; nothing to prune")
+        if summary is not None:
+            summary.update(reclaimed_bytes=0, archive_count=0, free_bytes=None, disk_pressure=False,
+                           warnings=["Pacman package cache is absent"])
         return 0
     if _package_transaction_active():
-        print("  Pacman cache cleanup deferred: a package transaction lock is present; retry on a later setup run")
+        report("  Pacman cache cleanup deferred: a package transaction lock is present; retry on a later setup run")
+        if summary is not None:
+            free, pressure = capacity()
+            summary.update(reclaimed_bytes=0, archive_count=0, free_bytes=free, disk_pressure=pressure or False,
+                           warnings=["Pacman cache cleanup deferred by an active package transaction"])
         return 0
     if pressure and not _under_pressure():
-        print("  Pacman cache: sufficient capacity; pressure cleanup skipped")
+        report("  Pacman cache: sufficient capacity; pressure cleanup skipped")
+        if summary is not None:
+            free, low = capacity()
+            summary.update(reclaimed_bytes=0, archive_count=0, free_bytes=free, disk_pressure=low or False,
+                           warnings=[])
         return 0
     keep = PRESSURE_KEEP_VERSIONS if pressure else KEEP_VERSIONS
     age = PRESSURE_MIN_AGE_DAYS if pressure else MIN_AGE_DAYS
     surplus = _surplus_archives(keep)
     if not surplus:
-        print("  Pacman cache: no old surplus downloads to prune")
+        report("  Pacman cache: no old surplus downloads to prune")
+        if summary is not None:
+            free, low = capacity()
+            summary.update(reclaimed_bytes=0, archive_count=0, free_bytes=free, disk_pressure=low or False,
+                           warnings=[])
         return 0
     try:
         query = run_captured(["/usr/bin/pacman", "-Q"], env=_ENVIRONMENT, timeout=30, max_bytes=_INVENTORY_LIMIT)
@@ -185,7 +216,7 @@ def prune_package_cache(*, dry_run: bool, pressure: bool = False) -> int:
         if pressure and not archive.path.name.endswith(".sig") and not _under_pressure():
             continue
         if not _cache_available() or _package_transaction_active():
-            print("  Pacman cache cleanup deferred: cache or transaction state changed")
+            report("  Pacman cache cleanup deferred: cache or transaction state changed")
             break
         try:
             current = archive.path.lstat()
@@ -201,8 +232,15 @@ def prune_package_cache(*, dry_run: bool, pressure: bool = False) -> int:
         removed_bytes += current.st_size
     count = len(eligible) if dry_run else removed
     size = sum(archive.info.st_size for archive in eligible.values()) if dry_run else removed_bytes
-    print(f"  Pacman cache: {'would remove' if dry_run else 'removed'} {count} old archive/signature files "
-          f"({size:,} bytes); keeping {keep} versions and {age} days (plus installed versions)")
+    report(f"  Pacman cache: {'would remove' if dry_run else 'removed'} {count} old archive/signature files "
+           f"({size:,} bytes); keeping {keep} versions and {age} days (plus installed versions)")
+    if summary is not None:
+        free, low = capacity()
+        archive_count = sum(not archive.path.name.endswith(".sig") for archive in eligible.values()) if dry_run else sum(
+            not path.name.endswith(".sig") for path in removed_archives
+        )
+        summary.update(reclaimed_bytes=size, archive_count=archive_count, free_bytes=free,
+                       disk_pressure=low or False, warnings=[])
     return count
 
 
@@ -262,12 +300,19 @@ def main() -> int:
     mode.add_argument("--apply", action="store_true")
     mode.add_argument("--dry-run", action="store_true")
     parser.add_argument("--pressure", action="store_true", help="Below 2 GiB or 10,000 free inodes, keep one version and seven days")
+    parser.add_argument("--json", action="store_true", help="Emit a machine-readable cleanup summary")
     args = parser.parse_args()
+    summary: dict[str, object] | None = {} if args.json else None
     try:
-        prune_package_cache(dry_run=not args.apply, pressure=args.pressure)
+        prune_package_cache(dry_run=not args.apply, pressure=args.pressure, summary=summary)
     except (OSError, RuntimeError, ValueError) as exc:
-        print(f"Error: {exc}")
+        if summary is None:
+            print(f"Error: {exc}")
+        else:
+            print(json.dumps({"failures": [str(exc)]}, sort_keys=True))
         return 1
+    if summary is not None:
+        print(json.dumps(summary, sort_keys=True))
     return 0
 
 

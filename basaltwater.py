@@ -110,6 +110,7 @@ from lib.display import (
 )
 from lib.interactive_shell import run_interactive_shell
 from lib.notifications import validate_notification_args
+from lib.notification_cli import add_notify_subparser, run_notify_command
 from lib.orchestrator_bootstrap import LAUNCHER_NAME, run_orchestrator_bootstrap
 from lib.plugin_registry import (
     format_system_type_help,
@@ -204,6 +205,7 @@ def _build_basaltwater_epilog() -> str:
     maintenance github ...      Audit/prune GitHub releases, artifacts, and caches
     network [subcommand]        Manage generic network inventory profiles
     local [subcommand]          Maintain this local Debian system
+    notify [subcommand]         Manage local notifications, delivery and trust
     firmware audit|update       Audit or deliberately update local firmware
     kiosk status|doctor|start|stop|restart Inspect or control the local Proxmox kiosk
     proxmox [subcommand]        Manage Proxmox hosts and containers (interactive shell with no args)
@@ -744,6 +746,7 @@ def create_basaltwater_parser(*, _command: str | None = None) -> Tuple[argparse.
     add_network_subparser(subparsers)
     add_batch_subparser(subparsers)
     add_local_subparser(subparsers)
+    add_notify_subparser(subparsers)
     add_desktop_subparser(subparsers)
     add_firmware_subparser(subparsers)
     add_proxmox_subparser(subparsers)
@@ -2826,6 +2829,8 @@ def _dispatch_command(args: argparse.Namespace, parser: argparse.ArgumentParser)
         return run_tool_upgrade_command(args)
     elif args.command == "network":
         return run_network_command(args)
+    elif args.command == "notify":
+        return run_notify_command(args)
     elif args.command == "local":
         if args.local_command != "cachyos-doctor" and not confirm_unsupported_environment("local maintenance"):
             return 1

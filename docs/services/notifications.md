@@ -53,7 +53,7 @@ next to each HTTPS webhook.
 
 The local `agent_cachyos` profile supports webhook notifications for setup
 completion and failure, including setup repeated by `refresh`. It rejects
-`mailbox` and does not install scheduled maintenance/security notification jobs.
+`mailbox`. The optional weekly cleanup service also uses these destinations.
 Include targets in your initial selection:
 
 ```fish
@@ -70,6 +70,85 @@ local selection and receipt; displayed refresh commands redact URLs. Use
 `refresh`, rather than generic remote-host `patch`, `info`, or `cmd`, to retain
 or change that selection. See [CachyOS notification maintenance](../workstations/cachyos-refresh.md#webhook-notifications)
 for adding targets to an existing setup, disabling delivery, and replacing targets.
+
+## Manage notifications on the sender
+
+Run these commands on the configured machine. On CachyOS use the desktop
+account. On Debian use root for changes and run status as the account that
+sent the event. Each account has a separate delivery history and retry queue.
+Updates on a Debian sender do not edit an independent controller's saved
+setup. Keep that controller in sync before deploying again.
+
+```bash
+basaltw notify list
+basaltw notify status
+basaltw notify trust list
+basaltw notify test --probe-only
+basaltw notify test 1
+```
+
+Numbers come from the current list. The first three commands work offline.
+Status shows each target's last success, failure category and time, pending
+count and the total number discarded by this account. A TLS probe verifies
+the origin with no HTTP request to the webhook, bearer token or event.
+It skips mailboxes and HTTP. A missing hash-pinned CA can still require
+downloading the public PEM. A probe never enrolls a first-use LAN pin.
+
+**A test without `--probe-only` sends a real event.** Omit the number to test
+all enabled destinations. Tests bypass severity and event filters, respect
+disabled destinations and global `off`, and can enroll a LAN CA like setup.
+They are not queued. Treat acceptance as transport evidence only.
+
+```bash
+basaltw notify add web-panel
+basaltw notify replace 1 webhook
+basaltw notify filter 1 'maintenance.*' 'security.*' setup
+basaltw notify disable 1
+basaltw notify enable 1
+basaltw notify filter 1 '*'
+basaltw notify remove 1
+basaltw notify trust renew 2 --sha256 HASH
+```
+
+These are independent examples. Recheck numbers after edits. Add and replace
+prompt for the target, keeping URLs out of command history. Supported kinds
+are `webhook`, `web-panel`, `lan-panel` and, on Debian, `mailbox`. A filter
+allows exact event types and prefixes ending in `*`. Use the job name for
+events without a separate type. Filters apply in addition to the delivery
+level. Replacement through this command retains the previous filter.
+The weekly report uses `maintenance.cachyos.cleanup` and a failed CachyOS
+package upgrade uses `maintenance.cachyos.update`.
+
+For renewal, obtain the **PEM file** SHA-256 independently from the panel
+console. The displayed certificate fingerprint hashes DER and differs from
+the PEM file hash. Renewal verifies the download and the HTTPS listener before
+changing that saved target to an explicit pin. Other targets and the system
+trust store stay unchanged.
+
+### Retry interrupted deliveries
+
+Setup with notification targets installs a five-minute systemd timer on
+supported hosts. The CachyOS user timer runs during the desktop session.
+Debian schedules separate root and configured-account workers. Run
+`basaltw notify flush` for due events or `basaltw notify flush --force` to
+retry early. Both commands can deliver real events. Each pass attempts up to
+ten events with increasing delays capped at an hour.
+
+After immediate retries, connection errors and retryable HTTP responses
+queue the failed webhook only. TLS errors, permanent HTTP failures and mail
+are excluded. Retries preserve event IDs. Receivers should deduplicate them.
+The next accepted panel event can report previous failures to that same
+panel. Delivery history does not rewrite the original setup receipt.
+
+Private delivery state contains event payloads, which can include sensitive
+details. The queue stores destination hashes without copying receiver URLs.
+It holds at most 100 events of up to 128 KiB each. The worker drops expired
+events after seven days and rejects changed destinations or TLS settings.
+Disabled or filtered events wait until allowed or expired. A newer event with
+the same type and deduplication key supersedes a pending one. The queue lives
+in `notification-delivery/delivery.json` under the CachyOS setup state,
+Debian root's `/var/lib/basaltwater`, or the Debian user's
+`~/.local/state/basaltwater`.
 
 ## Send notifications to a Basaltwater web panel
 

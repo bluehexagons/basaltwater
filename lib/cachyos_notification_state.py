@@ -35,13 +35,17 @@ def _path() -> Path:
     return path
 
 
-def _configuration(config: SetupConfig) -> tuple[int, str]:
+def _configuration(config: SetupConfig, event_type: str = "setup") -> tuple[int, str]:
+    from lib.notification_delivery import allowed, routes
+
+    rules = routes()
     targets = parse_notification_args(
         config.notify_specs, config.notification_level,
         strict_https=config.notification_strict_https, ca_file=config.notification_ca_file,
     )
     # Match future observations to this selection without persisting endpoint
     # paths, query secrets, tokens, or exception output in the receipt.
+    targets = [target for target in targets if allowed(rules, target, event_type)]
     canonical = sorted((target.type, target.target, target.level,
                         None if target.implicit_tls else target.strict_https) for target in targets)
     payload = [canonical, config.notification_ca_file] if config.notification_ca_file else canonical
@@ -50,6 +54,7 @@ def _configuration(config: SetupConfig) -> tuple[int, str]:
 
 def record_notification_result(
     config: SetupConfig, *, success: bool, delivered: bool, failures: set[WebhookFailure] | None = None,
+    event_type: str = "setup",
 ) -> None:
     """Save aggregate delivery evidence without changing successful setup state."""
     if config.dry_run or is_dry_run() or not config.notify_specs:
@@ -59,9 +64,9 @@ def record_notification_result(
     validate_cachyos_config(config)
     if type(success) is not bool or type(delivered) is not bool:
         raise ValueError("Notification outcomes must be boolean")
-    count, digest = _configuration(config)
+    count, digest = _configuration(config, event_type)
     level = normalize_notification_level(config.notification_level)
-    suppressed = level == "off" or (success and level in {"warning", "error"})
+    suppressed = not count or level == "off" or (success and level in {"warning", "error"})
     delivery = "failed" if not delivered else "suppressed" if suppressed else "delivered"
     failure_categories = (
         sorted(WebhookFailure(reason) for reason in (failures or {WebhookFailure.UNKNOWN}))
@@ -74,6 +79,7 @@ def record_notification_result(
     _path()
     write_json_atomic(str(path), {
         "schema_version": 2,
+        **({"event_type": event_type} if event_type != "setup" else {}),
         "recorded_at": datetime.now(timezone.utc).isoformat(timespec="microseconds"),
         "configuration_digest": digest,
         "target_count": count,
@@ -99,9 +105,11 @@ def collect_notification_health(config: SetupConfig) -> tuple[str, str]:
             raise ValueError("Invalid notification receipt schema")
         if value["schema_version"] == 2:
             fields.add("failure_categories")
+            if value.get("event_type") == "maintenance.cachyos.update" and value.get("setup_succeeded") is False:
+                fields.add("event_type")
         if (set(value) != fields
                 or type(value["setup_succeeded"]) is not bool
-                or type(value["target_count"]) is not int or not 1 <= value["target_count"] <= 4096
+                or type(value["target_count"]) is not int or not 0 <= value["target_count"] <= 4096
                 or value["delivery"] not in {"delivered", "failed", "suppressed"}
                 or not isinstance(value["configuration_digest"], str)
                 or not re.fullmatch(r"[0-9a-f]{64}", value["configuration_digest"])
@@ -117,7 +125,7 @@ def collect_notification_health(config: SetupConfig) -> tuple[str, str]:
         recorded = datetime.fromisoformat(value["recorded_at"])
         if recorded.tzinfo is None or recorded > datetime.now(timezone.utc):
             raise ValueError("Invalid notification receipt timestamp")
-        count, digest = _configuration(config)
+        count, digest = _configuration(config, value.get("event_type", "setup"))
         if value["configuration_digest"] != digest or value["target_count"] != count:
             return "deferred", "Last webhook receipt belongs to a different target selection or policy; current delivery is unverified."
         # During a new setup the doctor runs before its notification. A prior
@@ -135,9 +143,13 @@ def collect_notification_health(config: SetupConfig) -> tuple[str, str]:
             if recorded < completed:
                 return "deferred", "Webhook receipt predates the latest completed setup; its notification delivery is unverified."
         if value["delivery"] == "suppressed":
+            if not count:
+                return "deferred", "Setup notifications suppressed by destination filters."
             if not value["setup_succeeded"] or level not in {"warning", "error"}:
                 raise ValueError("Inconsistent notification receipt")
             return "deferred", "Latest successful setup notification suppressed by delivery level; no receiver delivery attempted."
+        if not count:
+            raise ValueError("No eligible destinations")
         if value["delivery"] == "failed":
             if failures == {WebhookFailure.CERTIFICATE_WARNING}:
                 return "deferred", f"Warning: Last setup webhook delivery incomplete. {webhook_failure_guidance(failures)}"

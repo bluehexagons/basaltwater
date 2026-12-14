@@ -87,6 +87,18 @@ class PackageCleanupTests(unittest.TestCase):
         self.assertEqual(sorter.args[0], [cleanup.PACSORT, "--files", "--reverse", "--null"])
         self.assertNotIn(partial.name.encode(), sorter.kwargs["input_data"])
 
+    def test_summary_counts_archives_bytes_remaining_space_and_pressure(self):
+        old = self.archive("example-1.0-1-x86_64.pkg.tar.zst", age=15)
+        (self.cache / (old.name + ".sig")).write_text("signature")
+        summary = {}
+        with patch.object(cleanup.os, "statvfs", return_value=SimpleNamespace(
+                f_bavail=3072, f_frsize=1024**2, f_files=20000, f_favail=19000)):
+            cleanup.prune_package_cache(dry_run=False, summary=summary)
+        self.assertEqual(summary["archive_count"], 1)
+        self.assertGreater(summary["reclaimed_bytes"], 0)
+        self.assertEqual(summary["free_bytes"], 3072 * 1024**2)
+        self.assertFalse(summary["disk_pressure"])
+
     def test_retains_two_distinct_complete_versions_per_architecture(self):
         old = self.archive("example-1.0-1-x86_64.pkg.tar.zst", surplus=False)
         retained = [self.archive(name, surplus=False) for name in (

@@ -258,7 +258,9 @@ def extend_package_steps(config: SetupConfig, steps: list[tuple[str, StepFunc]])
         steps.append(("Installing custom flatpak packages", install_flatpak_packages))
 
     if config.notify_specs:
+        from common.notification_retry import configure_notification_retry
         steps.append(("Installing mail utilities for notifications", install_mail_utils))
+        steps.append(("Scheduling notification retries", configure_notification_retry))
 
 
 def extend_agent_steps(config: SetupConfig, steps: list[tuple[str, StepFunc]]) -> None:

@@ -18,11 +18,12 @@ stage=$(mktemp -d "$target.XXXXXXXX")
 trap 'rm -rf --one-file-system -- "$stage"' EXIT
 install -Dm644 -t "$stage/lib" lib/*.py
 install -Dm644 -t "$stage/common" common/cachyos_cleanup.py
-install -Dm644 -t "$stage/common/service_tools" common/service_tools/user_cache_{launcher,maintenance}.py
+install -Dm644 -t "$stage/common/service_tools" common/service_tools/{user_cache_launcher,user_cache_maintenance,cachyos_weekly_maintenance}.py
 touch "$stage/.managed"
 chmod 755 "$stage"
 python3 -I "$stage/common/cachyos_cleanup.py" --dry-run
 python3 -I "$stage/common/service_tools/user_cache_launcher.py" --user "$SUDO_USER" --dry-run
+python3 -I "$stage/common/service_tools/cachyos_weekly_maintenance.py" --help >/dev/null
 systemd-analyze verify "scripts/cachyos-cleanup/$unit.service" "scripts/cachyos-cleanup/$unit.timer"
 if [[ -d $target ]]; then
     mv --exchange --no-copy -T "$stage" "$target"

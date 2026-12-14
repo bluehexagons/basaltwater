@@ -103,8 +103,9 @@ failures. HTTPS verifies certificates and hostnames by default. Use
 `--notification-ca-file PATH` to enable verification with an additional CA.
 Use `--notification-allow-unverified-https` to override a saved strict setting.
 Use `--notification-ca-file ''` in the same command to clear a saved CA bundle.
-To replace or remove targets, run a full explicit `setup` with the desired
-software/access selection and new targets, or omit `--notify` to remove them.
+Use [local notification management](../services/notifications.md#manage-notifications-on-the-sender)
+to replace, filter, disable or remove a destination without repeating setup.
+Run `basaltw notify test --probe-only` for a credential-free HTTPS check.
 
 Targets, including any credentials in the URL, are retained in the user-owned
 `0600` `last-setup.json` and `last-report.json`; keep both private. A receiver

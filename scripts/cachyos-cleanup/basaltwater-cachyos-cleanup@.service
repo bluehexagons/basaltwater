@@ -5,9 +5,8 @@ ConditionPathExists=/usr/bin/pacman
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/python3 -I /usr/local/lib/basaltwater-cachyos-cleanup/common/service_tools/user_cache_launcher.py --user %i
-ExecStart=/usr/bin/python3 -I /usr/local/lib/basaltwater-cachyos-cleanup/common/cachyos_cleanup.py --apply
-TimeoutStartSec=1h
+ExecStart=/usr/bin/python3 -I /usr/local/lib/basaltwater-cachyos-cleanup/common/service_tools/cachyos_weekly_maintenance.py --user %i
+TimeoutStartSec=2h
 Nice=15
 IOSchedulingClass=idle
 NoNewPrivileges=yes

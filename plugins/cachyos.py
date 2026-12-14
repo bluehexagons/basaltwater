@@ -97,5 +97,8 @@ def build_cachyos_steps(config: SetupConfig) -> list[tuple[str, StepFunc]]:
     # leaving the caller the requested window when setup returns.
     if config.install_ssh is not None:
         steps.append(("Configuring selected workstation SSH access", configure_ssh))
+    if config.notify_specs:
+        from common.notification_retry import configure_notification_retry
+        steps.append(("Scheduling notification retries", configure_notification_retry))
     steps.append(("Saving successful local setup for basaltw refresh", save_cachyos_setup))
     return steps

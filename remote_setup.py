@@ -234,6 +234,7 @@ def _send_setup_notification(
     strict_https: object = None,
     ca_file: object = None,
     webhook_failures: set[WebhookFailure] | None = None,
+    event_type: str = "setup",
 ) -> bool:
     """Send the setup result and make best-effort delivery failures visible."""
     failures = webhook_failures if webhook_failures is not None else set()
@@ -249,6 +250,7 @@ def _send_setup_notification(
             strict_https=strict_https,
             ca_file=ca_file,
             webhook_failures=failures,
+            event_type=event_type,
         )
     except Exception:
         # Delivery must neither fail a completed setup nor mask its original
@@ -770,7 +772,8 @@ def _run_configured_setup_locked(config: SetupConfig, args: argparse.Namespace) 
     return 0
 
 
-def _send_cachyos_setup_notification(config: SetupConfig, *, success: bool, errors: list[str] | None = None) -> None:
+def _send_cachyos_setup_notification(config: SetupConfig, *, success: bool, errors: list[str] | None = None,
+                                     event_type: str = "setup") -> None:
     """Deliver and record the local result without changing the setup outcome."""
     try:
         host = socket.gethostname()
@@ -784,11 +787,13 @@ def _send_cachyos_setup_notification(config: SetupConfig, *, success: bool, erro
         strict_https=config.notification_strict_https,
         ca_file=config.notification_ca_file,
         webhook_failures=webhook_failures,
+        event_type=event_type,
     )
     try:
         from lib.cachyos_notification_state import record_notification_result
 
-        record_notification_result(config, success=success, delivered=delivered, failures=webhook_failures)
+        record_notification_result(config, success=success, delivered=delivered, failures=webhook_failures,
+                                   event_type=event_type)
     except Exception:
         print("  ⚠ Could not record webhook delivery metadata; setup outcome retained.", file=sys.stderr)
 
@@ -844,18 +849,22 @@ def _run_cachyos_setup_locked(config: SetupConfig) -> int:
         return 0
 
     current_step = "Checking workstation prerequisites"
+    from common.cachyos_steps import upgrade_cachyos_packages
+    current_function = None
     try:
         with _show_setup_step(current_step):
             preflight_cachyos(config)
             steps = get_steps_for_system_type(config)
         for index, (name, function) in enumerate(steps, 1):
             current_step = name
+            current_function = function
             with _show_setup_step(name, (index, len(steps))):
                 function(config)
     except Exception as exc:
         if config.notify_specs:
             _send_cachyos_setup_notification(
                 config, success=False,
+                event_type="maintenance.cachyos.update" if current_function is upgrade_cachyos_packages else "setup",
                 # Do not forward arbitrary command output or personal
                 # paths/credentials in a setup exception to the receiver.
                 errors=[f"{current_step} failed ({type(exc).__name__}); inspect local setup output."],

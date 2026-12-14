@@ -91,6 +91,25 @@ If removal is interrupted, inspect the published ZIP and remaining files
 before planning another batch. Extract into a fresh directory for recovery.
 Review screenshots and logs for private details before sharing them.
 
+## Maintenance notifications
+
+When saved workstation notification targets are configured, weekly maintenance
+sends a summary with estimated user-cache space reclaimed, reclaimed pacman
+archive bytes and count, remaining cache and home filesystem space, disk
+pressure, warnings and failures. It counts verified development evidence ZIPs
+modified in the last seven days without including their names or contents.
+The inventory is a lower bound. It spends up to 15 seconds checking recent
+ZIP contents against the manifest and skips incomplete or oversized indexes.
+Failed package upgrades use the setup notification policy. Weekly delivery runs
+as the signed-in desktop account and reads that account's saved targets. The
+privileged package-cache cleanup never reads those settings or accesses a
+user-controlled notification target. Notification delivery is best effort;
+inspect the corresponding systemd journal and pacman output for the authoritative
+operation result. The weekly notifier runs from the desktop account's
+`~/.local/share/basaltwater` checkout, so update that checkout before reinstalling
+the root-owned timer after a Basaltwater update. If the checkout is unavailable,
+cleanup still runs and the notification is skipped.
+
 ## Choose a topic
 
 <a id="privileged-checks-from-an-agent"></a>

@@ -252,6 +252,7 @@ class NotificationSender:
     def __init__(
         self, configs: list[NotificationConfig], logger: Optional[Logger] = None, *,
         webhook_failures: set[WebhookFailure] | None = None,
+        replay: bool = False, test: bool = False,
     ):
         """Initialize notification sender.
         
@@ -263,6 +264,8 @@ class NotificationSender:
         self.configs = configs
         self.logger = logger
         self.webhook_failures = webhook_failures
+        self.replay = replay
+        self.test = test
     
     def send(self, notification: Notification) -> bool:
         """Send notification to all configured targets.
@@ -274,13 +277,30 @@ class NotificationSender:
         if not self.configs:
             return True
 
+        from lib import notification_delivery as delivery
+
+        try:
+            rules = delivery.routes()
+        except (OSError, RuntimeError, ValueError):
+            if self.logger:
+                log_event(self.logger, "Notification filters unavailable, skipping delivery", level=ERROR)
+            return False
+        try:
+            saved = {delivery.key(item) for item in delivery.saved_targets()}
+        except (OSError, RuntimeError, ValueError):
+            saved = set()
         all_succeeded = True
         eligible_count = 0
         suppressed_levels: set[NotificationLevel] = set()
         for config in self.configs:
+            tracked = False
+            category = None
+            retryable = False
             try:
                 validate_notification_config(config)
-                if not _should_deliver(notification, config.level):
+                if not self.test and not delivery.allowed(rules, config, notification.event_type or notification.job):
+                    continue
+                if not self.test and not _should_deliver(notification, config.level):
                     # Check trust and reachability before the first alert.
                     if (notification.job == "setup" and config.level != "off"
                             and (config.has_panel_pin or config.auto_enroll)):
@@ -288,13 +308,22 @@ class NotificationSender:
                     suppressed_levels.add(config.level)
                     continue
                 eligible_count += 1
+                tracked = self.replay or self.test or delivery.key(config) in saved
+                outgoing = notification
+                if tracked:
+                    try:
+                        outgoing = delivery.with_recovery(config, notification)
+                    except (OSError, ValueError, RuntimeError, KeyError, TypeError, AttributeError):
+                        if self.logger:
+                            log_event(self.logger, "Notification history unavailable", level=WARNING)
                 if config.type in ("webhook", "web-panel"):
                     self._send_webhook(
                         config.target,
-                        notification,
+                        outgoing,
                         strict_https=config.strict_https,
                         ca_file=config.ca_file,
                         automatic=config.auto_enroll,
+                        replay=self.replay,
                     )
                 elif config.type == "mailbox":
                     self._send_mailbox(config.target, notification)
@@ -302,6 +331,10 @@ class NotificationSender:
                 all_succeeded = False
                 category = _classify_webhook_failure(e)
                 if config.type in ("webhook", "web-panel"):
+                    cause = e.__cause__ or e
+                    retryable = category == WebhookFailure.CONNECTION or (
+                        isinstance(cause, urllib.error.HTTPError) and cause.code in _WEBHOOK_RETRYABLE_STATUS_CODES
+                    )
                     if config.implicit_tls and category == WebhookFailure.CERTIFICATE:
                         category = WebhookFailure.CERTIFICATE_WARNING
                     if self.webhook_failures is not None:
@@ -318,6 +351,12 @@ class NotificationSender:
                             WebhookFailure.CERTIFICATE, WebhookFailure.CERTIFICATE_WARNING,
                         } else str(e)),
                     )
+            if tracked:
+                try:
+                    delivery.record(config, notification, category, retryable=retryable, replay=self.replay)
+                except (OSError, RuntimeError, ValueError, TypeError, KeyError, AttributeError):
+                    if self.logger:
+                        log_event(self.logger, "Could not save notification outcome or retry", level=WARNING)
 
         if eligible_count == 0 and suppressed_levels and self.logger:
             log_event(
@@ -341,11 +380,12 @@ class NotificationSender:
         strict_https: bool | None = None,
         ca_file: str | None = None,
         automatic: bool = False,
+        replay: bool = False,
     ) -> None:
         """Send webhook notification via HTTP POST."""
         request_url, bearer_token, digest = _webhook_request_target(url)
         panel_tls = _panel_context_for_target(
-            request_url, digest, enroll=notification.job == "setup", automatic=automatic,
+            request_url, digest, enroll=(notification.job == "setup" or self.test) and not replay, automatic=automatic,
         )
         data = json.dumps(notification.to_dict()).encode('utf-8')
         headers = {
@@ -356,7 +396,7 @@ class NotificationSender:
         if bearer_token is not None:
             headers['Authorization'] = f'Bearer {bearer_token}'
 
-        attempts = len(_WEBHOOK_RETRY_DELAYS_SECONDS) + 1
+        attempts = 1 if replay else len(_WEBHOOK_RETRY_DELAYS_SECONDS) + 1
         for attempt in range(attempts):
             request = urllib.request.Request(
                 request_url,
@@ -918,6 +958,7 @@ def send_setup_notification(
     ca_file: object = None,
     *,
     webhook_failures: set[WebhookFailure] | None = None,
+    event_type: str = "setup",
 ) -> bool:
     """Send a notification summarizing setup results.
 
@@ -958,6 +999,9 @@ def send_setup_notification(
         status = "error"
         subject = f"Setup failed: {system_type} on {identifier}"
         message = f"Setup of {system_type} on {identifier} failed."
+        if event_type == "maintenance.cachyos.update":
+            subject = f"CachyOS update failed on {identifier}"
+            message = "The workstation package upgrade failed. Check the local pacman output before retrying setup."
 
     details_parts = [f"System type: {system_type}", f"Host: {host}"]
     if friendly_name:
@@ -976,7 +1020,7 @@ def send_setup_notification(
         message=message,
         details=details,
         logger=logger,
-        event_type="setup",
+        event_type=event_type,
         state="success" if success else "firing",
         dedup_key=f"setup:{system_type}:{host}",
         webhook_failures=webhook_failures,
