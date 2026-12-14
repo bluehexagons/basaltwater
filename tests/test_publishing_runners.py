@@ -141,7 +141,12 @@ class PublishingRunnerTests(unittest.TestCase):
             with file_lock(self.manager.store.root / f"runners-{self.key}.lock"):
                 dispatch_waiting(self.manager)
                 self.https.assert_not_called()
-            work(self.manager, queue="runners")
+            with patch("lib.publishing_worker.os.geteuid", return_value=0):
+                with self.assertRaisesRegex(RuntimeError, "non-root"):
+                    work(self.manager, queue="runners")
+            self.https.assert_not_called()
+            with patch("lib.publishing_worker.os.geteuid", return_value=1000):
+                work(self.manager, queue="runners")
             self.assertEqual([j["state"] for j in self.pool()["jobs"]], ["waiting", "waiting", "queued"])
             self.runs = [{"id": 77, "status": "in_progress"}]
             self.response.read.return_value = b'{"workflow_run_id": 78}'
