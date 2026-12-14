@@ -84,6 +84,17 @@ def validate_mirror_remote(name: str) -> None:
         raise ValueError("Gogs mirror remote must be a safe name other than 'origin'")
 
 
+def check_git_environment() -> None:
+    """Keep Git writes, certificate checks and the recovery cache in scope."""
+    for key in (
+        "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE",
+        "GIT_CONFIG", "GIT_SSL_NO_VERIFY", "GIT_SSL_CAINFO", "GIT_SSL_CAPATH",
+        "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    ):
+        if os.environ.get(key):
+            raise ValueError(f"Unset {key} before running Gogs repository operations")
+
+
 def trusted_ca_path(repository: str, path: str) -> str:
     """Accept a durable, operator-supplied PEM outside version-controlled files."""
     source = Path(path).expanduser().resolve()
@@ -122,6 +133,21 @@ def _run(
 
 def _git(repository: str, arguments: StrList) -> subprocess.CompletedProcess[str]:
     return _run(["git", "-C", repository, *arguments])
+
+
+def _validate_transport(repository: str, url: str) -> None:
+    """Check the effective destination without opening a network connection."""
+    resolved = _git(repository, ["ls-remote", "--get-url", url]).stdout
+    if resolved.removesuffix("\n") != url:
+        raise ValueError("Remove the matching Git URL rewrite before configuring this clone")
+    result = subprocess.run(
+        ["git", "-C", repository, "config", "--bool", "--get-urlmatch", "http.sslVerify", url],
+        check=False, capture_output=True, text=True, timeout=60,
+    )
+    if result.returncode == 1:
+        return
+    if result.returncode != 0 or result.stdout.strip() != "true":
+        raise ValueError("Enable Git HTTPS certificate verification before configuring this clone")
 
 
 def _read_git_config_values(
@@ -515,7 +541,7 @@ def configure_github_gogs_repository(
     mirror_remote: str = "gogs",
     track_patterns: StrList | None = None,
     combined_push: bool = True,
-    write_lfsconfig: bool = True,
+    write_lfsconfig: bool = False,
     ca_cert: str | None = None,
     keyring_user: str | None = None,
     dry_run: bool = False,
@@ -539,10 +565,7 @@ def configure_github_gogs_repository(
     if keyring_user is not None and not validate_username(keyring_user.lower()):
         raise ValueError("Provide a valid Gogs account with --username")
     patterns = _validate_tracking_patterns(track_patterns or [])
-    if os.environ.get("GIT_CONFIG"):
-        raise ValueError(
-            "GIT_CONFIG redirects Git config writes; unset it before configuring"
-        )
+    check_git_environment()
 
     discovered_root = _git(root, ["rev-parse", "--show-toplevel"]).stdout.strip()
     if os.path.realpath(discovered_root) != root:
@@ -564,6 +587,12 @@ def configure_github_gogs_repository(
     lfs_url = f"{gogs}/info/lfs"
     lfsconfig_path = os.path.join(root, ".lfsconfig")
     config_target = _git_config_target(root)
+    for url in (github, gogs, lfs_url):
+        _validate_transport(root, url)
+    for remote in ("origin", mirror_remote):
+        for setting in _read_git_config_values(root, f"remote.{remote}.mirror"):
+            if setting.lower() not in {"false", "no", "off", "0"}:
+                raise ValueError("Disable Git mirror mode before configuring explicit pushes")
     _validate_push_url_configuration(
         root,
         config_target,

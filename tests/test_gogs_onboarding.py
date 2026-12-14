@@ -11,7 +11,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
-from unittest.mock import Mock, call, patch
+from unittest.mock import call, patch
 from urllib.error import HTTPError
 from urllib.parse import parse_qs
 
@@ -229,12 +229,31 @@ class TestGogsSetupCommand(unittest.TestCase):
 
     def test_argument_rejection_precedes_secrets_and_effects(self):
         for options in (("--default-branch", "../wrong"), ("--token-stdin",),
-                        ("--create-private", "--write-lfsconfig"), ("--password-stdin",)):
+                        ("--create-private", "--write-lfsconfig"), ("--password-stdin",),
+                        ("--keyring", "--write-lfsconfig")):
             with self.subTest(options=options), patch.object(GogsClient, "authenticate") as auth:
                 code, result = self.invoke(*options)
                 self.assertEqual(code, 2)
                 self.assertEqual(result["effect"], "none")
                 auth.assert_not_called()
+
+    def test_unsafe_transport_stops_before_authentication_or_remote_setup(self):
+        for key, value in (
+            ("url.https://redirect.invalid/.insteadOf", "https://github.com/"),
+            ("http.sslVerify", "false"),
+            (f"http.{GOGS}/info/lfs.sslVerify", "false"),
+            ("remote.origin.mirror", "true"),
+            ("remote.gogs.mirror", "true"),
+        ):
+            with self.subTest(key=key), patch.object(GogsClient, "authenticate") as auth:
+                self.git("config", key, value)
+                before = self.git("config", "--local", "--list")
+                code, result = self.invoke("--keyring", "--create-private", "--seed")
+                self.assertEqual((code, result["effect"]), (2, "none"))
+                self.assertNotIn("redirect.invalid", str(result))
+                self.assertEqual(self.git("config", "--local", "--list"), before)
+                auth.assert_not_called()
+                self.git("config", "--unset", key)
 
     def test_branch_change_only_when_needed_and_read_back(self):
         refs = {"refs/heads/main": "a" * 40}
@@ -243,11 +262,25 @@ class TestGogsSetupCommand(unittest.TestCase):
             patch.object(GogsClient, "authenticate", return_value=False),
             patch.object(GogsClient, "ensure_private", return_value=False),
             patch.object(GogsClient, "set_default_branch") as change,
+            patch.object(GogsClient, "default_branch", return_value="main"),
             patch("lib.gogs_cli.published_refs", side_effect=[PublishedRefs(None, refs), main, main]),
         ):
             self.assertEqual(self.invoke("--default-branch", "main")[0], 0)
             self.assertEqual(self.invoke("--default-branch", "main")[0], 0)
         change.assert_called_once_with("main", password_stdin=False)
+
+    def test_unchanged_server_setting_fails_even_when_git_head_is_correct(self):
+        with (
+            patch.object(GogsClient, "authenticate", return_value=False),
+            patch.object(GogsClient, "ensure_private", return_value=False),
+            patch.object(GogsClient, "default_branch", return_value="master"),
+            patch.object(GogsClient, "set_default_branch") as change,
+            patch("lib.gogs_cli.published_refs", return_value=PublishedRefs("main", {"refs/heads/main": "a" * 40})),
+        ):
+            code, result = self.invoke("--default-branch", "main")
+        change.assert_called_once()
+        self.assertEqual((code, result["stage"]), (1, "default_branch"))
+        self.assertEqual(result["completed"], ["configure"])
 
     def test_failure_after_config_keeps_receipt_and_timeout_hides_command(self):
         with patch("lib.gogs_cli.verify_repository", side_effect=RuntimeError("refs differ")):

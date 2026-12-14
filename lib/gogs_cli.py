@@ -14,7 +14,6 @@ from urllib.parse import urlsplit
 from lib.cache import load_setup_command
 from lib.gogs_client import GogsClient
 from lib.gogs_recovery import (
-    check_git_environment,
     published_refs,
     seed_repository,
     verify_repository,
@@ -498,8 +497,8 @@ def _configure(args: argparse.Namespace, result: JSONDict) -> None:
         raise ValueError("Gogs credentials require a keyring or server setup step")
     if args.password_stdin and not args.default_branch:
         raise ValueError("--password-stdin requires --default-branch")
-    if args.write_lfsconfig and args.create_private:
-        raise ValueError("Private repository creation requires clone-local LFS configuration")
+    if args.write_lfsconfig and auth:
+        raise ValueError("Private repository setup requires clone-local LFS configuration")
     username = args.username or urlsplit(args.gogs_url).path.strip("/").split("/")[0]
     options = dict(
         mirror_remote=args.mirror_remote, track_patterns=args.track,
@@ -555,11 +554,14 @@ def _configure(args: argparse.Namespace, result: JSONDict) -> None:
         refs = published_refs(root, args.mirror_remote)
         if f"refs/heads/{args.default_branch}" not in refs.refs:
             raise RuntimeError("Publish the selected Gogs branch before making it the default")
-        if refs.default != args.default_branch:
+        if refs.default != args.default_branch or client.default_branch() != args.default_branch:
             result["effect"] = "unknown"
             client.set_default_branch(args.default_branch, password_stdin=args.password_stdin)
-            if published_refs(root, args.mirror_remote).default != args.default_branch:
-                raise RuntimeError("Gogs HEAD did not change. Check the default branch in Gogs settings")
+            if (
+                published_refs(root, args.mirror_remote).default != args.default_branch
+                or client.default_branch() != args.default_branch
+            ):
+                raise RuntimeError("Gogs HEAD and repository settings must agree on the default branch")
         result["default_branch"] = args.default_branch
         completed.append("default_branch")
     result["effect"] = "applied"
@@ -570,7 +572,6 @@ def _run_repository_command(args: argparse.Namespace) -> int:
         "schema_version": 1, "ok": False, "stage": "preflight", "effect": "none", "completed": [],
     }
     try:
-        check_git_environment()
         if args.default_branch is not None:
             validate_git_ref_name(args.default_branch)
         configure = args.gogs_command == "repo-configure"
@@ -600,6 +601,8 @@ def _run_repository_command(args: argparse.Namespace) -> int:
         print(f"Failed during {result['stage']} (effect {result['effect']}): {result['error']}", file=sys.stderr)
     elif result.get("dry_run"):
         print("Planned steps: " + ", ".join(result["steps"]))
+        if result.get("default_branch"):
+            print(f"Gogs default branch: {result['default_branch']}")
         for action in result["actions"]:
             print(f"  {action}")
     else:

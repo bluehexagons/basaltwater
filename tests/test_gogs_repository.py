@@ -32,7 +32,7 @@ def _completed(
 
 def _is_mutating(arguments: StrList) -> bool:
     if arguments[:1] == ["config"]:
-        query_options = {"--get", "--get-all", "--get-regexp"}
+        query_options = {"--get", "--get-all", "--get-regexp", "--get-urlmatch"}
         return not any(argument in query_options for argument in arguments)
     if arguments[:1] == ["remote"]:
         return len(arguments) > 1 and arguments[1] in {"add", "set-url"}
@@ -105,6 +105,10 @@ class TestConfigureRepository(unittest.TestCase):
                 return _completed(command, f"{local_config_path}\n")
             if arguments == ["remote"]:
                 return _completed(command, effective_remotes)
+            if arguments[:2] == ["ls-remote", "--get-url"]:
+                return _completed(command, f"{arguments[-1]}\n")
+            if "--get-urlmatch" in arguments:
+                return _completed(command, returncode=1)
             if arguments[:1] == ["config"] and "extensions.worktreeConfig" in arguments:
                 returncode, stdout, stderr = worktree_config_result
                 return _completed(
@@ -205,14 +209,14 @@ class TestConfigureRepository(unittest.TestCase):
         self.assertIn(
             [
                 "config",
-                "--file",
-                os.path.join(root, ".lfsconfig"),
+                "--local",
                 "--replace-all",
                 "lfs.url",
                 "https://git.example.test/team/project.git/info/lfs",
             ],
             git_arguments,
         )
+        self.assertFalse(any("--file" in action for action in git_arguments))
         self.assertIn(["lfs", "track", "assets/**"], git_arguments)
         self.assertIn(["lfs", "env"], git_arguments)
         self.assertIn(["lfs", "version"], git_arguments)
@@ -1134,7 +1138,7 @@ class TestConfigureRepository(unittest.TestCase):
             command[3:] for command in calls if command[:2] == ["git", "-C"]
         ]
         self.assertIn(
-            ["config", "--file", lfsconfig, "--replace-all", "lfs.url", expected],
+            ["config", "--local", "--replace-all", "lfs.pushurl", expected],
             git_arguments,
         )
 

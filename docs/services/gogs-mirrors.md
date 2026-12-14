@@ -55,7 +55,7 @@ Each additional step is optional.
 4. `--default-branch main` selects an existing or just-seeded Gogs branch. When
    a change is needed, Gogs requires a web login for the branch settings form.
    The command asks for the account password separately, uses an in-memory
-   session, attempts logout and checks the resulting Git HEAD. The password
+   session, attempts logout and checks both Git HEAD and the Gogs setting. The password
    is never saved. For two-factor login or an incompatible form, set the
    branch in Gogs repository settings and rerun.
 5. `--verify` performs the recovery check below.
@@ -147,8 +147,10 @@ local URL values and preserves fetch refspecs and other remote settings,
 including on fetch-only remote definitions. When a remote exists only in global
 or system config, the helper uses `remote add` to create the local remote and
 its fetch refspec. Matching inherited URLs do not make it appear to be an
-existing local remote. This check does not inspect `insteadOf` or `pushInsteadOf`
-URL rewrite rules, which remain a separate transport layer.
+existing local remote. Before authentication or configuration, the helper
+resolves both URLs and the LFS endpoint offline. It refuses matching Git URL
+rewrites, disabled certificate verification and `remote.<name>.mirror` mode.
+Explicit push URLs take precedence over Git's `pushInsteadOf` fallback.
 
 A nonempty `GIT_CONFIG` environment override stops configuration before Git is
 run because it can redirect config writes away from the validated local target.

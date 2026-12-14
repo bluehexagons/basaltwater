@@ -182,6 +182,12 @@ class GogsClient:
             raise RuntimeError("Expected a writable private Gogs repository at the requested path")
         return created
 
+    def default_branch(self) -> str:
+        repo = self._api("/repos" + self.path)
+        if not repo or not isinstance(repo.get("default_branch"), str):
+            raise RuntimeError("Gogs did not report its default branch")
+        return repo["default_branch"]
+
     def _form_token(self, path: str, action: str) -> str:
         status, page = self._request(path)
         form = _Form(action)

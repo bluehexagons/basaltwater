@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from lib.gogs_repository import (
+    check_git_environment,
     gogs_origin,
     normalize_repository_url,
     trusted_ca_path,
@@ -19,17 +20,6 @@ from lib.gogs_repository import (
 )
 from lib.types import JSONDict
 from lib.validation import validate_filesystem_path, validate_git_ref_name
-
-
-def check_git_environment() -> None:
-    """Keep Git writes, certificate checks and the recovery cache in scope."""
-    for key in (
-        "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE",
-        "GIT_CONFIG", "GIT_SSL_NO_VERIFY", "GIT_SSL_CAINFO", "GIT_SSL_CAPATH",
-        "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-    ):
-        if os.environ.get(key):
-            raise ValueError(f"Unset {key} before running Gogs repository operations")
 
 
 def run_git(
