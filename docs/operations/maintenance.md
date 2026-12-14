@@ -9,6 +9,8 @@ same job at the same instant.
 
 ## Choose a topic
 
+- [Upstream integration monitoring](integration-monitoring.md) Daily alerts, weekly compatibility review, and VM handoff.
+
 <a id="installed-jobs"></a>
 <a id="update-policy"></a>
 - [Installed maintenance jobs and update policy](maintenance-timers.md) Timers, package policy, reboots, and observable state.
