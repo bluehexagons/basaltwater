@@ -381,8 +381,7 @@ function Invoke-NativeAgentSetup {
     }
     if ($GameDev) { $Python = $true; $Go = $true; $NodeVersions = $true }
     $npmAgents = @($AgentTool | Where-Object { $_ -in @('codex', 'opencode') })
-    $catalogs = @('.agents\skills')
-    if ('claude' -in $AgentTool) { $catalogs += '.claude\skills' }
+    $catalogs = Get-NativeSkillCatalogs $AgentTool
     $steps = [ordered]@{}
     if ($StorageRoot) {
         $steps['Preparing development storage'] = { Set-NativeDevelopmentStorage $StorageRoot -Plan:$Plan }
@@ -485,7 +484,8 @@ function Invoke-NativeAgentSetup {
         }
     }
     $steps['Installing managed agent skills'] = {
-        foreach ($catalog in $catalogs) {
+        foreach ($catalog in $catalogs.Keys) {
+            if (-not $catalogs[$catalog]) { continue }
             foreach ($skill in $skillNames) {
                 Install-NativeSkill (Join-Path $Source "common\agent_skills\$skill") `
                     (Join-Path $env:USERPROFILE "$catalog\$skill") -Plan:$Plan

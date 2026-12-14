@@ -20,12 +20,13 @@ This installs GitHub CLI, Codex, and the selected runtimes without the broader
 control-plane administrator package set. Remove `--agent-config` or `--repo`
 when those inputs are not needed. Over SSH, use
 [Vim](workstation-profiles-and-software.md#terminal-vim) for editing and `tmux`
-for long-running agent sessions. To add another provider, append `--claude` or `--opencode`.
+for long-running agent sessions. To add another provider, append `--claude`,
+`--opencode` or `--antigravity`.
 Use `--no-agent-tool gh` to remove a profile default.
-Codex and OpenCode receive base workflow skills under `~/.agents/skills`;
-Claude Code receives them under `~/.claude/skills` when selected. The complete
-bundles and ownership rules are described in
-[Managed agent workflow skills](../agents/agent-skills.md); they do not require T3 Code.
+Setup installs base workflow skills under `~/.agents/skills` for Codex and
+OpenCode, `~/.claude/skills` for Claude Code and `~/.gemini/config/skills`
+for Antigravity. These skills work without T3 Code. See
+[Managed agent workflow skills](../agents/agent-skills.md) for bundles and ownership rules.
 
 ### High-capability graphical agent VM
 
@@ -113,8 +114,8 @@ administrator tools, and the selected repository. The CLI bundle includes
 [terminal Vim](workstation-profiles-and-software.md#terminal-vim).
 Add `--editor geany` or `--editor vscode` when the VM needs a
 graphical development editor.
-Combine `--codex`, `--claude`, and `--opencode` for the providers you need;
-`--agent-tool gh` selects GitHub CLI on profiles without that default. Install a graphical T3 Code client
+Combine `--codex`, `--claude`, `--opencode` and `--antigravity` for the providers you need.
+Use `--agent-tool gh` to select GitHub CLI on profiles without that default. Install a graphical T3 Code client
 separately when needed. The RDP password is
 the target Unix
 account's password; provide it through a secret-sourced environment variable,

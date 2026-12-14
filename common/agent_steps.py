@@ -19,6 +19,7 @@ from lib.agent_credentials import (
     inspect_codex_auth_file,
 )
 from lib.agent_skill_bundles import (
+    ANTIGRAVITY_CATALOG,
     SKILL_AGENT_TOOLS,
     ensure_skill_directory,
     install_skill_bundle,
@@ -197,10 +198,15 @@ def install_managed_agent_skills(
         _validate_managed_agent_skill_name(skill_name)
     changed = False
     for catalog in catalogs:
-        agents_dir = Path(home) / catalog
-        skills_root = agents_dir / "skills"
         uid, gid = account.pw_uid, account.pw_gid
-        changed = ensure_skill_directory(agents_dir, uid, gid) or changed
+        # Validate and create each component as the target user, including
+        # Antigravity's private configuration directories on a first install.
+        agents_dir = Path(home)
+        mode = 0o700 if catalog == ANTIGRAVITY_CATALOG else 0o755
+        for component in Path(catalog).parts:
+            agents_dir /= component
+            changed = ensure_skill_directory(agents_dir, uid, gid, mode=mode) or changed
+        skills_root = agents_dir / "skills"
         changed = ensure_skill_directory(skills_root, uid, gid) or changed
         for skill_name in skill_names:
             changed = install_skill_bundle(

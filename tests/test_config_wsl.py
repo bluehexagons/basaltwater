@@ -111,7 +111,7 @@ class WslStepTests(unittest.TestCase):
         self.assertEqual(saved.selected_agent_tools(), ["antigravity"])
         self.assertEqual([function.__name__ for _, function in build_wsl_steps(saved)], [
             "preflight_wsl", "install_wsl_base", "install_antigravity",
-            "install_agent_cli_launcher", "report_wsl_readiness",
+            "install_agent_cli_launcher", "install_wsl_agent_skills", "report_wsl_readiness",
         ])
 
 

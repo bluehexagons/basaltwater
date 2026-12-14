@@ -56,15 +56,13 @@ def build_wsl_steps(config: SetupConfig) -> list[tuple[str, StepFunc]]:
     ):
         if selected:
             steps.append((title, function))
-    managed_skills = bool(SKILL_AGENT_TOOLS.intersection(config.selected_agent_tools()))
-    if managed_skills:
+    managed_tools = config.install_codex or config.install_claude or config.install_opencode
+    if managed_tools:
         steps.append(("Configuring agent context budgets", configure_agent_context_defaults))
-    if managed_skills or config.install_antigravity:
+    if SKILL_AGENT_TOOLS.intersection(config.selected_agent_tools()):
         steps.append(("Installing WSL agent management command", install_agent_cli_launcher))
-    if managed_skills:
-        steps.extend((
-            ("Installing managed WSL agent skills", install_wsl_agent_skills),
-            ("Updating managed agent tools", update_managed_agent_tools),
-        ))
+        steps.append(("Installing managed WSL agent skills", install_wsl_agent_skills))
+    if managed_tools:
+        steps.append(("Updating managed agent tools", update_managed_agent_tools))
     steps.append(("Checking WSL tool readiness", report_wsl_readiness))
     return steps

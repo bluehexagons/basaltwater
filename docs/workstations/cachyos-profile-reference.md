@@ -129,10 +129,9 @@ To stop future runs for this account, use
 
 Codex and OpenCode receive the CachyOS workstation, workspace, desktop, shared
 subagent, and (when T3 is selected or retained) T3 and T3-preview browser skills
-under `~/.agents/skills`. Claude
-receives the selected catalog under `~/.claude/skills`. Antigravity-only setup
-skips managed skills and context budgets. In a mixed selection these steps
-apply to the other selected providers. Standard VM, XRDP, gateway,
+under `~/.agents/skills`. Claude receives the selected catalog under
+`~/.claude/skills` and Antigravity under `~/.gemini/config/skills`.
+Antigravity keeps its own context settings. Standard VM, XRDP, gateway,
 managed-Playwright, and Godot-web skills are not installed. The preview skill uses
 only tools exposed to the session and existing project/browser alternatives.
 Personal skills are

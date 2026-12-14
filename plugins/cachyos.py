@@ -73,14 +73,13 @@ def build_cachyos_steps(config: SetupConfig) -> list[tuple[str, StepFunc]]:
     if firewall_requested(config):
         steps.append(("Restricting workstation inbound access with UFW", configure_firewall))
     steps.append(("Installing or updating coding agents for the current user", install_cachyos_agents))
-    managed_skills = bool(SKILL_AGENT_TOOLS.intersection(config.selected_agent_tools()))
-    if managed_skills:
+    if config.install_codex or config.install_claude or config.install_opencode:
         steps.append(("Configuring agent context budgets", configure_cachyos_agent_context))
     steps.append(("Preparing the local coding workspace", prepare_cachyos_workspace))
     if selected_software(config):
         steps.append(("Installing selected publishing and material tools (AUR review required)", install_software))
     # Providers discover skills at startup, so refresh these before loading T3.
-    if managed_skills:
+    if SKILL_AGENT_TOOLS.intersection(config.selected_agent_tools()):
         steps.append(("Installing CachyOS workstation skills", install_cachyos_skills))
     if config.t3code_desktop:
         steps.append(("Installing T3 Code desktop and staging startup for setup completion", install_cachyos_t3_desktop))

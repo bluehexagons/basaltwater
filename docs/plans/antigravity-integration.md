@@ -44,6 +44,21 @@ the parser and passed all six tests. T3 requested approval for both edits
 and both test runs. A separate denied file creation left no file behind.
 The tool reported the denial even though T3 marked the turn complete.
 
+## Setup-managed skills
+
+Setup now installs the platform's bundles directly in
+`~/.gemini/config/skills` whenever Antigravity is selected. The manifest
+used in the earlier signed-in check is no longer needed.
+
+In disposable Linux homes, [T3 Code 0.1.16's discovery function](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/server/src/provider/Drivers/AntigravitySkills.ts)
+found all 14 skills for an Antigravity-only Debian coding VM, 15 with
+additional providers and Godot web, nine for CachyOS with T3 desktop,
+and five for Ubuntu WSL. An unselected Antigravity catalog yielded none.
+Repeating the mixed case with a pre-existing manifest for the shared
+catalog still returned 15 distinct skills from the native directory.
+These checks exercised setup's skill steps and T3 discovery offline.
+Live Gemini turns with the new delivery path remain to be qualified.
+
 ## Initial scope
 
 Setup preserves a working `agy` on the target user's PATH and runs Google's

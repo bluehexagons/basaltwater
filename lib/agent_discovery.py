@@ -3,11 +3,8 @@
 from __future__ import annotations
 
 import argparse
-import json
-from pathlib import Path
 import platform
 import shutil
-import sys
 
 from desktop.browser_session import BROWSERS
 
@@ -32,29 +29,7 @@ TOOL_GROUPS = {
 
 def add_context_parser(commands: argparse._SubParsersAction) -> None:
     parser = commands.add_parser("context", help="Concise host features and help routes for new agent threads (no Git required)")
-    parser.add_argument(
-        "--antigravity-skills", action="store_true",
-        help="Print a proposed skills.json for current managed ~/.agents skills without writing it "
-             "(with --json, see the manifest field)",
-    )
     parser.add_argument("--json", action="store_true", help="Output structured discovery observations")
-
-
-def _antigravity_skills() -> dict[str, object]:
-    """Suggest an explicit allowlist without reading or changing provider settings."""
-    home = agent_workspace._effective_home()
-    root = Path(home) / ".agents" / "skills"
-    if not root.is_absolute():
-        raise ValueError("Antigravity requires an absolute skill directory")
-    catalogs = inspect_skill_catalogs(home)["catalogs"]
-    names = sorted(
-        skill["name"] for catalog in catalogs if catalog["path"] == str(root)
-        for skill in catalog["skills"] if skill["status"] == "current"
-    )
-    if not names:
-        return failure("unavailable", "No current managed skills in ~/.agents/skills. "
-                       "Check basaltw agent manifest . --capability skills --json or refresh setup.")
-    return success(manifest={"entries": [{"path": str(root), "include_only": names}]})
 
 
 def inspect_context(*, detailed: bool = True) -> dict[str, object]:
@@ -117,19 +92,16 @@ def inspect_context(*, detailed: bool = True) -> dict[str, object]:
 
 
 def run_context_command(args: argparse.Namespace) -> int:
-    antigravity = getattr(args, "antigravity_skills", False)
     try:
-        result = _antigravity_skills() if antigravity else success(**inspect_context(detailed=args.json))
+        result = inspect_context(detailed=args.json)
     except (OSError, RuntimeError, ValueError) as exc:
         result = failure(exception_issue(exc), str(exc))
-    if args.json:
-        return write_result(result)
-    if not result["ok"]:
-        print(f"Error: {result['error']}", file=sys.stderr)
+        if args.json:
+            return write_result(result)
+        print(f"Error: {exc}")
         return exit_status(result)
-    if antigravity:
-        print(json.dumps(result["manifest"], indent=2))
-        return 0
+    if args.json:
+        return write_result(success(**result))
     print(f"Basaltwater agent context: {result['host_profile']} (readiness unverified)")
     for group, names in result["tools_on_path"].items():
         print(f"PATH {group}: {', '.join(names) or 'none observed'}")

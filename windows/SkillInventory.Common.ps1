@@ -116,18 +116,28 @@ function Get-NativeSkillComparison([string]$Source, [string]$Destination) {
     } catch { return [pscustomobject]@{ State = 'unsafe'; Present = $null; Completion = $null; Detail = $_.Exception.Message } }
 }
 
+function Get-NativeSkillCatalogs([string[]]$AgentTool) {
+    return [ordered]@{
+        '.agents\skills' = $true
+        '.claude\skills' = 'claude' -in $AgentTool
+        '.gemini\config\skills' = 'antigravity' -in $AgentTool
+    }
+}
+
 function Get-NativeSkillHealth($Saved) {
     Assert-NativeSkillAccess $Saved.Source
     Assert-NativeSkillAccess (Join-Path $Saved.Source 'windows\agent-skills.json')
     $names = @(Get-NativeAgentSkillNames $Saved.Source)
-    $checks = @(foreach ($catalog in @('.agents\skills', '.claude\skills')) {
-        $required = $catalog -eq '.agents\skills' -or ($Saved.PSObject.Properties['AgentTool'] -and 'claude' -in $Saved.AgentTool)
+    $tools = if ($Saved.PSObject.Properties['AgentTool']) { $Saved.AgentTool } else { @() }
+    $catalogs = Get-NativeSkillCatalogs $tools
+    $checks = @(foreach ($catalog in $catalogs.Keys) {
+        $required = $catalogs[$catalog]
         foreach ($name in $names) {
             $destination = Join-Path $env:USERPROFILE "$catalog\$name"
             $result = Get-NativeSkillComparison (Join-Path $Saved.Source "common\agent_skills\$name") $destination
             if (-not $required -and $result.Present -eq $false) {
                 $result.State = 'optional'
-                $result.Detail = 'Claude Code is unselected. This bundle is absent.'
+                $result.Detail = 'The provider is unselected. This bundle is absent.'
             }
             [pscustomobject]@{ Name = $name; Catalog = $catalog; Required = [bool]$required; Path = $destination;
                 State = $result.State; Present = $result.Present; Completion = $result.Completion; Detail = $result.Detail }

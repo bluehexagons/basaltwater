@@ -7,7 +7,7 @@ discovery and the revision loaded in this session.
 
 | Context | Check |
 | --- | --- |
-| Linux | Codex/OpenCode use `~/.agents/skills`. Claude Code uses `~/.claude/skills`. Each selected catalog has its own copy. |
+| Linux | Codex/OpenCode use `~/.agents/skills`, Claude Code uses `~/.claude/skills` and Antigravity uses `~/.gemini/config/skills`. Setup refreshes each selected catalog. |
 | Native Windows | [Installer](../workstations/windows-first-checks.md) writes the corresponding directories under the Windows profile. Run `basaltw doctor --skills --json` against the saved source. |
 | T3 | Check the selected connection. For [WSL](../../common/agent_skills/basaltwater-project-development/references/t3-platforms.md#windows-policy-and-ubuntu-wsl) run the [Linux inventory](#linux-inventory) as the Ubuntu user even from a Windows client. |
 | Panel or worker | Inspect actual home, checkout and provider settings. Panel runs fix `HOME` and `CODEX_HOME`. Pass relevant paths in a [fresh brief](../../common/agent_skills/basaltwater-subagents/references/session-context.md#pass-the-needed-context-explicitly). |
@@ -41,7 +41,7 @@ another launcher. Compare both before repairing. `session_access` remains
 `instruction_footprint` counts `measured_files`, `utf8_bytes` and `code_points`
 without normalization. It separates the entrypoint from known Markdown
 references, including nested and uppercase extensions. Totals include
-copies in both catalogs and exclude scripts, assets and inventories.
+copies across catalogs and exclude scripts, assets and inventories.
 
 - **Complete** covers measurable files, including drift. Empty groups can be zero.
 - **Incomplete** counts only measured files. Check missing, invalid UTF-8 or obsolete references.

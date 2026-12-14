@@ -108,7 +108,7 @@ In a Git checkout, inspect the detailed catalog and invoked source with
 `basaltw agent manifest . --capability skills --json`.
 
 - Codex and OpenCode share `~/.agents/skills`. Claude uses `~/.claude/skills`.
-  Antigravity alone selects no managed skill catalog.
+  Setup and refresh install Antigravity skills in `~/.gemini/config/skills`.
 - `different` compares installed files with the invoked source. Check for
   local edits before refresh. Preserve personal files and investigate
   `unsafe` or `incomplete` entries using the [ownership guide](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/agent-skill-maintenance.md#reconciliation-and-ownership).

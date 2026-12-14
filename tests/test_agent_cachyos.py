@@ -576,7 +576,7 @@ class CachyOSSetupTests(unittest.TestCase):
             environment={"HOME": "/home/human"},
         )
 
-    def test_antigravity_only_skips_unselected_provider_catalogs_and_context(self):
+    def test_antigravity_installs_skills_before_t3_without_other_provider_defaults(self):
         for provider in (None, "codex", "claude", "opencode"):
             with self.subTest(provider=provider):
                 args = ["setup", "agent_cachyos", "localhost", "human", "--antigravity", "--t3code-desktop"]
@@ -586,10 +586,10 @@ class CachyOSSetupTests(unittest.TestCase):
                 plan = [function for _, function in get_steps_for_system_type(config)]
                 self.assertIn(steps.install_cachyos_agents, plan)
                 self.assertIn(steps.install_cachyos_t3_desktop, plan)
-                for function in (steps.configure_cachyos_agent_context, steps.install_cachyos_skills):
-                    self.assertEqual(function in plan, provider is not None)
-                    if provider:
-                        self.assertLess(plan.index(function), plan.index(steps.install_cachyos_t3_desktop))
+                self.assertLess(plan.index(steps.install_cachyos_skills), plan.index(steps.install_cachyos_t3_desktop))
+                self.assertEqual(steps.configure_cachyos_agent_context in plan, provider is not None)
+                if provider:
+                    self.assertLess(plan.index(steps.configure_cachyos_agent_context), plan.index(steps.install_cachyos_skills))
 
     def test_antigravity_uses_vendor_install_once_and_probes_without_updating(self):
         config = self.config("--antigravity", "--no-agent-tool", "codex", "--t3code-desktop")

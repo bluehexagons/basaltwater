@@ -105,11 +105,14 @@ PRs created through `gh` and each layer of a stack.
 
 ### Gemini through Antigravity
 
-For T3 alone, use **Settings → Providers** on web or desktop. To have
-Basaltwater install the [standalone CLI](agent-authentication.md#antigravity-cli)
-as well, append `--antigravity` to the existing full setup command on a
-supported Linux profile. Keep the other provider flags. `agent_code_vm`
-already includes T3. On Windows use `-AgentTool antigravity`.
+Select `--antigravity` on the full Linux setup command or
+`-AgentTool antigravity` on Windows. Keep any other provider selections.
+`agent_code_vm` already includes T3. Setup installs the
+[standalone CLI](agent-authentication.md#antigravity-cli) and refreshes the
+[platform's skills](agent-skill-catalog.md) in the provider account's
+`~/.gemini/config/skills`. This works with Antigravity as the only provider.
+Setup preserves personal skills and any existing `skills.json`. Enabling
+the provider only in T3 leaves Basaltwater's setup selection unchanged.
 
 1. After remote setup, run `basaltw agent doctor HOST USER --tool antigravity --capability t3code`
    from the controller if you selected the standalone CLI.
@@ -123,30 +126,8 @@ already includes T3. On Windows use `-AgentTool antigravity`.
    T3 sign-in is separate from terminal login. Wait for the Gemini models
    to appear, then verify a turn in a new Supervised thread.
 
-Antigravity skips the global `~/.agents/skills` catalog by default. If
-Codex or OpenCode setup installed it, you can share selected skills with
-Antigravity. Run `basaltw agent context --antigravity-skills` as the T3
-service user on the server to preview a manifest. It lists only installed
-bundles that match the current Basaltwater release. It leaves provider
-settings untouched and exits with an error if no skills qualify. For
-automation, add `--json` and read the `manifest` field on success.
-
-Keep only the names you want to share. For a new
-`~/.gemini/config/skills.json`, use the reviewed manifest. For an existing
-file, merge into `entries`, updating any entry for the same path. Preserve
-other settings. Use the absolute directory on the server because Antigravity
-treats a literal `~` as a relative path. A two-skill manifest could contain
-
-```json
-{
-  "entries": [
-    {
-      "path": "/home/developer/.agents/skills",
-      "include_only": ["basaltwater-t3code", "basaltwater-project-development"]
-    }
-  ]
-}
-```
+For an existing installation, rerun setup from updated source with
+Antigravity selected. No additional flag or skill manifest is needed.
 
 Check the skill list in a fresh Antigravity session. To test access, ask
 Gemini to read the installed T3 skill and identify the standalone diagnostic
@@ -163,7 +144,7 @@ private. T3 can receive [a separate Google verification challenge](https://githu
 after sign-in succeeds.
 
 [T3 Antigravity provider](https://github.com/pingdotgg/t3code/blob/v0.1.16/docs/user/providers-antigravity.md)
-· [Skill manifest handling](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/server/src/provider/Drivers/AntigravitySkills.ts)
+· [Skill discovery](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/server/src/provider/Drivers/AntigravitySkills.ts)
 · [Google Antigravity terms](https://antigravity.google/terms/)
 
 ### T3-managed MCP servers

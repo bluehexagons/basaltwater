@@ -8,7 +8,8 @@ An unattended worker may have no interactive help.
 
 - Managed Linux — `basaltw agent manifest . --capability skills --json`
 - Native Windows — `basaltw doctor --skills --json`. WSL has its own home.
-- Codex and OpenCode use `.agents/skills`, Claude Code uses `.claude/skills`.
+- Codex and OpenCode use `.agents/skills`, Claude Code uses `.claude/skills`
+  and Antigravity uses `.gemini/config/skills` under the provider account.
   Confirm discovery in the session. Respect disabled skills. Give absolute
   paths to enabled skills. Report missing access or stale files.
 

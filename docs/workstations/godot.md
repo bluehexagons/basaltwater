@@ -231,8 +231,8 @@ system-wide, so browser-capable agents can test the same URL shown after
 publishing without a separate server process.
 
 The web bundle adds the `basaltwater-godot-web` and `basaltwater-web-gateway`
-skills to the selected providers' catalogs. Codex and OpenCode use
-`~/.agents/skills` and Claude Code uses `~/.claude/skills`. The skills cover
+skills to each selected [provider catalog](../agents/agent-skill-access.md),
+including Antigravity on Debian agent hosts. The skills cover
 site publication and verification, live previews, and the existing gateway
 access policy. See
 [Managed agent workflow skills](../agents/agent-skills.md) for the full catalog.

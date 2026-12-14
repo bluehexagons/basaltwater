@@ -24,7 +24,8 @@ try {
     Set-Content (Join-Path $source 'guide.md') 'v1'
     $saved = [pscustomobject]@{ Source = $sourceRoot; Revision = 'a' * 40; AgentTool = @('codex') }
     $report = Get-NativeSkillHealth $saved
-    Assert-True (-not $report.Healthy -and $report.Checks.Count -eq 2) 'Missing required catalog passed'
+    Assert-True (-not $report.Healthy -and $report.Checks.Count -eq 3) 'Missing required catalog passed'
+    Assert-True ($report.Checks[2].State -eq 'optional' -and -not $report.Checks[2].Required) 'Unselected Antigravity was required'
     Assert-True ($report.Checks[0].State -eq 'incomplete' -and $report.Checks[1].State -eq 'optional') 'Missing catalogs lost selection status'
     foreach ($catalog in @('.agents\skills','.claude\skills')) {
         $destination = Join-Path $env:USERPROFILE "$catalog\basaltwater-example"
@@ -137,6 +138,14 @@ try {
     $saved.AgentTool = @('claude')
     $report = Get-NativeSkillHealth $saved
     Assert-True (-not $report.Healthy -and $report.Checks[1].State -eq 'incomplete') 'Missing selected Claude bundle passed'
+    $saved.AgentTool = @('antigravity')
+    $report = Get-NativeSkillHealth $saved
+    Assert-True (-not $report.Healthy -and $report.Checks[2].Required -and $report.Checks[2].State -eq 'incomplete') 'Missing Antigravity bundle passed'
+    $gemini = Join-Path $env:USERPROFILE '.gemini\config\skills\basaltwater-example'
+    Install-NativeSkill $source $gemini -Plan
+    Assert-True (-not (Test-Path -LiteralPath $gemini)) 'Antigravity plan created the catalog'
+    Install-NativeSkill $source $gemini
+    Assert-True (Get-NativeSkillHealth $saved).Healthy 'Antigravity bundle was not discovered'
     $junction = Join-Path $temporary 'junction'
     New-Item -ItemType Junction -Path $junction -Target $source | Out-Null
     try { Assert-True ((Get-NativeSkillComparison $source $junction).State -eq 'unsafe') 'Junction was trusted' }

@@ -15,11 +15,13 @@ from lib.atomic_io import read_json_file, write_json_atomic
 from lib.validation import validate_filesystem_path
 
 
-SKILL_AGENT_TOOLS = frozenset({"codex", "opencode", "claude"})
+ANTIGRAVITY_CATALOG = ".gemini/config"
 SKILL_CATALOG_PROVIDERS = (
     (".agents", ("codex", "opencode")),
     (".claude", ("claude",)),
+    (ANTIGRAVITY_CATALOG, ("antigravity",)),
 )
+SKILL_AGENT_TOOLS = frozenset(tool for _, tools in SKILL_CATALOG_PROVIDERS for tool in tools)
 _INVENTORY = ".basaltwater-files.json"
 _RESOURCE_DIRS = {"references", "scripts", "assets", "agents"}
 _MAX_RESOURCE_BYTES = 16 * 1024 * 1024
@@ -56,13 +58,13 @@ def check_skill_path(path: Path, uid: int) -> None:
         raise RuntimeError(f"Refusing agent skill path owned by another user: {path}")
 
 
-def ensure_skill_directory(path: Path, uid: int, gid: int) -> bool:
+def ensure_skill_directory(path: Path, uid: int, gid: int, *, mode: int = 0o755) -> bool:
     check_skill_path(path, uid)
     if path.exists():
         if not path.is_dir():
             raise RuntimeError(f"Refusing unsafe agent skill directory: {path}")
         return False
-    path.mkdir(mode=0o755)
+    path.mkdir(mode=mode)
     os.chown(path, uid, gid)
     return True
 

@@ -108,8 +108,10 @@ build prerequisites. The basic profile supplies Python/uv; the optional
 `-GameDev` bundle supplies MSVC and the Windows SDK. Honor the project's Python version
 pin and dependency choices when qualifying Windows builds.
 
-Codex/OpenCode receive skills under `%USERPROFILE%\.agents\skills`; Claude
-uses `%USERPROFILE%\.claude\skills`. Setup installs Windows workspace, project
+Setup installs skills under `%USERPROFILE%\.agents\skills`. It also installs
+them under `%USERPROFILE%\.claude\skills` for Claude Code and
+`%USERPROFILE%\.gemini\config\skills` for Antigravity when selected.
+Setup installs Windows workspace, project
 development, frontend design, subagent, and T3 preview guidance, including their
 supporting files. It records file hashes, refreshes unchanged managed files,
 and stops before overwriting personal edits. Each managed file is copied and
@@ -120,15 +122,15 @@ Junctions/symlinks in a skill path
 are refused. No browser payload is installed, and skills do not grant tools
 to sessions that do not expose them.
 
-`doctor --skills [--json]` compares only known Windows bundles in both provider
+`doctor --skills [--json]` compares only known Windows bundles across provider
 catalogs against the **saved installation's source**, reporting that path and
 saved revision. It does not compare against the invoking developer checkout or
 run tool probes. `current` means all known resources match and delivery completed;
 `different` means owned files differ from source; `incomplete` means missing
 resources or unfinished/unknown completion; `personal` identifies unowned or
 edited resources; `unsafe` identifies invalid inventories, paths, reparse points
-or untrusted ownership/write ACLs. `optional` means the Claude bundle is absent
-and Claude Code was not selected. Present bundles in either catalog still
+or untrusted ownership/write ACLs. `optional` means a bundle is absent for an
+unselected provider. Present bundles in any catalog still
 undergo comparison. Other noncurrent bundles return exit status one. Arbitrary personal
 skills, provider configuration and credentials are not scanned. `SessionLoaded`
 remains `unknown`: matching installed files does not establish what an agent loaded.

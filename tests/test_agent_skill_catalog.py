@@ -49,11 +49,14 @@ class SkillCatalogTests(unittest.TestCase):
     def test_catalogs_share_provider_contract_and_do_not_claim_runtime_discovery(self) -> None:
         self.install()
         self.install(".claude")
+        self.install(".gemini/config")
         result = catalog.inspect_skill_catalogs(str(self.home))
-        self.assertEqual([entry["providers"] for entry in result["catalogs"]], [["codex", "opencode"], ["claude"]])
+        self.assertEqual([entry["providers"] for entry in result["catalogs"]],
+                         [["codex", "opencode"], ["claude"], ["antigravity"]])
         self.assertEqual(result["session_access"], "unverified")
         self.assertEqual(self.status(), "current")
         self.assertEqual(self.status(1), "current")
+        self.assertEqual(self.status(2), "current")
         self.execute.assert_not_called()
 
     def test_delivered_content_identity_and_legacy_revision_are_separate(self) -> None:
@@ -85,7 +88,8 @@ class SkillCatalogTests(unittest.TestCase):
         private = self.home / ".agents/skills/personal"
         private.mkdir(parents=True)
         (private / "SKILL.md").symlink_to("/unreadable")
-        self.assertEqual([entry["skills"] for entry in catalog.inspect_skill_catalogs(str(self.home))["catalogs"]], [[], []])
+        self.assertEqual([entry["skills"] for entry in catalog.inspect_skill_catalogs(str(self.home))["catalogs"]],
+                         [[], [], []])
 
     def test_selected_names_compare_only_the_requested_managed_bundles(self) -> None:
         self.install()
