@@ -86,27 +86,8 @@ PRs created through `gh` and each layer of a stack.
   Code's login and configuration on that environment. If the selected
   instance sets `CLAUDE_CONFIG_DIR`, use the same directory for the native
   sign-in and status check. [Basaltwater's attended procedure](agent-authentication.md#claude-code-attended-testing) · [T3 Claude provider](https://github.com/pingdotgg/t3code/blob/v0.1.11/docs/user/providers-claude.md)
-- **Antigravity.** In **Settings → Providers** on web or desktop, select the
-  project environment and enable Antigravity. T3 0.1.15 prefers a compatible
-  `agy` on the server's `PATH` and falls back to its managed runtime. Use
-  T3's setup flow if you need Antigravity only in T3. For a standalone
-  installation, select `--antigravity` on supported Linux profiles or
-  `-AgentTool antigravity` on Windows. Select the same environment and account
-  in T3 that owns the executable.
-  Check the selected executable in provider settings. T3 can update a
-  supported standalone or managed install. Use the original installer for
-  package-managed and custom-path installations.
-  Choose the Google account sign-in and follow the browser prompt using the
-  account that owns the plan. If T3 asks for a code, paste it into the sign-in
-  field of the client that started the flow. Wait for T3 to confirm access and
-  display the available Gemini models. T3 owns a separate sign-in from the
-  terminal CLI. Provider-backed Basaltwater qualification is pending.
-  T3 0.1.12 discovers skills declared in Antigravity's `skills.json` manifests.
-  To expose the account's managed `~/.agents/skills` bundle to Antigravity,
-  include that folder in the selected instance's manifest and check which
-  skills the session lists. [T3 Antigravity provider](https://github.com/pingdotgg/t3code/blob/v0.1.15/docs/user/providers-antigravity.md)
-  · [Google Antigravity terms](https://antigravity.google/terms/)
-  · [Standalone CLI setup](agent-authentication.md#antigravity-cli)
+- **Antigravity.** Follow [Gemini through Antigravity](#gemini-through-antigravity)
+  to select the runtime, sign in with Google and check skill discovery.
 - **Grok Build.** T3 0.1.14 uses its bundled Cursor SDK and retains the
   `cursor` provider ID for existing SDK configurations. Legacy Grok Build ACP
   threads remain readable. To continue one, select a supported provider and
@@ -121,6 +102,50 @@ PRs created through `gh` and each layer of a stack.
   requires permission to manage providers and reconnects the MCP server on
   that provider instance. [Codex MCP sign-in](https://github.com/pingdotgg/t3code/blob/v0.1.12/docs/user/providers-codex.md#sign-in-to-an-mcp-server)
   · [Claude MCP sign-in](https://github.com/pingdotgg/t3code/blob/v0.1.12/docs/user/providers-claude.md#sign-in-to-an-mcp-server)
+
+### Gemini through Antigravity
+
+For T3 alone, use **Settings → Providers** on web or desktop. To have
+Basaltwater install the [standalone CLI](agent-authentication.md#antigravity-cli)
+as well, append `--antigravity` to the existing full setup command on a
+supported Linux profile. Keep the other provider flags. `agent_code_vm`
+already includes T3. On Windows use `-AgentTool antigravity`.
+
+1. After remote setup, run `basaltw agent doctor HOST USER --tool antigravity --capability t3code`
+   from the controller if you selected the standalone CLI.
+2. In **Settings → Providers**, choose the project environment, enable
+   **Antigravity** and check the executable. T3 0.1.16 prefers `agy` 1.5.1+
+   on the service's `PATH` (1.5.22+ recommended) and offers a managed runtime
+   if needed. T3 can update supported native and managed installs. Use the
+   original installer for package-managed or custom paths.
+3. Choose **Google account** and **Sign in** with the account that owns
+   the plan. Enter any completion code only in the originating T3 client.
+   T3 sign-in is separate from terminal login. Wait for the Gemini models
+   to appear, then verify a turn in a new Supervised thread.
+
+Antigravity skips the global `~/.agents/skills` catalog by default. If
+Codex or OpenCode setup installed it, you can share selected skills with
+Antigravity. In the service user's `~/.gemini/config/skills.json`, merge
+an entry into `entries` using the absolute directory on the server.
+Antigravity treats a literal `~` as a relative path. For example, a new
+manifest for two skills could contain
+
+```json
+{
+  "entries": [
+    {
+      "path": "/home/developer/.agents/skills",
+      "include_only": ["basaltwater-t3code", "basaltwater-project-development"]
+    }
+  ]
+}
+```
+
+Check the skill list in a fresh Antigravity session. Provider-backed
+Basaltwater qualification is pending.
+[T3 Antigravity provider](https://github.com/pingdotgg/t3code/blob/v0.1.16/docs/user/providers-antigravity.md)
+· [Skill manifest handling](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/server/src/provider/Drivers/AntigravitySkills.ts)
+· [Google Antigravity terms](https://antigravity.google/terms/)
 
 ### T3-managed MCP servers
 
