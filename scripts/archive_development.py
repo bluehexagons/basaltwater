@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from typing import BinaryIO
 import zipfile
 
 if __package__ in {None, ""}:
@@ -65,6 +66,35 @@ def _group(name: str) -> Path:
     raise ValueError("Outside supported evidence directories")
 
 
+def _check_group(root: Path, selected: set[Path], mounts: dict[str, str], cutoff: float,
+                 *, desktop: bool) -> None:
+    """Check unlisted siblings too. Desktop captures span unrelated sessions."""
+    if process_uses_path(str(root)):
+        raise ValueError("Evidence still in use")
+    pending = [root]
+    remaining = 250_000
+    while pending:
+        directory = pending.pop()
+        with directory_fd(str(directory)) as fd, os.scandir(fd) as entries:
+            for entry in entries:
+                remaining -= 1
+                if remaining < 0:
+                    raise ValueError("Evidence group exceeds the scan limit")
+                path = directory / entry.name
+                if str(path) in mounts or entry.name == ".git":
+                    raise ValueError("Mount or nested checkout in evidence group")
+                info = entry.stat(follow_symlinks=False)
+                if stat.S_ISLNK(info.st_mode):
+                    target = os.readlink(entry.name, dir_fd=fd)
+                    if Path(os.path.abspath(directory / target)) in selected:
+                        raise ValueError("Selected evidence is a link target")
+                elif stat.S_ISDIR(info.st_mode):
+                    if not desktop:
+                        pending.append(path)
+                elif not desktop and info.st_mtime >= cutoff:
+                    raise ValueError("Recent activity elsewhere in this run or project")
+
+
 def _inspect(home: Path, plan: dict) -> tuple[list[Item], str]:
     files = plan.get("files")
     if (set(plan) != {"notes", "files"} or not isinstance(files, dict) or not 1 <= len(files) <= 25000
@@ -99,9 +129,6 @@ def _inspect(home: Path, plan: dict) -> tuple[list[Item], str]:
         if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_nlink != 1
                 or info.st_mtime >= cutoff):
             raise ValueError("Evidence is recent, linked or not owned by this account")
-        boundary = home / group.parts[0] / group.parts[1] if group.parts[0] == "repos" else home
-        if any(os.path.lexists(p / ".git") for p in path.parents if p != boundary and p.is_relative_to(boundary)):
-            raise ValueError("Nested checkout in evidence")
         items.append(Item(name, action, info))
         identities.append((name, info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns))
     if groups != highlights:
@@ -112,8 +139,12 @@ def _inspect(home: Path, plan: dict) -> tuple[list[Item], str]:
                                 capture_output=True, check=True, timeout=30)
         if result.stdout or result.stderr:
             raise ValueError("Cannot establish untracked project output")
-    if any(process_uses_path(str(home / group)) for group in groups):
-        raise ValueError("Evidence still in use")
+    selected = {home / item.name for item in items}
+    for group in groups:
+        boundary = home / group.parts[0] / group.parts[1] if group.parts[0] == "repos" else home
+        if any(os.path.lexists(p / ".git") for p in (home / group).parents if p != boundary and p.is_relative_to(boundary)):
+            raise ValueError("Nested checkout in evidence")
+        _check_group(home / group, selected, mounts, cutoff, desktop=group.parts[0] == "Pictures")
     token = hashlib.sha256(json.dumps([plan, identities], sort_keys=True).encode()).hexdigest()
     return items, token
 
@@ -127,7 +158,7 @@ def _digest(stream, output=None) -> str:
     return digest.hexdigest()
 
 
-def _write(home: Path, items: list[Item], notes: str, temporary: Path) -> None:
+def _write(home: Path, items: list[Item], notes: str, temporary: BinaryIO) -> None:
     records = {}
     with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=3) as bundle:
         for item in items:
@@ -179,15 +210,25 @@ def maintain(home: Path, plan: dict, *, apply: str | None = None) -> dict:
         final = root / f"{date.today()}-{token[:16]}.zip"
         with tempfile.TemporaryDirectory(dir=root) as stage:
             temporary = Path(stage) / "evidence.zip"
-            _write(home, items, plan["notes"], temporary)
-            temporary.chmod(0o600)
-            with temporary.open("rb") as stream:
+            # Keep the verified inode open through publication. A replacement
+            # at the temporary pathname must never authorize removal.
+            with temporary.open("x+b") as stream:
+                os.fchmod(stream.fileno(), 0o600)
+                _write(home, items, plan["notes"], stream)
+                stream.flush()
                 os.fsync(stream.fileno())
-            if _inspect(home, plan)[1] != token:
-                raise ValueError("Sources changed during archiving")
-            os.link(temporary, final)
-            os.fsync(directory)
-        published = final.lstat()
+                verified = os.fstat(stream.fileno())
+                if _inspect(home, plan)[1] != token:
+                    raise ValueError("Sources changed during archiving")
+                current = temporary.lstat()
+                if not os.path.samestat(verified, current) or current.st_ctime_ns != verified.st_ctime_ns:
+                    raise ValueError("Verified archive changed before publication")
+                os.link(temporary, final, follow_symlinks=False)
+                temporary.unlink()
+                os.fsync(directory)
+                published = final.lstat()
+                if not os.path.samestat(verified, published) or published.st_mtime_ns != verified.st_mtime_ns:
+                    raise ValueError("Published archive no longer matches verification")
         for item in items:
             path = home / item.name
 

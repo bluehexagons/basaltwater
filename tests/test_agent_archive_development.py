@@ -39,6 +39,8 @@ class ArchiveTests(unittest.TestCase):
         self.assertFalse((self.home / "Archives").exists())
         other = self.root / "other.png"
         other.touch()
+        old = time.time() - archive.AGE - 60
+        os.utime(other, (old, old))
         result = archive.maintain(self.home, self.plan, apply=token)
         path = Path(result["archive"])
         self.assertEqual(path.stat().st_mode & 0o777, 0o600)
@@ -87,6 +89,43 @@ class ArchiveTests(unittest.TestCase):
             (self.root / "frame.png").write_bytes(b"replacement")
 
         with patch.object(archive, "_write", side_effect=replace), self.assertRaises(ValueError):
+            archive.maintain(self.home, self.plan, apply=token)
+        self.assertEqual(len(list(self.root.iterdir())), 3)
+        self.assertFalse(list(self.home.rglob("*.zip")))
+
+    def test_unlisted_recent_output_blocks_a_previously_idle_run(self):
+        token = self.preview()
+        nested = self.root / "other-seat"
+        nested.mkdir()
+        (nested / "live.json").touch()
+        with self.assertRaisesRegex(ValueError, "Recent activity"):
+            archive.maintain(self.home, self.plan, apply=token)
+        self.assertTrue((self.root / "frame.png").exists())
+
+    def test_desktop_sessions_are_independent_but_aliases_protect_originals(self):
+        directory = self.home / "Pictures/basaltwater"
+        directory.mkdir(parents=True)
+        capture = directory / "desktop-1234567890123456789-1234abcd.png"
+        (self.root / "menu.png").rename(capture)
+        (directory / "recent.png").touch()
+        self.plan["files"] = {str(capture.relative_to(self.home)): "highlight"}
+        self.preview()
+        (directory / "alias.png").symlink_to(capture.name)
+        with self.assertRaisesRegex(ValueError, "link target"):
+            self.preview()
+
+    def test_replaced_archive_before_publication_leaves_sources(self):
+        token = self.preview()
+        inspect = archive._inspect
+
+        def swap(*args):
+            result = inspect(*args)
+            for staged in self.home.glob("Archives/development/*/evidence.zip"):
+                staged.unlink()
+                staged.write_bytes(b"replacement")
+            return result
+
+        with patch.object(archive, "_inspect", side_effect=swap), self.assertRaisesRegex(ValueError, "archive changed"):
             archive.maintain(self.home, self.plan, apply=token)
         self.assertEqual(len(list(self.root.iterdir())), 3)
         self.assertFalse(list(self.home.rglob("*.zip")))

@@ -73,13 +73,20 @@ under `~/Pictures/basaltwater` and selected capture, comparison, report and
 temporary files in dated `~/repos/*/local-artifacts/projects/` directories.
 The reviewer checks completion, open handles, references and editorial value.
 The helper checks age, ownership, path layout, links, mounts, project tracking
-and visible process paths. Preview leaves the source and archive trees alone.
+and visible process paths. It also checks unlisted files in each numbered
+run or dated project for recent activity, even if the plan selects only old
+files. A nested checkout, mount or scan exceeding 250,000 entries defers
+the batch. Desktop screenshots from different sessions share a directory,
+so new screenshots there do not block older ones. Direct symlinks within
+the scanned group protect their targets. Check external references separately.
+Preview leaves the source and archive trees alone.
 
 Apply creates a private ZIP under `~/Archives/development/` with progress
 notes, a disposition manifest, highlights and supporting files. It reads
 back each retained file and verifies SHA-256 before publishing the ZIP and
 removing reviewed originals. Discarded bytes are **not recoverable** from
 the manifest. Keep at least 2 GiB free beyond the planned archive inputs.
+The helper rechecks the sources and the verified ZIP before removal.
 If removal is interrupted, inspect the published ZIP and remaining files
 before planning another batch. Extract into a fresh directory for recovery.
 Review screenshots and logs for private details before sharing them.
