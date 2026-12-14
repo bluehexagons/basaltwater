@@ -82,6 +82,59 @@ class AgentDiscoveryTests(unittest.TestCase):
             self.assertEqual(run_context_command(Namespace(json=True)), 1)
         self.assertFalse(json.loads(output.getvalue())["ok"])
 
+    def test_antigravity_manifest_only_shares_current_managed_agents_skills(self):
+        from basaltwater import create_basaltwater_parser
+        from lib.agent_cli import run_agent_command
+
+        parser, _, _ = create_basaltwater_parser()
+        command = ["agent", "context", "--antigravity-skills"]
+        with tempfile.TemporaryDirectory() as temporary:
+            home = Path(temporary) / "service user"
+            root = home / ".agents/skills"
+            source = Path(temporary) / "source"
+            managed = "managed-by: basaltwater\n"
+            for name in ("second", "first", "personal", "edited", "missing", "linked", "claude-only"):
+                for catalog in (source, home / ".claude/skills" if name == "claude-only" else root):
+                    directory = catalog / name
+                    directory.mkdir(parents=True)
+                    entrypoint = directory / "SKILL.md"
+                    entrypoint.write_text(managed)
+                    entrypoint.chmod(0o644)
+            (root / "personal/SKILL.md").write_text("Personal skill")
+            (root / "edited/SKILL.md").write_text(managed + "Local changes")
+            (root / "missing/SKILL.md").unlink()
+            (root / "linked/SKILL.md").unlink()
+            (root / "linked/SKILL.md").symlink_to(root / "first/SKILL.md")
+            expected = {"entries": [{"path": str(root), "include_only": ["first", "second"]}]}
+            with (patch("lib.agent_workspace._effective_home", return_value=str(home)),
+                  patch("lib.agent_skill_catalog.SOURCE_ROOT", source),
+                  patch("subprocess.Popen", side_effect=AssertionError("No provider calls"))):
+                for flags in ([], ["--json"]):
+                    with self.subTest(flags=flags), patch("sys.stdout", new_callable=io.StringIO) as output:
+                        self.assertEqual(run_agent_command(parser.parse_args(command + flags)), 0)
+                        self.assertEqual(json.loads(output.getvalue()), (
+                            {"ok": True, "schema_version": 1, "manifest": expected} if flags else expected
+                        ))
+            self.assertFalse((home / ".gemini").exists())
+
+    def test_antigravity_never_emits_an_empty_allowlist(self):
+        from argparse import Namespace
+        from lib.agent_discovery import run_context_command
+
+        with (tempfile.TemporaryDirectory() as home,
+              patch("lib.agent_workspace._effective_home", return_value=home),
+              patch("sys.stdout", new_callable=io.StringIO) as output,
+              patch("sys.stderr", new_callable=io.StringIO) as errors):
+            for structured in (False, True):
+                args = Namespace(json=structured, antigravity_skills=True)
+                self.assertEqual(run_context_command(args), 1)
+                if not structured:
+                    self.assertEqual(output.getvalue(), "")
+                    self.assertIn("No current managed skills", errors.getvalue())
+            result = json.loads(output.getvalue())
+            self.assertEqual(result["issue"], "unavailable")
+            self.assertNotIn("manifest", result)
+
     def test_text_lists_safe_known_entrypoints_without_reading_bundles(self):
         from lib.agent_discovery import run_context_command
         from argparse import Namespace

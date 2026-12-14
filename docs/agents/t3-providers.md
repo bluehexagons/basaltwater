@@ -125,10 +125,17 @@ already includes T3. On Windows use `-AgentTool antigravity`.
 
 Antigravity skips the global `~/.agents/skills` catalog by default. If
 Codex or OpenCode setup installed it, you can share selected skills with
-Antigravity. In the service user's `~/.gemini/config/skills.json`, merge
-an entry into `entries` using the absolute directory on the server.
-Antigravity treats a literal `~` as a relative path. For example, a new
-manifest for two skills could contain
+Antigravity. Run `basaltw agent context --antigravity-skills` as the T3
+service user on the server to preview a manifest. It lists only installed
+bundles that match the current Basaltwater release. It leaves provider
+settings untouched and exits with an error if no skills qualify. For
+automation, add `--json` and read the `manifest` field on success.
+
+Keep only the names you want to share. For a new
+`~/.gemini/config/skills.json`, use the reviewed manifest. For an existing
+file, merge into `entries`, updating any entry for the same path. Preserve
+other settings. Use the absolute directory on the server because Antigravity
+treats a literal `~` as a relative path. A two-skill manifest could contain
 
 ```json
 {
@@ -144,6 +151,11 @@ manifest for two skills could contain
 Check the skill list in a fresh Antigravity session. To test access, ask
 Gemini to read the installed T3 skill and identify the standalone diagnostic
 command in its operations reference. See the [signed-in Debian check](../plans/antigravity-integration.md#signed-in-t3-check).
+
+To check Supervised approvals, use a disposable directory. Approve one
+file creation and deny a second with a different name. Inspect both tool
+results and confirm that only the approved file exists. T3 can mark a turn
+complete even when the requested edit was denied.
 
 If the models load but the first message requests Google verification,
 use the verification action on that turn and retry it. Keep the link
