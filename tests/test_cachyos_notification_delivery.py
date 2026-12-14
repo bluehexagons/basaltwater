@@ -52,7 +52,11 @@ class DeliveryTests(unittest.TestCase):
             "--notify", "webhook", PANEL, "--notify", "webhook", HOOK,
         ]))
         path = refresh._record_path()
-        path.parent.mkdir(parents=True, mode=0o700)
+        # Saved setup checks every ancestor below the fixture home.
+        directory = self.home
+        for part in path.parent.relative_to(self.home).parts:
+            directory /= part
+            directory.mkdir(mode=0o700)
         write_json_atomic(str(path), refresh.saved_setup_record(self.config))
         self.targets = delivery.saved_targets()
         self.event = sender.Notification("Sample", "sync", "error", "Fixture", event_type="sync.failed")
