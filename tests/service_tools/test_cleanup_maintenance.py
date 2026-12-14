@@ -557,8 +557,7 @@ class TestCleanupHelpers(unittest.TestCase):
         self.assertEqual(mounts, ["/", "/tmp"])
         self.assertFalse(complete)
 
-    @patch("common.service_tools.cleanup_maintenance.os.statvfs")
-    @patch("common.service_tools.cleanup_maintenance.os.stat")
+    @patch.object(cleanup_maintenance, "os", spec=os)
     @patch(
         "common.service_tools.cleanup_maintenance.discover_local_mount_points",
         return_value=(["/", "/bind", "/srv/data"], True),
@@ -566,8 +565,7 @@ class TestCleanupHelpers(unittest.TestCase):
     def test_collect_local_storage_usage_deduplicates_bind_mounts_and_counts_inodes(
         self,
         _discover,
-        mock_stat,
-        mock_statvfs,
+        mock_os,
     ):
         root_usage = SimpleNamespace(
             f_frsize=4096, f_blocks=256000, f_bfree=128000, f_bavail=102400, f_files=100, f_ffree=5,
@@ -575,12 +573,12 @@ class TestCleanupHelpers(unittest.TestCase):
         data_usage = SimpleNamespace(
             f_frsize=4096, f_blocks=200, f_bfree=50, f_bavail=50, f_files=200, f_ffree=41,
         )
-        mock_stat.side_effect = [
+        mock_os.stat.side_effect = [
             SimpleNamespace(st_dev=1),
             SimpleNamespace(st_dev=1),
             SimpleNamespace(st_dev=2),
         ]
-        mock_statvfs.side_effect = [root_usage, root_usage, data_usage]
+        mock_os.statvfs.side_effect = [root_usage, root_usage, data_usage]
 
         usage, complete = cleanup_maintenance.collect_local_storage_usage()
 

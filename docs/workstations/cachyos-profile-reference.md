@@ -99,7 +99,7 @@ the desktop user. Use a clean source tree because the installer copies Python
 modules from `lib/` for privileged use. Run it again after updating Basaltwater
 to refresh the installed copy.
 
-```bash
+```fish
 sudo /usr/bin/bash scripts/cachyos-cleanup/install.sh
 systemctl list-timers "basaltwater-cachyos-cleanup@$USER.timer"
 journalctl -u "basaltwater-cachyos-cleanup@$USER.service" -n 30
