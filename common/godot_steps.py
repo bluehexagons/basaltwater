@@ -1388,6 +1388,7 @@ def configure_auto_update_godot(config: SetupConfig) -> None:
         timer_desc="Auto-update Godot Engine weekly",
         script_path="/opt/basaltwater/common/service_tools/auto_update_godot.py",
         schedule="Sun *-*-* 06:30:00",
+        randomized_delay="2h",
         check_path=GODOT_BINARY_LINK,
         check_name="Godot",
         purpose="auto-update",

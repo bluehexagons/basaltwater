@@ -191,6 +191,12 @@ workspaces, diagnostics and other repository instances stay in place. A
 registered runner needs no new token, and a pending runner stays pending.
 Multiple repositories share one release download during each run.
 
+Sign in to `gh` on the controller to [share authenticated release
+checks](../operations/maintenance-timers.md#github-release-checks) across
+setups. This works independently of `--ci-register-with-gh` and requires
+no GitHub API credential on the runner. Scheduled checks run anonymously
+with up to two hours of randomized delay after 04:30.
+
 If GitHub rate limits the release check or a temporary outage persists, repeat
 setup warns and keeps each installed version while applying configuration
 changes. Every requested instance must pass the local installation checks and

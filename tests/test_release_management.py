@@ -2,18 +2,26 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import errno
+import io
 import json
 import os
 import shlex
+import subprocess
+import sys
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from lib import release_management as releases
+import remote_setup
+from common import godot_steps
+from lib import release_management as releases, setup_common, setup_payloads, setup_releases
+from lib.config import SetupConfig
 from lib.release_management import (
     fetch_latest_verified_github_release_asset,
     install_binary_release,
@@ -23,6 +31,179 @@ from lib.release_management import (
     validate_release_tag,
 )
 from lib.state_read import StateReadError
+from web import github_runner_steps
+
+
+class TestControllerReleasePages(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.build = self.root / "build"
+        self.build.mkdir()
+        self.payload = self.build / setup_payloads.RELEASE_PAGES
+        self.enterContext(patch.object(Path, "home", return_value=self.root))
+        self.enterContext(patch("lib.concurrency._lock_root", return_value=str(self.root)))
+        self.enterContext(patch.object(setup_payloads, "PAYLOAD_ROOT", str(self.root / "leases")))
+        self.which = self.enterContext(patch.object(setup_releases.shutil, "which", return_value="/usr/bin/gh"))
+        self.gh = self.enterContext(patch.object(setup_releases, "run_captured"))
+        self.gh.return_value = self.response()
+        self.config = SetupConfig(host="vm.example.test", username="publisher", system_type="server_lite",
+                                  publishing_tools=["butler"])
+
+    def response(self, repo="itchio/butler", tag="v1", name="butler-linux-amd64.zip", digest="a" * 64):
+        release = dict(tag_name=tag, draft=False, prerelease=False, published_at="2026-01-01T00:00:00Z",
+                       body="private notes", assets=[dict(name=name, digest="sha256:" + digest, uploader="private user",
+                         browser_download_url=f"https://github.com/{repo}/releases/download/{tag}/{name}")])
+        body = json.dumps([release | dict(draft=True, tag_name="private-draft"),
+                           release | dict(prerelease=True, tag_name="preview"), release])
+        return subprocess.CompletedProcess([], 0, 'HTTP/2.0 200 OK\r\nETag: W/"abc"\r\n\r\n' + body, "private")
+
+    def test_cache_shares_one_request_and_revalidates_with_nonzero_gh_304(self):
+        with patch.dict(os.environ, GH_TOKEN="private-token", GH_DEBUG="api"):
+            setup_releases.stage_release_pages(self.config, self.build)
+        command = self.gh.call_args.args[0]
+        self.assertEqual(command, ["/usr/bin/gh", "api", "--hostname", "github.com", "--include",
+                                   "repos/itchio/butler/releases?per_page=20"])
+        self.assertEqual(self.gh.call_args.kwargs["env"]["GH_DEBUG"], "")
+        self.assertEqual(self.gh.call_args.kwargs["env"]["GH_PROMPT_DISABLED"], "1")
+        self.assertFalse(self.gh.call_args.kwargs["capture_stderr"])
+        initial = self.payload.read_bytes()
+        self.assertNotIn(b"private", initial)
+        self.assertNotIn(b"preview", initial)
+        self.assertNotIn(b"abc", initial)
+        cache, = self.root.glob(".cache/**/*.json")
+        self.assertEqual(cache.stat().st_mode & 0o777, 0o600)
+        self.assertNotIn(b"private", cache.read_bytes())
+        for index in range(9):
+            self.config.host = f"host-{index}.example.test"
+            self.payload.unlink()
+            setup_releases.stage_release_pages(self.config, self.build)
+            self.assertEqual(self.payload.read_bytes(), initial)
+        self.gh.assert_called_once()
+        self.gh.return_value = subprocess.CompletedProcess([], 1, "HTTP/2.0 304 Not Modified\n\n", "")
+        saved = json.loads(cache.read_text())
+        saved["checked"] -= setup_releases._TTL
+        cache.write_text(json.dumps(saved))
+        self.payload.unlink()
+        setup_releases.stage_release_pages(self.config, self.build)
+        self.assertEqual(self.gh.call_args.args[0][-2:], ["--header", 'If-None-Match: W/"abc"'])
+        self.assertGreater(json.loads(cache.read_text())["checked"], saved["checked"])
+        self.assertEqual(self.payload.read_bytes(), initial)
+        self.config.deploy_latest = True
+        self.gh.return_value = self.response(tag="v2")
+        setup_releases.stage_release_pages(self.config, self.build)
+        self.assertEqual(self.gh.call_count, 3)
+        self.assertEqual(json.loads(self.payload.read_bytes())["itchio/butler"][0]["tag_name"], "v2")
+
+    def test_ssh_payload_feeds_real_target_selectors_and_expires(self):
+        self.config.enable_github_runner = True
+        self.gh.side_effect = [self.response("actions/runner", "v2.340.0", "actions-runner-linux-x64-2.340.0.tar.gz"),
+                               self.response()]
+        setup_releases.stage_release_pages(self.config, self.build)
+        setup_common._write_remote_args_file(str(self.build), ["--dry-run"])
+        with tarfile.open(fileobj=io.BytesIO(setup_common.create_tar_from_dir(str(self.build), exclude_payloads=True))) as tar:
+            self.assertNotIn("./" + setup_payloads.RELEASE_PAGES, tar.getnames())
+        archive = setup_common._create_payload_archive(str(self.build))
+        runtime = self.root / "runtime"
+        runtime.mkdir()
+
+        def apply(argv):
+            self.assertEqual(argv, ["--dry-run"])
+            self.assertEqual(github_runner_steps._latest_runner_release()[0], "2.340.0")
+            self.assertEqual(godot_steps.fetch_latest_butler_release("amd64")[0], "v1")
+            return 0
+
+        with patch.object(releases, "run", return_value=SimpleNamespace(returncode=0, stderr="", stdout="[]")) as curl:
+            with setup_payloads.payload_workspace(60) as lease:
+                setup_payloads.receive_payloads(io.BytesIO(archive), lease)
+                with (setup_payloads.link_payloads(lease, str(runtime)),
+                      patch.object(sys, "argv", ["setup", "--args-file", str(Path(lease, setup_common.REMOTE_ARGS_FILENAME))]),
+                      patch.object(remote_setup, "_run_setup_args", side_effect=apply)):
+                    self.assertFalse(os.path.lexists(runtime / setup_payloads.RELEASE_PAGES))
+                    self.assertEqual(remote_setup._run_main(), 0)
+                    curl.assert_not_called()
+            self.assertFalse(Path(lease).exists())
+            self.assertEqual(releases.fetch_github_releases("actions/runner"), [])
+            curl.assert_called_once()
+
+    def test_concurrent_setups_share_a_single_locked_refresh(self):
+        builds = [self.root / f"vm-{index}" for index in range(4)]
+        for build in builds:
+            build.mkdir()
+        with ThreadPoolExecutor(max_workers=len(builds)) as executor:
+            tasks = [executor.submit(setup_releases.stage_release_pages, self.config, build) for build in builds]
+            for task in tasks:
+                task.result()
+        self.gh.assert_called_once()
+        self.assertEqual(len({(build / setup_payloads.RELEASE_PAGES).read_bytes() for build in builds}), 1)
+
+    def test_unsafe_cache_tree_cannot_supply_metadata_or_receive_writes(self):
+        unrelated = self.root / "other"
+        unrelated.mkdir()
+        (self.root / ".cache").symlink_to(unrelated)
+        setup_releases.stage_release_pages(self.config, self.build)
+        self.gh.assert_called_once()
+        self.assertTrue(self.payload.is_file())
+        self.assertEqual(list(unrelated.iterdir()), [])
+
+    def test_unsafe_cache_entry_does_not_supply_an_etag_or_release(self):
+        setup_releases.stage_release_pages(self.config, self.build)
+        self.payload.unlink()
+        cache, = self.root.glob(".cache/**/*.json")
+        cache.chmod(0o666)
+        self.gh.return_value = self.response(tag="v2")
+        setup_releases.stage_release_pages(self.config, self.build)
+        self.assertNotIn("--header", self.gh.call_args.args[0])
+        self.assertEqual(json.loads(self.payload.read_bytes())["itchio/butler"][0]["tag_name"], "v2")
+
+    def test_disabled_missing_and_unavailable_gh_do_not_require_credentials_or_replay_stale_data(self):
+        self.config.dry_run = True
+        setup_releases.stage_release_pages(self.config, self.build)
+        self.config.dry_run = False
+        self.config.publishing_tools = ["steamcmd"]
+        setup_releases.stage_release_pages(self.config, self.build)
+        self.which.assert_not_called()
+        self.config.publishing_tools = ["butler"]
+        self.which.return_value = None
+        setup_releases.stage_release_pages(self.config, self.build)
+        self.gh.assert_not_called()
+        self.which.return_value = "/usr/bin/gh"
+        setup_releases.stage_release_pages(self.config, self.build)
+        self.payload.unlink()
+        self.config.deploy_latest = True
+        for failure in (subprocess.TimeoutExpired(["gh"], 20), OSError("private"),
+                        subprocess.CompletedProcess([], 1, "HTTP/2.0 401 Unauthorized\n\nprivate", "private"),
+                        subprocess.CompletedProcess([], 0, "HTTP/2.0 200 OK\n\n[null]", "")):
+            with self.subTest(failure=failure), patch("sys.stdout", new_callable=io.StringIO) as output:
+                self.gh.side_effect = [failure]
+                setup_releases.stage_release_pages(self.config, self.build)
+                self.assertFalse(self.payload.exists())
+                self.assertNotIn("private", output.getvalue())
+
+    def test_cache_rejects_wrong_repo_and_unexpected_asset_origin(self):
+        setup_releases.stage_release_pages(self.config, self.build)
+        self.payload.unlink()
+        cache, = self.root.glob(".cache/**/*.json")
+        saved = json.loads(cache.read_bytes())
+        cache.write_text(json.dumps(saved | {"repo": "example/other"}))
+        self.gh.return_value = self.response("example/other")
+        setup_releases.stage_release_pages(self.config, self.build)
+        self.assertNotIn("--header", self.gh.call_args.args[0])
+        self.assertFalse(self.payload.exists())
+
+    def test_local_payload_preserves_digest_checks_and_only_serves_the_matching_page(self):
+        self.gh.return_value = self.response(digest="bad")
+        setup_releases.stage_release_pages(self.config, self.build)
+        with setup_payloads.payload_workspace(60) as lease:
+            setup_payloads.move_payloads(str(self.build), lease)
+            pages = setup_releases.load_release_pages(str(Path(lease, setup_common.REMOTE_ARGS_FILENAME)))
+            with (releases.setup_release_pages(pages),
+                  patch.object(releases, "run", return_value=SimpleNamespace(returncode=0, stderr="", stdout="[]")) as curl):
+                with self.assertRaisesRegex(RuntimeError, "Invalid release asset metadata"):
+                    godot_steps.fetch_latest_butler_release("amd64")
+                curl.assert_not_called()
+                self.assertEqual(releases.fetch_github_releases("itchio/butler", per_page=10), [])
+                self.assertEqual(releases.fetch_github_releases("actions/runner"), [])
+                self.assertEqual(curl.call_count, 2)
 
 
 class TestGitHubReleaseLookup(unittest.TestCase):

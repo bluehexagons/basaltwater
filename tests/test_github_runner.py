@@ -405,9 +405,10 @@ class ConfigurationTests(unittest.TestCase):
              patch.object(steps, "check_runner_platform"), \
              patch("lib.build_coordinator.ensure_coordinator", side_effect=lambda: events.append("ensure")), \
              patch("lib.build_coordinator.maintenance", side_effect=maintenance), \
-             patch.object(steps, "configure_maintenance_timer", return_value=True), \
+             patch.object(steps, "configure_maintenance_timer", return_value=True) as timer, \
              patch.object(steps, "_setup_github_runner", side_effect=lambda _: events.append("publish")):
             steps.setup_github_runner(config())
+        self.assertEqual(timer.call_args.kwargs["randomized_delay"], "2h")
         self.assertEqual(events, ["ensure", "drained", "publish", "released"])
 
     def test_only_setup_may_inspect_an_older_policy_and_never_downgrade(self) -> None:
@@ -864,6 +865,8 @@ class ControllerCredentialTests(unittest.TestCase):
             with (self.subTest(outcome=outcome), tempfile.TemporaryDirectory() as temporary,
                   patch.object(setup_common, "resource_lock", side_effect=lambda *_: nullcontext()),
                   patch.object(setup_common, "copy_project_files"),
+                  patch("lib.setup_releases.stage_release_pages") as stage_releases,
+                  patch.dict(os.environ, GH_TOKEN="private-token", GITHUB_TOKEN="other-token"),
                   patch.object(setup_common, "get_ssh_control_path", return_value=None),
                   patch.object(setup_common, "ensure_remote_sudo", return_value=True),
                   patch.object(credentials.shutil, "which", return_value="/usr/bin/gh"),
@@ -902,7 +905,10 @@ class ControllerCredentialTests(unittest.TestCase):
                 with (patch.object(setup_common.tempfile, "mkdtemp", return_value=str(build)),
                       patch.object(setup_common, "create_tar_from_dir", side_effect=archive)):
                     self.assertEqual(setup_common.run_remote_setup(configured), 0)
+                    stage_releases.assert_called_once_with(configured, build)
                     stream.assert_called_once()
+                    self.assertNotIn("GH_TOKEN", stream.call_args.kwargs["env"])
+                    self.assertNotIn("GITHUB_TOKEN", stream.call_args.kwargs["env"])
                     self.assertIn("--upgrade-github-runner", shlex.join(stream.call_args.args[0]))
                     if outcome != "success":
                         self.assertIn("GitHub runner registration deferred:", output.getvalue())

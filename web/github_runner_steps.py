@@ -890,6 +890,7 @@ def setup_github_runner(config: SetupConfig) -> None:
             script_path="/opt/basaltwater/common/service_tools/auto_update_github_runner.py",
             isolated_python=True,
             schedule="*-*-* 04:30:00",
+            randomized_delay="2h",
             check_name="GitHub Actions runner",
             purpose="auto-update",
         ):

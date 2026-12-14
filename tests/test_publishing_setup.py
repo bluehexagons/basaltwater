@@ -103,6 +103,12 @@ class ButlerRerunTests(unittest.TestCase):
 
 
 class PublishingSetupTests(unittest.TestCase):
+    def test_publishing_maintenance_spreads_weekly_checks_across_two_hours(self):
+        with patch.object(steps, "configure_maintenance_timer", return_value=True) as timer:
+            steps.configure_auto_update_publishing(SetupConfig(host="vm.example.test", username="publisher",
+                                                             system_type="server_lite", publishing_tools=["butler"]))
+        self.assertEqual(timer.call_args.kwargs["randomized_delay"], "2h")
+
     def test_bare_panel_password_prompts_and_dry_run_skips_the_prompt(self):
         parser, _, _ = basaltwater.create_basaltwater_parser()
         command = ["setup", "server_lite", "localhost", "publisher", "--web-panel", "--ssl", "--web-panel-password"]

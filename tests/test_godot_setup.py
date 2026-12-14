@@ -562,6 +562,7 @@ class TestGodotSetup(unittest.TestCase):
             timer_desc="Auto-update Godot Engine weekly",
             script_path="/opt/basaltwater/common/service_tools/auto_update_godot.py",
             schedule="Sun *-*-* 06:30:00",
+            randomized_delay="2h",
             check_path="/usr/local/bin/godot",
             check_name="Godot",
             purpose="auto-update",

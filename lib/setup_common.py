@@ -1665,14 +1665,23 @@ def _run_remote_setup_locked(config: SetupConfig, *, expected_releases: object =
             print("=" * 60)
             return 0
 
+        if not client_preparation and not config.custom_steps:
+            from lib.setup_releases import stage_release_pages
+
+            stage_release_pages(config, Path(build_dir))
+
+        # gh can use token overrides on the controller. Keep those out of
+        # both local setup children and SSH's optional environment forwarding.
+        setup_env = os.environ.copy()
+        for name in ("GH_TOKEN", "GITHUB_TOKEN"):
+            setup_env.pop(name, None)
+        setup_env["LC_ALL"] = "C"
         if is_local:
             print(f"\n{'='*60}")
             print("Running setup locally...")
             print(f"{'='*60}")
             
-            env = os.environ.copy()
-            env["LC_ALL"] = "C"
-            env[PROMPT_RELAY_ENV] = "1" if relay_prompts else "0"
+            setup_env[PROMPT_RELAY_ENV] = "1" if relay_prompts else "0"
             
             try:
                 with _target_setup_lock(), payload_workspace(setup_timeout) as payload:
@@ -1688,7 +1697,7 @@ def _run_remote_setup_locked(config: SetupConfig, *, expected_releases: object =
                         command_tokens[-1] = os.path.join(payload, REMOTE_ARGS_FILENAME)
                         returncode = run_streamed(
                             command_tokens, timeout=setup_timeout,
-                            on_output=_relay_setup_output, env=env, cwd=REMOTE_INSTALL_DIR,
+                            on_output=_relay_setup_output, env=setup_env, cwd=REMOTE_INSTALL_DIR,
                             **prompt_options,
                         )
                 return finish_network_transition(config, returncode)
@@ -1747,9 +1756,6 @@ def _run_remote_setup_locked(config: SetupConfig, *, expected_releases: object =
                 allow_host_key_prompt=True,
             )
             
-            ssh_env = os.environ.copy()
-            ssh_env["LC_ALL"] = "C"
-
             received_output = False
 
             def relay_remote_output(line: str) -> None:
@@ -1762,7 +1768,7 @@ def _run_remote_setup_locked(config: SetupConfig, *, expected_releases: object =
                     ssh_cmd,
                     timeout=ssh_process_timeout(setup_timeout, batch_mode=batch_mode),
                     on_output=relay_remote_output,
-                    input_data=tar_data, env=ssh_env,
+                    input_data=tar_data, env=setup_env,
                     interactive=not batch_mode,
                     **({"on_input_request": answer_setup_prompt} if relay_prompts else {}),
                 )

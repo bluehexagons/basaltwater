@@ -407,13 +407,19 @@ def _load_args_file(args_file: str) -> list[str]:
     return list(payload)
 
 
-def _resolve_cli_args(argv: list[str]) -> list[str]:
+def _resolve_cli_args(argv: list[str], resources: ExitStack | None = None) -> list[str]:
     args_file_parser = argparse.ArgumentParser(add_help=False)
     args_file_parser.add_argument("--args-file")
     parsed, remaining = args_file_parser.parse_known_args(argv)
     if not parsed.args_file:
         return argv
-    return _load_args_file(parsed.args_file) + remaining
+    tokens = _load_args_file(parsed.args_file) + remaining
+    if resources is not None:
+        from lib.setup_releases import load_release_pages
+        from lib.release_management import setup_release_pages
+
+        resources.enter_context(setup_release_pages(load_release_pages(parsed.args_file)))
+    return tokens
 
 
 def _print_setup_banner(message: str) -> None:
@@ -527,6 +533,11 @@ def config_from_remote_args(
 
 
 def _run_main() -> int:
+    with ExitStack() as resources:
+        return _run_setup_args(_resolve_cli_args(sys.argv[1:], resources))
+
+
+def _run_setup_args(argv: list[str]) -> int:
     parser = create_setup_argument_parser(
         description="Remote system setup",
         for_remote=True,
@@ -536,7 +547,7 @@ def _run_main() -> int:
     parser.add_argument("--expected-setup-revision", help=argparse.SUPPRESS)
     parser.add_argument("--prepare-tailscale-client", action="store_true", help=argparse.SUPPRESS)
     
-    args = parser.parse_args(_resolve_cli_args(sys.argv[1:]))
+    args = parser.parse_args(argv)
     expected_json = getattr(args, "artifact_releases_json", None)
     if expected_json is not None and (
         not args.artifact_deployments or args.system_type not in {"server_lite", "server_web"}

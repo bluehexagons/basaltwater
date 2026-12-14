@@ -29,6 +29,13 @@ tool update. A shared Butler update locks every registered publishing owner.
 CachyOS keeps its existing package management; this management workflow has not
 been qualified there.
 
+Setup automatically uses the controller's signed-in GitHub CLI for Butler
+and Godot release checks when available. The controller [shares release
+metadata across setups](../operations/maintenance-timers.md#github-release-checks)
+for 20 minutes. This lookup requires no publishing account or GitHub token
+on the VM. The VM can still check anonymously. The weekly update timer
+adds up to two hours of randomized delay after 06:30 on Sunday.
+
 If GitHub rate limits the Butler release check or a temporary outage persists,
 repeat setup warns and keeps the installed version. The active directory must
 match the saved tag and archive digest, and the executable and both libraries

@@ -12,6 +12,8 @@ import stat
 import tempfile
 import time
 from collections.abc import Callable, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import urlsplit
@@ -26,6 +28,18 @@ from lib.validation import validate_filesystem_path, validate_no_control_charact
 
 _RELEASE_TAG_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$")
 _SHA256_DIGEST_PATTERN = re.compile(r"^sha256:([0-9a-fA-F]{64})$")
+RELEASE_PAGE_SIZE = 20
+_setup_pages: ContextVar[dict[str, list[dict]] | None] = ContextVar("setup_release_pages", default=None)
+
+
+@contextmanager
+def setup_release_pages(pages: dict[str, list[dict]]):
+    """Limit controller-provided metadata to the current setup invocation."""
+    token = _setup_pages.set(pages)
+    try:
+        yield
+    finally:
+        _setup_pages.reset(token)
 
 
 def validate_release_tag(value: str) -> str:
@@ -125,8 +139,11 @@ def _request_releases(repo: str, api_url: str) -> str:
     return result.stdout
 
 
-def fetch_github_releases(repo: str, *, per_page: int = 20) -> list[Mapping[str, Any]]:
+def fetch_github_releases(repo: str, *, per_page: int = RELEASE_PAGE_SIZE) -> list[Mapping[str, Any]]:
     """Retry short network interruptions without retrying a rate limit."""
+    pages = _setup_pages.get()
+    if pages and per_page == RELEASE_PAGE_SIZE and repo in pages:
+        return pages[repo]
     api_url = f"https://api.github.com/repos/{repo}/releases?per_page={per_page}"
     for attempt in range(3):
         try:
@@ -150,7 +167,7 @@ def fetch_preferred_verified_github_release_asset(
     *,
     asset_matches: Callable[[str, str], bool],
     missing_asset_description: str,
-    per_page: int = 20,
+    per_page: int = RELEASE_PAGE_SIZE,
     release_version: Callable[[str], tuple[int, ...]] | None = None,
 ) -> tuple[str, str, str]:
     """Fetch a preferred release asset with its publisher-provided SHA-256."""
@@ -193,7 +210,7 @@ def fetch_latest_verified_github_release_asset(
     *,
     asset_matches: Callable[[str, str], bool],
     missing_asset_description: str,
-    per_page: int = 20,
+    per_page: int = RELEASE_PAGE_SIZE,
     release_version: Callable[[str], tuple[int, ...]] | None = None,
 ) -> tuple[str, str, str]:
     """Fetch the newest stable release asset and its publisher SHA-256."""

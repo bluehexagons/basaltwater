@@ -13,8 +13,8 @@
 | `auto-update-uv.timer` | Sunday at 05:00 | Setups with Python and uv |
 | `auto-update-gogs.timer` | Sunday at 05:30 | Setups with Gogs |
 | `auto-update-homebox.timer` | Sunday at 06:00 | Enabled HomeBox services |
-| `auto-update-github-runner.timer` | Daily at 04:30 with randomized delay | Enabled Debian GitHub runners; defers while the runner or shared build capacity is busy |
-| `auto-update-godot.timer` | Sunday at 06:30 | Setups with Godot; also reconciles selected Godot bundles |
+| `auto-update-github-runner.timer` | Daily at 04:30 plus up to two hours of randomized delay | Enabled Debian GitHub runners. Defers while the runner or shared build capacity is busy |
+| `auto-update-godot.timer` | Sunday at 06:30 plus up to two hours of randomized delay | Setups with Godot or independent publishing tools. Also reconciles selected Godot bundles |
 | `codex-auth-maintenance.timer` | Daily and 15 minutes after boot | Setups with Codex; refreshes file-backed ChatGPT auth only when its cached token is approaching expiry or refresh metadata is overdue |
 | `cleanup-maintenance.timer` | Sunday at 03:30 | Security-enabled setups |
 | `user-cache-maintenance.timer` | Daily at 07:00 | Security-enabled setups with a non-root setup user |
@@ -69,6 +69,21 @@ The doctor and the web panel's scheduled-jobs view report both calendar and
 boot or interval deadlines when a timer has both. The earlier deadline triggers
 the job; interval estimates include systemd's reported randomized delay. Use
 `systemctl list-timers --all` for the exact next-run timestamp.
+
+## GitHub release checks
+
+During setup, the controller can use its existing GitHub CLI login for Runner,
+Butler, Godot, Gogs, Guacamole and Antistatic release checks. The CLI uses
+the active github.com login or a `GH_TOKEN` or `GITHUB_TOKEN` override. The
+credential stays on the controller. Each target receives only stable release
+metadata in its temporary setup payload and verifies its own downloads.
+
+Setups run by the same controller user share a per-repository cache under
+`~/.cache/basaltwater/github-releases` for 20 minutes. After that, or with
+`--deploy-latest`, setup rechecks GitHub using the saved ETag when available.
+If the controller cannot provide a release list, the target queries GitHub
+anonymously. Scheduled updates also check anonymously. The randomized delays
+above spread requests from machines sharing an IP address.
 
 ## Update Policy
 

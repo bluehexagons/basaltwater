@@ -211,5 +211,6 @@ def configure_auto_update_publishing(config: SetupConfig) -> None:
     del config
     if not configure_maintenance_timer(service_name="auto-update-godot", service_desc="Auto-update Godot and publishing tools",
                                        timer_desc="Auto-update game tools weekly", script_path="/opt/basaltwater/common/service_tools/auto_update_godot.py",
-                                       schedule="Sun *-*-* 06:30:00", check_path=PUBLISHING_TOOL_STATE, check_name="Publishing tools", purpose="auto-update"):
+                                       schedule="Sun *-*-* 06:30:00", randomized_delay="2h",
+                                       check_path=PUBLISHING_TOOL_STATE, check_name="Publishing tools", purpose="auto-update"):
         raise RuntimeError("Publishing tool maintenance timer failed verification")
