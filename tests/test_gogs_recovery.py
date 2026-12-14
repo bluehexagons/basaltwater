@@ -118,6 +118,28 @@ class TestGogsRecovery(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("git-lfs"), "native Git LFS fixture requires git-lfs")
 class TestGogsFileTransport(unittest.TestCase):
+    def test_hook_preflight_accepts_lfs_and_preserves_custom_hooks(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {
+            "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_ALLOW_PROTOCOL": "file",
+        }):
+            root = Path(directory).resolve()
+            subprocess.run(["git", "init", "--quiet", str(root)], check=True)
+            args = str(root), "https://github.com/team/project.git", GOGS
+            configure_github_gogs_repository(*args)
+            hooks = root / ".git/hooks"
+            self.assertTrue((hooks / "pre-push").is_file())
+            configure_github_gogs_repository(*args, dry_run=True)
+            (hooks / "pre-push").write_text("# custom hook")
+            (hooks / "post-merge").unlink()
+            before = (root / ".git/config").read_bytes()
+            for preview in (True, False):
+                with self.assertRaisesRegex(ValueError, "git lfs update --manual"):
+                    configure_github_gogs_repository(*args, dry_run=preview)
+                self.assertEqual((hooks / "pre-push").read_text(), "# custom hook")
+                self.assertFalse((hooks / "post-merge").exists())
+                self.assertEqual(before, (root / ".git/config").read_bytes())
+
     def test_clean_preview_leaves_no_cache_and_does_not_refresh_index(self):
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {
             "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,

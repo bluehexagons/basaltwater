@@ -245,6 +245,34 @@ class TestGogsSetupCommand(unittest.TestCase):
                 self.assertEqual((code, result["stage"], result["effect"]), (2, "preflight", "none"))
             auth.assert_not_called()
 
+    def test_shared_hooks_stop_setup_before_authentication(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(GogsClient, "authenticate") as auth:
+            shared = Path(directory) / "shared-hooks"
+            with patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": str(Path(directory) / "global")}):
+                self.git("config", "--global", "core.hooksPath", str(shared))
+                for mode in ([], ["--dry-run"]):
+                    code, result = self.invoke("--create-private", *mode)
+                    self.assertEqual((code, result["stage"], result["effect"]), (2, "preflight", "none"))
+                self.assertFalse(shared.exists())
+            auth.assert_not_called()
+
+    def test_hook_links_cannot_redirect_installation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            hooks = self.root / ".git/hooks"
+            hooks.mkdir(exist_ok=True)
+            external = Path(directory) / "custom"
+            external.write_text("original hook")
+            hook = hooks / "pre-push"
+            for link in (hook.symlink_to, hook.hardlink_to):
+                with self.subTest(kind=link.__name__):
+                    link(external)
+                    self.assertEqual(self.invoke("--dry-run")[0], 2)
+                    self.assertEqual(external.read_text(), "original hook")
+                    hook.unlink()
+            hooks.rename(self.root / ".git/previous-hooks")
+            hooks.symlink_to(directory)
+            self.assertEqual(self.invoke("--dry-run")[0], 2)
+
     def test_unsafe_transport_stops_before_authentication_or_remote_setup(self):
         for key, value in (
             ("url.https://redirect.invalid/.insteadOf", "https://github.com/"),

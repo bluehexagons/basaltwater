@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 import shlex
+import shutil
 import ssl
 import stat
 import subprocess
@@ -563,6 +564,43 @@ def _validate_config_target(path: str) -> None:
         )
 
 
+def _check_lfs_hooks(repository: str, config_target: str) -> None:
+    """Keep Git LFS installation local and detect conflicts before server setup."""
+    # --local scopes Git config, but Git LFS still honors a shared core.hooksPath.
+    hooks = Path(config_target).with_name("hooks")
+    for setting in _read_git_config_values(repository, "core.hooksPath"):
+        if Path(repository) / setting != hooks:
+            raise ValueError("Git LFS setup requires this clone's own Git hooks directory")
+    if hooks.is_symlink() or (hooks.exists() and not hooks.is_dir()):
+        raise ValueError("Expected a local Git hooks directory without redirection")
+    existing = []
+    for name in ("pre-push", "post-checkout", "post-commit", "post-merge"):
+        hook = hooks / name
+        if os.path.lexists(hook):
+            info = hook.lstat()
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise ValueError(f"Expected a regular, unshared Git {name} hook")
+            existing.append(hook)
+    if not existing:
+        return
+
+    # Let the installed LFS version recognize its own older scripts. It may
+    # update several hooks before rejecting a conflict, so use copies only.
+    with tempfile.TemporaryDirectory(prefix="basaltwater-lfs-hooks-") as scratch:
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_ALLOW_PROTOCOL="file")
+        git = ["git", "-C", scratch]
+        _run([*git, "init", "--quiet", "--template="], env=env)
+        copies = Path(scratch) / ".git" / "hooks"
+        copies.mkdir(exist_ok=True)
+        for hook in existing:
+            shutil.copyfile(hook, copies / hook.name)
+        try:
+            _run([*git, "lfs", "update"], env=env)
+        except RuntimeError:
+            raise ValueError("Check existing Git hooks with 'git lfs update --manual' before setup") from None
+
+
 def _validate_tracking_patterns(patterns: StrList) -> StrList:
     normalized: StrList = []
     for pattern in patterns:
@@ -630,6 +668,7 @@ def configure_github_gogs_repository(
     lfs_url = f"{gogs}/info/lfs"
     lfsconfig_path = os.path.join(root, ".lfsconfig")
     config_target = _git_config_target(root)
+    _check_lfs_hooks(root, config_target)
     for url in (github, gogs, lfs_url):
         _validate_transport(root, url)
     for remote in ("origin", mirror_remote):

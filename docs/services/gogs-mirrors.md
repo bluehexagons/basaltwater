@@ -128,6 +128,13 @@ input, 124 for timeouts and 1 for other handled errors.
 
 ### Configuration checks
 
+Git LFS follows `core.hooksPath` even during a local install. Setup stops
+before authentication if the hooks directory points elsewhere or the LFS
+hooks are linked to other files. It checks existing scripts on temporary
+copies using the installed Git LFS version. If you manage custom hooks,
+use `git lfs update --manual` to review the integration instructions and
+configure that clone manually. Preserve hooks shared with other projects.
+
 Before applying changes, the command validates the repository's local Git config
 target and checks the origins of effective `remote.origin.url`,
 `remote.origin.pushurl`, and the selected mirror's `remote.<name>.url` and
