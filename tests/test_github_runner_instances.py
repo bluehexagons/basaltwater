@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import shlex
 import stat
@@ -99,6 +100,18 @@ class MultipleInstallationTests(unittest.TestCase):
 
     def paths(self, repository: str):
         return steps._paths(repository_instance(repository))
+
+    def test_private_setup_umask_keeps_both_release_trees_traversable(self) -> None:
+        previous = os.umask(0o077)
+        try:
+            steps.setup_github_runner(multiple())
+        finally:
+            os.umask(previous)
+        for paths in (steps._paths(), self.paths("owner/second")):
+            # The fixture's tarball contains executables without a bin directory entry.
+            for path in (Path(paths.app), Path(paths.app, "bin"), Path(paths.app, "bin/Runner.Listener")):
+                self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o755, path)
+            self.assertEqual(stat.S_IMODE(Path(paths.home).stat().st_mode), 0o700)
 
     def test_registers_multiple_repositories_and_preserves_ids_when_reordered(self) -> None:
         bundle = self.token.with_name("tokens.json")

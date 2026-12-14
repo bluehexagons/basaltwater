@@ -268,6 +268,7 @@ class PublishingSetupTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             mount = Path(temporary) / "data"
             mount.mkdir(mode=0o755)
+            mount.chmod(0o755)
             archive = mount / ARCHIVE_DIRECTORY
             config = SetupConfig(host="vm.example.test", username="publisher", system_type="server_lite",
                                  machine_type="vm", publishing_storage="data",

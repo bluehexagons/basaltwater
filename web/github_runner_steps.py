@@ -222,6 +222,11 @@ def _check_candidate_runner(application: Path, version: str) -> None:
 def _extract_release(archive: Path, destination: Path) -> None:
     total = 0
     links: list[tarfile.TarInfo] = []
+    directories: set[Path] = set()
+    # Scheduled updates pass the staging directory itself. First installs
+    # extract into a new child so the completed tree can be renamed into place.
+    destination.mkdir(mode=0o755, exist_ok=True)
+    destination.chmod(0o755)
     with tarfile.open(archive, "r:gz") as source:
         for index, member in enumerate(source):
             if member.isdir() and member.name in {".", "./"}:
@@ -232,14 +237,19 @@ def _extract_release(archive: Path, destination: Path) -> None:
                     or not (member.isfile() or member.isdir() or member.issym())
                     or total > 1536 * 1024 * 1024 or index >= 50000):
                 raise ValueError("Unsafe runner release archive")
-            target = destination.joinpath(*parts)
+            # A release may omit directory entries. The unprivileged listener
+            # needs to traverse every parent even when setup has umask 0077.
+            directory = destination
+            for part in (parts if member.isdir() else parts[:-1]):
+                directory /= part
+                if directory not in directories:
+                    directory.mkdir(mode=0o755)
+                    directory.chmod(0o755)
+                    directories.add(directory)
             if member.issym():
                 links.append(member)
-            elif member.isdir():
-                target.mkdir(parents=True, exist_ok=True)
-                target.chmod(0o755)
-            else:
-                target.parent.mkdir(parents=True, exist_ok=True)
+            elif member.isfile():
+                target = directory / parts[-1]
                 with source.extractfile(member) as incoming, target.open("xb") as outgoing:
                     shutil.copyfileobj(incoming, outgoing)
                 target.chmod(0o755 if member.mode & 0o111 else 0o644)
@@ -527,7 +537,6 @@ def _setup_runner(policy: dict, token: bytes | None, paths: RunnerPaths | None =
             if release is None:
                 raise ValueError("The selected GitHub runner release was not staged")
             application = staging / "app"
-            application.mkdir(mode=0o755)
             _extract_release(release, application)
             _check_candidate_runner(application, policy["runner_version"])
             if previous is None:
@@ -807,7 +816,6 @@ def update_github_runners() -> None:
                         check_installation(require_registration=False, allow_outdated=True, instance=paths.instance)
                         with tempfile.TemporaryDirectory(prefix=".github-runner-", dir=paths.app) as staging:
                             application = Path(staging)
-                            application.chmod(0o755)
                             _extract_release(archive, application)
                             _check_candidate_runner(application, version)
                             fsync_tree(str(application))
