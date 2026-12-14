@@ -93,7 +93,9 @@ def _status(descriptor: int) -> tuple[tuple[int, ...], str]:
     return identities, state
 
 
-def _process_observations(uid: int, read: Callable[[int, float], _Observation]) -> list[_Observation]:
+def _process_observations(
+    uid: int, read: Callable[[int, float], _Observation], *, skip_pid: int | None = None,
+) -> list[_Observation]:
     """Run a bounded observation of live account processes through pinned PID directories."""
     observations: list[_Observation] = []
     deadline = time.monotonic() + SCAN_SECONDS
@@ -103,7 +105,7 @@ def _process_observations(uid: int, read: Callable[[int, float], _Observation]) 
             for count, entry in enumerate(entries, 1):
                 if count > MAX_PROCESSES or time.monotonic() >= deadline:
                     raise OSError("process inventory limit exceeded")
-                if not entry.name.isascii() or not entry.name.isdigit():
+                if not entry.name.isascii() or not entry.name.isdigit() or entry.name == str(skip_pid):
                     continue
                 descriptor = -1
                 try:
@@ -153,7 +155,7 @@ def _executables(uid: int) -> list[str]:
     return sorted(set(_process_observations(uid, read)))
 
 
-def _active_caches(uid: int, home: str) -> list[str]:
+def _active_caches(uid: int, home: str, *, worker_pid: int | None = None) -> list[str]:
     """Return only fixed cache labels with known open files or process paths."""
     roots = {name: os.path.join(home, ".cache", name) for name in _CACHE_NAMES}
     roots["nvm-downloads"] = os.path.join(home, ".nvm", ".cache", "bin")
@@ -187,7 +189,10 @@ def _active_caches(uid: int, home: str) -> list[str]:
             os.close(fd)
         return active
 
-    active = {name for observed in _process_observations(uid, read) for name in observed}
+    # The synchronous worker pins the candidate's parent during its final
+    # check. Its own descriptor would keep every nested download alive.
+    # Only the launcher supplies the child PID. Tool subprocesses still count.
+    active = {name for observed in _process_observations(uid, read, skip_pid=worker_pid) for name in observed}
     return sorted(active)
 
 
@@ -209,7 +214,7 @@ def _serve(channel: socket.socket, worker: subprocess.Popen, uid: int, home: str
             raise ValueError("invalid process observer request")
         try:
             observed = ({"executables": _executables(uid)} if request == b"inspect\n"
-                        else {"active_caches": _active_caches(uid, home)})
+                        else {"active_caches": _active_caches(uid, home, worker_pid=worker.pid)})
             response = json.dumps(observed, ensure_ascii=True).encode() + b"\n"
             if len(response) > MAX_RESPONSE_BYTES:
                 raise ValueError("process observation limit exceeded")

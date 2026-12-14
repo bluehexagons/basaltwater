@@ -138,7 +138,7 @@ class LauncherTests(unittest.TestCase):
             worker.poll.side_effect = [None, 0]
             with patch.object(launcher, "_active_caches", return_value=["electron"]) as scan:
                 launcher._serve(parent, worker, 1000, "/home/agent")
-            scan.assert_called_once_with(1000, "/home/agent")
+            scan.assert_called_once_with(1000, "/home/agent", worker_pid=worker.pid)
             self.assertEqual(json.loads(child.recv(4096)), {"active_caches": ["electron"]})
 
     @staticmethod
@@ -219,6 +219,19 @@ class ProcessInspectionTests(unittest.TestCase):
         with patch.object(launcher, "MAX_FDS", 1):
             with self.assertRaisesRegex(OSError, "descriptor inventory limit"):
                 launcher._active_caches(1000, "/home/agent")
+
+    def test_worker_pinning_download_parent_does_not_hide_other_users_of_cache(self):
+        worker = self.process(800, target="/usr/bin/python3")
+        tool = self.process(801, target="/usr/bin/unzip")
+        for proc in (worker, tool):
+            (proc / "cwd").symlink_to("/home/agent")
+            (proc / "fd").mkdir()
+        directory = "/home/agent/.cache/electron/hash"
+        (worker / "fd/3").symlink_to(directory)
+        self.assertEqual(launcher._active_caches(1000, "/home/agent", worker_pid=800), [])
+        (tool / "fd/4").symlink_to(directory + "/download.zip")
+        self.assertEqual(launcher._active_caches(1000, "/home/agent", worker_pid=800), ["electron"])
+        self.assertIn("/usr/bin/python3", launcher._executables(1000))
 
     def test_process_exit_during_read_is_ignored_only_when_directory_is_gone(self):
         process = self.process(800)
