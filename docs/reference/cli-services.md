@@ -159,23 +159,31 @@ Cloudflare origin route. This is not an external client or authentication
 probe, so it does not prove public DNS, routing, edge, firewall, or credential
 health.
 
-Configure a clean local worktree so GitHub remains the canonical fetch source,
-Gogs receives mirrored Git refs, and only Gogs stores Git LFS objects:
+Preview a private GitHub and Gogs setup from a clean local worktree.
 
 ```bash
 basaltw gogs repo-configure ~/repos/project \
   --github-url https://github.com/team/project.git \
-  --gogs-url https://git.example.com:3000/team/project.git \
-  --track 'assets/**' --dry-run
+  --gogs-url https://git.example.com:3000/alice/project.git \
+  --ca-cert ~/.config/git/gogs.pem --keyring --create-private \
+  --seed --default-branch main --verify --dry-run
 ```
 
-Without `--dry-run`, the command configures repository-local Git LFS, the
-`origin` and `gogs` remotes, two `origin` push URLs, `.lfsconfig`, and any
-repeatable `--track` patterns. It never stages, commits, pushes, creates remote
-repositories, or configures credentials. `--no-combined-push` configures only
-GitHub as the `origin` push URL so the Gogs Git remote can be updated
-explicitly. See [Gogs Git service](../services/gogs.md) for the storage, credential, and
-off-network clone boundaries.
+The two URL flags alone configure local Git remotes and direct Git LFS to
+Gogs. The endpoint stays in the clone's Git config unless you explicitly
+choose `--write-lfsconfig`. Use `--no-combined-push` for separate Git pushes
+or repeat `--track PATTERN` to edit tracking rules. The example also requests
+private creation, keyring access, seeding from GitHub, default branch selection
+and a recovery check. Remove `--dry-run` to apply the reviewed steps.
+
+Repeat the read-only recovery check at any time.
+
+```bash
+basaltw gogs repo-verify ~/repos/project --json
+```
+
+See [Gogs mirrors](../services/gogs-mirrors.md) for credential input, certificate
+trust, safety checks, recovery coverage and JSON results.
 
 ## HomeBox
 

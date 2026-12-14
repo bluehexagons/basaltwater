@@ -5,13 +5,20 @@ from __future__ import annotations
 import os
 import re
 import shlex
+import ssl
 import stat
 import subprocess
+from pathlib import Path
 from urllib.parse import urlsplit
 
-from lib.git_credentials import normalize_git_https_origin
+from lib.git_credentials import (
+    MAX_GIT_CA_BUNDLE_BYTES,
+    normalize_git_https_origin,
+    validate_git_ca_pem,
+)
 from lib.types import JSONDict, NestedStrList, StrList
 from lib.validation import validate_filesystem_path, validate_no_control_characters
+from lib.validators import validate_username
 
 
 _REMOTE_NAME_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
@@ -64,6 +71,37 @@ def normalize_repository_url(value: str, *, label: str, github: bool = False) ->
     return f"{origin}{path}.git"
 
 
+def gogs_origin(url: str) -> str:
+    """Return the HTTPS origin of a normalized Gogs clone URL."""
+    parsed = urlsplit(url)
+    if parsed.hostname == "github.com":
+        raise ValueError("The Gogs endpoint must be on a separate host from GitHub")
+    return f"https://{parsed.netloc}"
+
+
+def validate_mirror_remote(name: str) -> None:
+    if not _REMOTE_NAME_PATTERN.fullmatch(name) or name == "origin":
+        raise ValueError("Gogs mirror remote must be a safe name other than 'origin'")
+
+
+def trusted_ca_path(repository: str, path: str) -> str:
+    """Accept a durable, operator-supplied PEM outside version-controlled files."""
+    source = Path(path).expanduser().resolve()
+    validate_filesystem_path(str(source), must_exist=True)
+    if source.is_relative_to(repository) and not source.is_relative_to(
+        Path(repository) / ".git"
+    ):
+        raise ValueError("Keep the trusted CA outside the worktree or under .git")
+    if not source.is_file() or source.stat().st_size > MAX_GIT_CA_BUNDLE_BYTES:
+        raise ValueError("Expected a regular CA bundle of at most 1 MiB")
+    try:
+        pem = validate_git_ca_pem(source.read_text(encoding="ascii"))
+        ssl.create_default_context(cadata=pem)
+    except (ValueError, ssl.SSLError) as exc:
+        raise ValueError("Expected a PEM bundle containing only trusted certificates") from exc
+    return str(source)
+
+
 def _run(
     command: StrList,
     *,
@@ -77,8 +115,8 @@ def _run(
         timeout=timeout,
     )
     if result.returncode != 0:
-        detail = result.stderr.strip() or result.stdout.strip() or "command failed"
-        raise RuntimeError(f"{shlex.join(command)}: {detail}")
+        # Git diagnostics may quote a credential-bearing URL from existing config.
+        raise RuntimeError(f"{command[0]} operation failed (exit {result.returncode})")
     return result
 
 
@@ -407,6 +445,8 @@ def _validate_lfs_endpoint_configuration(
     lfsconfig_path: str,
     mirror_remote: str,
     expected_endpoint: str,
+    *,
+    write_lfsconfig: bool,
 ) -> None:
     """Reject endpoint overrides that would route LFS away from this Gogs repo."""
     for key in ("lfs.url", "lfs.pushurl"):
@@ -420,16 +460,17 @@ def _validate_lfs_endpoint_configuration(
             _validate_lfs_endpoint_values(key, values, expected_endpoint)
 
     if os.path.lexists(lfsconfig_path):
-        # Query both keys before replacing lfs.url so malformed config fails
-        # before any repository action. .lfsconfig is the helper-managed file;
-        # its download URL is replaced, while an upload override is preserved
-        # only when it already names the intended endpoint.
-        _read_git_config_values(
+        # Only an explicit shared-file setup replaces an old download URL.
+        download_urls = _read_git_config_values(
             repository,
             "lfs.url",
             config_file=lfsconfig_path,
             all_values=True,
         )
+        if not write_lfsconfig:
+            _validate_lfs_endpoint_values(
+                ".lfsconfig lfs.url", download_urls, expected_endpoint
+            )
         push_urls = _read_git_config_values(
             repository,
             "lfs.pushurl",
@@ -474,6 +515,9 @@ def configure_github_gogs_repository(
     mirror_remote: str = "gogs",
     track_patterns: StrList | None = None,
     combined_push: bool = True,
+    write_lfsconfig: bool = True,
+    ca_cert: str | None = None,
+    keyring_user: str | None = None,
     dry_run: bool = False,
 ) -> JSONDict:
     """Configure one clean local repository for GitHub, Gogs, and Gogs LFS."""
@@ -489,8 +533,11 @@ def configure_github_gogs_repository(
     gogs = normalize_repository_url(gogs_url, label="Gogs repository URL")
     if github == gogs:
         raise ValueError("GitHub and Gogs repository URLs must be different")
-    if not _REMOTE_NAME_PATTERN.fullmatch(mirror_remote) or mirror_remote == "origin":
-        raise ValueError("Gogs mirror remote must be a safe name other than 'origin'")
+    origin = gogs_origin(gogs)
+    validate_mirror_remote(mirror_remote)
+    ca_path = trusted_ca_path(root, ca_cert) if ca_cert is not None else None
+    if keyring_user is not None and not validate_username(keyring_user.lower()):
+        raise ValueError("Provide a valid Gogs account with --username")
     patterns = _validate_tracking_patterns(track_patterns or [])
     if os.environ.get("GIT_CONFIG"):
         raise ValueError(
@@ -548,6 +595,7 @@ def configure_github_gogs_repository(
         lfsconfig_path,
         mirror_remote,
         lfs_url,
+        write_lfsconfig=write_lfsconfig,
     )
     _git(root, ["lfs", "version"])
     _git(root, ["lfs", "env"])
@@ -565,16 +613,32 @@ def configure_github_gogs_repository(
     actions.append(["config", "--replace-all", "remote.origin.pushurl", github])
     if combined_push:
         actions.append(["config", "--add", "remote.origin.pushurl", gogs])
-    actions.append(
-        [
-            "config",
-            "--file",
-            lfsconfig_path,
-            "--replace-all",
-            "lfs.url",
-            lfs_url,
-        ]
-    )
+    if write_lfsconfig:
+        actions.append(
+            ["config", "--file", lfsconfig_path, "--replace-all", "lfs.url", lfs_url]
+        )
+    else:
+        for key, value in (
+            ("lfs.url", lfs_url),
+            ("lfs.pushurl", lfs_url),
+            ("lfs.remote.autodetect", "false"),
+            ("lfs.remote.searchall", "false"),
+        ):
+            actions.append(["config", "--local", "--replace-all", key, value])
+    if ca_path:
+        for setting, value in (("sslCAInfo", ca_path), ("sslVerify", "true")):
+            actions.append(
+                ["config", "--local", "--replace-all", f"http.{origin}/.{setting}", value]
+            )
+    if keyring_user:
+        key = f"credential.{origin}"
+        # Reset the inherited helper list before selecting the desktop keyring.
+        actions.extend([
+            ["config", "--local", "--replace-all", f"{key}.helper", ""],
+            ["config", "--local", "--add", f"{key}.helper", "libsecret"],
+            ["config", "--local", "--replace-all", f"{key}.username", keyring_user],
+            ["config", "--local", "--replace-all", f"{key}.useHttpPath", "false"],
+        ])
     actions.append(
         ["config", "--replace-all", f"remote.{mirror_remote}.pushurl", gogs]
     )
@@ -592,6 +656,8 @@ def configure_github_gogs_repository(
         "lfs_url": lfs_url,
         "mirror_remote": mirror_remote,
         "combined_push": combined_push,
+        "write_lfsconfig": write_lfsconfig,
+        "ca_cert": ca_path,
         "track_patterns": patterns,
         "dry_run": dry_run,
         "actions": [shlex.join(["git", "-C", root, *arguments]) for arguments in actions],

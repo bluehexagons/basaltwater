@@ -7,11 +7,22 @@ import json
 import shlex
 import subprocess
 import sys
+from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from lib.cache import load_setup_command
+from lib.gogs_client import GogsClient
+from lib.gogs_recovery import (
+    check_git_environment,
+    published_refs,
+    seed_repository,
+    verify_repository,
+)
 from lib.gogs_repository import configure_github_gogs_repository
 from lib.ssh_utils import build_ssh_command, ssh_batch_mode
+from lib.types import JSONDict
+from lib.validation import validate_git_ref_name
 from lib.validators import validate_host, validate_username
 
 
@@ -87,8 +98,44 @@ def add_gogs_subparser(subparsers: argparse._SubParsersAction) -> None:
     configure.add_argument(
         "--dry-run",
         action="store_true",
-        help="Validate and print the Git changes without applying them",
+        help="Show local changes and remote steps without contacting servers or reading secrets",
     )
+    configure.add_argument(
+        "--write-lfsconfig", action="store_true",
+        help="Expose the LFS URL in .lfsconfig instead of keeping it in local Git config",
+    )
+    configure.add_argument("--ca-cert", metavar="PEM", help="Trusted Gogs CA or server PEM file")
+    configure.add_argument("--username", help="Gogs login (default: repository owner)")
+    configure.add_argument(
+        "--keyring", action="store_true", help="Use and save a verified Gogs token with libsecret",
+    )
+    configure.add_argument(
+        "--create-private", action="store_true",
+        help="Create the authenticated user's private Gogs repository if missing",
+    )
+    configure.add_argument(
+        "--seed", action="store_true", help="Copy missing published GitHub branches and tags to Gogs",
+    )
+    configure.add_argument(
+        "--default-branch", metavar="BRANCH", help="Select an existing or seeded branch on Gogs",
+    )
+    secrets = configure.add_mutually_exclusive_group()
+    secrets.add_argument("--token-stdin", action="store_true", help="Read the API token from a pipe")
+    secrets.add_argument(
+        "--password-stdin", action="store_true",
+        help="Read the one-time web password from a pipe if the branch needs changing",
+    )
+    configure.add_argument(
+        "--verify", action="store_true", help="Compare refs and restore Gogs assets after setup",
+    )
+    verify = commands.add_parser(
+        "repo-verify", help="Compare published refs and test a fresh Gogs LFS checkout",
+    )
+    verify.add_argument("repository", nargs="?", default=".", help="Configured local worktree")
+    verify.add_argument("--mirror-remote", default="gogs", help="Gogs remote name")
+    verify.add_argument("--default-branch", help="Expected Gogs branch (default: GitHub HEAD)")
+    for command in (configure, verify):
+        command.add_argument("--json", action="store_true", help="Output one JSON result instead of text")
 
 
 def _resolve_connection(
@@ -445,37 +492,134 @@ def _format_health(value: dict[str, Any], host: str) -> str:
     return "\n".join(lines)
 
 
+def _configure(args: argparse.Namespace, result: JSONDict) -> None:
+    auth = bool(args.keyring or args.create_private or args.seed or args.default_branch)
+    if (args.username or args.token_stdin) and not auth:
+        raise ValueError("Gogs credentials require a keyring or server setup step")
+    if args.password_stdin and not args.default_branch:
+        raise ValueError("--password-stdin requires --default-branch")
+    if args.write_lfsconfig and args.create_private:
+        raise ValueError("Private repository creation requires clone-local LFS configuration")
+    username = args.username or urlsplit(args.gogs_url).path.strip("/").split("/")[0]
+    options = dict(
+        mirror_remote=args.mirror_remote, track_patterns=args.track,
+        combined_push=not args.no_combined_push, write_lfsconfig=args.write_lfsconfig,
+        ca_cert=args.ca_cert, keyring_user=username if args.keyring else None,
+    )
+    plan = configure_github_gogs_repository(
+        args.repository, args.github_url, args.gogs_url, dry_run=True, **options,
+    )
+    root = Path(plan["repository"])
+    client = GogsClient(plan["gogs_url"], username, plan["ca_cert"]) if auth else None
+    if args.dry_run:
+        result.update(plan)
+        result["steps"] = [name for name, selected in (
+            ("authenticate", auth), ("create_private" if args.create_private else "check_private", auth),
+            ("keyring", args.keyring), ("configure", True), ("seed", args.seed),
+            ("default_branch", args.default_branch), ("verify", args.verify),
+        ) if selected]
+        result["default_branch"] = args.default_branch
+        return
+
+    completed = result["completed"]
+    if client:
+        result["stage"] = "authenticate"
+        save = client.authenticate(keyring=args.keyring, token_stdin=args.token_stdin)
+        result["stage"] = "private_repository"
+        if args.create_private:
+            result["effect"] = "unknown"
+        created = client.ensure_private(create=args.create_private)
+        result["effect"] = "partial" if created else "none"
+        result["created"] = created
+        if created:
+            completed.append("create_private")
+        if save:
+            result.update(stage="keyring", effect="unknown")
+            client.store_token()
+            completed.append("keyring")
+    result.update(stage="configure", effect="unknown")
+    # Revalidate the clean checkout after any interactive prompts or API calls.
+    applied = configure_github_gogs_repository(
+        str(root), plan["github_url"], plan["gogs_url"], **options,
+    )
+    completed.append("configure")
+    result.update(repository=str(root), mirror_remote=args.mirror_remote, dry_run=False)
+    if args.seed:
+        result["stage"] = "seed"
+        result["seeded_refs"] = seed_repository(
+            root, args.mirror_remote, applied["gogs_url"], args.default_branch,
+        )
+        completed.append("seed")
+    if client and args.default_branch:
+        result.update(stage="default_branch", effect="partial")
+        refs = published_refs(root, args.mirror_remote)
+        if f"refs/heads/{args.default_branch}" not in refs.refs:
+            raise RuntimeError("Publish the selected Gogs branch before making it the default")
+        if refs.default != args.default_branch:
+            result["effect"] = "unknown"
+            client.set_default_branch(args.default_branch, password_stdin=args.password_stdin)
+            if published_refs(root, args.mirror_remote).default != args.default_branch:
+                raise RuntimeError("Gogs HEAD did not change. Check the default branch in Gogs settings")
+        result["default_branch"] = args.default_branch
+        completed.append("default_branch")
+    result["effect"] = "applied"
+
+
+def _run_repository_command(args: argparse.Namespace) -> int:
+    result: JSONDict = {
+        "schema_version": 1, "ok": False, "stage": "preflight", "effect": "none", "completed": [],
+    }
+    try:
+        check_git_environment()
+        if args.default_branch is not None:
+            validate_git_ref_name(args.default_branch)
+        configure = args.gogs_command == "repo-configure"
+        if configure:
+            _configure(args, result)
+        if not configure or (args.verify and not args.dry_run):
+            result["stage"] = "verify"
+            result["verification"] = verify_repository(
+                args.repository, args.mirror_remote, args.default_branch,
+            )
+            result["completed"].append("verify")
+        result.update(ok=True, stage="complete")
+        code = 0
+    except (TimeoutError, subprocess.TimeoutExpired):
+        result.update(issue="wait_timeout", error="Operation timed out. Inspect the current state before retrying")
+        code = 124
+    except ValueError as exc:
+        result.update(issue="invalid_input", error=str(exc))
+        code = 2
+    except (RuntimeError, OSError) as exc:
+        error = str(exc) if isinstance(exc, RuntimeError) else "Check local tools, files and connectivity"
+        result.update(issue="unavailable", error=error)
+        code = 1
+    if args.json:
+        print(json.dumps(result, sort_keys=True))
+    elif code:
+        print(f"Failed during {result['stage']} (effect {result['effect']}): {result['error']}", file=sys.stderr)
+    elif result.get("dry_run"):
+        print("Planned steps: " + ", ".join(result["steps"]))
+        for action in result["actions"]:
+            print(f"  {action}")
+    else:
+        if configure:
+            print(f"Configured {result['repository']} with mirror {result['mirror_remote']}")
+            if args.track or args.write_lfsconfig:
+                print("Review the worktree changes before committing. Tracking does not migrate history.")
+        if "verification" in result:
+            check = result["verification"]
+            lfs = check["lfs"]
+            print(f"Verified {check['branches']} branches and {check['tags']} tags")
+            print(f"Restored {check['branch']} at {check['revision']}")
+            print(f"Checked {lfs['paths']} LFS paths, {lfs['objects']} unique objects, {lfs['bytes']} bytes")
+    return code
+
+
 def run_gogs_command(args: argparse.Namespace) -> int:
     """Dispatch Gogs operator commands."""
-    if args.gogs_command == "repo-configure":
-        try:
-            result = configure_github_gogs_repository(
-                args.repository,
-                args.github_url,
-                args.gogs_url,
-                mirror_remote=args.mirror_remote,
-                track_patterns=args.track,
-                combined_push=not args.no_combined_push,
-                dry_run=args.dry_run,
-            )
-        except (OSError, ValueError, RuntimeError) as exc:
-            print(f"Error: {exc}", file=sys.stderr)
-            return 1
-        prefix = "Would configure" if args.dry_run else "Configured"
-        print(f"{prefix} {result['repository']}")
-        print(f"  GitHub origin: {result['github_url']}")
-        print(f"  Gogs mirror: {result['gogs_url']} ({result['mirror_remote']})")
-        print(f"  Git LFS endpoint: {result['lfs_url']}")
-        if args.dry_run:
-            print("Planned commands:")
-            for action in result["actions"]:
-                print(f"  {action}")
-        else:
-            print(
-                "Review and commit .lfsconfig and .gitattributes, then run "
-                "git push origin."
-            )
-        return 0
+    if args.gogs_command in {"repo-configure", "repo-verify"}:
+        return _run_repository_command(args)
     if args.gogs_command != "health":
         print("Error: Gogs command required", file=sys.stderr)
         return 1

@@ -4,33 +4,129 @@
 
 ## GitHub primary with a local Gogs mirror and LFS
 
-Create the same empty repository path on Gogs before configuring an existing
-GitHub worktree. Then run the local utility from a clean worktree on local
-storage:
+Keep GitHub as the canonical fetch source. Both servers receive Git commits
+and LFS pointers. Only Gogs receives the asset contents. Use a clean worktree
+on local storage with Git LFS installed and GitHub HTTPS access working.
+Start from a clone with the source assets available when seeding a new server.
+
+### First private repository
+
+Choose a Gogs account and create a personal access token in Gogs. For an
+internal CA or self-signed HTTPS service, obtain the public PEM through an
+authenticated channel and check its fingerprint with the operator. Keep it at
+a stable path outside the checkout or inside the clone's `.git` directory.
+Omit `--ca-cert` for a server already trusted by the system. Basaltwater checks
+the PEM and scopes Git trust to the HTTPS origin in this clone. The server
+certificate must match the hostname or IP in the clone URL.
+
+Preview the work from the existing GitHub clone. These examples use fictional
+accounts and hosts. The two repository owners can differ.
 
 ```bash
 basaltw gogs repo-configure ~/repos/project \
   --github-url https://github.com/team/project.git \
-  --gogs-url https://git.example.com:3000/team/project.git \
-  --track 'assets/**' \
-  --track '*.blend'
+  --gogs-url https://git.example.com:3000/alice/project.git \
+  --ca-cert ~/.config/git/gogs.pem --keyring --create-private \
+  --seed --default-branch main --verify --dry-run
 ```
 
-The command installs the repository-local Git LFS hook, keeps GitHub as the
-`origin` fetch URL, adds the `gogs` remote, gives `origin` both GitHub and Gogs
-push URLs, and writes a `.lfsconfig` whose endpoint is the Gogs repository.
-Committing that file publishes the mirror hostname and repository path. For a
-personal/private mirror, keep it out of Git with local exclude rules, or use
-local Git LFS configuration for each clone. Commit `.lfsconfig` only for an
-intentionally public project endpoint or an explicit user request.
-One subsequent `git push origin` therefore uploads LFS objects to Gogs and
-sends Git refs and LFS pointer files to both GitHub and
-Gogs. Use `--no-combined-push` when Git refs should be pushed to the `gogs` remote
+Review the planned Git commands and server steps, then repeat without
+`--dry-run`. The preview stays offline and skips prompts, keyring access and
+configuration writes. Treat its output as private because it includes paths
+and URLs. With only the two URL flags, the command configures the clone locally.
+Each additional step is optional.
+
+1. `--keyring` uses `git-credential-libsecret` and an unlocked desktop keyring.
+   Basaltwater looks up the HTTPS host, port and account, asks for a missing
+   token with hidden input, verifies the account and checks the private
+   repository before saving the token. A different saved token stops setup.
+   The account defaults to the Gogs owner. Use `--username` for a collaborator
+   with push access to an existing repository. Without `--keyring`, server setup
+   asks for a token and Git operations use existing Git credential helpers.
+2. `--create-private` creates an empty, private repository under the authenticated
+   user's account if missing. Existing destinations must be private, writable
+   and able to receive pushes. Gogs's built-in pull mirrors cannot be used here.
+3. `--seed` fetches the branches and tags advertised by GitHub, uploads their
+   reachable LFS history and creates missing refs on Gogs in one atomic Git push.
+   Each new ref must still be absent at push time. Local-only revisions stay
+   local. Extra or conflicting Gogs refs stop seeding. Reconcile those refs
+   manually before retrying. An upload can leave LFS objects on the server
+   even if the Git push fails. Setup never pushes to GitHub.
+4. `--default-branch main` selects an existing or just-seeded Gogs branch. When
+   a change is needed, Gogs requires a web login for the branch settings form.
+   The command asks for the account password separately, uses an in-memory
+   session, attempts logout and checks the resulting Git HEAD. The password
+   is never saved. For two-factor login or an incompatible form, set the
+   branch in Gogs repository settings and rerun.
+5. `--verify` performs the recovery check below.
+
+For automation, pipe a single line from a private secret source with
+`--token-stdin` or `--password-stdin`. They are mutually exclusive. Supply
+the password this way when a verified token is already in the keyring. Never
+put secrets in URLs, command arguments, configuration files or documentation.
+
+### Local configuration and new clones
+
+The command installs the local LFS hook, keeps GitHub as `origin`, adds
+`gogs` and gives `origin` both push URLs. It sets `lfs.url` and `lfs.pushurl`
+in the clone's shared Git config and disables LFS remote auto-detection and
+fallback searches. Linked worktrees share this configuration. Only use
+`--write-lfsconfig` for a deliberately shareable endpoint. Committing that
+file publishes the server name and repository path. A pre-existing file is
+left intact in local mode, so review it separately before publishing.
+
+One subsequent `git push origin` sends Git refs to both servers and uploads
+assets to Gogs. Use `--no-combined-push` when Git refs should be pushed to the `gogs` remote
 separately. In either mode, the selected mirror remote's explicit push URL is
 reset in the repository's local config to its Gogs URL, including when using a
 custom mirror name. Combined pushes are not atomic: after a failure, inspect
 refs on both remotes before a deliberate retry because one may have advanced
 while the other did not.
+
+For a new GitHub clone, delay LFS downloads until Gogs is configured.
+
+```bash
+GIT_LFS_SKIP_SMUDGE=1 git clone https://github.com/team/project.git ~/repos/project
+basaltw gogs repo-configure ~/repos/project \
+  --github-url https://github.com/team/project.git \
+  --gogs-url https://git.example.com:3000/alice/project.git \
+  --ca-cert ~/.config/git/gogs.pem --keyring
+git -C ~/repos/project lfs pull
+```
+
+Use repeatable `--track` patterns for irreplaceable binary source assets such
+as `--track 'art/source/**' --track '*.blend'`. Keep generated derivatives,
+exports, installers, rebuildable executables and dependencies out of LFS.
+Review and commit the intended `.gitattributes` changes separately. Tracking
+does not convert old commits, stage files or migrate existing binaries.
+
+### Verify a restore
+
+```bash
+basaltw gogs repo-verify ~/repos/project --json
+```
+
+The verifier compares every published branch and tag object ID, checks Gogs
+HEAD against GitHub's default (or `--default-branch BRANCH`) and makes a
+shallow Gogs clone with a fresh LFS store. It pulls the default revision's
+assets, checks Git LFS pointers and objects and independently hashes every
+restored file. Allow temporary space for both the downloaded objects and
+the checkout. The temporary directory is removed on success and handled
+failure. Use `--mirror-remote NAME` on both commands for a custom remote.
+This checks the selected snapshot. Keep separate backups for history,
+other branches, the Gogs database and server configuration.
+
+Both commands default to text. `--json` returns one schema version 1 object
+with `ok`, `stage`, `effect` and `completed`. A successful restore reports
+`verification.branch`, `revision`, `branches`, `tags` and `lfs` within
+`verification`. Compare `verification.revision` with the release commit
+before relying on a restored checkout. The LFS counts distinguish paths,
+unique objects and bytes across unique objects. Failures include `issue`
+and `error`. Inspect completed steps and both remotes before rerunning after a
+partial or uncertain result. Exit codes are 0 for success, 2 for invalid
+input, 124 for timeouts and 1 for other handled errors.
+
+### Configuration checks
 
 Before applying changes, the command validates the repository's local Git config
 target and checks the origins of effective `remote.origin.url`,
@@ -64,27 +160,14 @@ The command also checks effective `lfs.url` and
 invalid endpoint or one that points somewhere other than the requested Gogs LFS
 endpoint, stops configuration before any repository actions. Endpoint-conflict
 diagnostics do not print configured endpoint values. Matching endpoints are
-accepted. The helper replaces `.lfsconfig`'s download URL with the intended Gogs
-URL, but does not rewrite Git's global or system configuration. Remote-specific
+accepted. Local mode also checks the download URL in `.lfsconfig`. Only
+`--write-lfsconfig` replaces it. Remote-specific
 endpoint mismatches are rejected conservatively to avoid relying on Git LFS
 version-specific precedence; for example,
-`remote.origin.lfsurl` may not override the generated download endpoint in the
+`remote.origin.lfsurl` may not override the selected download endpoint in the
 installed Git LFS version. Review and correct an intentional mismatch yourself
-before retrying. The command does not stage, commit, push, create either remote
-repository, or configure credentials.
-
-Run first with `--dry-run` to inspect the exact Git commands. It still checks
-that the worktree is clean, the filesystem is local, and Git LFS is available,
-but skips commands that change repository configuration or tracking. It avoids
-`git lfs status`, which can initialize repository configuration even though
-the status output is not used. The utility rejects embedded credentials,
-non-HTTPS repository URLs, unsafe `.lfsconfig` or `.gitattributes` targets,
-Git LFS endpoint conflicts, and CIFS, SSHFS, NFS, or other known remote worktree
-filesystems. Review `.lfsconfig` against the privacy boundary above and commit
-the intended `.gitattributes` before the first push. Every clone that needs
-asset contents must be able to reach and authenticate to Gogs; an off-network
-clone can use `GIT_LFS_SKIP_SMUDGE=1` until
-the endpoint becomes reachable.
+before retrying. Preview and apply both reject embedded URL credentials,
+non-HTTPS URLs, unsafe config targets and known remote worktree filesystems.
 
 ## Dedicated mixed-media VM
 
