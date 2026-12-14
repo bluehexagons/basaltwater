@@ -45,7 +45,9 @@ Target services use distribution-managed packages and their security updates.
 
 Routine CI uses Python 3.13 in Debian Trixie. Branch and release test jobs run
 [`scripts/run_debian_ci.py`](../../../scripts/run_debian_ci.py) on an
-`ubuntu-24.04` hosted runner. The Python and Node tool-cache binaries run inside
+`ubuntu-24.04` hosted runner. The container installs Git LFS so the full suite
+exercises [Gogs seeding and recovery](../../../tests/test_gogs_recovery.py)
+with disposable local repositories and no server credentials. The Python and Node tool-cache binaries run inside
 Trixie, so keep their runtime ABI compatible with its glibc; the wrapper checks
 Python's `sqlite3`, `ssl` and `termios` imports before installing dependencies.
 Ubuntu 26.04's tool-cache Python can require glibc 2.42 (including its
