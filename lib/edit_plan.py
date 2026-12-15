@@ -42,6 +42,30 @@ def _text(value: str, limit: int = 128) -> str:
     return value
 
 
+def _rectangles(clip: dict, kind: str, height: int) -> None:
+    width = height * 16 // 9
+    for effect in ("transform", "crop"):
+        if effect not in clip:
+            continue
+        keys = clip[effect]
+        if kind != "video" or not isinstance(keys, list) or not 1 <= len(keys) <= 64:
+            raise ValueError(f"Expected 1–64 {effect} keys on a video clip")
+        previous = -1
+        for key in keys:
+            if not isinstance(key, list) or len(key) != 5 or any(type(v) is not int for v in key):
+                raise ValueError(f"Expected {effect} [frame, x, y, width, height] integers")
+            frame, x, y, w, h = key
+            if not previous < frame < clip["frames"] or (previous < 0 and frame != 0):
+                raise ValueError(f"Expected increasing {effect} frames from zero within the clip")
+            previous = frame
+            if effect == "crop":
+                if not (0 <= x < x + w <= width and 0 <= y < y + h <= height):
+                    raise ValueError("Crop must fit inside the canvas")
+            elif not (0 < w <= 4 * width and 0 < h <= 4 * height
+                      and abs(x) <= 4 * width and abs(y) <= 4 * height and w * 9 == h * 16):
+                raise ValueError("Expected a 16:9 transform within four canvas widths and heights")
+
+
 def load_plan(path: Path) -> dict:
     plan = json.loads(snapshot(str(path), 1024 * 1024).decode("utf-8"), object_pairs_hook=_unique)
     _fields(plan, {"version", "height", "fps", "tracks"}, ("markers",))
@@ -50,7 +74,7 @@ def load_plan(path: Path) -> dict:
         raise ValueError("Expected edit version 1, 720/1080p, 24/25/30/50/60 fps")
     if not isinstance(plan["tracks"], list) or not 1 <= len(plan["tracks"]) <= 16:
         raise ValueError("Expected 1–16 tracks")
-    video_end = end = count = 0
+    video_end = end = count = key_count = 0
     for track in plan["tracks"]:
         _fields(track, {"name", "kind", "clips"})
         _text(track["name"])
@@ -59,7 +83,7 @@ def load_plan(path: Path) -> dict:
         position = 0
         for clip in track["clips"]:
             if isinstance(clip, dict) and "title" in clip:
-                _fields(clip, {"title", "frames"}, ("at",))
+                _fields(clip, {"title", "frames"}, ("at", "transform", "crop"))
                 title = clip["title"]
                 _fields(title, {"text", "x", "y", "size"}, ("color",))
                 _text(title["text"])
@@ -69,12 +93,16 @@ def load_plan(path: Path) -> dict:
                         or not re.fullmatch(r"#[0-9a-fA-F]{6}", _text(title.get("color", "#ffffff")))):
                     raise ValueError("Expected a video title with on-canvas origin, valid size and #rrggbb color")
             else:
-                _fields(clip, {"source", "frames"}, ("in", "at", "name"))
+                _fields(clip, {"source", "frames"}, ("in", "at", "name", "transform", "crop"))
                 _text(clip["source"], 4096)
                 if "name" in clip:
                     _text(clip["name"], 255)
                 _number(clip.setdefault("in", 0))
             position = _number(clip.setdefault("at", position), position) + _number(clip["frames"], 1)
+            _rectangles(clip, track["kind"], plan["height"])
+            key_count += len(clip.get("transform", ())) + len(clip.get("crop", ()))
+            if key_count > 1024:
+                raise ValueError("Expected at most 1024 total transform and crop keys")
             count += 1
         end = max(end, position)
         if track["kind"] == "video":
@@ -157,10 +185,11 @@ def _copy(path: Path, target: Path, remaining: int) -> tuple[Path, int]:
         before = os.fstat(fd)
         if not stat.S_ISREG(before.st_mode) or not 0 < before.st_size <= remaining:
             raise ValueError("Expected regular local media within 8 GiB total")
-        container = demuxer(source.read(16))
-        extension = {"mov": "mp4", "wav": "wav", "flac": "flac", "ogg": "ogg"}.get(container)
+        header = source.read(16)
+        container = "png" if header == b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" else demuxer(header)
+        extension = {"mov": "mp4", "wav": "wav", "flac": "flac", "ogg": "ogg", "png": "png"}.get(container)
         if not extension:
-            raise ValueError("Use stream-timed MP4, WAV, FLAC or Ogg media")
+            raise ValueError("Use stream-timed MP4, WAV, FLAC, Ogg or a PNG still")
         target = target.with_suffix("." + extension)
         with target.open("xb") as copy:
             source.seek(0)
@@ -192,7 +221,15 @@ def collect(plan: dict, base: Path, folder: Path) -> dict:
                 copied, size = _copy(path, folder / "media" / f"{len(media) + 1:03}", remaining)
                 remaining -= size
                 name = str(copied.relative_to(folder))
-                streams = probe(copied, plan["fps"])
+                if copied.suffix == ".png":
+                    # Still clips have no packet clock. Decode the copied image once
+                    # and give it enough duration for any cut on this timeline.
+                    command(["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-abort_on", "empty_output",
+                             "-protocol_whitelist", "file", "-max_pixels", "33554432", "-f", "png_pipe",
+                             "-i", str(copied), "-frames:v", "1", "-f", "null", "-"], timeout=30)
+                    streams = {"video": {"frames": plan["fps"] * 600}}
+                else:
+                    streams = probe(copied, plan["fps"])
                 if not streams:
                     raise ValueError("No playable streams")
                 originals[path] = name

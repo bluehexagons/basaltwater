@@ -50,6 +50,8 @@ def _review_frames(plan: dict) -> list[int]:
             for clip in track["clips"]:
                 start, length = clip["at"], clip["frames"]
                 positions.update((start, start + length // 2, start + length - 1))
+                for effect in ("transform", "crop"):
+                    positions.update(start + key[0] for key in clip.get(effect, ()))
     return sorted(positions)
 
 

@@ -61,6 +61,48 @@ class EditTest(unittest.TestCase):
         clips[0]["name"], clips[1]["name"] = "First", "Second"
         self.assertIn("one bin name", self.run_edit()["error"])
 
+    def test_effects_follow_trims_and_only_the_assigned_cut(self):
+        self.data["tracks"][0]["clips"][0].update(
+            transform=[[0, -320, 0, 1280, 720], [3, 0, 0, 1280, 720]],
+            crop=[[0, 0, 0, 640, 720], [1, 0, 0, 800, 720]])
+        self.assertTrue(self.run_edit()["ok"])
+        doc = ET.parse(self.out / "draft.kdenlive")
+        first, second = doc.findall("playlist[@id='playlist1_0']/entry")
+        effects = first.findall("filter")
+        self.assertEqual([e.find("property[@name='mlt_service']").text for e in effects], ["qtblend", "qtcrop"])
+        self.assertEqual([e.attrib for e in effects], [{"in": "7", "out": "11"}] * 2)
+        self.assertEqual(effects[0].find("property[@name='rect']").text, "0=-320 0 1280 720 1;3=0 0 1280 720 1")
+        self.assertIsNone(second.find("filter"))
+        plan = load_plan(self.out / "edit.json")
+        self.assertEqual(_review_frames(plan), [0, 1, 2, 3, 4, 8])
+
+    def test_invalid_effects(self):
+        base = self.data["tracks"][0]["clips"][0]
+        key = [0, 0, 0, 1280, 720]
+        for effect in ({"crop": []}, {"transform": None}, {"crop": [key, key]}, {"crop": [key[:4]]},
+                       {"crop": [[0, 1, 0, 1280, 720]]}, {"crop": [[0, 0, 0, 0, 720]]},
+                       {"transform": [[1, 0, 0, 1280, 720]]}, {"transform": [key, [5, 0, 0, 1280, 720]]},
+                       {"transform": [[0, 0, 0, 1280, 721]]}, {"transform": [[0, True, 0, 1280, 720]]}):
+            self.data["tracks"][0]["clips"][0] = base | effect
+            self.assertEqual(self.run_edit()["effect"], "none")
+        self.data["tracks"][0]["clips"][0] = base
+        self.data["tracks"][1]["clips"][0]["crop"] = [key]
+        self.assertEqual(self.run_edit()["effect"], "none")
+
+    @patch("lib.edit_plan.command")
+    def test_still_is_decoded_once_and_remains_an_image_in_the_bin(self, command):
+        (self.base / "mark.png").write_bytes(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
+        self.data["tracks"].append({"kind": "video", "name": "Logo", "clips": [
+            {"source": "mark.png", "frames": 2}, {"source": "mark.png", "at": 5, "frames": 4}]})
+        self.assertTrue(self.run_edit()["ok"])
+        command.assert_called_once()
+        self.assertIn("png_pipe", command.call_args.args[0])
+        doc = ET.parse(self.out / "draft.kdenlive")
+        mark = doc.find("producer[@id='bin6']")
+        self.assertEqual(mark.find("property[@name='mlt_service']").text, "qimage")
+        self.assertEqual(mark.find("property[@name='kdenlive:producer_type']").text, "5")
+        self.assertEqual(mark.find("property[@name='resource']").text, "media/003.png")
+
     def test_review_samples_include_markers_and_merge_duplicate_frames(self):
         self.data["markers"].append({"frame": 1, "label": "Action"})
         self.plan.write_text(json.dumps(self.data))
@@ -93,7 +135,8 @@ class EditTest(unittest.TestCase):
     def test_editable_title_is_an_embedded_bin_clip(self):
         title = {"text": "Cut <B> & C", "x": 50, "y": 300, "size": 60, "color": "#eeccaa"}
         self.data["tracks"].append({"kind": "video", "name": "Titles",
-                                    "clips": [{"at": 1, "frames": 8, "title": title}]})
+                                    "clips": [{"at": 1, "frames": 8, "title": title,
+                                               "transform": [[0, 0, 0, 640, 360]]}]})
         self.assertTrue(self.run_edit()["ok"])
         doc = ET.parse(self.out / "draft.kdenlive")
         source = doc.find("producer[@id='bin6']/property[@name='xmldata']")
@@ -102,6 +145,7 @@ class EditTest(unittest.TestCase):
         self.assertEqual(content.get("font-color"), "238,204,170,255")
         self.assertIsNotNone(doc.find("playlist[@id='main_bin']/entry[@producer='bin6']"))
         self.assertEqual(doc.find("playlist[@id='playlist2_0']/entry").get("out"), "7")
+        self.assertIsNotNone(doc.find("playlist[@id='playlist2_0']/entry/filter"))
         for change in ({"x": 1280}, {"color": "#bad"}, {"size": 0}):
             self.data["tracks"][-1]["clips"][0]["title"] = title | change
             self.assertEqual(self.run_edit()["effect"], "none")

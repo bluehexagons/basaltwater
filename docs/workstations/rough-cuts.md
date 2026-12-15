@@ -43,6 +43,10 @@ python3 -m lib.edit_cli edit.json --output draft-02 --verify
 - Each file clip can supply a bin `name` of up to 255 characters. Give each
   source one consistent name. The portable plan retains these names, defaulting
   to the original filename, so later revisions keep meaningful clip labels.
+- Use a static PNG as a video source for replaceable transparent artwork.
+  The editor checks that FFmpeg decodes the image (up to 32 megapixels),
+  copies it once and keeps it as a still in the bin. Set the visible
+  duration with `frames`.
 - A video clip can use an editable `title` instead of `source` and `in`.
   Give it up to 128 characters of text, an on-canvas top-left origin (`x`,
   `y`) and a positive font size in project pixels. Optional `color` is
@@ -58,7 +62,7 @@ python3 -m lib.edit_cli edit.json --output draft-02 --verify
   apply to exports alongside a decoded picture count. Use a 720 or 1080 height
   for 16:9 progressive SDR.
 - Limit plans to 1 MiB, 16 nonempty tracks, 256 clips, 600 seconds, 1024 unique
-  marker positions and 8 GiB of sources. End the last picture with the timeline.
+  marker positions, 1024 rectangle keys and 8 GiB of sources. End the last picture with the timeline.
   Track names and marker labels allow 128 characters. Markers are optional.
 - Choose a new directory under an existing parent. Each source is copied once.
   Keep the complete private directory with its relative media links. Edit the
@@ -72,7 +76,7 @@ python3 -m lib.edit_cli edit.json --output draft-02 --verify
   video count and dimensions and requested audio duration, and produces PNG
   grids. Read `review.json` for the marker labels and frame at each tile,
   left to right. The grids include every marker and the first, middle and
-  last frames of each picture cut in timeline order, merging duplicates.
+  last frames of each picture cut and all rectangle keys in timeline order, merging duplicates.
   The `holds` list identifies near-static spans by starting frame and length.
   FFmpeg samples at 320×180 with a −55 dB threshold for 100 ms. Inspect these
   at speed. Intentional pauses and still titles are common. Shorter duplicates
@@ -90,3 +94,26 @@ python3 -m lib.edit_cli edit.json --output draft-02 --verify
   identical project containing embedded timeline guides. Retest that version
   issue before embedding markers. See [native checks](cachyos-media.md) for
   proxy, title, playback and hardware validation.
+
+## Animate a split screen
+
+Place this clip on a video track above a full-frame shot in a 720p plan.
+The excerpt starts at source frame 120. Its center fills the left half for
+40 frames, then the edge moves left to reveal the picture underneath.
+
+```json
+{
+  "source": "wide.mp4", "in": 120, "frames": 60,
+  "transform": [[0, -320, 0, 1280, 720], [39, -320, 0, 1280, 720], [59, -928, 0, 1280, 720]],
+  "crop": [[0, 0, 0, 640, 720], [39, 0, 0, 640, 720], [59, 0, 0, 32, 720]]
+}
+```
+
+Each optional effect accepts 1–64 integer keys of the form
+`[frame, x, y, width, height]`. Start at zero within this clip and increase
+through at most `frames - 1`. Motion is linear between keys and the last
+value holds. Use one key for a fixed layout. Kdenlive's Transform positions
+the 16:9 picture in project pixels, allowing negative positions and up to
+four times the project dimensions. Crop by Padding then keeps an on-canvas
+rectangle and makes the rest transparent. Both effects belong to this clip
+only. They also work on titles and stills. Adjust them in the effect stack.

@@ -13,11 +13,14 @@ def _props(node: ET.Element, fields: dict) -> None:
 
 
 def _chain(root: ET.Element, media: dict, name: str, kind: str = "") -> None:
-    node = ET.SubElement(root, "chain", id=name, out=str(media["frames"] - 1))
-    _props(node, {"resource": media["source"], "mlt_service": "avformat",
+    still = media["source"].endswith(".png")
+    node = ET.SubElement(root, "producer" if still else "chain", id=name, out=str(media["frames"] - 1))
+    _props(node, {"resource": media["source"], "mlt_service": "qimage" if still else "avformat",
                   "kdenlive:id": media["id"], "kdenlive:folderid": -1,
                   "kdenlive:clipname": media["name"], "length": media["frames"]})
-    if kind:
+    if still:
+        _props(node, {"kdenlive:producer_type": 5, "ttl": 1})
+    elif kind:
         # Separate producers let two tracks use the same file at different offsets.
         other = "audio" if kind == "video" else "video"
         _props(node, {f"{other}_index": -1, f"set.test_{other}": 1})
@@ -44,6 +47,19 @@ def _title(root: ET.Element, clip: dict, number: int) -> None:
     _props(node, {"mlt_service": "kdenlivetitle", "kdenlive:producer_type": 6,
                   "kdenlive:id": number, "kdenlive:folderid": -1, "length": clip["frames"],
                   "kdenlive:clipname": style["text"], "xmldata": ET.tostring(title, encoding="unicode")})
+
+
+def _effects(entry: ET.Element, clip: dict) -> None:
+    # Attach to the cut, never the bin producer shared by multiple trims.
+    # MLT evaluates rect keys relative to the filter's source in point.
+    for effect, service in (("transform", "qtblend"), ("crop", "qtcrop")):
+        if effect not in clip:
+            continue
+        node = ET.SubElement(entry, "filter", {k: entry.get(k) for k in ("in", "out")})
+        rect = ";".join(f"{f}={x} {y} {w} {h} 1" for f, x, y, w, h in clip[effect])
+        _props(node, {"mlt_service": service, "kdenlive_id": service, "rect": rect})
+        if effect == "crop":
+            _props(node, {"color": "0x00000000", "radius": 0, "circle": 0})
 
 
 def _track(root: ET.Element, track: dict, index: int, media: dict, titles: dict) -> str:
@@ -80,6 +96,7 @@ def _track(root: ET.Element, track: dict, index: int, media: dict, titles: dict)
         entry = ET.SubElement(lanes[0], "entry", producer=producer,
                               **{"in": str(start), "out": str(start + clip["frames"] - 1)})
         _props(entry, {"kdenlive:id": number})
+        _effects(entry, clip)
         end = clip["at"] + clip["frames"]
     name = f"tractor{index}"
     tractor = ET.SubElement(root, "tractor", id=name, out=str(end - 1))
