@@ -180,6 +180,12 @@ basaltw setup agent_vm_lite HOST USER --antigravity
 basaltw agent doctor HOST USER --tool antigravity
 ```
 
+For a standalone status check run `agy help login` first. On 1.5.31,
+`agy login --status` checks the terminal account without starting login.
+It can report a missing keyring and fall back to local storage. Check the
+final login result separately from the T3 provider status. Keep the output
+private and review the storage choice before signing in.
+
 Over SSH, run `agy acp --login` as the target user, open the URL in your
 browser, and paste Google's one-time code into the same terminal. Run `agy`
 to start a session. If the command is missing in an already open shell, start
@@ -370,6 +376,24 @@ least-privilege, per-VM credentials where practical.
 and extensions for selected tools. It excludes auth files and `gh` `hosts.yml`.
 A setting that selects a keyring backend does not make a portable credential
 file appear. Missing configuration is skipped.
+
+For Codex, setup parses `config.toml` before transfer. It warns and skips
+the entire file when it detects provider or login overrides, credential
+fields, HTTP headers, embedded MCP environments or shell environment
+assignments. Set up the intended provider and review permissions on the
+target. A malformed file stops staging. [Codex configuration reference](https://developers.openai.com/codex/config-reference/)
+
+Codex and OpenCode settings with URL fields containing user information,
+query strings or fragments stay on the controller. Configure those endpoints
+on the target. Review tokens embedded in URL paths and command arguments
+yourself before copying.
+
+Copied directories exclude `.env`, `.env.*`, `.npmrc`, `auth.json`,
+`.credentials.json` and `hosts.yml` at every depth. Setup leaves Codex's
+built-in `.system` skills and Basaltwater-managed bundles in the selected
+skill catalogs to the target installers. It also removes known controller
+Codex, GitHub and Google credential and configuration overrides from the
+environment passed to local setup or the SSH transport.
 
 For OpenCode, setup copies global JSON and JSONC settings, `AGENTS.md`,
 agents, modes, commands, skills, themes, tools and personal plugins.

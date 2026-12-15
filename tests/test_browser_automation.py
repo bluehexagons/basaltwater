@@ -406,7 +406,7 @@ class BrowserAutomationProvisioningTests(unittest.TestCase):
         config = _config("codex")
         successful = SimpleNamespace(returncode=0, stdout="", stderr="")
         with (
-            patch.object(browser_automation_steps, "_tool_available", return_value=True),
+            patch.object(browser_automation_steps, "_tool_path", return_value="/opt/agent tools/codex"),
             patch.object(browser_automation_steps, "_user_home", return_value="/home/agent"),
             patch.object(
                 browser_automation_steps,
@@ -416,31 +416,32 @@ class BrowserAutomationProvisioningTests(unittest.TestCase):
         ):
             browser_automation_steps._configure_codex(config)
 
-        self.assertEqual(run_as_user.call_count, 2)
-        remove_command = run_as_user.call_args_list[0].args[2]
-        add_command = run_as_user.call_args_list[1].args[2]
-        self.assertIn("codex mcp remove basaltwater-playwright", remove_command)
-        self.assertIn("codex mcp add basaltwater-playwright", add_command)
+        run_as_user.assert_called_once()
+        self.assertEqual(
+            run_as_user.call_args.args[2],
+            "CODEX_HOME=/home/agent/.codex '/opt/agent tools/codex' mcp add basaltwater-playwright -- "
+            + browser_automation_steps.PLAYWRIGHT_MCP_WRAPPER,
+        )
 
     def test_codex_registration_reports_add_failure(self) -> None:
         config = _config("codex")
-        successful = SimpleNamespace(returncode=0, stdout="", stderr="")
         failed = SimpleNamespace(
             returncode=1,
             stdout="",
-            stderr="codex could not update MCP configuration",
+            stderr="private-fixture",
         )
         with (
-            patch.object(browser_automation_steps, "_tool_available", return_value=True),
+            patch.object(browser_automation_steps, "_tool_path", return_value="/usr/bin/codex"),
             patch.object(browser_automation_steps, "_user_home", return_value="/home/agent"),
             patch.object(
                 browser_automation_steps,
                 "_run_as_login_user",
-                side_effect=[successful, failed],
+                return_value=failed,
             ),
         ):
-            with self.assertRaisesRegex(RuntimeError, "could not update MCP"):
+            with self.assertRaisesRegex(RuntimeError, "could not update MCP") as error:
                 browser_automation_steps._configure_codex(config)
+            self.assertNotIn("private-fixture", str(error.exception))
 
     def test_opencode_jsonc_registration_accepts_comments_and_preserves_values(self) -> None:
         config = _config("opencode")

@@ -514,27 +514,14 @@ def _tool_path(
 
 
 def _tool_available(config: SetupConfig, command: str, extra_path: str = "") -> bool:
-    if command == "claude":
-        return _claude_available(config, extra_path)
-    if command == "opencode":
-        return _tool_path(config, command, extra_path) is not None
-    user_home = _user_home(config)
-    path_prefix = '$HOME/.local/bin:$HOME/.opencode/bin'
-    if extra_path:
-        path_prefix = f"{extra_path}:{path_prefix}"
-    result = _run_as_login_user(
-        config.username,
-        user_home,
-        f'export PATH="{path_prefix}:$PATH" && command -v {shlex.quote(command)}',
-        check=False,
-        capture_output=True,
-    )
-    return result.returncode == 0
-
-
-def _claude_available(config: SetupConfig, extra_path: str) -> bool:
-    path = _tool_path(config, "claude", extra_path)
+    path = _tool_path(config, command, extra_path)
+    if command not in ("codex", "claude"):
+        return path is not None
+    label = "Codex CLI" if command == "codex" else "Claude Code"
     if path is None:
+        destination = os.path.join(_user_home(config), ".local", "bin", command)
+        if os.path.lexists(destination):
+            raise RuntimeError(f"{label} cannot run from {destination}. Inspect the existing entry.")
         return False
 
     # Fresh installs and externally managed binaries skip the setup updater.
@@ -546,14 +533,13 @@ def _claude_available(config: SetupConfig, extra_path: str) -> bool:
             check=False, capture_output=True, timeout=20, command_stdout_only=True,
         )
     except (TimeoutError, UnicodeError):
-        raise RuntimeError(f"Claude Code version check failed for {path}") from None
-    version = re.fullmatch(
-        r"v?([0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?)(?: \(Claude Code\))?",
-        (result.stdout or "").strip(),
-    )
+        raise RuntimeError(f"{label} version check failed for {path}") from None
+    number = r"v?([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)"
+    pattern = r"codex(?:-cli)? " + number if command == "codex" else number + r"(?: \(Claude Code\))?"
+    version = re.fullmatch(pattern, (result.stdout or "").strip())
     if result.returncode != 0 or version is None:
-        raise RuntimeError(f"Claude Code version check failed for {path}. Check the target user's executable.")
-    print(f"  Claude Code available at {path} ({version[1]})")
+        raise RuntimeError(f"{label} version check failed for {path}. Check the target user's executable.")
+    print(f"  {label} available at {path} ({version[1]})")
     return True
 
 
@@ -595,9 +581,6 @@ def _install_script_tool(
         if os.path.lexists(destination):
             raise RuntimeError(f"OpenCode cannot run from {destination}. Inspect the existing entry.")
     if command == "claude":
-        destination = os.path.join(user_home, ".local", "bin", command)
-        if os.path.lexists(destination):
-            raise RuntimeError(f"Claude Code cannot run from {destination}. Inspect the existing entry.")
         account = pwd.getpwnam(config.username)
         ensure_skill_directory(Path(user_home) / ".claude", account.pw_uid, account.pw_gid, mode=0o700)
 

@@ -108,11 +108,14 @@ The other agent tools are not installed with npm. Any
 selected agent installs only that agent's tool and its required installer
 dependencies.
 
-On Debian and Ubuntu WSL, setup checks the resolved Claude Code executable
+On Debian and Ubuntu WSL, setup checks the resolved Codex and Claude Code executables
 with `--version` as the target user on both first install and refresh.
 A shell function alone cannot provide the executable T3 needs. If the
 version check fails, inspect the reported path as that user. Setup leaves
 an existing broken launcher in place for inspection.
+Debian Playwright registration runs the resolved Codex executable against
+the target user's `~/.codex`. It updates the named MCP entry in one command
+so an unsuccessful launch leaves a previous registration in place.
 
 ### OpenCode upgrade
 
@@ -150,7 +153,7 @@ status in T3. Setup sends no model prompt.
 - `--agent-auth login` retains or renews target Codex auth and starts device authorization when needed in a terminal. Unattended setup fails clearly when authorization is required.
 - Explicit `--agent-auth-file TOOL PATH` seeds that provider's missing credentials without requiring the tool on the controller. For OpenCode this only applies before a database exists. Other providers retain their defaults. A Codex file also replaces refresh-required auth when the staged source is unambiguously current. Coding-agent active copying is removed. `--git-auth active` remains GitHub-specific and requires controller `gh` only when its token is keyring-backed.
 - `--agent-config active` copies selected controller files. Review the
-  [Claude settings exclusions](../agents/agent-authentication.md#non-secret-agent-configuration)
+  [provider settings exclusions](../agents/agent-authentication.md#non-secret-agent-configuration)
   before using it. Config copying preserves existing directory permissions,
   replaces files individually and rejects linked or non-regular file destinations.
 - Selected coding providers receive non-secret managed workflow skills.

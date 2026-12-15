@@ -29,6 +29,7 @@ from .agent_steps import (
     _ensure_agent_directory,
     _reject_symlinked_agent_destination,
     _tool_available,
+    _tool_path,
     _user_home,
     reconcile_agent_workflow_skills,
 )
@@ -467,28 +468,23 @@ def _install_browser(config: SetupConfig, *, root: Path, version: str, engine: s
 
 def _configure_codex(config: SetupConfig) -> None:
     """Register the managed Playwright MCP launcher through the Codex CLI."""
-    if not _tool_available(config, "codex"):
+    executable = _tool_path(config, "codex")
+    if not executable:
         raise RuntimeError("Codex was selected but is not available for MCP registration")
     user_home = _user_home(config)
-    path_setup = 'export PATH="$HOME/.local/bin:$HOME/.opencode/bin:$PATH" && '
-    _run_as_login_user(
-        config.username,
-        user_home,
-        f"{path_setup}codex mcp remove {PLAYWRIGHT_MCP_SERVER_NAME} "
-        ">/dev/null 2>&1 || true",
-        check=False,
-    )
+    # Codex replaces a same-name entry. Removing it first loses a working
+    # registration if the new command fails.
+    command = shlex.join([executable, "mcp", "add", PLAYWRIGHT_MCP_SERVER_NAME, "--", PLAYWRIGHT_MCP_WRAPPER])
     result = _run_as_login_user(
         config.username,
         user_home,
-        f"{path_setup}codex mcp add {PLAYWRIGHT_MCP_SERVER_NAME} -- "
-        f"{PLAYWRIGHT_MCP_WRAPPER}",
+        f"CODEX_HOME={shlex.quote(os.path.join(user_home, '.codex'))} {command}",
         check=False,
         capture_output=True,
+        timeout=30,
     )
     if result.returncode != 0:
-        detail = (result.stderr or result.stdout or "registration failed").strip()
-        raise RuntimeError(f"Codex MCP registration failed: {detail}")
+        raise RuntimeError("Codex could not update MCP configuration. Check the target user's ~/.codex/config.toml.")
 
 
 def _configure_opencode(config: SetupConfig) -> None:

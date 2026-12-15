@@ -20,7 +20,9 @@ import sys
 import tarfile
 import tempfile
 import time
+import tomllib
 from typing import Optional, Callable
+from urllib.parse import urlsplit
 
 try:
     import argcomplete
@@ -707,7 +709,7 @@ def _copy_existing_path(
                     raise ValueError(
                         f"Refusing to stage symlinked source path: {path}"
                     )
-                if skip_managed_skills and _managed_opencode_skill(path, directory == source):
+                if skip_managed_skills and _managed_agent_skill(path, directory == source):
                     ignored.add(name)
             return list(ignored)
 
@@ -973,6 +975,7 @@ def _github_auth_payload_from_active(hosts_path: str, host: str) -> bytes:
         if original:
             entry = _github_active_host_settings(original)
             if _github_entry_has_token(entry):
+                _require_portable_github_auth(original)
                 return entry.encode("utf-8")
 
     if os.geteuid() == 0 and os.environ.get("SUDO_USER") not in {None, "", "root"}:
@@ -1117,14 +1120,12 @@ def _stage_claude_settings(source: str, destination: str) -> bool:
 
 
 _OPENCODE_SETTINGS = ("config.json", "opencode.json", "opencode.jsonc", "tui.json", "tui.jsonc", "cli.json")
-_OPENCODE_LOCAL_FILES = (
-    "node_modules", ".env", ".env.*", "auth.json", ".npmrc",
-    "basaltwater-context.js", ".basaltwater-context*",
-)
+_LOCAL_AGENT_FILES = (".env", ".env.*", "auth.json", ".credentials.json", ".npmrc", "hosts.yml")
+_OPENCODE_LOCAL_FILES = ("node_modules", "basaltwater-context.js", ".basaltwater-context*")
 
 
-def _managed_opencode_skill(path: str, top_level: bool) -> bool:
-    """Keep old managed copies out of the higher-priority OpenCode skill path."""
+def _managed_agent_skill(path: str, top_level: bool) -> bool:
+    """Leave managed bundles to the target installer and its own inventory."""
     from lib.agent_skill_bundles import managed_entrypoint
 
     if os.path.isdir(path):
@@ -1135,17 +1136,11 @@ def _managed_opencode_skill(path: str, top_level: bool) -> bool:
         return False
     if not os.path.isfile(entry) or os.path.islink(entry) or os.stat(entry).st_size > 256 * 1024:
         return False
-    return managed_entrypoint(read_regular_file(entry, max_bytes=256 * 1024, label="OpenCode skill"))
+    return managed_entrypoint(read_regular_file(entry, max_bytes=256 * 1024, label="Agent skill"))
 
 
-def _stage_opencode_settings(source: str, destination: str) -> bool:
-    """Keep inline provider credentials and endpoint overrides on the controller."""
-    if not os.path.lexists(source):
-        return False
-    if os.path.islink(source):
-        raise ValueError(f"Refusing to stage symlinked source path: {source}")
-    content = read_regular_file(source, max_bytes=DEFAULT_JSON_MAX_BYTES, label="OpenCode settings")
-    settings = parse_opencode_config(content.decode("utf-8"))
+def _has_provider_overrides(settings: dict) -> bool:
+    """Inspect nested provider, profile and MCP settings without logging their values."""
     pending: list[object] = [settings]
     while pending:
         entry = pending.pop()
@@ -1157,13 +1152,45 @@ def _stage_opencode_settings(source: str, destination: str) -> bool:
         for name, value in entry.items():
             key = name.lower().replace("_", "").replace("-", "")
             if key in {
-                "api", "baseurl", "headers", "authorization", "auth", "environment", "tls", "identity", "identities",
-            } or key.endswith(("apikey", "token", "secret", "password", "passphrase")):
-                print(f"  Warning: Skipping OpenCode {os.path.basename(source)} with credential or provider "
-                      "overrides. Review settings and connect on the target.")
-                return False
+                "api", "baseurl", "headers", "authorization", "auth", "environment", "env", "tls", "identity",
+                "identities", "httpheaders", "httpheadershelper", "envhttpheaders", "credentialexport",
+                "modelprovider", "modelproviders", "openaibaseurl", "chatgptbaseurl", "forcedloginmethod",
+                "forcedloginworkspaceid", "forcedchatgptworkspaceid", "bearertokenenvvar",
+            } or key.endswith(("apikey", "token", "secret", "password", "passphrase", "accesskey")):
+                return True
+            if key == "shellenvironmentpolicy" and isinstance(value, dict) and "set" in value:
+                return True
+            if key.endswith("url") and isinstance(value, str):
+                try:
+                    parts = urlsplit(value)
+                except ValueError:
+                    return True
+                if parts.username is not None or parts.query or parts.fragment:
+                    return True
             if isinstance(value, (dict, list)):
                 pending.append(value)
+    return False
+
+
+def _stage_provider_settings(tool: str, source: str, destination: str) -> bool:
+    """Keep inline provider credentials and endpoint overrides on the controller."""
+    if not os.path.lexists(source):
+        return False
+    if os.path.islink(source):
+        raise ValueError(f"Refusing to stage symlinked source path: {source}")
+    label = "Codex" if tool == "codex" else "OpenCode"
+    content = read_regular_file(source, max_bytes=DEFAULT_JSON_MAX_BYTES, label=f"{label} settings")
+    if tool == "codex":
+        try:
+            settings = tomllib.loads(content.decode("utf-8"))
+        except (ValueError, RecursionError):
+            raise ValueError("Invalid Codex config.toml. Review the controller file.") from None
+    else:
+        settings = parse_opencode_config(content.decode("utf-8"))
+    if _has_provider_overrides(settings):
+        print(f"  Warning: Skipping {label} {os.path.basename(source)} with credential or provider "
+              "overrides. Review settings and connect on the target.")
+        return False
     _copy_existing_path_value(content, destination)
     return True
 
@@ -1181,7 +1208,7 @@ def _stage_active_agent_config(config: SetupConfig, payload_dir: str, local_home
     for tool, (source_dir, names) in config_sources.items():
         if tool not in config.selected_agent_tools():
             continue
-        if tool in ("claude", "opencode") and os.path.islink(source_dir):
+        if os.path.islink(source_dir):
             raise ValueError(f"Refusing to stage symlinked source path: {source_dir}")
         destination = os.path.join(payload_dir, "config", tool)
         staged = False
@@ -1190,12 +1217,16 @@ def _stage_active_agent_config(config: SetupConfig, payload_dir: str, local_home
             target = os.path.join(destination, name)
             if tool == "claude" and name == "settings.json":
                 staged = _stage_claude_settings(source, target) or staged
-            elif tool == "opencode" and name in _OPENCODE_SETTINGS:
-                staged = _stage_opencode_settings(source, target) or staged
+            elif (tool == "codex" and name == "config.toml") or (tool == "opencode" and name in _OPENCODE_SETTINGS):
+                staged = _stage_provider_settings(tool, source, target) or staged
             else:
-                exclude = _OPENCODE_LOCAL_FILES if tool == "opencode" else ()
+                exclude = _LOCAL_AGENT_FILES
+                if tool == "opencode":
+                    exclude += _OPENCODE_LOCAL_FILES
+                if tool == "codex" and name == "skills":
+                    exclude += (".system",)
                 staged = _copy_existing_path(
-                    source, target, exclude=exclude, skip_managed_skills=tool == "opencode" and name == "skills",
+                    source, target, exclude=exclude, skip_managed_skills=name == "skills",
                 ) or staged
         if staged:
             print(f"  Staged {tool} config")
@@ -1771,7 +1802,12 @@ def _run_remote_setup_locked(config: SetupConfig, *, expected_releases: object =
         # Keep the controller's provider overrides out of
         # both local setup children and SSH's optional environment forwarding.
         setup_env = os.environ.copy()
-        for name in ("GH_TOKEN", "GITHUB_TOKEN", *CLAUDE_AUTH_ENVIRONMENT, *OPENCODE_AUTH_ENVIRONMENT):
+        for name in (
+            "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GH_CONFIG_DIR",
+            "OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN", "OPENAI_BASE_URL", "CODEX_HOME",
+            "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS",
+            *CLAUDE_AUTH_ENVIRONMENT, *OPENCODE_AUTH_ENVIRONMENT,
+        ):
             setup_env.pop(name, None)
         setup_env["LC_ALL"] = "C"
         if is_local:

@@ -65,7 +65,9 @@ An ordinary CLI update stays on its channel and leaves skills unchanged.
   — check the selected environment, runtime and Google sign-in in T3.
   For a standalone install, `basaltw agent doctor --tool antigravity`
   checks the `agy` version. T3 can also use a managed runtime and has
-  its own sign-in. Verify the Gemini model list and skill discovery in T3.
+  its own sign-in. If `agy help login` offers `--status`, use
+  `agy login --status` for the standalone account. Check the final status
+  after any keyring fallback. Verify the Gemini model list and skills in T3.
 - [ACP](https://github.com/pingdotgg/t3code/blob/v0.1.10/docs/user/providers-acp.md) — **Settings → Providers → Add provider → Show more**.
   Registry agents own authentication and sandboxing. Local commands take
   literal arguments. Both run on the environment host. Verify negotiated
