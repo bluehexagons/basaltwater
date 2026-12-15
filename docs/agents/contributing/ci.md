@@ -5,7 +5,11 @@ metadata are authoritative for current CI versions and dependency floors.
 
 ## Packaging checks
 
-`make artifact-check` builds, installs and smoke-tests the wheel. It suppresses
+`make artifact-check` builds, installs and smoke-tests the wheel. The temporary
+checkout includes a retired skill in `build/lib` and generated Python bytecode
+in a skill directory. The check rejects either in the wheel. Each wheel build
+uses a private staging directory so repeated local installs cannot repackage
+files left behind by earlier builds. The check suppresses
 successful build/install chatter and replays failed command output. The Linux
 installed-CLI check includes offline desktop instruction paging, coordinate
 mapping and durable run continuation/refusal with private temporary files.

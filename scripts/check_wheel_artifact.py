@@ -121,6 +121,14 @@ def _run_quietly(command: list[str], *, cwd: Path, env: dict[str, str] | None = 
 def _build_wheel(output_dir: Path) -> Path:
     source_dir = output_dir.parent / "source"
     shutil.copytree(ROOT, source_dir, ignore=SOURCE_COPY_IGNORE, symlinks=True)
+    # Reproduce an in-place rebuild after removing a skill and running a
+    # Python helper. Neither leftover belongs in the installed catalog.
+    stale = source_dir / "build/lib/common/agent_skills/retired/SKILL.md"
+    stale.parent.mkdir(parents=True)
+    stale.write_text("retired skill", encoding="utf-8")
+    bytecode = source_dir / "common/agent_skills/wheel-fixture/scripts/__pycache__/helper.pyc"
+    bytecode.parent.mkdir(parents=True)
+    bytecode.write_bytes(b"generated")
     environment = os.environ.copy()
     if sys.platform == "linux":
         environment["TMPDIR"] = str(output_dir.parent)

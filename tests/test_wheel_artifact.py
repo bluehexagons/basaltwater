@@ -134,7 +134,9 @@ class WheelArtifactTest(unittest.TestCase):
             if observed_source is None:
                 self.fail("Build command did not receive the temporary source path")
             self.assertTrue((observed_source / "common" / "module.py").is_file())
-            self.assertFalse((observed_source / "build").exists())
+            self.assertFalse((observed_source / "build/stale.pyc").exists())
+            self.assertTrue((observed_source / "build/lib/common/agent_skills/retired/SKILL.md").is_file())
+            self.assertTrue((observed_source / "common/agent_skills/wheel-fixture/scripts/__pycache__/helper.pyc").is_file())
             self.assertFalse((observed_source / "panel-client" / "node_modules").exists())
             self.assertFalse((observed_source / "common" / "__pycache__").exists())
             self.assertEqual(list(observed_source.glob(".coverage*")), [observed_source / ".coveragerc"])
