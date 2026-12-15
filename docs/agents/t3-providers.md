@@ -120,9 +120,12 @@ before switching. OpenCode converts its database on first use.
    with the doctor result. Check any custom binary path or environment.
 2. On the target as the service user, inspect `opencode auth list --standalone`
    and `opencode models --standalone`. Free models can appear without a key.
-   To connect Zen or Go, run `opencode auth login --standalone` and choose **OpenCode**
-   or **OpenCode Go** as appropriate. Enter credentials only in the native
-   prompt. For Go, look for `opencode-go/` in the catalog. The controller's
+   To sign in through a browser, run
+   `opencode auth login opencode --method device --standalone` and approve
+   the matching code. An expired key can block even free models. Use
+   `opencode auth logout opencode --standalone` to select and remove the
+   expired credential before reconnecting. For Go, look for
+   `opencode-go/` in the catalog after subscribing. The controller's
    `agent auth login` command handles Codex.
 3. Choose **Refresh provider status** in T3 (**Refresh models** on mobile).
    Reopen the project model picker. If the list stays stale, let the local

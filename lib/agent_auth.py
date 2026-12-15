@@ -226,7 +226,8 @@ if tool == 'opencode' or (tool == 'codex' and credential['present']):
             from lib.agent_credentials import inspect_opencode_auth_file, inspect_opencode_database
             database = inspect_opencode_database(credential_path)
             if database is not None:
-                present = (database.get('zen_api_key_present') or database.get('go_api_key_present'))
+                present = (database.get('console_oauth_present') or database.get('zen_api_key_present')
+                           or database.get('go_api_key_present'))
                 credential = {{'path': os.path.join(os.path.dirname(credential_path), 'opencode.db'),
                               'present': present, 'details': database}}
             elif credential['present']:

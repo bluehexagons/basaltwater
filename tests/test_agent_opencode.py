@@ -297,6 +297,38 @@ class OpenCodeDiagnosticsTests(unittest.TestCase):
         self.assertNotIn("private-key", json.dumps([local, remote]))
         self.assertIn("stale-key", self.auth.read_text())
 
+    def test_console_device_login_is_distinct_from_api_keys_and_plan_access(self):
+        db = sqlite3.connect(self.auth.with_name("opencode.db"))
+        self.addCleanup(db.close)
+        db.execute("CREATE TABLE session_v2(id)")
+        db.execute("CREATE TABLE credential(integration_id, value)")
+        db.execute("INSERT INTO credential VALUES ('openai', ?)", ('{"type":"oauth","access":"private-other"}',))
+        for tokens, expected in (({"access": "private-access"}, True), ({"refresh": "private-refresh"}, True),
+                                 ({"access": True, "refresh": "  "}, False)):
+            db.execute("DELETE FROM credential WHERE integration_id = 'opencode'")
+            db.execute("INSERT INTO credential VALUES ('opencode', ?)", (json.dumps({"type": "oauth", **tokens}),))
+            db.commit()
+            with (
+                self.subTest(tokens=tokens),
+                patch.dict(os.environ, {"HOME": self.home}, clear=True),
+                patch.object(sys, "path", sys.path.copy()),
+                patch("shutil.which", return_value="/fixture/opencode"),
+                patch.object(agent_cli, "_tool_version", return_value="opencode v2.5.1"),
+                redirect_stdout(io.StringIO()) as output,
+            ):
+                local, = agent_cli.inspect_agent_tools(["opencode"])
+                exec(agent_auth._remote_status_script("opencode", "github.com"), {})
+            remote = json.loads(output.getvalue())
+            self.assertIs(local["credential"], expected)
+            self.assertIs(remote["credential"]["present"], expected)
+            details = _sanitize_tool(local)["credential_status"]
+            self.assertEqual(remote["credential"]["details"], details)
+            self.assertEqual(details, {"status": "unverified", "auth_mode": "database",
+                                       "console_oauth_present": expected, "zen_api_key_present": False,
+                                       "go_api_key_present": False})
+            self.assertEqual("Console sign-in saved" in opencode_auth_summary(details), expected)
+            self.assertNotIn("private-", json.dumps([local, remote]))
+
     def test_unreadable_database_does_not_fall_back_to_stale_key(self):
         self.auth.write_text('{"opencode":{"type":"api","key":"stale-key"}}')
         self.auth.with_name("opencode.db").write_bytes(b"invalid database")

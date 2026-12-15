@@ -194,9 +194,11 @@ for the corresponding standalone setup and version checks.
 
 OpenCode 2 imports the initial seed into its private database. Setup skips
 the seed when `opencode.db` already exists. After conversion the old file can
-be stale and `agent auth set` refuses file rotation. Use
-`opencode auth login --standalone` on the target to connect or renew Zen
-or Go. Keep the database local. It also contains session history.
+be stale and `agent auth set` refuses file rotation. Run
+`opencode auth login opencode --method device --standalone` on the target
+and approve the code in your browser to connect your OpenCode account.
+A saved login alone does not establish Go access. Keep the database local.
+It also contains session history.
 
 These are the standard Linux target paths used by Basaltwater. An explicit
 source file changes where Basaltwater reads credentials, not the target path.
@@ -356,7 +358,7 @@ when it detects credential fields, headers, base URL overrides or embedded
 environment settings. It removes OpenCode key, auth, server password and
 config overrides from the setup transport environment. Use the
 [target sign-in and model checks](t3-providers.md#opencode-through-t3)
-for Zen and Go. Explicit OpenCode file rotation replaces the entire
+for Zen and Go. Legacy OpenCode file rotation replaces the entire
 provider map, including unrelated accounts.
 
 When copying Claude configuration, setup warns and skips the entire

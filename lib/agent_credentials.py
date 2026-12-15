@@ -221,8 +221,18 @@ def inspect_opencode_database(auth_path: str) -> JSONDict | None:
                   AND json_type(value, '$.key') = 'text'
                   AND length(trim(json_extract(value, '$.key'))) > 0
             """)}
+            # A Console device login can provide Zen or Go access, depending
+            # on the workspace. Its presence alone says nothing about a plan.
+            console_login = db.execute("""
+                SELECT 1 FROM credential
+                WHERE integration_id = 'opencode' AND json_extract(value, '$.type') = 'oauth'
+                  AND ((json_type(value, '$.access') = 'text' AND length(trim(json_extract(value, '$.access'))) > 0)
+                    OR (json_type(value, '$.refresh') = 'text' AND length(trim(json_extract(value, '$.refresh'))) > 0))
+                LIMIT 1
+            """).fetchone()
             return {
                 "status": "unverified", "auth_mode": "database",
+                "console_oauth_present": console_login is not None,
                 "zen_api_key_present": "opencode" in keys, "go_api_key_present": "opencode-go" in keys,
             }
     except (OSError, sqlite3.Error, ValueError):
@@ -234,11 +244,14 @@ def opencode_auth_summary(details: JSONDict) -> str:
     if details.get("status") == "invalid":
         return "OpenCode credential file is invalid or unreadable"
     if details.get("status") != "unverified":
-        return "OpenCode key information unavailable"
+        return "OpenCode credential information unavailable"
+    login = "OpenCode Console sign-in saved. " if details.get("console_oauth_present") is True else ""
+    if login and not (details.get("zen_api_key_present") or details.get("go_api_key_present")):
+        return login + "Model access and Go subscription unverified."
     zen = "present" if details.get("zen_api_key_present") is True else "absent"
     go = "present" if details.get("go_api_key_present") is True else "absent"
     source = "database" if details.get("auth_mode") == "database" else "file"
-    return f"OpenCode {source} API keys: Zen {zen}, Go {go}. Model access unverified."
+    return f"{login}OpenCode {source} API keys: Zen {zen}, Go {go}. Model access unverified."
 
 
 def inspect_codex_auth_file(

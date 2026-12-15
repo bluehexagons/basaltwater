@@ -171,8 +171,9 @@ freshness check; known invalid or refresh-overdue ChatGPT credentials make the
 Codex doctor result unhealthy.
 
 For OpenCode, `doctor --tool opencode` and `agent auth status HOST USER
---tool opencode` distinguish nonempty Zen and Go API keys using a read-only
-query of the standard 2.x database or the legacy 1.x `auth.json`. An
+--tool opencode` report a saved OpenCode Console browser login separately
+from Zen and Go API keys. They query the standard 2.x database read-only
+or check the legacy 1.x `auth.json` for keys. An
 unreadable database leaves key status unknown. Free models can appear without
 a file, and environment variables or an external server can supply different
 credentials. Neither check sends a prompt or confirms a plan. See the

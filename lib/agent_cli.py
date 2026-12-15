@@ -1059,7 +1059,8 @@ def inspect_agent_tools(tools: StrList, home: Optional[str] = None) -> list[JSON
             database = inspect_opencode_database(credential_path)
             if database is not None:
                 result["credential_status"] = database
-                result["credential"] = database.get("zen_api_key_present") or database.get("go_api_key_present")
+                result["credential"] = (database.get("console_oauth_present") or database.get("zen_api_key_present")
+                                        or database.get("go_api_key_present"))
             elif credential_present:
                 result["credential_status"] = inspect_opencode_auth_file(credential_path)
         result["healthy"] = bool(result["version"]) and result.get("credential_healthy") is not False
