@@ -37,6 +37,50 @@ class BrowserRegistrationTests(unittest.TestCase):
         self.assertEqual(path.stat().st_mode & 0o777, 0o600)
         self.assertTrue(browser_registration.browser_registrations("firefox")["opencode"])
 
+    def test_opencode_native_mcp_overrides_legacy_and_preserves_working_jsonc(self) -> None:
+        directory = self.home / ".config/opencode"
+        directory.mkdir(parents=True)
+        legacy = directory / "opencode.json"
+        native = directory / "opencode.jsonc"
+        name, command = browser_registration.browser_registration("chromium")
+        legacy.write_text(json.dumps({"mcp": {name: {"type": "local", "command": command, "timeout": 30000}}}))
+        native.write_text('{"policies":[]}')
+        self.assertTrue(browser_registration.browser_registrations("chromium")["opencode"])
+        native.write_text(json.dumps({"mcp": {"servers": {name: {"disabled": True}, "personal": {"disabled": True}},
+                                              name: {"enabled": True}}, "policies": []}))
+        self.assertFalse(browser_registration.browser_registrations("chromium")["opencode"])
+        browser_registration.register_browser_agent("chromium", "opencode")
+        browser_registration.register_browser_agent("firefox", "opencode")
+        config = json.loads(native.read_text())
+        self.assertNotIn(name, config["mcp"])
+        self.assertEqual(config["policies"], [])
+        self.assertTrue(config["mcp"]["servers"]["personal"]["disabled"])
+        self.assertIs(config["mcp"]["servers"][name]["disabled"], False)
+        self.assertEqual(config["mcp"]["servers"][name]["timeout"],
+                         {"startup": 30000, "catalog": 30000, "execution": 30000})
+        for engine in ("chromium", "firefox"):
+            self.assertTrue(browser_registration.browser_registrations(engine)["opencode"])
+        original = "// Keep personal comments\n" + native.read_text()
+        native.write_text(original)
+        browser_registration.register_browser_agent("chromium", "opencode")
+        self.assertEqual(native.read_text(), original)
+        native.write_text('{"mcp":{"servers":[]}}')
+        with self.assertRaisesRegex(ValueError, "mcp.servers"):
+            browser_registration.register_browser_agent("chromium", "opencode")
+        self.assertEqual(native.read_text(), '{"mcp":{"servers":[]}}')
+
+    def test_opencode_checks_byte_limit_before_registration(self) -> None:
+        directory = self.home / ".config/opencode"
+        directory.mkdir(parents=True)
+        path = directory / "opencode.json"
+        original = '{"name":"é"}'
+        path.write_text(original, encoding="utf-8")
+        with patch("common.browser_automation_steps.DEFAULT_JSON_MAX_BYTES", len(original)):
+            self.assertFalse(browser_registration.browser_registrations("chromium")["opencode"])
+            with self.assertRaisesRegex(ValueError, "size limit"):
+                browser_registration.register_browser_agent("chromium", "opencode")
+        self.assertEqual(path.read_text(encoding="utf-8"), original)
+
     def test_codex_registration_requires_correct_engine_and_enabled_entry(self) -> None:
         directory = self.home / ".codex"
         directory.mkdir()

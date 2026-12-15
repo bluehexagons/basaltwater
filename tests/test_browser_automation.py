@@ -382,7 +382,9 @@ class BrowserAutomationProvisioningTests(unittest.TestCase):
             with (
                 patch.object(browser_automation_steps, "_tool_available", return_value=True),
                 patch.object(browser_automation_steps, "_user_home", return_value=str(home)),
-                patch.object(browser_automation_steps, "_chown_path"),
+                patch.object(browser_automation_steps, "_chown_user_directory_chain"),
+                patch.object(browser_automation_steps.pwd, "getpwnam", return_value=SimpleNamespace(
+                    pw_uid=os.getuid(), pw_gid=os.getgid())),
             ):
                 browser_automation_steps._configure_opencode(config)
 
@@ -460,7 +462,9 @@ class BrowserAutomationProvisioningTests(unittest.TestCase):
             with (
                 patch.object(browser_automation_steps, "_tool_available", return_value=True),
                 patch.object(browser_automation_steps, "_user_home", return_value=str(home)),
-                patch.object(browser_automation_steps, "_chown_path"),
+                patch.object(browser_automation_steps, "_chown_user_directory_chain"),
+                patch.object(browser_automation_steps.pwd, "getpwnam", return_value=SimpleNamespace(
+                    pw_uid=os.getuid(), pw_gid=os.getgid())),
             ):
                 browser_automation_steps._configure_opencode(config)
 
@@ -485,7 +489,7 @@ class BrowserAutomationProvisioningTests(unittest.TestCase):
                     patch.object(browser_automation_steps, '_tool_available', return_value=True),
                     patch.object(browser_automation_steps, '_user_home', return_value=str(home)),
                     patch.object(browser_automation_steps, 'write_json_atomic') as write,
-                    patch.object(browser_automation_steps, '_chown_path') as chown,
+                    patch.object(browser_automation_steps, '_chown_user_directory_chain') as chown,
                 ):
                     with self.assertRaisesRegex(RuntimeError, 'malformed'):
                         browser_automation_steps._configure_opencode(config)
@@ -523,7 +527,7 @@ class BrowserAutomationProvisioningTests(unittest.TestCase):
                         patch.object(browser_automation_steps, "_tool_available", return_value=True),
                         patch.object(browser_automation_steps, "_user_home", return_value=str(home)),
                         patch.object(browser_automation_steps, "write_json_atomic") as write,
-                        patch.object(browser_automation_steps, "_chown_path") as chown,
+                        patch.object(browser_automation_steps, "_chown_user_directory_chain") as chown,
                     ):
                         with self.assertRaisesRegex(RuntimeError, "Cannot update"):
                             browser_automation_steps._configure_opencode(_config("opencode"))

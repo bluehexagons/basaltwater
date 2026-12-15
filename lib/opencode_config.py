@@ -94,3 +94,52 @@ def parse_opencode_config(content: str) -> JSONDict:
     if not isinstance(loaded, dict):
         raise ValueError("OpenCode config must contain a JSON object")
     return loaded
+
+
+def _mcp_tables(config: JSONDict) -> tuple[JSONDict, JSONDict | None]:
+    """OpenCode 2 accepts legacy and native server definitions in one document."""
+    mcp = config.get("mcp", {})
+    if not isinstance(mcp, dict):
+        raise ValueError("OpenCode config 'mcp' entry must contain a JSON object")
+    servers = mcp.get("servers", {})
+    if not isinstance(servers, dict):
+        raise ValueError("OpenCode config 'mcp.servers' entry must contain a JSON object")
+    native = "servers" in mcp or "policies" in config or "providers" in config
+    return mcp, servers if native else None
+
+
+def opencode_browser_registered(config: JSONDict, name: str, command: list[str]) -> bool | None:
+    """Return None for a missing entry so an earlier config layer can supply it."""
+    mcp, servers = _mcp_tables(config)
+    if servers is not None and name in servers:
+        entry = servers[name]
+    elif name in mcp:
+        entry = mcp[name]
+        servers = None
+    else:
+        return None
+    if not isinstance(entry, dict) or entry.get("type") != "local" or entry.get("command") != command:
+        return False
+    if servers is not None:
+        timeout = entry.get("timeout")
+        return (entry.get("disabled", False) is False and isinstance(timeout, dict)
+                and all(timeout.get(key) == 30000 for key in ("startup", "catalog", "execution")))
+    return entry.get("enabled", True) is True and entry.get("timeout") == 30000
+
+
+def register_opencode_browser(config: JSONDict, name: str, command: list[str]) -> bool:
+    """Preserve working JSONC files and avoid a legacy entry hidden by a native one."""
+    mcp, servers = _mcp_tables(config)
+    duplicate = servers is not None and name in servers and name in mcp
+    if not duplicate and opencode_browser_registered(config, name, command):
+        return False
+    entry = {"type": "local", "command": command}
+    if servers is None:
+        # This form works on both majors when the file has no v2 fields.
+        mcp[name] = {**entry, "enabled": True, "timeout": 30000}
+    else:
+        mcp.pop(name, None)
+        servers[name] = {**entry, "disabled": False, "timeout": {"startup": 30000, "catalog": 30000, "execution": 30000}}
+        mcp["servers"] = servers
+    config["mcp"] = mcp
+    return True

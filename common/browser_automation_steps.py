@@ -6,18 +6,18 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import pwd
 import re
 import shlex
 import stat
 import tempfile
-from typing import cast
 from urllib.parse import quote
 
 from lib.agent_probe import run_probe
-from lib.atomic_io import read_json_file, rename_path_durable, write_json_atomic, write_text_atomic
+from lib.atomic_io import DEFAULT_JSON_MAX_BYTES, read_json_file, rename_path_durable, write_json_atomic, write_text_atomic
 from lib.config import SetupConfig
 from lib.maintenance_defaults import DEFAULT_SETUP_TMPDIR
-from lib.opencode_config import parse_opencode_config
+from lib.opencode_config import parse_opencode_config, register_opencode_browser
 from lib.remote_utils import is_dry_run, run
 from lib.service_node import (
     SERVICE_NODE, SERVICE_NPM_CLI, _root_owned_path, install_service_node, node_environment, verify_service_node,
@@ -25,7 +25,7 @@ from lib.service_node import (
 from lib.types import JSONDict
 
 from .agent_steps import (
-    _chown_path,
+    _chown_user_directory_chain,
     _ensure_agent_directory,
     _reject_symlinked_agent_destination,
     _tool_available,
@@ -164,11 +164,9 @@ const browserType = require('{PLAYWRIGHT_MODULE}')[engine];
 
 
 def _opencode_config_path(config_dir: str) -> str:
-    """Return the existing OpenCode global config, preferring JSON."""
+    """OpenCode loads global JSONC after JSON, so update the final layer."""
     json_path = os.path.join(config_dir, "opencode.json")
     jsonc_path = os.path.join(config_dir, "opencode.jsonc")
-    if os.path.lexists(json_path):
-        return json_path
     if os.path.lexists(jsonc_path):
         return jsonc_path
     return json_path
@@ -179,12 +177,14 @@ def _load_opencode_config(path: str) -> JSONDict:
     # Setup may run as root against a user-controlled destination. Do not
     # follow a substituted link or block opening a FIFO before checking it.
     descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    with os.fdopen(descriptor, encoding="utf-8") as file_obj:
+    with os.fdopen(descriptor, "rb") as file_obj:
         file_stat = os.fstat(file_obj.fileno())
         if not stat.S_ISREG(file_stat.st_mode) or file_stat.st_nlink != 1:
             raise ValueError(f"OpenCode config must be a singly linked regular file: {path}")
-        content = file_obj.read()
-    return parse_opencode_config(content)
+        content = file_obj.read(DEFAULT_JSON_MAX_BYTES + 1)
+        if len(content) > DEFAULT_JSON_MAX_BYTES:
+            raise ValueError("OpenCode config exceeds the size limit")
+    return parse_opencode_config(content.decode("utf-8"))
 
 
 def _ensure_safe_root_path(path: str) -> None:
@@ -508,22 +508,15 @@ def _configure_opencode(config: SetupConfig) -> None:
         except (OSError, ValueError) as exc:
             raise RuntimeError(f"Cannot update malformed OpenCode config: {config_path}") from exc
 
-    existing_mcp = value.get("mcp")
-    if existing_mcp is None:
-        mcp: JSONDict = {}
-    elif isinstance(existing_mcp, dict):
-        mcp = cast(JSONDict, existing_mcp)
-    else:
-        raise RuntimeError("OpenCode config 'mcp' entry must contain a JSON object")
-    mcp[PLAYWRIGHT_MCP_SERVER_NAME] = {
-        "type": "local",
-        "command": [PLAYWRIGHT_MCP_WRAPPER],
-        "enabled": True,
-        "timeout": 30000,
-    }
-    value["mcp"] = mcp
-    write_json_atomic(config_path, value, mode=0o600, sort_keys=True)
-    _chown_path(config, config_dir)
+    try:
+        changed = register_opencode_browser(value, PLAYWRIGHT_MCP_SERVER_NAME, [PLAYWRIGHT_MCP_WRAPPER])
+    except ValueError as exc:
+        raise RuntimeError(str(exc)) from exc
+    if changed:
+        account = pwd.getpwnam(config.username)
+        _chown_user_directory_chain(config, user_home, config_dir)
+        write_json_atomic(config_path, value, mode=0o600, sort_keys=True, max_bytes=DEFAULT_JSON_MAX_BYTES,
+                          uid=account.pw_uid, gid=account.pw_gid)
 
 
 def _run_smoke_test(config: SetupConfig, *, candidate: Path | None = None, engine: str = "chromium") -> None:

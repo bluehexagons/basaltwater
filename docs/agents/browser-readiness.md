@@ -244,10 +244,13 @@ For lower-level checks:
 codex mcp list
 ```
 
-Inspect `~/.config/opencode/opencode.json` or `opencode.jsonc` for OpenCode's
-`mcp.basaltwater-playwright` entry. The managed OpenCode entry uses a 30-second tool
-discovery timeout to accommodate cold VM startup. Do not print agent auth files
-while troubleshooting.
+Inspect `~/.config/opencode/opencode.json` and `opencode.jsonc` for
+`mcp.servers.basaltwater-playwright` or the compatible legacy
+`mcp.basaltwater-playwright` entry. JSONC loads last. Setup keeps the
+30-second timeout for startup, discovery and execution. OpenCode 2
+[uses nested servers](https://opencode.ai/docs/mcp-servers/) with a
+`disabled` flag. A standalone CLI can return an empty list during startup.
+Verify the connection in the running provider. Keep auth files private.
 
 ## Security and operating limits
 

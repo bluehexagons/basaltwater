@@ -12,7 +12,8 @@ from common.browser_automation_steps import (
     _load_opencode_config,
     _opencode_config_path,
 )
-from lib.atomic_io import write_json_atomic
+from lib.atomic_io import DEFAULT_JSON_MAX_BYTES, write_json_atomic
+from lib.opencode_config import opencode_browser_registered, register_opencode_browser
 from lib.remote_utils import run
 from lib.validation import validate_filesystem_path
 
@@ -64,10 +65,14 @@ def browser_registrations(engine: str, home: str | None = None, *, wrapper: str 
             pass
     opencode = False
     try:
-        config = _load_opencode_config(_opencode_config_path(os.path.join(home, ".config", "opencode")))
-        entry = config.get("mcp", {}).get(name, {})
-        opencode = (entry.get("type") == "local" and entry.get("enabled") is True
-                    and entry.get("command") == command and entry.get("timeout") == 30000)
+        directory = os.path.join(home, ".config", "opencode")
+        for filename in ("opencode.jsonc", "opencode.json"):
+            path = os.path.join(directory, filename)
+            if os.path.lexists(path):
+                registered = opencode_browser_registered(_load_opencode_config(path), name, command)
+                if registered is not None:
+                    opencode = registered
+                    break
     except (OSError, ValueError, AttributeError):
         pass
     return {"codex": codex, "opencode": opencode}
@@ -94,10 +99,7 @@ def register_browser_agent(engine: str, agent_tool: str) -> None:
         _reject_symlinked_agent_destination(directory)
         path = _opencode_config_path(directory)
         config = _load_opencode_config(path) if os.path.lexists(path) else {}
-        servers = config.setdefault("mcp", {})
-        if not isinstance(servers, dict):
-            raise ValueError("OpenCode config 'mcp' entry must contain a JSON object")
-        servers[name] = {"type": "local", "command": command, "enabled": True, "timeout": 30000}
-        write_json_atomic(path, config, mode=0o600, sort_keys=True)
+        if register_opencode_browser(config, name, command):
+            write_json_atomic(path, config, mode=0o600, sort_keys=True, max_bytes=DEFAULT_JSON_MAX_BYTES)
     else:
         raise ValueError("Browser registration requires codex or opencode")
