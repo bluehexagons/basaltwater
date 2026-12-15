@@ -52,6 +52,8 @@ function Get-NativePortableCommand([string]$name) {
         'fnm' { 'Schniz.fnm' }
         'ninja' { 'Ninja-build.Ninja' }
         'jq' { 'jqlang.jq' }
+        'claude' { 'Anthropic.ClaudeCode' }
+        'agy' { 'Google.AntigravityCLI' }
         default { return $null }
     }
     $roots = @((Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet'), (Join-Path $env:ProgramFiles 'WinGet'))
@@ -60,6 +62,21 @@ function Get-NativePortableCommand([string]$name) {
             $path = Join-Path $root $relative
             if (Test-Path -LiteralPath $path -PathType Leaf) { return $path }
         }
+    }
+}
+
+function Get-NativeProviderCommand([ValidateSet('codex','claude','opencode','antigravity')][string]$Provider) {
+    $name = if ($Provider -eq 'antigravity') { 'agy.exe' } else { $Provider }
+    $command = Get-NativeCommand $name
+    if ($command) { return $command }
+    $fallback = switch ($Provider) {
+        'claude' { Join-Path $env:USERPROFILE '.local\bin\claude.exe' }
+        'antigravity' { Join-Path $env:LOCALAPPDATA 'agy\bin\agy.exe' }
+        default { Join-Path $env:APPDATA "npm\$Provider.cmd" }
+    }
+    if (Test-Path -LiteralPath $fallback -PathType Leaf) { return $fallback }
+    if ($Provider -in @('claude','antigravity')) {
+        return Get-NativePortableCommand ([IO.Path]::GetFileNameWithoutExtension($name))
     }
 }
 
@@ -108,6 +125,7 @@ function Enable-NativeGitBash([switch]$Plan) {
 
 function Invoke-NativeHostCommand([string]$Command, [string[]]$Arguments, [switch]$Go) {
     # Setup streams output through the invoking shell. Limit overrides to this call.
+    $PSNativeCommandUseErrorActionPreference = $false
     $overrides = Get-NativeHostOverrides -Go:$Go
     $saved = @{}
     try {
@@ -148,26 +166,16 @@ function Ensure-NativeClaude([switch]$Plan) {
         Write-Host '      Claude Code: reuse the existing executable or install Anthropic.ClaudeCode via WinGet.'
         return
     }
-    $command = Get-NativeCommand claude
-    $needsPath = -not $command
-    if ($needsPath) {
-        $native = Join-Path $env:USERPROFILE '.local\bin\claude.exe'
-        if (Test-Path -LiteralPath $native -PathType Leaf) { $command = $native }
-    }
+    $command = Get-NativeProviderCommand claude
     if (-not $command) {
-        Ensure-NativeTool claude Anthropic.ClaudeCode
-        return
+        Ensure-WingetPackage Anthropic.ClaudeCode 'Claude Code installation'
+        Update-NativePath
+        $command = Get-NativeProviderCommand claude
     }
-    & $command --version
-    if ($LASTEXITCODE -ne 0) { throw "claude version check failed (exit code $LASTEXITCODE)" }
-    if ($needsPath) { Add-NativeUserPath (Split-Path -Parent $command) }
-}
-
-function Get-NativeAntigravity {
-    $command = Get-NativeCommand agy.exe
-    if ($command) { return $command }
-    $native = Join-Path $env:LOCALAPPDATA 'agy\bin\agy.exe'
-    if (Test-Path -LiteralPath $native -PathType Leaf) { return $native }
+    $probe = Invoke-NativeHealthProbe $command -Provider claude
+    if ($probe.State -ne 'ok') { throw "Claude Code version check failed: $($probe.Detail)" }
+    if (-not (Get-NativeCommand claude)) { Add-NativeUserPath (Split-Path -Parent $command) }
+    Write-Host "  Claude Code available at $command. $($probe.Detail)"
 }
 
 function Invoke-NativeAntigravityInstaller {
@@ -202,7 +210,7 @@ function Ensure-NativeAntigravity([switch]$Plan) {
         Write-Host "      Antigravity CLI: reuse agy.exe or run Google's installer as the current Windows user."
         return
     }
-    $command = Get-NativeAntigravity
+    $command = Get-NativeProviderCommand antigravity
     if (-not $command) {
         $destination = Join-Path $env:LOCALAPPDATA 'agy\bin\agy.exe'
         if (Get-Item -LiteralPath $destination -Force -ErrorAction SilentlyContinue) {
@@ -210,9 +218,9 @@ function Ensure-NativeAntigravity([switch]$Plan) {
         }
         Invoke-NativeAntigravityInstaller
         Update-NativePath
-        $command = Get-NativeAntigravity
+        $command = Get-NativeProviderCommand antigravity
     }
-    $probe = Invoke-NativeHealthProbe $command -Antigravity
+    $probe = Invoke-NativeHealthProbe $command -Provider antigravity
     if ($probe.State -ne 'ok') { throw "Antigravity CLI version check failed: $($probe.Detail)" }
     if (-not (Get-NativeCommand agy.exe)) { Add-NativeUserPath (Split-Path -Parent $command) }
     Write-Host "  Antigravity CLI available at $command. $($probe.Detail)"
@@ -412,17 +420,27 @@ function Invoke-NativeAgentSetup {
             }
             $npm = Get-NativeCommand npm
             if (-not $npm) { throw 'npm.cmd is unavailable after Node installation; repair Node.js and rerun setup.' }
+            $shim = Join-Path $prefix "$tool.cmd"
+            $previouslyInstalled = Test-Path -LiteralPath $shim -PathType Leaf
             Invoke-NativeHostCommand $npm @('install', '--global', '--prefix', $prefix, $package)
-            if ($LASTEXITCODE -ne 0) { throw "$tool npm installation failed (exit code $LASTEXITCODE)" }
-            Add-NativeUserPath $prefix
-            $command = Get-NativeCommand $tool
-            if (-not $command) { throw "$tool is unavailable after installation" }
-            $version = Invoke-NativeHostCommand $command '--version'
-            if ($LASTEXITCODE -ne 0) { throw "$tool version check failed (exit code $LASTEXITCODE)" }
-            if ($tool -eq 'opencode' -and ("$version").Trim() -notmatch '^(?:opencode v)?2\.\d+\.\d+$') {
-                throw 'Expected stable OpenCode 2.x after installation. Check PATH for competing installations.'
+            $installExit = $LASTEXITCODE
+            if ($installExit -ne 0 -and -not $previouslyInstalled) {
+                throw "$tool npm installation failed (exit code $installExit)"
             }
-            $version
+            $probe = Invoke-NativeHealthProbe $shim -Provider $tool
+            if ($probe.State -ne 'ok') {
+                $detail = $probe.Detail
+                if ($tool -eq 'opencode') {
+                    $detail += ' Check that npm allowed the @opencode/cli postinstall script to prepare its Windows executable.'
+                }
+                if ($installExit -ne 0) { $detail = "npm exited with code $installExit. $detail" }
+                throw "$tool version check failed: $detail"
+            }
+            if ($installExit -ne 0) {
+                Write-Warning "$tool npm update failed (exit code $installExit). The installed command passed its version check. Review the npm output before retrying."
+            }
+            Add-NativeUserPath $prefix
+            Write-Host "  $($probe.Detail)"
         }
         if ('claude' -in $AgentTool) { Ensure-NativeClaude -Plan:$Plan }
         if ('antigravity' -in $AgentTool) { Ensure-NativeAntigravity -Plan:$Plan }

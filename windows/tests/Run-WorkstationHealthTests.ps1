@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 function Assert-True([bool]$Condition, [string]$Message) { if (-not $Condition) { throw $Message } }
 $windows = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-. (Join-Path $windows 'WorkstationHealth.Common.ps1')
+. (Join-Path $windows 'AgentWorkstation.Common.ps1')
 $temporary = Join-Path ([IO.Path]::GetTempPath()) ('basaltwater-health-' + [guid]::NewGuid().ToString('N'))
 $savedMode = $env:BASALTWATER_HEALTH_FIXTURE_MODE
 $savedPid = $env:BASALTWATER_HEALTH_FIXTURE_PID
@@ -48,6 +48,17 @@ public class HealthProbeFixture {
             Console.WriteLine(mode == "agy" ? "agy 1.5.27" : "private vendor output");
             return 0;
         }
+        if (mode == "claude") {
+            if (Environment.GetEnvironmentVariable("DISABLE_AUTOUPDATER") != "1") return 27;
+            Console.WriteLine("2.1.123 (Claude Code)");
+            return 0;
+        }
+        if (mode == "opencode" || mode == "opencode-legacy") {
+            if (Environment.GetEnvironmentVariable("OPENCODE_DISABLE_AUTOUPDATE") != "true") return 28;
+            Console.WriteLine(mode == "opencode" ? "opencode v2.5.1" : "1.19.6");
+            return 0;
+        }
+        if (mode == "codex") { Console.WriteLine("codex-cli 0.177.4"); return 0; }
         if (mode == "flood") {
             string chunk = new string('x', 8192);
             for (int i = 0; i < 2048; i++) { Console.Out.Write(chunk); Console.Error.Write(chunk); }
@@ -121,12 +132,48 @@ public class HealthProbeFixture {
     }
     $savedAutoUpdate = $env:AGY_CLI_DISABLE_AUTO_UPDATE
     $env:BASALTWATER_HEALTH_FIXTURE_MODE = 'agy'
-    $result = Invoke-NativeHealthProbe $fixture -Antigravity
+    $result = Invoke-NativeHealthProbe $fixture -Provider antigravity
     Assert-True ($result.State -eq 'ok' -and $result.Detail -eq 'Version 1.5.27; sign-in unverified.' -and
         $env:AGY_CLI_DISABLE_AUTO_UPDATE -eq $savedAutoUpdate) 'Antigravity version check changed the parent environment or lost the version'
     $env:BASALTWATER_HEALTH_FIXTURE_MODE = 'agy-invalid'
-    $result = Invoke-NativeHealthProbe $fixture -Antigravity
+    $result = Invoke-NativeHealthProbe $fixture -Provider antigravity
     Assert-True ($result.State -eq 'failed' -and $result.Detail -notmatch 'private') 'Antigravity doctor published unrecognized version output'
+    foreach ($provider in @('codex','claude','opencode')) {
+        $env:BASALTWATER_HEALTH_FIXTURE_MODE = $provider
+        Assert-True ((Invoke-NativeHealthProbe $fixture -Provider $provider).State -eq 'ok') "Current $provider banner failed"
+        $env:BASALTWATER_HEALTH_FIXTURE_MODE = 'blank'
+        Assert-True ((Invoke-NativeHealthProbe $fixture -Provider $provider).State -eq 'failed') "$provider passed without reporting a version"
+    }
+    $env:BASALTWATER_HEALTH_FIXTURE_MODE = 'opencode-legacy'
+    $result = Invoke-NativeHealthProbe $fixture -Provider opencode
+    Assert-True ($result.State -eq 'failed' -and $result.Detail -match 'OpenCode 2.x') 'Doctor claimed OpenCode 1.x met setup requirements'
+    & {
+        $savedPaths = @{ USERPROFILE = $env:USERPROFILE; LOCALAPPDATA = $env:LOCALAPPDATA
+            APPDATA = $env:APPDATA; ProgramFiles = $env:ProgramFiles }
+        try {
+            foreach ($key in $savedPaths.Keys) { Set-Item -LiteralPath "Env:$key" -Value (Join-Path $temporary $key) }
+            $fallbacks = @{
+                codex = Join-Path $env:APPDATA 'npm\codex.cmd'
+                opencode = Join-Path $env:APPDATA 'npm\opencode.cmd'
+                claude = Join-Path $env:USERPROFILE '.local\bin\claude.exe'
+                antigravity = Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links\agy.exe'
+            }
+            function Get-NativeCommand { return $null }
+            foreach ($provider in $fallbacks.Keys) {
+                Assert-True (-not (Get-NativeProviderCommand $provider)) "Absent $provider was found"
+                New-Item -ItemType File -Path $fallbacks[$provider] -Force | Out-Null
+                Assert-True ((Get-NativeProviderCommand $provider) -eq $fallbacks[$provider]) "Stale PATH hid $provider"
+            }
+            Remove-Item -LiteralPath $fallbacks.claude
+            $wingetClaude = Join-Path $env:ProgramFiles 'WinGet\Packages\Anthropic.ClaudeCode_Microsoft.Winget.Source_8wekyb3d8bbwe\claude.exe'
+            New-Item -ItemType File -Path $wingetClaude -Force | Out-Null
+            Assert-True ((Get-NativeProviderCommand claude) -eq $wingetClaude) 'Machine WinGet Claude was not discovered'
+            function Get-NativeCommand { return 'C:\fixture\preferred.exe' }
+            Assert-True ((Get-NativeProviderCommand claude) -eq 'C:\fixture\preferred.exe') 'Fallback overrode PATH selection'
+        } finally {
+            foreach ($key in $savedPaths.Keys) { Set-Item -LiteralPath "Env:$key" -Value $savedPaths[$key] }
+        }
+    }
     $env:BASALTWATER_HEALTH_FIXTURE_MODE = 'blank'
     $result = Get-NativePythonHealth $fixture
     Assert-True ($result.State -eq 'failed' -and $result.Detail -match 'no output') 'Required version output was treated as optional'
@@ -226,10 +273,9 @@ public class HealthGuiFixture {
         function Assert-NativeDevelopmentStorage($StorageRoot) {
             if ($script:BadStorage) { throw 'unavailable volume' }
         }
-        function Get-NativeAntigravity { return (Get-NativeCommand agy.exe) }
-        function Invoke-NativeHealthProbe($Command, $Arguments, $TimeoutSeconds, [switch]$RequireOutput, [switch]$Antigravity, [switch]$LLVM) {
+        function Invoke-NativeHealthProbe($Command, $Arguments, $TimeoutSeconds, [switch]$RequireOutput, [switch]$LLVM, $Provider) {
             $script:Probes += [pscustomobject]@{ Command = $Command; Arguments = $Arguments;
-                RequireOutput = [bool]$RequireOutput; Antigravity = [bool]$Antigravity; LLVM = [bool]$LLVM }
+                RequireOutput = [bool]$RequireOutput; Provider = $Provider; LLVM = [bool]$LLVM }
             $state = if (-not $Command) { 'missing' } elseif (($Command -like '*codex*' -and $script:BrokenCodex) -or
                 ($Command -like '*\winget.exe' -and $script:BrokenWinget) -or
                 ($Command -like '*WindowsApps*' -and $script:BrokenPython)) { 'failed' } else { 'ok' }
@@ -350,7 +396,7 @@ public class HealthGuiFixture {
         $script:Probes = @()
         $report = Get-NativeWorkstationHealth $minimal
         Assert-True ($report.Healthy -and @($report.Checks | Where-Object { $_.Name -in @('claude', 'node', 'npm') }).Count -eq 0 -and
-            @($script:Probes | Where-Object { $_.Antigravity -and $_.Command -like '*\agy.exe' }).Count -eq 1) 'Antigravity-only health used the wrong executable or selected extra tools'
+            @($script:Probes | Where-Object { $_.Provider -eq 'antigravity' -and $_.Command -like '*\agy.exe' }).Count -eq 1) 'Antigravity-only health used the wrong executable or selected extra tools'
         $minimal.AgentTool = @('gh', 'codex')
         $script:MissingNpm = $true
         $report = Get-NativeWorkstationHealth $minimal

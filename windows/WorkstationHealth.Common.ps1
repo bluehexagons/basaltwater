@@ -51,7 +51,8 @@ function Invoke-NativeHealthProbe {
     param([string]$Command,
           [ValidateSet('--version', '-version', 'version', 'i', '--headless --version')][string]$Arguments = '--version',
           [ValidateRange(1, 300)][int]$TimeoutSeconds = 30,
-          [switch]$RequireOutput, [switch]$Antigravity, [switch]$LLVM)
+          [switch]$RequireOutput, [switch]$LLVM,
+          [ValidateSet('codex','claude','opencode','antigravity')][string]$Provider)
     if (-not $Command) {
         return [pscustomobject]@{ State = 'missing'; Command = $null; Detail = 'Not found; open a fresh terminal or reconcile setup.' }
     }
@@ -89,7 +90,11 @@ function Invoke-NativeHealthProbe {
     }
     # Even a version-only FFmpeg invocation can write a report to the current directory.
     $info.EnvironmentVariables.Remove('FFREPORT')
-    if ($Antigravity) { $info.EnvironmentVariables['AGY_CLI_DISABLE_AUTO_UPDATE'] = 'true' }
+    switch ($Provider) {
+        'claude' { $info.EnvironmentVariables['DISABLE_AUTOUPDATER'] = '1' }
+        'opencode' { $info.EnvironmentVariables['OPENCODE_DISABLE_AUTOUPDATE'] = 'true' }
+        'antigravity' { $info.EnvironmentVariables['AGY_CLI_DISABLE_AUTO_UPDATE'] = 'true' }
+    }
     $info.UseShellExecute = $false
     $info.CreateNoWindow = $true
     $info.RedirectStandardOutput = $true
@@ -115,12 +120,23 @@ function Invoke-NativeHealthProbe {
                 $result.Detail = "Version probe exited with code $($process.ExitCode)."
             } else {
                 $version = $output.GetAwaiter().GetResult()
-                if ($Antigravity) {
-                    if ($version -match '\A(?:(?:agy|antigravity(?: cli)?)\s+)?v?([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)\z') {
+                if ($Provider) {
+                    $semver = '[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?'
+                    $pattern = switch ($Provider) {
+                        'codex' { "\Acodex-cli\s+v?($semver)\z" }
+                        'claude' { "\Av?($semver)\s+\(Claude Code\)\z" }
+                        'opencode' { '\A(?:opencode\s+)?v?(2\.[0-9]+\.[0-9]+)\z' }
+                        'antigravity' { "\A(?:(?:agy|antigravity(?: cli)?)\s+)?v?($semver)\z" }
+                    }
+                    if ($version -match $pattern) {
                         $result.State = 'ok'
-                        $result.Detail = "Version $($Matches[1]); sign-in unverified."
+                        $result.Detail = if ($Provider -eq 'antigravity') {
+                            "Version $($Matches[1]); sign-in unverified."
+                        } else { $version }
+                    } elseif ($Provider -eq 'opencode') {
+                        $result.Detail = 'Expected stable OpenCode 2.x. Check for a legacy opencode-ai installation or a competing command on PATH.'
                     } else {
-                        $result.Detail = 'agy did not report a recognizable version.'
+                        $result.Detail = "$Provider did not report a recognizable version."
                     }
                 } elseif ($RequireOutput -and -not $version) {
                     $result.Detail = 'Version probe produced no output.'
@@ -243,10 +259,15 @@ function Get-NativeWorkstationHealth {
         }
     }
     foreach ($name in $tools | Select-Object -Unique) {
+        if ($name -in @('codex', 'claude', 'opencode', 'antigravity')) {
+            $check = Invoke-NativeHealthProbe (Get-NativeProviderCommand $name) -Provider $name -TimeoutSeconds $TimeoutSeconds
+            $check | Add-Member -NotePropertyName Name -NotePropertyValue $name
+            $checks.Add($check)
+            continue
+        }
         $command = switch ($name) {
             'winget' { Get-NativeCommand winget.exe }
             'python' { Get-NativeCommand python.exe }
-            'antigravity' { Get-NativeAntigravity }
             default { Get-NativeCommand $name }
         }
         if (-not $command -and $name -in @('uv', 'fnm')) { $command = Get-NativePortableCommand $name }
@@ -263,7 +284,7 @@ function Get-NativeWorkstationHealth {
             Get-NativePythonHealth $command -TimeoutSeconds $TimeoutSeconds
         } else {
             Invoke-NativeHealthProbe $command -Arguments $arguments -TimeoutSeconds $TimeoutSeconds `
-                -RequireOutput:($name -in @('winget', 'go', 'node', 'npm', 'uv', 'fnm', 'ninja')) -Antigravity:($name -eq 'antigravity') `
+                -RequireOutput:($name -in @('winget', 'go', 'node', 'npm', 'uv', 'fnm', 'ninja')) `
                 -LLVM:($name -in @('clang-tidy', 'llvm-symbolizer'))
         }
         if ($name -eq 'winget' -and $check.State -ne 'ok') {

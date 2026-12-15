@@ -778,6 +778,7 @@ function Invoke-NativeAgentSetup {
         if ($script:Tools.ContainsKey($name)) { return $script:Tools[$name] }
         return $null
     }
+    function Get-NativePortableCommand { return $null }
     function Get-NativeT3Desktop { if ($script:Desktop) { return 'C:\apps\T3 Code.exe' }; return $null }
     function Get-NativeGitBash { return 'C:\Git\bin\bash.exe' }
     function Ensure-WingetPackage([string]$packageId, [string]$label) {
@@ -797,14 +798,37 @@ function Invoke-NativeAgentSetup {
         }
     }
     function Mock-Version { $global:LASTEXITCODE = $script:VersionExit; 'test version' }
-    function Mock-OpenCodeVersion { $global:LASTEXITCODE = 0; $script:OpenCodeVersion }
     $script:OpenCodeVersion = 'opencode v2.5.1'
+    $script:AgyHealthy = $true
+    $script:CodexProbeFails = $false
+    function Invoke-NativeHealthProbe($Command, $Provider) {
+        $state = 'ok'
+        $detail = 'fixture version'
+        switch ($Provider) {
+            { $_ -in @('codex','opencode') } {
+                Assert-True ($Command -eq (Join-Path $env:APPDATA "npm\$Provider.cmd")) 'Setup did not verify the managed npm shim'
+                if (-not (Test-Path -LiteralPath $Command -PathType Leaf)) { $state = 'missing' }
+                if ($Provider -eq 'codex' -and $script:CodexProbeFails) { $state = 'failed' }
+                if ($Provider -eq 'opencode') {
+                    $detail = $script:OpenCodeVersion
+                    if ($detail -ne 'opencode v2.5.1') { $state = 'failed'; $detail = 'Expected stable OpenCode 2.x' }
+                }
+            }
+            'claude' { Assert-True ($Command -eq 'Mock-Version') 'Setup probed the wrong Claude Code executable' }
+            'antigravity' {
+                Assert-True ($Command -eq 'C:\fixture\agy.exe') 'Setup probed the wrong Antigravity executable'
+                if (-not $script:AgyHealthy) { $state = 'failed' }
+            }
+            default { throw "Unexpected provider probe: $Provider" }
+        }
+        return [pscustomobject]@{ State = $state; Detail = $detail }
+    }
     function Mock-Npm {
         $script:NpmCalls += ,$args
         $global:LASTEXITCODE = $script:NpmExit
         if ($script:NpmExit -eq 0) {
             $tool = if ($args[-1] -eq '@openai/codex') { 'codex' } else { 'opencode' }
-            $script:Tools[$tool] = if ($tool -eq 'opencode') { 'Mock-OpenCodeVersion' } else { 'Mock-Version' }
+            New-Item -ItemType File -Path (Join-Path $args[-2] "$tool.cmd") -Force | Out-Null
         }
     }
     function Mock-Uv {
@@ -865,14 +889,9 @@ function Invoke-NativeAgentSetup {
     Assert-True ($script:Packages.Count -eq 4 -and $script:NpmCalls.Count -eq 1 -and
         $script:Packages -contains 'T3Tools.T3Code') 'Rerun skipped selected package/provider reconciliation'
     $script:AgyInstalls = 0
-    $script:AgyHealthy = $true
     function Invoke-NativeAntigravityInstaller {
         $script:AgyInstalls++
         $script:Tools['agy.exe'] = 'C:\fixture\agy.exe'
-    }
-    function Invoke-NativeHealthProbe($Command, [switch]$Antigravity) {
-        Assert-True ($Command -eq 'C:\fixture\agy.exe' -and $Antigravity) 'Setup probed the wrong Antigravity executable'
-        return [pscustomobject]@{ State = $(if ($script:AgyHealthy) { 'ok' } else { 'failed' }); Detail = 'fixture version' }
     }
     $script:Packages = @(); $script:NpmCalls = @()
     Invoke-NativeAgentSetup -Source $setupSource -AgentTool antigravity
@@ -889,10 +908,16 @@ function Invoke-NativeAgentSetup {
     $previousCalls = $script:NpmCalls.Count
     Assert-Throws { Invoke-NativeAgentSetup -Source $setupSource -AgentTool opencode } 'legacy opencode-ai'
     Assert-True ($script:NpmCalls.Count -eq $previousCalls) 'Legacy conflict must stop before npm installation'
-    $script:VersionExit = 9
+    $script:CodexProbeFails = $true
     Assert-Throws { Invoke-NativeAgentSetup -Source $setupSource -AgentTool codex } 'version check failed'
-    $script:VersionExit = 0
-    $script:Tools.Remove('codex'); $script:NpmExit = 23
+    $script:CodexProbeFails = $false
+    $script:NpmExit = 23
+    $warning = Invoke-NativeAgentSetup -Source $setupSource -AgentTool codex 6>$null 3>&1 | Out-String
+    Assert-True ($warning -match 'npm update failed.*installed command passed') 'Failed update discarded the healthy installed provider'
+    $script:CodexProbeFails = $true
+    Assert-Throws { Invoke-NativeAgentSetup -Source $setupSource -AgentTool codex } 'version check failed.*npm exited with code 23'
+    $script:CodexProbeFails = $false
+    Remove-Item -LiteralPath (Join-Path $env:APPDATA 'npm\codex.cmd')
     Assert-Throws { Invoke-NativeAgentSetup -Source $setupSource -AgentTool codex } 'npm installation failed'
     $script:Tools = @{}; $script:FailPackage = $true
     Assert-Throws { Invoke-NativeAgentSetup -Source $setupSource -AgentTool codex } 'simulated package failure'

@@ -40,6 +40,9 @@ be available in a fresh terminal. Setup does not collect or copy credentials.
 does not establish current tool health. `doctor` checks that phase and runs
 version probes for WinGet, Git, GitHub CLI, Codex, and saved optional providers
 and runtimes, including dependencies selected by providers and the game bundle.
+The provider probes verify their version banners. OpenCode must report
+stable 2.x, which matches setup's package selection. The checks suppress
+auto-updates in the Claude Code, OpenCode and Antigravity probe processes.
 It checks Node/npm for Codex and OpenCode even without explicit `-Node`, verifies
 that the selected `python.exe` reports Python 3.11 or newer (including working
 Microsoft Store aliases), resolves managed Godot to its actual

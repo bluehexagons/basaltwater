@@ -53,6 +53,23 @@ and enter the Moonlight PIN through Sunshine's administration UI. Keep the web
 interface private; inspect Windows firewall profiles/rules for the intended
 network before connecting. Basaltwater never collects the password or PIN.
 
+### Moonlight shows the host offline
+
+Compare the saved address in Moonlight with the address of the Windows
+adapter on the client's LAN. DHCP can assign a new address after a reconnect.
+
+```powershell
+Get-NetIPConfiguration | Select-Object InterfaceAlias, IPv4Address
+Get-NetTCPConnection -State Listen -LocalPort 47989
+```
+
+Port 47989 is the default HTTP port Moonlight uses to query Sunshine. Check
+the configured port if you use a custom port range. On the same LAN, use
+Moonlight's **Add PC** with the current address. If Sunshine's host identity
+and certificates are unchanged, Moonlight can reuse the existing pairing.
+
+### Verify streaming
+
 Verify a stream from a Moonlight client: select Desktop, check the intended
 monitor and GPU, change resolution/scaling, play audio, and test keyboard,
 mouse and any gamepad. Windows capture needs an active display on the capturing

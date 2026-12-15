@@ -30,27 +30,49 @@ It does not replace another installation. Select project Python pins separately.
 `-AgentTool codex`, `-AgentTool claude`, `-AgentTool opencode`, or
 `-AgentTool antigravity`. Combine selections in a comma-separated list.
 GitHub CLI remains a utility default.
+
+To add providers to an existing Windows installation, run the root installer
+with the additional selections. The saved selections carry forward to future
+refreshes. This preview adds three providers to the saved plan.
+
+```powershell
+.\install.ps1 -Profile agent_windows -AgentTool claude,opencode,antigravity -Plan
+```
+
+Remove `-Plan` to apply the requested selections. Run `basaltw doctor` in a
+fresh terminal to check which executables the Windows account can use. Enable
+the corresponding provider in T3 for the local Windows environment and check
+its sign-in separately. [T3 provider sign-in](../agents/t3-providers.md#provider-sign-in)
+
 npm installations use the current account's `%APPDATA%\npm` prefix and
 invoke `npm.cmd`, avoiding PowerShell's script-policy restriction on `npm.ps1`.
-Tool discovery follows PATH order for `.exe` and `.cmd` commands, so an updated
-npm shim can take precedence over an older desktop-bundled executable later
-on PATH.
+Setup verifies the shim in that prefix before updating PATH. A failed npm
+upgrade logs a warning if the installed shim still passes its version check.
+Doctor follows PATH order for `.exe` and `.cmd` commands and falls back to the
+standard per-user npm, native provider, or WinGet installation locations.
+An older terminal can use the executable reported by doctor until it is reopened.
 
 OpenCode uses `@opencode/cli@latest`. For a legacy `opencode-ai` installation,
 close OpenCode and its T3 helper and back up OpenCode data before switching.
 Win32 setup stops if the old npm package still owns the command in that
 prefix. Remove it with `npm.cmd uninstall --global --prefix "$env:APPDATA\npm" opencode-ai`
 and rerun setup. For another package manager, use its uninstall command.
-OpenCode 2 converts the shared database on first use. See the
+OpenCode 2 converts the shared database on first use. Setup and doctor both
+require a stable 2.x version. The npm package uses its `postinstall` hook to
+prepare the Windows launcher. If npm blocks the hook, review the npm output
+and your script policy before retrying. See the
 [migration guide](https://opencode.ai/docs/migrate-v1/).
 
 Claude Code reuses an existing executable or installs through WinGet
-(`Anthropic.ClaudeCode`). Run `claude auth login` in the account where it
-will run. Claude Code's OS sandbox on Windows requires WSL2.
+(`Anthropic.ClaudeCode`). WinGet updates its own package during refresh, while
+standalone native installations use Claude Code's updater. Run
+`claude auth login` in the account where it will run. Native Windows supports the PowerShell
+tool and Git Bash. Claude Code's OS sandbox on Windows requires WSL2.
 [Anthropic setup guide](https://code.claude.com/docs/en/setup#set-up-on-windows)
 
-Antigravity reuses `agy.exe` or runs Google's PowerShell installer for the
-current account. The vendor manages native updates. Run `agy` from a fresh
+Antigravity reuses `agy.exe`, including the `Google.AntigravityCLI` WinGet
+command, or runs Google's PowerShell installer for the current account.
+The vendor manages updates to the standalone install. Run `agy` from a fresh
 PowerShell window to sign in, or use the Windows environment's separate
 sign-in in T3. `basaltw doctor` reports the executable and version.
 [Google CLI installers](https://antigravity.google/download/#antigravity-cli)
