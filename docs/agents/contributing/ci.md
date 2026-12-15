@@ -14,6 +14,19 @@ successful build/install chatter and replays failed command output. The Linux
 installed-CLI check includes offline desktop instruction paging, coordinate
 mapping and durable run continuation/refusal with private temporary files.
 
+## Release retries
+
+The [release workflow](../../../.github/workflows/release.yml) generates notes
+when a tag has no draft or published release. A retry keeps existing notes
+while uploading the tested wheel. A failed release lookup stops publication.
+
+On 2026-12-15 UTC, the pinned `softprops/action-gh-release` v3.0.6 ran under
+Node 24 against a local GitHub API fixture. A new tag generated notes and
+uploaded its wheel. A published retry replaced its wheel and preserved edited
+notes. An existing draft kept its edited notes when it was published. A denied
+release lookup stopped before publication. This covers the workflow guard and
+action behavior with simulated API responses.
+
 ## Dependency advisories
 
 Nightly and manually dispatched Tests runs compare every declared Python

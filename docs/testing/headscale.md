@@ -218,3 +218,12 @@ both directions after the upgrade. Basaltwater's Unix-socket gRPC adapter listed
 the nodes and completed user creation and deletion on 0.29.8. The arm64 check
 covered the published DEB digest and metadata. The controlled upgrade and
 rollback path also passed its offline tests.
+
+On 2026-12-15 UTC, a disposable Debian 13 amd64 container ran Headscale 0.29.8
+with userspace Tailscale clients 1.104.7 and 1.106.6. Both clients enrolled
+over HTTPS with a test CA and exchanged direct pings on an IPv4-only network.
+With peer UDP blocked inside the container, both clients restarted, retained
+their node IDs and addresses, and exchanged pings through Headscale's embedded
+DERP relay. The client packages matched the signed Tailscale repository index.
+This check covers same-host userspace connectivity and relay fallback.
+[Tailscale 1.106.6 release notes](https://tailscale.com/changelog#2026-12-14)
