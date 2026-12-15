@@ -126,9 +126,14 @@ function Clear-StaleWingetDownloads([string]$TempRoot = [IO.Path]::GetTempPath()
     }
 }
 
+function Test-WingetInstallerCancellation([int]$ExitCode) {
+    # Raw Win32 codes, HRESULT_FROM_WIN32, and WinGet's mapped cancellation.
+    return $ExitCode -in @(1223, 1602, 0x800704C7, 0x80070642, 0x8A15010C)
+}
+
 function Update-WingetPackages {
     Clear-StaleWingetDownloads
-    Write-Host 'Upgrading installed packages from configured WinGet sources.'
+    Write-Host 'Upgrading installed packages from configured WinGet sources. Some updates may show a Windows UAC prompt.'
     # Let the explicit exit-code handling below work under PowerShell 7 too.
     $PSNativeCommandUseErrorActionPreference = $false
     & winget.exe upgrade --all --disable-interactivity --silent `
@@ -136,28 +141,44 @@ function Update-WingetPackages {
     $exitCode = $LASTEXITCODE
     # An empty inventory or no applicable update is valid on fresh or current hosts.
     if ($exitCode -in @(-1978335212, -1978335189)) { return }
-    # UPDATE_ALL_HAS_FAILURE can come from any installed app. Setup still
-    # reconciles its own selected packages separately through exact installs.
+    # UPDATE_ALL_HAS_FAILURE can come from any installed app. WinGet reports
+    # individual installer codes above the aggregate failure.
     if ($exitCode -eq -1978335188) {
-        Write-Warning "WinGet package upgrade completed with failures (exit code $exitCode). Basaltwater setup will continue. Review the per-package output above and retry the affected apps separately after resolving their errors or restarting if requested."
+        Write-Warning ("WinGet package upgrade completed with failures (exit code $exitCode). " +
+            'Basaltwater will continue checking required tools. Review the per-package output above. ' +
+            'Installer exit code 1602 indicates cancellation, which can happen if a UAC prompt is missed or declined. ' +
+            'Retry affected updates separately when you can respond to any prompts.')
+        return
+    }
+    if (Test-WingetInstallerCancellation $exitCode) {
+        Write-Warning "WinGet package upgrade was cancelled (exit code $exitCode). Basaltwater will continue checking required tools. Check for a missed or declined UAC prompt before retrying the updates."
         return
     }
     Assert-WingetOperationSucceeded $exitCode 'WinGet package upgrade' 'WinGet bulk upgrade'
 }
 
-function Ensure-WingetPackage([string]$packageId, [string]$label, [string]$Override = '') {
+function Test-WingetPackageInstalled([string]$PackageId) {
+    & winget.exe list --id $PackageId --exact --source winget --accept-source-agreements | Out-Null
+    return $LASTEXITCODE -eq 0
+}
+
+function Ensure-WingetPackage([string]$packageId, [string]$label, [string]$Override = '', [switch]$AllowUpgrade) {
     $PSNativeCommandUseErrorActionPreference = $false
+    if (-not $AllowUpgrade -and (Test-WingetPackageInstalled $packageId)) {
+        Write-Host "Using installed WinGet package: $packageId"
+        return
+    }
     $arguments = @('install', '--id', $packageId, '--exact', '--source', 'winget',
                    '--accept-source-agreements', '--accept-package-agreements')
+    # Guard against a match appearing between the list and install calls.
+    if (-not $AllowUpgrade) { $arguments += '--no-upgrade' }
     if ($Override) { $arguments += @('--override', (ConvertTo-WingetOverride $Override)) }
     & winget.exe @arguments
     $exitCode = $LASTEXITCODE
     if ($exitCode -eq 0) { return }
-    # An already-current install still needs evidence.
-    if ($exitCode -in @(-1978335189, -1978335135)) {
-        & winget.exe list --id $packageId --exact --source winget --accept-source-agreements | Out-Null
-        if ($LASTEXITCODE -eq 0) { return }
-    }
+    # WinGet can report no applicable upgrade or package already installed.
+    # Confirm the package is registered before the caller checks its tools.
+    if ($exitCode -in @(0x8A15002B, 0x8A150061) -and (Test-WingetPackageInstalled $packageId)) { return }
     Assert-WingetOperationSucceeded $exitCode $label $packageId
 }
 
@@ -169,6 +190,12 @@ function Assert-WingetOperationSucceeded([int]$exitCode, [string]$label, [string
         $failure.Data['Basaltwater.WindowsRestartRequired'] = $true
         $failure.Data['Basaltwater.WindowsRestartReason'] = "$target (installer exit code $exitCode)"
         throw $failure
+    }
+    if (Test-WingetInstallerCancellation $exitCode) {
+        throw "$label was cancelled (exit code $exitCode). Check for a missed or declined UAC prompt and retry from the Windows desktop."
+    }
+    if ($exitCode -eq 0x8A150006) {
+        throw "$label failed (exit code $exitCode, 0x8A150006). Check the installer exit code in the WinGet output above. If it reports 1602, check for a missed or declined UAC prompt."
     }
     throw "$label failed (exit code $exitCode)"
 }

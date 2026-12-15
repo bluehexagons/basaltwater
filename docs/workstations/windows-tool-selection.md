@@ -66,12 +66,17 @@ including the Microsoft Store when configured. It honors WinGet pins and skips
 packages with unknown installed versions. Windows OS updates are handled through
 Windows Update. When WinGet completes the bulk pass and reports that individual
 upgrades failed (`0x8A15002C`), setup warns and continues. Review the per-package
-output in the refresh log and retry the affected apps after resolving their
-errors or restarting if requested. Other bulk errors and explicit restart
-codes still interrupt setup. Setup then reconciles selected tools by exact
-WinGet identity and updates npm providers through npm. Tools are rediscovered
-and version-checked afterward. A failed selected package operation or broken
-required tool still stops setup.
+output in the refresh log. Installer exit code `1602` indicates cancellation,
+which can happen when a UAC prompt is missed or declined. Retry the affected
+updates when you can respond to prompts. For Visual Studio 2022, you can retry
+the update from Visual Studio Installer.
+
+After the bulk pass, setup installs missing WinGet packages by exact identity
+and checks the required tools. An installed package whose upgrade failed stays
+at its existing version if it still passes those checks. Setup also updates
+npm providers through npm. Required tools that cannot be installed or verified,
+explicit restart codes, and unexpected errors from the bulk command still
+interrupt setup.
 T3 Code is updated too, and its
 installer may close the running desktop. If that interrupts a T3 terminal,
 the default detached refresh continues independently. For a foreground installer,

@@ -11,8 +11,8 @@ try {
     & {
         function Get-NativePowerShell7 { return $script:Available }
         function Ensure-Winget { $script:Winget++; 'WinGet repair output' }
-        function Ensure-WingetPackage($package, $label) {
-            Assert-True ($package -eq 'Microsoft.PowerShell') 'Bootstrap selected an unexpected package'
+        function Ensure-WingetPackage($package, $label, [switch]$AllowUpgrade) {
+            Assert-True ($package -eq 'Microsoft.PowerShell' -and $AllowUpgrade) 'Bootstrap did not allow repair through a PowerShell upgrade'
             if ($script:InstallFails) { throw 'fixture package failure' }
             'Found PowerShell [Microsoft.PowerShell]'
             $script:Available = 'C:\PowerShell\pwsh.exe'

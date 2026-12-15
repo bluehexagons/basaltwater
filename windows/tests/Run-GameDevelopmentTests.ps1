@@ -8,23 +8,10 @@ function Assert-Throws([scriptblock]$action, [string]$pattern) {
     if (-not $caught -or $caught.Exception.Message -notmatch $pattern) { throw "Expected $pattern; received $caught" }
 }
 . (Join-Path $PSScriptRoot '..\GameDevelopment.Common.ps1')
+. (Join-Path $PSScriptRoot '..\Bootstrap.Common.ps1')
 $temporary = Join-Path ([IO.Path]::GetTempPath()) ('basaltwater-game-test-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $temporary | Out-Null
 try {
-    & {
-        $fakeVswhere = Join-Path $temporary 'product-vswhere.cmd'
-        Set-Content -LiteralPath $fakeVswhere -Encoding ASCII -Value '@echo off', 'echo %BASALTWATER_TEST_VS_PRODUCT%', 'exit /b 0'
-        function Join-Path { return $fakeVswhere }
-        $savedProduct = $env:BASALTWATER_TEST_VS_PRODUCT
-        try {
-            foreach ($edition in @('BuildTools', 'Community', 'Professional', 'Enterprise')) {
-                $env:BASALTWATER_TEST_VS_PRODUCT = 'Microsoft.VisualStudio.Product.' + $edition
-                Assert-True ((Get-NativeVisualStudioPackage) -eq ('Microsoft.VisualStudio.2022.' + $edition)) 'VS update selected another edition'
-            }
-            $env:BASALTWATER_TEST_VS_PRODUCT = 'unknown'
-            Assert-Throws { Get-NativeVisualStudioPackage } 'Unrecognized Visual Studio'
-        } finally { $env:BASALTWATER_TEST_VS_PRODUCT = $savedProduct }
-    }
     & {
         $sdk = Join-Path $temporary 'SDK'
         function Get-ItemProperty { return [pscustomobject]@{ KitsRoot10 = $sdk } }
@@ -73,35 +60,54 @@ $env:VCPKG_ROOT = 'C:\VS\bundled-vcpkg'
     }
     & {
         function Get-NativeVisualStudio { return $script:VisualStudio }
-        function Get-NativeVisualStudioPackage { return $script:VisualStudioPackage }
         function Test-NativeWindowsSdk { return $script:Sdk }
         function Test-Path { return $script:Vswhere }
-        function Ensure-WingetPackage {
-            param($packageId, $label, $Override)
-            $script:Installs++
-            Assert-True ($packageId -eq $script:VisualStudioPackage) 'Wrong compiler package'
-            if ($Override) {
-                Assert-True ($Override -match '--wait' -and $Override -match '--norestart' -and
-                    $Override -match '--add Microsoft.VisualStudio.Workload.VCTools --includeRecommended') 'Missing compiler/SDK workload or reboot control'
+        function Clear-StaleWingetDownloads { }
+        function winget.exe {
+            if ($args[0] -eq 'list') {
+                $global:LASTEXITCODE = 0x8A150014
+                return
             }
-            if ($script:Reboot) { throw 'restart required' }
-            if ($script:CompleteInstall) { $script:VisualStudio = 'C:\VS'; $script:Sdk = $true }
+            if ($args[0] -eq 'upgrade') {
+                Assert-True ($args -contains '--all') 'Expected bulk maintenance'
+                $global:LASTEXITCODE = -1978335188
+                return
+            }
+            Assert-True ($args[0] -eq 'install' -and $args[2] -eq 'Microsoft.VisualStudio.2022.BuildTools' -and
+                $args -contains '--no-upgrade') 'Expected a missing-only compiler package install'
+            $script:Installs++
+            Assert-True ($args[-2] -eq '--override' -and $args[-1] -match '--wait' -and $args[-1] -match '--norestart' -and
+                $args[-1] -match '--add Microsoft.VisualStudio.Workload.VCTools --includeRecommended') 'Missing compiler/SDK workload or reboot control'
+            if ($script:CompleteInstall -and $script:InstallExit -eq 0) {
+                $script:VisualStudio = 'C:\VS'
+                $script:Sdk = $true
+            }
+            $global:LASTEXITCODE = $script:InstallExit
         }
-        $script:VisualStudioPackage = 'Microsoft.VisualStudio.2022.BuildTools'
         $script:VisualStudio = $null; $script:Sdk = $false; $script:Vswhere = $false
-        $script:Installs = 0; $script:CompleteInstall = $true; $script:Reboot = $false
+        $script:Installs = 0; $script:CompleteInstall = $true; $script:InstallExit = 0
         Ensure-NativeCppTools -Plan
         Assert-True ($script:Installs -eq 0) 'Compiler plan installed a workload'
         Ensure-NativeCppTools
+        Assert-True ($script:Installs -eq 1) 'Fresh compiler/SDK skipped installation'
+        $warning = Update-WingetPackages 6>$null 3>&1
+        Assert-True ($warning.Message -match 'completed with failures') 'Bulk upgrade failure was lost'
+        # On the reported workstation, WinGet cancelled the bulk update and
+        # Visual Studio still passed discovery. Reuse it without another prompt.
+        $script:InstallExit = 0x8A150006
         Ensure-NativeCppTools
-        Assert-True ($script:Installs -eq 2) 'Complete compiler/SDK skipped its package update'
-        $script:VisualStudioPackage = 'Microsoft.VisualStudio.2022.Community'
-        Ensure-NativeCppTools
-        $script:VisualStudioPackage = 'Microsoft.VisualStudio.2022.BuildTools'
+        Assert-True ($script:Installs -eq 1) 'A usable compiler/SDK triggered another update after the bulk pass'
+
+        # A failed required install still stops setup with the recovery detail.
         $script:VisualStudio = $null; $script:Sdk = $false; $script:CompleteInstall = $false
+        Assert-Throws { Ensure-NativeCppTools } '0x8A150006.*1602.*UAC'
+        foreach ($script:InstallExit in @(1223, 1602, 0x800704C7, 0x80070642, 0x8A15010C)) {
+            Assert-Throws { Ensure-NativeCppTools } 'was cancelled .*UAC'
+        }
+        $script:InstallExit = 0
         Assert-Throws { Ensure-NativeCppTools } 'incomplete'
-        $script:Reboot = $true
-        Assert-Throws { Ensure-NativeCppTools } 'restart required'
+        $script:InstallExit = 3010
+        Assert-Throws { Ensure-NativeCppTools } 'requires a Windows restart'
         $script:Vswhere = $true
         $fakeVswhere = Join-Path $temporary 'vswhere.cmd'
         Set-Content -LiteralPath $fakeVswhere -Value "@echo off`r`necho C:\existing VS`r`nexit /b 0" -Encoding ASCII

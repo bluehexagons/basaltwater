@@ -11,11 +11,12 @@ library pins, npm dependencies and build commands.
 recommended MSVC/Windows SDK components, CMake/CTest, Ninja, LLVM's compiler,
 formatter, analyzer and symbolizer, and 7-Zip. It also selects Python/uv, Go
 and fnm. Setup and refresh install available updates for selected host packages
-through WinGet. The game step requests each package once and checks every
-required command it supplies. Existing Visual Studio 2022
-editions are updated using their matching package identity. If an existing
-Visual Studio 2022 installation lacks C++ or its SDK,
-complete it with Visual Studio Installer > Modify, then rerun setup.
+through WinGet. The game step checks each required command. WinGet's bulk pass
+handles upgrades for existing Visual Studio 2022 installations. If an upgrade
+fails or is cancelled, the game step reuses an installation whose C++ tools
+and SDK still pass discovery. To retry the update, open **Visual Studio
+Installer** and select **Update** for that installation. If the C++ workload
+or Windows SDK is missing, use **Modify** to add it, then rerun setup.
 VS 2022 is the provisioning baseline, not a new game compiler pin.
 See Microsoft's [component catalog](https://learn.microsoft.com/en-us/visualstudio/install/workload-component-id-vs-build-tools?view=vs-2022).
 

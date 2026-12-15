@@ -29,30 +29,13 @@ function Test-NativeWindowsSdk {
     return $false
 }
 
-function Get-NativeVisualStudioPackage {
-    $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
-    $product = & $vswhere -latest -products '*' -version '[17.0,18.0)' `
-        -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property productId
-    if ($LASTEXITCODE -ne 0) { throw 'Visual Studio product discovery failed' }
-    switch ($product) {
-        'Microsoft.VisualStudio.Product.BuildTools' { return 'Microsoft.VisualStudio.2022.BuildTools' }
-        'Microsoft.VisualStudio.Product.Community' { return 'Microsoft.VisualStudio.2022.Community' }
-        'Microsoft.VisualStudio.Product.Professional' { return 'Microsoft.VisualStudio.2022.Professional' }
-        'Microsoft.VisualStudio.Product.Enterprise' { return 'Microsoft.VisualStudio.2022.Enterprise' }
-        default { throw 'Unrecognized Visual Studio 2022 product; update it with Visual Studio Installer.' }
-    }
-}
-
 function Ensure-NativeCppTools([switch]$Plan, [string]$StorageRoot = '') {
     $visualStudio = Get-NativeVisualStudio
     if ($visualStudio -and (Test-NativeWindowsSdk)) {
-        Write-Host "Update Visual Studio 2022 C++ tools and Windows SDK: $visualStudio"
-        if (-not $Plan) {
-            Ensure-WingetPackage (Get-NativeVisualStudioPackage) 'Visual Studio C++ tools update'
-            if (-not (Get-NativeVisualStudio) -or -not (Test-NativeWindowsSdk)) {
-                throw 'C++ tools/Windows SDK discovery failed after updating Visual Studio'
-            }
-        }
+        # The bulk WinGet pass already checked for upgrades. A failed or
+        # cancelled upgrade should not immediately launch a second installer
+        # when the existing C++ tools and SDK still pass discovery.
+        Write-Host "Use installed Visual Studio 2022 C++ tools and Windows SDK: $visualStudio"
         return
     }
     if ($Plan) {
@@ -101,7 +84,7 @@ function Get-NativeGameCommand([string]$name, [string[]]$directories = @()) {
 function Ensure-NativeGamePackage([string]$packageId, [string[]]$names, [switch]$Plan) {
     $label = $names -join ', '
     if ($Plan) {
-        Write-Host "Install/update $label via WinGet: $packageId"
+        Write-Host "Ensure $label via WinGet: $packageId"
         return
     }
     Ensure-WingetPackage $packageId "$label installation"

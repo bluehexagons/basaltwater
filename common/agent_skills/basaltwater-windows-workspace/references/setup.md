@@ -20,9 +20,13 @@ survives T3 closing. Retain the job ID and inspect `refresh --status ID`,
 `--logs ID`, or reconnect with `--follow ID`. `--wait` instead runs setup in the
 invoking terminal; `--cancel ID` only cancels a queued job.
 
-If WinGet reports individual failures from the bulk pass, setup logs a warning
-and continues with selected packages. Review WinGet's per-package output before
-retrying those apps. A failed selected package operation still stops setup.
+If WinGet reports upgrade failures or cancellation from the bulk pass, setup
+logs a warning and continues checking required tools. Installer exit code
+`1602` indicates cancellation and can follow a missed or declined UAC prompt.
+Review per-package output before retrying those updates. Setup leaves installed
+WinGet packages at their existing versions during the tool checks. A required
+package that cannot be installed or a required tool that fails verification
+still stops setup.
 
 T3 starts or gracefully restarts after successful setup by default. The current
 account's login startup uses a hidden PowerShell helper without an output console.

@@ -234,16 +234,26 @@ try {
     # WinGet must verify its already-installed exit and propagate other failures.
     function global:winget.exe {
         $script:WingetCalls += ,$args
-        $global:LASTEXITCODE = if ($args[0] -eq 'list') { $script:ListExit } else { $script:InstallExit }
+        $global:LASTEXITCODE = if ($args[0] -eq 'list') {
+            if ($null -ne $script:ListExits -and $script:ListExits.Count) { $script:ListExits.Dequeue() }
+            else { $script:ListExit }
+        } else { $script:InstallExit }
     }
     try {
-        $script:WingetCalls = @(); $script:ListExit = 0; $script:InstallExit = -1978335189
+        $script:WingetCalls = @(); $script:ListExit = 0; $script:InstallExit = 1602
+        $script:ListExits = New-Object 'Collections.Generic.Queue[int]'
         Ensure-WingetPackage T3Tools.T3Code 'T3 install'
-        Assert-True ($script:WingetCalls.Count -eq 2) 'Already-installed exit was not verified'
-        Assert-True ($script:WingetCalls[0] -notcontains '--no-upgrade') 'Native setup blocked package updates'
-        $script:InstallExit = -1978335135
-        Ensure-WingetPackage T3Tools.T3Code 'T3 install'
+        Assert-True ($script:WingetCalls.Count -eq 1 -and $script:WingetCalls[0][0] -eq 'list') 'Installed package triggered a new upgrade'
+        foreach ($script:InstallExit in @(0x8A15002B, 0x8A150061)) {
+            $script:WingetCalls = @()
+            $script:ListExits.Enqueue(1)
+            $script:ListExits.Enqueue(0)
+            Ensure-WingetPackage T3Tools.T3Code 'T3 install'
+            Assert-True ($script:WingetCalls.Count -eq 3 -and $script:WingetCalls[-1][0] -eq 'list') 'Already-installed exit was not verified'
+            Assert-True ($script:WingetCalls[1] -contains '--no-upgrade') 'Exact install could retry an already attempted upgrade'
+        }
         $script:ListExit = 1
+        $script:InstallExit = 0x8A150061
         Assert-Throws { Ensure-WingetPackage T3Tools.T3Code 'T3 install' } 'failed'
         $script:InstallExit = 3010
         Assert-Throws { Ensure-WingetPackage Git.Git 'Git install' } 'restart'
@@ -260,6 +270,8 @@ try {
         Ensure-WingetPackage Microsoft.VisualStudio.2022.BuildTools 'Compiler install' -Override $override
         $forwarded = $script:WingetCalls[-1]
         Assert-True ($forwarded[-2] -eq '--override' -and $forwarded[-1] -eq (ConvertTo-WingetOverride $override)) 'Vendor overrides were split or dropped'
+        Ensure-WingetPackage Microsoft.PowerShell 'PowerShell 7 installation' -AllowUpgrade
+        Assert-True ($script:WingetCalls[-1] -notcontains '--no-upgrade') 'PowerShell bootstrap could not upgrade an unusable version'
         $script:WingetCalls = @()
         foreach ($exitCode in @(0, -1978335212, -1978335189)) {
             $script:InstallExit = $exitCode
@@ -270,8 +282,13 @@ try {
         $script:InstallExit = -1978335188
         $warning = Update-WingetPackages 3>&1
         Assert-True ($warning -is [System.Management.Automation.WarningRecord] -and
-            $warning.Message -match 'completed with failures \(exit code -1978335188\).*per-package output') 'Partial WinGet upgrade lost its warning'
+            $warning.Message -match 'completed with failures \(exit code -1978335188\).*per-package output.*1602.*UAC') 'Partial WinGet upgrade lost its cancellation guidance'
         Assert-Throws { Ensure-WingetPackage Git.Git 'Git install' } 'exit code -1978335188'
+        foreach ($script:InstallExit in @(1602, 0x8A15010C)) {
+            $warning = Update-WingetPackages 3>&1
+            Assert-True ($warning.Message -match 'upgrade was cancelled.*continue.*UAC') 'Cancelled bulk update stopped setup or lost its warning'
+            Assert-Throws { Ensure-WingetPackage Git.Git 'Git install' } 'was cancelled.*UAC'
+        }
         $script:InstallExit = 17
         Assert-Throws { Update-WingetPackages } 'exit code 17'
         $script:InstallExit = 3010
@@ -846,7 +863,7 @@ function Invoke-NativeAgentSetup {
     $script:Packages = @(); $script:NpmCalls = @()
     Invoke-NativeAgentSetup -Source $setupSource -AgentTool codex -T3CodeDesktop
     Assert-True ($script:Packages.Count -eq 4 -and $script:NpmCalls.Count -eq 1 -and
-        $script:Packages -contains 'T3Tools.T3Code') 'Rerun skipped selected package/provider updates'
+        $script:Packages -contains 'T3Tools.T3Code') 'Rerun skipped selected package/provider reconciliation'
     $script:AgyInstalls = 0
     $script:AgyHealthy = $true
     function Invoke-NativeAntigravityInstaller {

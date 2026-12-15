@@ -54,7 +54,8 @@ function Ensure-NativePowerShell7 {
         # The caller captures this function's output as the executable path.
         & {
             Ensure-Winget
-            Ensure-WingetPackage Microsoft.PowerShell 'PowerShell 7 installation'
+            # Bootstrap runs before bulk maintenance and requires a usable PS7.
+            Ensure-WingetPackage Microsoft.PowerShell 'PowerShell 7 installation' -AllowUpgrade
             Update-NativePath
         } | ForEach-Object { Write-Host $_ }
         $shell = Get-NativePowerShell7
