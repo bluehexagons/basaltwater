@@ -51,8 +51,9 @@ python3 -m lib.edit_cli edit.json --output draft-02 --verify
   Give it up to 128 characters of text, an on-canvas top-left origin (`x`,
   `y`) and a positive font size in project pixels. Optional `color` is
   `#rrggbb` and defaults to white. Set `bold` to `true` for a heavier weight.
-  Titles use DejaVu Sans on a transparent
-  background. Check font availability, overlap, fit and legibility in the render.
+  Titles use DejaVu Sans on a transparent background. Set `font` to a local
+  family name such as `"Noto Sans"` to match existing artwork. Fonts stay on
+  the workstation. Check availability, overlap, fit and legibility in the render.
 - To soften footage behind a title, set `blur` on that video source clip
   to an integer Gaussian sigma of 1–100 pixels. This requires MLT's
   `avfilter.gblur`. The editable Gaussian Blur effect precedes Transform
@@ -122,3 +123,15 @@ the 16:9 picture in project pixels, allowing negative positions and up to
 four times the project dimensions. Crop by Padding then keeps an on-canvas
 rectangle and makes the rest transparent. Both effects belong to this clip
 only. They also work on titles and stills. Adjust them in the effect stack.
+
+Transform keys accept an optional sixth integer for opacity, from 0 to 100
+percent. Each omitted value means 100. For a 60-frame title at 720p, this
+slides in while fading up, holds for 36 frames, then fades away in place.
+Place the title on a track above the picture to reveal the footage beneath.
+
+```json
+{
+  "frames": 60, "title": {"text": "Final", "font": "Noto Sans", "size": 60, "x": 80, "y": 500},
+  "transform": [[0, -28, 0, 1280, 720, 0], [12, 0, 0, 1280, 720], [47, 0, 0, 1280, 720], [59, 0, 0, 1280, 720, 0]]
+}
+```

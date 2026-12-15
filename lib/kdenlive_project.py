@@ -36,7 +36,7 @@ def _title(root: ET.Element, clip: dict, number: int) -> None:
     pos = ET.SubElement(item, "position", x=str(style["x"]), y=str(style["y"]))
     ET.SubElement(pos, "transform").text = "1,0,0,0,1,0,0,0,1"
     ET.SubElement(item, "content", {
-        "font": "DejaVu Sans", "font-pixel-size": str(style["size"]),
+        "font": style.get("font", "DejaVu Sans"), "font-pixel-size": str(style["size"]),
         "font-weight": "75" if style.get("bold") else "50",
         "font-color": ",".join(map(str, [*color, 255])), "font-outline": "1",
         "font-outline-color": "0,0,0,255",
@@ -63,7 +63,9 @@ def _effects(entry: ET.Element, clip: dict) -> None:
         if effect not in clip:
             continue
         node = ET.SubElement(entry, "filter", span)
-        rect = ";".join(f"{f}={x} {y} {w} {h} 1" for f, x, y, w, h in clip[effect])
+        # Transform interpolates opacity together with position and scale.
+        rect = ";".join(f"{f}={x} {y} {w} {h} {opacity[0] / 100 if opacity else 1:g}"
+                        for f, x, y, w, h, *opacity in clip[effect])
         _props(node, {"mlt_service": service, "kdenlive_id": service, "rect": rect})
         if effect == "crop":
             _props(node, {"color": "0x00000000", "radius": 0, "circle": 0})

@@ -80,6 +80,8 @@ class EditTest(unittest.TestCase):
         base = self.data["tracks"][0]["clips"][0]
         key = [0, 0, 0, 1280, 720]
         for effect in ({"crop": []}, {"transform": None}, {"crop": [key, key]}, {"crop": [key[:4]]},
+                       {"crop": [key + [50]]}, {"transform": [key + [101]]}, {"transform": [key + [-1]]},
+                       {"transform": [key + [True]]}, {"transform": [key + [0.5]]},
                        {"crop": [[0, 1, 0, 1280, 720]]}, {"crop": [[0, 0, 0, 0, 720]]},
                        {"transform": [[1, 0, 0, 1280, 720]]}, {"transform": [key, [5, 0, 0, 1280, 720]]},
                        {"transform": [[0, 0, 0, 1280, 721]]}, {"transform": [[0, True, 0, 1280, 720]]}):
@@ -164,12 +166,28 @@ class EditTest(unittest.TestCase):
         self.assertEqual(content.text, title["text"])
         self.assertEqual(content.get("font-color"), "238,204,170,255")
         self.assertEqual(content.get("font-weight"), "75")
+        self.assertEqual(content.get("font"), "DejaVu Sans")
         self.assertIsNotNone(doc.find("playlist[@id='main_bin']/entry[@producer='bin6']"))
         self.assertEqual(doc.find("playlist[@id='playlist2_0']/entry").get("out"), "7")
         self.assertIsNotNone(doc.find("playlist[@id='playlist2_0']/entry/filter"))
-        for change in ({"x": 1280}, {"color": "#bad"}, {"size": 0}, {"bold": 1}):
+        for change in ({"x": 1280}, {"color": "#bad"}, {"size": 0}, {"bold": 1}, {"font": " "}, {"font": 2}):
             self.data["tracks"][-1]["clips"][0]["title"] = title | change
             self.assertEqual(self.run_edit()["effect"], "none")
+
+    def test_title_opacity_follows_motion_and_font_survives_recut(self):
+        keys = [[0, -20, 0, 1280, 720, 0], [2, -5, 0, 1280, 720, 85], [5, 0, 0, 1280, 720]]
+        title = {"text": "Final", "x": 60, "y": 420, "size": 55, "font": "Noto Sans"}
+        self.data["tracks"].append({"kind": "video", "name": "Title",
+                                    "clips": [{"at": 1, "frames": 8, "title": title, "transform": keys}]})
+        self.assertTrue(self.run_edit()["ok"])
+        doc = ET.parse(self.out / "draft.kdenlive")
+        source = doc.find("producer[@id='bin6']/property[@name='xmldata']")
+        self.assertEqual(ET.fromstring(source.text).find(".//content").get("font"), "Noto Sans")
+        rect = doc.find("playlist[@id='playlist2_0']/entry/filter/property[@name='rect']")
+        self.assertEqual(rect.text, "0=-20 0 1280 720 0;2=-5 0 1280 720 0.85;5=0 0 1280 720 1")
+        portable = load_plan(self.out / "edit.json")["tracks"][-1]["clips"][0]
+        self.assertEqual(portable["transform"], keys)
+        self.assertEqual(portable["title"], title)
 
     def test_missing_stream(self):
         del self.streams["audio"]

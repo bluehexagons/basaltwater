@@ -52,9 +52,12 @@ def _rectangles(clip: dict, kind: str, height: int) -> None:
             raise ValueError(f"Expected 1–64 {effect} keys on a video clip")
         previous = -1
         for key in keys:
-            if not isinstance(key, list) or len(key) != 5 or any(type(v) is not int for v in key):
-                raise ValueError(f"Expected {effect} [frame, x, y, width, height] integers")
-            frame, x, y, w, h = key
+            lengths = (5, 6) if effect == "transform" else (5,)
+            if not isinstance(key, list) or len(key) not in lengths or any(type(v) is not int for v in key):
+                raise ValueError(f"Expected {effect} rectangle with integer keys")
+            frame, x, y, w, h = key[:5]
+            if len(key) == 6 and not 0 <= key[5] <= 100:
+                raise ValueError("Expected transform opacity from 0 to 100 percent")
             if not previous < frame < clip["frames"] or (previous < 0 and frame != 0):
                 raise ValueError(f"Expected increasing {effect} frames from zero within the clip")
             previous = frame
@@ -85,8 +88,10 @@ def load_plan(path: Path) -> dict:
             if isinstance(clip, dict) and "title" in clip:
                 _fields(clip, {"title", "frames"}, ("at", "transform", "crop"))
                 title = clip["title"]
-                _fields(title, {"text", "x", "y", "size"}, ("color", "bold"))
+                _fields(title, {"text", "x", "y", "size"}, ("color", "bold", "font"))
                 _text(title["text"])
+                if "font" in title:
+                    _text(title["font"])
                 if type(title.get("bold", False)) is not bool:
                     raise ValueError("Expected a boolean for title bold")
                 if (track["kind"] != "video" or _number(title["size"], 1) > plan["height"]
