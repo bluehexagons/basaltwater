@@ -341,6 +341,18 @@ and extensions for selected tools. It excludes auth files and `gh` `hosts.yml`.
 A setting that selects a keyring backend does not make a portable credential
 file appear. Missing configuration is skipped.
 
+For OpenCode, setup copies global JSON and JSONC settings, `AGENTS.md`,
+agents, modes, commands, skills, themes, tools and personal plugins.
+Generated dependencies, package files, managed context plugin state,
+`auth.json`, `.npmrc` and `.env` files stay on the controller. Check custom
+plugin dependencies on the target. Setup skips a settings file and warns
+when it detects credential fields, headers, base URL overrides or embedded
+environment settings. It removes OpenCode key, auth, server password and
+config overrides from the setup transport environment. Use the
+[target sign-in and model checks](t3-providers.md#opencode-through-t3)
+for Zen and Go. Explicit OpenCode file rotation replaces the entire
+provider map, including unrelated accounts.
+
 When copying Claude configuration, setup warns and skips the entire
 `settings.json` if it detects a credential helper, forced login, a known
 Claude account or endpoint override, or a credential-like environment key.

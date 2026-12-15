@@ -17,6 +17,7 @@ from lib.agent_probe import run_probe
 from lib.atomic_io import read_json_file, rename_path_durable, write_json_atomic, write_text_atomic
 from lib.config import SetupConfig
 from lib.maintenance_defaults import DEFAULT_SETUP_TMPDIR
+from lib.opencode_config import parse_opencode_config
 from lib.remote_utils import is_dry_run, run
 from lib.service_node import (
     SERVICE_NODE, SERVICE_NPM_CLI, _root_owned_path, install_service_node, node_environment, verify_service_node,
@@ -173,87 +174,6 @@ def _opencode_config_path(config_dir: str) -> str:
     return json_path
 
 
-def _strip_jsonc_comments(content: str) -> str:
-    """Remove JSONC comments without interpreting comment markers in strings."""
-    output: list[str] = []
-    index = 0
-    in_string = False
-    escaped = False
-    while index < len(content):
-        character = content[index]
-        if in_string:
-            output.append(character)
-            if escaped:
-                escaped = False
-            elif character == "\\":
-                escaped = True
-            elif character == '"':
-                in_string = False
-            index += 1
-            continue
-
-        if character == '"':
-            in_string = True
-            output.append(character)
-            index += 1
-        elif character == "/" and index + 1 < len(content) and content[index + 1] == "/":
-            index += 2
-            while index < len(content) and content[index] not in "\r\n":
-                index += 1
-        elif character == "/" and index + 1 < len(content) and content[index + 1] == "*":
-            # A comment is whitespace, not token concatenation (1/*x*/2 must
-            # remain invalid JSONC instead of silently becoming 12).
-            output.append(" ")
-            index += 2
-            while index + 1 < len(content) and content[index:index + 2] != "*/":
-                if content[index] in "\r\n":
-                    output.append(content[index])
-                index += 1
-            if index + 1 >= len(content):
-                raise ValueError("Unterminated JSONC block comment")
-            index += 2
-        else:
-            output.append(character)
-            index += 1
-    return "".join(output)
-
-
-def _strip_jsonc_trailing_commas(content: str) -> str:
-    """Remove trailing commas without changing commas inside JSON strings."""
-    output: list[str] = []
-    index = 0
-    in_string = False
-    escaped = False
-    while index < len(content):
-        character = content[index]
-        if in_string:
-            output.append(character)
-            if escaped:
-                escaped = False
-            elif character == "\\":
-                escaped = True
-            elif character == '"':
-                in_string = False
-            index += 1
-            continue
-
-        if character == '"':
-            in_string = True
-            output.append(character)
-            index += 1
-            continue
-        if character == ",":
-            lookahead = index + 1
-            while lookahead < len(content) and content[lookahead].isspace():
-                lookahead += 1
-            if lookahead < len(content) and content[lookahead] in "}]":
-                index += 1
-                continue
-        output.append(character)
-        index += 1
-    return "".join(output)
-
-
 def _load_opencode_config(path: str) -> JSONDict:
     """Load JSON or JSONC OpenCode configuration into a JSON object."""
     # Setup may run as root against a user-controlled destination. Do not
@@ -264,11 +184,7 @@ def _load_opencode_config(path: str) -> JSONDict:
         if not stat.S_ISREG(file_stat.st_mode) or file_stat.st_nlink != 1:
             raise ValueError(f"OpenCode config must be a singly linked regular file: {path}")
         content = file_obj.read()
-    normalized = _strip_jsonc_trailing_commas(_strip_jsonc_comments(content))
-    loaded = json.loads(normalized)
-    if not isinstance(loaded, dict):
-        raise ValueError(f"OpenCode config must contain a JSON object: {path}")
-    return cast(JSONDict, loaded)
+    return parse_opencode_config(content)
 
 
 def _ensure_safe_root_path(path: str) -> None:

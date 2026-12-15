@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import redirect_stdout
 import json
 import io
 import os
@@ -136,14 +137,64 @@ class TestAgentPayloadPreparation(unittest.TestCase):
             self.assertEqual(target.read_bytes(), settings.read_bytes())
             self.assertEqual(target.stat().st_mode & 0o777, 0o600)
 
-    def test_setup_transport_excludes_controller_claude_overrides(self):
+    def test_opencode_stages_settings_and_personal_plugins_without_runtime_state(self):
+        config = SetupConfig(
+            host="agent.example", username="agent", system_type="agent_vm",
+            agent_tools=["opencode"], copy_agent_config=True, git_identity_source="none",
+        )
+        with tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory() as payload, \
+                patch.dict(os.environ, {"HOME": home, "SUDO_USER": ""}):
+            source = Path(home, ".config/opencode")
+            plugins = source / "plugins"
+            plugins.mkdir(parents=True)
+            settings = source / "opencode.jsonc"
+            settings.write_text('{// preferred model\n"model":"opencode/example",}')
+            (plugins / "personal.js").write_text("// personal")
+            for name in ("node_modules", "plugins/node_modules"):
+                directory = source / name
+                directory.mkdir()
+                (directory / "generated-link").symlink_to("unused")
+            for name in ("auth.json", ".env", ".npmrc", "package-lock.json", "plugins/.env.local",
+                         "plugins/basaltwater-context.js", "plugins/.basaltwater-context-state.json"):
+                (source / name).write_text("private-fixture")
+            prepare_agent_payload(config, payload)
+            target = Path(payload, "config/opencode")
+            self.assertEqual((target / settings.name).read_bytes(), settings.read_bytes())
+            self.assertEqual({str(path.relative_to(target)) for path in target.rglob("*")}, {
+                "opencode.jsonc", "plugins", "plugins/personal.js",
+            })
+
+    def test_opencode_config_skips_credential_overrides_without_disclosing_values(self):
+        config = SetupConfig(
+            host="agent.example", username="agent", system_type="agent_vm",
+            agent_tools=["opencode"], copy_agent_config=True, git_identity_source="none",
+        )
+        for filename, content in (
+            ("opencode.jsonc", '{// test\n"provider":{"opencode-go":{"options":{"apiKey":"private-fixture",}}}}'),
+            ("opencode.json", '{"mcp":{"example":{"environment":{"OPENCODE_API_KEY":"private-fixture"}}}}'),
+            ("config.json", '{"provider":{"opencode":{"options":{"baseURL":"private-fixture"}}}}'),
+        ):
+            with self.subTest(filename=filename), tempfile.TemporaryDirectory() as home, \
+                    tempfile.TemporaryDirectory() as payload, patch.dict(os.environ, {"HOME": home, "SUDO_USER": ""}):
+                source = Path(home, ".config/opencode")
+                source.mkdir(parents=True)
+                (source / filename).write_text(content)
+                with redirect_stdout(io.StringIO()) as output:
+                    prepare_agent_payload(config, payload)
+                self.assertIn("Skipping OpenCode", output.getvalue())
+                self.assertNotIn("private-fixture", output.getvalue())
+                self.assertFalse(Path(payload, "config/opencode", filename).exists())
+
+    def test_setup_transport_excludes_controller_provider_overrides(self):
         from lib import setup_common
 
         config = SetupConfig(
             host="agent.example", username="agent", system_type="agent_vm",
             agent_tools=["claude"], git_identity_source="none",
         )
-        overrides = {"ANTHROPIC_API_KEY": "private-fixture", "CLAUDE_CONFIG_DIR": "/private/fixture"}
+        overrides = {"ANTHROPIC_API_KEY": "private-fixture", "CLAUDE_CONFIG_DIR": "/private/fixture",
+                     "OPENCODE_API_KEY": "private-fixture", "OPENCODE_AUTH_CONTENT": "private-fixture",
+                     "OPENCODE_CONFIG_CONTENT": "private-fixture", "OPENCODE_SERVER_PASSWORD": "private-fixture"}
         with (
             tempfile.TemporaryDirectory() as workspace,
             patch.dict(os.environ, {"BASALTWATER_WORKSPACE": workspace, **overrides}),

@@ -27,7 +27,7 @@ try:
 except ImportError:
     argcomplete = None
 
-from lib.agent_auth import CLAUDE_AUTH_ENVIRONMENT
+from lib.agent_auth import CLAUDE_AUTH_ENVIRONMENT, OPENCODE_AUTH_ENVIRONMENT
 from lib.agent_github import environment as github_environment
 from lib.atomic_io import DEFAULT_JSON_MAX_BYTES, parse_json, read_regular_file, write_json_atomic
 from lib.streamed_process import run_streamed
@@ -43,6 +43,7 @@ from lib.github_runner_config import PAYLOAD_NAME as RUNNER_PAYLOAD_NAME
 from lib.github_runner_config import PROFILE as GITHUB_RUNNER_PROFILE
 from lib.github_runner_credentials import prepare_registration_payload
 from lib.network_transition import finish_network_transition
+from lib.opencode_config import parse_opencode_config
 from lib.proxmox_hosts import ProxmoxHost, find_proxmox_host, sync_proxmox_host
 from lib.storage_routines import validate_configured_storage_specs
 from lib.validators import validate_host, validate_username
@@ -686,7 +687,7 @@ def _local_user_home() -> str:
     return os.path.expanduser("~")
 
 
-def _copy_existing_path(source: str, destination: str) -> bool:
+def _copy_existing_path(source: str, destination: str, *, exclude: tuple[str, ...] = ()) -> bool:
     if not os.path.lexists(source):
         return False
     if os.path.islink(source):
@@ -695,13 +696,16 @@ def _copy_existing_path(source: str, destination: str) -> bool:
     os.makedirs(os.path.dirname(destination), exist_ok=True)
     if os.path.isdir(source):
         def reject_symlinks(directory: str, names: list[str]) -> list[str]:
+            ignored = shutil.ignore_patterns(*exclude)(directory, names)
             for name in names:
+                if name in ignored:
+                    continue
                 path = os.path.join(directory, name)
                 if os.path.islink(path):
                     raise ValueError(
                         f"Refusing to stage symlinked source path: {path}"
                     )
-            return []
+            return list(ignored)
 
         shutil.copytree(
             source,
@@ -1108,30 +1112,67 @@ def _stage_claude_settings(source: str, destination: str) -> bool:
     return True
 
 
+_OPENCODE_SETTINGS = ("config.json", "opencode.json", "opencode.jsonc", "tui.json", "tui.jsonc")
+_OPENCODE_LOCAL_FILES = (
+    "node_modules", ".env", ".env.*", "auth.json", ".npmrc",
+    "basaltwater-context.js", ".basaltwater-context*",
+)
+
+
+def _stage_opencode_settings(source: str, destination: str) -> bool:
+    """Keep inline provider credentials and endpoint overrides on the controller."""
+    if not os.path.lexists(source):
+        return False
+    if os.path.islink(source):
+        raise ValueError(f"Refusing to stage symlinked source path: {source}")
+    content = read_regular_file(source, max_bytes=DEFAULT_JSON_MAX_BYTES, label="OpenCode settings")
+    settings = parse_opencode_config(content.decode("utf-8"))
+    pending = [settings]
+    while pending:
+        entry = pending.pop()
+        for name, value in entry.items():
+            key = name.lower().replace("_", "").replace("-", "")
+            if key in {"baseurl", "headers", "authorization", "auth", "environment"} or key.endswith(
+                ("apikey", "token", "secret", "password")
+            ):
+                print(f"  Warning: Skipping OpenCode {os.path.basename(source)} with credential or provider "
+                      "overrides. Review settings and connect on the target.")
+                return False
+            if isinstance(value, dict):
+                pending.append(value)
+            elif isinstance(value, list):
+                pending.extend(item for item in value if isinstance(item, dict))
+    _copy_existing_path_value(content, destination)
+    return True
+
+
 def _stage_active_agent_config(config: SetupConfig, payload_dir: str, local_home: str) -> None:
     config_sources = {
         "codex": (os.path.join(local_home, ".codex"), ("config.toml", "AGENTS.md", "skills", "rules")),
         "claude": (os.path.join(local_home, ".claude"), ("settings.json", "CLAUDE.md", "commands", "agents", "skills", "plugins")),
-        "opencode": (os.path.join(local_home, ".config", "opencode"), None),
+        "opencode": (os.path.join(local_home, ".config", "opencode"), (
+            *_OPENCODE_SETTINGS, "AGENTS.md", "agent", "agents", "command", "commands",
+            "mode", "modes", "plugin", "plugins", "skills", "themes", "tool", "tools",
+        )),
         "gh": (os.path.join(local_home, ".config", "gh"), ("config.yml", "aliases.yml", "extensions")),
     }
     for tool, (source_dir, names) in config_sources.items():
         if tool not in config.selected_agent_tools():
             continue
-        if tool == "claude" and os.path.islink(source_dir):
+        if tool in ("claude", "opencode") and os.path.islink(source_dir):
             raise ValueError(f"Refusing to stage symlinked source path: {source_dir}")
         destination = os.path.join(payload_dir, "config", tool)
         staged = False
-        if names is None:
-            staged = _copy_existing_path(source_dir, destination)
-        else:
-            for name in names:
-                source = os.path.join(source_dir, name)
-                target = os.path.join(destination, name)
-                if tool == "claude" and name == "settings.json":
-                    staged = _stage_claude_settings(source, target) or staged
-                else:
-                    staged = _copy_existing_path(source, target) or staged
+        for name in names:
+            source = os.path.join(source_dir, name)
+            target = os.path.join(destination, name)
+            if tool == "claude" and name == "settings.json":
+                staged = _stage_claude_settings(source, target) or staged
+            elif tool == "opencode" and name in _OPENCODE_SETTINGS:
+                staged = _stage_opencode_settings(source, target) or staged
+            else:
+                exclude = _OPENCODE_LOCAL_FILES if tool == "opencode" else ()
+                staged = _copy_existing_path(source, target, exclude=exclude) or staged
         if staged:
             print(f"  Staged {tool} config")
 
@@ -1706,7 +1747,7 @@ def _run_remote_setup_locked(config: SetupConfig, *, expected_releases: object =
         # Keep the controller's provider overrides out of
         # both local setup children and SSH's optional environment forwarding.
         setup_env = os.environ.copy()
-        for name in ("GH_TOKEN", "GITHUB_TOKEN", *CLAUDE_AUTH_ENVIRONMENT):
+        for name in ("GH_TOKEN", "GITHUB_TOKEN", *CLAUDE_AUTH_ENVIRONMENT, *OPENCODE_AUTH_ENVIRONMENT):
             setup_env.pop(name, None)
         setup_env["LC_ALL"] = "C"
         if is_local:
