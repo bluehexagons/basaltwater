@@ -42,7 +42,8 @@ Select coding providers with `--codex`, `--claude`, or `--opencode`.
 Debian agent, CachyOS, and Ubuntu WSL profiles also support `--antigravity`
 for the standalone `agy` CLI. For Debian agents running T3 Code, the
 access summary covers the selected providers' first connection, including
-[Claude Code sign-in](../agents/t3-providers.md#claude-code-through-t3) and
+[Claude Code sign-in](../agents/t3-providers.md#claude-code-through-t3),
+[OpenCode Zen and Go](../agents/t3-providers.md#opencode-through-t3) and
 [Gemini sign-in](../agents/t3-providers.md#gemini-through-antigravity).
 Use `basaltw info HOST` on the controller to review saved agent selections.
 The general `--agent-tool` selector also accepts repeatable or comma-separated
@@ -112,6 +113,16 @@ with `--version` as the target user on both first install and refresh.
 A shell function alone cannot provide the executable T3 needs. If the
 version check fails, inspect the reported path as that user. Setup leaves
 an existing broken launcher in place for inspection.
+
+With `--opencode` and the managed Debian T3 service, setup checks that
+the service search path resolves the same OpenCode executable as setup.
+If they differ, inspect competing installs in Node's bin directory,
+`~/.opencode/bin` and `~/.local/bin` before retrying. For OpenCode 1.x,
+setup runs `opencode models` in the target user's home before starting T3.
+This loads user plugins and lets OpenCode install plugin dependencies.
+The first load can take several minutes. A missing catalog or a three-minute
+timeout produces a warning. Check the local command, then refresh provider
+status in T3. Setup sends no model prompt.
 
 Credential seeding and config copy are intentionally tool-scoped and transient:
 

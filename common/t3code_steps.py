@@ -22,10 +22,12 @@ from typing import Callable, Iterator
 from common.agent_steps import (
     BASE_AGENT_SKILL_NAMES,
     BROWSER_AGENT_SKILL_NAMES,
+    _tool_path,
     agent_workflow_skill_names,
     install_managed_agent_skills,
 )
 from common.common_steps import _run_as_login_user
+from lib.agent_probe import run_probe
 from lib.atomic_io import (
     read_json_file,
     remove_file_durable,
@@ -994,6 +996,54 @@ exec "$real_npm" "$@"
     return current, changed
 
 
+def _t3_service_path(home: str, node_bin: str, npm_shim_bin: str) -> str:
+    return os.pathsep.join((
+        npm_shim_bin, node_bin,
+        os.path.join(home, ".opencode", "bin"),
+        os.path.join(home, ".local", "bin"),
+        "/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin",
+    ))
+
+
+def _prepare_t3_opencode(username: str, home: str, service_path: str, expected: str) -> None:
+    """Resolve as the service user before loading plugins or touching the shared database."""
+    validate_filesystem_path(expected)
+    command = [
+        "runuser", "-u", username, "--", "/usr/bin/env", "-i", f"HOME={home}",
+        f"USER={username}", f"LOGNAME={username}", f"PATH={service_path}",
+        "NO_COLOR=1", "OPENCODE_DISABLE_AUTOUPDATE=true", "OPENCODE_CONFIG_CONTENT={}",
+    ]
+    lookup = run_probe([*command, "/bin/bash", "-c", "type -P opencode"], cwd=home)
+    path = lookup.output.removesuffix("\n")
+    if lookup.issue or not os.path.isabs(path) or "\n" in path:
+        raise RuntimeError("OpenCode is missing from the managed T3 service PATH. Check the target user's installation.")
+    # An npm installation can shadow the qualified binary. Starting another
+    # major version to inspect the catalog could migrate the user's database.
+    if os.path.realpath(path) != os.path.realpath(expected):
+        raise RuntimeError(
+            "T3 and setup resolve different OpenCode executables. Check Node, ~/.opencode/bin "
+            "and ~/.local/bin for competing installations before starting T3."
+        )
+
+    # The user may have disabled the managed context hook and its version check.
+    version = run_probe([*command, path, "--version"], cwd=home, timeout=20)
+    if version.issue or not re.fullmatch(r"\d+\.\d+\.\d+(?:[-+][a-zA-Z0-9.-]+)?", version.output.strip()):
+        raise RuntimeError("OpenCode version check failed on the managed T3 service PATH")
+    if not version.output.strip().startswith("1."):
+        print("  Skipping catalog preparation outside OpenCode 1.x. Check the selected version in T3.")
+        return
+
+    # OpenCode 1.x waits for its own plugin dependencies on first load.
+    # Give it longer than T3's discovery probe without sending a prompt.
+    print("  Preparing the OpenCode catalog for T3 (first load can take a few minutes)", flush=True)
+    catalog = run_probe([*command, path, "models"], cwd=home, timeout=180)
+    if catalog.issue or not any(re.fullmatch(r"[^/\s]+/\S+", line) for line in catalog.output.splitlines()):
+        print("  Warning: OpenCode catalog unavailable. Check 'opencode models' as the target user "
+              "and refresh provider status in T3 after plugin installation.")
+    else:
+        print("  OpenCode catalog loaded. Verify model access in T3.")
+
+
 def _configure_t3_service_drop_in(
     home: str,
     workspace: str,
@@ -1022,20 +1072,7 @@ def _configure_t3_service_drop_in(
         else:
             os.mkdir(current, mode=0o755)
         os.chown(current, uid, gid)
-    environment_path = ":".join(
-        (
-            npm_shim_bin,
-            node_bin,
-            os.path.join(home, ".opencode", "bin"),
-            os.path.join(home, ".local", "bin"),
-            "/usr/local/sbin",
-            "/usr/local/bin",
-            "/usr/sbin",
-            "/usr/bin",
-            "/sbin",
-            "/bin",
-        )
-    )
+    environment_path = _t3_service_path(home, node_bin, npm_shim_bin)
     content = f"""# Managed by basaltwater
 # T3 log filter revision {filter_revision}
 [Service]
@@ -1138,6 +1175,7 @@ def _install_t3_service(
     port: int,
     *,
     refresh: bool = False,
+    opencode_path: str | None = None,
 ) -> str:
     """Install or update T3 through its supported per-user service manager."""
 
@@ -1145,7 +1183,7 @@ def _install_t3_service(
     with _t3_reconciliation_path(home, uid, gid) as reconciliation_path:
         return _install_locked_t3_service(
             home, username, uid, gid, workspace, host, port,
-            reconciliation_path, refresh=refresh,
+            reconciliation_path, refresh=refresh, opencode_path=opencode_path,
         )
 
 
@@ -1160,6 +1198,7 @@ def _install_locked_t3_service(
     reconciliation_path: str,
     *,
     refresh: bool = False,
+    opencode_path: str | None = None,
 ) -> str:
     pending = _load_t3_reconciliation(reconciliation_path)
     for name, package in (
@@ -1203,6 +1242,8 @@ def _install_locked_t3_service(
         gid,
         before_change=before_config_change,
     )
+    if opencode_path is not None:
+        _prepare_t3_opencode(username, home, _t3_service_path(home, node_bin, npm_shim_bin), opencode_path)
     drop_in_changed = _configure_t3_service_drop_in(
         home,
         workspace,
@@ -2302,6 +2343,11 @@ def install_t3code_web(config: SetupConfig) -> None:
     port = config.web_interface_port
     workspace = _workspace(config, home)
     _require_t3_service_environment(config.username, home, host, port)
+    opencode_path = None
+    if config.install_opencode:
+        opencode_path = _tool_path(config, "opencode")
+        if not opencode_path:
+            raise RuntimeError("T3 Code needs the selected OpenCode executable in the target user's PATH")
     _configure_firewall(config, port, host)
 
     os.makedirs(workspace, mode=0o755, exist_ok=True)
@@ -2317,6 +2363,7 @@ def install_t3code_web(config: SetupConfig) -> None:
         # A selected T3 Code interface is reconciled on every setup run so
         # infrequently used VMs receive upstream service updates as well.
         refresh=True,
+        opencode_path=opencode_path,
     )
     pair_wrapper = os.path.join(home, ".local", "bin", "t3code-pair")
     t3_cli_wrapper = os.path.join(

@@ -12,9 +12,71 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from common import agent_steps, t3code_steps as t3
 from lib import agent_auth, agent_cli
+from lib.agent_probe import ProbeResult
+from lib.config import SetupConfig
 from lib.agent_credentials import inspect_opencode_auth_file, opencode_auth_summary
 from lib.agent_readiness import _sanitize_tool
+
+
+class OpenCodeDiscoveryTests(unittest.TestCase):
+    def setUp(self):
+        self.home = self.enterContext(tempfile.TemporaryDirectory())
+        self.path = str(Path(self.home, ".opencode/bin/opencode"))
+        self.service_path = t3._t3_service_path(self.home, "/node/bin", "/shim")
+        self.probe = self.enterContext(patch.object(t3, "run_probe"))
+
+    def prepare(self, *results):
+        self.probe.side_effect = results
+        with redirect_stdout(io.StringIO()) as output:
+            t3._prepare_t3_opencode("fixture", self.home, self.service_path, self.path)
+        return output.getvalue()
+
+    def test_loads_plugins_and_catalog_as_service_user_without_a_prompt(self):
+        result = self.prepare(ProbeResult(self.path + "\n"), ProbeResult("1.19.6\n"),
+                              ProbeResult("opencode/private-model\nopencode-go/private-model\n"))
+        self.assertIn("catalog loaded", result)
+        self.assertNotIn("private-model", result)
+        calls = self.probe.call_args_list
+        self.assertEqual(len(calls), 3)
+        for call in calls:
+            self.assertEqual(call.args[0][:6], ["runuser", "-u", "fixture", "--", "/usr/bin/env", "-i"])
+            self.assertIn(f"PATH={self.service_path}", call.args[0])
+            self.assertEqual(call.kwargs["cwd"], self.home)
+        self.assertEqual(calls[-1].args[0][-2:], [self.path, "models"])
+        self.assertEqual(calls[-1].kwargs["timeout"], 180)
+
+    def test_missing_shadowed_or_broken_binary_stops_before_catalog(self):
+        for results in ((ProbeResult(issue="probe_failed"),), (ProbeResult("/node/bin/opencode"),),
+                        (ProbeResult(self.path), ProbeResult("private-fixture"))):
+            with self.subTest(results=results), self.assertRaisesRegex(RuntimeError, "OpenCode") as error:
+                self.prepare(*results)
+            self.assertNotIn("private-fixture", str(error.exception))
+        self.assertIn("Skipping", self.prepare(ProbeResult(self.path), ProbeResult("2.1.0")))
+
+    def test_empty_or_failed_catalog_is_advisory_and_private(self):
+        for result in (ProbeResult(), ProbeResult("private-fixture"), ProbeResult(issue="probe_timeout")):
+            with self.subTest(result=result):
+                message = self.prepare(ProbeResult(self.path), ProbeResult("1.19.6"), result)
+                self.assertIn("refresh provider status", message)
+                self.assertNotIn("private-fixture", message)
+
+    def test_nonexecutable_vendor_file_is_preserved(self):
+        config = SetupConfig(host="fixture", username="fixture", system_type="agent_vm", install_opencode=True)
+        path = Path(self.path)
+        path.parent.mkdir(parents=True)
+        path.write_text("keep")
+        with (
+            patch.object(agent_steps, "_user_home", return_value=self.home),
+            patch.object(agent_steps, "is_dry_run", return_value=False),
+            patch.object(agent_steps, "_tool_path", return_value=None),
+            patch.object(agent_steps, "run") as run,
+            self.assertRaisesRegex(RuntimeError, "OpenCode cannot run"),
+        ):
+            agent_steps.install_opencode(config)
+        run.assert_not_called()
+        self.assertEqual(path.read_text(), "keep")
 
 
 class OpenCodeDiagnosticsTests(unittest.TestCase):

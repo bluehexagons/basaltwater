@@ -516,6 +516,8 @@ def _tool_path(
 def _tool_available(config: SetupConfig, command: str, extra_path: str = "") -> bool:
     if command == "claude":
         return _claude_available(config, extra_path)
+    if command == "opencode":
+        return _tool_path(config, command, extra_path) is not None
     user_home = _user_home(config)
     path_prefix = '$HOME/.local/bin:$HOME/.opencode/bin'
     if extra_path:
@@ -587,6 +589,11 @@ def _install_script_tool(
         return
 
     user_home = _user_home(config)
+    if command == "opencode":
+        destination = os.path.join(user_home, ".opencode", "bin", command)
+        _reject_symlinked_agent_destination(destination)
+        if os.path.lexists(destination):
+            raise RuntimeError(f"OpenCode cannot run from {destination}. Inspect the existing entry.")
     if command == "claude":
         destination = os.path.join(user_home, ".local", "bin", command)
         if os.path.lexists(destination):
