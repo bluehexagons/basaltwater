@@ -23,11 +23,39 @@ def _chain(root: ET.Element, media: dict, name: str, kind: str = "") -> None:
         _props(node, {f"{other}_index": -1, f"set.test_{other}": 1})
 
 
-def _track(root: ET.Element, track: dict, index: int, media: dict) -> str:
+def _title(root: ET.Element, clip: dict, number: int) -> None:
+    style = clip["title"]
+    width, height = (root.find("profile").attrib[k] for k in ("width", "height"))
+    color = bytes.fromhex(style.get("color", "#ffffff")[1:])
+    last = str(clip["frames"] - 1)
+    title = ET.Element("kdenlivetitle", width=width, height=height, out=last)
+    item = ET.SubElement(title, "item", {"z-index": "0", "type": "QGraphicsTextItem"})
+    pos = ET.SubElement(item, "position", x=str(style["x"]), y=str(style["y"]))
+    ET.SubElement(pos, "transform").text = "1,0,0,0,1,0,0,0,1"
+    ET.SubElement(item, "content", {
+        "font": "DejaVu Sans", "font-pixel-size": str(style["size"]), "font-weight": "50",
+        "font-color": ",".join(map(str, [*color, 255])), "font-outline": "1",
+        "font-outline-color": "0,0,0,255",
+    }).text = style["text"]
+    for tag in ("startviewport", "endviewport"):
+        ET.SubElement(title, tag, rect=f"0,0,{width},{height}")
+    ET.SubElement(title, "background", color="0,0,0,0")
+    node = ET.SubElement(root, "producer", id=f"bin{number}", out=last)
+    _props(node, {"mlt_service": "kdenlivetitle", "kdenlive:producer_type": 6,
+                  "kdenlive:id": number, "kdenlive:folderid": -1, "length": clip["frames"],
+                  "kdenlive:clipname": style["text"], "xmldata": ET.tostring(title, encoding="unicode")})
+
+
+def _track(root: ET.Element, track: dict, index: int, media: dict, titles: dict) -> str:
     kind = track["kind"]
     audio = kind == "audio"
     producers = {}
-    for clip in track["clips"]:
+    for offset, clip in enumerate(track["clips"]):
+        if "title" in clip:
+            number = 4 + len(media) + len(titles)
+            titles[index, offset] = (number, clip["frames"])
+            _title(root, clip, number)
+            continue
         source = clip["source"]
         if source not in producers:
             name = f"source{media[source]['id']}_{index}"
@@ -39,12 +67,19 @@ def _track(root: ET.Element, track: dict, index: int, media: dict) -> str:
         for lane in lanes:
             _props(lane, {"kdenlive:audio_track": 1})
     end = 0
-    for clip in track["clips"]:
+    for offset, clip in enumerate(track["clips"]):
         if clip["at"] > end:
             ET.SubElement(lanes[0], "blank", length=str(clip["at"] - end))
-        entry = ET.SubElement(lanes[0], "entry", producer=producers[clip["source"]],
-                              **{"in": str(clip["in"]), "out": str(clip["in"] + clip["frames"] - 1)})
-        _props(entry, {"kdenlive:id": media[clip["source"]]["id"]})
+        if "title" in clip:
+            number, _ = titles[index, offset]
+            producer = f"bin{number}"
+        else:
+            number = media[clip["source"]]["id"]
+            producer = producers[clip["source"]]
+        start = clip.get("in", 0)
+        entry = ET.SubElement(lanes[0], "entry", producer=producer,
+                              **{"in": str(start), "out": str(start + clip["frames"] - 1)})
+        _props(entry, {"kdenlive:id": number})
         end = clip["at"] + clip["frames"]
     name = f"tractor{index}"
     tractor = ET.SubElement(root, "tractor", id=name, out=str(end - 1))
@@ -71,7 +106,8 @@ def project(plan: dict, media: dict) -> bytes:
     _props(black, {"resource": "black", "mlt_service": "color", "length": length,
                    "kdenlive:playlistid": "black_track", "set.test_audio": 0})
     tracks = sorted(plan["tracks"], key=lambda track: track["kind"])
-    ids = [_track(root, track, i, media) for i, track in enumerate(tracks)]
+    titles = {}
+    ids = [_track(root, track, i, media, titles) for i, track in enumerate(tracks)]
     audio_count = sum(t["kind"] == "audio" for t in tracks)
     uid = "{" + str(uuid.uuid4()) + "}"
     sequence = ET.SubElement(root, "tractor", id=uid, out=last)
@@ -104,6 +140,8 @@ def project(plan: dict, media: dict) -> bytes:
     ET.SubElement(library, "entry", producer=uid, out="0")
     for item in media.values():
         ET.SubElement(library, "entry", producer=f"bin{item['id']}", out=str(item["frames"] - 1))
+    for number, frames in titles.values():
+        ET.SubElement(library, "entry", producer=f"bin{number}", out=str(frames - 1))
     wrapper = ET.SubElement(root, "tractor", id="project", out=last)
     _props(wrapper, {"kdenlive:projectTractor": 1})
     ET.SubElement(wrapper, "track", producer=uid, out=last)

@@ -17,6 +17,9 @@ uses two one-second video excerpts with a continuous two-second soundtrack.
       {"source": "wide.mp4", "in": 30, "frames": 60},
       {"source": "close.mp4", "frames": 60}
     ]},
+    {"name": "Titles", "kind": "video", "clips": [
+      {"at": 60, "frames": 60, "title": {"text": "Round two", "size": 48, "x": 60, "y": 560, "color": "#ffeebb"}}
+    ]},
     {"name": "Music", "kind": "audio", "clips": [
       {"source": "theme.flac", "in": 120, "frames": 120}
     ]}
@@ -36,6 +39,11 @@ python3 -m lib.edit_cli edit.json --output draft-02 --verify
   previous end on that track. Gaps are allowed. Overlaps require separate tracks.
   List videos bottom to top. Audio mixes independently. To use both streams
   of a file, place a clip on each kind of track. Check combined levels.
+- A video clip can use an editable `title` instead of `source` and `in`.
+  Give it up to 128 characters of text, an on-canvas top-left origin (`x`,
+  `y`) and a positive font size in project pixels. Optional `color` is
+  `#rrggbb` and defaults to white. Titles use DejaVu Sans on a transparent
+  background. Check font availability, overlap, fit and legibility in the render.
 - Input paths are absolute or relative to the plan. Use regular, self-contained
   MP4, WAV, FLAC or Ogg files with known stream durations and at most one stream
   of each kind. Prepare constant-rate clips starting at zero, at the project rate

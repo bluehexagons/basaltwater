@@ -70,6 +70,22 @@ class EditTest(unittest.TestCase):
         self.assertEqual(self.run_edit()["stage"], "media")
         self.assertFalse((self.out / "draft.kdenlive").exists())
 
+    def test_editable_title_is_an_embedded_bin_clip(self):
+        title = {"text": "Cut <B> & C", "x": 50, "y": 300, "size": 60, "color": "#eeccaa"}
+        self.data["tracks"].append({"kind": "video", "name": "Titles",
+                                    "clips": [{"at": 1, "frames": 8, "title": title}]})
+        self.assertTrue(self.run_edit()["ok"])
+        doc = ET.parse(self.out / "draft.kdenlive")
+        source = doc.find("producer[@id='bin6']/property[@name='xmldata']")
+        content = ET.fromstring(source.text).find(".//content")
+        self.assertEqual(content.text, title["text"])
+        self.assertEqual(content.get("font-color"), "238,204,170,255")
+        self.assertIsNotNone(doc.find("playlist[@id='main_bin']/entry[@producer='bin6']"))
+        self.assertEqual(doc.find("playlist[@id='playlist2_0']/entry").get("out"), "7")
+        for change in ({"x": 1280}, {"color": "#bad"}, {"size": 0}):
+            self.data["tracks"][-1]["clips"][0]["title"] = title | change
+            self.assertEqual(self.run_edit()["effect"], "none")
+
     def test_missing_stream(self):
         del self.streams["audio"]
         self.assertIn("lacks audio", self.run_edit()["error"])

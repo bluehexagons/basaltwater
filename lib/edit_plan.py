@@ -6,6 +6,7 @@ from fractions import Fraction
 import json
 import os
 from pathlib import Path
+import re
 import stat
 
 from lib.media_cli import demuxer, snapshot
@@ -57,9 +58,20 @@ def load_plan(path: Path) -> dict:
             raise ValueError("Expected video or audio track with clips")
         position = 0
         for clip in track["clips"]:
-            _fields(clip, {"source", "frames"}, ("in", "at"))
-            _text(clip["source"], 4096)
-            _number(clip.setdefault("in", 0))
+            if isinstance(clip, dict) and "title" in clip:
+                _fields(clip, {"title", "frames"}, ("at",))
+                title = clip["title"]
+                _fields(title, {"text", "x", "y", "size"}, ("color",))
+                _text(title["text"])
+                if (track["kind"] != "video" or _number(title["size"], 1) > plan["height"]
+                        or _number(title["x"]) >= plan["height"] * 16 // 9
+                        or _number(title["y"]) >= plan["height"]
+                        or not re.fullmatch(r"#[0-9a-fA-F]{6}", _text(title.get("color", "#ffffff")))):
+                    raise ValueError("Expected a video title with on-canvas origin, valid size and #rrggbb color")
+            else:
+                _fields(clip, {"source", "frames"}, ("in", "at"))
+                _text(clip["source"], 4096)
+                _number(clip.setdefault("in", 0))
             position = _number(clip.setdefault("at", position), position) + _number(clip["frames"], 1)
             count += 1
         end = max(end, position)
@@ -144,6 +156,8 @@ def collect(plan: dict, base: Path, folder: Path) -> dict:
     folder.joinpath("media").mkdir()
     for track in plan["tracks"]:
         for clip in track["clips"]:
+            if "title" in clip:
+                continue
             path = base / clip["source"]
             if path not in originals:
                 copied, size = _copy(path, folder / "media" / f"{len(media) + 1:03}", remaining)
