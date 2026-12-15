@@ -3,12 +3,15 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import shlex
 import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+import basaltwater
 from common import agent_session_steps as steps
+from lib.arg_parser import create_setup_argument_parser
 from lib.config import SetupConfig
 from lib.system_types import get_steps_for_system_type
 from lib.t3code_logs import repeated_sleep_denials
@@ -30,7 +33,7 @@ class AgentSessionTests(unittest.TestCase):
         self.missing.return_value = ["gnome-keyring", "libpam-gnome-keyring"]
         self.config = SetupConfig(host="192.0.2.4", username="operator", machine_type="vm",
                                   system_type="agent_code_vm", agent_tools=["antigravity"],
-                                  web_interfaces=["t3code"])
+                                  web_interfaces=["t3code"], antigravity_keyring=True)
 
     def test_plan_order_and_selection(self) -> None:
         def plan(config):
@@ -39,12 +42,63 @@ class AgentSessionTests(unittest.TestCase):
         names = plan(self.config)
         self.assertLess(names.index("configure_secret_service"), names.index("install_antigravity"))
         self.assertLess(names.index("install_t3code_web"), names.index("configure_t3_power"))
+        self.config.antigravity_keyring = False
+        self.assertNotIn("configure_secret_service", plan(self.config))
+        self.assertIn("install_antigravity", plan(self.config))
+        steps.configure_secret_service(self.config)
+        self.missing.assert_not_called()
+        self.run.assert_not_called()
         self.config.install_antigravity = False
         self.config.web_interfaces = []
         self.assertNotIn("configure_t3_power", plan(self.config))
         self.assertNotIn("configure_secret_service", plan(self.config))
         self.config.disable_web_interface = True
         self.assertIn("configure_t3_power", plan(self.config))
+
+    def test_keyring_is_opt_in_across_setup_remote_and_replay(self) -> None:
+        def config(*flags, remote=False):
+            parser = create_setup_argument_parser("test", for_remote=remote)
+            args = parser.parse_args(list(flags) if remote else ["example.test", "operator", *flags])
+            if remote:
+                args.host = "localhost"
+            return SetupConfig.from_args(args, "agent_code_vm")
+
+        for enabled in (False, True):
+            initial = config("--antigravity", *(["--antigravity-keyring"] if enabled else []))
+            saved = initial.to_dict()
+            self.assertIs(saved["antigravity_keyring"], enabled)
+            if not enabled:
+                del saved["antigravity_keyring"]  # legacy setup
+            restored = SetupConfig.from_dict(initial.host, initial.system_type, saved)
+            remote = config(*shlex.split(" ".join(restored.to_remote_args())), remote=True)
+            replay = config(*shlex.split(" ".join(restored.to_setup_command()))[5:])
+            for current in (initial, restored, remote, replay):
+                current.validate_agent_provider_selection()
+                plan = [step for _, step in get_steps_for_system_type(current)]
+                self.assertEqual(steps.configure_secret_service in plan, enabled)
+
+    def test_patch_can_enable_preserve_and_revoke_without_reselecting_providers(self) -> None:
+        parser, _, _ = basaltwater.create_basaltwater_parser(_command="patch")
+        current = self.config
+        current.antigravity_keyring = False
+        for flags, enabled in ((["--antigravity-keyring"], True), ([], True),
+                               (["--no-antigravity-keyring"], False)):
+            args = parser.parse_args(["patch", "example.test", "operator", *flags])
+            with patch("basaltwater.load_setup_command", return_value=current), \
+                    patch("basaltwater._execute_patch_config", return_value=0) as execute:
+                self.assertEqual(basaltwater.run_patch_command(args), 0)
+            current = execute.call_args.args[0]
+            self.assertTrue(current.install_antigravity)
+            self.assertIs(current.antigravity_keyring, enabled)
+
+    def test_opt_in_requires_supported_provider_desktop_and_boolean(self) -> None:
+        for profile, tools, option in (("agent_vm", ["antigravity"], True),
+                                       ("agent_workstation", ["claude"], True),
+                                       ("server_wsl", ["antigravity"], True),
+                                       ("agent_code_vm", ["antigravity"], "false")):
+            with self.subTest(profile=profile), self.assertRaisesRegex(ValueError, "antigravity[-_]keyring"):
+                SetupConfig(host="example.test", username="operator", system_type=profile,
+                            agent_tools=tools, antigravity_keyring=option).validate_agent_provider_selection()
 
     def test_dry_run_does_not_probe_or_write(self) -> None:
         self.config.dry_run = True

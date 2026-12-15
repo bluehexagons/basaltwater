@@ -67,8 +67,9 @@ An ordinary CLI update stays on its channel and leaves skills unchanged.
   checks the `agy` version. T3 can also use a managed runtime and has
   its own sign-in. If `agy help login` offers `--status`, use
   `agy login --status` for the standalone account. Check the final status
-  after any keyring fallback. On graphical Debian, setup with `--antigravity`
-  checks for Secret Service. Verify the [unlocked collection](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/agent-authentication.md#linux-keyring-for-antigravity)
+  after any keyring fallback. Graphical Debian setup leaves storage alone
+  unless `--antigravity-keyring` is selected with `--antigravity`. If using
+  Secret Service, verify the [unlocked collection](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/agent-authentication.md#linux-keyring-for-antigravity)
   in the CLI session before sign-in. Verify the Gemini model list and skills in T3.
 - [ACP](https://github.com/pingdotgg/t3code/blob/v0.1.10/docs/user/providers-acp.md) — **Settings → Providers → Add provider → Show more**.
   Registry agents own authentication and sandboxing. Local commands take

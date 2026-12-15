@@ -990,6 +990,11 @@ def add_setup_arguments(
     parser.add_argument("--antigravity", dest="agent_tools", action="append_const", const="antigravity",
                         help="Install Google Antigravity CLI (Debian agents, CachyOS, or Ubuntu WSL)")
     parser.add_argument(
+        "--antigravity-keyring", action=argparse.BooleanOptionalAction,
+        default=None if not for_remote else False,
+        help="Provision desktop Secret Service for --antigravity on Debian (off by default)",
+    )
+    parser.add_argument(
         "--agent-tool",
         dest="agent_tools",
         action=CommaSeparatedChoicesAction,

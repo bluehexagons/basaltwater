@@ -2546,11 +2546,9 @@ def run_patch_command(args: argparse.Namespace) -> int:
                 tool for tool in cached_config.agent_tools_removed or [] if tool != "gh"
             ] + disabled_tools
         preserve_keys = _patch_preserve_keys(args)
-        if (
-            cached_config.system_type == "agent_vm_lite"
-            and getattr(args, "web_interfaces", None)
-            and "agent_tools" in preserve_keys
-        ):
+        # Validate desktop and T3 options against the saved providers even
+        # when this patch only changes a provider's optional integration.
+        if "agent_tools" in preserve_keys and cached_config.system_type.startswith("agent_"):
             args.agent_tools = cached_config.selected_agent_tools()
         new_config = SetupConfig.from_args(args, cached_config.system_type)
         if "gh" in requested_tools and new_config.install_gh:
@@ -2561,6 +2559,8 @@ def run_patch_command(args: argparse.Namespace) -> int:
             new_config,
             preserve_keys=preserve_keys,
         )
+        if merged_config.antigravity_keyring:
+            merged_config.validate_agent_provider_selection()
         if getattr(args, "web_panel_port", None) is WEB_PANEL_DEFAULT_PORT_SENTINEL:
             merged_config.web_panel_port = 443 if merged_config.enable_ssl else 80
         from lib.build_enrollment_cli import prepare_cli_build_enrollments

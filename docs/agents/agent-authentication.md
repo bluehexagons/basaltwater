@@ -195,8 +195,15 @@ binary and version. Use the native UI to verify sign-in and inspect `/usage`.
 
 ### Linux keyring for Antigravity
 
-Full Debian setup with `--antigravity` and a desktop (including `--rdp`)
-checks for a Secret Service provider. Where one is missing, setup installs
+By default, `--antigravity` leaves system credential storage alone. The CLI
+can still discover an existing keyring or fall back to local files. On a
+graphical Debian agent (including `--rdp`), opt in to provisioning with
+`--antigravity --antigravity-keyring`. For an existing Antigravity setup
+use `basaltw patch HOST USER --antigravity-keyring`. An unrelated patch
+preserves this choice. Use `--no-antigravity-keyring` on a patch to stop
+provisioning. This leaves installed packages, providers and stored tokens intact.
+
+With the opt-in, setup checks for a Secret Service provider. Where one is missing, setup installs
 `gnome-keyring`, `libpam-gnome-keyring` and `dbus-user-session`. It also fills
 missing login support for an existing GNOME Keyring installation. The
 `libsecret` library alone supplies only the client. Setup leaves an alternative

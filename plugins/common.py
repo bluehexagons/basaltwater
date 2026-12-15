@@ -308,7 +308,8 @@ def extend_agent_steps(config: SetupConfig, steps: list[tuple[str, StepFunc]]) -
         steps.append(("Installing OpenCode", install_opencode))
 
     if config.install_antigravity:
-        steps.append(("Checking desktop Secret Service for Antigravity", configure_secret_service))
+        if config.antigravity_keyring:
+            steps.append(("Checking desktop Secret Service for Antigravity", configure_secret_service))
         steps.append(("Installing Google Antigravity CLI", install_antigravity))
 
     # Git must be installed before payload seeding configures its identity/helper.

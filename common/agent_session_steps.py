@@ -141,6 +141,8 @@ def _secret_provider_present(config: SetupConfig) -> bool | None:
 
 def configure_secret_service(config: SetupConfig) -> None:
     """Use Debian's login hooks without managing passwords, tokens or session unlock."""
+    if not config.install_antigravity or not config.antigravity_keyring:
+        return
     if config.dry_run or is_dry_run():
         print("  [DRY-RUN] Would check Secret Service and desktop login support for Antigravity")
         return

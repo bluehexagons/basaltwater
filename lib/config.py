@@ -37,9 +37,8 @@ CLI_SYSTEMS = [
 
 AGENT_AUTH_FILE_TOOLS = ("gh", "codex", "claude", "opencode")
 AGENT_TOOLS = (*AGENT_AUTH_FILE_TOOLS, "antigravity")
-_ANTIGRAVITY_PROFILES = {
-    "agent_vm", "agent_vm_lite", "agent_workstation", "agent_code_vm", "agent_cachyos", "server_wsl",
-}
+_DEBIAN_AGENT_PROFILES = {"agent_vm", "agent_vm_lite", "agent_workstation", "agent_code_vm"}
+_ANTIGRAVITY_PROFILES = _DEBIAN_AGENT_PROFILES | {"agent_cachyos", "server_wsl"}
 WEB_INTERFACES = ("t3code",)
 DEVICE_PAIRING_PROVIDERS = ("t3code",)
 BROWSER_AUTOMATION_PROVIDERS = ("playwright",)
@@ -606,6 +605,7 @@ class SetupConfig:
     experimental_claude_tasks: Optional[bool] = False
     install_opencode: bool = False
     install_antigravity: bool = False
+    antigravity_keyring: Optional[bool] = False
     agent_tools: Optional[StrList] = None
     agent_tools_removed: Optional[StrList] = None
     web_interfaces: Optional[StrList] = None
@@ -1096,6 +1096,15 @@ class SetupConfig:
         )
         if self.install_antigravity and self.system_type not in _ANTIGRAVITY_PROFILES:
             raise ValueError("--antigravity requires a Debian agent, CachyOS, or Ubuntu WSL profile")
+        if self.antigravity_keyring is not None and type(self.antigravity_keyring) is not bool:
+            raise ValueError("antigravity_keyring must be a boolean")
+        if self.system_type not in _DEBIAN_AGENT_PROFILES:
+            if self.antigravity_keyring:
+                raise ValueError("--antigravity-keyring requires a Debian agent profile")
+            # Only Debian patches distinguish omission from an explicit opt-out.
+            self.antigravity_keyring = False
+        elif "antigravity" in removed_tools:
+            self.antigravity_keyring = False
         web_interfaces = list(dict.fromkeys(self.web_interfaces or []))
         for interface in web_interfaces:
             if interface not in WEB_INTERFACES:
@@ -1291,6 +1300,11 @@ class SetupConfig:
 
     def validate_agent_provider_selection(self) -> None:
         """Require an explicit provider before applying an agent setup."""
+        if self.antigravity_keyring:
+            if not self.install_antigravity:
+                raise ValueError("--antigravity-keyring requires --antigravity")
+            if not (self.include_desktop or self.enable_rdp or self.system_type in DESKTOP_SYSTEMS):
+                raise ValueError("--antigravity-keyring requires a desktop or --rdp")
         if (self.system_type.startswith("agent_") or self.t3code_ready) and not self._has_coding_provider():
             raise ValueError(
                 "Agent setup requires at least one provider: "
@@ -1738,6 +1752,8 @@ class SetupConfig:
             args.append(f"--agent-tool {shlex.quote(tool)}")
         if self.experimental_claude_tasks is True:
             args.append("--experimental-claude-tasks")
+        if self.antigravity_keyring:
+            args.append("--antigravity-keyring")
         for tool in self.agent_tools_removed or []:
             args.append(f"--no-agent-tool {shlex.quote(tool)}")
 
@@ -2331,6 +2347,8 @@ class SetupConfig:
         selected_agent_tools = self.selected_agent_tools()
         if self.experimental_claude_tasks is True:
             cmd_parts.append("--experimental-claude-tasks")
+        if self.antigravity_keyring:
+            cmd_parts.append("--antigravity-keyring")
         default_agent_tools = list(system_type_defaults.default_agent_tools)
         for tool in selected_agent_tools:
             if tool not in default_agent_tools:
@@ -2753,6 +2771,7 @@ class SetupConfig:
             data.pop(legacy_field, None)
         data['agent_tools'] = self.selected_agent_tools() or None
         data['experimental_claude_tasks'] = self.experimental_claude_tasks is True
+        data['antigravity_keyring'] = self.antigravity_keyring is True
         data['agent_tools_removed'] = list(self.agent_tools_removed or []) or None
         # argparse uses None to distinguish an omitted BooleanOptionalAction
         # during patch merges. Persist a concrete boolean once the setup state
@@ -3400,6 +3419,7 @@ class SetupConfig:
             ),
             agent_tools=agent_tools,
             experimental_claude_tasks=_optional_bool_arg(args, 'experimental_claude_tasks'),
+            antigravity_keyring=_optional_bool_arg(args, 'antigravity_keyring'),
             agent_tools_removed=removed_agent_tools or None,
             web_interfaces=web_interfaces,
             t3code_ready=_optional_bool_arg(args, 't3code_ready') is True,

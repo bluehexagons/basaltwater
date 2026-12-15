@@ -40,7 +40,11 @@ The panel does not automate major release transitions.
 
 Select coding providers with `--codex`, `--claude`, or `--opencode`.
 Debian agent, CachyOS, and Ubuntu WSL profiles also support `--antigravity`
-for the standalone `agy` CLI. For Debian agents running T3 Code, the
+for the standalone `agy` CLI. On graphical Debian agents, add
+`--antigravity-keyring` to opt into [desktop Secret Service provisioning](../agents/agent-authentication.md#linux-keyring-for-antigravity).
+By default setup leaves the existing credential store alone. A patch with
+`--no-antigravity-keyring` clears the opt-in without removing packages or tokens.
+For Debian agents running T3 Code, the
 access summary covers the selected providers' first connection, including
 [Claude Code sign-in](../agents/t3-providers.md#claude-code-through-t3),
 [OpenCode Zen and Go](../agents/t3-providers.md#opencode-through-t3) and
