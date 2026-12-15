@@ -922,6 +922,7 @@ class DebianT3CompletionTests(unittest.TestCase):
         self.assertIn(self.completion._receipt_path(current), self.queue_output)
         self.assertEqual(self.completion.complete(old, 123, "456"), "superseded")
         self.service.assert_not_called()
+        self.assertEqual(self.run.call_count, 2)  # dispatch only
         self.assertEqual(self.receipt(old)["status"], "superseded")
         self.assertEqual(self.completion.complete(current, 123, "456"), "ready")
         self.service.assert_called_once_with("human", 1000, "restart", "t3code")
@@ -931,6 +932,70 @@ class DebianT3CompletionTests(unittest.TestCase):
         self.assertFalse(receipt["provider_turn_verified"])
         self.assertIsNone(receipt["issue"])
         self.assertEqual(receipt["restart"]["method"], "systemctl")
+        self.assertEqual(receipt["agent_readiness"], "healthy")
+
+    def test_final_record_checks_every_selected_tool_as_the_service_user(self):
+        self.config = replace(self.config, system_type="agent_code_vm", agent_tools=list(AGENT_TOOLS))
+        request = self.queue()
+        self.run.reset_mock()
+        events = []
+        self.ready.side_effect = lambda *args: events.append("ready")
+
+        def record(command, **kwargs):
+            events.append("record")
+            self.assertEqual(command[:6], ["/usr/sbin/runuser", "-u", "human", "--", "/usr/bin/env", "-i"])
+            self.assertIn("HOME=/home/human", command)
+            self.assertIn("XDG_RUNTIME_DIR=/run/user/1000", command)
+            self.assertEqual(command[command.index(self.completion.WORKER):],
+                             [self.completion.WORKER, "--record-readiness", *AGENT_TOOLS])
+            self.assertEqual(kwargs["stdout"], subprocess.DEVNULL)
+            self.assertEqual(kwargs["stderr"], subprocess.DEVNULL)
+            return SimpleNamespace(returncode=3)
+
+        self.run.side_effect = record
+        self.assertEqual(self.completion.complete(request, 123, "456"), "ready")
+        self.assertEqual(events, ["ready", "record"])
+        self.assertEqual(self.receipt(request)["agent_readiness"], "unhealthy")
+        self.assertFalse(self.receipt(request)["provider_turn_verified"])
+
+    def test_record_timeout_or_legacy_request_cannot_turn_a_successful_restart_into_failure(self):
+        for legacy in (False, True):
+            request = self.queue()
+            if legacy:
+                data = json.loads(self.request.read_text())
+                del data["agent_tools"]
+                self.request.write_text(json.dumps(data))
+            with patch.object(self.completion, "run", side_effect=TimeoutError("fixture-secret")) as record:
+                self.assertEqual(self.completion.complete(request, 123, "456"), "ready")
+                self.assertEqual(record.call_count, int(not legacy))
+            receipt = self.receipt(request)
+            self.assertEqual(receipt["agent_readiness"], "unavailable")
+            self.assertNotIn("fixture-secret", json.dumps(receipt))
+
+    def test_user_record_uses_redacted_doctor_results_and_rejects_root_or_unknown_tools(self):
+        from common.service_tools.t3code_finish import record_readiness
+
+        with (patch("os.geteuid", return_value=1000) as uid,
+              patch("lib.agent_cli.inspect_agent_tools", return_value=[
+                  {"tool": "claude", "installed": True, "healthy": True, "path": "/private/fixture-secret"},
+              ]) as tools,
+              patch("lib.agent_cli.inspect_host_readiness", return_value={"capability": "host", "healthy": True}),
+              patch("lib.agent_cli.inspect_t3code", return_value={"capability": "t3code", "healthy": True}) as t3,
+              patch("lib.agent_readiness.write_agent_readiness_record") as save):
+            self.assertEqual(record_readiness(["claude"]), 0)
+            tools.assert_called_once_with(["claude"])
+            record = save.call_args.args[0]
+            self.assertEqual(record["trigger"], "t3_setup")
+            self.assertEqual([item["capability"] for item in record["capabilities"]], ["host", "t3code"])
+            self.assertNotIn("fixture-secret", json.dumps(record))
+            t3.return_value["healthy"] = False
+            self.assertEqual(record_readiness(["claude"]), 3)
+            with self.assertRaises(ValueError):
+                record_readiness(["unrecognized"])
+            uid.return_value = 0
+            with self.assertRaises(ValueError):
+                record_readiness(["claude"])
+            self.assertEqual(save.call_count, 2)
 
     def test_newer_setup_without_t3_supersedes_queued_restart(self):
         request = self.queue()

@@ -503,12 +503,14 @@ class T3ReadinessTests(unittest.TestCase):
 
         result['connect'] = {'status': 'reachable', 'relay_startup': {
             'address_family': 'ipv4', 'protocol': 'http2', 'ipv6_dial_failed': True, 'registration_ms': 5250,
+            'ipv6_dial_error': 'no_route_to_host',
         }}
         with patch.object(agent_cli, 'inspect_t3code', return_value=result), \
                 patch.object(agent_cli, 'inspect_agent_tools', return_value=[]), \
                 redirect_stdout(io.StringIO()) as output:
             self.assertEqual(agent_cli.run_agent_command(args), 0)
-        self.assertIn('first relay registration: 5250 ms (IPv4, HTTP/2, earlier IPv6 dial failed)', output.getvalue())
+        self.assertIn('first relay registration: 5250 ms (IPv4, HTTP/2, earlier IPv6 dial failed — no route to host)',
+                      output.getvalue())
 
     def test_connect_does_not_open_an_offline_or_mismatched_database(self):
         for endpoint, version in ((False, None), (True, None), (True, '0.0.44')):

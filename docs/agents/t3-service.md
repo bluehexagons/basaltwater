@@ -124,6 +124,14 @@ checks. `restart.local_readiness_seconds` measures the time from the verified
 restart to stable local HTTP readiness. Check the desktop client to measure
 its reconnect time.
 
+After local readiness, the worker checks the host, T3 and all selected
+agent tools as the service user. Run `basaltw agent doctor --last-record` to
+inspect the redacted `t3_setup` report. The receipt's `agent_readiness`
+field is `healthy`, `unhealthy` or `unavailable`. A timeout or recording
+failure leaves T3 running and the last report may predate the reload. Check
+its timestamp and trigger before relying on it. These checks send no provider
+messages.
+
 Internal non-refresh service checks keep a healthy current service. Desktop and
 standalone provider lifecycle behavior differs by profile; see the corresponding
 setup guide.
@@ -144,11 +152,13 @@ reconnection from the desktop client.
 Run `basaltw agent doctor --t3-connect` after Connect recovers. When the
 current log covers the latest relay startup, doctor shows the time from
 relay launch to first registration, the successful address family and
-transport, and any earlier IPv6 dial failure. This interval excludes time
+transport, and the last IPv6 dial error before registration, if any. This interval excludes time
 spent waiting for T3 to launch the relay and the client to reconnect.
 
 If IPv6 dials repeatedly fail before successful IPv4 registration, check
-the host's IPv6 route even when HTTP/2 is already in use. On an IPv4-only
+the host's IPv6 route even when HTTP/2 is already in use. A `no_route_to_host`
+or `network_unreachable` error warrants checking the guest and upstream
+network. A `timeout` alone does not identify a routing problem. On an IPv4-only
 network, an operator can test `TUNNEL_EDGE_IP_VERSION=4` in the service
 account's private `~/.t3/service.env`. Preserve other settings, arrange a
 native restart after active work finishes, then compare first registration

@@ -89,7 +89,28 @@ def repeated_sleep_denials(home: str) -> bool:
     return denials >= 2 and not _keep_awake_turned_off(home)
 
 
-def _registration(start: str, end: str, output: str, ipv6_failed: bool) -> JSONDict | None:
+def _ipv6_dial_error(output: str) -> str | None:
+    """Keep a fixed error category, never the dial address or provider text."""
+    dial = re.search(r"\bdial tcp \[([0-9a-fA-F:.]{2,45})\]:[0-9]{1,5}: ", output)
+    if dial is None:
+        return None
+    try:
+        if ":" not in validate_network_ip(dial[1]):
+            return None
+    except ValueError:
+        return None
+    reason = output[dial.end():].removeprefix("connect: ")
+    for message, code in (
+        ("no route to host", "no_route_to_host"),
+        ("network is unreachable", "network_unreachable"),
+        ("i/o timeout", "timeout"),
+    ):
+        if reason.startswith(message):
+            return code
+    return "other"
+
+
+def _registration(start: str, end: str, output: str, ipv6_error: str | None) -> JSONDict | None:
     address = re.search(r"\bip=([0-9a-fA-F:.]+)(?=\s|$)", output)
     protocol = re.search(r"\bprotocol=(http2|quic)(?=\s|$)", output)
     if not address or not protocol or not start.endswith("Z") or not end.endswith("Z"):
@@ -105,7 +126,8 @@ def _registration(start: str, end: str, output: str, ipv6_failed: bool) -> JSOND
         "registration_ms": round(elapsed.total_seconds() * 1000),
         "address_family": "ipv6" if ":" in ip else "ipv4",
         "protocol": protocol[1],
-        "ipv6_dial_failed": ipv6_failed,
+        "ipv6_dial_failed": ipv6_error is not None,
+        **({"ipv6_dial_error": ipv6_error} if ipv6_error else {}),
     }
 
 
@@ -113,7 +135,7 @@ def relay_startup(home: str) -> JSONDict | None:
     """Measure the latest relay process's first registration, excluding reconnects."""
     pid = None
     start = ""
-    ipv6_failed = False
+    ipv6_error = None
     result = None
     for line in _log_lines(home, "relay-client.ndjson"):
         try:
@@ -128,7 +150,7 @@ def relay_startup(home: str) -> JSONDict | None:
         timestamp = event.get("timestamp")
         if label == "Relay client process started; waiting for tunnel connection":
             result = None
-            ipv6_failed = False
+            ipv6_error = None
             pid = process if type(process) is int and process > 0 else None
             start = timestamp if isinstance(timestamp, str) else ""
             continue
@@ -139,10 +161,9 @@ def relay_startup(home: str) -> JSONDict | None:
             pid = None
             result = None
         elif start and label == "Relay client reported a transport warning" and isinstance(output, str):
-            if re.search(r"dial tcp \[[0-9a-fA-F]{0,4}:[0-9a-fA-F:]{1,38}\]:\d+:", output):
-                ipv6_failed = True
+            ipv6_error = _ipv6_dial_error(output) or ipv6_error
         elif start and label == "Relay client tunnel connection registered":
             if isinstance(timestamp, str) and isinstance(output, str):
-                result = _registration(start, timestamp, output, ipv6_failed)
+                result = _registration(start, timestamp, output, ipv6_error)
             start = ""
     return result

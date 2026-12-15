@@ -242,7 +242,9 @@ For a reachable managed relay, `connect.relay_startup` appears when the last
 64 KiB of the current relay log identify a process start and its first
 registration. It reports `registration_ms` since relay process start,
 `address_family`, `protocol`, and whether an earlier IPv6 dial failed
-(`ipv6_dial_failed`). Addresses and process identifiers stay private.
+(`ipv6_dial_failed`). When present, `ipv6_dial_error` classifies the last such
+failure before registration as `no_route_to_host`, `network_unreachable`,
+`timeout` or `other`. Addresses and process identifiers stay private.
 See [relay startup diagnosis](../agents/t3-service.md#diagnose-repeated-relay-transport-stalls).
 
 `--capability host` reports memory and swap headroom, filesystem and bounded
@@ -437,6 +439,12 @@ or belongs to a previous boot, so it can distinguish fresh post-reboot evidence
 from an older successful audit. Both options support the remote `HOST USER`
 form. Doctor JSON returns `tools` and `capabilities` in one result object.
 Query the saved evidence with `--last-record --json`.
+
+On Debian, a successful final T3 setup reload also refreshes this record with
+trigger `t3_setup`. It checks the host, the running T3 service and every
+selected agent tool. The earlier `agent_update` report covers only tools that
+went through the updater and can reflect temporary disk use during setup.
+See [T3 service completion](../agents/t3-service.md) for the receipt fields.
 
 ## Native T3 preview readiness
 

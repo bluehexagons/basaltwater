@@ -12,7 +12,10 @@ basaltw agent doctor --capability development --tool codex --json
 ## Review a refresh
 
 1. Compare a fresh check with `basaltw agent doctor --last-record --json`
-   including timestamp and `current_boot`.
+   including timestamp, `current_boot` and `trigger`. After Debian T3 setup,
+   look for `t3_setup` covering the final service and all selected tools.
+   An earlier `agent_update` report may cover fewer tools and temporary disk
+   pressure. Recheck live before acting on it.
 2. For skill drift run `basaltw agent manifest . --capability skills --installation-context --json`
    in the checkout. Compare invoked source, saved setup, [expected bundles](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/agent-skill-catalog.md),
    installed files and active session. A newer checkout can differ after

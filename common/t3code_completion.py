@@ -6,12 +6,13 @@ import os
 from pathlib import Path
 import pwd
 import select
+import subprocess
 import sys
 import time
 import uuid
 
 from lib.atomic_io import read_json_file, write_json_atomic
-from lib.config import SetupConfig
+from lib.config import AGENT_TOOLS, SetupConfig
 from lib.machine_state import STATE_DIR, can_manage_system_services
 from lib.maintenance_lock import maintenance_lock
 from lib.operation_state import OperationStateStore
@@ -49,10 +50,12 @@ def _receipt_path(request: str) -> str:
 
 def _receipt(
     request: str, status: str, issue: str | None = None, *, restart: dict[str, str | float] | None = None,
+    agent_readiness: str | None = None,
 ) -> None:
     write_json_atomic(_receipt_path(request), {
         "schema_version": 1, "id": request, "status": status, "issue": issue,
         "updated_at": time.time(), "provider_turn_verified": False, "restart": restart,
+        "agent_readiness": agent_readiness,
     }, mode=0o600)
 
 
@@ -97,6 +100,7 @@ def queue_completion(config: SetupConfig) -> None:
     write_json_atomic(REQUEST_FILE, {
         "id": request, "username": config.username, "host": host,
         "port": config.web_interface_port, "setup_revision": setup_revision,
+        "agent_tools": config.selected_agent_tools(),
     }, mode=0o600)
     _receipt(request, "dispatching")
     unit = "basaltwater-t3-finish-" + request
@@ -130,8 +134,8 @@ def complete(request: str, pid: int, started: str) -> str:
         raise ValueError("Invalid T3 completion identity")
     restart: dict[str, str | float] = {}
     try:
-        outcome = _complete(request, pid, started, restart)
-        _receipt(request, outcome, restart=restart or None)
+        outcome, readiness = _complete(request, pid, started, restart)
+        _receipt(request, outcome, restart=restart or None, agent_readiness=readiness)
         return outcome
     except Exception as exc:
         issue = exc.issue if isinstance(exc, CompletionError) else "completion_failed"
@@ -139,7 +143,28 @@ def complete(request: str, pid: int, started: str) -> str:
         raise
 
 
-def _complete(request: str, pid: int, started: str, restart: dict[str, str | float]) -> str:
+def _refresh_readiness(username: str, account: pwd.struct_passwd, tools: object) -> str:
+    """Record final evidence as the service user without gating a successful restart."""
+    if (not account.pw_uid or not isinstance(tools, list) or not tools
+            or any(tool not in AGENT_TOOLS for tool in tools)):
+        return "unavailable"
+    runtime = f"/run/user/{account.pw_uid}"
+    try:
+        result = run([
+            "/usr/sbin/runuser", "-u", username, "--", "/usr/bin/env", "-i",
+            f"HOME={account.pw_dir}", f"USER={username}", f"LOGNAME={username}",
+            "PATH=/usr/local/bin:/usr/bin:/bin", f"XDG_RUNTIME_DIR={runtime}",
+            f"DBUS_SESSION_BUS_ADDRESS=unix:path={runtime}/bus",
+            sys.executable, "-I", "-B", WORKER, "--record-readiness", *tools,
+        ], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=90)
+    except OSError:
+        return "unavailable"
+    return {0: "healthy", 3: "unhealthy"}.get(result.returncode, "unavailable")
+
+
+def _complete(
+    request: str, pid: int, started: str, restart: dict[str, str | float],
+) -> tuple[str, str | None]:
     from common.t3code_steps import (
         T3ServiceRestartError,
         _active_t3_binary,
@@ -159,7 +184,7 @@ def _complete(request: str, pid: int, started: str, restart: dict[str, str | flo
                         raise CompletionError("setup_unfinished")
                     data = read_json_file(REQUEST_FILE)
                     if data.get("id") != request or data.get("setup_revision") != saved_setup_revision():
-                        return "superseded"  # A newer setup can also opt out of T3.
+                        return "superseded", None  # A newer setup can also opt out of T3.
                     username = data.get("username")
                     if not validate_username(username):
                         raise ValueError("Invalid T3 completion user")
@@ -188,7 +213,7 @@ def _complete(request: str, pid: int, started: str, restart: dict[str, str | flo
                     except (RuntimeError, OSError) as exc:
                         raise CompletionError("readiness_failed") from exc
                     restart["local_readiness_seconds"] = round(time.monotonic() - readiness_started, 3)
-                    return "ready"
+                    return "ready", _refresh_readiness(username, account, data.get("agent_tools"))
         if attempt < 59:
             time.sleep(1)
     raise CompletionError("setup_busy")

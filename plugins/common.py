@@ -380,8 +380,8 @@ def extend_agent_steps(config: SetupConfig, steps: list[tuple[str, StepFunc]]) -
     if install_t3 or config.disable_web_interface:
         steps.append(("Reconciling the T3 Code keep-awake default", configure_t3_power))
 
-    # Run the agent updater after T3 and storage reconciliation so its
-    # post-update readiness record observes the complete setup state.
+    # The updater records its own tools. The deferred T3 reload checks the
+    # full selection again once setup has exited and the service is stable.
     if {"codex", "claude", "opencode"}.intersection(
         config.selected_agent_tools()
     ):

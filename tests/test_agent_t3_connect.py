@@ -73,11 +73,31 @@ class T3ConnectTests(unittest.TestCase):
         self.assertEqual(self.probe(), {
             "status": "reachable", "relay_client": "available",
             "relay_startup": {"registration_ms": 5250, "address_family": "ipv4",
-                              "protocol": "http2", "ipv6_dial_failed": True},
+                              "protocol": "http2", "ipv6_dial_failed": True, "ipv6_dial_error": "timeout"},
         })
         self.link["reachability"] = {"status": "unchecked"}
         self.run_check.return_value = self.completed(self.link)
         self.assertNotIn("relay_startup", self.probe())
+
+    def test_last_ipv6_error_is_bounded_to_the_current_startup_and_redacted(self):
+        path = self.relay_log()
+        start = self.event("process started; waiting for tunnel connection", "01")
+        warning = "reported a transport warning"
+        dial = "dial tcp [2001:db8::1]:7844: connect: "
+        registered = self.event("tunnel connection registered", "07", "ip=192.0.2.1 protocol=http2")
+        for message, code in (("no route to host", "no_route_to_host"),
+                              ("network is unreachable", "network_unreachable"),
+                              ("private diagnostics", "other")):
+            path.write_text(start + self.event(warning, "02", dial + "i/o timeout")
+                            + self.event(warning, "04", dial + message)
+                            + self.event(warning, "05", "dial tcp [bad:::]:7844: i/o timeout")
+                            + registered + self.event(warning, "08", dial + "i/o timeout"))
+            summary = self.probe()["relay_startup"]
+            self.assertEqual(summary["ipv6_dial_error"], code)
+            self.assertNotIn("private", json.dumps(summary))
+            self.assertNotIn("2001:db8", json.dumps(summary))
+        path.write_text(start + self.event(warning, "02", dial + "no route to host") + start + registered)
+        self.assertNotIn("ipv6_dial_error", self.probe()["relay_startup"])
 
     def test_incomplete_stopped_and_invalid_log_observations_are_omitted(self):
         path = self.relay_log()

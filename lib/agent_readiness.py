@@ -28,7 +28,7 @@ _BOOT_ID_RE = re.compile(
     r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
 )
 _MAX_RECORD_BYTES = 256 * 1024
-_TRIGGERS = frozenset(("agent_update", "manual"))
+_TRIGGERS = frozenset(("agent_update", "manual", "t3_setup"))
 _BROWSER_LAUNCHER_FEATURES = (
     "browser_selection",
     "private_evidence",

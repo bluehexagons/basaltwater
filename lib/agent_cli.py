@@ -3388,6 +3388,8 @@ def run_agent_command(args: argparse.Namespace) -> int:
                         route = f"{family}, {protocol}"
                         if startup["ipv6_dial_failed"]:
                             route += ", earlier IPv6 dial failed"
+                            if (reason := startup.get("ipv6_dial_error")) and reason != "other":
+                                route += " — " + reason.replace("_", " ")
                         print(f"      first relay registration: {startup['registration_ms']} ms ({route})")
             elif result["capability"] == "development":
                 if result["healthy"] and result["installed"]:
