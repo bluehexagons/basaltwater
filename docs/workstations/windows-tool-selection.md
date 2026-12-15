@@ -36,6 +36,14 @@ Tool discovery follows PATH order for `.exe` and `.cmd` commands, so an updated
 npm shim can take precedence over an older desktop-bundled executable later
 on PATH.
 
+OpenCode uses `@opencode/cli@latest`. For a legacy `opencode-ai` installation,
+close OpenCode and its T3 helper and back up OpenCode data before switching.
+Win32 setup stops if the old npm package still owns the command in that
+prefix. Remove it with `npm.cmd uninstall --global --prefix "$env:APPDATA\npm" opencode-ai`
+and rerun setup. For another package manager, use its uninstall command.
+OpenCode 2 converts the shared database on first use. See the
+[migration guide](https://opencode.ai/docs/migrate-v1/).
+
 Claude Code reuses an existing executable or installs through WinGet
 (`Anthropic.ClaudeCode`). Run `claude auth login` in the account where it
 will run. Claude Code's OS sandbox on Windows requires WSL2.

@@ -403,10 +403,13 @@ function Invoke-NativeAgentSetup {
     }
     $steps['Installing selected coding agents'] = {
         foreach ($tool in $npmAgents) {
-            $package = if ($tool -eq 'codex') { '@openai/codex' } else { 'opencode-ai' }
+            $package = if ($tool -eq 'codex') { '@openai/codex' } else { '@opencode/cli@latest' }
             Write-Host "  $tool via npm: $package (current user)"
             if ($Plan) { continue }
             $prefix = Join-Path $env:APPDATA 'npm'
+            if ($tool -eq 'opencode' -and (Test-Path -LiteralPath (Join-Path $prefix 'node_modules\opencode-ai'))) {
+                throw 'OpenCode 1.x shares the opencode command and database. Close OpenCode, back up its data and remove the legacy opencode-ai package from this npm prefix before rerunning setup.'
+            }
             $npm = Get-NativeCommand npm
             if (-not $npm) { throw 'npm.cmd is unavailable after Node installation; repair Node.js and rerun setup.' }
             Invoke-NativeHostCommand $npm @('install', '--global', '--prefix', $prefix, $package)
@@ -414,8 +417,12 @@ function Invoke-NativeAgentSetup {
             Add-NativeUserPath $prefix
             $command = Get-NativeCommand $tool
             if (-not $command) { throw "$tool is unavailable after installation" }
-            Invoke-NativeHostCommand $command '--version'
+            $version = Invoke-NativeHostCommand $command '--version'
             if ($LASTEXITCODE -ne 0) { throw "$tool version check failed (exit code $LASTEXITCODE)" }
+            if ($tool -eq 'opencode' -and ("$version").Trim() -notmatch '^(?:opencode v)?2\.\d+\.\d+$') {
+                throw 'Expected stable OpenCode 2.x after installation. Check PATH for competing installations.'
+            }
+            $version
         }
         if ('claude' -in $AgentTool) { Ensure-NativeClaude -Plan:$Plan }
         if ('antigravity' -in $AgentTool) { Ensure-NativeAntigravity -Plan:$Plan }

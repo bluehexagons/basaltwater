@@ -780,12 +780,14 @@ function Invoke-NativeAgentSetup {
         }
     }
     function Mock-Version { $global:LASTEXITCODE = $script:VersionExit; 'test version' }
+    function Mock-OpenCodeVersion { $global:LASTEXITCODE = 0; $script:OpenCodeVersion }
+    $script:OpenCodeVersion = 'opencode v2.5.1'
     function Mock-Npm {
         $script:NpmCalls += ,$args
         $global:LASTEXITCODE = $script:NpmExit
         if ($script:NpmExit -eq 0) {
             $tool = if ($args[-1] -eq '@openai/codex') { 'codex' } else { 'opencode' }
-            $script:Tools[$tool] = 'Mock-Version'
+            $script:Tools[$tool] = if ($tool -eq 'opencode') { 'Mock-OpenCodeVersion' } else { 'Mock-Version' }
         }
     }
     function Mock-Uv {
@@ -815,6 +817,7 @@ function Invoke-NativeAgentSetup {
         $transcript -match '\[OK\] Step completed in \d+\.\d+s' -and $transcript -match 'test version') 'Native setup lost progress, timings or tool output'
     Assert-True ($script:Packages.Count -eq 8) 'Fresh setup missed a selected native package'
     Assert-True ($script:NpmCalls.Count -eq 2) 'Fresh setup missed npm providers'
+    Assert-True ($script:NpmCalls[1][-1] -eq '@opencode/cli@latest') 'Expected the stable OpenCode 2 channel'
     $script:Packages = @()
     Invoke-NativeAgentSetup -Source $setupSource -AgentTool claude
     Assert-True ($script:UpgradeCalls -eq 2) 'Setup rerun skipped the bulk upgrade'
@@ -862,6 +865,13 @@ function Invoke-NativeAgentSetup {
     $script:AgyHealthy = $false
     Assert-Throws { Invoke-NativeAgentSetup -Source $setupSource -AgentTool antigravity } 'Antigravity CLI version check failed'
     Assert-True ($script:AgyInstalls -eq 1) 'Antigravity setup replaced a broken existing executable'
+    $script:OpenCodeVersion = '1.19.6'
+    Assert-Throws { Invoke-NativeAgentSetup -Source $setupSource -AgentTool opencode } 'Expected stable OpenCode 2'
+    $legacy = Join-Path $env:APPDATA 'npm\node_modules\opencode-ai'
+    New-Item -ItemType Directory -Path $legacy -Force | Out-Null
+    $previousCalls = $script:NpmCalls.Count
+    Assert-Throws { Invoke-NativeAgentSetup -Source $setupSource -AgentTool opencode } 'legacy opencode-ai'
+    Assert-True ($script:NpmCalls.Count -eq $previousCalls) 'Legacy conflict must stop before npm installation'
     $script:VersionExit = 9
     Assert-Throws { Invoke-NativeAgentSetup -Source $setupSource -AgentTool codex } 'version check failed'
     $script:VersionExit = 0
