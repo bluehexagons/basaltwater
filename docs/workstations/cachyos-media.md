@@ -5,6 +5,7 @@ offline work. Select existing `--av-tools`, `--audio-tools` and `--kdenlive`
 options as needed, preserving the complete saved setup selection. Package
 installation and doctor inventory are separate from native project acceptance.
 No new all-media bundle, driver installation or audio routing is required.
+For automated assembly, see [frame-based rough cuts](rough-cuts.md).
 
 ## Editable Kdenlive round trip
 

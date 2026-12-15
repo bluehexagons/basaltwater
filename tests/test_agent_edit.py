@@ -1,0 +1,100 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+import xml.etree.ElementTree as ET
+
+from lib.edit_cli import build
+from lib.edit_plan import load_plan, probe
+
+
+class EditTest(unittest.TestCase):
+    def setUp(self):
+        root = TemporaryDirectory()
+        self.addCleanup(root.cleanup)
+        self.base = Path(root.name)
+        self.plan = self.base / "edit.json"
+        self.out = self.base / "draft"
+        self.movie = "B & W.mp4"
+        self.data = {"version": 1, "fps": 60, "height": 720, "tracks": [
+            {"name": "Picture", "kind": "video", "clips": [
+                {"source": self.movie, "frames": 5, "in": 7},
+                {"source": self.movie, "at": 8, "frames": 1}]},
+            {"name": "Music", "kind": "audio", "clips": [{"source": "音.wav", "frames": 9}]}],
+            "markers": [{"frame": 8, "label": "End"}]}
+        (self.base / self.movie).write_bytes(b"0000ftyp00000000")
+        (self.base / "音.wav").write_bytes(b"RIFF0000WAVE")
+        self.streams = {"audio": {"frames": 9}, "video": {"frames": 12}}
+
+    def run_edit(self, **options):
+        self.plan.write_text(json.dumps(self.data))
+        with patch("lib.edit_plan.probe", return_value=self.streams):
+            return build(str(self.plan), str(self.out), **options)
+
+    def test_portable_sequence(self):
+        self.assertTrue(self.run_edit()["ok"])
+        doc = ET.parse(self.out / "draft.kdenlive")
+        self.assertEqual(doc.find("profile").get("frame_rate_num"), "60")
+        self.assertEqual(doc.find("tractor[@id='project']").get("out"), "8")
+        self.assertEqual(len(doc.findall("playlist[@id='main_bin']/entry")), 3)
+        self.assertEqual(doc.find("playlist[@id='main_bin']/property[@name='xml_retain']").text, "1")
+        cuts = doc.findall("playlist[@id='playlist1_0']/entry")
+        self.assertEqual([(e.get("in"), e.get("out")) for e in cuts], [("7", "11"), ("0", "0")])
+        self.assertEqual(doc.find(".//blank").get("length"), "3")
+        self.assertEqual(doc.find("tractor[@id='tractor0']/track").get("hide"), "video")
+        self.assertEqual(doc.find("tractor[@id='tractor1']/track").get("hide"), "audio")
+        self.assertEqual(json.loads((self.out / "markers.json").read_text())[0]["pos"], 8)
+        self.assertEqual(len(list((self.out / "media").iterdir())), 2)
+        self.assertFalse(self.run_edit()["ok"])
+        self.plan = self.out / "edit.json"
+        with patch("lib.edit_plan.probe", return_value=self.streams):
+            self.assertTrue(build(str(self.plan), str(self.base / "recut"))["ok"])
+
+    def test_invalid_plans(self):
+        for change in ({"fps": True}, {"version": 2}, {"extra": 1}, {"markers": [{"frame": 9, "label": "after"}]},
+                       {"tracks": []}, {"markers": None}):
+            self.plan.write_text(json.dumps(self.data | change))
+            with self.assertRaises(ValueError):
+                load_plan(self.plan)
+        self.plan.write_text('{"fps":25,"fps":30}')
+        with self.assertRaisesRegex(ValueError, "Duplicate"):
+            load_plan(self.plan)
+        self.data["tracks"][0]["clips"][1]["at"] = 4
+        self.assertEqual(self.run_edit()["effect"], "none")
+
+    def test_short_source(self):
+        self.streams["video"]["frames"] = 11
+        self.assertEqual(self.run_edit()["stage"], "media")
+        self.assertFalse((self.out / "draft.kdenlive").exists())
+
+    def test_missing_stream(self):
+        del self.streams["audio"]
+        self.assertIn("lacks audio", self.run_edit()["error"])
+
+    def test_wrong_rate(self):
+        spec = {"codec_type": "video", "duration_ts": 120, "time_base": "1/60",
+                "avg_frame_rate": "60/1", "r_frame_rate": "60/1"}
+        with patch("lib.edit_plan.command", return_value=json.dumps({"streams": [spec]})):
+            self.assertEqual(probe(self.plan, 60)["video"]["frames"], 120)
+            with self.assertRaises(ValueError):
+                probe(self.plan, 30)
+
+    @patch("lib.edit_cli.command", side_effect=RuntimeError("verification failed"))
+    def test_failed_verification_preserves_project(self, command):
+        result = self.run_edit(render=True)
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["stage"], "editor")
+        self.assertEqual(len(result["artifacts"]), 3)
+        command.assert_called_once()
+        self.assertIn("--verify-file", command.call_args.args[0])
+
+    @patch("lib.edit_cli.command")
+    @patch("lib.edit_cli.probe", return_value={"video": {"frames": 8, "width": 1280, "height": 720}})
+    def test_render_must_retain_frame_count(self, _probe, command):
+        result = self.run_edit(render=True)
+        self.assertEqual(result["stage"], "review")
+        self.assertFalse(result["ok"])
+        self.assertEqual(command.call_count, 2)

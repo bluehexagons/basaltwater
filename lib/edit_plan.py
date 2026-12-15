@@ -1,0 +1,163 @@
+"""Versioned edit decisions for trusted local footage. All offsets are frames."""
+
+from __future__ import annotations
+
+from fractions import Fraction
+import json
+import os
+from pathlib import Path
+import stat
+
+from lib.media_cli import demuxer, snapshot
+from lib.streamed_process import run_captured
+from lib.validation import validate_filesystem_path, validate_no_control_characters
+
+
+def _unique(pairs: list) -> dict:
+    value = dict(pairs)
+    if len(pairs) != len(value):
+        raise ValueError("Duplicate JSON key")
+    return value
+
+
+def _fields(obj: dict, required: set, optional: tuple = ()) -> None:
+    if not isinstance(obj, dict) or not required <= obj.keys() or obj.keys() - required - set(optional):
+        raise ValueError(f"Expected fields {sorted(required)}, optional {list(optional)}")
+
+
+def _number(value: int, minimum: int = 0) -> int:
+    if type(value) is not int or not minimum <= value <= 2**31 - 1:
+        raise ValueError(f"Expected integer >= {minimum}")
+    return value
+
+
+def _text(value: str, limit: int = 128) -> str:
+    if not isinstance(value, str) or not value.strip() or len(value) > limit:
+        raise ValueError(f"Expected 1–{limit} characters")
+    value.encode("utf-8")
+    validate_no_control_characters(value, "Edit text")
+    if "\ufffe" in value or "\uffff" in value:
+        raise ValueError("Invalid XML character")
+    return value
+
+
+def load_plan(path: Path) -> dict:
+    plan = json.loads(snapshot(str(path), 1024 * 1024).decode("utf-8"), object_pairs_hook=_unique)
+    _fields(plan, {"version", "height", "fps", "tracks"}, ("markers",))
+    if (_number(plan["version"]) != 1 or _number(plan["height"]) not in (720, 1080)
+            or _number(plan["fps"]) not in (24, 25, 30, 50, 60)):
+        raise ValueError("Expected edit version 1, 720/1080p, 24/25/30/50/60 fps")
+    if not isinstance(plan["tracks"], list) or not 1 <= len(plan["tracks"]) <= 16:
+        raise ValueError("Expected 1–16 tracks")
+    video_end = end = count = 0
+    for track in plan["tracks"]:
+        _fields(track, {"name", "kind", "clips"})
+        _text(track["name"])
+        if track["kind"] not in ("video", "audio") or not isinstance(track["clips"], list) or not track["clips"]:
+            raise ValueError("Expected video or audio track with clips")
+        position = 0
+        for clip in track["clips"]:
+            _fields(clip, {"source", "frames"}, ("in", "at"))
+            _text(clip["source"], 4096)
+            _number(clip.setdefault("in", 0))
+            position = _number(clip.setdefault("at", position), position) + _number(clip["frames"], 1)
+            count += 1
+        end = max(end, position)
+        if track["kind"] == "video":
+            video_end = max(video_end, position)
+    if end != video_end or end > plan["fps"] * 600 or count > 256:
+        raise ValueError("Expected video through the end, at most 600 seconds and 256 total cuts")
+    markers = plan.setdefault("markers", [])
+    if not isinstance(markers, list) or len(markers) > 1024:
+        raise ValueError("Expected up to 1024 markers")
+    positions = set()
+    for marker in markers:
+        _fields(marker, {"frame", "label"})
+        _text(marker["label"])
+        if _number(marker["frame"]) >= end or marker["frame"] in positions:
+            raise ValueError("Marker outside timeline or duplicate position")
+        positions.add(marker["frame"])
+    return plan
+
+
+def command(args: list[str], **options) -> str:
+    result = run_captured(args, **options)
+    if result.returncode:
+        raise RuntimeError(f"{args[0]} exited {result.returncode}: {result.stderr[-600:]}")
+    return result.stdout
+
+
+def probe(path: Path, fps: int, *, decode: bool = False) -> dict:
+    raw = command(["ffprobe", "-v", "error", "-protocol_whitelist", "file",
+                   *(["-count_frames"] if decode else []), "-show_entries",
+                   "stream=codec_type,width,height,avg_frame_rate,r_frame_rate,duration_ts,time_base,nb_read_frames",
+                   "-of", "json", str(path)], timeout=300 if decode else 30)
+    streams = {}
+    for stream in json.loads(raw).get("streams", []):
+        kind = stream["codec_type"]
+        if kind not in ("video", "audio") or kind in streams:
+            raise ValueError(f"Expected at most one video and audio stream in {path.name}")
+        try:
+            duration = int(stream["duration_ts"]) * Fraction(stream["time_base"]) * fps
+            frames = int(stream["nb_read_frames"]) if decode and kind == "video" else int(duration)
+            if kind == "video" and (Fraction(stream["avg_frame_rate"]) != fps
+                                    or Fraction(stream["r_frame_rate"]) != fps):
+                raise ValueError
+        except (KeyError, ValueError, ZeroDivisionError) as exc:
+            raise ValueError(f"Expected known duration and project video rate in {path.name}") from exc
+        streams[kind] = dict(stream, frames=frames)
+    return streams
+
+
+def _copy(path: Path, target: Path, remaining: int) -> tuple[Path, int]:
+    validate_filesystem_path(str(path), must_exist=True)
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    with os.fdopen(fd, "rb") as source:
+        before = os.fstat(fd)
+        if not stat.S_ISREG(before.st_mode) or not 0 < before.st_size <= remaining:
+            raise ValueError("Expected regular local media within 8 GiB total")
+        container = demuxer(source.read(16))
+        extension = {"mov": "mp4", "wav": "wav", "flac": "flac", "ogg": "ogg"}.get(container)
+        if not extension:
+            raise ValueError("Use stream-timed MP4, WAV, FLAC or Ogg media")
+        target = target.with_suffix("." + extension)
+        with target.open("xb") as copy:
+            source.seek(0)
+            left = before.st_size
+            while left:
+                block = source.read(min(left, 1024**2))
+                if not block:
+                    raise ValueError("Short read while copying media")
+                copy.write(block)
+                left -= len(block)
+        after = os.fstat(fd)
+        if (after.st_size, after.st_ctime_ns) != (before.st_size, before.st_ctime_ns):
+            raise ValueError("Media changed during copy")
+    return target, before.st_size
+
+
+def collect(plan: dict, base: Path, folder: Path) -> dict:
+    """Copy once per original. Rewriting paths makes the cut list portable too."""
+    media = {}
+    originals = {}
+    remaining = 8 * 1024**3
+    folder.joinpath("media").mkdir()
+    for track in plan["tracks"]:
+        for clip in track["clips"]:
+            path = base / clip["source"]
+            if path not in originals:
+                copied, size = _copy(path, folder / "media" / f"{len(media) + 1:03}", remaining)
+                remaining -= size
+                name = str(copied.relative_to(folder))
+                streams = probe(copied, plan["fps"])
+                if not streams:
+                    raise ValueError("No playable streams")
+                originals[path] = name
+                media[name] = {"id": 4 + len(media), "source": name, "name": _text(path.name, 255),
+                               "frames": streams.get("video", streams.get("audio"))["frames"], "streams": streams}
+            clip["source"] = originals[path]
+            item = media[clip["source"]]
+            stream = item["streams"].get(track["kind"])
+            if not stream or clip["in"] + clip["frames"] > min(stream["frames"], item["frames"]):
+                raise ValueError(f"{path.name} lacks {track['kind']} through the requested out point")
+    return media

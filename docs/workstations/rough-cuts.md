@@ -1,0 +1,64 @@
+# Frame-based rough cuts for Kdenlive
+
+Use trusted local footage on Linux with FFmpeg and ffprobe. For verification and
+preview rendering use Kdenlive with `--verify-file` and `--render` (tested with
+26.12.0). The CachyOS selections are `--av-tools` and `--kdenlive`. No Python
+editor bindings are required. Run as the workstation user. This invokes the
+editor and probes files directly, outside the [bounded analyzer](media-analysis.md).
+
+Save a UTF-8 JSON object as `edit.json` beside the media. For example, this cut
+uses two one-second video excerpts with a continuous two-second soundtrack.
+
+```json
+{
+  "version": 1, "height": 720, "fps": 60,
+  "tracks": [
+    {"name": "Picture", "kind": "video", "clips": [
+      {"source": "wide.mp4", "in": 30, "frames": 60},
+      {"source": "close.mp4", "frames": 60}
+    ]},
+    {"name": "Music", "kind": "audio", "clips": [
+      {"source": "theme.flac", "in": 120, "frames": 120}
+    ]}
+  ],
+  "markers": [{"frame": 60, "label": "Close-up"}]
+}
+```
+
+```bash
+basaltw-edit edit.json --output draft-01 --render
+# From the checkout, without a refresh
+python3 -m lib.edit_cli edit.json --output draft-02 --verify
+```
+
+- Use zero-based integer frame offsets. Each clip takes `frames` frames from
+  `in` (default 0). Optional `at` places it on the timeline, defaulting to the
+  previous end on that track. Gaps are allowed. Overlaps require separate tracks.
+  List videos bottom to top. Audio mixes independently. To use both streams
+  of a file, place a clip on each kind of track. Check combined levels.
+- Input paths are absolute or relative to the plan. Use regular, self-contained
+  MP4, WAV, FLAC or Ogg files with known stream durations and at most one stream
+  of each kind. Prepare constant-rate clips starting at zero, at the project rate
+  (24, 25, 30, 50 or 60 fps). The probe checks nominal and average rates, not
+  every timestamp. Use a 720 or 1080 height for 16:9 progressive SDR.
+- Limit plans to 1 MiB, 16 nonempty tracks, 256 clips, 600 seconds, 1024 unique
+  marker positions and 8 GiB of sources. End the last picture with the timeline.
+  Track names and marker labels allow 128 characters. Markers are optional.
+- Choose a new directory under an existing parent. Each source is copied once.
+  Keep the complete private directory with its relative media links. Edit the
+  copied `edit.json` and rerun to a new directory for a revision. Preserve
+  human changes separately. Regeneration uses only the JSON plan.
+- The command prints one JSON result. Check `ok` and the requested `verified`
+  or `rendered` flag. A failure can leave a partial directory. Inspect the
+  reported stage and artifacts. Use a fresh destination for the next run.
+- `--verify` loads the generated project with an isolated offscreen Kdenlive
+  configuration. `--render` also makes an H.264/AAC preview, checks decoded
+  video count and dimensions and requested audio duration, and produces PNG
+  grids. Read `review.json` for the frame at each tile, left to right. These
+  sample the first, middle and last frames of each picture cut in timeline
+  order, merging duplicates. Review motion and sound in the preview too.
+- Open `draft.kdenlive` to continue editing. Import `markers.json` in the
+  timeline Markers view. Kdenlive 26.12.0's verifier rejected an otherwise
+  identical project containing embedded timeline guides. Retest that version
+  issue before embedding markers. See [native checks](cachyos-media.md) for
+  proxy, title, playback and hardware validation.

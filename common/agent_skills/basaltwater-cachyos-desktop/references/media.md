@@ -72,6 +72,14 @@ for the layered source. Inspect exports at the consuming application's scale.
 
 ## Sound and short video
 
+For a scripted rough cut from trusted local media, use
+`basaltw-edit edit.json --output NEW_DIRECTORY --render` or
+`python3 -m lib.edit_cli` with the same arguments from a checkout.
+The [edit list guide](https://github.com/bluehexagons/basaltwater/blob/main/docs/workstations/rough-cuts.md)
+defines tracks, frame trims and markers. Keep the whole project directory,
+review the cut sheets and preview, and make revisions in fresh directories.
+Preserve any human edits to the native project.
+
 For bounded offline metadata, timestamped frame/contact sheets and audio
 measurements, use `basaltw-media` or `python3 -m lib.media_cli` from a checkout.
 The [Linux media guide](https://github.com/bluehexagons/basaltwater/blob/main/docs/workstations/media-analysis.md)
