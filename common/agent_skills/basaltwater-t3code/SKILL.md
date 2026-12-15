@@ -13,7 +13,7 @@ Keep logs and credentials private. Use platform guidance for CachyOS or Windows.
 
 - [Logs](references/service.md) · [Pairing](references/service.md#pairing-and-browser-sessions)
   · [Git](references/service.md#server-side-git) · [Providers and sharing](references/operations.md)
-- [OpenCode discovery](references/operations.md#opencode-through-t3). For stale guidance,
+- [Claude Code](references/operations.md#claude-code-through-t3) · [OpenCode](references/operations.md#opencode-through-t3). For stale guidance,
   check the winning skill path and verify a fresh tool result before restarting anything.
 - [Updates and recovery](references/updates.md). Basaltwater v2 requires fresh
   or Orchestrator V2 data. [Migrate V1](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/t3-service.md#orchestration-v2-thread-migration)

@@ -8,7 +8,8 @@ basaltw agent auth status HOST USER --json
 basaltw agent auth login HOST USER
 ```
 
-Login defaults to a separate ChatGPT subscription session on the target.
+`basaltw agent auth login` handles Codex only. It defaults to a separate
+ChatGPT subscription session on the target.
 Use the session's approved private channel for device authorization. The
 user completes sign-in. Keep codes out of chat and evidence.
 `--open-browser` optionally opens the page on the controller. The controller
@@ -24,6 +25,18 @@ boot maintenance continue to renew the target's own file-backed session.
 Credential pulling is removed; do not share rotating subscription tokens
 between VMs. `auth set` remains for explicit file imports for other tools,
 including `--tool gh --active` or a protected `--file`.
+
+## Claude Code
+
+Run `claude auth status --json` privately as the target user. Match
+`configDirectory` to the intended instance. Exit 1 with `loggedIn: false`
+is expected before sign-in. Doctor checks installation and standard credential
+file presence. Keep account details out of reports.
+
+For requested login use T3's Claude Code provider settings or
+`claude auth login` on the target. Keep codes in the originating prompt.
+Check the account and billing route with `/status` before a test turn.
+Use the [attended procedure](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/agent-authentication.md#claude-code-attended-testing).
 
 ## OpenCode Console
 

@@ -153,22 +153,33 @@ providers and access options. `agent_code_vm` already includes T3.
 No credential import or experimental task flag is needed. Finish active
 turns before setup refreshes the service.
 
-1. From the controller run
-   `basaltw agent doctor HOST USER --tool claude --capability t3code`.
-   This checks the CLI, service and managed skills. It can pass before login.
-2. Open **Settings → Providers → Claude Code** on the project environment.
-   Use the default config directory for Basaltwater's `~/.claude/settings.json`
-   and `~/.claude/skills`. A custom `CLAUDE_CONFIG_DIR` has its own login,
-   settings and skills. Match it in any terminal checks.
-3. In T3 0.1.16, sign in with **Claude subscription** or **Anthropic Console**
+**Before sign-in** run
+`basaltw agent doctor HOST USER --tool claude --capability t3code`
+from the controller or omit `HOST USER` on the target. Check the
+[native login state](agent-authentication.md#claude-code-before-sign-in)
+separately. Open **Settings → Providers → Claude Code** on the project
+environment. Compare the executable and version and refresh provider status.
+A healthy installation can list models while still requiring sign-in.
+Stop here for a check without sending a prompt.
+
+Use the default config directory for Basaltwater's `~/.claude/settings.json`
+and `~/.claude/skills`. A custom `CLAUDE_CONFIG_DIR` has its own login,
+settings and skills. Match it in any terminal checks. Compare the
+[installed skill inventory](agent-skill-access.md#linux-inventory) with the
+selected instance. In T3 0.1.16 the config directory wins over a same-name
+project skill in the Claude picker.
+
+**With the account holder present**
+
+1. In T3 0.1.16, sign in with **Claude subscription** or **Anthropic Console**
    as intended. For **Another device**, return the code only to the T3
    sign-in prompt. Alternatively run `claude auth login` as the target user.
    Both paths use Claude Code's native login on that environment.
-4. Check the instance's environment variables and launch arguments for
+2. Check the instance's environment variables and launch arguments for
    overrides. In a terminal on the target run `claude auth status --text`
    and check the account and billing with `/status` inside `claude`.
    Keep account details private.
-5. Start a fresh **Supervised** Claude thread in a disposable project.
+3. Start a fresh **Supervised** Claude thread in a disposable project.
    Use `$` to select `basaltwater-t3code` and ask Claude to read its
    operations reference. Approve one test file creation and deny another.
    Check the actual files and tool results.

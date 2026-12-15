@@ -18,7 +18,8 @@ In that home, a standalone initialization check using the
 (0.3.321) and [probe settings](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/server/src/provider/ClaudeProvider.ts)
 found all 13 installed workflow skills, including `basaltwater-t3code`.
 The SDK reported the managed context windows and compaction percentage.
-The check sent no prompt. The running T3 provider, login, billing and
+The check sent no prompt. See the [installed provider check](../agents/t3-qualification.md#claude-code-before-sign-in)
+for the subsequent live service and skill discovery results. Login, billing and
 [attended turns](../agents/t3-providers.md#claude-code-through-t3) remain unverified.
 
 An earlier December 2026 CLI review checked Claude Code 2.1.340 on Linux x64 in a
@@ -164,7 +165,7 @@ Reviewed on 2026-11-22.
 
 ## Test selection
 
-Existing starting points include `tests/test_agent_tools.py`,
+Existing starting points include `tests/test_agent_claude.py`, `tests/test_agent_tools.py`,
 `tests/test_agent_setup.py`, `tests/test_agent_profiles.py`,
 `tests/test_agent_auth_validation.py`,
 `tests/test_agent_context.py`, `tests/test_agent_skills.py`,

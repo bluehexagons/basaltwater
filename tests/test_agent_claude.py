@@ -35,9 +35,19 @@ class ClaudeSetupTests(unittest.TestCase):
         self.enterContext(patch.object(agent_steps, "REMOTE_AGENT_PAYLOAD_DIR", str(self.payload)))
         self.enterContext(patch.object(agent_steps, "is_dry_run", return_value=False))
         self.enterContext(patch.object(agent_steps, "_ensure_agent_shell_path"))
-        self.enterContext(patch.object(agent_steps.pwd, "getpwnam", return_value=pwd.getpwuid(os.getuid())))
+        user = pwd.getpwuid(os.getuid())
+        account = pwd.struct_passwd((*user[:5], str(self.home), user.pw_shell))
+        self.enterContext(patch.object(agent_steps.pwd, "getpwnam", return_value=account))
         self.root = self.enterContext(patch.object(agent_steps, "run", return_value=subprocess.CompletedProcess([], 0)))
         self.enterContext(patch.dict(os.environ))
+
+    def test_skills_before_cli_create_private_claude_home_and_preserve_existing_mode(self) -> None:
+        args = (self.config.username, ["claude"], ("basaltwater-t3code",))
+        self.assertTrue(agent_steps.install_managed_agent_skills(*args))
+        self.assertEqual(self.settings.parent.stat().st_mode & 0o777, 0o700)
+        self.settings.parent.chmod(0o750)
+        self.assertFalse(agent_steps.install_managed_agent_skills(*args))
+        self.assertEqual(self.settings.parent.stat().st_mode & 0o777, 0o750)
 
     def test_native_install_and_reuse_require_a_working_binary(self) -> None:
         calls = []

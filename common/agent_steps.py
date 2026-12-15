@@ -200,10 +200,10 @@ def install_managed_agent_skills(
     changed = False
     for catalog in catalogs:
         uid, gid = account.pw_uid, account.pw_gid
-        # Validate and create each component as the target user, including
-        # Antigravity's private configuration directories on a first install.
+        # Capability setup can install skills before the provider creates
+        # its private configuration directory.
         agents_dir = Path(home)
-        mode = 0o700 if catalog == ANTIGRAVITY_CATALOG else 0o755
+        mode = 0o700 if catalog in (".claude", ANTIGRAVITY_CATALOG) else 0o755
         for component in Path(catalog).parts:
             agents_dir /= component
             changed = ensure_skill_directory(agents_dir, uid, gid, mode=mode) or changed

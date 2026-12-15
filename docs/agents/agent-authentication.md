@@ -87,6 +87,28 @@ Run subscription login again to switch back to your ChatGPT account.
 See OpenAI's [authentication guide](https://learn.chatgpt.com/docs/auth) for
 account requirements and billing modes.
 
+## Claude Code before sign-in
+
+Run `basaltw agent doctor --tool claude` on the target. The CLI can be
+healthy with `credential: false`. To check the native login privately, run
+`claude auth status --json` as the intended user. Exit 1 with
+`loggedIn: false` is the expected signed-out result. An error without
+that JSON needs investigation. On Claude Code 2.1.268+ compare
+`configDirectory` with the selected T3 instance. Avoid publishing the JSON
+because it can include account details.
+[Claude CLI reference](https://code.claude.com/docs/en/cli-reference)
+
+For installation or connectivity issues run `claude doctor` from a trusted,
+empty directory. It reads local settings without prompting and can contact
+Anthropic's API and sign-in endpoints. Inspect the installation result
+separately from account-dependent policy and Remote Control checks.
+
+The Linux installer creates a new `~/.claude` with mode `0700`, including
+when a capability delivers skills first. Existing directory modes are
+preserved. Review permissions on an older installation before signing in.
+See [T3 discovery](t3-providers.md#claude-code-through-t3) for the
+service and skill checks.
+
 ## Claude Code attended testing
 
 Select Claude explicitly; no coding provider is installed by default:

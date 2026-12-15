@@ -87,6 +87,25 @@ Updating this repository does not refresh other machines or reload an active
 provider session. Outside setup, finish the current turn and use **Restart
 agent session** to reload one thread without restarting the whole server.
 
+### Claude Code before sign-in
+
+On 2026-12-15 UTC, Claude Code 2.1.347 and T3 0.1.16 passed the required
+[Debian readiness checks](t3-providers.md#claude-code-through-t3).
+The running T3 provider catalog listed Claude models and reported that
+delegation required sign-in. Native status returned exit 1 and
+`loggedIn: false`. The native doctor found no installation problems and
+received HTTP 200 from both the API and sign-in endpoints.
+
+Separately, an initialization-only check used the installed Claude executable
+and the [matching SDK](../plans/claude-code-integration.md#status) in an
+empty working directory with hooks and MCP servers disabled. It found all
+15 installed Basaltwater skills with matching descriptions. SDK settings
+resolution confirmed the managed context windows and compaction percentage.
+Repeating discovery with an empty custom `CLAUDE_CONFIG_DIR` found none of
+the default catalog's skills. No prompt was sent.
+Authenticated turns, skill invocation, billing and
+approval behavior still require an attended test.
+
 ### Feature ownership and reduction candidates
 
 Use T3 as the owner of coding-session behavior and Basaltwater as the owner of

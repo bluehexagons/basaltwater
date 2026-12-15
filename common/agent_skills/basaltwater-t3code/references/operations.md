@@ -16,6 +16,21 @@ basaltw agent doctor --tool codex --capability t3code --capability host --record
 
 Only Basaltwater updates automatically maintain its readiness and rollback history.
 
+## Claude Code through T3
+
+Run `basaltw agent doctor --tool claude --capability t3code` on the project
+environment. Compare the executable and version with **Settings → Providers
+→ Claude Code** there. A healthy service can show models and still require
+[sign-in](../../basaltwater-agent-operations/references/credentials.md#claude-code).
+For a signed-out check stop before sending a message.
+
+Basaltwater installs skills under `~/.claude/skills`. A custom config
+directory changes the login, settings and skills that Claude sees.
+Compare `basaltw agent manifest . --capability skills --json` in the checkout
+with the selected instance and its `$` skill picker. After authorized sign-in,
+verify a fresh Supervised thread can read this reference and inspect the tool
+result. [Attended checks](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/t3-providers.md#claude-code-through-t3)
+
 ## OpenCode through T3
 
 Run `basaltw agent doctor --tool opencode --capability t3code` on the project

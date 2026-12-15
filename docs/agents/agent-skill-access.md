@@ -17,6 +17,15 @@ After [authorized refresh](agent-skill-maintenance.md#reconciliation-and-ownersh
 use **Restart agent session** in T3 after the turn ends for a stale thread.
 Leave the service running.
 
+### Claude Code discovery
+
+Compare the [native config directory](agent-authentication.md#claude-code-before-sign-in)
+with the Claude provider instance on the project environment. The inventory
+checks the standard `~/.claude/skills` catalog. A custom directory can leave
+that catalog current while the instance reads different files. In
+[T3's Claude picker](t3-providers.md#claude-code-through-t3), use `$` to
+find a skill. Verify the tool result in an attended session after sign-in.
+
 ### OpenCode 2 overrides
 
 The shared catalog's `opencode_global_override` flag checks for the same ID at
