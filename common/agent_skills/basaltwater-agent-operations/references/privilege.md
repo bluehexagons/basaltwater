@@ -4,7 +4,10 @@
 
 Prefer a saved setup change for tools the host should have after a rebuild.
 Check `basaltw agent software plan --flag jupyterlab --json` to see the exact
-packages. Then request the flag with `basaltw agent software request --flag
+packages. Review `selected_packages` for the requested versions, including
+installed ones, and `packages` for all proposed changes. Compare the plan's
+`digest` with the package digest on the approval page. Request the flag with
+`basaltw agent software request --flag
 jupyterlab --reason "Run recurring notebook checks" --json`. Use `--apt PACKAGE`
 for a tool outside the flag catalog. For a tool specific to a temporary task,
 use the project's environment when practical, or add `--temporary` for an

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import ExitStack, redirect_stdout
+from contextlib import ExitStack, nullcontext, redirect_stdout
 import io
 import json
 import os
@@ -13,6 +13,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+from common.service_tools import software_install
 from common.service_tools.privilege_approval import render_request
 from common.service_tools.privilege_broker import Broker
 from lib.agent_software import add_software_parser, run_software, synchronize
@@ -296,7 +297,7 @@ class AptPlanTests(unittest.TestCase):
     def test_mirror_uses_matching_index_and_binds_resolved_source_to_digest(self):
         mirror, index = self.mirror_index()
         self.version.origins.insert(0, SimpleNamespace(archive="now"))
-        self.version._cand.file_list.insert(0, ("status", 0))
+        self.version._cand.file_list.insert(0, (SimpleNamespace(not_source=True), 0))
         _, summary, rows = apt_plan(self.params)
         self.cache._list.find_index.assert_called_once_with("archive")
         self.assertEqual(rows[0]["sources"], ["mirror+file (https://deb.debian.org/debian) stable"])
@@ -306,6 +307,42 @@ class AptPlanTests(unittest.TestCase):
         _, updated, rows = apt_plan(self.params)
         self.assertNotEqual(updated["digest"], summary["digest"])
         self.assertIn("debian-security", rows[0]["sources"][0])
+
+    def test_archive_named_now_cannot_bypass_source_checks(self):
+        self.version.origins.append(SimpleNamespace(archive="now", origin="Other", trusted=False))
+        self.version._cand = SimpleNamespace(file_list=[("archive", 0), (SimpleNamespace(not_source=False), 0)])
+        with self.assertRaisesRegex(ValueError, "trusted Debian archive"):
+            apt_plan(self.params)
+
+    def test_installed_selection_is_visible_and_rechecked_before_saving(self):
+        self.pkg.installed = self.version
+        self.pkg.is_installed = True
+        self.pkg._pkg.current_state = 6
+        self.cache.get_changes.return_value = []
+        _, summary, rows = apt_plan(self.params)
+        self.assertEqual(rows, [])
+        self.assertEqual(summary["selected_packages"], [{
+            "package": "hello:amd64", "version": "1.0", "previous": "1.0",
+            "sources": ["deb.example stable"], "sha256": "f"*64,
+        }])
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        saved = root / "setup.json"
+        saved.write_text('{"system_type":"agent_vm","username":"operator"}')
+        apt_pkg = SimpleNamespace(init=Mock(), SystemLock=nullcontext, SELSTATE_HOLD=2, CURSTATE_INSTALLED=6)
+        with (patch.dict("sys.modules", apt_pkg=apt_pkg),
+              patch.object(software_install, "PERSISTENT_SETUP_CONFIG_FILE", str(saved)),
+              patch.object(software_install, "protected_path"),
+              patch.object(software_install.os, "geteuid", return_value=0),
+              patch("lib.setup_common._target_setup_lock", nullcontext),
+              patch("common.service_tools.admin_job._refresh_recovery_block_reason", return_value=None)):
+            preview = software_install.run("preview", self.params)
+            self.assertEqual(preview["package_digest"], summary["digest"])
+            self.assertNotIn("selected_packages", preview)
+            self.cache.open.side_effect = lambda: setattr(self.version, "version", "2.0")
+            with self.assertRaisesRegex(RuntimeError, "differ from the reviewed transaction"):
+                software_install.run("apply", self.params, preview["digest"])
+        self.cache.commit.assert_not_called()
+        self.assertNotIn("apt_packages", json.loads(saved.read_text()))
 
     def test_mirror_does_not_excuse_untrusted_or_ambiguous_sources(self):
         mirror, index = self.mirror_index()

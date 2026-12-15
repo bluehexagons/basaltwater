@@ -22,7 +22,7 @@ def run(mode: str, parameters: dict, expected: str | None = None) -> dict:
     from lib.setup_common import _target_setup_lock
     from common.service_tools.admin_job import _refresh_recovery_block_reason
 
-    _field, names = selection(parameters)
+    selection(parameters)
     apply = mode == "apply"
     if mode not in {"preview", "apply"} or apply and os.geteuid() != 0:
         raise ValueError("Invalid software worker invocation")
@@ -36,6 +36,9 @@ def run(mode: str, parameters: dict, expected: str | None = None) -> dict:
         updated = save_selection(config, {**parameters, "scope": "saved"})
         with apt_pkg.SystemLock() if apply else nullcontext():
             cache, summary, rows = apt_plan(parameters)
+            # The broker gets a bounded preview. The details command exposes
+            # both complete lists covered by the package digest.
+            selected = summary.pop("selected_packages")
             summary.update(profile=config["system_type"], username=config["username"])
             summary["package_digest"] = summary["digest"]
             summary["digest"] = digest([parameters, summary["profile"], summary["username"], summary["package_digest"]])
@@ -50,10 +53,11 @@ def run(mode: str, parameters: dict, expected: str | None = None) -> dict:
                 if not cache.commit(allow_unauthenticated=False):
                     raise RuntimeError("APT installation failed")
             cache.open()
-            if (any(cache[name]._pkg.current_state != apt_pkg.CURSTATE_INSTALLED for name in names)
-                    or any(cache[row["package"]]._pkg.current_state != apt_pkg.CURSTATE_INSTALLED
-                           or cache[row["package"]].installed.version != row["version"] for row in rows)):
-                raise RuntimeError("The installed packages differ from the reviewed transaction")
+            for row in selected + rows:
+                package = cache[row["package"]]
+                if (package._pkg.current_state != apt_pkg.CURSTATE_INSTALLED or package.installed is None
+                        or package.installed.version != row["version"]):
+                    raise RuntimeError("The installed packages differ from the reviewed transaction")
             if parameters["scope"] == "saved" and updated != config:
                 write_json_atomic(PERSISTENT_SETUP_CONFIG_FILE, updated, mode=0o600)
             return summary

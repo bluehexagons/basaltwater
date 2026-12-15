@@ -47,8 +47,12 @@ basaltw agent privilege wait REQUEST_ID --until decision --timeout 2d --json
 The request returns its ID and review URL immediately after planning. Pass the
 URL to the operator and continue independent work. The approval shows the
 target selection, upgrades, download size, disk change and a digest. The plan
-command lists every changed package, version, source and archive hash. APT uses
-the configured, trusted Debian indexes. For Debian cloud images using
+command lists the requested packages in `selected_packages`, including those
+already installed, and every proposed change in `packages`. Both lists include
+versions, sources and archive hashes. Compare the plan's `digest` with the
+package digest on the approval page. The worker checks the installed versions
+against both lists before reporting success. APT uses the configured, trusted
+Debian indexes. For Debian cloud images using
 `mirror+file`, the plan shows the resolved Debian URL. The list must be a
 protected file in `/etc/apt/mirrors` with one official Debian archive or
 security URL. A blank site without a verified mirror remains ineligible.

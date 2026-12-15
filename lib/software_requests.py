@@ -63,7 +63,8 @@ def _archive_sources(cache, version, package: str) -> list[str]:
     invalid = f"A version from a trusted Debian archive is required for {package}"
     sources = set()
     for position, origin in enumerate(version.origins):
-        if origin.archive == "now":
+        if origin.archive == "now" and version._cand.file_list[position][0].not_source:
+            # Only the local dpkg record is exempt from archive checks.
             continue
         if origin.origin != "Debian" or not origin.trusted:
             raise ValueError(invalid)
@@ -129,7 +130,8 @@ def apt_plan(parameters: dict):
         if pkg.name in packages:
             selected.append(row)
     digest = hashlib.sha256(json.dumps([selected, rows], sort_keys=True, separators=(",", ":")).encode()).hexdigest()
-    summary = {"digest": digest, "requested": list(packages), "changes": len(rows),
+    summary = {"digest": digest, "requested": list(packages), "selected_packages": selected,
+               "changes": len(rows),
                "upgrades": sum(row["previous"] is not None for row in rows),
                "download_bytes": sum(pkg.candidate.size for pkg in changes.values()),
                "disk_bytes": cache.required_space, "packages": rows[:8]}
