@@ -29,8 +29,9 @@ uses two one-second video excerpts with a continuous two-second soundtrack.
 ```
 
 ```bash
+# With the Basaltwater Python package installed
 basaltw-edit edit.json --output draft-01 --render
-# From the checkout, without a refresh
+# From the checkout or the refreshed Basaltwater directory
 python3 -m lib.edit_cli edit.json --output draft-02 --verify
 ```
 
@@ -39,6 +40,9 @@ python3 -m lib.edit_cli edit.json --output draft-02 --verify
   previous end on that track. Gaps are allowed. Overlaps require separate tracks.
   List videos bottom to top. Audio mixes independently. To use both streams
   of a file, place a clip on each kind of track. Check combined levels.
+- Each file clip can supply a bin `name` of up to 255 characters. Give each
+  source one consistent name. The portable plan retains these names, defaulting
+  to the original filename, so later revisions keep meaningful clip labels.
 - A video clip can use an editable `title` instead of `source` and `in`.
   Give it up to 128 characters of text, an on-canvas top-left origin (`x`,
   `y`) and a positive font size in project pixels. Optional `color` is

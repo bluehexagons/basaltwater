@@ -69,8 +69,10 @@ def load_plan(path: Path) -> dict:
                         or not re.fullmatch(r"#[0-9a-fA-F]{6}", _text(title.get("color", "#ffffff")))):
                     raise ValueError("Expected a video title with on-canvas origin, valid size and #rrggbb color")
             else:
-                _fields(clip, {"source", "frames"}, ("in", "at"))
+                _fields(clip, {"source", "frames"}, ("in", "at", "name"))
                 _text(clip["source"], 4096)
+                if "name" in clip:
+                    _text(clip["name"], 255)
                 _number(clip.setdefault("in", 0))
             position = _number(clip.setdefault("at", position), position) + _number(clip["frames"], 1)
             count += 1
@@ -95,7 +97,8 @@ def load_plan(path: Path) -> dict:
 def command(args: list[str], **options) -> str:
     result = run_captured(args, **options)
     if result.returncode:
-        raise RuntimeError(f"{args[0]} exited {result.returncode}: {result.stderr[-600:]}")
+        action = next((f" {arg}" for arg in args if arg in ("--verify-file", "--render")), "")
+        raise RuntimeError(f"{args[0]}{action} exited {result.returncode}: {result.stderr[-600:]}")
     return result.stdout
 
 
@@ -167,10 +170,12 @@ def collect(plan: dict, base: Path, folder: Path) -> dict:
                 if not streams:
                     raise ValueError("No playable streams")
                 originals[path] = name
-                media[name] = {"id": 4 + len(media), "source": name, "name": _text(path.name, 255),
+                media[name] = {"id": 4 + len(media), "source": name, "name": _text(clip.get("name", path.name), 255),
                                "frames": streams.get("video", streams.get("audio"))["frames"], "streams": streams}
             clip["source"] = originals[path]
             item = media[clip["source"]]
+            if clip.setdefault("name", item["name"]) != item["name"]:
+                raise ValueError("Use one bin name per source")
             stream = item["streams"].get(track["kind"])
             if not stream or clip["in"] + clip["frames"] > min(stream["frames"], item["frames"]):
                 raise ValueError(f"{path.name} lacks {track['kind']} through the requested out point")

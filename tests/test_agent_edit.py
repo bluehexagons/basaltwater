@@ -50,8 +50,16 @@ class EditTest(unittest.TestCase):
         self.assertEqual(len(list((self.out / "media").iterdir())), 2)
         self.assertFalse(self.run_edit()["ok"])
         self.plan = self.out / "edit.json"
+        self.assertEqual(load_plan(self.plan)["tracks"][0]["clips"][0]["name"], self.movie)
         with patch("lib.edit_plan.probe", return_value=self.streams):
             self.assertTrue(build(str(self.plan), str(self.base / "recut"))["ok"])
+        recut = ET.parse(self.base / "recut" / "draft.kdenlive")
+        self.assertEqual(recut.find("chain[@id='bin4']/property[@name='kdenlive:clipname']").text, self.movie)
+
+    def test_one_name_per_source(self):
+        clips = self.data["tracks"][0]["clips"]
+        clips[0]["name"], clips[1]["name"] = "First", "Second"
+        self.assertIn("one bin name", self.run_edit()["error"])
 
     def test_invalid_plans(self):
         for change in ({"fps": True}, {"version": 2}, {"extra": 1}, {"markers": [{"frame": 9, "label": "after"}]},
@@ -106,6 +114,9 @@ class EditTest(unittest.TestCase):
         self.assertEqual(len(result["artifacts"]), 3)
         command.assert_called_once()
         self.assertIn("--verify-file", command.call_args.args[0])
+        env = command.call_args.kwargs["env"]
+        self.assertEqual(env["TMPDIR"], env["HOME"])
+        self.assertFalse(Path(env["TMPDIR"]).exists())
 
     @patch("lib.edit_cli.command")
     @patch("lib.edit_cli.probe", return_value={"video": {"frames": 8, "width": 1280, "height": 720}})

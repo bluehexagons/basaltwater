@@ -17,7 +17,8 @@ from lib.validation import validate_filesystem_path
 
 def _editor(folder: Path, render: bool) -> None:
     with tempfile.TemporaryDirectory(prefix="edit-") as home:
-        env = dict(os.environ, HOME=home, XDG_CONFIG_HOME=f"{home}/config", XDG_DATA_HOME=f"{home}/data",
+        env = dict(os.environ, HOME=home, TMPDIR=home, XDG_CONFIG_HOME=f"{home}/config",
+                   XDG_DATA_HOME=f"{home}/data", XDG_STATE_HOME=f"{home}/state",
                    XDG_CACHE_HOME=f"{home}/cache", QT_QPA_PLATFORM="offscreen")
         kde = ["kdenlive", "--config", f"{home}/kdenliverc", "--no-welcome"]
         path = str(folder / "draft.kdenlive")
