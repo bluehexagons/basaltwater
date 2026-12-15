@@ -7,6 +7,7 @@ import io
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -77,6 +78,46 @@ class OpenCodeDiscoveryTests(unittest.TestCase):
             agent_steps.install_opencode(config)
         run.assert_not_called()
         self.assertEqual(path.read_text(), "keep")
+
+    def test_t3_refresh_updates_the_vendor_cli_once_before_context_setup(self):
+        config = SetupConfig(host="fixture", username="fixture", system_type="agent_vm",
+                             agent_tools=["opencode", "codex"], web_interfaces=["t3code"])
+        with (
+            patch.object(agent_steps, "_install_script_tool"),
+            patch.object(agent_steps, "_tool_path", return_value=self.path),
+            patch.object(agent_steps, "_user_home", return_value=self.home),
+            patch.object(agent_steps, "is_dry_run", return_value=False),
+            patch.object(agent_steps, "_run_as_login_user", return_value=subprocess.CompletedProcess(
+                [], 0, "1.18.9\n", ""
+            )),
+            patch.object(agent_steps, "_update_selected_agent_tools") as update,
+        ):
+            agent_steps.install_opencode(config)
+            update.assert_called_once_with(config, ["opencode"])
+            agent_steps.update_managed_agent_tools(config)
+            self.assertEqual(update.call_count, 2)
+            update.assert_called_with(config, ["codex"])
+
+    def test_early_refresh_leaves_fresh_external_and_other_major_versions_alone(self):
+        for path, fresh in ((self.path, True), ("/usr/bin/opencode", False), (self.path, False)):
+            config = SetupConfig(host="fixture", username="fixture", system_type="agent_vm",
+                                 agent_tools=["opencode"], web_interfaces=["t3code"])
+            if fresh:
+                agent_steps._mark_agent_current(config, "opencode")
+            with (
+                self.subTest(path=path, fresh=fresh),
+                patch.object(agent_steps, "_install_script_tool"),
+                patch.object(agent_steps, "_tool_path", return_value=path),
+                patch.object(agent_steps, "_user_home", return_value=self.home),
+                patch.object(agent_steps, "is_dry_run", return_value=False),
+                patch.object(agent_steps, "_run_as_login_user", return_value=subprocess.CompletedProcess(
+                    [], 0, "2.0.18\n", ""
+                )) as run,
+                patch.object(agent_steps, "_update_selected_agent_tools") as update,
+            ):
+                agent_steps.install_opencode(config)
+                update.assert_not_called()
+                self.assertEqual(run.called, not fresh and path == self.path)
 
 
 class OpenCodeDiagnosticsTests(unittest.TestCase):

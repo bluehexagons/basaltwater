@@ -114,8 +114,13 @@ A shell function alone cannot provide the executable T3 needs. If the
 version check fails, inspect the reported path as that user. Setup leaves
 an existing broken launcher in place for inspection.
 
-With `--opencode` and the managed Debian T3 service, setup checks that
-the service search path resolves the same OpenCode executable as setup.
+With `--opencode` and the managed Debian T3 service, setup refreshes an
+existing vendor OpenCode 1.x install in `~/.opencode/bin` before the
+context hook and T3 discovery. Its update record can therefore predate
+the service refresh. After setup check both tools with
+`basaltw agent doctor HOST USER --tool opencode --capability t3code`.
+
+Setup checks that the service and installer resolve the same OpenCode executable.
 If they differ, inspect competing installs in Node's bin directory,
 `~/.opencode/bin` and `~/.local/bin` before retrying. For OpenCode 1.x,
 setup runs `opencode models` in the target user's home before starting T3.

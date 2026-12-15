@@ -616,12 +616,16 @@ def _install_script_tool(
     if result.returncode != 0 or not _tool_available(config, command):
         raise RuntimeError(f"{label} installation failed")
 
-    freshly_installed = getattr(config, _FRESH_AGENT_TOOLS_ATTRIBUTE, None)
-    if not isinstance(freshly_installed, set):
-        freshly_installed = set()
-        setattr(config, _FRESH_AGENT_TOOLS_ATTRIBUTE, freshly_installed)
-    freshly_installed.add(command)
+    _mark_agent_current(config, command)
     print(f"  {label} installed")
+
+
+def _mark_agent_current(config: SetupConfig, command: str) -> None:
+    current = getattr(config, _FRESH_AGENT_TOOLS_ATTRIBUTE, None)
+    if not isinstance(current, set):
+        current = set()
+        setattr(config, _FRESH_AGENT_TOOLS_ATTRIBUTE, current)
+    current.add(command)
 
 
 def install_codex(config: SetupConfig) -> None:
@@ -757,6 +761,31 @@ def install_opencode(config: SetupConfig) -> None:
         command="opencode",
         label="OpenCode",
     )
+    if "t3code" not in (config.web_interfaces or []) or is_dry_run():
+        return
+    current = getattr(config, _FRESH_AGENT_TOOLS_ATTRIBUTE, None)
+    if isinstance(current, set) and "opencode" in current:
+        return
+
+    # The provider hook and its dependencies are version-specific. Refresh
+    # the existing vendor install before qualifying the hook and starting T3.
+    home = _user_home(config)
+    path = _tool_path(config, "opencode")
+    if path != os.path.join(home, ".opencode", "bin", "opencode") or not _path_within(path, home):
+        return
+    validate_filesystem_path(path)
+    try:
+        version = _run_as_login_user(
+            config.username, home, shlex.join([path, "--version"]),
+            check=False, capture_output=True, timeout=20, command_stdout_only=True,
+        )
+    except (TimeoutError, UnicodeError):
+        raise RuntimeError("OpenCode version check failed before update") from None
+    if version.returncode != 0:
+        raise RuntimeError("OpenCode version check failed before update")
+    if re.fullmatch(r"1\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?", (version.stdout or "").strip()):
+        _update_selected_agent_tools(config, ["opencode"])
+        _mark_agent_current(config, "opencode")
 
 
 def install_antigravity(config: SetupConfig) -> None:
@@ -806,18 +835,22 @@ def update_managed_agent_tools(config: SetupConfig) -> None:
         for tool in AGENT_UPDATE_TOOLS
         if tool in config.selected_agent_tools()
     ]
-    freshly_installed = getattr(config, _FRESH_AGENT_TOOLS_ATTRIBUTE, set())
-    if not isinstance(freshly_installed, set):
-        freshly_installed = set()
-    skipped = [tool for tool in requested if tool in freshly_installed]
-    selected = [tool for tool in requested if tool not in freshly_installed]
+    current = getattr(config, _FRESH_AGENT_TOOLS_ATTRIBUTE, set())
+    if not isinstance(current, set):
+        current = set()
+    skipped = [tool for tool in requested if tool in current]
+    selected = [tool for tool in requested if tool not in current]
     if skipped:
         print(
-            "  Skipping redundant agent update for tools installed in this setup: "
+            "  Skipping redundant agent update for tools already current in this setup: "
             + ", ".join(skipped)
         )
     if not selected:
         return
+    _update_selected_agent_tools(config, selected)
+
+
+def _update_selected_agent_tools(config: SetupConfig, selected: list[str]) -> None:
     if is_dry_run():
         print(
             "  [DRY-RUN] Would update managed agent tools: "
