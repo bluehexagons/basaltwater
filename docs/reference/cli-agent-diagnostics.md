@@ -169,6 +169,14 @@ Missing credential files are reported as sign-in reminders but do not make an
 otherwise installed tool unhealthy. A present Codex file also gets a non-secret
 freshness check; known invalid or refresh-overdue ChatGPT credentials make the
 Codex doctor result unhealthy.
+
+For OpenCode 1.x, `doctor --tool opencode` and `agent auth status HOST USER
+--tool opencode` distinguish nonempty Zen and Go API keys in the standard
+`auth.json`. These observations are advisory. Free models can appear without
+a file, and environment variables or an external server can supply different
+credentials. Neither check sends a prompt or confirms a plan. See the
+[T3 OpenCode check](../agents/t3-providers.md#opencode-through-t3).
+
 `--capability browser` additionally verifies managed launchers, MCP registration
 for installed compatible agents, and a local Chromium interaction/rendering
 smoke test.

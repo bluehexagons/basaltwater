@@ -82,6 +82,8 @@ PRs created through `gh` and each layer of a stack.
 
 ### Provider sign-in
 
+- **OpenCode.** See [Zen, free models and Go](#opencode-through-t3) for
+  provider discovery, account checks and an attended test.
 - **Claude Code.** Follow [Claude Code through T3](#claude-code-through-t3)
   for setup, account selection and an attended check.
 - **Antigravity.** Follow [Gemini through Antigravity](#gemini-through-antigravity)
@@ -100,6 +102,44 @@ PRs created through `gh` and each layer of a stack.
   requires permission to manage providers and reconnects the MCP server on
   that provider instance. [Codex MCP sign-in](https://github.com/pingdotgg/t3code/blob/v0.1.12/docs/user/providers-codex.md#sign-in-to-an-mcp-server)
   · [Claude MCP sign-in](https://github.com/pingdotgg/t3code/blob/v0.1.12/docs/user/providers-claude.md#sign-in-to-an-mcp-server)
+
+### OpenCode through T3
+
+Keep the existing flags and include `--opencode` on the full Linux setup
+command. `agent_code_vm` includes T3. Finish active turns before a refresh.
+Basaltwater uses the [OpenCode 1.x context hook](agent-context-cost.md#opencode-hook)
+from 1.19.0. T3 0.1.16 labels 1.x support limited. Avoid installing 2.x
+alongside it because 2.x migrates the shared database on first run.
+
+1. Run `basaltw agent doctor HOST USER --tool opencode --capability t3code`
+   from the controller. On the project environment open **Settings → Providers
+   → OpenCode**, enable the instance and leave **Server URL** empty for
+   T3's local server. If discovery fails, compare the executable and version
+   with the doctor result. Check any custom binary path or environment.
+2. On the target as the service user, inspect `opencode auth list` and
+   `opencode models opencode`. Free models can appear without a key.
+   To connect Zen or Go, run `opencode auth login` and choose **OpenCode**
+   or **OpenCode Go** as appropriate. Enter credentials only in the native
+   prompt. Check Go with `opencode models opencode-go`. The controller's
+   `agent auth login` command handles Codex.
+3. Choose **Refresh provider status** in T3 (**Refresh models** on mobile).
+   Reopen the project model picker. If the list stays stale, let the local
+   helper sit idle for 30 seconds and refresh again. Check project settings
+   for disabled providers. An external OpenCode server uses its own
+   configuration and credentials.
+4. In a disposable project start a **Supervised** OpenCode thread. Choose
+   `opencode/<model>` for Zen or `opencode-go/<model>` for a Go subscription.
+   For a free test, confirm the exact model in the
+   [current free list](https://opencode.ai/docs/console/models/#free-models).
+   Check data retention before sharing project context. Ask for a short
+   reply, then ask it to read the `basaltwater-t3code` skill. Check the
+   actual tool result and try a follow-up in the same thread.
+
+A free-tier client restriction on the first message means the request
+reached the provider. Check the selected route and current eligibility.
+Reinstalling T3 or copying another key cannot establish access. Keep any
+switch to a paid model or [Go plan](https://opencode.ai/docs/console/go/)
+explicit. [T3 OpenCode guide](https://github.com/pingdotgg/t3code/blob/v0.1.16/docs/user/providers-opencode.md)
 
 ### Claude Code through T3
 

@@ -13,12 +13,17 @@ from typing import Any, Optional
 from lib.agent_credentials import (
     codex_auth_warning,
     inspect_codex_auth_payload,
+    opencode_auth_summary,
 )
 from lib.ssh_utils import build_ssh_command, ssh_batch_mode, ssh_process_timeout
 from lib.tool_results import success, write_result
 
 
 AGENT_AUTH_TOOLS = ("gh", "codex", "claude", "opencode")
+OPENCODE_AUTH_ENVIRONMENT = (
+    "OPENCODE_API_KEY", "OPENCODE_AUTH_CONTENT", "OPENCODE_CONFIG",
+    "OPENCODE_CONFIG_DIR", "OPENCODE_CONFIG_CONTENT", "OPENCODE_SERVER_PASSWORD",
+)
 CLAUDE_AUTH_ENVIRONMENT = (
     'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL',
     'ANTHROPIC_CUSTOM_HEADERS', 'ANTHROPIC_PROFILE',
@@ -206,11 +211,15 @@ try:
 except OSError:
     pass
 
-if tool == 'codex' and credential['present']:
+if tool in ('codex', 'opencode') and credential['present']:
     try:
         sys.path.insert(0, '/opt/basaltwater')
-        from lib.agent_credentials import inspect_codex_auth_file
-        credential['details'] = inspect_codex_auth_file(credential_path)
+        if tool == 'codex':
+            from lib.agent_credentials import inspect_codex_auth_file
+            credential['details'] = inspect_codex_auth_file(credential_path)
+        else:
+            from lib.agent_credentials import inspect_opencode_auth_file
+            credential['details'] = inspect_opencode_auth_file(credential_path)
     except (ImportError, OSError, ValueError):
         credential['details'] = {{
             'status': 'unavailable',
@@ -221,6 +230,8 @@ authentication = None
 environment_overrides = []
 if tool == 'claude':
     environment_overrides = [name for name in {CLAUDE_AUTH_ENVIRONMENT!r} if os.environ.get(name)]
+if tool == 'opencode':
+    environment_overrides = [name for name in {OPENCODE_AUTH_ENVIRONMENT!r} if os.environ.get(name)]
 if tool == 'gh' and tool_path and credential['present']:
     result = subprocess.run(
         [tool_path, 'auth', 'status', '--hostname', {host_literal}],
@@ -400,6 +411,9 @@ def run_agent_auth_status(args: Any) -> int:
             auth_detail = "; authentication failed"
         if result.get("tool") == "claude":
             auth_detail += "; verify account and billing with /status in Claude Code"
+        if result.get("tool") == "opencode" and credential.get("present"):
+            auth_detail += "; " + opencode_auth_summary(credential.get("details", {}))
+        if result.get("tool") in ("claude", "opencode"):
             overrides = result.get("environment_overrides", [])
             if overrides:
                 auth_detail += "; environment overrides: " + ", ".join(overrides)

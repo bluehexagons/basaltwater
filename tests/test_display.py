@@ -39,6 +39,8 @@ class TestAgentDisplay(unittest.TestCase):
         for tools, t3 in (
             (["antigravity"], True),
             (["claude"], True),
+            (["opencode"], True),
+            (["opencode"], False),
             (["codex", "claude", "opencode", "antigravity"], True),
             (["codex"], True),
             (["antigravity"], False),
@@ -56,6 +58,11 @@ class TestAgentDisplay(unittest.TestCase):
                 self.assertEqual("refresh Codex provider status" in rendered, "codex" in tools)
                 self.assertEqual("Antigravity" in rendered, t3 and "antigravity" in tools)
                 self.assertEqual("Claude Code" in rendered, t3 and "claude" in tools)
+                self.assertEqual("OpenCode" in rendered, t3 and "opencode" in tools)
+                if t3 and "opencode" in tools:
+                    for hint in ("Settings → Providers → OpenCode", "Server URL", "opencode auth login",
+                                 "Refresh provider status", "opencode/", "opencode-go/", "Supervised"):
+                        self.assertIn(hint, rendered)
                 if t3 and "claude" in tools:
                     self.assertIn("Settings → Providers → Claude Code", rendered)
                     self.assertIn("~/.claude", rendered)

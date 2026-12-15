@@ -322,7 +322,7 @@ def print_service_access_summary(
     if "t3code" not in (config.web_interfaces or []):
         return
     tools = config.selected_agent_tools()
-    if not {"codex", "claude", "antigravity"}.intersection(tools):
+    if not {"codex", "claude", "opencode", "antigravity"}.intersection(tools):
         return
     print("T3 Code first connection:")
     if "claude" in tools:
@@ -331,6 +331,12 @@ def print_service_access_summary(
         print("  If sign-in is needed, choose Claude subscription or Anthropic Console")
         print("  in T3, or run claude auth login as the target user.")
         print("  Verify the account and billing with /status in Claude Code before testing.")
+    if "opencode" in tools:
+        print("  Enable Settings → Providers → OpenCode on the project environment.")
+        print("  Leave Server URL empty for the managed local server.")
+        print("  For Zen or Go sign-in, run opencode auth login as the target user.")
+        print("  Refresh provider status, then select opencode/ (Zen, including free")
+        print("  models) or opencode-go/ (Go). Verify access in a Supervised thread.")
     if "antigravity" in tools:
         print("  In Settings → Providers, select this environment and enable Antigravity.")
         print("  For Gemini, choose Google account and sign in through T3.")

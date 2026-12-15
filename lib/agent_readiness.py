@@ -149,6 +149,8 @@ def _sanitize_credential_status(value: Any) -> JSONDict:
             "access_token_expired",
             "refresh_token_present",
             "api_key_present",
+            "zen_api_key_present",
+            "go_api_key_present",
             "warnings",
         )
         if key in status

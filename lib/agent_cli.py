@@ -45,6 +45,8 @@ from lib.agent_credentials import (
     codex_auth_is_healthy,
     codex_auth_warning,
     inspect_codex_auth_file,
+    inspect_opencode_auth_file,
+    opencode_auth_summary,
 )
 from lib.ssh_utils import build_ssh_command, shell_join, ssh_batch_mode
 from lib.systemd_timers import format_timer_next_trigger
@@ -1052,6 +1054,8 @@ def inspect_agent_tools(tools: StrList, home: Optional[str] = None) -> list[JSON
             result["credential_healthy"] = codex_auth_is_healthy(
                 credential_status
             )
+        if tool == "opencode" and credential_present and credential_path:
+            result["credential_status"] = inspect_opencode_auth_file(credential_path)
         result["healthy"] = bool(result["version"]) and result.get("credential_healthy") is not False
         results.append(result)
     return results
@@ -3334,10 +3338,14 @@ def run_agent_command(args: argparse.Namespace) -> int:
             if credential is True:
                 print("      credentials: present")
                 credential_status = result.get("credential_status")
-                if isinstance(credential_status, dict):
+                if tool == "opencode" and isinstance(credential_status, dict):
+                    print(f"      {opencode_auth_summary(credential_status)}")
+                elif tool == "codex" and isinstance(credential_status, dict):
                     warning = codex_auth_warning(credential_status)
                     if warning:
                         print(f"      warning: {warning}")
+            elif tool == "opencode" and credential is False:
+                print("      No standard auth file. Free models may appear without a key.")
             elif credential is False:
                 print("      credentials: not found; run the tool to sign in")
             elif tool == "antigravity":

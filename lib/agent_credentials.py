@@ -171,6 +171,42 @@ def inspect_codex_auth_payload(
     }
 
 
+def inspect_opencode_auth_file(path: str) -> JSONDict:
+    """Check the two OpenCode 1.x API key slots without exposing other accounts."""
+    from lib.atomic_io import read_json_file
+
+    try:
+        data = read_json_file(path, max_bytes=MAX_AGENT_CREDENTIAL_BYTES)
+    except (OSError, ValueError):
+        return {"status": "invalid"}
+    if not isinstance(data, dict):
+        return {"status": "invalid"}
+
+    def has_key(provider: str) -> bool:
+        entry = data.get(provider)
+        if not isinstance(entry, dict) or entry.get("type") != "api":
+            return False
+        key = entry.get("key")
+        return isinstance(key, str) and bool(key.strip())
+
+    return {
+        "status": "unverified",
+        "zen_api_key_present": has_key("opencode"),
+        "go_api_key_present": has_key("opencode-go"),
+    }
+
+
+def opencode_auth_summary(details: JSONDict) -> str:
+    """Describe only standard-file evidence, independent of the selected T3 instance."""
+    if details.get("status") == "invalid":
+        return "OpenCode credential file is invalid or unreadable"
+    if details.get("status") != "unverified":
+        return "OpenCode key information unavailable"
+    zen = "present" if details.get("zen_api_key_present") is True else "absent"
+    go = "present" if details.get("go_api_key_present") is True else "absent"
+    return f"OpenCode file API keys: Zen {zen}, Go {go}. Model access unverified."
+
+
 def inspect_codex_auth_file(
     path: str,
     *,
@@ -236,4 +272,6 @@ __all__ = [
     "codex_auth_warning",
     "inspect_codex_auth_file",
     "inspect_codex_auth_payload",
+    "inspect_opencode_auth_file",
+    "opencode_auth_summary",
 ]

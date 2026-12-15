@@ -18,6 +18,11 @@ Only Basaltwater updates automatically maintain its readiness and rollback histo
 
 ## Additional providers
 
+- [OpenCode](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/t3-providers.md#opencode-through-t3)
+  — check the project environment and local binary or external server.
+  Refresh provider status after sign-in. Confirm Zen (`opencode/`) or Go
+  (`opencode-go/`) and the exact model. A free-tier rejection can occur
+  after discovery succeeds. Keep billing changes explicit.
 - [Codex](https://github.com/pingdotgg/t3code/blob/v0.1.10/docs/user/providers-codex.md) — check the selected instance's version, workspace settings, login,
   model and client support, including image tools. CLI login changes leave
   managed ChatGPT (Standard speed) intact. A shadow home shares config and
