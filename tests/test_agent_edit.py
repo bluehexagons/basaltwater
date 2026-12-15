@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
-from lib.edit_cli import _review_frames, build
+from lib.edit_cli import _check_delivery, _holds, _review_frames, build
 from lib.edit_plan import load_plan, probe
 
 
@@ -106,10 +106,70 @@ class EditTest(unittest.TestCase):
     def test_wrong_rate(self):
         spec = {"codec_type": "video", "duration_ts": 120, "time_base": "1/60",
                 "avg_frame_rate": "60/1", "r_frame_rate": "60/1"}
-        with patch("lib.edit_plan.command", return_value=json.dumps({"streams": [spec]})):
+        metadata = json.dumps({"streams": [spec]})
+        timing = "".join(f"{n},1\n" for n in range(120))
+        with patch("lib.edit_plan.command", side_effect=[metadata, timing, metadata]):
             self.assertEqual(probe(self.plan, 60)["video"]["frames"], 120)
             with self.assertRaises(ValueError):
                 probe(self.plan, 30)
+
+    def test_timestamps_in_presentation_order_and_tick_rounding(self):
+        spec = {"codec_type": "video", "duration_ts": 50, "time_base": "1/1000",
+                "avg_frame_rate": "60/1", "r_frame_rate": "60/1"}
+        metadata = json.dumps({"streams": [spec]})
+        for packets in ("0,17\n33,17\n17,16", "0,17\n17,16\n33,17"):
+            with patch("lib.edit_plan.command", side_effect=[metadata, packets]):
+                self.assertEqual(probe(self.plan, 60)["video"]["frames"], 3)
+        for packets in ("0,21\n21,12\n33,17", "0,17\n17,16\n17,17", "0,17\n17,16",
+                        "1,16\n17,16\n33,17", "0,17\n17,16\n33,18", "0,17\n17,N/A\n33,17"):
+            with patch("lib.edit_plan.command", side_effect=[metadata, packets]), self.assertRaises(ValueError):
+                probe(self.plan, 60)
+
+    def test_holds_include_end_of_video(self):
+        events = ("frame:12\nlavfi.freezedetect.freeze_start=0.1\n"
+                  "lavfi.freezedetect.freeze_end=0.3\nlavfi.freezedetect.freeze_start=0.8\n")
+        with patch("lib.edit_cli.command", return_value=events):
+            self.assertEqual(_holds(self.plan, 60, 60), [{"frame": 6, "frames": 12}, {"frame": 48, "frames": 12}])
+
+    def test_delivery_requires_1080p60_and_audio(self):
+        self.assertIn("1080p60", self.run_edit(delivery=True)["error"])
+        self.data["height"] = 1080
+        self.data["fps"] = 30
+        self.assertIn("1080p60", self.run_edit(delivery=True)["error"])
+        self.data["fps"] = 60
+        self.data["tracks"].pop()
+        self.assertIn("audio", self.run_edit(delivery=True)["error"])
+        self.assertFalse(self.out.exists())
+
+    def test_delivery_renders_from_project_and_checks_color(self):
+        self.data["height"] = 1080
+        streams = {
+            "video": {"frames": 9, "width": 1920, "height": 1080, "codec_name": "h264", "profile": "High",
+                      "pix_fmt": "yuv420p", "color_range": "tv", "color_space": "bt709", "color_transfer": "bt709",
+                      "color_primaries": "bt709", "field_order": "progressive"},
+            "audio": {"frames": 9, "codec_name": "aac", "profile": "LC", "sample_rate": "48000", "channels": 2},
+        }
+
+        def command(args, **options):
+            if "--render" in args:
+                home = Path(options["env"]["XDG_DATA_HOME"])
+                profile = ET.parse(home / "kdenlive/export/customprofiles.xml").find("profile")
+                self.assertEqual(profile.get("name"), args[args.index("--render-preset") + 1])
+                self.assertIn("vb=20M", profile.get("args"))
+                self.assertIn("colorspace=709", profile.get("args"))
+                self.assertEqual(args[-2:], [str(self.out / "draft.kdenlive"), str(self.out / "delivery.mp4")])
+                Path(args[-1]).touch()
+            elif args[-1].endswith(".png"):
+                (self.out / "cuts-01.png").touch()
+            return ""
+
+        with patch("lib.edit_cli.command", side_effect=command), patch("lib.edit_cli.probe", return_value=streams):
+            result = self.run_edit(delivery=True)
+        self.assertTrue(result["ok"] and result["delivery"] and result["rendered"] and result["verified"])
+        self.assertFalse((self.out / "preview.mp4").exists())
+        streams["video"]["color_space"] = "gbr"
+        with self.assertRaisesRegex(RuntimeError, "color_space"):
+            _check_delivery(streams)
 
     @patch("lib.edit_cli.command", side_effect=RuntimeError("verification failed"))
     def test_failed_verification_preserves_project(self, command):

@@ -102,10 +102,34 @@ def command(args: list[str], **options) -> str:
     return result.stdout
 
 
+def _check_timing(path: Path, fps: int, time_base: Fraction, frames: int) -> None:
+    # MP4's B-frames can be stored out of presentation order. Each timestamp
+    # must land on the nearest container tick to the zero-based frame grid.
+    raw = command(["ffprobe", "-v", "error", "-protocol_whitelist", "file", "-select_streams", "v:0",
+                   "-show_entries", "packet=pts,duration", "-of", "csv=p=0", str(path)],
+                  timeout=120, max_bytes=16 * 1024**2)
+    try:
+        packets = sorted(tuple(map(int, row.split(",")[:2])) for row in raw.splitlines() if row)
+    except ValueError as exc:
+        raise ValueError(f"Missing video timestamps or durations in {path.name}") from exc
+    step, scale = fps * time_base.numerator, time_base.denominator
+    if not 0 < step <= scale or len(packets) != frames or frames <= 0:
+        raise ValueError(f"Invalid time base or video packet count in {path.name}, expected {frames} frames")
+    previous = -1
+    for index, (pts, duration) in enumerate(packets):
+        if (pts <= previous or 2 * abs(pts * step - index * scale) > step
+                or duration <= 0 or abs(duration * step - scale) >= step):
+            raise ValueError(f"Expected constant {fps} fps in {path.name} at frame {index}, "
+                             f"got pts={pts} duration={duration} in {time_base}")
+        previous = pts
+
+
 def probe(path: Path, fps: int, *, decode: bool = False) -> dict:
     raw = command(["ffprobe", "-v", "error", "-protocol_whitelist", "file",
                    *(["-count_frames"] if decode else []), "-show_entries",
-                   "stream=codec_type,width,height,avg_frame_rate,r_frame_rate,duration_ts,time_base,nb_read_frames",
+                   "stream=codec_type,width,height,avg_frame_rate,r_frame_rate,duration_ts,time_base,nb_read_frames,"
+                   "codec_name,profile,pix_fmt,color_range,color_space,color_transfer,color_primaries,field_order,"
+                   "sample_rate,channels,bit_rate",
                    "-of", "json", str(path)], timeout=300 if decode else 30)
     streams = {}
     for stream in json.loads(raw).get("streams", []):
@@ -120,6 +144,8 @@ def probe(path: Path, fps: int, *, decode: bool = False) -> dict:
                 raise ValueError
         except (KeyError, ValueError, ZeroDivisionError) as exc:
             raise ValueError(f"Expected known duration and project video rate in {path.name}") from exc
+        if kind == "video":
+            _check_timing(path, fps, Fraction(stream["time_base"]), frames)
         streams[kind] = dict(stream, frames=frames)
     return streams
 

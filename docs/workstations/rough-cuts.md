@@ -51,8 +51,12 @@ python3 -m lib.edit_cli edit.json --output draft-02 --verify
 - Input paths are absolute or relative to the plan. Use regular, self-contained
   MP4, WAV, FLAC or Ogg files with known stream durations and at most one stream
   of each kind. Prepare constant-rate clips starting at zero, at the project rate
-  (24, 25, 30, 50 or 60 fps). The probe checks nominal and average rates, not
-  every timestamp. Use a 720 or 1080 height for 16:9 progressive SDR.
+  (24, 25, 30, 50 or 60 fps). The probe checks nominal and average rates,
+  then orders video packets by presentation time. Timestamps must be within
+  half a container tick of each frame boundary and durations within one tick.
+  A missing timestamp, duplicate or gap fails before editing. The same checks
+  apply to exports alongside a decoded picture count. Use a 720 or 1080 height
+  for 16:9 progressive SDR.
 - Limit plans to 1 MiB, 16 nonempty tracks, 256 clips, 600 seconds, 1024 unique
   marker positions and 8 GiB of sources. End the last picture with the timeline.
   Track names and marker labels allow 128 characters. Markers are optional.
@@ -69,7 +73,18 @@ python3 -m lib.edit_cli edit.json --output draft-02 --verify
   grids. Read `review.json` for the marker labels and frame at each tile,
   left to right. The grids include every marker and the first, middle and
   last frames of each picture cut in timeline order, merging duplicates.
-  Review motion and sound in the preview too.
+  The `holds` list identifies near-static spans by starting frame and length.
+  FFmpeg samples at 320×180 with a −55 dB threshold for 100 ms. Inspect these
+  at speed. Intentional pauses and still titles are common. Shorter duplicates
+  or changes in a small area can escape this heuristic. Review sound too.
+- For a 1920×1080 60 fps project with audio, replace `--render` with
+  `--delivery`. This verifies the project and renders `delivery.mp4` directly
+  from the timeline with a temporary private Kdenlive preset. It targets
+  20 Mb/s H.264 High, 30-frame GOP, two B-frames, progressive limited-range
+  Rec.709 4:2:0, fast start and stereo 48 kHz AAC-LC at 384 kb/s.
+  Bitrates vary with content. Check `review.json` for the measured streams,
+  holds and cut sheets. Use native 1080p SDR sources and inspect the color,
+  motion and mix. Output tags alone cannot correct mismatched inputs.
 - Open `draft.kdenlive` to continue editing. Import `markers.json` in the
   timeline Markers view. Kdenlive 26.12.0's verifier rejected an otherwise
   identical project containing embedded timeline guides. Retest that version

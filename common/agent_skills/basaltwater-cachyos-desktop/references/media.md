@@ -78,7 +78,10 @@ For a scripted rough cut from trusted local media, use
 The [edit list guide](https://github.com/bluehexagons/basaltwater/blob/main/docs/workstations/rough-cuts.md)
 defines tracks, frame trims and markers. Keep the whole project directory,
 review the cut sheets and preview, and make revisions in fresh directories.
-Preserve any human edits to the native project.
+Preserve any human edits to the native project. For 1080p60 SDR with audio,
+use `--delivery` in place of `--render` to export directly from the timeline.
+Check the per-frame timing result, inspect `holds` in `review.json` for
+unexpected freezes and listen to the exported mix.
 
 For bounded offline metadata, timestamped frame/contact sheets and audio
 measurements, use `basaltw-media` or `python3 -m lib.media_cli` from a checkout.
