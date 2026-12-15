@@ -25,6 +25,21 @@ Credential pulling is removed; do not share rotating subscription tokens
 between VMs. `auth set` remains for explicit file imports for other tools,
 including `--tool gh --active` or a protected `--file`.
 
+## OpenCode Console
+
+Check `opencode auth list --standalone` as the provider user on OpenCode 2.
+For requested browser sign-in run
+`opencode auth login opencode --method device --standalone`. The user approves
+the matching code on the Console. Keep credentials private. Confirm the
+saved login with `basaltw agent doctor --tool opencode`.
+
+Free Zen models can work signed out. An expired API key can block them.
+With authorization use `opencode auth logout opencode --standalone` to
+select just that account before reconnecting. An expired key needs replacement
+if API-key access is required. Leave other accounts intact. After migration
+the database is authoritative and the old `auth.json` can be stale. Never
+copy the database or export credentials to diagnose access.
+
 ## Private input in T3 sessions
 
 When the active T3 tool supports it, use `request_secret` for needed private

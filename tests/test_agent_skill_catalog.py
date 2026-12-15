@@ -59,6 +59,23 @@ class SkillCatalogTests(unittest.TestCase):
         self.assertEqual(self.status(2), "current")
         self.execute.assert_not_called()
 
+    def test_opencode_overrides_are_reported_without_reading_or_replacing_personal_skills(self) -> None:
+        self.install()
+        root = self.home / ".config/opencode/skills"
+        root.mkdir(parents=True)
+        for override in (root / (self.source.name + ".md"), root / self.source.name / "SKILL.md"):
+            override.parent.mkdir(exist_ok=True)
+            override.write_text("private-fixture")
+            with patch.object(catalog, "_read", wraps=catalog._read) as read:
+                row = catalog.inspect_skill_catalogs(str(self.home))["catalogs"][0]["skills"][0]
+            self.assertTrue(row["opencode_global_override"])
+            self.assertEqual(row["status"], "current")
+            self.assertFalse(any(root in call.args[0].parents for call in read.call_args_list))
+            override.unlink()
+        override.symlink_to("/unreadable")
+        row = catalog.inspect_skill_catalogs(str(self.home))["catalogs"][0]["skills"][0]
+        self.assertIsNone(row["opencode_global_override"])
+
     def test_delivered_content_identity_and_legacy_revision_are_separate(self) -> None:
         destination = self.install()
         def provenance():

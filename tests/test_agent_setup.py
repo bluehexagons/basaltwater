@@ -165,6 +165,26 @@ class TestAgentPayloadPreparation(unittest.TestCase):
                 "opencode.jsonc", "cli.json", "plugins", "plugins/personal.js",
             })
 
+    def test_opencode_does_not_shadow_refreshed_bundles_with_controller_copies(self):
+        config = SetupConfig(host="agent.example", username="agent", system_type="agent_vm",
+                             agent_tools=["opencode"], copy_agent_config=True, git_identity_source="none")
+        with tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory() as payload, \
+                patch.dict(os.environ, {"HOME": home, "SUDO_USER": ""}):
+            skills = Path(home, ".config/opencode/skills")
+            old = skills / "nested/basaltwater-t3code"
+            old.mkdir(parents=True)
+            marker = "---\nname: basaltwater-t3code\nmetadata:\n  managed-by: basaltwater\n---\nstale"
+            (old / "SKILL.md").write_text(marker)
+            (old / "stale.md").write_text("stale")
+            (skills / "basaltwater-t3code.md").write_text(marker)
+            personal = skills / "personal"
+            personal.mkdir()
+            (personal / "SKILL.md").write_text("Personal notes\nmanaged-by: basaltwater")
+            prepare_agent_payload(config, payload)
+            target = Path(payload, "config/opencode/skills")
+            self.assertEqual([p.relative_to(target).as_posix() for p in target.rglob("*.md")], ["personal/SKILL.md"])
+            self.assertTrue((old / "SKILL.md").exists())
+
     def test_opencode_config_skips_credential_overrides_without_disclosing_values(self):
         config = SetupConfig(
             host="agent.example", username="agent", system_type="agent_vm",
@@ -174,6 +194,10 @@ class TestAgentPayloadPreparation(unittest.TestCase):
             ("opencode.jsonc", '{// test\n"provider":{"opencode-go":{"options":{"apiKey":"private-fixture",}}}}'),
             ("opencode.json", '{"mcp":{"example":{"environment":{"OPENCODE_API_KEY":"private-fixture"}}}}'),
             ("config.json", '{"provider":{"opencode":{"options":{"baseURL":"private-fixture"}}}}'),
+            ("config.json", '{"provider":{"example":{"api":"private-fixture"}}}'),
+            ("opencode.json", '{"providers":{"example":{"settings":{"tls":{"key":"private-fixture"}}}}}'),
+            ("opencode.json", '{"providers":{"example":{"identities":[{"command":["private-fixture"]}]}}}'),
+            ("opencode.jsonc", '{"plugins":[["example",{"passphrase":"private-fixture"}]]}'),
         ):
             with self.subTest(filename=filename), tempfile.TemporaryDirectory() as home, \
                     tempfile.TemporaryDirectory() as payload, patch.dict(os.environ, {"HOME": home, "SUDO_USER": ""}):

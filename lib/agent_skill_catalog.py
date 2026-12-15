@@ -96,6 +96,19 @@ def _is_reference(name: str) -> bool:
     return name.startswith("references/") and name.lower().endswith(".md")
 
 
+def _opencode_override(home: str, name: str, uid: int) -> bool | None:
+    """Check common higher-priority global paths without reading personal skills."""
+    directory = Path(home) / ".config/opencode/skills"
+    try:
+        for path in (directory / f"{name}.md", directory / name / "SKILL.md"):
+            check_skill_path(path, uid)
+            if path.is_file():
+                return True
+    except (OSError, RuntimeError, ValueError):
+        return None
+    return False
+
+
 def _bundle_digest(files: dict[str, tuple[bytes, int]]) -> str:
     """Identify compared bundle bytes and delivery modes, independent of paths."""
     return _digest(json.dumps([
@@ -193,6 +206,8 @@ def inspect_skill_catalogs(home: str, *, names: Collection[str] | None = None) -
             entries.append({"name": name, "path": str(destination / "SKILL.md"), "status": status,
                             "provenance": provenance,
                             "instruction_footprint": _footprint(entrypoint_size, references_size)})
+            if "opencode" in providers:
+                entries[-1]["opencode_global_override"] = _opencode_override(home, name, uid)
         catalogs.append({"path": str(root), "providers": list(providers), "skills": entries,
                          "instruction_footprint": _sum_footprints([entry["instruction_footprint"] for entry in entries])})
     return {

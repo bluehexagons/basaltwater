@@ -351,11 +351,15 @@ file appear. Missing configuration is skipped.
 
 For OpenCode, setup copies global JSON and JSONC settings, `AGENTS.md`,
 agents, modes, commands, skills, themes, tools and personal plugins.
+The transfer skips managed skill bundles under `~/.config/opencode/skills`
+so old controller copies cannot override the refreshed shared catalog.
+Check [personal overrides](agent-skill-access.md#opencode-2-overrides) on existing targets.
 Generated dependencies, package files, managed context plugin state,
 `auth.json`, `.npmrc` and `.env` files stay on the controller. Check custom
 plugin dependencies on the target. Setup skips a settings file and warns
-when it detects credential fields, headers, base URL overrides or embedded
-environment settings. It removes OpenCode key, auth, server password and
+when it detects credential fields, headers, provider endpoints, TLS settings,
+identity overrides or embedded environment settings.
+It removes OpenCode key, auth, server password and
 config overrides from the setup transport environment. Use the
 [target sign-in and model checks](t3-providers.md#opencode-through-t3)
 for Zen and Go. Legacy OpenCode file rotation replaces the entire

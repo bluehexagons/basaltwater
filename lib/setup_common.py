@@ -687,7 +687,9 @@ def _local_user_home() -> str:
     return os.path.expanduser("~")
 
 
-def _copy_existing_path(source: str, destination: str, *, exclude: tuple[str, ...] = ()) -> bool:
+def _copy_existing_path(
+    source: str, destination: str, *, exclude: tuple[str, ...] = (), skip_managed_skills: bool = False,
+) -> bool:
     if not os.path.lexists(source):
         return False
     if os.path.islink(source):
@@ -705,6 +707,8 @@ def _copy_existing_path(source: str, destination: str, *, exclude: tuple[str, ..
                     raise ValueError(
                         f"Refusing to stage symlinked source path: {path}"
                     )
+                if skip_managed_skills and _managed_opencode_skill(path, directory == source):
+                    ignored.add(name)
             return list(ignored)
 
         shutil.copytree(
@@ -1119,6 +1123,21 @@ _OPENCODE_LOCAL_FILES = (
 )
 
 
+def _managed_opencode_skill(path: str, top_level: bool) -> bool:
+    """Keep old managed copies out of the higher-priority OpenCode skill path."""
+    from lib.agent_skill_bundles import managed_entrypoint
+
+    if os.path.isdir(path):
+        entry = os.path.join(path, "SKILL.md")
+    elif top_level and path.endswith(".md"):
+        entry = path
+    else:
+        return False
+    if not os.path.isfile(entry) or os.path.islink(entry) or os.stat(entry).st_size > 256 * 1024:
+        return False
+    return managed_entrypoint(read_regular_file(entry, max_bytes=256 * 1024, label="OpenCode skill"))
+
+
 def _stage_opencode_settings(source: str, destination: str) -> bool:
     """Keep inline provider credentials and endpoint overrides on the controller."""
     if not os.path.lexists(source):
@@ -1127,21 +1146,24 @@ def _stage_opencode_settings(source: str, destination: str) -> bool:
         raise ValueError(f"Refusing to stage symlinked source path: {source}")
     content = read_regular_file(source, max_bytes=DEFAULT_JSON_MAX_BYTES, label="OpenCode settings")
     settings = parse_opencode_config(content.decode("utf-8"))
-    pending = [settings]
+    pending: list[object] = [settings]
     while pending:
         entry = pending.pop()
+        if isinstance(entry, list):
+            pending.extend(entry)
+            continue
+        if not isinstance(entry, dict):
+            continue
         for name, value in entry.items():
             key = name.lower().replace("_", "").replace("-", "")
-            if key in {"baseurl", "headers", "authorization", "auth", "environment"} or key.endswith(
-                ("apikey", "token", "secret", "password")
-            ):
+            if key in {
+                "api", "baseurl", "headers", "authorization", "auth", "environment", "tls", "identity", "identities",
+            } or key.endswith(("apikey", "token", "secret", "password", "passphrase")):
                 print(f"  Warning: Skipping OpenCode {os.path.basename(source)} with credential or provider "
                       "overrides. Review settings and connect on the target.")
                 return False
-            if isinstance(value, dict):
+            if isinstance(value, (dict, list)):
                 pending.append(value)
-            elif isinstance(value, list):
-                pending.extend(item for item in value if isinstance(item, dict))
     _copy_existing_path_value(content, destination)
     return True
 
@@ -1172,7 +1194,9 @@ def _stage_active_agent_config(config: SetupConfig, payload_dir: str, local_home
                 staged = _stage_opencode_settings(source, target) or staged
             else:
                 exclude = _OPENCODE_LOCAL_FILES if tool == "opencode" else ()
-                staged = _copy_existing_path(source, target, exclude=exclude) or staged
+                staged = _copy_existing_path(
+                    source, target, exclude=exclude, skip_managed_skills=tool == "opencode" and name == "skills",
+                ) or staged
         if staged:
             print(f"  Staged {tool} config")
 

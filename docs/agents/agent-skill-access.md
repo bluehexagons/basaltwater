@@ -17,6 +17,17 @@ After [authorized refresh](agent-skill-maintenance.md#reconciliation-and-ownersh
 use **Restart agent session** in T3 after the turn ends for a stale thread.
 Leave the service running.
 
+### OpenCode 2 overrides
+
+The shared catalog's `opencode_global_override` flag checks for the same ID at
+`~/.config/opencode/skills/ID.md` or `~/.config/opencode/skills/ID/SKILL.md`
+without reading either personal file. True indicates a potential override,
+null indicates an unsafe or inaccessible path. A current managed bundle can
+still be hidden. Check grouped directories, project `.opencode/skills`, explicit
+skill sources and policies separately. OpenCode gives `.agents/skills` priority
+over `.claude/skills`. See [skill precedence](https://opencode.ai/docs/skills/)
+and [T3 verification](t3-providers.md#opencode-through-t3).
+
 ## Linux inventory
 
 ```bash

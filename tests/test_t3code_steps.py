@@ -2494,6 +2494,7 @@ class T3CodeWebTest(unittest.TestCase):
             workspace = os.path.join(home, "repos")
             os.makedirs(workspace)
             binary = self._write_upstream_runtime(home)
+            sequence = []
             admin_pair_script = os.path.join(
                 os.path.dirname(os.path.dirname(__file__)),
                 "common",
@@ -2506,9 +2507,9 @@ class T3CodeWebTest(unittest.TestCase):
                 patch("common.t3code_steps._configure_firewall"),
                 patch(
                     "common.t3code_steps._install_t3_service",
-                    return_value=binary,
+                    side_effect=lambda *args, **kwargs: sequence.append("service") or binary,
                 ) as install_service,
-                patch("common.t3code_steps._ensure_t3_agent_skill", return_value=False),
+                patch("common.t3code_steps._ensure_t3_agent_skill", side_effect=lambda _: sequence.append("skills")),
                 patch("common.t3code_steps._remove_connect_restart_units"),
                 patch("common.t3code_steps._remove_device_pairing") as remove_portal,
                 patch("common.t3code_steps._remove_t3_https"),
@@ -2525,6 +2526,7 @@ class T3CodeWebTest(unittest.TestCase):
                 )
 
             install_service.assert_called_once()
+            self.assertEqual(sequence, ["skills", "service"])
             remove_portal.assert_called_once_with()
             self.assertTrue(install_service.call_args.kwargs["refresh"])
 

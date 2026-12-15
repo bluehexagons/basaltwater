@@ -16,13 +16,32 @@ basaltw agent doctor --tool codex --capability t3code --capability host --record
 
 Only Basaltwater updates automatically maintain its readiness and rollback history.
 
+## OpenCode through T3
+
+Run `basaltw agent doctor --tool opencode --capability t3code` on the project
+environment. Compare the running service, executable and version with **Settings
+→ Providers → OpenCode**. Leave Server URL empty for the local helper.
+Full setup with `--opencode` handles the managed Linux 1.x to 2.x migration.
+An ordinary CLI update stays on its channel and leaves skills unchanged.
+
+- [Sign-in](../../basaltwater-agent-operations/references/credentials.md#opencode-console)
+  and model access are separate. Refresh provider status after account
+  changes. Confirm the exact Zen (`opencode/`) or Go (`opencode-go/`) route.
+  Keep billing changes explicit.
+- For an authorized test use a supervised scratch thread. Ask for a short
+  response, then request the native `skill` tool for `basaltwater-t3code`.
+  Check the tool output against the installed entrypoint. A model list alone
+  cannot confirm a working turn.
+- From a checkout run `basaltw agent manifest . --capability skills --json`.
+  OpenCode 2 reads `~/.agents/skills` ahead of `~/.claude/skills`. A personal
+  `~/.config/opencode/skills` entry, a project `.opencode/skills` bundle or an
+  explicit skills source can override it. Check skill policies too. Preserve
+  personal overrides. Reload a stale agent session after its turn finishes.
+
+[Provider checks and recovery](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/t3-providers.md#opencode-through-t3)
+
 ## Additional providers
 
-- [OpenCode](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/t3-providers.md#opencode-through-t3)
-  — check the project environment and local binary or external server.
-  Refresh provider status after sign-in. Confirm Zen (`opencode/`) or Go
-  (`opencode-go/`) and the exact model. A free-tier rejection can occur
-  after discovery succeeds. Keep billing changes explicit.
 - [Codex](https://github.com/pingdotgg/t3code/blob/v0.1.10/docs/user/providers-codex.md) — check the selected instance's version, workspace settings, login,
   model and client support, including image tools. CLI login changes leave
   managed ChatGPT (Standard speed) intact. A shadow home shares config and

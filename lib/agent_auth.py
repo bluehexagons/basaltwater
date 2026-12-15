@@ -8,6 +8,7 @@ import os
 import re
 import shlex
 import subprocess
+from pathlib import Path
 from typing import Any, Optional
 
 from lib.agent_credentials import (
@@ -107,10 +108,17 @@ def _read_credential(
     return payload
 
 
+def _remote_opencode_probe(tool: str) -> str:
+    """Use the controller's probe even when the target predates Console sign-in."""
+    if tool != "opencode":
+        return ""
+    return Path(__file__).with_name("opencode_credentials.py").read_text(encoding="utf-8")
+
+
 def _remote_set_script(tool: str, git_host: str) -> str:
     path_literal = json.dumps(_AUTH_PATHS[tool])
     host_literal = json.dumps(git_host)
-    return f"""
+    return f"""{_remote_opencode_probe(tool)}
 import json, os, shutil, subprocess, sys, tempfile
 
 relative_path = {path_literal}
@@ -138,8 +146,6 @@ def ensure_directory(path):
 
 ensure_directory(parent)
 if {json.dumps(tool)} == 'opencode' and os.path.lexists(os.path.join(parent, 'opencode.db')):
-    sys.path.insert(0, '/opt/basaltwater')
-    from lib.agent_credentials import inspect_opencode_database
     if inspect_opencode_database(destination) is not None:
         sys.exit(42)
 if os.path.lexists(destination) and (
@@ -194,7 +200,7 @@ print(json.dumps({{'path': destination, 'present': True, 'authentication': authe
 def _remote_status_script(tool: str, git_host: str) -> str:
     path_literal = json.dumps(_AUTH_PATHS[tool])
     host_literal = json.dumps(git_host)
-    return f"""
+    return f"""{_remote_opencode_probe(tool)}
 import json, os, shutil, subprocess, sys, time
 
 tool = {json.dumps(tool)}
@@ -223,14 +229,14 @@ if tool == 'opencode' or (tool == 'codex' and credential['present']):
             from lib.agent_credentials import inspect_codex_auth_file
             credential['details'] = inspect_codex_auth_file(credential_path)
         else:
-            from lib.agent_credentials import inspect_opencode_auth_file, inspect_opencode_database
             database = inspect_opencode_database(credential_path)
             if database is not None:
-                present = (database.get('console_oauth_present') or database.get('zen_api_key_present')
-                           or database.get('go_api_key_present'))
+                present = bool(database.get('console_oauth_present') or database.get('zen_api_key_present')
+                               or database.get('go_api_key_present'))
                 credential = {{'path': os.path.join(os.path.dirname(credential_path), 'opencode.db'),
                               'present': present, 'details': database}}
             elif credential['present']:
+                from lib.agent_credentials import inspect_opencode_auth_file
                 credential['details'] = inspect_opencode_auth_file(credential_path)
     except (ImportError, OSError, ValueError):
         credential['details'] = {{

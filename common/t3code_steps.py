@@ -2351,6 +2351,9 @@ def install_t3code_web(config: SetupConfig) -> None:
         opencode_path = _tool_path(config, "opencode")
         if not opencode_path:
             raise RuntimeError("T3 Code needs the selected OpenCode executable in the target user's PATH")
+    # A first provider scan can start during service setup. Publish the
+    # selected bundles before discovery and before changing a running service.
+    _ensure_t3_agent_skill(config)
     _configure_firewall(config, port, host)
 
     os.makedirs(workspace, mode=0o755, exist_ok=True)
@@ -2389,7 +2392,6 @@ def install_t3code_web(config: SetupConfig) -> None:
     os.chown(t3_cli_wrapper, account.pw_uid, account.pw_gid)
     _install_t3_cli_launcher(home, account.pw_uid, account.pw_gid)
     os.chown(workspace, account.pw_uid, account.pw_gid)
-    _ensure_t3_agent_skill(config)
 
     if config.device_pairing_providers:
         _configure_device_pairing(config, home, t3_cli_wrapper, host, port)

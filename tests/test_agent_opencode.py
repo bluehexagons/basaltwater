@@ -287,9 +287,10 @@ class OpenCodeDiagnosticsTests(unittest.TestCase):
             redirect_stdout(io.StringIO()) as output,
         ):
             local, = agent_cli.inspect_agent_tools(["opencode"])
-            exec(agent_auth._remote_status_script("opencode", "github.com"), {})
-            with self.assertRaises(SystemExit) as error:
-                exec(agent_auth._remote_set_script("opencode", "github.com"), {})
+            with patch.dict(sys.modules, {"lib.agent_credentials": None}):
+                exec(agent_auth._remote_status_script("opencode", "github.com"), {})
+                with self.assertRaises(SystemExit) as error:
+                    exec(agent_auth._remote_set_script("opencode", "github.com"), {})
         self.assertEqual(error.exception.code, 42)
         remote = json.loads(output.getvalue())
         self.assertEqual(remote["credential"]["details"], _sanitize_tool(local)["credential_status"])
@@ -317,7 +318,8 @@ class OpenCodeDiagnosticsTests(unittest.TestCase):
                 redirect_stdout(io.StringIO()) as output,
             ):
                 local, = agent_cli.inspect_agent_tools(["opencode"])
-                exec(agent_auth._remote_status_script("opencode", "github.com"), {})
+                with patch.dict(sys.modules, {"lib.agent_credentials": None}):
+                    exec(agent_auth._remote_status_script("opencode", "github.com"), {})
             remote = json.loads(output.getvalue())
             self.assertIs(local["credential"], expected)
             self.assertIs(remote["credential"]["present"], expected)
