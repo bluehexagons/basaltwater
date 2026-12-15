@@ -286,6 +286,7 @@ def extend_agent_steps(config: SetupConfig, steps: list[tuple[str, StepFunc]]) -
     )
     from common.agent_security_steps import configure_codex_security_policy
     from common.agent_context_steps import configure_agent_context_defaults
+    from common.agent_session_steps import configure_secret_service, configure_t3_power
     from common.t3code_steps import disable_t3code_web, install_t3code_web, remove_device_pairing
     from lib.agent_skill_bundles import SKILL_AGENT_TOOLS
 
@@ -307,6 +308,7 @@ def extend_agent_steps(config: SetupConfig, steps: list[tuple[str, StepFunc]]) -
         steps.append(("Installing OpenCode", install_opencode))
 
     if config.install_antigravity:
+        steps.append(("Checking desktop Secret Service for Antigravity", configure_secret_service))
         steps.append(("Installing Google Antigravity CLI", install_antigravity))
 
     # Git must be installed before payload seeding configures its identity/helper.
@@ -357,7 +359,8 @@ def extend_agent_steps(config: SetupConfig, steps: list[tuple[str, StepFunc]]) -
             )
         )
 
-    if "t3code" in (config.web_interfaces or []):
+    install_t3 = "t3code" in (config.web_interfaces or [])
+    if install_t3:
         steps.append(("Installing T3 Code web interface", install_t3code_web))
     elif config.disable_web_interface:
         steps.append(("Disabling managed T3 Code", disable_t3code_web))
@@ -372,6 +375,9 @@ def extend_agent_steps(config: SetupConfig, steps: list[tuple[str, StepFunc]]) -
     )
     if agent_workload:
         steps.append(("Reconciling agent storage", reconcile_agent_storage))
+
+    if install_t3 or config.disable_web_interface:
+        steps.append(("Reconciling the T3 Code keep-awake default", configure_t3_power))
 
     # Run the agent updater after T3 and storage reconciliation so its
     # post-update readiness record observes the complete setup state.

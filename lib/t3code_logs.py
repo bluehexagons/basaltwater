@@ -8,12 +8,14 @@ import os
 import re
 import stat
 
-from lib.atomic_io import parse_json
+from lib.atomic_io import DEFAULT_JSON_MAX_BYTES, parse_json, read_json_file
+from lib.setup_directories import directory_fd
 from lib.types import JSONDict
 from lib.validation import validate_filesystem_path, validate_network_ip
 
 
 _TAIL_BYTES = 64 * 1024
+_POLICY_DIR = "/etc/t3code"
 
 
 def _log_lines(home: str, name: str) -> list[bytes]:
@@ -37,6 +39,38 @@ def _log_lines(home: str, name: str) -> list[bytes]:
         return []
 
 
+def _keep_awake_turned_off(home: str) -> bool:
+    """An explicit live opt-out can leave old denials in an otherwise quiet log."""
+    try:
+        with directory_fd(os.path.join(home, ".t3", "userdata")) as directory:
+            fd = os.open("settings.json", os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=directory)
+            try:
+                info = os.fstat(fd)
+                if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_nlink != 1:
+                    return False
+                data = os.read(fd, DEFAULT_JSON_MAX_BYTES + 1)
+            finally:
+                os.close(fd)
+        if len(data) > DEFAULT_JSON_MAX_BYTES:
+            return False
+        settings = parse_json(data)
+        if not isinstance(settings, dict) or settings.get("keepAwakeWhileAgentsWork") is not False:
+            return False
+        # A locked machine setting takes precedence over the user's saved value.
+        try:
+            with directory_fd(_POLICY_DIR) as directory:
+                policy = read_json_file("policy.json", dir_fd=directory)
+        except FileNotFoundError:
+            return True
+        entries = policy.get("settings", {}) if isinstance(policy, dict) else None
+        if not isinstance(entries, dict):
+            return False
+        power = entries.get("keepAwakeWhileAgentsWork", {})
+        return isinstance(power, dict) and (power.get("locked") is not True or power.get("value") is False)
+    except (OSError, ValueError):
+        return False
+
+
 def repeated_sleep_denials(home: str) -> bool:
     """Only count access denials from T3's own keep-awake retry messages."""
     denials = 0
@@ -52,7 +86,7 @@ def repeated_sleep_denials(home: str) -> bool:
         elif pending and b"KeepAwakeInhibitorExited:" in line and b"Failed to inhibit: Access denied" in line:
             denials += 1
             pending = False
-    return denials >= 2
+    return denials >= 2 and not _keep_awake_turned_off(home)
 
 
 def _registration(start: str, end: str, output: str, ipv6_failed: bool) -> JSONDict | None:

@@ -180,14 +180,30 @@ restore automatic transport selection.
 
 #### Sleep inhibition on headless hosts
 
-T3 can ask the host to stay awake during active work. If the service account
-repeatedly receives access denials, doctor warns even when local HTTP and
-Connect are healthy. On an always-on VM where sleep prevention is unnecessary,
-the environment owner can turn off **Keep awake while agents work** under
-**Settings → Maintenance**. Otherwise review the host's sleep policy with
-its administrator. Basaltwater leaves those permissions and preferences intact.
-Earlier denials can remain visible until a successful inhibition, a new
-service start, or log turnover.
+During full Debian T3 setup, Basaltwater defaults **Keep awake while agents
+work** to off in containers and on VMs where logind reports `IdleAction=ignore`.
+Physical machines and VMs with other idle actions retain T3's native default.
+An unreadable idle action leaves the current configuration alone. Check the
+target as the service user.
+
+```bash
+busctl --system get-property org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager IdleAction
+t3 policy show
+```
+
+Setup validates the unlocked machine default with the selected T3 runtime
+before installing `/etc/t3code/policy.json`. It preserves existing administrator
+policy and user settings. When the target no longer qualifies or managed T3
+is disabled, setup removes only its unchanged policy. Policies take effect
+at the next T3 start, normally the final setup reload. See
+[T3 managed policy](https://github.com/pingdotgg/t3code/blob/v0.1.16/docs/user/managed-policy.md).
+
+An idle action of `ignore` still allows other sleep triggers. Check desktop
+power settings separately. Override the default under **Settings → Maintenance**
+if the guest needs to stay awake. Setup leaves logind and inhibitor permissions
+alone. Repeated access denials are advisory even when local HTTP and Connect
+are healthy. Turning the setting off can leave one last retry during T3's
+release grace period. Doctor ignores historical denials after a saved opt-out.
 [T3 power settings](https://github.com/pingdotgg/t3code/blob/v0.1.16/docs/user/diagnostics.md#background-activity-and-power)
 
 ### Runtime updates and recovery

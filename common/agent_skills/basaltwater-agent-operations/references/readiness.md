@@ -26,7 +26,8 @@ basaltw agent doctor --capability development --tool codex --json
 | Finding | Action |
 | --- | --- |
 | Browser | Check [Playwright](playwright.md) only where configured. |
-| T3 cannot prevent sleep | Check service evidence. Leave [power policy](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/t3-service.md#sleep-inhibition-on-headless-hosts) to the owner. |
+| T3 cannot prevent sleep | Compare `t3 policy show` with the environment's Maintenance setting and [VM defaults](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/t3-service.md#sleep-inhibition-on-headless-hosts). Preserve host permissions. |
+| Antigravity reports file fallback | Check [Secret Service and the login keyring](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/agent-authentication.md#linux-keyring-for-antigravity) in the CLI session. Doctor checks the binary independently of credential storage. |
 | `node_pnpm_missing` or direct pnpm 12 `Exec format error` despite a Bash version | Update Basaltwater and rerun authorized saved setup. Verify Node, npm and pnpm together. Setup allows pnpm's own install scripts and checks direct launch. |
 | Optional Go, Godot, Node or native toolchain | Only a broken selected baseline fails readiness. `--game-dev` selects compilers, tools and headers without desktop or SDL. For `native.project_bootstrap_required` [build project versions](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/project-native-builds.md) of SDL3 and SDL3_image. |
 

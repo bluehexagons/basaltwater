@@ -191,9 +191,41 @@ browser, and paste Google's one-time code into the same terminal. Run `agy`
 to start a session. If the command is missing in an already open shell, start
 a fresh login shell or use the path reported by doctor. Doctor checks the
 binary and version. Use the native UI to verify sign-in and inspect `/usage`.
-If Antigravity reports a Linux keyring error, check that D-Bus is active and the
-keyring is accessible and unlocked in the session where you run `agy`.
 [Google terminal sign-in](https://antigravity.google/docs/ide/extensions/acp/#flags) · [CLI troubleshooting](https://antigravity.google/docs/cli/troubleshooting/#authorize-keyring-permissions)
+
+### Linux keyring for Antigravity
+
+Full Debian setup with `--antigravity` and a desktop (including `--rdp`)
+checks for a Secret Service provider. Where one is missing, setup installs
+`gnome-keyring`, `libpam-gnome-keyring` and `dbus-user-session`. It also fills
+missing login support for an existing GNOME Keyring installation. The
+`libsecret` library alone supplies only the client. Setup leaves an alternative
+provider in place and skips installation if it cannot inspect an existing
+user bus. Headless setups leave credential storage to the operator.
+
+Start a fresh password-authenticated desktop session as the account that
+runs `agy`. Debian's XRDP and LightDM login hooks can unlock the login
+keyring with the matching password. An SSH key, automatic login or lingering
+T3 service has no login password to supply. Setup never creates an empty
+password, unlocks the keyring or moves existing tokens.
+[GNOME login integration](https://wiki.gnome.org/Projects/GnomeKeyring/Pam)
+
+Check the same session before signing in. The first command checks for a
+running or activatable service. The second reads the lock state of the
+default collection without requesting any secrets.
+
+```bash
+busctl --user list | grep -F org.freedesktop.secrets
+busctl --user get-property org.freedesktop.secrets /org/freedesktop/secrets/aliases/default org.freedesktop.Secret.Collection Locked
+agy login --status
+```
+
+Expect `b false` for an unlocked collection. If the collection is missing
+or locked, use the desktop's keyring manager before continuing. Check for
+file fallback separately from a signed-out result. Recheck after reboot
+if you plan to work over SSH before any desktop login.
+
+### Standalone sessions and T3
 
 For standalone work that must survive automatic restart windows, set a
 [maintenance hold](../operations/maintenance-holds.md#agent-maintenance-holds)

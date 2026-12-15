@@ -30,7 +30,7 @@ Leave active logs to managed rotation.
 | Slow boot | Allow 30 minutes for migration. Inspect the original invocation before [recovery](updates.md). Never launch a second server. |
 | Local HTTP ready, Connect slow | After recovery compare `basaltw agent doctor --t3-connect` registration times across starts. Inspect failed IPv6 dials before IPv4 even on HTTP/2 and [QUIC fallback](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/t3-service.md#diagnose-repeated-relay-transport-stalls). |
 | Preview timeout | Check other operations. A test may deliberately wait for a timeout. |
-| Sleep inhibition denied | Review **Settings → Maintenance** with the owner. Preserve host policy. |
+| Sleep inhibition denied | Check `t3 policy show` and **Settings → Maintenance**. Debian setup defaults keep-awake off for containers and VMs with logind idle action `ignore`. Preserve host power and access rules. |
 | Missing executable | Check selected providers before proposing installation. |
 | `SourceControlProviderError` with unknown provider | Confirm whether the repository intentionally lacks a remote and local Git works. |
 
