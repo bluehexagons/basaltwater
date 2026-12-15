@@ -53,6 +53,15 @@ def _review_frames(plan: dict) -> list[int]:
     return sorted(positions)
 
 
+def _selection(samples: list[int]) -> str:
+    # A flat sum builds a left-deep tree. FFmpeg can fail with ENOMEM
+    # above 100 terms even for a short timeline with many markers.
+    terms = [f"eq(n,{n})" for n in samples]
+    while len(terms) > 1:
+        terms = ["(" + "+".join(terms[i:i+8]) + ")" for i in range(0, len(terms), 8)]
+    return terms[0]
+
+
 def _holds(path: Path, fps: int, frames: int) -> list[dict]:
     """Flag near-static runs, including one still in progress at EOF."""
     raw = command(["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-i", str(path), "-an",
@@ -98,7 +107,7 @@ def _review(folder: Path, plan: dict, frames: int, delivery: bool) -> list:
         _check_delivery(streams)
     holds = _holds(path, plan["fps"], frames)
     samples = _review_frames(plan)
-    select = "+".join(f"eq(n,{n})" for n in samples)
+    select = _selection(samples)
     command(["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-n", "-i", str(path), "-an",
              "-vf", f"select='{select}',scale=320:180,tile=3x6", "-fps_mode", "passthrough",
              str(folder / "cuts-%02d.png")], timeout=300)

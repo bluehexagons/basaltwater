@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
-from lib.edit_cli import _check_delivery, _holds, _review_frames, build
+from lib.edit_cli import _check_delivery, _holds, _review_frames, _selection, build
 from lib.edit_plan import load_plan, probe
 
 
@@ -65,6 +65,13 @@ class EditTest(unittest.TestCase):
         self.data["markers"].append({"frame": 1, "label": "Action"})
         self.plan.write_text(json.dumps(self.data))
         self.assertEqual(_review_frames(load_plan(self.plan)), [0, 1, 2, 4, 8])
+
+    def test_dense_marker_selection_balances_the_filter_expression(self):
+        samples = list(range(1024 + 3 * 256))
+        select = _selection(samples)
+        self.assertTrue(select.startswith("(((("))
+        self.assertEqual(select.replace("(", "").replace(")", "").split("+"), [f"eqn,{n}" for n in samples])
+        self.assertEqual(_selection([42]), "eq(n,42)")
 
     def test_invalid_plans(self):
         for change in ({"fps": True}, {"version": 2}, {"extra": 1}, {"markers": [{"frame": 9, "label": "after"}]},
