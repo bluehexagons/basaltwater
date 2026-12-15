@@ -66,9 +66,10 @@ python3 -m lib.edit_cli edit.json --output draft-02 --verify
 - `--verify` loads the generated project with an isolated offscreen Kdenlive
   configuration. `--render` also makes an H.264/AAC preview, checks decoded
   video count and dimensions and requested audio duration, and produces PNG
-  grids. Read `review.json` for the frame at each tile, left to right. These
-  sample the first, middle and last frames of each picture cut in timeline
-  order, merging duplicates. Review motion and sound in the preview too.
+  grids. Read `review.json` for the marker labels and frame at each tile,
+  left to right. The grids include every marker and the first, middle and
+  last frames of each picture cut in timeline order, merging duplicates.
+  Review motion and sound in the preview too.
 - Open `draft.kdenlive` to continue editing. Import `markers.json` in the
   timeline Markers view. Kdenlive 26.12.0's verifier rejected an otherwise
   identical project containing embedded timeline guides. Retest that version

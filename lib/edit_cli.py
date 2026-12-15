@@ -28,6 +28,16 @@ def _editor(folder: Path, render: bool) -> None:
                     env=env, timeout=900, max_bytes=2 * 1024**2)
 
 
+def _review_frames(plan: dict) -> list[int]:
+    positions = {marker["frame"] for marker in plan["markers"]}
+    for track in plan["tracks"]:
+        if track["kind"] == "video":
+            for clip in track["clips"]:
+                start, length = clip["at"], clip["frames"]
+                positions.update((start, start + length // 2, start + length - 1))
+    return sorted(positions)
+
+
 def _review(folder: Path, plan: dict, frames: int) -> list:
     path = folder / "preview.mp4"
     streams = probe(path, plan["fps"], decode=True)
@@ -38,8 +48,7 @@ def _review(folder: Path, plan: dict, frames: int) -> list:
     if any(t["kind"] == "audio" for t in plan["tracks"]):
         if abs(streams.get("audio", {}).get("frames", -100) - frames) > 3:
             raise RuntimeError("Missing audio or audio duration differs by more than three frames")
-    samples = sorted({frame for t in plan["tracks"] if t["kind"] == "video" for c in t["clips"]
-                      for frame in (c["at"], c["at"] + c["frames"] // 2, c["at"] + c["frames"] - 1)})
+    samples = _review_frames(plan)
     select = "+".join(f"eq(n,{n})" for n in samples)
     command(["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-n", "-i", str(path), "-an",
              "-vf", f"select='{select}',scale=320:180,tile=3x6", "-fps_mode", "passthrough",
@@ -47,7 +56,7 @@ def _review(folder: Path, plan: dict, frames: int) -> list:
     sheets = [folder / f"cuts-{i + 1:02d}.png" for i in range((len(samples) + 17) // 18)]
     if not all(sheet.is_file() for sheet in sheets):
         raise RuntimeError("Incomplete cut review")
-    write_json_atomic(str(folder / "review.json"), {"streams": streams, "sheets": [
+    write_json_atomic(str(folder / "review.json"), {"streams": streams, "markers": plan["markers"], "sheets": [
         {"path": sheet.name, "frames": samples[i*18:i*18+18]} for i, sheet in enumerate(sheets)]})
     return [artifact("preview", path, "video/mp4"), artifact("review", folder / "review.json", "application/json"),
             *(artifact("cut_sheet", sheet, "image/png") for sheet in sheets)]

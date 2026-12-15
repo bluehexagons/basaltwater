@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
-from lib.edit_cli import build
+from lib.edit_cli import _review_frames, build
 from lib.edit_plan import load_plan, probe
 
 
@@ -60,6 +60,11 @@ class EditTest(unittest.TestCase):
         clips = self.data["tracks"][0]["clips"]
         clips[0]["name"], clips[1]["name"] = "First", "Second"
         self.assertIn("one bin name", self.run_edit()["error"])
+
+    def test_review_samples_include_markers_and_merge_duplicate_frames(self):
+        self.data["markers"].append({"frame": 1, "label": "Action"})
+        self.plan.write_text(json.dumps(self.data))
+        self.assertEqual(_review_frames(load_plan(self.plan)), [0, 1, 2, 4, 8])
 
     def test_invalid_plans(self):
         for change in ({"fps": True}, {"version": 2}, {"extra": 1}, {"markers": [{"frame": 9, "label": "after"}]},
