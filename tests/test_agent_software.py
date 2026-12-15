@@ -16,6 +16,7 @@ from unittest.mock import Mock, patch
 from common.service_tools.privilege_approval import render_request
 from common.service_tools.privilege_broker import Broker
 from lib.agent_software import add_software_parser, run_software, synchronize
+from lib.apt_sources import official_debian_mirror
 from lib.cache import get_cache_path_for_host, load_setup_command, save_setup_command
 from lib.config import SetupConfig
 from lib.privilege_execution import ExecutionResult
@@ -231,6 +232,16 @@ class SoftwareCLITests(unittest.TestCase):
         self.assertEqual(message["review_seconds"], 259200)
 
     @patch("lib.agent_software.exchange")
+    @patch("lib.agent_software.subprocess.run")
+    def test_repeated_selectors_cannot_silently_drop_the_first_package(self, run, exchange):
+        for args in (("plan", "--apt", "hello", "--apt", "gcr4"),
+                     ("request", "--flag", "av-tools", "--flag", "gl-tools", "--reason", "Tools")):
+            code, result = self.call(*args)
+            self.assertEqual((code, result["issue"]), (2, "invalid_input"))
+        run.assert_not_called()
+        exchange.assert_not_called()
+
+    @patch("lib.agent_software.exchange")
     def test_invalid_selector_and_already_installed_need_no_request(self, exchange):
         code, invalid = self.call("request", "--apt", "./package.deb", "--reason", "Tool")
         self.assertEqual((code, invalid["effect"]), (2, "none"))
@@ -252,6 +263,7 @@ class AptPlanTests(unittest.TestCase):
         self.pkg.name = "hello"
         self.pkg._pkg.selected_state = 0
         cache = Mock(broken_count=0, dpkg_journal_dirty=False, required_space=12)
+        self.cache = cache
         cache.__contains__ = Mock(return_value=True)
         cache.__getitem__ = Mock(return_value=self.pkg)
         cache.get_changes.return_value = [self.pkg]
@@ -265,6 +277,70 @@ class AptPlanTests(unittest.TestCase):
         self.assertEqual(rows[0]["sources"], ["deb.example stable"])
         self.version.sha256 = "b"*64
         self.assertNotEqual(apt_plan(self.params)[1]["digest"], first["digest"])
+
+    def mirror_index(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        (root / "mirrors").mkdir(mode=0o755)
+        mirror = root / "mirrors/debian.list"
+        mirror.write_text("https://deb.debian.org/debian\n")
+        mirror.chmod(0o644)
+        self.enterContext(patch("lib.apt_sources.official_debian_mirror",
+                                side_effect=lambda uri: official_debian_mirror(uri, str(root))))
+        self.version.origins[0].site = ""
+        self.version._cand = SimpleNamespace(file_list=[("archive", 0)])
+        index = self.cache._list.find_index.return_value
+        index.is_trusted = True
+        index.archive_uri.return_value = f"mirror+file:{mirror}/"
+        return mirror, index
+
+    def test_mirror_uses_matching_index_and_binds_resolved_source_to_digest(self):
+        mirror, index = self.mirror_index()
+        self.version.origins.insert(0, SimpleNamespace(archive="now"))
+        self.version._cand.file_list.insert(0, ("status", 0))
+        _, summary, rows = apt_plan(self.params)
+        self.cache._list.find_index.assert_called_once_with("archive")
+        self.assertEqual(rows[0]["sources"], ["mirror+file (https://deb.debian.org/debian) stable"])
+        self.assertNotIn(str(mirror), json.dumps(summary))
+        mirror.write_text("https://deb.debian.org/debian-security\n")
+        index.archive_uri.return_value = f"mirror+file://{mirror}/"
+        _, updated, rows = apt_plan(self.params)
+        self.assertNotEqual(updated["digest"], summary["digest"])
+        self.assertIn("debian-security", rows[0]["sources"][0])
+
+    def test_mirror_does_not_excuse_untrusted_or_ambiguous_sources(self):
+        mirror, index = self.mirror_index()
+        for uri in ("file:/local/", "mirror+file:/outside.list/", "mirror+file://host/other",
+                    f"mirror+file:{mirror}?extra", f"mirror+file:{mirror}/../debian.list"):
+            index.archive_uri.return_value = uri
+            with self.subTest(uri=uri), self.assertRaises(ValueError):
+                apt_plan(self.params)
+        index.archive_uri.return_value = f"mirror+file:{mirror}/"
+        for content in ("", "https://example.org/debian", "https://user@deb.debian.org/debian",
+                        "https://deb.debian.org/debian\nhttps://deb.debian.org/debian-security"):
+            mirror.write_text(content)
+            with self.subTest(content=content), self.assertRaises(ValueError):
+                apt_plan(self.params)
+        mirror.write_text("https://deb.debian.org/debian")
+        mirror.chmod(0o666)
+        with self.assertRaises(ValueError):
+            apt_plan(self.params)
+        mirror.chmod(0o644)
+        index.is_trusted = False
+        with self.assertRaises(ValueError):
+            apt_plan(self.params)
+        index.is_trusted = True
+        self.version.origins.append(SimpleNamespace(archive="stable", site="other.example",
+                                                    origin="Other", trusted=True))
+        with self.assertRaises(ValueError):
+            apt_plan(self.params)
+        self.version.origins.pop()
+        self.version.sha256 = ""
+        with self.assertRaises(ValueError):
+            apt_plan(self.params)
+        self.version.sha256 = "a" * 64
+        self.cache._list.find_index.return_value = None
+        with self.assertRaises(ValueError):
+            apt_plan(self.params)
 
     def test_refuses_untrusted_origin_removal_and_held_changes(self):
         self.version.origins[0].trusted = False

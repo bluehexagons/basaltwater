@@ -35,7 +35,7 @@ administrator-registered service restarts remain available as structured actions
 For a recurring tool, request a saved setup flag when available. Use a saved
 Debian package for other tools. The broker supports the package-only setup
 flags `jupyterlab`, `av-tools` and `gl-tools` on Debian agent profiles.
-Run these commands on the agent.
+Choose one flag or one package per request. Run these commands on the agent.
 
 ```bash
 basaltw agent software plan --flag jupyterlab --json
@@ -48,7 +48,11 @@ The request returns its ID and review URL immediately after planning. Pass the
 URL to the operator and continue independent work. The approval shows the
 target selection, upgrades, download size, disk change and a digest. The plan
 command lists every changed package, version, source and archive hash. APT uses
-the configured, trusted Debian indexes. A changed transaction requires fresh
+the configured, trusted Debian indexes. For Debian cloud images using
+`mirror+file`, the plan shows the resolved Debian URL. The list must be a
+protected file in `/etc/apt/mirrors` with one official Debian archive or
+security URL. A blank site without a verified mirror remains ineligible.
+A changed source or transaction requires fresh
 review. Approved packages can run maintainer scripts and start services.
 Software installs default to a one-hour execution budget, capped by policy.
 Use `--runtime 30m` or `--runtime 2h` to request a different budget.

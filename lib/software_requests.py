@@ -56,6 +56,35 @@ def save_selection(config: dict, parameters: dict) -> dict:
     return {**config, field: True}
 
 
+def _archive_sources(cache, version, package: str) -> list[str]:
+    """Require a trusted Debian index for every non-status origin."""
+    from lib.apt_sources import official_debian_mirror
+
+    invalid = f"A version from a trusted Debian archive is required for {package}"
+    sources = set()
+    for position, origin in enumerate(version.origins):
+        if origin.archive == "now":
+            continue
+        if origin.origin != "Debian" or not origin.trusted:
+            raise ValueError(invalid)
+        site = origin.site
+        if not site:
+            # python-apt builds origins from file_list in order. Version.uris
+            # skips files without indexes, so pairing it by position is unsafe.
+            package_file, _ = version._cand.file_list[position]
+            index = cache._list.find_index(package_file)
+            if not index or not index.is_trusted:
+                raise ValueError(invalid)
+            mirror = official_debian_mirror(index.archive_uri(""))
+            if not mirror:
+                raise ValueError(invalid)
+            site = f"mirror+file ({mirror})"
+        sources.add(f"{site} {origin.archive}")
+    if not sources or not re.fullmatch(r"[0-9a-f]{64}", version.sha256 or ""):
+        raise ValueError(invalid)
+    return sorted(sources)
+
+
 def apt_plan(parameters: dict):
     """Resolve once. The worker commits this same cache under APT's system lock."""
     import apt
@@ -91,13 +120,10 @@ def apt_plan(parameters: dict):
         if (version is None or pkg.marked_delete or pkg.marked_downgrade
                 or changed and pkg._pkg.selected_state == apt_pkg.SELSTATE_HOLD):
             raise ValueError("Software requests cannot remove, downgrade or change held packages")
-        origins = [o for o in version.origins if o.archive != "now"]
-        if (not origins or any(not o.site or o.origin != "Debian" or not o.trusted for o in origins)
-                or not re.fullmatch(r"[0-9a-f]{64}", version.sha256 or "")):
-            raise ValueError(f"A version from a trusted Debian archive is required for {pkg.name}")
+        sources = _archive_sources(cache, version, pkg.name)
         row = {"package": fullname, "version": version.version, "sha256": version.sha256,
                "previous": pkg.installed.version if pkg.installed else None,
-               "sources": sorted({f"{o.site} {o.archive}" for o in origins})}
+               "sources": sources}
         if changed:
             rows.append(row)
         if pkg.name in packages:

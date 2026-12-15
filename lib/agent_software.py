@@ -20,8 +20,8 @@ def add_software_parser(commands: argparse._SubParsersAction) -> None:
     for name in ("plan", "request"):
         action = actions.add_parser(name)
         choice = action.add_mutually_exclusive_group(required=True)
-        choice.add_argument("--flag", choices=sorted(SOFTWARE_FLAGS))
-        choice.add_argument("--apt", metavar="PACKAGE")
+        choice.add_argument("--flag", action="append", choices=sorted(SOFTWARE_FLAGS))
+        choice.add_argument("--apt", action="append", metavar="PACKAGE")
         action.add_argument("--temporary", action="store_true", help="Install on this host without changing its rebuild setup")
         add_json_option(action, default=True)
         if name == "request":
@@ -106,7 +106,10 @@ def run_software(args: argparse.Namespace) -> int:
                     write_result(success(event="sync", saved=saved), flush=True)
                     first = False
                 time.sleep(15)
-        parameters = {"kind": "flag" if args.flag else "apt", "name": args.flag or args.apt,
+        selections = args.flag or args.apt
+        if len(selections) != 1:
+            raise ValueError("Choose one software flag or Debian package per request")
+        parameters = {"kind": "flag" if args.flag else "apt", "name": selections[0],
                       "scope": "temporary" if args.temporary else "saved"}
         if args.software_action == "request" and args.runtime is not None:
             parameters["runtime_seconds"] = args.runtime

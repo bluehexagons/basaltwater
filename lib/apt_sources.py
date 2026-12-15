@@ -323,6 +323,17 @@ def _local_mirror_uri(uri: str, apt_dir: str) -> str | None:
     return mirrors[0]
 
 
+def official_debian_mirror(uri: str, apt_dir: str = "/etc/apt") -> str | None:
+    """Resolve an APT mirror index to a public, credential-free review label."""
+    target = _local_mirror_uri(uri.removesuffix("/"), apt_dir)
+    if not target or not re.fullmatch(
+        r"https?://(?:deb\.debian\.org/debian(?:-security)?|security\.debian\.org(?:/debian-security)?)/?",
+        target,
+    ):
+        return None
+    return target.rstrip("/")
+
+
 def inspect_apt_sources(
     codename: str,
     apt_dir: str = "/etc/apt",
