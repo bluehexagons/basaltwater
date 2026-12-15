@@ -201,7 +201,9 @@ graphical Debian agent (including `--rdp`), opt in to provisioning with
 `--antigravity --antigravity-keyring`. For an existing Antigravity setup
 use `basaltw patch HOST USER --antigravity-keyring`. An unrelated patch
 preserves this choice. Use `--no-antigravity-keyring` on a patch to stop
-provisioning. This leaves installed packages, providers and stored tokens intact.
+provisioning. Removing Antigravity from the setup also clears the opt-in.
+Selecting it again requires a fresh opt-in for keyring provisioning. These
+changes leave installed packages, providers and stored tokens intact.
 
 With the opt-in, setup checks for a Secret Service provider. Where one is missing, setup installs
 `gnome-keyring`, `libpam-gnome-keyring` and `dbus-user-session`. It also fills

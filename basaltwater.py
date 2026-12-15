@@ -2538,12 +2538,14 @@ def run_patch_command(args: argparse.Namespace) -> int:
                 args.samba_shares = cached_config.samba_shares
         requested_tools = getattr(args, "agent_tools", None) or []
         disabled_tools = getattr(args, "no_agent_tools", None) or []
-        if set(requested_tools + disabled_tools) == {"gh"}:
+        if (requested_tools or disabled_tools) and set(requested_tools) <= {"gh"}:
+            # Removing one provider or toggling GitHub CLI keeps the others.
             args.agent_tools = [
-                tool for tool in cached_config.selected_agent_tools() if tool != "gh"
+                tool for tool in cached_config.selected_agent_tools() if tool not in disabled_tools
             ] + requested_tools
+        if requested_tools or disabled_tools:
             args.no_agent_tools = [
-                tool for tool in cached_config.agent_tools_removed or [] if tool != "gh"
+                tool for tool in cached_config.agent_tools_removed or [] if tool not in requested_tools
             ] + disabled_tools
         preserve_keys = _patch_preserve_keys(args)
         # Validate desktop and T3 options against the saved providers even
@@ -2551,15 +2553,18 @@ def run_patch_command(args: argparse.Namespace) -> int:
         if "agent_tools" in preserve_keys and cached_config.system_type.startswith("agent_"):
             args.agent_tools = cached_config.selected_agent_tools()
         new_config = SetupConfig.from_args(args, cached_config.system_type)
-        if "gh" in requested_tools and new_config.install_gh:
-            # An empty list explicitly clears the saved opt-out when reselecting gh.
+        if requested_tools or disabled_tools:
+            # None would restore a previous selection or exclusion during merge.
+            new_config.agent_tools = new_config.agent_tools or []
             new_config.agent_tools_removed = new_config.agent_tools_removed or []
+            if not new_config.install_antigravity and new_config.antigravity_keyring is None:
+                new_config.antigravity_keyring = False
         merged_config = merge_setup_configs(
             cached_config,
             new_config,
             preserve_keys=preserve_keys,
         )
-        if merged_config.antigravity_keyring:
+        if requested_tools or disabled_tools or merged_config.antigravity_keyring:
             merged_config.validate_agent_provider_selection()
         if getattr(args, "web_panel_port", None) is WEB_PANEL_DEFAULT_PORT_SENTINEL:
             merged_config.web_panel_port = 443 if merged_config.enable_ssl else 80

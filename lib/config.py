@@ -1104,6 +1104,8 @@ class SetupConfig:
             # Only Debian patches distinguish omission from an explicit opt-out.
             self.antigravity_keyring = False
         elif "antigravity" in removed_tools:
+            if self.antigravity_keyring:
+                raise ValueError("--antigravity-keyring conflicts with --no-agent-tool antigravity")
             self.antigravity_keyring = False
         web_interfaces = list(dict.fromkeys(self.web_interfaces or []))
         for interface in web_interfaces:

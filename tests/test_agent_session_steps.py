@@ -100,6 +100,37 @@ class AgentSessionTests(unittest.TestCase):
                 SetupConfig(host="example.test", username="operator", system_type=profile,
                             agent_tools=tools, antigravity_keyring=option).validate_agent_provider_selection()
 
+    def test_provider_changes_clear_stale_keyring_and_allow_reselection(self) -> None:
+        parser, _, _ = basaltwater.create_basaltwater_parser(_command="patch")
+
+        def change(current, *flags, invalid=False):
+            args = parser.parse_args(["patch", "example.test", "operator", *flags])
+            with patch("basaltwater.load_setup_command", return_value=current), \
+                    patch("basaltwater._execute_patch_config", return_value=0) as execute:
+                self.assertEqual(basaltwater.run_patch_command(args), int(invalid))
+            if invalid:
+                execute.assert_not_called()
+                return
+            updated = execute.call_args.args[0]
+            return SetupConfig.from_dict(updated.host, updated.system_type, updated.to_dict())
+
+        change(self.config, "--claude", "--antigravity-keyring", invalid=True)
+        change(self.config, "--no-agent-tool", "antigravity", "--claude", "--antigravity-keyring", invalid=True)
+        change(self.config, "--no-agent-tool", "antigravity", invalid=True)
+        switched = change(self.config, "--claude")
+        self.assertFalse(switched.antigravity_keyring)
+        self.assertEqual(switched.selected_agent_tools(), ["gh", "claude"])
+        both = change(self.config, "--claude", "--antigravity", "--no-gh")
+        self.assertTrue(both.antigravity_keyring)
+        remaining = change(both, "--no-agent-tool", "antigravity")
+        self.assertEqual(remaining.selected_agent_tools(), ["claude"])
+        self.assertFalse(remaining.antigravity_keyring)
+        restored = change(remaining, "--claude", "--antigravity")
+        self.assertEqual(restored.selected_agent_tools(), ["claude", "antigravity"])
+        self.assertFalse(restored.antigravity_keyring)
+        self.assertEqual(restored.agent_tools_removed, ["gh"])
+        self.assertTrue(change(restored, "--no-agent-tool", "claude").install_antigravity)
+
     def test_dry_run_does_not_probe_or_write(self) -> None:
         self.config.dry_run = True
         steps.configure_t3_power(self.config)
@@ -179,6 +210,26 @@ class AgentSessionTests(unittest.TestCase):
         steps.configure_t3_power(self.config)
         self.assertTrue(self.policy.is_symlink())
         self.run.assert_not_called()
+
+    def test_preserves_nonstandard_directory_and_concurrent_policy(self) -> None:
+        other = self.root / "operator"
+        other.mkdir()
+        self.policy.parent.symlink_to(other)
+        for machine in ("hardware", "unprivileged"):
+            self.config.machine_type = machine
+            steps.configure_t3_power(self.config)
+        self.run.assert_not_called()
+        self.assertEqual(list(other.iterdir()), [])
+        self.policy.parent.unlink()
+
+        def publish_during_check(*args, **kwargs):
+            self.policy.write_text("{}")
+            return SimpleNamespace(returncode=0)
+
+        self.run.side_effect = publish_during_check
+        steps.configure_t3_power(self.config)
+        self.assertEqual(self.policy.read_text(), "{}")
+        self.assertEqual(list(self.policy.parent.iterdir()), [self.policy])
 
     def test_desktop_installs_only_missing_packages_and_never_starts_login(self) -> None:
         with patch.object(steps, "_secret_provider_present", return_value=False):

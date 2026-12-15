@@ -77,7 +77,11 @@ def _install_power_policy(config: SetupConfig, directory: int) -> None:
         if result.returncode:
             print("  ! T3 did not accept the power policy. Keeping native defaults.")
             return
-        os.link(candidate.name, "policy.json", dst_dir_fd=directory)
+        try:
+            os.link(candidate.name, "policy.json", dst_dir_fd=directory)
+        except FileExistsError:
+            print("  Preserving T3 administrator policy created during validation.")
+            return
         os.fsync(directory)
     print("  T3 keep-awake defaults to off after restart. Users can override it in Maintenance.")
 
@@ -93,8 +97,15 @@ def configure_t3_power(config: SetupConfig) -> None:
     if disable is None:
         print("  ! Cannot determine VM idle action. Preserving T3 power settings.")
         return
-    if not disable and not os.path.lexists(_POLICY_DIR):
-        return
+    try:
+        info = _POLICY_DIR.lstat()
+    except FileNotFoundError:
+        if not disable:
+            return
+    else:
+        if not stat.S_ISDIR(info.st_mode):
+            print("  ! Preserving nonstandard T3 policy path. Check the directory.")
+            return
     with directory_fd(str(_POLICY_DIR), create=disable, exact_create_mode=disable) as directory:
         info = os.fstat(directory)
         if info.st_uid != os.geteuid() or info.st_mode & 0o022 or not info.st_mode & 0o001:
