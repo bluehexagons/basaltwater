@@ -22,7 +22,7 @@ from lib.tool_results import success, write_result
 AGENT_AUTH_TOOLS = ("gh", "codex", "claude", "opencode")
 OPENCODE_AUTH_ENVIRONMENT = (
     "OPENCODE_API_KEY", "OPENCODE_AUTH_CONTENT", "OPENCODE_CONFIG",
-    "OPENCODE_CONFIG_DIR", "OPENCODE_CONFIG_CONTENT", "OPENCODE_SERVER_PASSWORD",
+    "OPENCODE_CONFIG_DIR", "OPENCODE_CONFIG_CONTENT", "OPENCODE_SERVER_PASSWORD", "OPENCODE_PASSWORD",
 )
 CLAUDE_AUTH_ENVIRONMENT = (
     'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL',
@@ -137,6 +137,11 @@ def ensure_directory(path):
             os.mkdir(current, 0o700)
 
 ensure_directory(parent)
+if {json.dumps(tool)} == 'opencode' and os.path.lexists(os.path.join(parent, 'opencode.db')):
+    sys.path.insert(0, '/opt/basaltwater')
+    from lib.agent_credentials import inspect_opencode_database
+    if inspect_opencode_database(destination) is not None:
+        sys.exit(42)
 if os.path.lexists(destination) and (
     os.path.islink(destination) or not os.path.isfile(destination)
 ):
@@ -211,15 +216,21 @@ try:
 except OSError:
     pass
 
-if tool in ('codex', 'opencode') and credential['present']:
+if tool == 'opencode' or (tool == 'codex' and credential['present']):
     try:
         sys.path.insert(0, '/opt/basaltwater')
         if tool == 'codex':
             from lib.agent_credentials import inspect_codex_auth_file
             credential['details'] = inspect_codex_auth_file(credential_path)
         else:
-            from lib.agent_credentials import inspect_opencode_auth_file
-            credential['details'] = inspect_opencode_auth_file(credential_path)
+            from lib.agent_credentials import inspect_opencode_auth_file, inspect_opencode_database
+            database = inspect_opencode_database(credential_path)
+            if database is not None:
+                present = (database.get('zen_api_key_present') or database.get('go_api_key_present'))
+                credential = {{'path': os.path.join(os.path.dirname(credential_path), 'opencode.db'),
+                              'present': present, 'details': database}}
+            elif credential['present']:
+                credential['details'] = inspect_opencode_auth_file(credential_path)
     except (ImportError, OSError, ValueError):
         credential['details'] = {{
             'status': 'unavailable',
@@ -327,6 +338,9 @@ def set_agent_credential(
         _remote_set_script(tool, git_host),
         payload,
     )
+    if tool == "opencode" and result.returncode == 42:
+        print("OpenCode database detected or unreadable. Use 'opencode auth login --standalone' on the target.")
+        return 1
     if result.returncode != 0:
         print(f"Error: remote credential update failed (exit code {result.returncode}). "
               "Check SSH access and target credential file permissions.")
@@ -411,7 +425,9 @@ def run_agent_auth_status(args: Any) -> int:
             auth_detail = "; authentication failed"
         if result.get("tool") == "claude":
             auth_detail += "; verify account and billing with /status in Claude Code"
-        if result.get("tool") == "opencode" and credential.get("present"):
+        if result.get("tool") == "opencode" and "details" in credential:
+            if credential.get("present") is None:
+                state = "unknown"
             auth_detail += "; " + opencode_auth_summary(credential.get("details", {}))
         if result.get("tool") in ("claude", "opencode"):
             overrides = result.get("environment_overrides", [])

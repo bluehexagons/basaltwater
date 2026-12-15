@@ -334,7 +334,7 @@ def print_service_access_summary(
     if "opencode" in tools:
         print("  Enable Settings → Providers → OpenCode on the project environment.")
         print("  Leave Server URL empty for the managed local server.")
-        print("  For Zen or Go sign-in, run opencode auth login as the target user.")
+        print("  For Zen or Go, run opencode auth login --standalone as the target user.")
         print("  Refresh provider status, then select opencode/ (Zen, including free")
         print("  models) or opencode-go/ (Go). Verify access in a Supervised thread.")
     if "antigravity" in tools:

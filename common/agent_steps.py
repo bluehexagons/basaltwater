@@ -756,12 +756,15 @@ def install_claude(config: SetupConfig) -> None:
 
 def install_opencode(config: SetupConfig) -> None:
     """Install OpenCode with its official user-scoped installer."""
+    from lib.opencode_version import opencode_version
+    from lib.vendor_installer import installer_command
+
     _install_script_tool(
         config,
         command="opencode",
         label="OpenCode",
     )
-    if "t3code" not in (config.web_interfaces or []) or is_dry_run():
+    if not config.install_opencode or is_dry_run():
         return
     current = getattr(config, _FRESH_AGENT_TOOLS_ATTRIBUTE, None)
     if isinstance(current, set) and "opencode" in current:
@@ -781,9 +784,17 @@ def install_opencode(config: SetupConfig) -> None:
         )
     except (TimeoutError, UnicodeError):
         raise RuntimeError("OpenCode version check failed before update") from None
-    if version.returncode != 0:
+    parsed = opencode_version(version.stdout or "")
+    if version.returncode != 0 or not parsed:
         raise RuntimeError("OpenCode version check failed before update")
-    if re.fullmatch(r"1\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?", (version.stdout or "").strip()):
+    if parsed[0] == 1:
+        # The v1 updater follows its own channel and cannot switch majors.
+        _reject_symlinked_agent_destination(path)
+        result = _run_as_login_user(config.username, home, installer_command("opencode"), check=False)
+        if result.returncode:
+            raise RuntimeError("OpenCode 2 installation failed before context setup")
+        _mark_agent_current(config, "opencode")
+    elif parsed[0] == 2 and "t3code" in (config.web_interfaces or []):
         _update_selected_agent_tools(config, ["opencode"])
         _mark_agent_current(config, "opencode")
 
@@ -1568,12 +1579,17 @@ def copy_agent_tooling_payload(config: SetupConfig) -> None:
             )
 
         if os.path.isfile(_payload_path("secrets", "opencode", "auth.json")):
-            _copy_secret_file(
-                config,
-                _payload_path("secrets", "opencode", "auth.json"),
-                os.path.join(user_home, ".local", "share", "opencode", "auth.json"),
-                "OpenCode",
-            )
+            data_dir = os.path.join(user_home, ".local", "share", "opencode")
+            if os.path.lexists(os.path.join(data_dir, "opencode.db")):
+                print("  Keeping existing OpenCode database. For OpenCode 2 sign-in, "
+                      "run 'opencode auth login --standalone' as the target user.")
+            else:
+                _copy_secret_file(
+                    config,
+                    _payload_path("secrets", "opencode", "auth.json"),
+                    os.path.join(data_dir, "auth.json"),
+                    "OpenCode",
+                )
 
         if config.install_gh:
             _copy_payload_directory(

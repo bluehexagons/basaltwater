@@ -11,7 +11,7 @@ and update options.
 | --- | --- | --- |
 | Codex | `https://chatgpt.com/codex/install.sh` | Vendor rolling |
 | Claude | `https://claude.ai/install.sh` | Vendor rolling |
-| OpenCode | `https://opencode.ai/install` | Vendor rolling |
+| OpenCode | `https://opencode.ai/v2/install` | Vendor stable 2.x (`@opencode/cli`) |
 | Google Antigravity CLI | `https://antigravity.google/cli/install.sh` (Linux), `https://antigravity.google/cli/install.ps1` (Windows) | Vendor rolling |
 | uv | `https://astral.sh/uv/install.sh` | Vendor rolling |
 | nvm / Node.js | `https://api.github.com/repos/nvm-sh/nvm/releases/latest` | Vendor stable NVM release; vendor rolling Node LTS |
@@ -19,7 +19,12 @@ and update options.
 The policy applies to Debian and CachyOS agent setup, Python/Node setup, and
 explicit agent updates. The shared installer entry point requires
 `--accept-vendor-channel`; selecting these setup steps supplies that acceptance.
-Claude and OpenCode updates use their native vendor update commands.
+Claude and OpenCode use native commands for routine updates. Full Linux setup
+switches a vendor OpenCode 1.x install to the [2.x channel](cli-setup-services.md#opencode-upgrade).
+It stages the release in a temporary home, verifies the stable version,
+and replaces only `~/.opencode/bin/opencode`. Basaltwater manages the shell
+path and leaves any existing `opencode2` shim alone.
+
 For a new NVM installation, Basaltwater resolves the latest stable tag and
 downloads that tag's installer. Provenance records the actual installer URL.
 

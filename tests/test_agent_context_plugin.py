@@ -23,11 +23,13 @@ class OpenCodeContextVersionTests(unittest.TestCase):
         config = SetupConfig(host="testhost", username="agent", system_type="agent_vm")
         account = SimpleNamespace(pw_dir="/home/agent", pw_uid=os.geteuid())
         for version, accepted in (("1.19.0", True), ("1.20.1", True), ("1.18.9", False),
-                                  ("2.0.0", False), ("unrecognized", False)):
+                                  ("2.0.0", False), ("opencode v2.5.1", True), ("opencode v2.6.0", True),
+                                  ("opencode v3.0.0", False), ("unrecognized", False)):
             with self.subTest(version=version), patch.object(context.shutil, "which", return_value="/usr/bin/opencode"), \
                     patch.object(context, "run", return_value=SimpleNamespace(stdout=version, returncode=0)) as run:
                 if accepted:
-                    context._check_opencode_context_support(config, account)
+                    major = context._check_opencode_context_support(config, account)
+                    self.assertEqual(major, 2 if "v2." in version else 1)
                 else:
                     with self.assertRaisesRegex(RuntimeError, "qualified OpenCode"):
                         context._check_opencode_context_support(config, account)
@@ -47,6 +49,39 @@ class OpenCodeContextVersionTests(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("node"), "Node.js is required for generated OpenCode hook tests")
 class OpenCodeContextHookTests(unittest.TestCase):
+    def test_v2_updates_only_native_text_templates_with_valid_capacity(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            plugin = Path(temporary) / "context.mjs"
+            plugin.write_text(plugin_content("2026-12-13", context._REVIEWED_OPENAI, major=2))
+            script = r'''
+import { pathToFileURL } from "node:url";
+const { default: plugin } = await import(pathToFileURL(process.argv[1]));
+const template = {
+  capabilities: {output: ["text"]}, limit: {context: 1050000, output: 128000},
+  cost: [{input: 8, output: 40}, {input: 16, output: 60, tier: {type: "context", size: 272000}}],
+};
+const models = new Map([
+  ["realtime", {...template, limit:{context:0}}],
+  ["image", {...template, capabilities:{output:["image"]}}],
+  ["gpt-6.3-astra", template],
+]);
+const updates = [];
+await plugin.setup({provider:{transform: async (fn) => fn({
+  get: (provider) => ({models}),
+  models: {update: (provider, id, change) => {
+    const target = structuredClone(models.get(id));
+    change(target);
+    updates.push([provider, id, target.limit.input, target.limit.output]);
+  }},
+})}});
+console.log(JSON.stringify(updates));
+'''
+            result = subprocess.run([shutil.which("node"), "--input-type=module", "-e", script, str(plugin)],
+                                    check=True, capture_output=True, text=True, timeout=15)
+            self.assertEqual(json.loads(result.stdout), [
+                ["openai", "gpt-6.3-astra", 217600, 128000], ["anthropic", "gpt-6.3-astra", 80000, 128000],
+            ])
+
     def model(self, **changes):
         value = {"id": "gpt-6.1-sol", "limit": {"context": 1_050_000, "output": 128_000},
                  "cost": {"input": 2, "output": 10, "cache": {"read": 0.2, "write": 0}},

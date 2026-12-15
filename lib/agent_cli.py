@@ -46,6 +46,7 @@ from lib.agent_credentials import (
     codex_auth_warning,
     inspect_codex_auth_file,
     inspect_opencode_auth_file,
+    inspect_opencode_database,
     opencode_auth_summary,
 )
 from lib.ssh_utils import build_ssh_command, shell_join, ssh_batch_mode
@@ -1054,8 +1055,13 @@ def inspect_agent_tools(tools: StrList, home: Optional[str] = None) -> list[JSON
             result["credential_healthy"] = codex_auth_is_healthy(
                 credential_status
             )
-        if tool == "opencode" and credential_present and credential_path:
-            result["credential_status"] = inspect_opencode_auth_file(credential_path)
+        if tool == "opencode" and credential_path:
+            database = inspect_opencode_database(credential_path)
+            if database is not None:
+                result["credential_status"] = database
+                result["credential"] = database.get("zen_api_key_present") or database.get("go_api_key_present")
+            elif credential_present:
+                result["credential_status"] = inspect_opencode_auth_file(credential_path)
         result["healthy"] = bool(result["version"]) and result.get("credential_healthy") is not False
         results.append(result)
     return results
@@ -3335,12 +3341,12 @@ def run_agent_command(args: argparse.Namespace) -> int:
             marker = "✗" if result.get("credential_healthy") is False else "✓"
             print(f"  {marker} {tool}: {result['path']}{detail}")
             credential = result.get("credential")
-            if credential is True:
+            if tool == "opencode" and "credential_status" in result:
+                print(f"      {opencode_auth_summary(result['credential_status'])}")
+            elif credential is True:
                 print("      credentials: present")
                 credential_status = result.get("credential_status")
-                if tool == "opencode" and isinstance(credential_status, dict):
-                    print(f"      {opencode_auth_summary(credential_status)}")
-                elif tool == "codex" and isinstance(credential_status, dict):
+                if tool == "codex" and isinstance(credential_status, dict):
                     warning = codex_auth_warning(credential_status)
                     if warning:
                         print(f"      warning: {warning}")

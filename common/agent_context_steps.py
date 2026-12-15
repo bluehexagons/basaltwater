@@ -182,8 +182,10 @@ def _seed(path: Path, tool: str, account: pwd.struct_passwd) -> None:
         _seed_locked(path, tool, account, state_path)
 
 
-def _check_opencode_context_support(config: SetupConfig, account: pwd.struct_passwd) -> None:
+def _check_opencode_context_support(config: SetupConfig, account: pwd.struct_passwd) -> int:
     """Qualify the provider hook without starting a model or reading auth files."""
+    from lib.opencode_version import MINIMUM_V2, opencode_version
+
     search_path = os.pathsep.join((os.path.join(account.pw_dir, ".local/bin"),
                                   os.path.join(account.pw_dir, ".opencode/bin"),
                                   os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin")))
@@ -201,9 +203,13 @@ def _check_opencode_context_support(config: SetupConfig, account: pwd.struct_pas
     if os.geteuid() != account.pw_uid:
         command = ["runuser", "-u", config.username, "--", *command]
     result = run(command, capture_output=True, check=False, timeout=20)
-    match = re.fullmatch(r"1\.(\d+)\.(\d+)(?:[-+][A-Za-z0-9.-]+)?", (result.stdout or "").strip())
-    if result.returncode or match is None or (int(match[1]), int(match[2])) < (19, 0):
-        raise RuntimeError("Context budgets require qualified OpenCode 1.x >= 1.19.0; run 'basaltw agent update --tool opencode' as the provider user (or use its owning package manager), then rerun setup. Review a new major version's provider-hook API first.")
+    version = opencode_version(result.stdout or "")
+    if result.returncode or not version or not (
+        (1, 19, 0) <= version < (2, 0, 0) or MINIMUM_V2 <= version < (3, 0, 0)
+    ):
+        raise RuntimeError("Context budgets require qualified OpenCode 2.x >= 2.5.1 or legacy 1.x >= 1.19.0. "
+                           "Update through setup or the owning package manager.")
+    return version[0]
 
 
 def _install_opencode_context(config: SetupConfig, account: pwd.struct_passwd) -> None:
@@ -230,8 +236,8 @@ def _install_opencode_context(config: SetupConfig, account: pwd.struct_passwd) -
             save_context_state(state_path, state, account.pw_uid, account.pw_gid)
             print(f"  ! Preserved personal or removed OpenCode context plugin: {path}; managed refresh is disabled")
             return
-        _check_opencode_context_support(config, account)
-        content = plugin_content(POLICY_VERIFIED_ON.isoformat(), _REVIEWED_OPENAI)
+        major = _check_opencode_context_support(config, account)
+        content = plugin_content(POLICY_VERIFIED_ON.isoformat(), _REVIEWED_OPENAI, major=major)
         updated = context_digest({"plugin": content})
         if previous != content:
             state["pending"] = updated

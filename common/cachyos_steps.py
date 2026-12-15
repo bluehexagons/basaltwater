@@ -385,6 +385,7 @@ def configure_cachyos_git_lfs(config: SetupConfig) -> None:
 def install_cachyos_agents(config: SetupConfig) -> None:
     home = _home(config)
     from lib.agent_cli import agent_install_environment, update_agent_tools
+    from lib.opencode_version import opencode_version
 
     for tool in config.selected_agent_tools():
         if tool == "gh":
@@ -406,6 +407,16 @@ def install_cachyos_agents(config: SetupConfig) -> None:
             if not managed:
                 print(f"  Keeping externally managed {tool} ({executable})")
                 continue
+            if tool == "opencode" and executable == str(home / ".opencode/bin/opencode"):
+                probe = _user_run([executable, "--version"], home, capture_output=True, timeout=20)
+                version = opencode_version(probe.stdout or "")
+                if not version:
+                    raise RuntimeError("OpenCode version check failed before update")
+                if version[0] == 1:
+                    if install_vendor_tool(tool, accept_vendor_channel=True, non_interactive=True,
+                                           environment=agent_install_environment(str(home))) != 0:
+                        raise RuntimeError("OpenCode 2 installation failed before context setup")
+                    continue
             print(f"  Updating existing {tool} (vendor checks may take a while)")
             results = update_agent_tools([tool], home=str(home))
             if any(result.get("status") == "failed" for result in results):

@@ -107,20 +107,22 @@ PRs created through `gh` and each layer of a stack.
 
 Keep the existing flags and include `--opencode` on the full Linux setup
 command. `agent_code_vm` includes T3. Finish active turns before a refresh.
-Basaltwater uses the [OpenCode 1.x context hook](agent-context-cost.md#opencode-hook)
-from 1.19.0. T3 0.1.16 labels 1.x support limited. Avoid installing 2.x
-alongside it because 2.x migrates the shared database on first run.
+Close OpenCode and wait for T3's helper to exit. Full setup moves the
+managed CLI to stable 2.x and installs the matching
+[context hook](agent-context-cost.md#opencode-hook). Read the
+[upgrade and recovery steps](../reference/cli-setup-services.md#opencode-upgrade)
+before switching. OpenCode converts its database on first use.
 
 1. Run `basaltw agent doctor HOST USER --tool opencode --capability t3code`
    from the controller. On the project environment open **Settings → Providers
    → OpenCode**, enable the instance and leave **Server URL** empty for
    T3's local server. If discovery fails, compare the executable and version
    with the doctor result. Check any custom binary path or environment.
-2. On the target as the service user, inspect `opencode auth list` and
-   `opencode models opencode`. Free models can appear without a key.
-   To connect Zen or Go, run `opencode auth login` and choose **OpenCode**
+2. On the target as the service user, inspect `opencode auth list --standalone`
+   and `opencode models --standalone`. Free models can appear without a key.
+   To connect Zen or Go, run `opencode auth login --standalone` and choose **OpenCode**
    or **OpenCode Go** as appropriate. Enter credentials only in the native
-   prompt. Check Go with `opencode models opencode-go`. The controller's
+   prompt. For Go, look for `opencode-go/` in the catalog. The controller's
    `agent auth login` command handles Codex.
 3. Choose **Refresh provider status** in T3 (**Refresh models** on mobile).
    Reopen the project model picker. If the list stays stale, let the local

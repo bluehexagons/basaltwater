@@ -1007,6 +1007,8 @@ def _t3_service_path(home: str, node_bin: str, npm_shim_bin: str) -> str:
 
 def _prepare_t3_opencode(username: str, home: str, service_path: str, expected: str) -> None:
     """Resolve as the service user before loading plugins or touching the shared database."""
+    from lib.opencode_version import opencode_version
+
     validate_filesystem_path(expected)
     command = [
         "runuser", "-u", username, "--", "/usr/bin/env", "-i", f"HOME={home}",
@@ -1027,18 +1029,19 @@ def _prepare_t3_opencode(username: str, home: str, service_path: str, expected: 
 
     # The user may have disabled the managed context hook and its version check.
     version = run_probe([*command, path, "--version"], cwd=home, timeout=20)
-    if version.issue or not re.fullmatch(r"\d+\.\d+\.\d+(?:[-+][a-zA-Z0-9.-]+)?", version.output.strip()):
+    parsed = opencode_version(version.output)
+    if version.issue or not parsed:
         raise RuntimeError("OpenCode version check failed on the managed T3 service PATH")
-    if not version.output.strip().startswith("1."):
-        print("  Skipping catalog preparation outside OpenCode 1.x. Check the selected version in T3.")
+    if parsed[0] not in (1, 2):
+        print("  Skipping catalog preparation for an unknown OpenCode major. Check the selected version in T3.")
         return
 
-    # OpenCode 1.x waits for its own plugin dependencies on first load.
-    # Give it longer than T3's discovery probe without sending a prompt.
+    # Complete the first load without starting a persistent 2.x service.
+    args = ["models", "--standalone"] if parsed[0] == 2 else ["models"]
     print("  Preparing the OpenCode catalog for T3 (first load can take a few minutes)", flush=True)
-    catalog = run_probe([*command, path, "models"], cwd=home, timeout=180)
+    catalog = run_probe([*command, path, *args], cwd=home, timeout=180)
     if catalog.issue or not any(re.fullmatch(r"[^/\s]+/\S+", line) for line in catalog.output.splitlines()):
-        print("  Warning: OpenCode catalog unavailable. Check 'opencode models' as the target user "
+        print(f"  Warning: OpenCode catalog unavailable. Check 'opencode {' '.join(args)}' as the target user "
               "and refresh provider status in T3 after plugin installation.")
     else:
         print("  OpenCode catalog loaded. Verify model access in T3.")

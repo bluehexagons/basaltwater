@@ -169,6 +169,20 @@ class AgentContextDefaultsTests(unittest.TestCase):
         self.assertIn('"verifiedOn": "2026-10-16"', path.read_text())
         self.assertEqual(path.stat().st_mode & 0o777, 0o600)
 
+    def test_opencode_major_upgrade_replaces_the_owned_hook_once(self):
+        config = self.config(install_opencode=True)
+        self.support.return_value = 1
+        configure_agent_context_defaults(config)
+        path = self.home / ".config/opencode/plugins/basaltwater-context.js"
+        self.assertIn("BasaltwaterOpenAIContext", path.read_text())
+        self.support.return_value = 2
+        configure_agent_context_defaults(config)
+        self.assertIn("ctx.provider.transform", path.read_text())
+        self.assertNotIn("BasaltwaterOpenAIContext", path.read_text())
+        with patch.object(context, "write_text_atomic") as write:
+            configure_agent_context_defaults(config)
+            write.assert_not_called()
+
     def test_edited_removed_or_untracked_opencode_plugin_is_preserved(self):
         for choice in ("edit", "remove", "untracked"):
             with self.subTest(choice=choice), tempfile.TemporaryDirectory() as temporary:

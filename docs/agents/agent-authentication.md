@@ -190,7 +190,13 @@ for the corresponding standalone setup and version checks.
 | GitHub CLI (`gh`) | `~/.config/gh/hosts.yml` |
 | Codex | `~/.codex/auth.json` |
 | Claude Code | `~/.claude/.credentials.json` |
-| OpenCode | `~/.local/share/opencode/auth.json` |
+| OpenCode | `~/.local/share/opencode/auth.json` for initial seeding or legacy 1.x |
+
+OpenCode 2 imports the initial seed into its private database. Setup skips
+the seed when `opencode.db` already exists. After conversion the old file can
+be stale and `agent auth set` refuses file rotation. Use
+`opencode auth login --standalone` on the target to connect or renew Zen
+or Go. Keep the database local. It also contains session history.
 
 These are the standard Linux target paths used by Basaltwater. An explicit
 source file changes where Basaltwater reads credentials, not the target path.

@@ -1112,7 +1112,7 @@ def _stage_claude_settings(source: str, destination: str) -> bool:
     return True
 
 
-_OPENCODE_SETTINGS = ("config.json", "opencode.json", "opencode.jsonc", "tui.json", "tui.jsonc")
+_OPENCODE_SETTINGS = ("config.json", "opencode.json", "opencode.jsonc", "tui.json", "tui.jsonc", "cli.json")
 _OPENCODE_LOCAL_FILES = (
     "node_modules", ".env", ".env.*", "auth.json", ".npmrc",
     "basaltwater-context.js", ".basaltwater-context*",

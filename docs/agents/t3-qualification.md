@@ -67,8 +67,10 @@ Use the relevant shared reference instead of copying upstream UI/tool details:
 
 OpenCode 2 uses the separate `@opencode/cli` package and converts its shared
 database on first run. A T3 update does not migrate Basaltwater's managed
-OpenCode installation. Qualify that provider migration separately with a private
-recovery copy; native goals require OpenCode 2.2.5+.
+OpenCode installation. [Full Linux setup](../reference/cli-setup-services.md#opencode-upgrade)
+uses the stable 2.x channel with a private recovery copy. Check the matching
+provider hook, T3 discovery and a supervised model turn separately.
+Native goals require OpenCode 2.2.5+.
 
 T3 owns its agent cgroup/resource priorities and supported keep-awake behavior.
 For deliberate Debian memory protection, use upstream `t3 service protect`

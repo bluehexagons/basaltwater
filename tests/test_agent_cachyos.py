@@ -563,6 +563,22 @@ class CachyOSSetupTests(unittest.TestCase):
             steps.install_cachyos_agents(self.config())
         update.assert_called_once_with(["codex"], home="/home/human")
 
+    def test_opencode_v1_uses_the_same_major_upgrade_on_cachyos(self):
+        config = SimpleNamespace(selected_agent_tools=lambda: ["opencode"], username="human")
+        with (
+            tempfile.TemporaryDirectory() as home,
+            patch.object(steps, "_home", return_value=Path(home)),
+            patch.object(steps.shutil, "which", return_value=str(Path(home) / ".opencode/bin/opencode")),
+            patch.object(steps, "_user_run", return_value=SimpleNamespace(stdout="1.19.6")),
+            patch.object(steps, "install_vendor_tool", return_value=0) as install,
+            patch("lib.agent_cli.agent_install_environment", return_value={"HOME": home}),
+            patch("lib.agent_cli.update_agent_tools") as update,
+        ):
+            steps.install_cachyos_agents(config)
+            update.assert_not_called()
+            install.assert_called_once_with("opencode", accept_vendor_channel=True, non_interactive=True,
+                                            environment={"HOME": home})
+
     def test_new_agent_installers_are_non_interactive(self):
         with patch.object(steps, "_home", return_value=Path("/home/human")), \
              patch.object(steps.shutil, "which", side_effect=[

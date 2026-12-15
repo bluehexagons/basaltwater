@@ -5,12 +5,13 @@ from __future__ import annotations
 import json
 
 
-def plugin_content(verified_on: str, reviewed: dict[str, tuple[float, float]]) -> str:
+def plugin_content(verified_on: str, reviewed: dict[str, tuple[float, float]], *, major: int = 1) -> str:
     policy = {"verifiedOn": verified_on, "reviewed": reviewed}
-    return "// Managed by Basaltwater context setup.\nconst policy = " + json.dumps(policy) + ";\n" + _SOURCE
+    hook = _V2 if major == 2 else _V1
+    return "// Managed by Basaltwater context setup.\nconst policy = " + json.dumps(policy) + ";\n" + _BUDGET + hook
 
 
-_SOURCE = r'''
+_BUDGET = r'''
 const positive = (value) => Number.isSafeInteger(value) && value > 0;
 const increased = (next, base) =>
   ["input", "output"].some((key) => Number.isFinite(next?.[key]) && Number.isFinite(base?.[key]) && next[key] > base[key]) ||
@@ -40,7 +41,9 @@ function budgetFor(providerID, id, model) {
   }
   return Math.min(budget, context, positive(input) ? input : context);
 }
+'''
 
+_V1 = r'''
 function hooks(providerID) {
   let config = {};
   return {
@@ -73,4 +76,27 @@ function hooks(providerID) {
 
 export const BasaltwaterOpenAIContext = async () => hooks("openai");
 export const BasaltwaterAnthropicContext = async () => hooks("anthropic");
+'''
+
+_V2 = r'''
+export default {
+  id: "basaltwater.context",
+  async setup(ctx) {
+    // Provider templates are edited before OpenCode applies user overrides.
+    await ctx.provider.transform((editor) => {
+      for (const providerID of ["openai", "anthropic"]) {
+        const provider = editor.get(providerID);
+        if (!provider) continue;
+        for (const [id, model] of provider.models) {
+          // Realtime templates can report no usable context window.
+          if (!model.capabilities?.output?.includes("text") || !positive(model.limit?.context)) continue;
+          const base = model.cost.find((rate) => !rate.tier);
+          const tiers = model.cost.filter((rate) => rate.tier);
+          const input = budgetFor(providerID, id, { limit: model.limit, cost: { ...base, tiers } });
+          editor.models.update(providerID, id, (target) => { target.limit.input = input; });
+        }
+      }
+    });
+  },
+};
 '''

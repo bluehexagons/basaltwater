@@ -35,15 +35,18 @@ Anthropic text models already available after authentication. It adjusts
 input limits in memory, leaving model availability, total capacity and
 output limits intact. It makes no independent catalog or provider request.
 
-- Explicit per-model `limit` settings or `compaction.auto: false` take
-  precedence. Automatic compaction defaults on when unset.
+- The 2.x provider transform edits native templates before OpenCode applies
+  explicit model limits. It skips templates with no usable context capacity
+  and leaves compaction settings, Zen and Go untouched. The legacy 1.x hook
+  skips explicit limits and models with automatic compaction disabled.
 - When input, output or cache rates rise at a reported context tier, the
   hook bounds input to 80% of the earliest such threshold. A reported
   `experimentalOver200K` increase caps input at 160,000. The client's own
   buffer can compact earlier. Unrecognized tier metadata fails explicitly.
-- Setup checks for OpenCode 1.x from 1.19.0. Review a new major version's
-  provider API before enabling it. Update through the owning package manager
-  or `basaltw agent update --tool opencode` for a managed user installation.
+- Setup checks the [plugin API](https://opencode.ai/docs/migrate-v1/#plugins)
+  by CLI version. The 2.x hook requires 2.5.1 or later. The 1.x hook remains
+  available for legacy installations from 1.19.0. Use full Linux setup for
+  the [major upgrade](../reference/cli-setup-services.md#opencode-upgrade).
 - The private `.basaltwater-context-state.json` journal tracks ownership.
   Editing or removing the plugin opts out of managed refresh. Check custom
   config homes and plugin loading separately. Reload the provider backend

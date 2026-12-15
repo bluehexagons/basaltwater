@@ -114,26 +114,41 @@ A shell function alone cannot provide the executable T3 needs. If the
 version check fails, inspect the reported path as that user. Setup leaves
 an existing broken launcher in place for inspection.
 
-With `--opencode` and the managed Debian T3 service, setup refreshes an
-existing vendor OpenCode 1.x install in `~/.opencode/bin` before the
-context hook and T3 discovery. Its update record can therefore predate
-the service refresh. After setup check both tools with
+### OpenCode upgrade
+
+Close OpenCode and let T3's OpenCode helper go idle before rerunning full
+Linux setup with `--opencode`. Setup selects the latest stable 2.x release
+for new installs and replaces a vendor 1.x binary in `~/.opencode/bin`.
+Use the owning package manager for external installs. An in-app update
+or `basaltw agent update` alone stays on the installed channel.
+
+Before replacement, setup saves the previous binary, a consistent SQLite
+backup, the legacy credential file and the managed plugin and journal when
+present. Keep the printed `~/.local/state/basaltwater/installers/opencode-before-v2-*`
+directory private. The first catalog load can convert the shared database.
+Avoid launching 1.x against it. For recovery, stop both T3 and OpenCode,
+preserve the new state separately including SQLite sidecars, then restore
+the matching files from that directory under the user's home with no
+leftover database sidecars. Restoring the copy loses subsequent changes.
+
+The managed Debian T3 service refreshes the provider before checking
+the context hook and catalog. After setup check both tools with
 `basaltw agent doctor HOST USER --tool opencode --capability t3code`.
 
 Setup checks that the service and installer resolve the same OpenCode executable.
 If they differ, inspect competing installs in Node's bin directory,
-`~/.opencode/bin` and `~/.local/bin` before retrying. For OpenCode 1.x,
-setup runs `opencode models` in the target user's home before starting T3.
-This loads user plugins and lets OpenCode install plugin dependencies.
+`~/.opencode/bin` and `~/.local/bin` before retrying. Setup runs
+`opencode models --standalone` in the target user's home before starting T3
+(`opencode models` on legacy 1.x). This loads plugins and the model catalog.
 The first load can take several minutes. A missing catalog or a three-minute
 timeout produces a warning. Check the local command, then refresh provider
 status in T3. Setup sends no model prompt.
 
-Credential seeding and config copy are intentionally tool-scoped and transient:
+### Credential seeding and config copy
 
 - `--git-auth`, `--git-auth-file`, `--git-auth-token`, and `--git-auth-credential` seed only a missing selected GitHub host entry, preserve target-managed credentials on rerun, and run `gh auth setup-git`. Named workspace references persist on the controller; token values and staged payloads do not enter setup history.
 - `--agent-auth login` retains or renews target Codex auth and starts device authorization when needed in a terminal. Unattended setup fails clearly when authorization is required.
-- Explicit `--agent-auth-file TOOL PATH` seeds that provider's missing credentials without requiring the tool on the controller; other providers retain their defaults. A Codex file also replaces refresh-required auth when the staged source is unambiguously current. Coding-agent active copying is removed; `--git-auth active` remains GitHub-specific and requires controller `gh` only when its token is keyring-backed.
+- Explicit `--agent-auth-file TOOL PATH` seeds that provider's missing credentials without requiring the tool on the controller. For OpenCode this only applies before a database exists. Other providers retain their defaults. A Codex file also replaces refresh-required auth when the staged source is unambiguously current. Coding-agent active copying is removed. `--git-auth active` remains GitHub-specific and requires controller `gh` only when its token is keyring-backed.
 - `--agent-config active` copies selected controller files. Review the
   [Claude settings exclusions](../agents/agent-authentication.md#non-secret-agent-configuration)
   before using it. Config copying preserves existing directory permissions,

@@ -6,7 +6,10 @@ import base64
 import binascii
 import json
 import os
+import sqlite3
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 from lib.types import JSONDict
 
@@ -196,15 +199,46 @@ def inspect_opencode_auth_file(path: str) -> JSONDict:
     }
 
 
+def inspect_opencode_database(auth_path: str) -> JSONDict | None:
+    """Prefer the v2 credential store. Only a missing or v1 database permits file fallback."""
+    database = Path(auth_path).with_name("opencode.db")
+    try:
+        if database.is_symlink() or database.resolve() != database.absolute():
+            return {"status": "unavailable"}
+        if not database.exists():
+            return None
+        if not database.is_file() or database.stat().st_uid != os.geteuid():
+            return {"status": "unavailable"}
+        with closing(sqlite3.connect(database.absolute().as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
+            db.execute("PRAGMA trusted_schema=OFF")
+            if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_v2'").fetchone():
+                return None
+            # Do not return credential values, labels or other integrations.
+            keys = {row[0] for row in db.execute("""
+                SELECT DISTINCT integration_id FROM credential
+                WHERE integration_id IN ('opencode', 'opencode-go')
+                  AND json_extract(value, '$.type') = 'key'
+                  AND json_type(value, '$.key') = 'text'
+                  AND length(trim(json_extract(value, '$.key'))) > 0
+            """)}
+            return {
+                "status": "unverified", "auth_mode": "database",
+                "zen_api_key_present": "opencode" in keys, "go_api_key_present": "opencode-go" in keys,
+            }
+    except (OSError, sqlite3.Error, ValueError):
+        return {"status": "unavailable"}
+
+
 def opencode_auth_summary(details: JSONDict) -> str:
-    """Describe only standard-file evidence, independent of the selected T3 instance."""
+    """Describe local evidence, independent of the selected T3 instance."""
     if details.get("status") == "invalid":
         return "OpenCode credential file is invalid or unreadable"
     if details.get("status") != "unverified":
         return "OpenCode key information unavailable"
     zen = "present" if details.get("zen_api_key_present") is True else "absent"
     go = "present" if details.get("go_api_key_present") is True else "absent"
-    return f"OpenCode file API keys: Zen {zen}, Go {go}. Model access unverified."
+    source = "database" if details.get("auth_mode") == "database" else "file"
+    return f"OpenCode {source} API keys: Zen {zen}, Go {go}. Model access unverified."
 
 
 def inspect_codex_auth_file(
@@ -273,5 +307,6 @@ __all__ = [
     "inspect_codex_auth_file",
     "inspect_codex_auth_payload",
     "inspect_opencode_auth_file",
+    "inspect_opencode_database",
     "opencode_auth_summary",
 ]

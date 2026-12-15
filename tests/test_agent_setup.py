@@ -149,6 +149,7 @@ class TestAgentPayloadPreparation(unittest.TestCase):
             plugins.mkdir(parents=True)
             settings = source / "opencode.jsonc"
             settings.write_text('{// preferred model\n"model":"opencode/example",}')
+            (source / "cli.json").write_text('{}')
             (plugins / "personal.js").write_text("// personal")
             for name in ("node_modules", "plugins/node_modules"):
                 directory = source / name
@@ -161,7 +162,7 @@ class TestAgentPayloadPreparation(unittest.TestCase):
             target = Path(payload, "config/opencode")
             self.assertEqual((target / settings.name).read_bytes(), settings.read_bytes())
             self.assertEqual({str(path.relative_to(target)) for path in target.rglob("*")}, {
-                "opencode.jsonc", "plugins", "plugins/personal.js",
+                "opencode.jsonc", "cli.json", "plugins", "plugins/personal.js",
             })
 
     def test_opencode_config_skips_credential_overrides_without_disclosing_values(self):
@@ -194,7 +195,8 @@ class TestAgentPayloadPreparation(unittest.TestCase):
         )
         overrides = {"ANTHROPIC_API_KEY": "private-fixture", "CLAUDE_CONFIG_DIR": "/private/fixture",
                      "OPENCODE_API_KEY": "private-fixture", "OPENCODE_AUTH_CONTENT": "private-fixture",
-                     "OPENCODE_CONFIG_CONTENT": "private-fixture", "OPENCODE_SERVER_PASSWORD": "private-fixture"}
+                     "OPENCODE_CONFIG_CONTENT": "private-fixture", "OPENCODE_SERVER_PASSWORD": "private-fixture",
+                     "OPENCODE_PASSWORD": "private-fixture"}
         with (
             tempfile.TemporaryDirectory() as workspace,
             patch.dict(os.environ, {"BASALTWATER_WORKSPACE": workspace, **overrides}),

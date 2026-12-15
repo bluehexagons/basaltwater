@@ -32,7 +32,7 @@ from lib.validation import validate_filesystem_path
 POLICIES = {
     "codex": ("https://chatgpt.com/codex/install.sh", "sh", "vendor-rolling"),
     "claude": ("https://claude.ai/install.sh", "bash", "vendor-rolling"),
-    "opencode": ("https://opencode.ai/install", "bash", "vendor-rolling"),
+    "opencode": ("https://opencode.ai/v2/install", "bash", "vendor-rolling"),
     "antigravity": ("https://antigravity.google/cli/install.sh", "bash", "vendor-rolling"),
     "uv": ("https://astral.sh/uv/install.sh", "sh", "vendor-rolling"),
     "nvm": ("https://api.github.com/repos/nvm-sh/nvm/releases/latest", "bash", "vendor-stable-rolling-node-lts"),
@@ -188,9 +188,14 @@ def install(
             if non_interactive:
                 # Keep an installer from blocking the setup terminal on a read.
                 run_kwargs["input_data"] = ""
-            result = run([f"/bin/{shell}", path], **run_kwargs)
-            record.update(status="succeeded" if result.returncode == 0 else "failed", returncode=result.returncode)
-            return result.returncode
+            if tool == "opencode":
+                from lib.opencode_install import install_opencode
+
+                code = install_opencode(path, environment, Path(state_path).parent)
+            else:
+                code = run([f"/bin/{shell}", path], **run_kwargs).returncode
+            record.update(status="succeeded" if code == 0 else "failed", returncode=code)
+            return code
         except BaseException:
             record.update(status="interrupted")
             raise
