@@ -97,6 +97,12 @@ result in `/opt/basaltwater/state/gogs_update.json`; health fails when the last
 result failed or the record (falling back to initial setup state before the
 first timer run) is older than nine days.
 
+For an authentication advisory, check the active authentication sources in
+the Gogs administration UI as well as the installed binary version. If an
+affected LDAP source has no installable fix, verify local administrator access
+and disable the affected source until the fix is available. The release timer
+cannot install a version that only appears in an advisory. [Gogs security advisories](https://github.com/gogs/gogs/security/advisories)
+
 Run the normal `patch` flow to reapply the saved Gogs configuration. Do not
 edit `app.ini` while the service is running unless you understand that a later
 patch rewrites the managed settings. Back up the entire data directory before

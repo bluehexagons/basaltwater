@@ -73,6 +73,24 @@ which forwards only to the host's `127.0.0.1:3389` XRDP listener. Nginx reaches
 the HTTP application through a separate Unix socket restricted to the account
 and its web-service group. No raw Guacamole port is exposed on the host.
 
+Assess FreeRDP advisory impact against this fixed, certificate-pinned XRDP
+destination and the gateway's connection settings. The managed connection
+disables audio playback and input and does not enable smart-card redirection.
+Check Debian's fixed versions for the installed suite, since a new Guacamole
+runtime build still uses the host's FreeRDP libraries.
+[Debian FreeRDP security tracker](https://security-tracker.debian.org/tracker/source-package/freerdp3)
+
+For CVE-2026-146593 and CVE-2026-146594, Debian's Trixie backports publish
+FreeRDP `3.34.1+dfsg-2~bpo13+1` for amd64. In a disposable container with
+`1.6.0-bw3`, the backport passed the Guacamole protocol handshake and then
+crashed the RDP worker before connecting to XRDP. The same package and XRDP
+server returned image data with Trixie's FreeRDP `3.15.0+dfsg-2.1+deb13u3`.
+Keep Guacamole deployments on the Trixie base libraries until a candidate
+build with the upstream compatibility fix passes an XRDP session check.
+The fix has been merged for Guacamole 1.6.1.
+[Debian Backports package details](https://packages.debian.org/trixie-backports/libfreerdp3-3)
+[Apache Guacamole compatibility fix](https://github.com/apache/guacamole-server/pull/713)
+
 The private namespace also relays port 2222 to
 `/run/basaltwater-guacamole-ssh/ssh.sock`. The
 `basaltwater-guacamole-ssh.socket` unit accepts at most two connections on that

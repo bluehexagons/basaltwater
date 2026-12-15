@@ -261,6 +261,14 @@ available to its Unix user. Prefer scoped repository and website credentials,
 restrict VM egress where appropriate, and require human review for sensitive
 or irreversible actions.
 
+For an engine advisory, identify the exact package and browser build in the
+affected context. Stable Playwright, Playwright MCP, native desktop browsers,
+and the T3 preview can ship different builds. For a bundled engine, check the
+package's browser manifest and upstream patch or release evidence for that
+revision. A matching version string or a passing doctor cannot establish that
+a fix was backported. Use a context with the fix verified for untrusted pages
+while a candidate build's status is unresolved.
+
 The managed server uses local stdio rather than an exposed network listener.
 Chromium retains its browser sandbox; VM targets are recommended. Browser
 namespaces and sandboxes may not work in every container policy, so use a VM

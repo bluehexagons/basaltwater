@@ -67,6 +67,18 @@ can publish nightlies, multiple packages, or multiple supported release lines.
   stable test runner. Use npm's package metadata for the exact runtime
   dependencies and integrity values, and GitHub for release notes and
   advisories.
+- For bundled browsers, check [Mozilla advisories](https://www.mozilla.org/en-US/security/advisories/)
+  and [Chrome releases](https://chromereleases.googleblog.com/) against each
+  selected browser build. Use Playwright's `browsers.json` and the T3 release's
+  preview-browser pin to distinguish the engine revision and distribution.
+  Keep a fix unverified if upstream evidence does not cover the bundled build.
+- For Debian runtime libraries, check the security tracker and published
+  packages for the relevant suite and architecture. Check `trixie-backports`
+  separately when the base suite lacks a fix. Identify backports as opt-in
+  packages and distinguish availability from Basaltwater qualification.
+  Refer to the [Guacamole runtime notes](../workstations/guacamole-administration.md#installation-and-service-isolation)
+  for the known FreeRDP compatibility boundary and the XRDP check needed
+  before adopting a newer library.
 - For Node.js and npm, compare the supported or installed release lines
   separately. GitHub's npm CLI repository also publishes subpackage tags.
 
@@ -98,7 +110,7 @@ Check the official sources in the upstream inventory in docs/operations/integrat
 
 Use the existing ~/.local/state/basaltwater/guacamole-monitor/ directory and its upstream.json, security.json, and download.json files for the Guacamole checks. Store per-source cursors, source health, and published finding identifiers for the other daily checks in integration-alerts.json in the same directory. Carry forward successful observations even when another source fails. On a first run inspect recent notices and any currently applicable urgent advisories, then check new or updated items since each source's last successful observation. Save announced future deadlines and report relevant ones when they enter the 30-day window, even if the original notice is older. When a source returns incomplete data, preserve its previous successful observation and report the gap. Report newly actionable findings, changed status, and recoveries. Include a concise baseline on the first successful run and a one-line status when unchanged. Keep reports at the advisory and remediation level.
 
-Apply the runbook's release-channel rules to avoid mismatching versions or advisory packages. When a fix is named, verify that the corrected release is actually available in Basaltwater's selected channel. Report the published version and any remaining exposure conditions when a fix is awaiting release.
+Apply the runbook's release-channel rules to avoid mismatching versions or advisory packages. When a fix is named, verify that the corrected release is actually available in Basaltwater's selected channel. Report the published version and any remaining exposure conditions when a fix is awaiting release. Recheck unresolved findings already recorded in the snapshots when relevant release, package, or browser-build metadata changes, even if the advisory itself was not updated. Report when a previously unavailable fix becomes installable or when a newly available candidate still needs qualification. Preserve the prior status when this follow-up is incomplete.
 
 Use directory mode 0700 and file mode 0600. Write only public metadata to the snapshots, using atomic writes. Use temporary directories for checkouts and downloads. Keep the checks read-only, including local services, repos, CI, and published artifacts.
 ```

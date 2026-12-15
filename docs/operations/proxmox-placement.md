@@ -137,6 +137,16 @@ Use a separate Proxmox host to test actual recovery from the selected copy.
 PBS verification covers backup data integrity. The drill covers access to the
 independent copy, decryption when required, and whether the workload recovers.
 
+Proxmox VE 9.3 adds a guest identity (`uid` in `meta`) separate from the VMID.
+Use a free VMID and `--unique 1` for the drill to create a new guest identity.
+For in-place recovery, `--force` alone cannot overwrite a guest when its
+`uid` and the backup's `uid` differ. A reused VMID can cause this mismatch.
+Verify the archive and destination guest before retrying. Restore to an
+isolated free VMID if the backup belongs to a different guest. The Proxmox
+`--allow-identity-mismatch` override overwrites the existing guest's data and
+keeps its identity, so reserve it for an explicitly intended overwrite.
+[Proxmox guest identity and restore behavior](https://pve.proxmox.com/pve-docs/chapter-vzdump.html#guest_identity_restore)
+
 ### Migration
 
 Migrate a guest between registered cluster nodes by VMID or exact Proxmox name:

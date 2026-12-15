@@ -208,6 +208,14 @@ still stop setup.
 Inspect scheduled checks with `journalctl -u auto-update-github-runner.service`.
 Rerun setup to request an upgrade during a planned maintenance window.
 
+When GitHub announces a runner deadline, compare each installed listener's
+version with the eligibility policy for its registered repository or
+organization. Check the version shown by **Load runner status** or the local
+`Runner.Listener --version` in that instance's application directory. The
+latest public release and the version GitHub offers for a registration scope
+can differ during rollout. A running listener can still be ineligible for jobs
+after its version's deadline. [GitHub runner software updates](https://docs.github.com/en/actions/reference/runners/self-hosted-runners#runner-software-updates)
+
 Drain jobs before rerunning setup. If publication fails during setup, rollback
 restores the prior release and policy and leaves the listener stopped for a
 setup retry. On a scheduled update, an active registered listener must stay
