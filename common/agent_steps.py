@@ -6,6 +6,7 @@ import json
 import os
 import platform
 import pwd
+import re
 import shlex
 import shutil
 import stat
@@ -513,6 +514,8 @@ def _tool_path(
 
 
 def _tool_available(config: SetupConfig, command: str, extra_path: str = "") -> bool:
+    if command == "claude":
+        return _claude_available(config, extra_path)
     user_home = _user_home(config)
     path_prefix = '$HOME/.local/bin:$HOME/.opencode/bin'
     if extra_path:
@@ -525,6 +528,31 @@ def _tool_available(config: SetupConfig, command: str, extra_path: str = "") -> 
         capture_output=True,
     )
     return result.returncode == 0
+
+
+def _claude_available(config: SetupConfig, extra_path: str) -> bool:
+    path = _tool_path(config, "claude", extra_path)
+    if path is None:
+        return False
+
+    # Fresh installs and externally managed binaries skip the setup updater.
+    # Verify the executable before T3 starts, without requiring a login.
+    validate_filesystem_path(path)
+    try:
+        result = _run_as_login_user(
+            config.username, _user_home(config), shlex.join([path, "--version"]),
+            check=False, capture_output=True, timeout=20, command_stdout_only=True,
+        )
+    except (TimeoutError, UnicodeError):
+        raise RuntimeError(f"Claude Code version check failed for {path}") from None
+    version = re.fullmatch(
+        r"v?([0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?)(?: \(Claude Code\))?",
+        (result.stdout or "").strip(),
+    )
+    if result.returncode != 0 or version is None:
+        raise RuntimeError(f"Claude Code version check failed for {path}. Check the target user's executable.")
+    print(f"  Claude Code available at {path} ({version[1]})")
+    return True
 
 
 def _path_within(path: str, parent: str) -> bool:
@@ -558,10 +586,17 @@ def _install_script_tool(
         print(f"  {label} already installed")
         return
 
+    user_home = _user_home(config)
+    if command == "claude":
+        destination = os.path.join(user_home, ".local", "bin", command)
+        if os.path.lexists(destination):
+            raise RuntimeError(f"Claude Code cannot run from {destination}. Inspect the existing entry.")
+        account = pwd.getpwnam(config.username)
+        ensure_skill_directory(Path(user_home) / ".claude", account.pw_uid, account.pw_gid, mode=0o700)
+
     os.environ["DEBIAN_FRONTEND"] = "noninteractive"
     run(["apt-get", "install", "-y", "-qq", "ca-certificates", "curl", "bash"])
 
-    user_home = _user_home(config)
     _prepare_agent_local_bin(config, user_home)
     result = _run_as_login_user(
         config.username,
@@ -915,23 +950,33 @@ def _prepare_agent_local_bin(config: SetupConfig, user_home: str) -> str:
     return bin_dir
 
 
-def _validate_agent_payload_tree(source: str, destination: str) -> None:
-    """Validate only destination paths represented by a payload tree."""
+def _agent_payload_entries(source: str, destination: str) -> list[tuple[str, str, int]]:
+    """Validate all paths before copying, without traversing unrelated user files."""
     try:
         entries = list(os.scandir(source))
     except OSError as exc:
         raise RuntimeError(f"Could not inspect agent payload: {source}") from exc
 
+    planned = []
     for entry in entries:
         source_entry = entry.path
         destination_entry = os.path.join(destination, entry.name)
         if entry.is_symlink():
             raise RuntimeError(f"Refusing symlinked agent payload: {source_entry}")
         _reject_symlinked_agent_destination(destination_entry)
-        if entry.is_dir(follow_symlinks=False):
-            _validate_agent_payload_tree(source_entry, destination_entry)
-        elif not entry.is_file(follow_symlinks=False):
+        mode = entry.stat(follow_symlinks=False).st_mode
+        if not (stat.S_ISDIR(mode) or stat.S_ISREG(mode)):
             raise RuntimeError(f"Refusing unsupported agent payload entry: {source_entry}")
+        if os.path.lexists(destination_entry):
+            existing = os.lstat(destination_entry)
+            if stat.S_IFMT(mode) != stat.S_IFMT(existing.st_mode) or (
+                stat.S_ISREG(mode) and existing.st_nlink != 1
+            ):
+                raise RuntimeError(f"Refusing unsafe agent destination: {destination_entry}")
+        planned.append((source_entry, destination_entry, mode))
+        if stat.S_ISDIR(mode):
+            planned.extend(_agent_payload_entries(source_entry, destination_entry))
+    return planned
 
 
 def _copy_payload_directory(config: SetupConfig, source: str, destination: str, label: str) -> None:
@@ -943,12 +988,29 @@ def _copy_payload_directory(config: SetupConfig, source: str, destination: str, 
 
     _reject_symlinked_agent_destination(destination)
     _ensure_agent_directory(destination)
-    _validate_agent_payload_tree(source, destination)
+    entries = _agent_payload_entries(source, destination)
     _reject_symlinked_agent_destination(destination)
     _chown_user_directory_chain(config, _user_home(config), destination)
-    shutil.copytree(source, destination, symlinks=True, dirs_exist_ok=True)
-    _reject_symlinked_agent_destination(destination)
-    _chown_path(config, destination)
+    account = pwd.getpwnam(config.username)
+    for original, target, mode in entries:
+        _reject_symlinked_agent_destination(target)
+        if stat.S_ISDIR(mode):
+            # copytree would apply staging permissions to existing private directories.
+            os.makedirs(target, mode=0o700, exist_ok=True)
+            os.chown(target, account.pw_uid, account.pw_gid, follow_symlinks=False)
+            continue
+        # Replace the entry without truncating a live file or following a new link.
+        descriptor, temporary = tempfile.mkstemp(dir=os.path.dirname(target), prefix=".basaltwater-")
+        try:
+            with os.fdopen(descriptor, "wb") as output:
+                with open(original, "rb") as incoming:
+                    shutil.copyfileobj(incoming, output)
+                os.fchmod(output.fileno(), 0o700 if mode & stat.S_IXUSR else 0o600)
+                os.fchown(output.fileno(), account.pw_uid, account.pw_gid)
+            os.replace(temporary, target)
+        finally:
+            if os.path.lexists(temporary):
+                os.unlink(temporary)
     print(f"  Copied {label} config")
 
 
@@ -972,7 +1034,8 @@ def _copy_secret_file(
     _reject_symlinked_agent_destination(destination)
     _chown_user_directory_chain(config, _user_home(config), destination_parent)
     if os.path.lexists(destination):
-        if os.path.islink(destination) or not os.path.isfile(destination):
+        existing = os.lstat(destination)
+        if not stat.S_ISREG(existing.st_mode) or existing.st_nlink != 1:
             raise RuntimeError(f"Refusing unsafe agent credential: {destination}")
         os.chmod(destination, 0o600)
         _chown_path(config, destination)

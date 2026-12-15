@@ -40,8 +40,9 @@ The panel does not automate major release transitions.
 
 Select coding providers with `--codex`, `--claude`, or `--opencode`.
 Debian agent, CachyOS, and Ubuntu WSL profiles also support `--antigravity`
-for the standalone `agy` CLI. When you select both Antigravity and T3 Code
-on a Debian agent, the access summary explains
+for the standalone `agy` CLI. For Debian agents running T3 Code, the
+access summary covers the selected providers' first connection, including
+[Claude Code sign-in](../agents/t3-providers.md#claude-code-through-t3) and
 [Gemini sign-in](../agents/t3-providers.md#gemini-through-antigravity).
 Use `basaltw info HOST` on the controller to review saved agent selections.
 The general `--agent-tool` selector also accepts repeatable or comma-separated
@@ -106,12 +107,21 @@ The other agent tools are not installed with npm. Any
 selected agent installs only that agent's tool and its required installer
 dependencies.
 
+On Debian and Ubuntu WSL, setup checks the resolved Claude Code executable
+with `--version` as the target user on both first install and refresh.
+A shell function alone cannot provide the executable T3 needs. If the
+version check fails, inspect the reported path as that user. Setup leaves
+an existing broken launcher in place for inspection.
+
 Credential seeding and config copy are intentionally tool-scoped and transient:
 
 - `--git-auth`, `--git-auth-file`, `--git-auth-token`, and `--git-auth-credential` seed only a missing selected GitHub host entry, preserve target-managed credentials on rerun, and run `gh auth setup-git`. Named workspace references persist on the controller; token values and staged payloads do not enter setup history.
 - `--agent-auth login` retains or renews target Codex auth and starts device authorization when needed in a terminal. Unattended setup fails clearly when authorization is required.
 - Explicit `--agent-auth-file TOOL PATH` seeds that provider's missing credentials without requiring the tool on the controller; other providers retain their defaults. A Codex file also replaces refresh-required auth when the staged source is unambiguously current. Coding-agent active copying is removed; `--git-auth active` remains GitHub-specific and requires controller `gh` only when its token is keyring-backed.
-- `--agent-config active` copies known non-secret configuration from the active controller user.
+- `--agent-config active` copies selected controller files. Review the
+  [Claude settings exclusions](../agents/agent-authentication.md#non-secret-agent-configuration)
+  before using it. Config copying preserves existing directory permissions,
+  replaces files individually and rejects linked or non-regular file destinations.
 - Selected coding providers receive non-secret managed workflow skills.
   T3 Code adds its focused service and HTTPS-gateway guidance.
   Basaltwater does not copy T3 Code credentials.
