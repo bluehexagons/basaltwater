@@ -89,6 +89,26 @@ class EditTest(unittest.TestCase):
         self.data["tracks"][1]["clips"][0]["crop"] = [key]
         self.assertEqual(self.run_edit()["effect"], "none")
 
+    def test_backdrop_blur_precedes_layout_and_preserves_the_other_trim(self):
+        self.data["tracks"][0]["clips"][0].update(blur=14, crop=[[0, 0, 0, 640, 720]])
+        self.assertTrue(self.run_edit()["ok"])
+        first, second = ET.parse(self.out / "draft.kdenlive").findall("playlist[@id='playlist1_0']/entry")
+        blur, crop = first.findall("filter")
+        self.assertEqual(blur.attrib, {"in": "7", "out": "11"})
+        self.assertEqual(blur.find("property[@name='kdenlive_id']").text, "avfilter.gblur")
+        for key in ("av.sigma", "av.sigmaV"):
+            self.assertEqual(blur.find(f"property[@name='{key}']").text, "14")
+        self.assertEqual(crop.find("property[@name='mlt_service']").text, "qtcrop")
+        self.assertIsNone(second.find("filter"))
+        self.assertEqual(load_plan(self.out / "edit.json")["tracks"][0]["clips"][0]["blur"], 14)
+
+    def test_blur_requires_a_bounded_video_source_setting(self):
+        for track, value in [(0, True), (0, 0), (0, 101), (0, 1.5), (0, "4"), (1, 4)]:
+            clip = self.data["tracks"][track]["clips"][0]
+            clip["blur"] = value
+            self.assertEqual(self.run_edit()["effect"], "none")
+            del clip["blur"]
+
     @patch("lib.edit_plan.command")
     def test_still_is_decoded_once_and_remains_an_image_in_the_bin(self, command):
         (self.base / "mark.png").write_bytes(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
@@ -133,7 +153,7 @@ class EditTest(unittest.TestCase):
         self.assertFalse((self.out / "draft.kdenlive").exists())
 
     def test_editable_title_is_an_embedded_bin_clip(self):
-        title = {"text": "Cut <B> & C", "x": 50, "y": 300, "size": 60, "color": "#eeccaa"}
+        title = {"text": "Cut <B> & C", "x": 50, "y": 300, "size": 60, "color": "#eeccaa", "bold": True}
         self.data["tracks"].append({"kind": "video", "name": "Titles",
                                     "clips": [{"at": 1, "frames": 8, "title": title,
                                                "transform": [[0, 0, 0, 640, 360]]}]})
@@ -143,10 +163,11 @@ class EditTest(unittest.TestCase):
         content = ET.fromstring(source.text).find(".//content")
         self.assertEqual(content.text, title["text"])
         self.assertEqual(content.get("font-color"), "238,204,170,255")
+        self.assertEqual(content.get("font-weight"), "75")
         self.assertIsNotNone(doc.find("playlist[@id='main_bin']/entry[@producer='bin6']"))
         self.assertEqual(doc.find("playlist[@id='playlist2_0']/entry").get("out"), "7")
         self.assertIsNotNone(doc.find("playlist[@id='playlist2_0']/entry/filter"))
-        for change in ({"x": 1280}, {"color": "#bad"}, {"size": 0}):
+        for change in ({"x": 1280}, {"color": "#bad"}, {"size": 0}, {"bold": 1}):
             self.data["tracks"][-1]["clips"][0]["title"] = title | change
             self.assertEqual(self.run_edit()["effect"], "none")
 

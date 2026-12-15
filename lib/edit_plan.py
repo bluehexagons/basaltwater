@@ -85,15 +85,19 @@ def load_plan(path: Path) -> dict:
             if isinstance(clip, dict) and "title" in clip:
                 _fields(clip, {"title", "frames"}, ("at", "transform", "crop"))
                 title = clip["title"]
-                _fields(title, {"text", "x", "y", "size"}, ("color",))
+                _fields(title, {"text", "x", "y", "size"}, ("color", "bold"))
                 _text(title["text"])
+                if type(title.get("bold", False)) is not bool:
+                    raise ValueError("Expected a boolean for title bold")
                 if (track["kind"] != "video" or _number(title["size"], 1) > plan["height"]
                         or _number(title["x"]) >= plan["height"] * 16 // 9
                         or _number(title["y"]) >= plan["height"]
                         or not re.fullmatch(r"#[0-9a-fA-F]{6}", _text(title.get("color", "#ffffff")))):
                     raise ValueError("Expected a video title with on-canvas origin, valid size and #rrggbb color")
             else:
-                _fields(clip, {"source", "frames"}, ("in", "at", "name", "transform", "crop"))
+                _fields(clip, {"source", "frames"}, ("in", "at", "name", "transform", "crop", "blur"))
+                if "blur" in clip and (track["kind"] != "video" or _number(clip["blur"], 1) > 100):
+                    raise ValueError("Expected video blur from 1 to 100 pixels")
                 _text(clip["source"], 4096)
                 if "name" in clip:
                     _text(clip["name"], 255)

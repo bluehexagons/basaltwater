@@ -15,10 +15,10 @@ uses two one-second video excerpts with a continuous two-second soundtrack.
   "tracks": [
     {"name": "Picture", "kind": "video", "clips": [
       {"source": "wide.mp4", "in": 30, "frames": 60},
-      {"source": "close.mp4", "frames": 60}
+      {"source": "close.mp4", "frames": 60, "blur": 8}
     ]},
     {"name": "Titles", "kind": "video", "clips": [
-      {"at": 60, "frames": 60, "title": {"text": "Round two", "size": 48, "x": 60, "y": 560, "color": "#ffeebb"}}
+      {"at": 60, "frames": 60, "title": {"text": "Round two", "size": 48, "x": 60, "y": 560, "bold": true, "color": "#ffeebb"}}
     ]},
     {"name": "Music", "kind": "audio", "clips": [
       {"source": "theme.flac", "in": 120, "frames": 120}
@@ -50,8 +50,13 @@ python3 -m lib.edit_cli edit.json --output draft-02 --verify
 - A video clip can use an editable `title` instead of `source` and `in`.
   Give it up to 128 characters of text, an on-canvas top-left origin (`x`,
   `y`) and a positive font size in project pixels. Optional `color` is
-  `#rrggbb` and defaults to white. Titles use DejaVu Sans on a transparent
+  `#rrggbb` and defaults to white. Set `bold` to `true` for a heavier weight.
+  Titles use DejaVu Sans on a transparent
   background. Check font availability, overlap, fit and legibility in the render.
+- To soften footage behind a title, set `blur` on that video source clip
+  to an integer Gaussian sigma of 1–100 pixels. This requires MLT's
+  `avfilter.gblur`. The editable Gaussian Blur effect precedes Transform
+  and Crop. Other trims and overlaid titles keep their sharpness.
 - Input paths are absolute or relative to the plan. Use regular, self-contained
   MP4, WAV, FLAC or Ogg files with known stream durations and at most one stream
   of each kind. Prepare constant-rate clips starting at zero, at the project rate

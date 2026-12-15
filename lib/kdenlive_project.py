@@ -36,7 +36,8 @@ def _title(root: ET.Element, clip: dict, number: int) -> None:
     pos = ET.SubElement(item, "position", x=str(style["x"]), y=str(style["y"]))
     ET.SubElement(pos, "transform").text = "1,0,0,0,1,0,0,0,1"
     ET.SubElement(item, "content", {
-        "font": "DejaVu Sans", "font-pixel-size": str(style["size"]), "font-weight": "50",
+        "font": "DejaVu Sans", "font-pixel-size": str(style["size"]),
+        "font-weight": "75" if style.get("bold") else "50",
         "font-color": ",".join(map(str, [*color, 255])), "font-outline": "1",
         "font-outline-color": "0,0,0,255",
     }).text = style["text"]
@@ -51,11 +52,17 @@ def _title(root: ET.Element, clip: dict, number: int) -> None:
 
 def _effects(entry: ET.Element, clip: dict) -> None:
     # Attach to the cut, never the bin producer shared by multiple trims.
+    span = {k: entry.get(k) for k in ("in", "out")}
+    if "blur" in clip:
+        # Soften the source before Transform and Crop establish its hard edges.
+        node = ET.SubElement(entry, "filter", span)
+        _props(node, {"mlt_service": "avfilter.gblur", "kdenlive_id": "avfilter.gblur",
+                      "av.sigma": clip["blur"], "av.sigmaV": clip["blur"], "av.steps": 3, "av.planes": 7})
     # MLT evaluates rect keys relative to the filter's source in point.
     for effect, service in (("transform", "qtblend"), ("crop", "qtcrop")):
         if effect not in clip:
             continue
-        node = ET.SubElement(entry, "filter", {k: entry.get(k) for k in ("in", "out")})
+        node = ET.SubElement(entry, "filter", span)
         rect = ";".join(f"{f}={x} {y} {w} {h} 1" for f, x, y, w, h in clip[effect])
         _props(node, {"mlt_service": service, "kdenlive_id": service, "rect": rect})
         if effect == "crop":
