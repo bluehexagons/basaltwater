@@ -104,6 +104,14 @@ privilege restrictions. It permits only the configured non-root account,
 requires a nonempty Unix password, and disables SSH forwarding and user RCs.
 Its one-hour service limit also bounds a shell if the gateway fails.
 
+Setup disables SSH compression on this private endpoint to avoid the affected
+code path for CVE-2026-106585. The separate, password-only configuration keeps
+GSSAPI authentication off on Trixie, addressing CVE-2026-106555 for this endpoint.
+Reconcile the saved Guacamole setup during a maintenance window to apply the
+compression policy to an existing gateway. Track the host's OpenSSH packages
+and public SSH policy separately.
+[Debian OpenSSH security tracker](https://security-tracker.debian.org/tracker/source-package/openssh)
+
 Completed login instances are unloaded even when OpenSSH exits unsuccessfully,
 as it does when a client abandons login. This prevents per-connection failures
 from accumulating in `systemctl --failed`. Their exit results remain in the

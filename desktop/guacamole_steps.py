@@ -327,6 +327,7 @@ PermitRootLogin no
 PermitEmptyPasswords no
 AllowUsers {username}
 AuthorizedKeysFile none
+Compression no
 AllowAgentForwarding no
 AllowTcpForwarding no
 AllowStreamLocalForwarding no

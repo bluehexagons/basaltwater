@@ -209,9 +209,10 @@ class ConsoleTests(unittest.IsolatedAsyncioTestCase):
 class ConsoleInstallationTests(unittest.TestCase):
     def test_private_login_does_not_read_public_sshd_configuration_or_allow_other_accounts(self):
         value = setup.ssh_configuration("agent")
-        for expected in ("AllowUsers agent", "PermitRootLogin no", "PasswordAuthentication yes", "UsePAM yes",
+        for expected in ("AllowUsers agent", "PermitRootLogin no", "AuthenticationMethods password",
+                         "PasswordAuthentication yes", "UsePAM yes", "Compression no",
                          "AllowTcpForwarding no", "AllowStreamLocalForwarding no", "AuthorizedKeysFile none"):
-            self.assertIn(expected, value)
+            self.assertIn(expected, value.splitlines())
         self.assertNotIn("Include", value)
         self.assertNotIn("ListenAddress", value)
         for username in ("root", "agent\nAllowUsers root", "../agent"):
