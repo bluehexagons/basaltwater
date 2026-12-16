@@ -129,6 +129,16 @@ for new installs and replaces a vendor 1.x binary in `~/.opencode/bin`.
 Use the owning package manager for external installs. An in-app update
 or `basaltw agent update` alone stays on the installed channel.
 
+In the standard posture setup lets a vendor OpenCode 2 in `~/.opencode/bin`
+install its own releases. It adds `"update": "auto"` to the global
+`~/.config/opencode/opencode.jsonc`, or `opencode.json` when no JSONC file
+exists, and keeps the file's comments. OpenCode otherwise only reports a new
+release. Setup leaves an existing `update` or legacy `autoupdate` value alone,
+so set `"update": "notify"` or `"disable"` to keep that choice. An automatic
+install does not restart a running OpenCode server; T3 uses the new release
+the next time it starts OpenCode. The hardened posture does not add the
+setting and removes one that setup added while its text is unchanged.
+
 Before replacement, setup saves the previous binary, a consistent SQLite
 backup, the legacy credential file and the managed plugin and journal when
 present. Keep the printed `~/.local/state/basaltwater/installers/opencode-before-v2-*`

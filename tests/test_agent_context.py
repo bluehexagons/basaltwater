@@ -37,6 +37,9 @@ class AgentContextDefaultsTests(unittest.TestCase):
         support = patch.object(context, "_check_opencode_context_support")
         self.support = support.start()
         self.addCleanup(support.stop)
+        executable = patch.object(context, "_opencode_executable", return_value=None)
+        self.executable = executable.start()
+        self.addCleanup(executable.stop)
 
     def config(self, **kwargs):
         values = dict(host="testhost", username="agent", system_type="agent_vm")
@@ -151,6 +154,118 @@ class AgentContextDefaultsTests(unittest.TestCase):
         previous = path.read_bytes()
         configure_agent_context_defaults(config)
         self.assertEqual(path.read_bytes(), previous)
+
+    def vendor_opencode(self, major=2):
+        self.executable.return_value = str(self.home / ".opencode/bin/opencode")
+        self.support.return_value = major
+
+    def test_vendor_opencode_2_installs_its_own_updates(self):
+        self.vendor_opencode()
+        config = self.config(install_opencode=True)
+        configure_agent_context_defaults(config)
+        path = self.home / ".config/opencode/opencode.json"
+        self.assertEqual(json.loads(path.read_text()), {"update": "auto"})
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        previous = path.read_bytes()
+        with patch.object(context, "write_text_atomic") as write:
+            configure_agent_context_defaults(config)
+            write.assert_not_called()
+        self.assertEqual(path.read_bytes(), previous)
+
+    def test_opencode_update_policy_keeps_jsonc_comments(self):
+        self.vendor_opencode()
+        original = '{\n  // Personal servers.\n  "mcp": {"personal": {"type": "local", "command": ["x"]}},\n}\n'
+        path = self.write(".config/opencode/opencode.jsonc", original)
+        configure_agent_context_defaults(self.config(install_opencode=True))
+        content = path.read_text()
+        self.assertIn("// Personal servers.", content)
+        self.assertEqual(content, '{\n  "update": "auto",' + original[1:])
+        self.assertFalse(path.with_suffix(".json").exists())
+
+    def test_user_opencode_update_choice_is_preserved(self):
+        self.vendor_opencode()
+        for name, content in (("opencode.json", '{"update": "notify"}'),
+                              ("opencode.jsonc", '{"update": "disable"}'),
+                              ("config.json", '{"autoupdate": false}')):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as temporary:
+                account = SimpleNamespace(pw_dir=temporary, pw_uid=os.getuid(), pw_gid=os.getgid())
+                self.executable.return_value = str(Path(temporary) / ".opencode/bin/opencode")
+                path = Path(temporary) / ".config/opencode" / name
+                path.parent.mkdir(parents=True)
+                path.write_text(content)
+                with patch.object(context.pwd, "getpwnam", return_value=account):
+                    configure_agent_context_defaults(self.config(install_opencode=True))
+                self.assertEqual(path.read_text(), content)
+                self.assertEqual(sorted(p.name for p in path.parent.glob("*.json*")), [name])
+
+    def test_opencode_updates_are_left_alone_outside_vendor_opencode_2(self):
+        for case in ("external", "legacy", "unqualified", "hardened"):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as temporary:
+                account = SimpleNamespace(pw_dir=temporary, pw_uid=os.getuid(), pw_gid=os.getgid())
+                self.executable.return_value = ("/usr/local/bin/opencode" if case == "external"
+                                                else str(Path(temporary) / ".opencode/bin/opencode"))
+                self.support.return_value = 1 if case == "legacy" else 2
+                # A personal plugin skips the context check, so updates qualify OpenCode themselves.
+                plugin = Path(temporary) / ".config/opencode/plugins/basaltwater-context.js"
+                if case == "unqualified":
+                    plugin.parent.mkdir(parents=True)
+                    plugin.write_text("// personal plugin\n")
+                    self.support.side_effect = RuntimeError("unqualified")
+                with patch.object(context.pwd, "getpwnam", return_value=account):
+                    configure_agent_context_defaults(self.config(install_opencode=True,
+                                                                 harden_agent=case == "hardened"))
+                self.support.side_effect = None
+                self.assertEqual(list((Path(temporary) / ".config/opencode").glob("*.json*")), [])
+
+    def test_unreadable_opencode_config_skips_only_the_update_policy(self):
+        self.vendor_opencode()
+        target = self.write("dotfiles/opencode.json", "{}")
+        links = self.home / ".config/opencode/opencode.json"
+        links.parent.mkdir(parents=True)
+        links.symlink_to(target)
+        configure_agent_context_defaults(self.config(install_opencode=True))
+        self.assertEqual(target.read_text(), "{}")
+        links.unlink()
+        broken = self.write(".config/opencode/opencode.jsonc", "{")
+        configure_agent_context_defaults(self.config(install_opencode=True))
+        self.assertEqual(broken.read_text(), "{")
+        self.assertFalse(links.exists())
+        self.assertTrue((self.home / ".config/opencode/plugins/basaltwater-context.js").exists())
+
+    def test_hardening_removes_only_an_unchanged_setup_update_policy(self):
+        self.vendor_opencode()
+        original = '{\n  // Keep this.\n  "share": "manual"\n}\n'
+        path = self.write(".config/opencode/opencode.jsonc", original)
+        configure_agent_context_defaults(self.config(install_opencode=True))
+        self.assertIn('"update": "auto"', path.read_text())
+        configure_agent_context_defaults(self.config(install_opencode=True, harden_agent=True))
+        self.assertEqual(path.read_text(), original)
+        self.assertFalse((path.parent / ".basaltwater-update-state.json").exists())
+
+        configure_agent_context_defaults(self.config(install_opencode=True))
+        self.assertIn('"update": "auto"', path.read_text())
+        edited = original.replace('"share": "manual"', '"share": "manual",\n  "update": "auto"')
+        path.write_text(edited)
+        configure_agent_context_defaults(self.config(install_opencode=True, harden_agent=True))
+        self.assertEqual(path.read_text(), edited)
+
+    def test_interrupted_opencode_update_policy_is_added_on_retry(self):
+        self.vendor_opencode()
+        config = self.config(install_opencode=True)
+        real_write = context.write_text_atomic
+
+        def interrupted(path, *args, **kwargs):
+            if path.endswith("opencode.json"):
+                raise OSError("interrupted policy")
+            real_write(path, *args, **kwargs)
+        with patch.object(context, "write_text_atomic", side_effect=interrupted):
+            with self.assertRaisesRegex(OSError, "interrupted policy"):
+                configure_agent_context_defaults(config)
+        configure_agent_context_defaults(config)
+        path = self.home / ".config/opencode/opencode.json"
+        self.assertEqual(json.loads(path.read_text()), {"update": "auto"})
+        configure_agent_context_defaults(self.config(install_opencode=True, harden_agent=True))
+        self.assertEqual(json.loads(path.read_text()), {})
 
     def state_path(self, relative):
         path = self.home / relative

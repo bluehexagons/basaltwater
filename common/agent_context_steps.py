@@ -1,4 +1,8 @@
-"""Refresh overridable context budgets without freezing native model capacities."""
+"""Refresh overridable context budgets without freezing native model capacities.
+
+The same step lets a vendor-installed OpenCode 2 update itself in the standard
+posture, matching Claude Code's background updater.
+"""
 
 from __future__ import annotations
 
@@ -182,24 +186,34 @@ def _seed(path: Path, tool: str, account: pwd.struct_passwd) -> None:
         _seed_locked(path, tool, account, state_path)
 
 
-def _check_opencode_context_support(config: SetupConfig, account: pwd.struct_passwd) -> int:
-    """Qualify the provider hook without starting a model or reading auth files."""
-    from lib.opencode_version import MINIMUM_V2, opencode_version
+def _opencode_search_path(account: pwd.struct_passwd) -> str:
+    return os.pathsep.join((os.path.join(account.pw_dir, ".local/bin"),
+                            os.path.join(account.pw_dir, ".opencode/bin"),
+                            os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin")))
 
-    search_path = os.pathsep.join((os.path.join(account.pw_dir, ".local/bin"),
-                                  os.path.join(account.pw_dir, ".opencode/bin"),
-                                  os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin")))
+
+def _opencode_executable(config: SetupConfig, account: pwd.struct_passwd) -> str | None:
     if os.geteuid() == account.pw_uid:
-        executable = shutil.which("opencode", path=search_path)
+        executable = shutil.which("opencode", path=_opencode_search_path(account))
     else:
         from common.agent_steps import _tool_path
 
         executable = _tool_path(config, "opencode")
+    if executable:
+        validate_filesystem_path(executable)
+    return executable
+
+
+def _check_opencode_context_support(config: SetupConfig, account: pwd.struct_passwd) -> int:
+    """Qualify the provider hook without starting a model or reading auth files."""
+    from lib.opencode_version import MINIMUM_V2, opencode_version
+
+    executable = _opencode_executable(config, account)
     if not executable:
         raise RuntimeError("OpenCode context setup requires an installed OpenCode CLI")
-    validate_filesystem_path(executable)
     command = ["env", "-i", f"HOME={account.pw_dir}", f"USER={config.username}",
-               f"LOGNAME={config.username}", f"PATH={search_path}", "NO_COLOR=1", executable, "--version"]
+               f"LOGNAME={config.username}", f"PATH={_opencode_search_path(account)}", "NO_COLOR=1",
+               executable, "--version"]
     if os.geteuid() != account.pw_uid:
         command = ["runuser", "-u", config.username, "--", *command]
     result = run(command, capture_output=True, check=False, timeout=20)
@@ -212,7 +226,8 @@ def _check_opencode_context_support(config: SetupConfig, account: pwd.struct_pas
     return version[0]
 
 
-def _install_opencode_context(config: SetupConfig, account: pwd.struct_passwd) -> None:
+def _install_opencode_context(config: SetupConfig, account: pwd.struct_passwd) -> int | None:
+    """Return the qualified major, or None when a personal plugin skipped the check."""
     from lib.opencode_context import plugin_content
 
     path = Path(account.pw_dir) / ".config/opencode/plugins/basaltwater-context.js"
@@ -235,7 +250,7 @@ def _install_opencode_context(config: SetupConfig, account: pwd.struct_passwd) -
             state.update(disabled=True, pending=None)
             save_context_state(state_path, state, account.pw_uid, account.pw_gid)
             print(f"  ! Preserved personal or removed OpenCode context plugin: {path}; managed refresh is disabled")
-            return
+            return None
         major = _check_opencode_context_support(config, account)
         content = plugin_content(POLICY_VERIFIED_ON.isoformat(), _REVIEWED_OPENAI, major=major)
         updated = context_digest({"plugin": content})
@@ -248,6 +263,95 @@ def _install_opencode_context(config: SetupConfig, account: pwd.struct_passwd) -
         state.update(active=updated, pending=None)
         save_context_state(state_path, state, account.pw_uid, account.pw_gid)
     print(f"  ✓ OpenCode context hook configured: {path}; explicit model limits and disabled compaction are preserved")
+    return major
+
+
+_OPENCODE_CONFIG_LAYERS = ("config.json", "opencode.json", "opencode.jsonc")
+
+
+def _configure_opencode_updates(config: SetupConfig, account: pwd.struct_passwd, major: int | None) -> None:
+    """Let OpenCode 2 install its own releases unless the user chose a policy.
+
+    OpenCode reads ``update`` only from global configuration and defaults to
+    notifying. Only a value this step added is ever removed, and only while
+    its inserted text is unchanged.
+    """
+    from lib.opencode_config import add_opencode_auto_update, parse_opencode_config, remove_opencode_auto_update
+
+    home = Path(account.pw_dir)
+    directory = home / ".config/opencode"
+    state_path = directory / ".basaltwater-update-state.json"
+    _prepare_path(state_path, home, account.pw_uid, account.pw_gid)
+    with context_lock(directory / ".basaltwater-update.lock", account.pw_uid, account.pw_gid):
+        recorded = _read(state_path, account.pw_uid)
+        managed = None
+        if recorded is not None:
+            state = parse_json(recorded)
+            if (not isinstance(state, dict) or state.get("version") != 1
+                    or state.get("path") not in _OPENCODE_CONFIG_LAYERS):
+                raise ValueError(f"Invalid OpenCode update policy ownership: {state_path}")
+            managed = state["path"]
+        layers: dict[str, str | None] = {}
+        chosen = []
+        for name in _OPENCODE_CONFIG_LAYERS:
+            try:
+                layers[name] = content = _read(directory / name, account.pw_uid)
+                value = parse_opencode_config(content) if content is not None else {}
+            except (OSError, ValueError):
+                # A linked or hand-broken file belongs to the user and only
+                # this optional policy depends on it.
+                print(f"  ! Cannot read {directory / name}; leaving OpenCode's update policy unchanged")
+                return
+            if "update" in value or "autoupdate" in value:
+                chosen.append(name)
+        owned = (managed is not None and chosen == [managed]
+                 and remove_opencode_auto_update(layers[managed] or "") is not None)
+
+        if config.harden_agent:
+            if owned:
+                path = directory / managed
+                content = remove_opencode_auto_update(layers[managed] or "")
+                if _read(path, account.pw_uid) != layers[managed]:
+                    raise RuntimeError(f"OpenCode configuration changed during setup; retry: {path}")
+                write_text_atomic(str(path), content, mode=0o600, uid=account.pw_uid, gid=account.pw_gid)
+                print(f"  ✓ Removed the OpenCode automatic update setting setup added: {path}")
+            elif managed is not None and chosen:
+                print(f"  ! OpenCode's update setting was edited after setup added it; review {directory / managed}")
+            state_path.unlink(missing_ok=True)
+            return
+        if owned:
+            print(f"  ✓ OpenCode installs its own updates: {directory / managed}")
+            return
+        if chosen:
+            state_path.unlink(missing_ok=True)
+            print(f"  ✓ Preserved user OpenCode update policy: {directory / chosen[-1]}")
+            return
+
+        executable = _opencode_executable(config, account)
+        if executable != str(home / ".opencode/bin/opencode"):
+            print("  OpenCode is not a vendor install in ~/.opencode/bin; leaving its update policy unchanged")
+            return
+        if major is None:
+            try:
+                major = _check_opencode_context_support(config, account)
+            except RuntimeError:
+                major = None
+        if major != 2:
+            print("  OpenCode automatic updates need a qualified OpenCode 2 install; leaving its policy unchanged")
+            return
+        name = "opencode.jsonc" if layers["opencode.jsonc"] is not None else "opencode.json"
+        path = directory / name
+        content = add_opencode_auto_update(layers[name])
+        if len(content.encode("utf-8")) > _MAX_BYTES:
+            raise ValueError(f"Updated agent configuration exceeds {_MAX_BYTES} bytes: {path}")
+        # Record ownership first. An interrupted write leaves no policy, so the
+        # next run adds it again instead of mistaking it for a user's choice.
+        write_text_atomic(str(state_path), json.dumps({"version": 1, "path": name}) + "\n",
+                          mode=0o600, uid=account.pw_uid, gid=account.pw_gid)
+        if _read(path, account.pw_uid) != layers[name]:
+            raise RuntimeError(f"OpenCode configuration changed during setup; retry: {path}")
+        write_text_atomic(str(path), content, mode=0o600, uid=account.pw_uid, gid=account.pw_gid)
+    print(f"  ✓ OpenCode will install its own updates: {path}; a running T3 server keeps its version until restart")
 
 
 def configure_agent_context_defaults(config: SetupConfig) -> None:
@@ -268,4 +372,5 @@ def configure_agent_context_defaults(config: SetupConfig) -> None:
     if config.install_claude:
         _seed(home / ".claude/settings.json", "claude", account)
     if config.install_opencode:
-        _install_opencode_context(config, account)
+        major = _install_opencode_context(config, account)
+        _configure_opencode_updates(config, account, major)

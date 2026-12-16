@@ -224,6 +224,9 @@ does not try to replace that recovery. `basaltw agent update --tool claude`
 remains an on-demand verified update that rolls back only a failed attempt.
 The hardened posture turns the background updater off, which makes this
 command the update path.
+OpenCode 2 installed in `~/.opencode/bin` likewise updates itself in the
+standard posture through the [setting setup adds](cli-setup-services.md#opencode-upgrade);
+`basaltw agent update --tool opencode` runs `opencode upgrade` on demand.
 
 After a non-dry-run update, the command also checks the selected terminal
 tools and host readiness, adds T3 Code readiness when that managed service is

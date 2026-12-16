@@ -143,3 +143,62 @@ def register_opencode_browser(config: JSONDict, name: str, command: list[str]) -
         mcp["servers"] = servers
     config["mcp"] = mcp
     return True
+
+
+_AUTO_UPDATE = '"update": "auto"'
+
+
+def _object_body_start(content: str) -> int:
+    """Return the offset after the top-level brace, skipping JSONC comments."""
+    index = 0
+    while index < len(content):
+        if content[index].isspace():
+            index += 1
+        elif content.startswith("//", index):
+            end = content.find("\n", index)
+            index = len(content) if end < 0 else end + 1
+        elif content.startswith("/*", index):
+            end = content.find("*/", index + 2)
+            if end < 0:
+                raise ValueError("Unterminated JSONC block comment")
+            index = end + 2
+        elif content[index] == "{":
+            return index + 1
+        else:
+            break
+    raise ValueError("OpenCode config must contain a JSON object")
+
+
+def add_opencode_auto_update(content: str | None) -> str:
+    """Add OpenCode 2's automatic update policy as text so comments survive."""
+    if content is None or not content.strip():
+        return "{\n  " + _AUTO_UPDATE + "\n}\n"
+    original = parse_opencode_config(content)
+    if "update" in original:
+        raise ValueError("OpenCode config already selects an update policy")
+    start = _object_body_start(content)
+    inserted = f"\n  {_AUTO_UPDATE}," if original else f"\n  {_AUTO_UPDATE}\n"
+    updated = content[:start] + inserted + content[start:]
+    if parse_opencode_config(updated) != {"update": "auto", **original}:
+        raise ValueError("OpenCode config could not take an update policy without other changes")
+    return updated
+
+
+def remove_opencode_auto_update(content: str) -> str | None:
+    """Undo add_opencode_auto_update, or return None once the text was edited."""
+    try:
+        expected = parse_opencode_config(content)
+        start = _object_body_start(content)
+    except ValueError:
+        return None
+    if expected.pop("update", None) != "auto":
+        return None
+    for inserted in (f"\n  {_AUTO_UPDATE},", f"\n  {_AUTO_UPDATE}\n"):
+        if content.startswith(inserted, start):
+            updated = content[:start] + content[start + len(inserted):]
+            try:
+                if parse_opencode_config(updated) == expected:
+                    return updated
+            except ValueError:
+                return None
+    return None
