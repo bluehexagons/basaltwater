@@ -1400,6 +1400,27 @@ class TestAgentUpdate(unittest.TestCase):
             self.assertEqual(result[0]['after_version'], '2.0.0 (Claude Code)')
             self.assertEqual(os.readlink(launcher), os.path.join(versions, '2.0.0'))
             self.assertTrue(os.path.isfile(os.path.join(versions, '1.0.0')))
+            self.assertFalse(os.path.lexists(backup))
+
+    def test_successful_claude_update_leaves_recovery_to_the_installer(self):
+        for prune in (False, True):
+            with self.subTest(prune=prune), tempfile.TemporaryDirectory() as home:
+                launcher, versions = self._claude_native_home(home)
+                backup = os.path.join(
+                    home, '.local', 'state', 'basaltwater', 'agent-backups', 'claude.previous',
+                )
+                update = self._native_claude_update(versions, healthy=True, prune=prune)
+
+                with patch('lib.agent_cli._invoke_agent_update', side_effect=update):
+                    result = update_agent_tools(['claude'], home=home)
+
+                self.assertEqual(result[0]['status'], 'updated')
+                self.assertEqual(os.readlink(launcher), os.path.join(versions, '2.0.0'))
+                self.assertFalse(os.path.lexists(backup))
+                if prune:
+                    self.assertNotIn('backup_path', result[0])
+                else:
+                    self.assertEqual(result[0]['backup_path'], os.path.join(versions, '1.0.0'))
 
     def test_claude_reclaim_keeps_the_backup_when_the_release_fails(self):
         with tempfile.TemporaryDirectory() as home:

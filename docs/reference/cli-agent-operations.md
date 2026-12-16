@@ -199,7 +199,8 @@ executable, writes an atomic `in_progress` record, and repeats both checks after
 the vendor updater exits. A changed or unusable executable is rolled back when
 the update fails. Non-secret results are stored with mode `0600` in
 `~/.local/state/basaltwater/agent-tools.json`; one prior executable per tool is
-retained in the adjacent `agent-backups` directory. Codex installer bytes are
+retained in the adjacent `agent-backups` directory, except as described below
+for Claude Code's native installer. Codex installer bytes are
 downloaded before execution with a size limit and their observed SHA-256 is
 recorded, but upstream does not publish a pinned digest through this installer
 contract, so the hash is audit evidence rather than independent publisher
@@ -207,15 +208,22 @@ verification.
 
 Claude Code's native installer keeps `~/.local/bin/claude` as a link into
 `~/.local/share/claude/versions` and moves only a link of that form. For
-that layout the retained copy is a hard link to the selected release, so it
-uses no extra space until the installer prunes that release. Rollback points the launcher
+that layout the retained copy is a hard link to the selected release, kept
+only while the update runs. A successful update removes it and records the
+earlier release under `versions` instead, so the installer's later pruning
+frees that space. Rollback points the launcher
 back at the earlier release and restores the file if it was pruned, which
 keeps the launcher under the installer's control. The next update also
 repairs a launcher that an earlier Basaltwater rollback left on the backup
 copy. Without that repair, Claude Code would treat the launcher as custom:
 it would stop moving it to new versions and would stop pruning old ones.
-In the standard posture Claude Code's background auto-updater also changes
-versions between Basaltwater updates. The hardened posture turns it off.
+In the standard posture Claude Code's background auto-updater is the
+primary update path and changes versions between Basaltwater updates. Its
+installer keeps the previous release beside the current one, so Basaltwater
+does not try to replace that recovery. `basaltw agent update --tool claude`
+remains an on-demand verified update that rolls back only a failed attempt.
+The hardened posture turns the background updater off, which makes this
+command the update path.
 
 After a non-dry-run update, the command also checks the selected terminal
 tools and host readiness, adds T3 Code readiness when that managed service is

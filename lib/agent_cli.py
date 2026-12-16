@@ -866,6 +866,24 @@ def _restore_claude_launcher(path: str, backup_path: str, target: str) -> bool:
     return _restore_executable(path, target)
 
 
+def _release_claude_backup(record: JSONDict, backup_path: str, target: str) -> None:
+    """Leave recovery to the installer once the launcher is back under its control.
+
+    The installer keeps the previous release beside the current one. A
+    retained link would instead keep a release it later prunes on disk.
+    """
+    try:
+        os.unlink(backup_path)
+    except FileNotFoundError:
+        pass
+    except OSError:
+        return
+    if os.path.isfile(target):
+        record["backup_path"] = target
+    else:
+        record.pop("backup_path", None)
+
+
 def _reclaim_claude_launcher(path: str, home: str, version: Optional[str]) -> Optional[str]:
     """Hand a launcher an earlier rollback left on the backup back to the installer."""
     launcher = os.path.join(home, ".local", "bin", "claude")
@@ -1096,6 +1114,8 @@ def _update_agent_tools_locked(
         )
         if invocation.get("returncode") == 0 and after_version and smoke_ok and owned_codex:
             record["status"] = "updated" if after_version != before_version else "current"
+            if native_target and current_path and _claude_native_target(current_path, user_home):
+                _release_claude_backup(record, backup_path, native_target)
         else:
             record["status"] = "failed"
             if "failure" not in record:
