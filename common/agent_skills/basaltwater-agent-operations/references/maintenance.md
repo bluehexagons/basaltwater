@@ -17,6 +17,7 @@ or renew a hold automatically.
 
 Automatic restart protection follows active T3 runs/turns, standalone Codex
 turns, and executing provider CLI tasks. Idle provider servers, terminals,
-multiplexers, worktree processes, and the account's login do not imply active
-work. Use a bounded hold for standalone interactive Claude/OpenCode work or an
-independent build that must cross the restart window.
+multiplexers, worktree processes, the account's login and interactive
+Claude/OpenCode sessions do not imply active work, so a restart proceeds. Use
+a bounded hold when such a session or an independent build must cross the
+restart window.

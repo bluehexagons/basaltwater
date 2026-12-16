@@ -114,12 +114,27 @@ class AgentActivityTest(unittest.TestCase):
         self.assertEqual(active_agent_workloads(os.getuid(), proc_root=str(self.proc)),
                          ["coding agent task"])
 
-    def test_unknown_or_truncated_codex_options_report_unknown_activity(self):
+    def test_unclassified_sessions_do_not_hold_back_a_restart(self):
         for index, arguments in enumerate((["--new-option", "value", "exec"],
-                                           ["-c", "x" * 5000, "exec"])):
+                                           ["-c", "x" * 5000, "exec"],
+                                           ["--model"])):
             with self.subTest(case=index):
                 self.process(101 + index, "codex", ["codex", *arguments])
-                self.assertIsNone(active_agent_workloads(os.getuid(), proc_root=str(self.proc)))
+                self.assertEqual(active_agent_workloads(os.getuid(), proc_root=str(self.proc)), [])
+        for index, (name, arguments) in enumerate((("claude", ["claude"]),
+                                                   ("claude", ["claude", "--resume"]),
+                                                   ("opencode", ["opencode"]))):
+            with self.subTest(name=name, arguments=arguments):
+                self.process(201 + index, name, arguments)
+                self.assertEqual(active_agent_workloads(os.getuid(), proc_root=str(self.proc)), [])
+
+    def test_unreadable_session_does_not_hide_other_work(self):
+        unreadable = self.process(101, "codex", ["codex"])
+        (unreadable / "cmdline").unlink()
+        (unreadable / "cmdline").mkdir()
+        self.process(102, "claude", ["claude", "-p", "Check"])
+        self.assertEqual(active_agent_workloads(os.getuid(), proc_root=str(self.proc)),
+                         ["coding agent task"])
 
     def test_native_child_outlives_completed_parent_even_with_parent_request(self):
         self.insert("runs", run_id="run", thread_id="thread", status="completed", requested_at=NOW)

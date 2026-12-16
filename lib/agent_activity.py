@@ -31,10 +31,17 @@ _CODEX_SWITCHES = frozenset({
 
 
 def _one_shot(process: Path, name: str) -> bool:
-    """Recognize executing CLI modes, excluding app servers and open prompts."""
+    """Recognize executing CLI modes, excluding app servers and open prompts.
+
+    A command line that cannot be classified is not treated as work, so an
+    unrecognized session never holds back a restart on its own.
+    """
     with (process / "cmdline").open("rb") as handle:
         raw = handle.read(4097)
-    arguments = iter(raw[:4096].rstrip(b"\0").split(b"\0")[1:])
+    parts = raw[:4096].rstrip(b"\0").split(b"\0")[1:]
+    if len(raw) > 4096:
+        parts = parts[:-1]  # The last argument may be cut short.
+    arguments = iter(parts)
     if name == "claude":
         return any(argument in {b"-p", b"--print"} for argument in arguments)
     if name != "codex":
@@ -45,17 +52,15 @@ def _one_shot(process: Path, name: str) -> bool:
         option, separator, _ = argument.partition(b"=")
         if option in _CODEX_VALUE_OPTIONS:
             if not separator and next(arguments, None) is None:
-                raise ValueError("Incomplete Codex option")
+                return False
         elif argument[:2] in _CODEX_VALUE_OPTIONS and not argument.startswith(b"--"):
             continue  # Attached short-option value, such as -cmodel=... .
         elif argument in _CODEX_SWITCHES:
             continue
         elif argument.startswith(b"-"):
-            raise ValueError("Unknown Codex option; activity cannot be determined")
+            return False  # An unknown option may consume the next argument.
         else:
             return argument in {b"exec", b"e", b"review"}
-    if len(raw) > 4096:
-        raise ValueError("Codex command exceeds the activity inspection limit")
     return False
 
 
@@ -325,8 +330,8 @@ def active_agent_workloads(uid: int, *, proc_root: str = "/proc") -> list[str] |
                     categories.add("coding agent task")
                 elif any(_codex_turn_active(descriptor) for descriptor in rollouts):
                     categories.add("coding agent turn")
-            except (FileNotFoundError, ProcessLookupError):
-                continue
+            except (OSError, ValueError):
+                continue  # An unreadable session is not evidence of work.
     except (OSError, ValueError, IndexError, OverflowError, sqlite3.Error):
         return None
     return sorted(categories)

@@ -35,8 +35,11 @@ also count as work.
 An open Codex Cloud terminal alone is idle for this check. A running local
 `codex exec --cloud` process counts as work while it stays attached.
 [Codex CLI 0.175.0](https://github.com/openai/codex/releases/tag/rust-v0.175.0)
-Standalone interactive Claude, OpenCode, and Antigravity sessions need an
-explicit hold when their work must cross the restart window.
+Standalone interactive Claude, OpenCode, and Antigravity sessions do not
+defer a restart, because an open session does not show whether it is working.
+A provider command line that cannot be read or classified, such as a Codex
+option this check does not know, is treated the same way. Create a hold
+only when such work must cross the restart window.
 For T3 Workflows, this activity check covers executing provider turns and
 code steps recorded by the current server with a registered workflow runner.
 A code step can still be active while a sibling waits. T3 persists completed
@@ -58,7 +61,7 @@ The job records only workload categories. It reads T3 status/time metadata,
 workflow step kinds and runner heartbeats, background-task kinds and
 persistence flags, bounded provider command arguments, and Codex rollout
 tails locally. Rollout inspection is limited to files held open by a provider.
-An unreadable activity source defers the restart. An invalid hold
+An unreadable process list or T3 activity database defers the restart. An invalid hold
 also fails safe and is visible in `basaltw agent doctor --capability host`;
 release and recreate it. The configured forced-restart deadline still overrides
 known sessions, holds, and workloads after its maximum deferral period.
