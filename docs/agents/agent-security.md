@@ -7,13 +7,13 @@ and its network access as part of the security design.
 
 ## Default and optional postures
 
-| Posture | Linux account | Codex session | Intended use |
-| --- | --- | --- | --- |
-| Default | Member of `sudo`; password required | Auto-reviewed requests, workspace write access, no default shell network access | Interactive development and learning |
-| `--nopasswd` | Unrestricted `NOPASSWD:ALL` on a VM | Same Codex policy as default | High-capability coding and manual administration |
-| `--approval-panel [PORT]` | No administrator groups or sudoers grants; individually reviewed privileged operations | Same Codex policy as default | [Standalone browser approvals](privilege-approvals.md) and administrator allowlists |
-| `--harden-agent` | Removed from administrator, host-control, and root-equivalent supplementary groups | Workspace write access; no approval, web search, credential-path reads, active browser/computer features, plugins, or MCP servers | Interactive evaluation of less-trusted code |
-| `--harden-user` | `--harden-agent` plus locked password, mode-`0700` home, no sensitive system-data or device groups, no SSH forwarding/user rc, and no systemd lingering | Same hardened Codex boundary | Headless CI/CD and more restricted disposable evaluation |
+| Posture | Linux account | Codex session | Claude Code session | Intended use |
+| --- | --- | --- | --- | --- |
+| Default | Member of `sudo`; password required | Auto-reviewed requests, workspace write access, no default shell network access | Claude Code's own permission modes | Interactive development and learning |
+| `--nopasswd` | Unrestricted `NOPASSWD:ALL` on a VM | Same Codex policy as default | Same as default | High-capability coding and manual administration |
+| `--approval-panel [PORT]` | No administrator groups or sudoers grants; individually reviewed privileged operations | Same Codex policy as default | Same as default | [Standalone browser approvals](privilege-approvals.md) and administrator allowlists |
+| `--harden-agent` | Removed from administrator, host-control, and root-equivalent supplementary groups | Workspace write access; no approval, web search, credential-path reads, active browser/computer features, plugins, or MCP servers | Managed permission rules only; sandboxed Bash without network; no bypass or auto mode, web tools, credential-path reads, unmanaged hooks, or MCP servers | Interactive evaluation of less-trusted code |
+| `--harden-user` | `--harden-agent` plus locked password, mode-`0700` home, no sensitive system-data or device groups, no SSH forwarding/user rc, and no systemd lingering | Same hardened Codex boundary | Same hardened Claude Code boundary | Headless CI/CD and more restricted disposable evaluation |
 
 `--nopasswd` cannot be combined with either hardened mode. Selecting it during
 a patch exits a previously saved hardened posture; use `--no-nopasswd` to
@@ -117,10 +117,71 @@ choices are available again. Administrator-owned defaults and requirements are
 preserved in the default posture; hardened setup refuses to replace them, so
 organization policy must be merged deliberately.
 
-This policy covers Codex. Other provider CLIs retain their provider-native
+This policy covers Codex; [Claude Code enforcement](#claude-code-enforcement)
+covers Claude Code. Other provider CLIs retain their provider-native
 permission model. T3 collaborative preview remains a distinct client
 capability, but hardened Codex sessions cannot load MCP servers from their
 configuration.
+
+## Claude Code enforcement
+
+The default posture leaves Claude Code's own permission modes in place, so
+users and T3 Code can select any mode Claude Code offers. When Claude Code is
+selected, `--harden-agent` installs root-owned managed settings at:
+
+```text
+/etc/claude-code/managed-settings.d/90-basaltwater-hardened.json
+```
+
+Managed settings take precedence over user, project, local, and command-line
+settings, and they also apply to the Agent SDK sessions that T3 Code starts.
+The hardened file disables bypass-permissions and auto mode. Claude Code
+starts a session that requests bypass permissions, such as T3 Code's full
+access mode, in its default mode and refuses a later switch to it. The file
+accepts only managed permission rules, hooks, and MCP servers, with an empty
+MCP allowlist. It also denies WebFetch, WebSearch, Claude in Chrome, claude.ai
+connectors, and Remote Control. Read and Edit deny rules cover the credential
+locations listed for hardened Codex.
+
+Bash runs in Claude Code's sandbox, and the hardened file removes the option
+to retry a command outside it. Sandboxed commands run without an approval
+prompt, have no network access, and cannot read the same credential
+locations. Only managed settings can widen sandbox reads or allowed network
+domains. Claude Code's built-in credential preset hides further common
+credential stores. The whole-filesystem `.env` patterns apply to Claude's
+file tools but not to the sandbox, because Linux sandboxes expand globs when a
+session starts. Package installation or another command that needs the
+network should fail.
+
+The Linux sandbox needs `bubblewrap` and `socat`, so hardened setup installs
+both and checks that the coding identity can create a sandbox. The policy
+fails closed: Claude Code refuses to start rather than run commands outside
+the sandbox. A failed check prints a warning during setup. Look for user
+namespace restrictions when that happens. Hardened setup also disables Claude
+Code's native auto-updater, so apply reviewed updates with
+`basaltw agent update --tool claude`.
+
+Plugins can still add skills, commands, and agents, but not hooks or MCP
+servers. The policy sets no plugin-marketplace allowlist. Such an allowlist
+would also stop Claude Code from loading the managed skills in
+`~/.claude/skills`.
+
+Returning to the default posture removes only the Basaltwater drop-in.
+Administrator files stay in force in both postures:
+`/etc/claude-code/managed-settings.json` and other drop-ins. Claude Code
+merges drop-ins in name order, and a later file's value replaces an earlier
+setting such as `sandbox.enabled`, so merge organization policy deliberately.
+Server-managed settings from a Claude organization replace these files unless
+they set `parentSettingsBehavior` to `"merge"`. Confirm the active policy with
+`/status` when the account belongs to such an organization.
+
+The policy also assumes a trusted launch environment.
+`CLAUDE_CODE_MANAGED_SETTINGS_PATH` points Claude Code at another policy
+folder, and the agent account can set variables in `~/.t3/service.env` or a
+T3 instance. `basaltw agent auth status --tool claude` and
+`basaltw agent doctor --tool claude` report that variable and other
+[credential overrides](agent-authentication.md#claude-code-attended-testing)
+by name. Treat any unexpected report on a hardened host as a policy bypass.
 
 ## Accepted convenience boundaries
 
@@ -131,9 +192,9 @@ configuration.
   allowlist and active UFW. Prefer the printed managed HTTPS URL whenever the
   client can trust the VM CA.
 - Provider, Git, and GitHub credentials live under the coding identity.
-  Hardened Codex blocks the common paths listed above, but other provider CLIs
-  and arbitrary code running directly as that identity can generally read that
-  identity's files. Hardened-user mode rejects inbound SSH forwarding, but do
+  Hardened Codex and Claude Code sessions block the common paths listed above,
+  but other provider CLIs and arbitrary code running directly as that identity
+  can generally read that identity's files. Hardened-user mode rejects inbound SSH forwarding, but do
   not expose personal agent sockets through another channel. GitHub token
   redesign and brokerage are outside this phase.
 - Codex-enabled systems run an expiry-aware authentication check as the coding
@@ -164,11 +225,11 @@ VM egress at the hypervisor or network firewall when packages should not reach
 the Internet. Snapshot or reprovision the VM instead of treating a clean Git
 status as proof that untrusted install scripts made no persistent changes.
 
-The hardened flags limit OS privilege and Codex capabilities. They do not
-isolate projects from other files owned by the same user outside Codex,
-inspect dependency behavior, constrain other provider CLIs, or protect
-credentials already available to arbitrary processes under that UID. Use a
-disposable identity or VM when those boundaries matter.
+The hardened flags limit OS privilege and Codex and Claude Code capabilities.
+They do not isolate projects from other files that the same user owns outside
+those sessions, inspect dependency behavior, constrain other provider CLIs, or
+protect credentials already available to arbitrary processes under that UID.
+Use a disposable identity or VM when those boundaries matter.
 
 ## Related documentation
 

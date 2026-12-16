@@ -166,8 +166,8 @@ Never bypass a trust failure with `http.sslVerify=false`.
 The target receives a URL-scoped Git include and a mode-`0600` credential-store
 file below `~/.config/basaltwater/git/`. The scoped helper leaves GitHub's `gh`
 helper intact. Standard HTTPS and Git LFS use the same origin credential.
-The store contains plaintext passwords or tokens; the hardened Codex policy
-denies reads of `~/.config/basaltwater/git/credentials`. Helper filenames are
+The store contains plaintext passwords or tokens; the hardened Codex and
+Claude Code policies deny reads of `~/.config/basaltwater/git/credentials`. Helper filenames are
 shell-quoted before Git config escaping, including for homes containing spaces.
 
 Setup writes and removes this configuration as the selected target account,

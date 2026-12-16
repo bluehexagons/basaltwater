@@ -175,8 +175,10 @@ project skill in the Claude picker.
    as intended. For **Another device**, return the code only to the T3
    sign-in prompt. Alternatively run `claude auth login` as the target user.
    Both paths use Claude Code's native login on that environment.
-2. Check the instance's environment variables and launch arguments for
-   overrides. In a terminal on the target run `claude auth status --text`
+2. Run `basaltw agent auth status HOST USER --tool claude` from the
+   controller. It lists instance variables, launch arguments, config
+   directories, service files and settings that can replace the login, by
+   name only. In a terminal on the target run `claude auth status --text`
    and check the account and billing with `/status` inside `claude`.
    Keep account details private.
 3. Start a fresh **Supervised** Claude thread in a disposable project.

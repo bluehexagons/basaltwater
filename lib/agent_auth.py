@@ -16,6 +16,7 @@ from lib.agent_credentials import (
     inspect_codex_auth_payload,
     opencode_auth_summary,
 )
+from lib.claude_auth_sources import CLAUDE_AUTH_ENVIRONMENT, describe_claude_auth_source
 from lib.ssh_utils import build_ssh_command, ssh_batch_mode, ssh_process_timeout
 from lib.tool_results import success, write_result
 
@@ -24,25 +25,6 @@ AGENT_AUTH_TOOLS = ("gh", "codex", "claude", "opencode")
 OPENCODE_AUTH_ENVIRONMENT = (
     "OPENCODE_API_KEY", "OPENCODE_AUTH_CONTENT", "OPENCODE_CONFIG",
     "OPENCODE_CONFIG_DIR", "OPENCODE_CONFIG_CONTENT", "OPENCODE_SERVER_PASSWORD", "OPENCODE_PASSWORD",
-)
-CLAUDE_AUTH_ENVIRONMENT = (
-    'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL',
-    'ANTHROPIC_CUSTOM_HEADERS', 'ANTHROPIC_PROFILE',
-    'ANTHROPIC_FEDERATION_RULE_ID', 'ANTHROPIC_ORGANIZATION_ID',
-    'ANTHROPIC_IDENTITY_TOKEN_FILE', 'CLAUDE_CODE_OAUTH_TOKEN',
-    'CLAUDE_CODE_OAUTH_REFRESH_TOKEN', 'CLAUDE_CODE_OAUTH_SCOPES',
-    'CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_USE_BEDROCK',
-    'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY',
-    'CLAUDE_CODE_USE_ANTHROPIC_AWS', 'CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD',
-    'CLAUDE_CODE_USE_MANTLE', 'ANTHROPIC_AWS_API_KEY',
-    'ANTHROPIC_FOUNDRY_API_KEY', 'ANTHROPIC_FOUNDRY_AUTH_TOKEN',
-    'ANTHROPIC_AWS_BASE_URL', 'ANTHROPIC_BEDROCK_BASE_URL',
-    'ANTHROPIC_BEDROCK_MANTLE_BASE_URL', 'ANTHROPIC_FOUNDRY_BASE_URL',
-    'ANTHROPIC_GOOGLE_CLOUD_BASE_URL', 'ANTHROPIC_VERTEX_BASE_URL',
-    'ANTHROPIC_WORKSPACE_ID', 'ANTHROPIC_AWS_WORKSPACE_ID',
-    'ANTHROPIC_GOOGLE_CLOUD_WORKSPACE_ID', 'ANTHROPIC_GOOGLE_CLOUD_PROJECT',
-    'ANTHROPIC_VERTEX_PROJECT_ID', 'ANTHROPIC_FOUNDRY_RESOURCE',
-    'AWS_BEARER_TOKEN_BEDROCK', 'CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST',
 )
 _AUTH_PATHS = {
     "gh": ".config/gh/hosts.yml",
@@ -108,17 +90,23 @@ def _read_credential(
     return payload
 
 
-def _remote_opencode_probe(tool: str) -> str:
-    """Use the controller's probe even when the target predates Console sign-in."""
-    if tool != "opencode":
-        return ""
-    return Path(__file__).with_name("opencode_credentials.py").read_text(encoding="utf-8")
+_REMOTE_PROBES = {
+    "opencode": "opencode_credentials.py",
+    "claude": "claude_auth_sources.py",
+}
+
+
+def _remote_probe(tool: str) -> str:
+    """Use the controller's stdlib-only probe even when the target predates it."""
+    name = _REMOTE_PROBES.get(tool)
+    return Path(__file__).with_name(name).read_text(encoding="utf-8") if name else ""
 
 
 def _remote_set_script(tool: str, git_host: str) -> str:
     path_literal = json.dumps(_AUTH_PATHS[tool])
     host_literal = json.dumps(git_host)
-    return f"""{_remote_opencode_probe(tool)}
+    probe = _remote_probe(tool) if tool == "opencode" else ""
+    return f"""{probe}
 import json, os, shutil, subprocess, sys, tempfile
 
 relative_path = {path_literal}
@@ -200,7 +188,7 @@ print(json.dumps({{'path': destination, 'present': True, 'authentication': authe
 def _remote_status_script(tool: str, git_host: str) -> str:
     path_literal = json.dumps(_AUTH_PATHS[tool])
     host_literal = json.dumps(git_host)
-    return f"""{_remote_opencode_probe(tool)}
+    return f"""{_remote_probe(tool)}
 import json, os, shutil, subprocess, sys, time
 
 tool = {json.dumps(tool)}
@@ -246,8 +234,14 @@ if tool == 'opencode' or (tool == 'codex' and credential['present']):
 
 authentication = None
 environment_overrides = []
+override_sources = []
 if tool == 'claude':
     environment_overrides = [name for name in {CLAUDE_AUTH_ENVIRONMENT!r} if os.environ.get(name)]
+    # T3 and managed settings can supply credentials the SSH login never sees.
+    try:
+        override_sources = inspect_claude_auth_sources(os.path.expanduser('~'))
+    except Exception:
+        override_sources = [{{'source': 'credential source check', 'path': '~', 'status': 'unreadable'}}]
 if tool == 'opencode':
     environment_overrides = [name for name in {OPENCODE_AUTH_ENVIRONMENT!r} if os.environ.get(name)]
 if tool == 'gh' and tool_path and credential['present']:
@@ -267,6 +261,7 @@ print(json.dumps({{
     'credential': credential,
     'authentication': authentication,
     'environment_overrides': environment_overrides,
+    'override_sources': override_sources,
 }}))
 """
 
@@ -446,9 +441,15 @@ def run_agent_auth_status(args: Any) -> int:
                 warning = codex_auth_warning(details)
                 if warning:
                     auth_detail += f"; {warning}"
+        sources = result.get("override_sources") if result.get("tool") == "claude" else None
+        sources = sources if isinstance(sources, list) else []
+        if sources:
+            auth_detail += "; other credential or provider sources:"
         print(
             f"  {'✓' if result.get('installed') else '✗'} {result.get('tool')}: "
             f"{'installed' if result.get('installed') else 'not installed'}, "
             f"credentials {state}{auth_detail}"
         )
+        for source in sources:
+            print(f"      ! {describe_claude_auth_source(source)}")
     return 0

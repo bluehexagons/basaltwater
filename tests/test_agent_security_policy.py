@@ -1,18 +1,25 @@
-"""Tests for the managed Codex session security policy."""
+"""Tests for the managed Codex and Claude Code session security policies."""
 
 from __future__ import annotations
 
+import io
+import json
 import os
+import stat
+import subprocess
 import sys
 import tempfile
 import tomllib
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from common.agent_security_steps import (
+    _check_claude_sandbox,
     configure_agent_user_security,
+    configure_claude_security_policy,
     configure_codex_security_policy,
 )
 from common.agent_steps import AGENT_CLI_SOURCE
@@ -309,6 +316,231 @@ class TestCodexSecurityPolicy(unittest.TestCase):
         self.assertEqual(written_names, ["requirements.toml", "config.toml"])
 
 
+def _completed(returncode: int = 0) -> subprocess.CompletedProcess[str]:
+    return subprocess.CompletedProcess([], returncode, stdout="", stderr="")
+
+
+class TestClaudeSecurityPolicy(unittest.TestCase):
+    POLICY = os.path.join("managed-settings.d", "90-basaltwater-hardened.json")
+
+    def _config(self, *, hardened: bool = False) -> SetupConfig:
+        return SetupConfig(
+            host="testhost",
+            username="agent",
+            system_type="agent_vm",
+            machine_type="vm",
+            install_claude=True,
+            harden_agent=hardened,
+        )
+
+    def _configure(
+        self,
+        directory: str,
+        *,
+        hardened: bool = False,
+        missing: tuple[list[str], ...] = ([],),
+    ):
+        with patch(
+            "common.agent_security_steps.CLAUDE_MANAGED_SETTINGS_DIR", directory
+        ), patch("common.agent_security_steps.os.chown"), patch(
+            "common.agent_security_steps.missing_packages", side_effect=list(missing)
+        ), patch(
+            "common.agent_security_steps.run", return_value=_completed()
+        ) as mock_run, redirect_stdout(io.StringIO()):
+            configure_claude_security_policy(self._config(hardened=hardened))
+        return mock_run
+
+    def _write(self, path: str, content: str, mode: int = 0o644) -> None:
+        os.makedirs(os.path.dirname(path), mode=0o755, exist_ok=True)
+        with open(path, "w", encoding="utf-8") as file_obj:
+            file_obj.write(content)
+        os.chmod(path, mode)
+
+    def _read_policy(self, directory: str) -> dict:
+        with open(os.path.join(directory, self.POLICY), encoding="utf-8") as file_obj:
+            return json.load(file_obj)
+
+    def test_hardened_policy_enforces_sandbox_and_managed_rules(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            policy_dir = os.path.join(temporary, "claude-code")
+            mock_run = self._configure(policy_dir, hardened=True)
+            settings = self._read_policy(policy_dir)
+            policy_mode = stat.S_IMODE(os.stat(os.path.join(policy_dir, self.POLICY)).st_mode)
+            directory_modes = {
+                stat.S_IMODE(os.stat(path).st_mode)
+                for path in (policy_dir, os.path.join(policy_dir, "managed-settings.d"))
+            }
+
+        self.assertEqual(policy_mode, 0o644)
+        self.assertEqual(directory_modes, {0o755})
+        permissions = settings["permissions"]
+        self.assertEqual(permissions["disableBypassPermissionsMode"], "disable")
+        self.assertEqual(permissions["disableAutoMode"], "disable")
+        for rule in (
+            "WebFetch",
+            "WebSearch",
+            "Read(~/.ssh/**)",
+            "Edit(~/.ssh/**)",
+            "Read(//run/secrets/**)",
+            "Read(//**/*.env)",
+            "Read(~/.claude/.credentials.json)",
+            "Read(~/.config/basaltwater/git/credentials)",
+        ):
+            self.assertIn(rule, permissions["deny"])
+        self.assertNotIn("Edit(//**/*.env)", permissions["deny"])
+        self.assertTrue(settings["allowManagedPermissionRulesOnly"])
+        self.assertTrue(settings["allowManagedHooksOnly"])
+        self.assertTrue(settings["allowManagedMcpServersOnly"])
+        self.assertEqual(settings["allowedMcpServers"], [])
+        self.assertTrue(settings["disableRemoteControl"])
+        self.assertTrue(settings["disableClaudeAiConnectors"])
+        self.assertEqual(settings["env"], {"DISABLE_AUTOUPDATER": "1"})
+        # A marketplace allowlist would also block Basaltwater's ~/.claude/skills.
+        self.assertNotIn("strictKnownMarketplaces", settings)
+        sandbox = settings["sandbox"]
+        self.assertTrue(sandbox["enabled"])
+        self.assertTrue(sandbox["failIfUnavailable"])
+        self.assertFalse(sandbox["allowUnsandboxedCommands"])
+        self.assertTrue(sandbox["filesystem"]["allowManagedReadPathsOnly"])
+        self.assertIn("~/.ssh", sandbox["filesystem"]["denyRead"])
+        self.assertIn("/run/secrets", sandbox["filesystem"]["denyRead"])
+        self.assertNotIn("/**/*.env", sandbox["filesystem"]["denyRead"])
+        self.assertTrue(sandbox["network"]["allowManagedDomainsOnly"])
+        self.assertTrue(sandbox["network"]["strictAllowlist"])
+        self.assertNotIn("allowedDomains", sandbox["network"])
+        mock_run.assert_called_once()
+        self.assertEqual(
+            mock_run.call_args.args[0][:6],
+            ["runuser", "-u", "agent", "--", "bwrap", "--unshare-all"],
+        )
+
+    def test_hardened_rerun_keeps_an_unchanged_policy(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            policy_dir = os.path.join(temporary, "claude-code")
+            self._configure(policy_dir, hardened=True)
+            with patch("common.agent_security_steps.write_text_atomic") as mock_write:
+                self._configure(policy_dir, hardened=True)
+
+        mock_write.assert_not_called()
+
+    def test_hardened_installs_missing_sandbox_packages(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            policy_dir = os.path.join(temporary, "claude-code")
+            mock_run = self._configure(
+                policy_dir, hardened=True, missing=(["bubblewrap"], [])
+            )
+            self.assertTrue(os.path.exists(os.path.join(policy_dir, self.POLICY)))
+
+        install = mock_run.call_args_list[0]
+        self.assertEqual(install.args[0][:2], ["apt-get", "install"])
+        self.assertEqual(install.args[0][-1], "bubblewrap")
+        self.assertEqual(install.kwargs["env"]["DEBIAN_FRONTEND"], "noninteractive")
+
+    def test_hardened_stops_before_writing_without_sandbox_packages(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            policy_dir = os.path.join(temporary, "claude-code")
+            with self.assertRaisesRegex(RuntimeError, "sandbox packages are unavailable: socat"):
+                self._configure(policy_dir, hardened=True, missing=(["socat"], ["socat"]))
+
+            self.assertFalse(os.path.exists(policy_dir))
+
+    def test_standard_removes_only_the_basaltwater_drop_in(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            policy_dir = os.path.join(temporary, "claude-code")
+            self._configure(policy_dir, hardened=True)
+            administrator = os.path.join(policy_dir, "managed-settings.json")
+            drop_in = os.path.join(policy_dir, "managed-settings.d", "50-site.json")
+            self._write(administrator, '{"forceLoginMethod": "console"}\n')
+            self._write(drop_in, '{"cleanupPeriodDays": 14}\n')
+
+            self._configure(policy_dir)
+
+            self.assertFalse(os.path.exists(os.path.join(policy_dir, self.POLICY)))
+            self.assertTrue(os.path.exists(administrator))
+            self.assertTrue(os.path.exists(drop_in))
+
+    def test_standard_without_a_drop_in_leaves_policy_directories_alone(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            policy_dir = os.path.join(temporary, "claude-code")
+            os.makedirs(policy_dir)
+            os.chmod(policy_dir, 0o775)
+
+            self._configure(policy_dir)
+
+            self.assertEqual(os.listdir(policy_dir), [])
+            self.assertEqual(stat.S_IMODE(os.stat(policy_dir).st_mode), 0o775)
+
+    def test_refuses_symlinked_policy_directory(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            real_dir = os.path.join(temporary, "real")
+            policy_dir = os.path.join(temporary, "claude-code")
+            os.makedirs(real_dir)
+            os.symlink(real_dir, policy_dir)
+
+            with self.assertRaisesRegex(
+                RuntimeError, "Refusing unsafe Claude Code policy directory"
+            ):
+                self._configure(policy_dir, hardened=True)
+
+            self.assertEqual(os.listdir(real_dir), [])
+
+    def test_refuses_writable_drop_in_directory(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            policy_dir = os.path.join(temporary, "claude-code")
+            drop_in_dir = os.path.join(policy_dir, "managed-settings.d")
+            os.makedirs(drop_in_dir)
+            os.chmod(policy_dir, 0o755)
+            os.chmod(drop_in_dir, 0o777)
+
+            with self.assertRaisesRegex(
+                RuntimeError, "Refusing unsafe Claude Code policy directory"
+            ):
+                self._configure(policy_dir, hardened=True)
+
+    def test_refuses_writable_policy_file_in_either_posture(self):
+        for hardened in (True, False):
+            with self.subTest(hardened=hardened), tempfile.TemporaryDirectory() as temporary:
+                policy_dir = os.path.join(temporary, "claude-code")
+                os.makedirs(policy_dir, mode=0o755)
+                os.chmod(policy_dir, 0o755)
+                self._write(os.path.join(policy_dir, self.POLICY), "{}\n", mode=0o666)
+
+                with self.assertRaisesRegex(
+                    RuntimeError, "Refusing unsafe Claude Code policy path"
+                ):
+                    self._configure(policy_dir, hardened=hardened)
+
+    def test_dry_run_reports_without_changes(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            policy_dir = os.path.join(temporary, "claude-code")
+            output = io.StringIO()
+            with patch(
+                "common.agent_security_steps.CLAUDE_MANAGED_SETTINGS_DIR", policy_dir
+            ), patch("common.agent_security_steps.is_dry_run", return_value=True), patch(
+                "common.agent_security_steps.run"
+            ) as mock_run, redirect_stdout(output):
+                configure_claude_security_policy(self._config(hardened=True))
+
+            self.assertFalse(os.path.exists(policy_dir))
+        mock_run.assert_not_called()
+        self.assertIn("Would enforce the hardened Claude Code policy", output.getvalue())
+
+    def test_sandbox_check_warns_when_bubblewrap_cannot_start(self):
+        errors = io.StringIO()
+        with patch(
+            "common.agent_security_steps.run", return_value=_completed(1)
+        ), redirect_stderr(errors):
+            _check_claude_sandbox("agent")
+
+        self.assertIn("bubblewrap cannot create a sandbox for agent", errors.getvalue())
+
+    def test_sandbox_check_rejects_an_invalid_username(self):
+        with patch("common.agent_security_steps.run") as mock_run:
+            with self.assertRaisesRegex(ValueError, "Invalid setup username"):
+                _check_claude_sandbox("agent; true")
+        mock_run.assert_not_called()
+
+
 class TestCodexSecurityPolicySteps(unittest.TestCase):
     def test_policy_is_exported_as_a_custom_step(self):
         self.assertIs(
@@ -356,6 +588,49 @@ class TestCodexSecurityPolicySteps(unittest.TestCase):
         self.assertLess(
             labels.index("Configuring Codex security policy"),
             labels.index("Installing T3 Code web interface"),
+        )
+
+    def test_claude_policy_is_exported_as_a_custom_step(self):
+        self.assertIs(
+            get_custom_step_functions()["configure_claude_security_policy"],
+            configure_claude_security_policy,
+        )
+
+    def test_claude_policy_runs_before_t3_code_starts(self):
+        config = SetupConfig(
+            host="testhost",
+            username="agent",
+            system_type="agent_vm",
+            machine_type="vm",
+            install_claude=True,
+            web_interfaces=["t3code"],
+        )
+        steps = []
+
+        extend_agent_steps(config, steps)
+
+        labels = [label for label, _step in steps]
+        self.assertLess(
+            labels.index("Configuring Claude Code security policy"),
+            labels.index("Installing T3 Code web interface"),
+        )
+
+    def test_claude_policy_step_requires_claude(self):
+        config = SetupConfig(
+            host="testhost",
+            username="agent",
+            system_type="agent_vm",
+            machine_type="vm",
+            install_codex=True,
+            web_interfaces=["t3code"],
+        )
+        steps = []
+
+        extend_agent_steps(config, steps)
+
+        self.assertNotIn(
+            "Configuring Claude Code security policy",
+            [label for label, _step in steps],
         )
 
 

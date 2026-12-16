@@ -42,6 +42,7 @@ PLUGIN = PluginDefinition(
         "reconcile_agent_storage",
         "copy_agent_tooling_payload",
         "configure_codex_security_policy",
+        "configure_claude_security_policy",
         "configure_agent_context_defaults",
         "install_browser_automation",
         "install_git_for_agent_repositories",
@@ -284,7 +285,10 @@ def extend_agent_steps(config: SetupConfig, steps: list[tuple[str, StepFunc]]) -
         reconcile_agent_storage,
         update_managed_agent_tools,
     )
-    from common.agent_security_steps import configure_codex_security_policy
+    from common.agent_security_steps import (
+        configure_claude_security_policy,
+        configure_codex_security_policy,
+    )
     from common.agent_context_steps import configure_agent_context_defaults
     from common.agent_session_steps import configure_secret_service, configure_t3_power
     from common.t3code_steps import disable_t3code_web, install_t3code_web, remove_device_pairing
@@ -348,6 +352,13 @@ def extend_agent_steps(config: SetupConfig, steps: list[tuple[str, StepFunc]]) -
                 "Checking Codex authentication freshness",
                 run_codex_auth_maintenance,
             )
+        )
+
+    # Like the Codex policy, this precedes T3 so its first Claude session
+    # already runs under the hardened boundary.
+    if config.install_claude:
+        steps.append(
+            ("Configuring Claude Code security policy", configure_claude_security_policy)
         )
 
     if config.git_credentials or config.git_ca_pems or config.clear_git_credentials:
@@ -507,6 +518,7 @@ def get_custom_step_functions() -> Mapping[str, StepFunc]:
     )
     from common.agent_security_steps import (
         configure_agent_user_security,
+        configure_claude_security_policy,
         configure_codex_security_policy,
     )
     from common.agent_context_steps import configure_agent_context_defaults
@@ -548,6 +560,7 @@ def get_custom_step_functions() -> Mapping[str, StepFunc]:
         "reconcile_agent_storage": reconcile_agent_storage,
         "copy_agent_tooling_payload": copy_agent_tooling_payload,
         "configure_codex_security_policy": configure_codex_security_policy,
+        "configure_claude_security_policy": configure_claude_security_policy,
         "configure_agent_context_defaults": configure_agent_context_defaults,
         "install_browser_automation": install_browser_automation,
         "clone_agent_repositories": clone_agent_repositories,

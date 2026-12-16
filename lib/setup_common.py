@@ -29,9 +29,10 @@ try:
 except ImportError:
     argcomplete = None
 
-from lib.agent_auth import CLAUDE_AUTH_ENVIRONMENT, OPENCODE_AUTH_ENVIRONMENT
+from lib.agent_auth import OPENCODE_AUTH_ENVIRONMENT
 from lib.agent_github import environment as github_environment
 from lib.atomic_io import DEFAULT_JSON_MAX_BYTES, parse_json, read_regular_file, write_json_atomic
+from lib.claude_auth_sources import CLAUDE_AUTH_ENVIRONMENT, CLAUDE_AUTH_SETTINGS
 from lib.streamed_process import run_streamed
 from lib.setup_prompts import PROMPT_RELAY_ENV, answer_setup_prompt
 from lib.setup_payloads import PAYLOAD_NAMES, link_payloads, move_payloads, payload_workspace
@@ -1102,13 +1103,8 @@ def _stage_claude_settings(source: str, destination: str) -> bool:
     settings = parse_json(content)
     if not isinstance(settings, dict) or not isinstance(settings.get("env", {}), dict):
         raise ValueError("Claude settings and env must be JSON objects")
-    auth_settings = {
-        "apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "gcpAuthRefresh",
-        "enforceAnthropicSignIn", "forceLoginGatewayUrl", "forceLoginMethod",
-        "forceLoginOrgUUID", "inferenceIdpOidc", "otelHeadersHelper",
-    }
     credential_suffixes = ("_API_KEY", "_TOKEN", "_SECRET", "_PASSWORD", "_ACCESS_KEY", "_HEADERS")
-    if auth_settings.intersection(settings) or any(
+    if set(CLAUDE_AUTH_SETTINGS).intersection(settings) or any(
         name.upper() in CLAUDE_AUTH_ENVIRONMENT or name.upper().endswith(credential_suffixes)
         for name in settings.get("env", {})
     ):

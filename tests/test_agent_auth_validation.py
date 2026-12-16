@@ -35,11 +35,16 @@ class AgentAuthValidationTests(unittest.TestCase):
                 with patch.dict(os.environ, {"HOME": home, **overrides}, clear=True), \
                      patch("shutil.which", return_value="/fixture/claude"), \
                      patch("subprocess.run") as run, redirect_stdout(io.StringIO()) as output:
-                    exec(_remote_status_script("claude", "github.com"), {})
+                    script = _remote_status_script("claude", "github.com").replace(
+                        "CLAUDE_MANAGED_SETTINGS_DIR = '/etc/claude-code'",
+                        f"CLAUDE_MANAGED_SETTINGS_DIR = {os.path.join(home, 'managed')!r}",
+                    )
+                    exec(script, {})
                 value = json.loads(output.getvalue())
                 self.assertCountEqual(value["environment_overrides"], [
                     name for name, value in overrides.items() if value and name != "UNRELATED_SECRET"
                 ])
+                self.assertEqual(value["override_sources"], [])
                 self.assertIsNone(value["authentication"])
                 self.assertFalse(value["credential"]["present"])
                 self.assertNotIn("private-fixture", output.getvalue())

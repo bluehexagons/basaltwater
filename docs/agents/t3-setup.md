@@ -87,9 +87,11 @@ When Codex is selected, root-owned Codex defaults make direct CLI sessions use
 auto-reviewed workspace access. They do not restrict explicit user or client
 choices, so T3 can retain its upstream full-access default and users can select
 other Codex permission modes. `--harden-agent` adds system requirements that
-enforce the workspace boundary without an approval escalation path. This is a
-Codex policy and does not change another provider CLI's native permission model
-or remove T3's collaborative preview. See
+enforce the workspace boundary without an approval escalation path. When
+Claude Code is selected, it also installs managed settings that sandbox Bash
+and disable bypass permissions, so T3's full access mode cannot widen a Claude
+session. Other provider CLIs keep their native permission model, and T3's
+collaborative preview remains available. See
 [Agentic coding security](agent-security.md).
 
 Use T3's worktree mode for isolated T3 threads. Independent Linux jobs

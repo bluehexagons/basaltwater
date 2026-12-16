@@ -179,6 +179,11 @@ a file, and environment variables or an external server can supply different
 credentials. Neither check sends a prompt or confirms a plan. See the
 [T3 OpenCode check](../agents/t3-providers.md#opencode-through-t3).
 
+For Claude Code, doctor and auth status warn about settings, managed policy,
+T3 service environment and T3 instance configuration that can replace the
+native login. They list names and paths only and do not change health. See the
+[Claude source list](../agents/agent-authentication.md#claude-code-attended-testing).
+
 `--capability browser` additionally verifies managed launchers, MCP registration
 for installed compatible agents, and a local Chromium interaction/rendering
 smoke test.

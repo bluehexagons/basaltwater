@@ -22,6 +22,7 @@ from typing import Iterator, Optional
 from lib.antigravity import DISABLE_AUTO_UPDATE, parse_version as parse_antigravity_version
 from lib.atomic_io import parse_json, write_json_atomic
 from lib.browser_registration import browser_registrations
+from lib.claude_auth_sources import describe_claude_auth_source, inspect_claude_auth_sources
 from lib.agent_containers import inspect_container_storage
 from lib.agent_resources import inspect_service_memory, inspect_workload_limits, sanitize_t3_resources
 from lib.disk_utils import filesystem_usage_percent
@@ -1063,6 +1064,9 @@ def inspect_agent_tools(tools: StrList, home: Optional[str] = None) -> list[JSON
                                         or database.get("go_api_key_present"))
             elif credential_present:
                 result["credential_status"] = inspect_opencode_auth_file(credential_path)
+        if tool == "claude":
+            # Names and paths only: settings, managed policy and T3 can replace the stored sign-in.
+            result["credential_overrides"] = inspect_claude_auth_sources(user_home)
         result["healthy"] = bool(result["version"]) and result.get("credential_healthy") is not False
         results.append(result)
     return results
@@ -3357,6 +3361,11 @@ def run_agent_command(args: argparse.Namespace) -> int:
                 print("      credentials: not found; run the tool to sign in")
             elif tool == "antigravity":
                 print("      authentication: unverified; check in agy or T3 Code")
+            overrides = result.get("credential_overrides")
+            if tool == "claude" and isinstance(overrides, list) and overrides:
+                print("      warning: other credential or provider sources may apply:")
+                for override in overrides:
+                    print(f"        {describe_claude_auth_source(override)}")
 
         for result in capability_results:
             if result["capability"] == "t3code":

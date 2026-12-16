@@ -1,4 +1,4 @@
-"""System policy for safer Codex sessions on coding-agent machines."""
+"""System policy for safer Codex and Claude Code sessions on coding-agent machines."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import json
 import os
 import pwd
 import stat
+import sys
 import tomllib
 
 from lib.atomic_io import (
@@ -14,9 +15,10 @@ from lib.atomic_io import (
     write_json_atomic,
     write_text_atomic,
 )
+from lib.claude_auth_sources import CLAUDE_MANAGED_SETTINGS_DIR
 from lib.config import SetupConfig
 from lib.machine_state import can_manage_system_services
-from lib.remote_utils import is_dry_run, run
+from lib.remote_utils import is_dry_run, missing_packages, run
 from lib.types import JSONDict
 from lib.validation import validate_filesystem_path
 from lib.validators import validate_username
@@ -25,6 +27,15 @@ from lib.validators import validate_username
 CODEX_SYSTEM_CONFIG_DIR = "/etc/codex"
 CODEX_SYSTEM_CONFIG_NAME = "config.toml"
 CODEX_REQUIREMENTS_NAME = "requirements.toml"
+# Claude Code merges managed-settings.json, then managed-settings.d/*.json in
+# name order. The Basaltwater-namespaced drop-in leaves an administrator's
+# managed-settings.json untouched; its file name marks ownership because JSON
+# has no comment line for the marker that the Codex TOML files carry.
+CLAUDE_MANAGED_SETTINGS_DROP_IN_DIR = "managed-settings.d"
+CLAUDE_HARDENED_POLICY_NAME = "90-basaltwater-hardened.json"
+# Claude Code's Linux Bash sandbox requires both programs. The hardened policy
+# fails closed, so Claude refuses to start when the sandbox is unavailable.
+CLAUDE_SANDBOX_PACKAGES = ("bubblewrap", "socat")
 AGENT_USER_SECURITY_STATE_DIR = "/var/lib/basaltwater/agent-user-security"
 SYSTEMD_LINGER_DIR = "/var/lib/systemd/linger"
 _MANAGED_MARKER = "# Managed by basaltwater coding-agent security policy."
@@ -50,6 +61,63 @@ _AGENT_DENIED_GROUPS = frozenset(
         "sudo",
         "vboxusers",
         "wheel",
+    }
+)
+# Credential locations hidden from hardened agent sessions. Codex reads the
+# strings directly; Claude rules are derived from them.
+_CREDENTIAL_READ_DENY_PATHS = (
+    "/**/*.env",
+    "/**/.env.*",
+    "/run/secrets",
+    "~/.aws",
+    "~/.azure",
+    "~/.cargo/credentials*",
+    "~/.claude/.credentials.json",
+    "~/.codex/auth.json",
+    "~/.config/basaltwater/git/credentials",
+    "~/.config/containers/auth.json",
+    "~/.config/gcloud",
+    "~/.config/gh",
+    "~/.config/glab-cli",
+    "~/.config/huggingface",
+    "~/.config/pypoetry/auth.toml",
+    "~/.config/rclone",
+    "~/.config/sops",
+    "~/.docker/config.json",
+    "~/.gem/credentials",
+    "~/.git-credentials",
+    "~/.gnupg",
+    "~/.gradle/gradle.properties",
+    "~/.kube",
+    "~/.local/share/keyrings",
+    "~/.local/share/opencode/auth.json",
+    "~/.m2/settings.xml",
+    "~/.netrc",
+    "~/.npmrc",
+    "~/.oci",
+    "~/.password-store",
+    "~/.pypirc",
+    "~/.ssh",
+    "~/.terraform.d/credentials.tfrc.json",
+    "~/.vault-token",
+)
+_CREDENTIAL_DIRECTORIES = frozenset(
+    {
+        "/run/secrets",
+        "~/.aws",
+        "~/.azure",
+        "~/.config/gcloud",
+        "~/.config/gh",
+        "~/.config/glab-cli",
+        "~/.config/huggingface",
+        "~/.config/rclone",
+        "~/.config/sops",
+        "~/.gnupg",
+        "~/.kube",
+        "~/.local/share/keyrings",
+        "~/.oci",
+        "~/.password-store",
+        "~/.ssh",
     }
 )
 _USER_DENIED_GROUPS = _AGENT_DENIED_GROUPS | {
@@ -124,6 +192,9 @@ def _codex_config_content(*, hardened: bool) -> str:
 
 
 def _codex_requirements_content() -> str:
+    deny_read = "".join(
+        f"    {json.dumps(path)},\n" for path in _CREDENTIAL_READ_DENY_PATHS
+    )
     hardening = (
         "allow_login_shell = false\n"
         "allow_managed_hooks_only = true\n"
@@ -150,40 +221,7 @@ def _codex_requirements_content() -> str:
         "enabled = false\n"
         "\n[permissions.filesystem]\n"
         "deny_read = [\n"
-        '    "/**/*.env",\n'
-        '    "/**/.env.*",\n'
-        '    "/run/secrets",\n'
-        '    "~/.aws",\n'
-        '    "~/.azure",\n'
-        '    "~/.cargo/credentials*",\n'
-        '    "~/.claude/.credentials.json",\n'
-        '    "~/.codex/auth.json",\n'
-        '    "~/.config/basaltwater/git/credentials",\n'
-        '    "~/.config/containers/auth.json",\n'
-        '    "~/.config/gcloud",\n'
-        '    "~/.config/gh",\n'
-        '    "~/.config/glab-cli",\n'
-        '    "~/.config/huggingface",\n'
-        '    "~/.config/pypoetry/auth.toml",\n'
-        '    "~/.config/rclone",\n'
-        '    "~/.config/sops",\n'
-        '    "~/.docker/config.json",\n'
-        '    "~/.gem/credentials",\n'
-        '    "~/.git-credentials",\n'
-        '    "~/.gnupg",\n'
-        '    "~/.gradle/gradle.properties",\n'
-        '    "~/.kube",\n'
-        '    "~/.local/share/keyrings",\n'
-        '    "~/.local/share/opencode/auth.json",\n'
-        '    "~/.m2/settings.xml",\n'
-        '    "~/.netrc",\n'
-        '    "~/.npmrc",\n'
-        '    "~/.oci",\n'
-        '    "~/.password-store",\n'
-        '    "~/.pypirc",\n'
-        '    "~/.ssh",\n'
-        '    "~/.terraform.d/credentials.tfrc.json",\n'
-        '    "~/.vault-token",\n'
+        f"{deny_read}"
         "]\n"
         "\n[features]\n"
         "apps = false\n"
@@ -196,6 +234,68 @@ def _codex_requirements_content() -> str:
         "plugins = false\n"
         "\n[mcp_servers]\n"
     )
+
+
+def _claude_file_rule(path: str) -> str:
+    """Translate a Codex deny path to Claude's gitignore-style rule path."""
+
+    # Claude reads "/path" relative to the settings file and "//path" as absolute.
+    rule = f"/{path}" if path.startswith("/") else path
+    return f"{rule}/**" if path in _CREDENTIAL_DIRECTORIES else rule
+
+
+def _claude_hardened_settings() -> JSONDict:
+    """Return the hardened Claude Code managed settings.
+
+    Read and Edit rules cover Claude's own file tools. Bash runs in Claude's
+    Linux sandbox, which has no escape hatch, no network, and the same
+    credential locations hidden. Whole-filesystem globs stay out of the
+    sandbox list because Linux expands sandbox globs when a session starts.
+    """
+
+    file_rules = [_claude_file_rule(path) for path in _CREDENTIAL_READ_DENY_PATHS]
+    home_rules = [
+        rule for rule, path in zip(file_rules, _CREDENTIAL_READ_DENY_PATHS)
+        if not path.startswith("/**/")
+    ]
+    return {
+        "allowManagedHooksOnly": True,
+        "allowManagedMcpServersOnly": True,
+        "allowManagedPermissionRulesOnly": True,
+        "allowedMcpServers": [],
+        "disableClaudeAiConnectors": True,
+        "disableRemoteControl": True,
+        "env": {"DISABLE_AUTOUPDATER": "1"},
+        "permissions": {
+            "deny": [
+                "WebFetch",
+                "WebSearch",
+                "mcp__claude-in-chrome",
+                *(f"Read({rule})" for rule in file_rules),
+                *(f"Edit({rule})" for rule in home_rules),
+            ],
+            "disableAutoMode": "disable",
+            "disableBypassPermissionsMode": "disable",
+        },
+        "sandbox": {
+            "allowUnsandboxedCommands": False,
+            "autoAllowBashIfSandboxed": True,
+            "credentials": {"preset": "standard"},
+            "enabled": True,
+            "failIfUnavailable": True,
+            "filesystem": {
+                "allowManagedReadPathsOnly": True,
+                "denyRead": [
+                    path for path in _CREDENTIAL_READ_DENY_PATHS
+                    if not path.startswith("/**/")
+                ],
+            },
+            "network": {
+                "allowManagedDomainsOnly": True,
+                "strictAllowlist": True,
+            },
+        },
+    }
 
 
 def _user_security_state_path(uid: int) -> str:
@@ -534,21 +634,30 @@ def configure_agent_user_security(config: SetupConfig) -> None:
         print("  ✓ Brokered account: privileged supplementary groups removed; restart existing user sessions to discard old groups")
 
 
+def _validate_policy_directory(path: str, label: str) -> bool:
+    """Return whether a policy directory exists, refusing an unsafe one."""
+
+    if not os.path.lexists(path):
+        return False
+    directory_stat = os.lstat(path)
+    if (
+        not stat.S_ISDIR(directory_stat.st_mode)
+        or directory_stat.st_uid != os.geteuid()
+        or stat.S_IMODE(directory_stat.st_mode) & 0o022
+    ):
+        raise RuntimeError(f"Refusing unsafe {label} policy directory: {path}")
+    return True
+
+
+def _ensure_policy_directory(path: str, label: str) -> None:
+    if not _validate_policy_directory(path, label):
+        os.makedirs(path, mode=0o755)
+    os.chown(path, 0, 0)
+    os.chmod(path, 0o755)
+
+
 def _ensure_codex_policy_directory() -> None:
-    if os.path.lexists(CODEX_SYSTEM_CONFIG_DIR):
-        directory_stat = os.lstat(CODEX_SYSTEM_CONFIG_DIR)
-        if (
-            not stat.S_ISDIR(directory_stat.st_mode)
-            or directory_stat.st_uid != os.geteuid()
-            or stat.S_IMODE(directory_stat.st_mode) & 0o022
-        ):
-            raise RuntimeError(
-                f"Refusing unsafe Codex policy directory: {CODEX_SYSTEM_CONFIG_DIR}"
-            )
-    else:
-        os.makedirs(CODEX_SYSTEM_CONFIG_DIR, mode=0o755)
-    os.chown(CODEX_SYSTEM_CONFIG_DIR, 0, 0)
-    os.chmod(CODEX_SYSTEM_CONFIG_DIR, 0o755)
+    _ensure_policy_directory(CODEX_SYSTEM_CONFIG_DIR, "Codex")
 
 
 def _has_managed_codex_policy_marker(path: str) -> bool:
@@ -647,3 +756,99 @@ def configure_codex_security_policy(config: SetupConfig) -> None:
                 f"  ! Preserving unmanaged Codex requirements: {requirements_path}"
             )
     print(f"  ✓ Codex {policy_name} policy configured")
+
+
+def _validate_claude_policy_target(path: str) -> None:
+    if not os.path.lexists(path):
+        return
+    path_stat = os.lstat(path)
+    if (
+        not stat.S_ISREG(path_stat.st_mode)
+        or path_stat.st_uid != os.geteuid()
+        or stat.S_IMODE(path_stat.st_mode) & 0o022
+    ):
+        raise RuntimeError(f"Refusing unsafe Claude Code policy path: {path}")
+
+
+def _ensure_claude_sandbox_packages() -> None:
+    missing = missing_packages(CLAUDE_SANDBOX_PACKAGES)
+    if not missing:
+        return
+    run(
+        ["apt-get", "install", "-y", "-qq", "--no-remove", "--no-install-recommends", *missing],
+        env={**os.environ, "DEBIAN_FRONTEND": "noninteractive"},
+    )
+    still_missing = missing_packages(missing)
+    if still_missing:
+        raise RuntimeError(
+            "Claude Code sandbox packages are unavailable: "
+            + ", ".join(still_missing)
+        )
+
+
+def _check_claude_sandbox(username: str) -> None:
+    """Warn when the coding identity cannot create the sandbox Claude requires."""
+
+    if not validate_username(username):
+        raise ValueError(f"Invalid setup username: {username}")
+    result = run(
+        [
+            "runuser", "-u", username, "--",
+            "bwrap", "--unshare-all", "--die-with-parent",
+            "--ro-bind", "/", "/", "/bin/true",
+        ],
+        check=False,
+        capture_output=True,
+        timeout=30,
+    )
+    if result.returncode != 0:
+        print(
+            f"  ! bubblewrap cannot create a sandbox for {username}; hardened "
+            "Claude Code refuses to start until user namespaces are available",
+            file=sys.stderr,
+        )
+
+
+def configure_claude_security_policy(config: SetupConfig) -> None:
+    """Enforce the hardened Claude Code boundary or remove Basaltwater's copy."""
+
+    drop_in_dir = os.path.join(
+        CLAUDE_MANAGED_SETTINGS_DIR, CLAUDE_MANAGED_SETTINGS_DROP_IN_DIR
+    )
+    policy_path = os.path.join(drop_in_dir, CLAUDE_HARDENED_POLICY_NAME)
+    if is_dry_run():
+        action = "enforce" if config.harden_agent else "reconcile"
+        print(f"  [DRY-RUN] Would {action} the hardened Claude Code policy at {policy_path}")
+        return
+
+    if not config.harden_agent:
+        # The standard posture keeps Claude's own permission model. Remove only
+        # the Basaltwater drop-in so administrator policy stays in force, and
+        # judge the directories only when there is a file to remove.
+        if not os.path.lexists(policy_path):
+            print("  ✓ Claude Code keeps its provider-native permission model")
+            return
+        _validate_policy_directory(CLAUDE_MANAGED_SETTINGS_DIR, "Claude Code")
+        _validate_policy_directory(drop_in_dir, "Claude Code")
+        _validate_claude_policy_target(policy_path)
+        remove_file_durable(policy_path)
+        print(f"  ✓ Removed the hardened Claude Code policy: {policy_path}")
+        return
+
+    _validate_policy_directory(CLAUDE_MANAGED_SETTINGS_DIR, "Claude Code")
+    _validate_policy_directory(drop_in_dir, "Claude Code")
+    _validate_claude_policy_target(policy_path)
+    _ensure_claude_sandbox_packages()
+    _ensure_policy_directory(CLAUDE_MANAGED_SETTINGS_DIR, "Claude Code")
+    _ensure_policy_directory(drop_in_dir, "Claude Code")
+    content = json.dumps(_claude_hardened_settings(), indent=2, sort_keys=True) + "\n"
+    existing = None
+    if os.path.lexists(policy_path):
+        with open(policy_path, "r", encoding="utf-8") as file_obj:
+            existing = file_obj.read()
+    if existing != content:
+        write_text_atomic(policy_path, content, mode=0o644)
+    os.chown(policy_path, 0, 0)
+    os.chmod(policy_path, 0o644)
+    _check_claude_sandbox(config.username)
+    print("  ✓ Claude Code hardened policy configured")

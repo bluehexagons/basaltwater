@@ -140,13 +140,23 @@ and settings. Run
 
 Basaltwater auth status inventories the standard credential file and reports
 the names of nonempty Claude credential, endpoint, config-directory, profile,
-federation, and cloud-platform overrides visible to its remote SSH process.
-The diagnostic reads file metadata and reports only variable names. A valid
-login can use a different path or credential store. For T3, check the environment and
-configuration directory of the selected Claude instance. Its service
-environment, project settings, and key helpers can differ from the diagnostic
-SSH process. Keep native status output with account details private.
-[Claude environment variables](https://code.claude.com/docs/en/env-vars) · [Claude Code through T3](t3-providers.md#claude-code-through-t3)
+federation, cloud-platform and policy-folder overrides visible to its remote
+SSH process. It also lists other sources that can replace the native login:
+
+- credential and provider variables and settings such as `apiKeyHelper` in the
+  selected `settings.json` and `/etc/claude-code` managed settings
+- variables in `~/.t3/service.env`, the `t3code` user unit and its drop-ins,
+  and `~/.config/environment.d`
+- enabled T3 Claude instances with such variables, a custom config directory
+  or launch arguments, and that directory's `settings.json`
+
+`basaltw agent doctor --tool claude` reports the same files as a warning
+without changing the tool's health. Both checks report only names and paths.
+A source that cannot be parsed is listed as unreadable. Project settings,
+server-managed settings, launch-argument contents and key helper output are
+not inspected. A valid login can use a different path or credential store.
+Keep native status output with account details private.
+[Claude environment variables](https://code.claude.com/docs/en/env-vars) · [Claude settings](https://code.claude.com/docs/en/settings) · [Claude Code through T3](t3-providers.md#claude-code-through-t3)
 
 Basaltwater's `agent auth login` command remains Codex-specific. Saved and
 scheduled tasks remain Codex-only. Test Claude in an attended terminal

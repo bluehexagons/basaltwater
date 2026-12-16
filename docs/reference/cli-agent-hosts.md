@@ -36,9 +36,11 @@ standard sessions still allow an explicit user or client selection of full
 access and YOLO-like modes. Hardened sessions stay in the workspace boundary
 with no approval escalation and also disable live web search, common
 credential-path reads, apps/plugins, MCP servers, native browser/computer use,
-remote control, and unmanaged hooks. See [Agentic coding
-security](../agents/agent-security.md) for the exact boundaries and supply-chain
-guidance.
+remote control, and unmanaged hooks. Hardened Claude Code sessions accept only
+managed permission rules, run Bash in a sandbox without network access, and
+cannot use bypass permissions, web tools, or unmanaged MCP servers. See
+[Agentic coding security](../agents/agent-security.md) for the exact
+boundaries and supply-chain guidance.
 
 `--approval-panel [PORT]` provides a standalone option for an agent that needs
 occasional, user-approved privileged work without a reusable sudo grant. It
