@@ -175,10 +175,14 @@ def probe(path: Path, fps: int, *, decode: bool = False) -> dict:
             raise ValueError(f"Expected at most one video and audio stream in {path.name}")
         try:
             duration = int(stream["duration_ts"]) * Fraction(stream["time_base"]) * fps
-            frames = int(stream["nb_read_frames"]) if decode and kind == "video" else int(duration)
-            if kind == "video" and (Fraction(stream["avg_frame_rate"]) != fps
-                                    or Fraction(stream["r_frame_rate"]) != fps):
-                raise ValueError
+            if kind == "video":
+                if Fraction(stream["avg_frame_rate"]) != fps or Fraction(stream["r_frame_rate"]) != fps:
+                    raise ValueError
+                # MP4 edit lists can round the stream end to milliseconds.
+                # Confirm the nearest count against every packet below.
+                frames = int(stream["nb_read_frames"]) if decode else round(duration)
+            else:
+                frames = int(duration)  # Only complete audio frames are available for a trim.
         except (KeyError, ValueError, ZeroDivisionError) as exc:
             raise ValueError(f"Expected known duration and project video rate in {path.name}") from exc
         if kind == "video":

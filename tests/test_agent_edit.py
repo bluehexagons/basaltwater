@@ -203,6 +203,21 @@ class EditTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 probe(self.plan, 30)
 
+    def test_rounded_mp4_end_requires_all_video_packets_and_never_extends_audio(self):
+        # A millisecond edit list reports 1.333 s for 80 frames at 60 Hz.
+        video = {"codec_type": "video", "duration_ts": 20475, "time_base": "1/15360",
+                 "avg_frame_rate": "60/1", "r_frame_rate": "60/1"}
+        audio = {"codec_type": "audio", "duration_ts": 63999, "time_base": "1/48000"}
+        metadata = json.dumps({"streams": [video, audio]})
+        packets = [f"{n * 256},256" for n in range(80)]
+        with patch("lib.edit_plan.command", side_effect=[metadata, "\n".join(packets)]):
+            streams = probe(self.plan, 60)
+            self.assertEqual(streams["video"]["frames"], 80)
+            self.assertEqual(streams["audio"]["frames"], 79)
+        with patch("lib.edit_plan.command", side_effect=[metadata, "\n".join(packets[:-1])]):
+            with self.assertRaisesRegex(ValueError, "packet count"):
+                probe(self.plan, 60)
+
     def test_timestamps_in_presentation_order_and_tick_rounding(self):
         spec = {"codec_type": "video", "duration_ts": 50, "time_base": "1/1000",
                 "avg_frame_rate": "60/1", "r_frame_rate": "60/1"}

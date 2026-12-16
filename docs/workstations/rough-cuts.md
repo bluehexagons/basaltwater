@@ -62,8 +62,11 @@ python3 -m lib.edit_cli edit.json --output draft-02 --verify
   MP4, WAV, FLAC or Ogg files with known stream durations and at most one stream
   of each kind. Prepare constant-rate clips starting at zero, at the project rate
   (24, 25, 30, 50 or 60 fps). The probe checks nominal and average rates,
-  then orders video packets by presentation time. Timestamps must be within
-  half a container tick of each frame boundary and durations within one tick.
+  then orders video packets by presentation time. For MP4s whose edit lists
+  round to milliseconds, the nearest whole frame count must still match the
+  packet count. Only complete frames of audio can be used for trims.
+  Timestamps must be within half a container tick of each frame boundary
+  and packet durations within one tick.
   A missing timestamp, duplicate or gap fails before editing. The same checks
   apply to exports alongside a decoded picture count. Use a 720 or 1080 height
   for 16:9 progressive SDR.
