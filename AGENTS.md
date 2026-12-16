@@ -9,7 +9,7 @@ Follow the active session for tools, permissions, browser use and delegation.
 ## Before editing
 
 Run `git status -sb`. Preserve unrelated changes. Read each target file
-completely before editing it with `apply_patch`. Stage only in-scope files.
+completely before editing it. Stage only in-scope files.
 Review `git diff --check` and the final diff before committing.
 
 ## Repository rules

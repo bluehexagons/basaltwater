@@ -82,8 +82,9 @@ prove delivery through a truncating outer tool or model comprehension. See
 
 ## Rehearse a small visual observation
 
-For a host with a local image reader (for example Codex `view_image`),
-resolve the named image and receipt from the saved result:
+For a host with a local image reader (for example Codex `view_image` or
+Claude Code's Read tool), resolve the named image and receipt from the saved
+result:
 
 ```sh
 basaltw desktop evidence records view /private/run/frame-result.json --json
