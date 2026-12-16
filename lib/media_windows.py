@@ -167,6 +167,34 @@ def write_json_atomic(path: str, value: dict, **_kwargs) -> None:
     os.replace(temporary, target)
 
 
+def _find_media_executable(name: str) -> str | None:
+    roots = []
+    for key, suffix in (("LOCALAPPDATA", "Microsoft/WinGet"), ("ProgramFiles", "WinGet")):
+        base = os.environ.get(key, "")
+        if re.match(r"\A[A-Za-z]:[\\/]", base):
+            roots.append(Path(base) / suffix)
+    links = {root / "Links" for root in roots}
+    # shutil.which on Python 3.11 implicitly searches the current directory.
+    for folder in map(Path, os.get_exec_path()):
+        if not folder.is_absolute():
+            continue
+        candidate = folder / (name + ".exe")
+        if folder in links and candidate.is_symlink():
+            # Use the package executable directly, never the WinGet symlink.
+            continue
+        if candidate.is_file():
+            validate_path(str(candidate), must_exist=True)
+            return str(candidate)
+    # An existing shell can have both a removed version in PATH and a stale
+    # saved path. Search only the standard Gyan portable package layout.
+    for root in roots:
+        for candidate in (root / "Packages").glob(f"Gyan.FFmpeg_*/ffmpeg-*/bin/{name}.exe"):
+            validate_path(str(candidate), must_exist=True)
+            if candidate.is_file():
+                return str(candidate)
+    return None
+
+
 def discover() -> dict:
     result = {}
     for name in ("ffmpeg", "ffprobe"):
@@ -178,14 +206,7 @@ def discover() -> dict:
                 # WinGet upgrades can remove a versioned executable path.
                 command = None
         if not command:
-            # Use absolute PATH entries only; shutil.which on Python 3.11
-            # implicitly searches the current working directory first.
-            for folder in map(Path, os.get_exec_path()):
-                candidate = folder / (name + ".exe")
-                if folder.is_absolute() and candidate.is_file():
-                    command = str(candidate)
-                    validate_path(command, must_exist=True)
-                    break
+            command = _find_media_executable(name)
         if command:
             if Path(command).suffix.lower() != ".exe" or not Path(command).is_file():
                 raise ValueError("Media tools must be regular .exe files")

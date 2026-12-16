@@ -18,6 +18,31 @@ foreach ($file in @('install.ps1', 'windows\Media.Common.ps1', 'windows\Cli.Comm
 function Invoke-NativeAgentSetup { param([switch]$AvTools) }
 Assert-True ((Get-NativeOptionalArguments ([pscustomobject]@{ AvTools = $true })).AvTools) 'Saved AV selection was not forwarded'
 Assert-True ((Get-NativeOptionalArguments ([pscustomobject]@{})).Count -eq 0) 'Legacy state selected AV implicitly'
+& {
+    $original = @{ LOCALAPPDATA = $env:LOCALAPPDATA; ProgramFiles = $env:ProgramFiles; PATH = $env:PATH }
+    $temporary = Join-Path ([IO.Path]::GetTempPath()) ('media-tools-' + [guid]::NewGuid().ToString('N'))
+    try {
+        $env:LOCALAPPDATA = Join-Path $temporary 'local'
+        $env:ProgramFiles = Join-Path $temporary 'programs'
+        $env:PATH = Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links'
+        $link = Join-Path $env:PATH 'ffmpeg.exe'
+        $package = Join-Path $env:ProgramFiles 'WinGet\Packages\Gyan.FFmpeg_fixture\ffmpeg-9.1-full_build\bin\ffmpeg.exe'
+        New-Item -ItemType File -Path $link, $package -Force | Out-Null
+        Assert-True ((Find-NativeMediaCommand ffmpeg) -eq $link) 'Ordinary PATH file lost priority'
+        function Get-Item($LiteralPath, [switch]$Force) {
+            Assert-True ($LiteralPath -eq $link) 'Unexpected WinGet link check'
+            return [pscustomobject]@{ Attributes = [IO.FileAttributes]::ReparsePoint }
+        }
+        Assert-True ((Find-NativeMediaCommand ffmpeg) -eq $package) 'WinGet link hid the regular package executable'
+        Assert-True (-not (Find-NativeMediaCommand ffprobe)) 'Missing ffprobe matched another executable'
+    } finally {
+        foreach ($key in $original.Keys) { Set-Item -LiteralPath "Env:$key" -Value $original[$key] }
+        if ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($temporary)) -ne [IO.Path]::GetTempPath().TrimEnd('\')) {
+            throw 'Unsafe media fixture cleanup path'
+        }
+        Remove-Item -LiteralPath $temporary -Recurse -Force
+    }
+}
 $script:Packages = @(); $script:Saved = @{}; $script:Probes = @(); $script:Paths = @()
 $preinstalled = 'C:\preinstalled ' + [char]0x97f3
 $script:Commands = @{ ffmpeg = "$preinstalled\ffmpeg.exe"; ffprobe = "$preinstalled\ffprobe.exe" }
@@ -81,5 +106,16 @@ Assert-True ($script:Saved.ffmpeg -ceq "$preinstalled\ffmpeg.exe" -and $script:S
     $rejected = $false
     try { Get-NativeMediaPython | Out-Null } catch { $rejected = $_.Exception.Message -match 'Python 3\.11' }
     Assert-True $rejected 'Media accepted a failed Python check'
+}
+& {
+    function Get-NativeMediaPython { return 'Mock-MediaPython' }
+    function Get-NativeMediaCommand { return $null }
+    function Mock-MediaPython {
+        Assert-True (($args[0..2] -join ' ') -eq '-I -S -B' -and
+            $args[3] -eq (Join-Path $repo 'scripts\inspect_media_windows.py') -and
+            $args[4] -eq 'input with spaces.wav') 'Media lost Python isolation or the literal input path'
+        $script:LASTEXITCODE = 23
+    }
+    Assert-True ((Invoke-NativeMediaCli $repo @('input with spaces.wav')) -eq 23) 'Media hid analyzer failure'
 }
 Write-Host 'Windows AV setup tests passed.'

@@ -5,8 +5,10 @@ Windows 11 x64 has an opt-in file analyzer using the version-1
 Linux controller. Optional Python 3.11+ runs only the file analyzer and its
 qualification runner; ordinary Windows setup and AV discovery do not require it.
 File inspection checks the selected `python.exe` version before starting the
-analyzer. A working Microsoft Store alias is supported. `media doctor` only
-checks FFmpeg and ffprobe.
+analyzer. A working Microsoft Store alias is supported. The Windows CLI
+runs the analyzer in isolated Python mode with site initialization and
+bytecode writes disabled. Project settings such as `PYTHONHOME` and
+`PYTHONPATH` do not affect it. `media doctor` only checks FFmpeg and ffprobe.
 
 ```powershell
 # Setup choices; apply only when installation is intended.
@@ -28,10 +30,12 @@ either selection. Both doctor commands use the same check and suppress
 `FFREPORT` in the probe process so diagnostics do not create vendor log files.
 Validated executable paths are saved in current-user `BASALTWATER_FFMPEG_EXE`
 and `BASALTWATER_FFPROBE_EXE`; discovery prefers those paths, then PATH, then
-WinGet portable package directories. Direct Python invocation uses those
-environment variables, then absolute PATH directories if a saved executable has
-been removed. This recovers from a WinGet upgrade when the replacement is on
-PATH. Open a new terminal after setup.
+WinGet portable package directories. Direct Python invocation uses the
+process environment, absolute PATH directories and the standard user and
+machine Gyan package locations. Both discovery paths skip WinGet symlinks
+on PATH and look for the regular executable. This lets an older terminal
+recover after an upgrade removes a versioned executable. Open a new
+terminal after setup to load the saved paths.
 
 Gyan is a third-party Windows build. The AV step revalidates existing binaries.
 WinGet-managed FFmpeg can be updated by the [bulk maintenance pass](windows-tool-selection.md#review-selections-from-a-checkout).

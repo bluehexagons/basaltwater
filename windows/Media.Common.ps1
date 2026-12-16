@@ -2,9 +2,21 @@
 function Get-NativeMediaCommand([ValidateSet('ffmpeg','ffprobe')][string]$Name) {
     $saved = [Environment]::GetEnvironmentVariable(('BASALTWATER_' + $Name.ToUpperInvariant() + '_EXE'), 'User')
     if ($saved -and (Test-Path -LiteralPath $saved -PathType Leaf)) { return $saved }
-    $command = Get-Command ($Name + '.exe') -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($command) { return $command.Source }
-    foreach ($root in @((Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Packages'), (Join-Path $env:ProgramFiles 'WinGet\Packages'))) {
+    return Find-NativeMediaCommand $Name
+}
+
+function Find-NativeMediaCommand([ValidateSet('ffmpeg','ffprobe')][string]$Name) {
+    $roots = @((Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet'), (Join-Path $env:ProgramFiles 'WinGet'))
+    $links = @($roots | ForEach-Object { Join-Path $_ "Links\$Name.exe" })
+    foreach ($command in Get-Command ($Name + '.exe') -CommandType Application -All -ErrorAction SilentlyContinue) {
+        # WinGet's symlink cannot be saved or used by the file analyzer.
+        # Look for a regular executable without following the link.
+        if ($command.Source -in $links -and
+            ((Get-Item -LiteralPath $command.Source -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
+        return $command.Source
+    }
+    foreach ($directory in $roots) {
+        $root = Join-Path $directory 'Packages'
         foreach ($package in Get-ChildItem -LiteralPath $root -Filter 'Gyan.FFmpeg_*' -Directory -ErrorAction SilentlyContinue) {
             $file = Get-ChildItem -LiteralPath $package.FullName -Filter ($Name + '.exe') -File -Recurse | Select-Object -First 1
             if ($file) { return $file.FullName }
@@ -89,7 +101,8 @@ function Invoke-NativeMediaCli([string]$Source, [string[]]$Arguments) {
         $command = Get-NativeMediaCommand $name
         if ($command) { Set-Item -LiteralPath ('Env:BASALTWATER_' + $name.ToUpperInvariant() + '_EXE') -Value $command }
     }
-    # The absolute entrypoint owns module discovery; no global PYTHONPATH change.
-    & $python (Join-Path $Source 'scripts\inspect_media_windows.py') @Arguments | ForEach-Object { Write-Host $_ }
+    # The entrypoint uses only this checkout and the standard library. Ignore
+    # project Python settings and site hooks, and leave the source read-only.
+    & $python -I -S -B (Join-Path $Source 'scripts\inspect_media_windows.py') @Arguments | ForEach-Object { Write-Host $_ }
     return $LASTEXITCODE
 }

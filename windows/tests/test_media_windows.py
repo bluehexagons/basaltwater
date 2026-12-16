@@ -108,6 +108,8 @@ class MediaTests(unittest.TestCase):
         with patch.dict(os.environ, {
             "BASALTWATER_FFMPEG_EXE": str(self.root / "removed-ffmpeg.exe"),
             "BASALTWATER_FFPROBE_EXE": str(saved_probe),
+            "LOCALAPPDATA": str(self.root / "local"),
+            "ProgramFiles": str(self.root / "programs"),
             "PATH": os.pathsep.join((".", str(bin_dir))),
         }), chdir(self.root):
             self.assertEqual(native.discover(), {
@@ -115,6 +117,19 @@ class MediaTests(unittest.TestCase):
             })
             new_ffmpeg.unlink()
             self.assertIsNone(native.discover()["ffmpeg"])
+            for base in (self.root / "local/Microsoft/WinGet", self.root / "programs/WinGet"):
+                with self.subTest(base=base):
+                    package = base / "Packages/Gyan.FFmpeg_fixture/ffmpeg-9.1-full_build/bin/ffmpeg.exe"
+                    package.parent.mkdir(parents=True)
+                    package.touch()
+                    self.assertEqual(native.discover()["ffmpeg"], str(package))
+                    links = base / "Links"
+                    links.mkdir()
+                    (links / "ffmpeg.exe").touch()
+                    # Creating a file symlink requires Developer Mode or elevation.
+                    with patch.dict(os.environ, {"PATH": str(links)}), patch.object(Path, "is_symlink", return_value=True):
+                        self.assertEqual(native.discover(), {"ffmpeg": str(package), "ffprobe": str(saved_probe)})
+                    package.unlink()
         with patch.dict(os.environ, {"BASALTWATER_FFMPEG_EXE": r"\\server\share\ffmpeg.exe"}):
             with self.assertRaisesRegex(ValueError, "absolute local drive"):
                 native.discover()
