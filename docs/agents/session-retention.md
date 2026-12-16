@@ -56,6 +56,15 @@ usually only changes a directory entry. Neither demonstrates freed bytes.
 Report an unavailable owner-app removal operation as feedback instead of
 substituting raw filesystem deletion, SQLite edits, or internal helpers.
 
+Claude Code keeps transcripts, subagent logs and spilled tool output under
+`~/.claude/projects`, and checkpoint snapshots under `~/.claude/file-history`.
+At startup it deletes those older than `cleanupPeriodDays` (30 by default) and
+keeps each project's `memory/` directory. To keep less, lower
+`cleanupPeriodDays` in `~/.claude/settings.json`. To remove one project's
+state, preview with `claude purge /absolute/project --dry-run`, then run it
+without `--dry-run` after approval. Purge also removes that project's auto
+memory and prompt history.
+
 ## Preserve useful context and evidence
 
 Before any retention decision, export or checkpoint the selected findings,

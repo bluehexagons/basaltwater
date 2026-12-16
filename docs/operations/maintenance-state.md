@@ -253,9 +253,10 @@ checks and identity-checked disposal as the
 This path preserves npx workspaces, npm logs and configuration, and custom
 cache locations. A known cache reference or active package manager defers
 eviction. Symbolic links and paths outside the configured user's home are
-never followed or removed. OpenCode data under `.local/share/opencode` and Codex sessions,
-memories, credentials, plugins, and unrecognized package layouts are persistent
-state and are not cleanup targets. Root-only setups retain system cleanup but
+never followed or removed. OpenCode data under `.local/share/opencode`, Codex sessions,
+memories, credentials and plugins, Claude Code's `~/.claude` and installed
+releases, and unrecognized package layouts are persistent state and are not
+cleanup targets. Root-only setups retain system cleanup but
 intentionally skip the user-cache timer.
 
 ### Disposable agent output

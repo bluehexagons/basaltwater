@@ -269,12 +269,20 @@ class StorageDashboardTests(unittest.TestCase):
             database.parent.mkdir(parents=True)
             database.write_bytes(b"Fixture content does not need to be a database.")
             (transcripts / "skip-link.jsonl").symlink_to(database)
+            claude_transcript = home / ".claude/projects/-work-demo/session.jsonl"
+            claude_transcript.parent.mkdir(parents=True)
+            claude_transcript.write_bytes(b"Fixture content does not need to be valid JSON.")
+            modified = now - 40 * 86400
+            os.utime(claude_transcript, (modified, modified))
+            claude_blocks = claude_transcript.stat().st_blocks * 512
             with patch("lib.agent_storage_inventory._mounts", return_value={"/": "ext4"}):
                 report = inspect_session_storage(directory)
-            saved, archived = report["transcripts"]
+            saved, archived, claude = report["transcripts"]
             self.assertEqual(saved["age_bytes"], {7: blocks[8] + blocks[16] + blocks[32],
                                                   14: blocks[16] + blocks[32], 30: blocks[32]})
             self.assertEqual(archived["status"], "absent")
+            self.assertEqual(claude["label"], "Saved Claude Code sessions")
+            self.assertEqual(claude["age_bytes"], {7: claude_blocks, 14: claude_blocks, 30: claude_blocks})
             self.assertEqual(report["state_bytes"], database.stat().st_blocks * 512)
             self.assertTrue(report["partial"])
 

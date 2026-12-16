@@ -272,7 +272,8 @@ the flag also includes host checks and supports the remote `HOST USER` form.
 Ordinary host checks and support collection do not invoke container engines.
 
 Host storage scans share a budget of 250000 entries and a cooperative five-second deadline
-across caches, T3 logs and scratch space, Codex packages and the workspace.
+across caches, T3 logs and scratch space, Codex packages, Claude Code releases
+and the workspace.
 They count regular file sizes once per inode in each directory tree, skipping
 symbolic links, nested mounts and remote filesystems. Check `agent_storage.size_status`
 alongside `size_bytes`. A `partial` total is a lower bound, `unavailable`
@@ -286,6 +287,13 @@ Review its browser revisions and package references with the
 [shared cache guidance](../agents/storage-cleanup-caches.md#shared-cache-conventions).
 Start by measuring the cache with
 `basaltw agent storage inspect --path "$HOME/.cache/ms-playwright" --json`.
+
+The `claude_releases` warning reports more than 2 GiB under
+`~/.local/share/claude/versions`, about six releases. Claude Code's installer
+normally keeps three plus any that are running, and it stops pruning when
+`~/.local/bin/claude` is not a link into that directory. Check where the
+launcher points. `basaltw agent update --tool claude` repairs a launcher left on
+Basaltwater's rollback copy.
 
 `agent storage inspect` prints JSON capacity and cleanup-candidate evidence
 without deleting files, reading their contents or creating reports. Default

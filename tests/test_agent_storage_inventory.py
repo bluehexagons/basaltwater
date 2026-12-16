@@ -104,6 +104,9 @@ class StorageInventoryTests(unittest.TestCase):
             ".local/state/basaltwater/desktop-evidence": "desktop-recorders",
             ".local/state/basaltwater/playwright-mcp": "browser-evidence",
             ".local/state/basaltwater/browser-tests": "browser-test-evidence",
+            ".local/share/claude/versions": "claude-releases",
+            ".claude/projects": "claude-sessions",
+            ".claude/file-history": "claude-checkpoints",
         }
         for relative in roots:
             directory = self.home / relative

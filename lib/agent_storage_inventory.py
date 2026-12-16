@@ -21,6 +21,7 @@ SESSION_AGE_DAYS = (7, 14, 30)
 HOST_STORAGE_ROOTS = {
     "t3_logs": ".t3/userdata/logs",
     "codex_packages": ".codex/packages",
+    "claude_releases": ".local/share/claude/versions",
     "browser_cache": ".cache/ms-playwright",
     "npm_cache": ".npm",
     "t3_scratch": ".t3/scratch",
@@ -53,6 +54,9 @@ _ROOTS = (
     (".codex/tmp", "codex-temporary", "Protected agent directory: stale entries need managed maintenance and active-process checks."),
     (".codex/sessions", "codex-sessions", "Preserve resumable sessions. Review app-owned retention and selected handoffs; never bulk-delete transcripts based on age."),
     (".codex/archived_sessions", "archived-sessions", "Archived does not mean disposable; verify supported app removal and resume dependencies before proposing reclamation."),
+    (".local/share/claude/versions", "claude-releases", "Claude Code's installer prunes on update, keeping the launcher's release, running releases and the two newest. Update with basaltw agent update --tool claude; never delete the launcher's release or the directory."),
+    (".claude/projects", "claude-sessions", "Resumable transcripts, subagent logs, spilled tool output and per-project memory. Claude Code sweeps transcripts after cleanupPeriodDays (default 30) and keeps memory; preview claude purge --dry-run for one project instead of deleting files."),
+    (".claude/file-history", "claude-checkpoints", "Pre-edit snapshots for checkpoint restore, swept with transcripts after cleanupPeriodDays. Removing them loses rewind for those sessions."),
     (".t3/runtime/versions", "t3-runtimes", "Preserve the active runtime, rollback and all process references; use managed retention."),
     (".t3/userdata/logs", "t3-logs", "Prefer old numbered rotations; preserve current logs, sessions, attachments and application state."),
     (".t3/userdata/attachments", "session-attachments", "Preserve attachments referenced by sessions and visual development history; use app-managed retention."),
@@ -407,7 +411,7 @@ def inspect_host_storage(home: str) -> dict:
 
 
 def inspect_session_storage(home: str) -> dict:
-    """Measure fixed Codex transcript roots and app state, without reading their contents."""
+    """Measure fixed Codex and Claude Code transcript roots and app state, without reading their contents."""
     try:
         mounts = _mounts()
     except (OSError, ValueError, IndexError):
@@ -416,7 +420,8 @@ def inspect_session_storage(home: str) -> dict:
     budget = {"entries": 20_000, "deadline": time.monotonic() + 5}
     transcripts = []
     for label, relative in (("Saved Codex sessions", ".codex/sessions"),
-                            ("Archived Codex sessions", ".codex/archived_sessions")):
+                            ("Archived Codex sessions", ".codex/archived_sessions"),
+                            ("Saved Claude Code sessions", ".claude/projects")):
         row = _scan(os.path.join(home, relative), mounts, budget, entry_limit=10_000,
                     now=now, age_days=SESSION_AGE_DAYS)
         transcripts.append({**row, "label": label})
