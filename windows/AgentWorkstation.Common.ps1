@@ -123,10 +123,13 @@ function Enable-NativeGitBash([switch]$Plan) {
     Add-NativeUserPath (Split-Path -Parent (Split-Path -Parent $bash))
 }
 
-function Invoke-NativeHostCommand([string]$Command, [string[]]$Arguments, [switch]$Go) {
+function Invoke-NativeHostCommand([string]$Command, [string[]]$Arguments, [switch]$Go, [switch]$Uv) {
     # Setup streams output through the invoking shell. Limit overrides to this call.
     $PSNativeCommandUseErrorActionPreference = $false
-    $overrides = Get-NativeHostOverrides -Go:$Go
+    $overrides = if ($Uv) {
+        # --no-config skips file discovery, but explicit project paths still apply.
+        @{ UV_PYTHON = $null; UV_CONFIG_FILE = $null; UV_PROJECT = $null; UV_WORKING_DIR = $null }
+    } else { Get-NativeHostOverrides -Go:$Go }
     $saved = @{}
     try {
         foreach ($key in $overrides.Keys) {
@@ -232,6 +235,8 @@ function Ensure-NativeGitSettings([switch]$Plan) {
         if ($Plan) { Write-Host '      Enable Git core.longpaths after Git installation.'; return }
         throw 'Git is unavailable for long-path configuration'
     }
+    # Git returns 1 for an unset key, including on a clean Windows account.
+    $PSNativeCommandUseErrorActionPreference = $false
     $configured = & $git config --global --get core.longpaths
     $queryExit = $LASTEXITCODE
     if ($queryExit -eq 0) {
@@ -450,14 +455,10 @@ function Invoke-NativeAgentSetup {
             Ensure-NativeTool uv astral-sh.uv -Plan:$Plan
             if ($Plan) { return }
             $uv = Get-NativeCommand uv
-            $projectPython = $env:UV_PYTHON
-            try {
-                $env:UV_PYTHON = $null
-                & $uv python install --default --no-config
-                if ($LASTEXITCODE -ne 0) { throw "Python installation failed (exit code $LASTEXITCODE)" }
-                $bin = & $uv python dir --bin --no-config
-                if ($LASTEXITCODE -ne 0 -or -not $bin) { throw 'Could not locate uv Python executables' }
-            } finally { $env:UV_PYTHON = $projectPython }
+            Invoke-NativeHostCommand $uv @('python', 'install', '--default', '--no-config') -Uv
+            if ($LASTEXITCODE -ne 0) { throw "Python installation failed (exit code $LASTEXITCODE)" }
+            $bin = Invoke-NativeHostCommand $uv @('python', 'dir', '--bin', '--no-config') -Uv
+            if ($LASTEXITCODE -ne 0 -or -not $bin) { throw 'Could not locate uv Python executables' }
             Add-NativeUserPath ($bin | Select-Object -Last 1)
         }
     }

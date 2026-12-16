@@ -23,8 +23,10 @@ through this root installer; feature-specific installation wrappers are unnecess
 `-Node` selects Node.js LTS. Selected npm-based providers also select Node
 automatically. `-Python` installs uv and reuses its installed managed Python,
 or installs the current stable Python when none is managed. It ignores the
-invoking project's version files/configuration and temporarily clears
-`UV_PYTHON` for host selection, restoring that process value even on failure.
+invoking project's version files and configuration. Host Python installation
+and executable discovery temporarily clear `UV_PYTHON`, `UV_CONFIG_FILE`,
+`UV_PROJECT` and `UV_WORKING_DIR`. Setup restores those values even on failure
+and keeps the configured uv cache and installation directories.
 It does not replace another installation. Select project Python pins separately.
 `-Go` selects Go. No coding provider is installed by default; new setup requires
 `-AgentTool codex`, `-AgentTool claude`, `-AgentTool opencode`, or

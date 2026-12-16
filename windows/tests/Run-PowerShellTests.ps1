@@ -3,11 +3,52 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 function Assert-True([bool]$Condition, [string]$Message) { if (-not $Condition) { throw $Message } }
 $windows = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-. (Join-Path $windows 'PowerShell.Common.ps1')
+. (Join-Path $windows 'AgentWorkstation.Common.ps1')
 $temporary = Join-Path ([IO.Path]::GetTempPath()) ('basaltwater-shell-' + [guid]::NewGuid().ToString('N'))
 $savedCapture = $env:BASALTWATER_SHELL_CAPTURE
 New-Item -ItemType Directory -Path $temporary | Out-Null
 try {
+    & {
+        $PSNativeCommandUseErrorActionPreference = $true
+        $original = $env:GIT_CONFIG_GLOBAL
+        try {
+            $env:GIT_CONFIG_GLOBAL = Join-Path $temporary 'absent.gitconfig'
+            $plan = Ensure-NativeGitSettings -Plan 6>&1 | Out-String
+            Assert-True ($plan -match 'Enable Git core.longpaths' -and $PSNativeCommandUseErrorActionPreference) 'An unset Git key interrupted setup or changed native error handling'
+        } finally { $env:GIT_CONFIG_GLOBAL = $original }
+    }
+    & {
+        $original = @{}
+        $project = @{ UV_PYTHON = '3.11'; UV_CONFIG_FILE = 'project.toml'; UV_PROJECT = 'project'
+            UV_WORKING_DIR = 'work'; UV_CACHE_DIR = $temporary }
+        function Mock-HostUv {
+            Assert-True ($PWD.Path -eq [Environment]::SystemDirectory -and -not $env:UV_PYTHON -and
+                -not $env:UV_CONFIG_FILE -and -not $env:UV_PROJECT -and -not $env:UV_WORKING_DIR -and
+                $env:UV_CACHE_DIR -eq $temporary) 'Host uv inherited project overrides or lost its cache'
+            if ($args[1] -eq 'install') { throw 'fixture failure' }
+            return 'fixture bin'
+        }
+        Push-Location -LiteralPath $temporary
+        try {
+            foreach ($key in $project.Keys) {
+                $original[$key] = [Environment]::GetEnvironmentVariable($key)
+                Set-Item -LiteralPath "Env:$key" -Value $project[$key]
+            }
+            foreach ($action in 'dir', 'install') {
+                try {
+                    $result = Invoke-NativeHostCommand Mock-HostUv @('python', $action) -Uv
+                    Assert-True ($action -eq 'dir' -and $result -eq 'fixture bin') 'Host uv lost output or hid failure'
+                } catch { if ($action -ne 'install' -or $_.Exception.Message -ne 'fixture failure') { throw } }
+                Assert-True ($PWD.Path -eq $temporary) 'Host uv changed the project directory'
+                foreach ($key in $project.Keys) {
+                    Assert-True ([Environment]::GetEnvironmentVariable($key) -eq $project[$key]) "Host uv changed $key"
+                }
+            }
+        } finally {
+            Pop-Location
+            foreach ($key in $original.Keys) { Set-Item -LiteralPath "Env:$key" -Value $original[$key] }
+        }
+    }
     & {
         function Get-NativePowerShell7 { return $script:Available }
         function Ensure-Winget { $script:Winget++; 'WinGet repair output' }
