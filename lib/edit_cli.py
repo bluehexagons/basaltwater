@@ -10,6 +10,7 @@ import tempfile
 
 from lib.atomic_io import write_json_atomic
 from lib.edit_plan import collect, command, load_plan, probe
+from lib.edit_titles import title_holds
 from lib.kdenlive_project import project
 from lib.media_measurements import parse_analysis
 from lib.streamed_process import run_captured
@@ -132,8 +133,11 @@ def _review(folder: Path, plan: dict, frames: int, delivery: bool, *, mix_only: 
     if delivery or mix_only:
         _check_delivery(streams, mix_only=mix_only)
     mix = _mix(path, frames / plan["fps"]) if "audio" in streams else None
+    report = {"streams": streams, "mix": mix, "markers": plan["markers"]}
+    if titles := title_holds(plan):
+        report["title_holds"] = titles
     if mix_only:
-        write_json_atomic(str(folder / "review.json"), {"streams": streams, "mix": mix, "markers": plan["markers"]})
+        write_json_atomic(str(folder / "review.json"), report)
         return [artifact("mix", path, "audio/mp4"), artifact("review", folder / "review.json", "application/json")]
     holds = _holds(path, plan["fps"], frames)
     samples = _review_frames(plan)
@@ -144,8 +148,7 @@ def _review(folder: Path, plan: dict, frames: int, delivery: bool, *, mix_only: 
     sheets = [folder / f"cuts-{i + 1:02d}.png" for i in range((len(samples) + 17) // 18)]
     if not all(sheet.is_file() for sheet in sheets):
         raise RuntimeError("Incomplete cut review")
-    write_json_atomic(str(folder / "review.json"), {"streams": streams, "holds": holds, "mix": mix,
-                                                   "markers": plan["markers"], "sheets": [
+    write_json_atomic(str(folder / "review.json"), {**report, "holds": holds, "sheets": [
         {"path": sheet.name, "frames": samples[i*18:i*18+18]} for i, sheet in enumerate(sheets)]})
     return [artifact(name, path, "video/mp4"), artifact("review", folder / "review.json", "application/json"),
             *(artifact("cut_sheet", sheet, "image/png") for sheet in sheets)]

@@ -92,6 +92,15 @@ python3 -m lib.edit_cli edit.json --output draft-03 --mix-only
   FFmpeg samples at 320×180 with a −55 dB threshold for 100 ms. Inspect these
   at speed. Intentional pauses and still titles are common. Shorter duplicates
   or changes in a small area can escape this heuristic.
+- For projects with editable titles, check `review.json` → `title_holds` for
+  reading time in a preview, delivery or audio-only review.
+  Each entry gives the track, text, starting `frame`
+  and total `frames`. The longest uninterrupted stretch at 100% Transform
+  opacity starts at `full_frame` and lasts `full_frames` (`full_seconds`).
+  A title that never reaches 100% has a null start and zero hold. Adjacent
+  matching titles on one track count together, including across camera cuts.
+  These timings come from the plan. Check the video for cropping, movement,
+  contrast and other layers obscuring the words.
 - Use `--mix-only` on a project with audio to verify it, export `mix.m4a`
   with MLT's `melt` executable and check the decoded mix. This uses the
   delivery audio settings and the actual timeline trims, gaps and levels.
