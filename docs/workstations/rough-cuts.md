@@ -33,6 +33,8 @@ uses two one-second video excerpts with a continuous two-second soundtrack.
 basaltw-edit edit.json --output draft-01 --render
 # From the checkout or the refreshed Basaltwater directory
 python3 -m lib.edit_cli edit.json --output draft-02 --verify
+# Audition the timeline before rendering pictures
+python3 -m lib.edit_cli edit.json --output draft-03 --mix-only
 ```
 
 - Use zero-based integer frame offsets. Each clip takes `frames` frames from
@@ -90,7 +92,13 @@ python3 -m lib.edit_cli edit.json --output draft-02 --verify
   FFmpeg samples at 320×180 with a −55 dB threshold for 100 ms. Inspect these
   at speed. Intentional pauses and still titles are common. Shorter duplicates
   or changes in a small area can escape this heuristic.
-- For previews and deliveries, read `review.json` → `mix` to check the decoded
+- Use `--mix-only` on a project with audio to verify it, export `mix.m4a`
+  with MLT's `melt` executable and check the decoded mix. This uses the
+  delivery audio settings and the actual timeline trims, gaps and levels.
+  Check `verified` and `mix_only`. The video flags `rendered` and `delivery`
+  remain false. The report includes streams, markers and mix measurements.
+  Recheck audio on the finished video after any changes.
+- For audio exports, previews and deliveries, read `review.json` → `mix` to check the decoded
   soundtrack. Compare `integrated_lufs`, `loudness_range_lu` and
   `estimated_true_peak_dbfs` between cuts. Inspect peaks near or above zero
   and listen across `silence_intervals` (at least 250 ms below −50 dB).

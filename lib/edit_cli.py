@@ -26,7 +26,7 @@ _DELIVERY = """<profiles version="1">
 </profiles>"""
 
 
-def _editor(folder: Path, render: bool, delivery: bool) -> None:
+def _editor(folder: Path, render: bool, delivery: bool, *, mix_only: bool = False) -> None:
     with tempfile.TemporaryDirectory(prefix="edit-") as home:
         env = dict(os.environ, HOME=home, TMPDIR=home, XDG_CONFIG_HOME=f"{home}/config",
                    XDG_DATA_HOME=f"{home}/data", XDG_STATE_HOME=f"{home}/state",
@@ -34,7 +34,13 @@ def _editor(folder: Path, render: bool, delivery: bool) -> None:
         kde = ["kdenlive", "--config", f"{home}/kdenliverc", "--no-welcome"]
         path = str(folder / "draft.kdenlive")
         command([*kde, "--verify-file", path], env=env, timeout=90)
-        if render:
+        if mix_only:
+            # Let MLT perform all the trims and mixing. Keep the consumer
+            # resource relative so MLT never parses the user's output path.
+            command(["melt", "-silent", path, "-consumer", "avformat:mix.m4a", "f=mp4",
+                     "acodec=aac", "ab=384k", "ar=48000", "channels=2", "vn=1", "video_off=1", "real_time=-1"],
+                    cwd=str(folder), env=env, timeout=900, max_bytes=2 * 1024**2)
+        elif render:
             preset, target = "MP4-H264/AAC", "preview.mp4"
             if delivery:
                 preset, target = "Delivery 1080p60", "delivery.mp4"
@@ -97,13 +103,14 @@ def _mix(path: Path, duration: float) -> dict:
     return levels
 
 
-def _check_delivery(streams: dict) -> None:
-    expected = {
-        "video": {"codec_name": "h264", "profile": "High", "pix_fmt": "yuv420p", "color_range": "tv",
-                  "color_space": "bt709", "color_transfer": "bt709", "color_primaries": "bt709",
-                  "field_order": "progressive"},
-        "audio": {"codec_name": "aac", "profile": "LC", "sample_rate": "48000", "channels": 2},
-    }
+def _check_delivery(streams: dict, *, mix_only: bool = False) -> None:
+    expected = {"audio": {"codec_name": "aac", "profile": "LC", "sample_rate": "48000", "channels": 2}}
+    if not mix_only:
+        expected["video"] = {"codec_name": "h264", "profile": "High", "pix_fmt": "yuv420p", "color_range": "tv",
+                             "color_space": "bt709", "color_transfer": "bt709", "color_primaries": "bt709",
+                             "field_order": "progressive"}
+    elif "video" in streams:
+        raise RuntimeError("Unexpected video in audio export")
     for kind, fields in expected.items():
         for key, value in fields.items():
             actual = streams.get(kind, {}).get(key)
@@ -111,20 +118,23 @@ def _check_delivery(streams: dict) -> None:
                 raise RuntimeError(f"Delivery {kind} expected {key}={value}, got {actual}")
 
 
-def _review(folder: Path, plan: dict, frames: int, delivery: bool) -> list:
+def _review(folder: Path, plan: dict, frames: int, delivery: bool, *, mix_only: bool = False) -> list:
     name = "delivery" if delivery else "preview"
-    path = folder / f"{name}.mp4"
+    path = folder / ("mix.m4a" if mix_only else f"{name}.mp4")
     streams = probe(path, plan["fps"], decode=True)
     video = streams.get("video", {})
-    if (video.get("frames") != frames or video.get("height") != plan["height"]
-            or video.get("width") != plan["height"] * 16 // 9):
+    if not mix_only and (video.get("frames") != frames or video.get("height") != plan["height"]
+                         or video.get("width") != plan["height"] * 16 // 9):
         raise RuntimeError("Rendered video frame count or size differs from plan")
     if any(t["kind"] == "audio" for t in plan["tracks"]):
         if abs(streams.get("audio", {}).get("frames", -100) - frames) > 3:
             raise RuntimeError("Missing audio or audio duration differs by more than three frames")
-    if delivery:
-        _check_delivery(streams)
+    if delivery or mix_only:
+        _check_delivery(streams, mix_only=mix_only)
     mix = _mix(path, frames / plan["fps"]) if "audio" in streams else None
+    if mix_only:
+        write_json_atomic(str(folder / "review.json"), {"streams": streams, "mix": mix, "markers": plan["markers"]})
+        return [artifact("mix", path, "audio/mp4"), artifact("review", folder / "review.json", "application/json")]
     holds = _holds(path, plan["fps"], frames)
     samples = _review_frames(plan)
     select = _selection(samples)
@@ -141,7 +151,8 @@ def _review(folder: Path, plan: dict, frames: int, delivery: bool) -> list:
             *(artifact("cut_sheet", sheet, "image/png") for sheet in sheets)]
 
 
-def build(source: str, output: str, *, verify: bool = False, render: bool = False, delivery: bool = False) -> dict:
+def build(source: str, output: str, *, verify: bool = False, render: bool = False, delivery: bool = False,
+          mix_only: bool = False) -> dict:
     stage, effect = "plan", "none"
     artifacts = []
     try:
@@ -149,6 +160,8 @@ def build(source: str, output: str, *, verify: bool = False, render: bool = Fals
         validate_filesystem_path(output)
         path, folder = Path(source).absolute(), Path(output).absolute()
         plan = load_plan(path)
+        if mix_only and (render or delivery or not any(t["kind"] == "audio" for t in plan["tracks"])):
+            raise ValueError("Mix requires an audio track and no video export")
         if delivery:
             if plan["height"] != 1080 or plan["fps"] != 60 or not any(t["kind"] == "audio" for t in plan["tracks"]):
                 raise ValueError("Delivery requires a 1080p60 project with audio")
@@ -169,14 +182,16 @@ def build(source: str, output: str, *, verify: bool = False, render: bool = Fals
         artifacts = [artifact("kdenlive_project", folder / "draft.kdenlive", "application/xml"),
                      artifact("edit_plan", folder / "edit.json", "application/json"),
                      artifact("timeline_markers", folder / "markers.json", "application/json")]
-        if verify or render:
+        verified = verify or render or mix_only
+        if verified:
             stage = "editor"
-            _editor(folder, render, delivery)
-        if render:
+            _editor(folder, render, delivery, mix_only=mix_only)
+        if render or mix_only:
             stage = "review"
-            artifacts.extend(_review(folder, plan, frames, delivery))
-        return success(artifacts=artifacts, frames=frames, fps=plan["fps"], verified=verify or render,
-                       rendered=render, delivery=delivery, tracks=len(plan["tracks"]), sources=len(media))
+            artifacts.extend(_review(folder, plan, frames, delivery, mix_only=mix_only))
+        return success(artifacts=artifacts, frames=frames, fps=plan["fps"], verified=verified,
+                       rendered=render, delivery=delivery, mix_only=mix_only,
+                       tracks=len(plan["tracks"]), sources=len(media))
     except (ValueError, OSError, RuntimeError, subprocess.SubprocessError, RecursionError) as exc:
         issue = "wait_timeout" if isinstance(exc, subprocess.TimeoutExpired) else exception_issue(exc)
         return failure(issue, str(exc), stage=stage, effect=effect, artifacts=artifacts)
@@ -190,9 +205,11 @@ def main() -> int:
     exports = parser.add_mutually_exclusive_group()
     exports.add_argument("--render", action="store_true", help="Verify, render and sample the cuts")
     exports.add_argument("--delivery", action="store_true", help="Verify and export a 1080p60 Rec.709 H.264/AAC MP4")
+    exports.add_argument("--mix-only", action="store_true", help="Verify and review the timeline as stereo 48 kHz AAC")
     add_json_option(parser, default=True)
     args = parser.parse_args()
-    return write_result(build(args.plan, args.output, verify=args.verify, render=args.render, delivery=args.delivery))
+    return write_result(build(args.plan, args.output, verify=args.verify, render=args.render, delivery=args.delivery,
+                              mix_only=args.mix_only))
 
 
 if __name__ == "__main__":

@@ -300,6 +300,39 @@ class EditTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "color_space"):
             _check_delivery(streams)
 
+    def test_mix_requires_audio_and_a_separate_export(self):
+        for export in ("delivery", "render"):
+            self.assertEqual(self.run_edit(mix_only=True, **{export: True})["effect"], "none")
+        self.data["tracks"].pop()
+        self.assertIn("audio", self.run_edit(mix_only=True)["error"])
+        self.assertFalse(self.out.exists())
+
+    @patch("lib.edit_cli.command")
+    @patch("lib.edit_cli._mix", return_value={"integrated_lufs": -15.3})
+    @patch("lib.edit_cli.probe")
+    def test_mix_uses_verified_timeline_and_checks_encoded_audio(self, probe_mix, measure, command):
+        audio = {"frames": 9, "codec_name": "aac", "profile": "LC", "sample_rate": "48000", "channels": 2}
+        probe_mix.return_value = {"audio": audio}
+        result = self.run_edit(mix_only=True)
+        self.assertTrue(result["ok"] and result["mix_only"] and result["verified"])
+        self.assertFalse(result["rendered"] or result["delivery"])
+        verify, mix = command.call_args_list
+        self.assertIn("--verify-file", verify.args[0])
+        self.assertEqual(mix.args[0][:5], ["melt", "-silent", verify.args[0][-1], "-consumer", "avformat:mix.m4a"])
+        self.assertEqual(mix.kwargs["cwd"], str(self.out))
+        self.assertIn("video_off=1", mix.args[0])
+        self.assertIn("ab=384k", mix.args[0])
+        measure.assert_called_once_with(self.out / "mix.m4a", 9 / 60)
+        report = json.loads((self.out / "review.json").read_text())
+        self.assertEqual(report, {"markers": self.data["markers"], "streams": {"audio": audio},
+                                  "mix": {"integrated_lufs": -15.3}})
+        for i, streams in enumerate(({}, {"audio": audio | {"frames": 5}}, {"audio": audio | {"channels": 1}},
+                                     {"audio": audio, "video": {}})):
+            self.out = self.base / f"bad-mix-{i}"
+            probe_mix.return_value = streams
+            self.assertEqual(self.run_edit(mix_only=True)["stage"], "review")
+        measure.assert_called_once()
+
     @patch("lib.edit_cli.command", side_effect=RuntimeError("verification failed"))
     def test_failed_verification_preserves_project(self, command):
         result = self.run_edit(render=True)
