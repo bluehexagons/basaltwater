@@ -283,8 +283,10 @@ function Get-NativeWorkstationHealth {
         $check = if ($name -eq 'python') {
             Get-NativePythonHealth $command -TimeoutSeconds $TimeoutSeconds
         } else {
+            # Godot can be a GUI build with no attached console. All other
+            # commands here must produce output, even when a shim exits zero.
             Invoke-NativeHealthProbe $command -Arguments $arguments -TimeoutSeconds $TimeoutSeconds `
-                -RequireOutput:($name -in @('winget', 'go', 'node', 'npm', 'uv', 'fnm', 'ninja')) `
+                -RequireOutput:($name -ne 'godot') `
                 -LLVM:($name -in @('clang-tidy', 'llvm-symbolizer'))
         }
         if ($name -eq 'winget' -and $check.State -ne 'ok') {

@@ -331,6 +331,10 @@ public class HealthGuiFixture {
         Assert-True (($report | ConvertTo-Json -Depth 5) -notmatch 'never-publish|Secret') 'Doctor exposed arbitrary saved fields'
         Assert-True (@($script:Probes | Where-Object { $_.Command -like '*\codex.exe' }).Count -eq 1) 'Provider was probed more than once'
         Assert-True (@($script:Probes | Where-Object { $_.Command -like '*Godot_console.exe' -and $_.Arguments -eq '--headless --version' }).Count -eq 1) 'Doctor did not resolve the managed Godot launcher to its executable'
+        foreach ($probe in $script:Probes) {
+            if ($probe.Provider) { continue }
+            Assert-True ($probe.RequireOutput -eq ($probe.Arguments -ne '--headless --version')) "Unexpected output requirement for $($probe.Command)"
+        }
         Assert-True (@($script:Probes | Where-Object { $_.Command -like '*\go.exe' -and $_.Arguments -eq 'version' }).Count -eq 1) 'Game bundle dependencies or Go arguments were lost'
         Assert-True (@($script:Probes | Where-Object LLVM).Count -eq 2) 'Expected both multiline LLVM tools to use version extraction'
         $script:MissingGitBash = $true
