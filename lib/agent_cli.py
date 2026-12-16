@@ -87,6 +87,7 @@ _AGENT_STATE_RELATIVE = os.path.join(
 )
 _CODEX_INSTALLER_URL = POLICIES["codex"][0]
 _UPDATE_TIMEOUT_SECONDS = 600
+_CLAUDE_RELEASE_NAME = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.]+)?")
 _BROWSER_MCP_WRAPPER = "/usr/local/bin/basaltwater-playwright-mcp"
 _BROWSER_DOCTOR_WRAPPER = "/usr/local/bin/basaltwater-playwright-doctor"
 _BROWSER_MCP_CLI = (
@@ -762,6 +763,11 @@ def _backup_executable(tool: str, path: str, home: str) -> str:
             raise
         return os.path.join(destination, "bin", "codex")
     backup_path = os.path.join(backup_dir, f"{tool}.previous")
+    if tool == "claude" and _claude_native_target(path, home) is not None:
+        # The installer writes each release to a new file under versions/ and
+        # leaves the old one alone, so share its inode instead of copying it.
+        _link_or_copy(os.path.realpath(path), backup_path)
+        return backup_path
     descriptor, temporary_path = tempfile.mkstemp(
         dir=backup_dir,
         prefix=f".{tool}-",
@@ -800,6 +806,94 @@ def _restore_executable(path: str, backup_path: str) -> bool:
     except OSError:
         return False
     return True
+
+
+def _claude_versions_dir(home: str) -> str:
+    return os.path.join(home, ".local", "share", "claude", "versions")
+
+
+def _claude_native_target(path: str, home: str) -> Optional[str]:
+    """Return the installed release a native-installer Claude launcher selects.
+
+    Claude Code's installer keeps ``~/.local/bin/claude`` as a symlink into
+    ``~/.local/share/claude/versions``. It moves only a launcher of that form;
+    it treats any other launcher as custom, leaves it where it points and
+    stops pruning old releases.
+    """
+    launcher = os.path.join(home, ".local", "bin", "claude")
+    if os.path.abspath(path) != launcher or not os.path.islink(launcher):
+        return None
+    versions = _claude_versions_dir(home)
+    resolved = os.path.realpath(launcher)
+    if os.path.dirname(resolved) != os.path.realpath(versions) or not os.path.isfile(resolved):
+        return None
+    return os.path.join(versions, os.path.basename(resolved))
+
+
+def _link_or_copy(source: str, destination: str) -> None:
+    """Atomically place a file, sharing its inode when the filesystem allows."""
+    descriptor, temporary_path = tempfile.mkstemp(
+        dir=os.path.dirname(destination),
+        prefix=f".{os.path.basename(destination)}-",
+    )
+    os.close(descriptor)
+    try:
+        os.unlink(temporary_path)
+        try:
+            os.link(source, temporary_path)
+        except OSError:
+            shutil.copy2(source, temporary_path)
+            with open(temporary_path, "rb") as file_obj:
+                os.fsync(file_obj.fileno())
+        os.replace(temporary_path, destination)
+    finally:
+        try:
+            os.unlink(temporary_path)
+        except FileNotFoundError:
+            pass
+
+
+def _restore_claude_launcher(path: str, backup_path: str, target: str) -> bool:
+    """Roll back by selecting the earlier release so the installer keeps the launcher."""
+    try:
+        if not os.path.isfile(target):
+            # The installer pruned that release; return the retained copy.
+            _link_or_copy(backup_path, target)
+    except OSError:
+        return _restore_executable(path, backup_path)
+    return _restore_executable(path, target)
+
+
+def _reclaim_claude_launcher(path: str, home: str, version: Optional[str]) -> Optional[str]:
+    """Hand a launcher an earlier rollback left on the backup back to the installer."""
+    launcher = os.path.join(home, ".local", "bin", "claude")
+    backup = os.path.join(
+        home, ".local", "state", "basaltwater", "agent-backups", "claude.previous",
+    )
+    versions = _claude_versions_dir(home)
+    if (
+        os.path.abspath(path) != launcher
+        or not os.path.islink(launcher)
+        or os.path.realpath(launcher) != os.path.realpath(backup)
+        or not version
+        or not os.path.isdir(versions)
+    ):
+        return None
+    name = version.split()[0]
+    if not _CLAUDE_RELEASE_NAME.fullmatch(name):
+        return None
+    target = os.path.join(versions, name)
+    try:
+        if not os.path.isfile(target):
+            _link_or_copy(backup, target)
+    except OSError:
+        return None
+    if not _restore_executable(launcher, target):
+        return None
+    if _tool_version("claude", launcher) == version and _tool_smoke_test(launcher):
+        return target
+    _restore_executable(launcher, backup)
+    return None
 
 
 def _download_codex_installer(directory: str) -> tuple[str, str]:
@@ -962,6 +1056,11 @@ def _update_agent_tools_locked(
         assert state is not None
         attempted_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
         record["attempted_at"] = attempted_at
+        native_target = None
+        if tool == "claude":
+            native_target = _claude_native_target(path, user_home) or _reclaim_claude_launcher(
+                path, user_home, before_version,
+            )
         try:
             backup_path = _backup_executable(tool, path, user_home)
         except (OSError, ValueError):
@@ -1004,7 +1103,11 @@ def _update_agent_tools_locked(
             if after_version != before_version or not smoke_ok or (
                 tool == "codex" and codex_package_for_executable(user_home, backup_path) is not None
             ):
-                restored = _restore_executable(path, backup_path)
+                restored = (
+                    _restore_claude_launcher(path, backup_path, native_target)
+                    if native_target
+                    else _restore_executable(path, backup_path)
+                )
                 restored_version = _tool_version(tool, path) if restored else None
                 restored_smoke = restored and _tool_smoke_test(path)
                 record["rollback"] = bool(

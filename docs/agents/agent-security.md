@@ -159,7 +159,8 @@ fails closed: Claude Code refuses to start rather than run commands outside
 the sandbox. A failed check prints a warning during setup. Look for user
 namespace restrictions when that happens. Hardened setup also disables Claude
 Code's native auto-updater, so apply reviewed updates with
-`basaltw agent update --tool claude`.
+`basaltw agent update --tool claude`. The default posture keeps the vendor's
+background updates.
 
 Plugins can still add skills, commands, and agents, but not hooks or MCP
 servers. The policy sets no plugin-marketplace allowlist. Such an allowlist

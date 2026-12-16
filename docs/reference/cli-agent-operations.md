@@ -205,6 +205,18 @@ recorded, but upstream does not publish a pinned digest through this installer
 contract, so the hash is audit evidence rather than independent publisher
 verification.
 
+Claude Code's native installer keeps `~/.local/bin/claude` as a link into
+`~/.local/share/claude/versions` and moves only a link of that form. For
+that layout the retained copy is a hard link to the selected release, so it
+uses no extra space until the installer prunes that release. Rollback points the launcher
+back at the earlier release and restores the file if it was pruned, which
+keeps the launcher under the installer's control. The next update also
+repairs a launcher that an earlier Basaltwater rollback left on the backup
+copy. Without that repair, Claude Code would treat the launcher as custom:
+it would stop moving it to new versions and would stop pruning old ones.
+In the standard posture Claude Code's background auto-updater also changes
+versions between Basaltwater updates. The hardened posture turns it off.
+
 After a non-dry-run update, the command also checks the selected terminal
 tools and host readiness, adds T3 Code readiness when that managed service is
 present, and saves the redacted readiness record described above. An unhealthy

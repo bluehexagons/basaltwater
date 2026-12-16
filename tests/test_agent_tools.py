@@ -1336,6 +1336,91 @@ class TestAgentUpdate(unittest.TestCase):
             self.assertEqual(result[0]['after_version'], 'opencode 1.0.0')
             self.assertTrue(os.path.islink(opencode_path))
 
+    def _claude_native_home(self, home: str) -> tuple[str, str]:
+        launcher = os.path.join(home, '.local', 'bin', 'claude')
+        versions = os.path.join(home, '.local', 'share', 'claude', 'versions')
+        os.makedirs(os.path.dirname(launcher))
+        os.makedirs(versions)
+        self._write_tool(os.path.join(versions, '1.0.0'), '1.0.0 (Claude Code)')
+        os.symlink(os.path.join(versions, '1.0.0'), launcher)
+        return launcher, versions
+
+    def _native_claude_update(self, versions: str, *, healthy: bool, prune: bool = False):
+        """Imitate the installer, which moves only a launcher it created."""
+
+        def update(_tool, path, home):
+            if os.path.dirname(os.path.realpath(path)) == os.path.realpath(versions):
+                backup = os.path.join(
+                    home, '.local', 'state', 'basaltwater', 'agent-backups', 'claude.previous',
+                )
+                self.assertTrue(os.path.samefile(backup, os.path.realpath(path)))
+                self._write_tool(
+                    os.path.join(versions, '2.0.0'), '2.0.0 (Claude Code)', healthy=healthy,
+                )
+                os.unlink(path)
+                os.symlink(os.path.join(versions, '2.0.0'), path)
+                if prune:
+                    os.unlink(os.path.join(versions, '1.0.0'))
+            return {'returncode': 0, 'method': 'claude update', 'installer_sha256': None}
+
+        return update
+
+    def test_claude_rollback_selects_the_earlier_release_for_the_installer(self):
+        for prune in (False, True):
+            with self.subTest(prune=prune), tempfile.TemporaryDirectory() as home:
+                launcher, versions = self._claude_native_home(home)
+                update = self._native_claude_update(versions, healthy=False, prune=prune)
+
+                with patch('lib.agent_cli._invoke_agent_update', side_effect=update):
+                    result = update_agent_tools(['claude'], home=home)
+
+                self.assertTrue(result[0]['rollback'])
+                self.assertEqual(result[0]['after_version'], '1.0.0 (Claude Code)')
+                self.assertEqual(os.readlink(launcher), os.path.join(versions, '1.0.0'))
+                self.assertTrue(os.path.samefile(
+                    result[0]['backup_path'], os.path.join(versions, '1.0.0'),
+                ))
+
+    def test_claude_update_reclaims_a_launcher_left_on_the_backup(self):
+        with tempfile.TemporaryDirectory() as home:
+            launcher, versions = self._claude_native_home(home)
+            backup_dir = os.path.join(home, '.local', 'state', 'basaltwater', 'agent-backups')
+            os.makedirs(backup_dir)
+            backup = os.path.join(backup_dir, 'claude.previous')
+            self._write_tool(backup, '1.0.0 (Claude Code)')
+            os.unlink(os.path.join(versions, '1.0.0'))
+            os.unlink(launcher)
+            os.symlink(backup, launcher)
+            update = self._native_claude_update(versions, healthy=True)
+
+            with patch('lib.agent_cli._invoke_agent_update', side_effect=update):
+                result = update_agent_tools(['claude'], home=home)
+
+            self.assertEqual(result[0]['status'], 'updated')
+            self.assertEqual(result[0]['after_version'], '2.0.0 (Claude Code)')
+            self.assertEqual(os.readlink(launcher), os.path.join(versions, '2.0.0'))
+            self.assertTrue(os.path.isfile(os.path.join(versions, '1.0.0')))
+
+    def test_claude_reclaim_keeps_the_backup_when_the_release_fails(self):
+        with tempfile.TemporaryDirectory() as home:
+            launcher, versions = self._claude_native_home(home)
+            backup_dir = os.path.join(home, '.local', 'state', 'basaltwater', 'agent-backups')
+            os.makedirs(backup_dir)
+            backup = os.path.join(backup_dir, 'claude.previous')
+            self._write_tool(backup, '1.0.0 (Claude Code)')
+            self._write_tool(os.path.join(versions, '1.0.0'), '1.0.0 (Claude Code)', healthy=False)
+            os.unlink(launcher)
+            os.symlink(backup, launcher)
+
+            with patch('lib.agent_cli._invoke_agent_update', return_value={
+                'returncode': 0, 'method': 'claude update', 'installer_sha256': None,
+            }):
+                result = update_agent_tools(['claude'], home=home)
+
+            self.assertEqual(result[0]['status'], 'current')
+            self.assertEqual(os.readlink(launcher), backup)
+            self.assertTrue(os.path.isfile(backup))
+
     def test_system_managed_executable_is_not_mutated(self):
         with tempfile.TemporaryDirectory() as home:
             with (
