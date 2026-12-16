@@ -89,7 +89,14 @@ python3 -m lib.edit_cli edit.json --output draft-02 --verify
   The `holds` list identifies near-static spans by starting frame and length.
   FFmpeg samples at 320×180 with a −55 dB threshold for 100 ms. Inspect these
   at speed. Intentional pauses and still titles are common. Shorter duplicates
-  or changes in a small area can escape this heuristic. Review sound too.
+  or changes in a small area can escape this heuristic.
+- For previews and deliveries, read `review.json` → `mix` to check the decoded
+  soundtrack. Compare `integrated_lufs`, `loudness_range_lu` and
+  `estimated_true_peak_dbfs` between cuts. Inspect peaks near or above zero
+  and listen across `silence_intervals` (at least 250 ms below −50 dB).
+  Channel and overall sample peaks and RMS levels help isolate imbalances.
+  A silent peak reads as `null`. With no audio stream, `mix` itself is `null`.
+  These measurements leave levels unchanged.
 - For a 1920×1080 60 fps project with audio, replace `--render` with
   `--delivery`. This verifies the project and renders `delivery.mp4` directly
   from the timeline with a temporary private Kdenlive preset. It targets

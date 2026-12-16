@@ -11,6 +11,8 @@ import tempfile
 from lib.atomic_io import write_json_atomic
 from lib.edit_plan import collect, command, load_plan, probe
 from lib.kdenlive_project import project
+from lib.media_measurements import parse_analysis
+from lib.streamed_process import run_captured
 from lib.tool_results import add_json_option, artifact, exception_issue, failure, success, write_result
 from lib.validation import validate_filesystem_path
 
@@ -80,6 +82,21 @@ def _holds(path: Path, fps: int, frames: int) -> list[dict]:
     return holds
 
 
+def _mix(path: Path, duration: float) -> dict:
+    """Measure the decoded mix, including encoder overshoots and the tail."""
+    filters = "astats=metadata=0:reset=0,ebur128=peak=true:framelog=verbose,silencedetect=n=-50dB:d=0.25"
+    result = run_captured(["ffmpeg", "-nostdin", "-hide_banner", "-nostats", "-xerror", "-i", str(path),
+                           "-map", "0:a:0", "-af", filters, "-f", "null", "-"],
+                          timeout=300, max_bytes=2 * 1024**2)
+    if result.returncode:
+        raise RuntimeError(f"Audio review failed: {result.stderr[-600:]}")
+    levels = parse_analysis(result.stderr, duration)
+    # Complete silence has a non-finite peak, represented by JSON null.
+    if levels["integrated_lufs"] is None or "sample_peak_dbfs" not in levels["overall"]:
+        raise RuntimeError("Audio review missing FFmpeg measurements")
+    return levels
+
+
 def _check_delivery(streams: dict) -> None:
     expected = {
         "video": {"codec_name": "h264", "profile": "High", "pix_fmt": "yuv420p", "color_range": "tv",
@@ -107,6 +124,7 @@ def _review(folder: Path, plan: dict, frames: int, delivery: bool) -> list:
             raise RuntimeError("Missing audio or audio duration differs by more than three frames")
     if delivery:
         _check_delivery(streams)
+    mix = _mix(path, frames / plan["fps"]) if "audio" in streams else None
     holds = _holds(path, plan["fps"], frames)
     samples = _review_frames(plan)
     select = _selection(samples)
@@ -116,7 +134,7 @@ def _review(folder: Path, plan: dict, frames: int, delivery: bool) -> list:
     sheets = [folder / f"cuts-{i + 1:02d}.png" for i in range((len(samples) + 17) // 18)]
     if not all(sheet.is_file() for sheet in sheets):
         raise RuntimeError("Incomplete cut review")
-    write_json_atomic(str(folder / "review.json"), {"streams": streams, "holds": holds,
+    write_json_atomic(str(folder / "review.json"), {"streams": streams, "holds": holds, "mix": mix,
                                                    "markers": plan["markers"], "sheets": [
         {"path": sheet.name, "frames": samples[i*18:i*18+18]} for i, sheet in enumerate(sheets)]})
     return [artifact(name, path, "video/mp4"), artifact("review", folder / "review.json", "application/json"),

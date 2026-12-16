@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
-from lib.edit_cli import _check_delivery, _holds, _review_frames, _selection, build
+from lib.edit_cli import _check_delivery, _holds, _mix, _review_frames, _selection, build
 from lib.edit_plan import load_plan, probe
 
 
@@ -246,7 +246,26 @@ class EditTest(unittest.TestCase):
         self.assertIn("audio", self.run_edit(delivery=True)["error"])
         self.assertFalse(self.out.exists())
 
-    def test_delivery_renders_from_project_and_checks_color(self):
+    @patch("lib.edit_cli.run_captured")
+    def test_review_distinguishes_silence_from_missing_audio_measurements(self, capture):
+        capture.return_value.returncode = 0
+        capture.return_value.stderr = ("[Parsed_astats_0] Overall\n[Parsed_astats_0] Peak level dB: -inf\n"
+                                       "  I: -70.0 LUFS\n  Peak: -inf dBFS\nsilence_start: 0\n")
+        mix = _mix(self.out / "preview.mp4", 3)
+        self.assertIsNone(mix["estimated_true_peak_dbfs"])
+        self.assertEqual(mix["silence_intervals"], [{"start_seconds": 0, "end_seconds": 3}])
+        capture.return_value.stderr = ""
+        with self.assertRaisesRegex(RuntimeError, "missing"):
+            _mix(self.movie, 1)
+        capture.return_value.returncode = 1
+        with self.assertRaisesRegex(RuntimeError, "failed"):
+            _mix(self.movie, 1)
+
+    @patch("lib.edit_cli.run_captured")
+    def test_delivery_renders_from_project_and_checks_color(self, capture):
+        capture.return_value.returncode = 0
+        capture.return_value.stderr = ("[Parsed_astats_0] Overall\n[Parsed_astats_0] Peak level dB: -2.8\n"
+                                       "  I: -18.5 LUFS\n  LRA: 4.0 LU\n  Peak: -1.8 dBFS\n")
         self.data["height"] = 1080
         streams = {
             "video": {"frames": 9, "width": 1920, "height": 1080, "codec_name": "h264", "profile": "High",
@@ -271,6 +290,11 @@ class EditTest(unittest.TestCase):
         with patch("lib.edit_cli.command", side_effect=command), patch("lib.edit_cli.probe", return_value=streams):
             result = self.run_edit(delivery=True)
         self.assertTrue(result["ok"] and result["delivery"] and result["rendered"] and result["verified"])
+        self.assertIn(str(self.out / "delivery.mp4"), capture.call_args.args[0])
+        mix = json.loads((self.out / "review.json").read_text())["mix"]
+        self.assertEqual(mix["estimated_true_peak_dbfs"], -1.8)
+        self.assertEqual(mix["integrated_lufs"], -18.5)
+        self.assertEqual(mix["loudness_range_lu"], 4.0)
         self.assertFalse((self.out / "preview.mp4").exists())
         streams["video"]["color_space"] = "gbr"
         with self.assertRaisesRegex(RuntimeError, "color_space"):
