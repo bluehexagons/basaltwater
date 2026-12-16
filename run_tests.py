@@ -264,6 +264,7 @@ def _discover_pattern_suite(patterns: tuple[str, ...]) -> list[str]:
 
 TEST_SUITES: dict[str, list[str]] = {
     "smoke": [
+        "tests.test_run_tests",
         "tests.test_config",
         "tests.test_validation",
         "tests.test_proxmox_hosts",
