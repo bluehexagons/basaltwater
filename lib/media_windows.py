@@ -267,9 +267,12 @@ def run_captured(argv, *, input_data=None, timeout=180, max_bytes=2*1024*1024, c
 
         for fn, args in ((drain, (process.stdout, 0)), (drain, (process.stderr, 1)), (feed, ())):
             worker = threading.Thread(target=fn, args=args, daemon=True)
-            workers.append(worker)
             worker.start()
+            workers.append(worker)
         while True:
+            # Take the completion snapshot first. A final pipe failure or file
+            # write can arrive while poll() observes the process exiting.
+            finished = process.poll() is not None and all(not t.is_alive() for t in workers)
             if failure.is_set():
                 raise RuntimeError("Media subprocess output exceeded limit or pipe failed")
             if time.monotonic() >= deadline:
@@ -278,7 +281,7 @@ def run_captured(argv, *, input_data=None, timeout=180, max_bytes=2*1024*1024, c
                 sizes = [p.stat().st_size for p in Path(cwd).iterdir() if p.is_file()]
                 if max(sizes, default=0) > 16*1024*1024 or sum(sizes) > 64*1024*1024:
                     raise RuntimeError("Media output disk budget exceeded")
-            if process.poll() is not None and all(not t.is_alive() for t in workers):
+            if finished:
                 break
             time.sleep(.01)
         accounting = c.create_string_buffer(48)

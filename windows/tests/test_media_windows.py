@@ -175,6 +175,37 @@ class MediaTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, error):
                     qualification.compare_nvidia_decode("ffmpeg.exe", clip, "h264")
 
+    def test_limits_are_checked_after_the_last_poll(self):
+        # Force the child and pipe workers to finish during the first poll.
+        # A limits check before that poll would miss their final writes.
+        workers = []
+        start = threading.Thread.start
+
+        def track(worker):
+            start(worker)
+            workers.append(worker)
+
+        def finish(process):
+            process.wait(timeout=5)
+            for worker in workers:
+                worker.join(5)
+                self.assertFalse(worker.is_alive())
+            return process.returncode
+
+        with patch.object(threading.Thread, "start", track), patch.object(subprocess.Popen, "poll", finish):
+            for code, message in (
+                ("import sys; sys.stdout.write('abc'); sys.stderr.write('def')", "output exceeded"),
+                ("with open('oversize', 'wb') as f: f.truncate(16 * 1024 * 1024 + 1)", "disk budget"),
+            ):
+                workers.clear()
+                with self.subTest(message=message), self.assertRaisesRegex(RuntimeError, message):
+                    native.run_captured([sys.executable, "-c", code], max_bytes=5, cwd=str(self.root))
+
+    def test_worker_start_failure_preserves_the_original_error(self):
+        with patch.object(threading.Thread, "start", side_effect=RuntimeError("thread unavailable")):
+            with self.assertRaisesRegex(RuntimeError, "thread unavailable"):
+                native.run_captured([sys.executable, "-c", "pass"], cwd=str(self.root))
+
     def test_owned_process_limits_and_cancel(self):
         def run(code, **kwargs):
             return native.run_captured([sys.executable, "-c", code], cwd=str(self.root), **kwargs)
