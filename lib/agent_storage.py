@@ -19,6 +19,7 @@ from lib.validation import validate_filesystem_path
 _CODEX_RELEASE_COMPONENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]*")
 _T3_ROTATED_LOG_PATTERN = re.compile(r".+\.(?:log|ndjson)\.[1-9][0-9]*$")
 _MAX_CODEX_MANIFEST_BYTES = 64 * 1024
+_LEGACY_CODEX_BACKUP = "codex.previous"
 
 
 @dataclass(frozen=True)
@@ -229,8 +230,14 @@ def codex_update_supported(home: str, executable: str) -> bool:
     # Also accept the legacy rollback file produced by Basaltwater.
     return os.path.realpath(executable) in (
         launcher,
-        os.path.join(home, ".local", "state", "basaltwater", "agent-backups", "codex.previous"),
+        os.path.join(home, ".local", "state", "basaltwater", "agent-backups", _LEGACY_CODEX_BACKUP),
     )
+
+
+def _backup_entrypoint(release: CodexRelease) -> str:
+    if release.name == _LEGACY_CODEX_BACKUP:
+        return release.path
+    return os.path.join(release.path, "bin", "codex")
 
 
 def prune_codex_update_backups(home: str, keep: str, *, proc_root: str = "/proc") -> None:
@@ -267,6 +274,22 @@ def _reconcile_codex_update_backups(
                 continue
             snapshots[entry.name] = (release, metadata)
 
+    # Updates before package snapshots kept one copied executable. Once the
+    # recorded rollback is a package snapshot, that file is only a candidate.
+    legacy_path = os.path.join(root, _LEGACY_CODEX_BACKUP)
+    if os.path.abspath(keep) != legacy_path:
+        try:
+            legacy = os.lstat(legacy_path)
+        except FileNotFoundError:
+            legacy = None
+        if legacy is not None:
+            if stat.S_ISREG(legacy.st_mode) and legacy.st_uid == uid and legacy.st_mode & 0o111:
+                snapshots[_LEGACY_CODEX_BACKUP] = (
+                    CodexRelease(_LEGACY_CODEX_BACKUP, legacy_path, legacy), legacy,
+                )
+            else:
+                skipped.append(_LEGACY_CODEX_BACKUP)
+
     releases = {name: release for name, (release, _info) in snapshots.items()}
     found = tuple(sorted(releases))
     if not found:
@@ -299,7 +322,7 @@ def _reconcile_codex_update_backups(
         active.update(_active_codex_releases(releases, uid, proc_root))
         return active | {
             name for name, release in releases.items()
-            if os.path.join(release.path, "bin", "codex") in executables
+            if _backup_entrypoint(release) in executables
         }
 
     try:
@@ -386,7 +409,7 @@ def cleanup_codex_update_backups(
                 or os.path.dirname(os.path.dirname(package)) != root
             ):
                 raise ValueError("unrecognized Codex rollback path")
-        elif keep == os.path.join(root, "codex.previous"):
+        elif keep == os.path.join(root, _LEGACY_CODEX_BACKUP):
             _validate_user_directory_chain(home, root, uid)
             info = os.lstat(keep)
             if not stat.S_ISREG(info.st_mode) or info.st_uid != uid or not info.st_mode & 0o111:

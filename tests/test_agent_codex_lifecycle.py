@@ -128,6 +128,43 @@ class CodexLifecycleTests(unittest.TestCase):
         prune_codex_update_backups(str(self.home), current)
         self.assertFalse(Path(old).exists())
 
+    def legacy_backup(self):
+        legacy = self.home / ".local/state/basaltwater/agent-backups/codex.previous"
+        legacy.parent.mkdir(parents=True, exist_ok=True)
+        legacy.write_text("0.9.0")
+        legacy.chmod(0o755)
+        return legacy
+
+    def test_package_snapshot_retires_unused_legacy_copy(self):
+        legacy = self.legacy_backup()
+        result = self.update()
+        self.assertEqual(result["status"], "updated")
+        self.assertNotIn("backup_cleanup_deferred", result)
+        self.assertFalse(legacy.exists())
+        self.assertTrue(Path(result["backup_path"]).is_file())
+
+    def test_legacy_copy_is_kept_while_selected_or_running(self):
+        legacy = self.legacy_backup()
+        keep = agent_cli._backup_executable("codex", str(self.launcher), str(self.home))
+        self.launcher.unlink()
+        self.launcher.symlink_to(legacy)
+        prune_codex_update_backups(str(self.home), keep)
+        self.assertTrue(legacy.exists())
+        self.launcher.unlink()
+        self.launcher.symlink_to(self.package / "bin/codex")
+        with patch("lib.agent_storage._active_codex_releases",
+                   side_effect=lambda releases, *args: {"codex.previous"} & set(releases)):
+            prune_codex_update_backups(str(self.home), keep)
+        self.assertTrue(legacy.exists())
+        prune_codex_update_backups(str(self.home), keep)
+        self.assertFalse(legacy.exists())
+        self.assertTrue(Path(keep).is_file())
+
+    def test_legacy_rollback_record_keeps_legacy_copy(self):
+        legacy = self.legacy_backup()
+        prune_codex_update_backups(str(self.home), str(legacy))
+        self.assertTrue(legacy.exists())
+
     def test_home_local_npm_link_is_not_adopted_by_standalone_updater(self):
         npm = self.home / ".npm-global/lib/node_modules/@openai/codex/bin/codex.js"
         npm.parent.mkdir(parents=True)
@@ -229,7 +266,7 @@ class CodexLifecycleTests(unittest.TestCase):
                 result = self.reconcile_backups()
                 self.assertFalse(result.removed)
                 self.assertFalse(result.errors)
-                self.assertEqual(set(result.skipped), {unfamiliar.name, linked.name})
+                self.assertEqual(set(result.skipped), {unfamiliar.name, linked.name, legacy.name})
                 self.assertTrue(obsolete.exists())
                 self.assertTrue(keep.exists())
                 self.assertEqual(legacy.read_text(), "distinct recovery fixture")

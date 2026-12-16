@@ -194,9 +194,12 @@ bounded policies:
   snapshot could be inspected or removed.
   A verified rollback snapshot alone requires no process scan because
   nothing can be deleted. Dry runs use the same
-  checks and report eligible snapshot counts without writing files. The legacy
-  `codex.previous` recovery executable is retained: migration records do not
-  establish that its bytes duplicate a retained validated package.
+  checks and report eligible snapshot counts without writing files. Older
+  updates kept a single copied `codex.previous` executable. Once the recorded
+  rollback is a validated package snapshot, that copy is an older release and
+  follows the same rules as a superseded snapshot. It stays while the launcher
+  selects it or a process runs it. A non-executable or unfamiliar file at that
+  path is reported and kept.
 - T3 Code numbered provider and trace log rotations are retained up to 256 MiB
   and 14 days. Current logs, terminal logs, non-numbered files, and symbolic
   links are never selected by this policy. Agent setup reruns apply both the
