@@ -8,10 +8,11 @@ import math
 import os
 import re
 import stat
+from collections.abc import Mapping
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Iterator
+from typing import Iterator, NamedTuple
 
 from lib.agent_workspace import primary_agent_repository
 from lib.atomic_io import read_json_file, write_json_atomic
@@ -21,15 +22,41 @@ from lib.validation import validate_filesystem_path
 
 
 SAFE_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh")
-# Provisional routes only. Visual review and bounded text work have different
-# requirements. Neither automatically substitutes for the other.
-_PROVISIONAL = {
-    "luna": ("luna", "sol", "astra"),
-    "terra": ("terra", "sol", "astra"),
-    "sol": ("sol", "astra"),
-    "astra": ("astra",),
+
+
+class _Provider(NamedTuple):
+    # Provisional routes only. Visual review and bounded text work have
+    # different requirements. Neither automatically substitutes for the other.
+    routes: dict[str, tuple[str, ...]]
+    premium: str
+    efforts: tuple[str, ...]
+    sources: tuple[str, ...]
+    t3_driver: str
+    t3_effort: str
+    t3_service: str
+    t3_standard: str | bool
+
+
+_PROVIDERS = {
+    "openai": _Provider(
+        routes={"luna": ("luna", "sol", "astra"), "terra": ("terra", "sol", "astra"),
+                "sol": ("sol", "astra"), "astra": ("astra",)},
+        premium="astra", efforts=SAFE_EFFORTS,
+        sources=("https://developers.openai.com/", "https://platform.openai.com/"),
+        t3_driver="codex", t3_effort="reasoningEffort", t3_service="serviceTier", t3_standard="default",
+    ),
+    # Family names double as Claude Code's model aliases.
+    "anthropic": _Provider(
+        routes={"haiku": ("haiku", "sonnet", "opus", "fable"), "sonnet": ("sonnet", "opus", "fable"),
+                "opus": ("opus", "fable"), "fable": ("fable",)},
+        premium="fable", efforts=("low", "medium", "high", "xhigh"),
+        sources=("https://platform.claude.com/docs/",),
+        t3_driver="claudeAgent", t3_effort="effort", t3_service="fastMode", t3_standard=False,
+    ),
 }
-_FAMILIES = tuple(_PROVISIONAL)
+_PROVISIONAL = {family: route for provider in _PROVIDERS.values() for family, route in provider.routes.items()}
+_FAMILY_PROVIDER = {family: name for name, provider in _PROVIDERS.items() for family in provider.routes}
+_T3_PROVIDER = {provider.t3_driver: name for name, provider in _PROVIDERS.items()}
 _GUIDANCE = ("brief", "guided")
 _OUTCOMES = ("accepted", "reworked", "failed")
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}\Z")
@@ -69,6 +96,30 @@ def _validate_prices(prices: JSONDict) -> None:
         _number(prices.get(field), field)
 
 
+def _known(value: object, names: Mapping[str, object]) -> bool:
+    return isinstance(value, str) and value in names
+
+
+def _validate_routes(task: JSONDict) -> None:
+    family, effort = task.get("family"), task.get("effort")
+    if not _known(family, _FAMILY_PROVIDER) or effort not in _PROVIDERS[_FAMILY_PROVIDER[family]].efforts:
+        raise ValueError("Invalid task family or effort")
+    routes = task.get("routes", {})
+    if not isinstance(routes, dict):
+        raise ValueError("Task routes must map providers to a family and effort")
+    for provider, route in routes.items():
+        if (provider not in _PROVIDERS or provider == _FAMILY_PROVIDER[family] or not isinstance(route, dict)
+                or set(route) != {"family", "effort"} or not _known(route["family"], _PROVIDERS[provider].routes)
+                or route["effort"] not in _PROVIDERS[provider].efforts):
+            raise ValueError("Task routes need another provider's own family and effort")
+
+
+def _task_route(task: JSONDict, provider: str) -> JSONDict | None:
+    if _FAMILY_PROVIDER[task["family"]] == provider:
+        return {"family": task["family"], "effort": task["effort"]}
+    return task.get("routes", {}).get(provider)
+
+
 def validate_model_policy(value: object) -> JSONDict:
     """Validate configurable model IDs and capabilities rather than a release list."""
     if not isinstance(value, dict) or type(value.get("schema_version")) is not int or value["schema_version"] != 1:
@@ -86,14 +137,16 @@ def validate_model_policy(value: object) -> JSONDict:
         if not isinstance(model, dict):
             raise ValueError("Invalid model entry")
         identifier = _name(model.get("id"), "model ID")
-        if identifier in seen or model.get("provider") != "openai" or model.get("family") not in _FAMILIES:
-            raise ValueError("Models must have unique IDs and an OpenAI Luna, Terra, Sol or Astra role")
+        provider = _PROVIDERS.get(model["provider"]) if isinstance(model.get("provider"), str) else None
+        if identifier in seen or provider is None or not _known(model.get("family"), provider.routes):
+            raise ValueError("Models need unique IDs and a family of their provider: "
+                             "OpenAI Luna, Terra, Sol or Astra, or Anthropic Haiku, Sonnet, Opus or Fable")
         seen.add(identifier)
         _validate_guidance(model)
         if type(model.get("preferred", False)) is not bool:
             raise ValueError("Model preference must be a boolean")
         efforts = model.get("efforts")
-        if not isinstance(efforts, list) or not efforts or any(effort not in SAFE_EFFORTS for effort in efforts):
+        if not isinstance(efforts, list) or not efforts or any(effort not in provider.efforts for effort in efforts):
             raise ValueError("Catalog efforts must exclude max, ultra, persistent and unknown settings")
         _validate_prices(model)
         if "long_context" in model:
@@ -104,16 +157,17 @@ def validate_model_policy(value: object) -> JSONDict:
             _validate_prices(tier)
         _date(model.get("verified_on"))
         source = model.get("source")
-        if not isinstance(source, str) or not source.startswith((
-            "https://developers.openai.com/", "https://platform.openai.com/",
-        )) or len(source) > 500 or any(ord(char) < 32 for char in source):
-            raise ValueError("Model metadata needs an official OpenAI source URL")
+        if not isinstance(source, str) or not source.startswith(provider.sources) or len(source) > 500 or any(
+            ord(char) < 32 for char in source
+        ):
+            raise ValueError("Model metadata needs an official source URL from its provider")
     if not isinstance(tasks, dict) or not tasks or len(tasks) > 100:
         raise ValueError("Expected 1-100 task policies")
     for name, task in tasks.items():
         _name(name, "task class")
-        if not isinstance(task, dict) or task.get("family") not in _FAMILIES or task.get("effort") not in SAFE_EFFORTS:
+        if not isinstance(task, dict):
             raise ValueError("Invalid task family or effort")
+        _validate_routes(task)
         _validate_guidance(task)
         _name(task.get("evaluation"), "evaluation version")
         for field in ("expected_input_tokens", "expected_output_tokens"):
@@ -265,43 +319,48 @@ def report_model_outcomes(repository: str) -> list[JSONDict]:
             for key, group in sorted(groups.items())]
 
 
-def _t3_catalog(providers: object) -> object:
-    if not isinstance(providers, list) or any(not isinstance(provider, dict) for provider in providers):
+def _t3_catalog(providers: object, provider: str | None) -> tuple[object, str]:
+    if not isinstance(providers, list) or any(not isinstance(item, dict) for item in providers):
         raise ValueError("Invalid T3 provider inventory")
-    codex = [provider for provider in providers
-             if provider.get("driverKind") == "codex" and provider.get("canRunChildTask") is True]
-    if len(codex) != 1:
-        raise ValueError("Expected one child-capable T3 Codex provider; scope the inventory to the intended instance")
-    return codex[0].get("models")
+    runnable = [item for item in providers
+                if _known(item.get("driverKind"), _T3_PROVIDER) and item.get("canRunChildTask") is True
+                and provider in (None, _T3_PROVIDER[item["driverKind"]])]
+    if len(runnable) != 1:
+        raise ValueError("Expected one child-capable T3 Codex or Claude provider; pass --provider "
+                         "or scope the inventory to the intended instance")
+    return runnable[0].get("models"), _T3_PROVIDER[runnable[0]["driverKind"]]
 
 
-def _t3_efforts(model: JSONDict) -> list[str]:
+def _t3_efforts(model: JSONDict, provider: str) -> list[str]:
     options = model.get("options")
     if options is None:
         return []
     if not isinstance(options, list) or any(not isinstance(option, dict) for option in options):
         raise ValueError("Invalid T3 model options")
-    choices: dict[str, list[str]] = {}
+    settings = _PROVIDERS[provider]
+    choices: dict[str, list[object]] = {}
     for option in options:
         identifier = option.get("id")
-        if identifier not in ("reasoningEffort", "serviceTier"):
+        if identifier not in (settings.t3_effort, settings.t3_service):
             continue
         values = option.get("values")
+        kind = type(settings.t3_standard) if identifier == settings.t3_service else str
         if (identifier in choices or not isinstance(values, list)
-                or any(not isinstance(value, str) for value in values)):
+                or any(type(value) is not kind for value in values)):
             raise ValueError("Invalid T3 reasoning or service tier options")
         choices[identifier] = values
-    if "default" not in choices.get("serviceTier", ["default"]):
+    # Faster or priority service is billed differently; Standard must stay selectable.
+    if settings.t3_standard not in choices.get(settings.t3_service, [settings.t3_standard]):
         return []
-    return choices.get("reasoningEffort", [])
+    return [effort for effort in choices.get(settings.t3_effort, []) if isinstance(effort, str)]
 
 
-def _available(path: str) -> dict[str, list[str]]:
+def _available(path: str, provider: str | None = None) -> tuple[dict[str, list[str]], str | None]:
     """Read a session inventory, T3 capabilities, or Codex's model-selector cache."""
     value = read_json_file(os.path.abspath(os.path.expanduser(path)), max_bytes=4 * 1024 * 1024)
-    t3 = isinstance(value, dict) and "models" not in value and "providers" in value
-    if t3:
-        models = _t3_catalog(value["providers"])
+    t3_provider = None
+    if isinstance(value, dict) and "models" not in value and "providers" in value:
+        models, t3_provider = _t3_catalog(value["providers"], provider)
     else:
         models = value.get("models") if isinstance(value, dict) else value
     if not isinstance(models, list) or len(models) > 100:
@@ -313,7 +372,7 @@ def _available(path: str) -> dict[str, list[str]]:
         if "visibility" in model and model["visibility"] != "list":
             continue
         identifier = _name(model.get("id", model.get("slug")), "available model ID")
-        efforts = _t3_efforts(model) if t3 else model.get("efforts")
+        efforts = _t3_efforts(model, t3_provider) if t3_provider else model.get("efforts")
         if efforts is None:
             levels = model.get("supported_reasoning_levels", [])
             if not isinstance(levels, list):
@@ -322,24 +381,39 @@ def _available(path: str) -> dict[str, list[str]]:
         if not isinstance(efforts, list) or any(not isinstance(effort, str) for effort in efforts) or identifier in result:
             raise ValueError("Invalid or duplicate available model efforts")
         result[identifier] = [effort for effort in efforts if effort in SAFE_EFFORTS]
-    return result
+    return result, t3_provider
+
+
+def _inventory_provider(policy: JSONDict, available: dict[str, list[str]]) -> str | None:
+    matched = {model["provider"] for model in policy["models"] if model["id"] in available}
+    if len(matched) > 1:
+        raise ValueError("The inventory matches catalog models from several providers; pass --provider")
+    return next(iter(matched), None)
 
 
 def recommend_agent_model(
-    repository: str, task: str, available_path: str, *, astra_reason: str = "",
-    guidance: str | None = None, today: date | None = None,
+    repository: str, task: str, available_path: str, *, provider: str | None = None,
+    premium_reason: str = "", guidance: str | None = None, today: date | None = None,
 ) -> JSONDict:
     """Choose from current capabilities using fresh project evidence and costs."""
     policy, runs = _policy_and_runs(repository)
     task = _name(task, "task class")
     if task not in policy["tasks"]:
         raise ValueError("Unknown project task class")
-    rule = policy["tasks"][task]
     if guidance is not None:
         _validate_guidance({"guidance": guidance})
-    if not isinstance(astra_reason, str) or len(astra_reason) > 500 or any(ord(char) < 32 for char in astra_reason):
-        raise ValueError("Invalid Astra justification")
-    available = _available(available_path)
+    if provider is not None and not _known(provider, _PROVIDERS):
+        raise ValueError("Expected an openai or anthropic provider")
+    if (not isinstance(premium_reason, str) or len(premium_reason) > 500
+            or any(ord(char) < 32 for char in premium_reason)):
+        raise ValueError("Invalid premium model justification")
+    available, t3_provider = _available(available_path, provider)
+    provider = provider or t3_provider or _inventory_provider(policy, available)
+    rule = policy["tasks"][task]
+    route = _task_route(rule, provider) if provider else None
+    if provider and route is None:
+        raise ValueError(f"Task class {task} has no {provider} route; add tasks.{task}.routes.{provider} "
+                         "from the starter policy")
     now = today or datetime.now(timezone.utc).date()
     cutoff = now - timedelta(days=policy["evidence_max_age_days"])
     catalog_ids = {model["id"] for model in policy["models"]}
@@ -349,16 +423,18 @@ def recommend_agent_model(
     proven: list[JSONDict] = []
     below_acceptance: list[JSONDict] = []
     fallback: list[JSONDict] = []
-    for model in policy["models"]:
+    for model in policy["models"] if route else ():
         identifier = model["id"]
-        if identifier not in available or model["family"] == "astra" and not astra_reason.strip():
+        if model["provider"] != provider or identifier not in available:
+            continue
+        if model["family"] == _PROVIDERS[provider].premium and not premium_reason.strip():
             continue
         if not 0 <= (now - _date(model["verified_on"])).days <= policy["catalog_max_age_days"]:
             stale.append(identifier)
             continue
         efforts = [effort for effort in SAFE_EFFORTS
                    if effort in available[identifier] and effort in model["efforts"]
-                   and SAFE_EFFORTS.index(effort) >= SAFE_EFFORTS.index(rule["effort"])]
+                   and SAFE_EFFORTS.index(effort) >= SAFE_EFFORTS.index(route["effort"])]
         if not efforts:
             continue
         depth = guidance or rule.get("guidance", model.get("guidance"))
@@ -384,7 +460,7 @@ def recommend_agent_model(
             if candidate["samples"] < policy["minimum_samples"]:
                 trials.append(candidate)
                 # Only the lowest supported effort is an automatic provisional choice.
-                if effort == efforts[0] and model["family"] in _PROVISIONAL[rule["family"]]:
+                if effort == efforts[0] and model["family"] in _PROVISIONAL[route["family"]]:
                     fallback.append(candidate)
             elif candidate["acceptance_rate"] >= policy["minimum_acceptance"]:
                 proven.append(candidate)
@@ -404,9 +480,9 @@ def recommend_agent_model(
         not proven and item["model"] not in preferred, item["model"],
     )) if pool else None
     return {
-        "task": task, "evaluation": rule["evaluation"], "selection": selected,
-        "guidance_override": guidance,
-        "service": "standard", "astra_reason": astra_reason.strip() or None,
+        "task": task, "evaluation": rule["evaluation"], "provider": provider, "route": route,
+        "selection": selected, "guidance_override": guidance,
+        "service": "standard", "premium_reason": premium_reason.strip() or None,
         "basis": "reviewed_cost_per_accepted" if empirical else "token_cost_estimate",
         "provisional": bool(selected and selected["samples"] < policy["minimum_samples"]),
         "trial_candidates": trials, "below_acceptance": below_acceptance,
@@ -426,7 +502,10 @@ def add_models_parser(commands: argparse._SubParsersAction) -> None:
             command.add_argument("task", metavar="TASK_CLASS")
             command.add_argument("--available", required=True, metavar="JSON_FILE",
                                  help="Session model inventory, T3 capabilities, or Codex model cache")
-            command.add_argument("--astra-reason", default="", metavar="JUSTIFICATION")
+            command.add_argument("--provider", choices=tuple(_PROVIDERS),
+                                 help="Catalog and task route to use; required for a mixed inventory")
+            command.add_argument("--premium-reason", "--astra-reason", dest="premium_reason", default="",
+                                 metavar="JUSTIFICATION", help="Allow OpenAI Astra or Claude Fable")
             command.add_argument("--guidance", choices=_GUIDANCE,
                                  help="Compare all candidates at this depth without changing project policy")
         if action == "record":
@@ -444,8 +523,8 @@ def run_models_command(args: argparse.Namespace) -> int:
         if args.agent_models_command == "init":
             result = init_model_policy(args.repository)
         elif args.agent_models_command == "recommend":
-            result = recommend_agent_model(args.repository, args.task, args.available,
-                                           astra_reason=args.astra_reason, guidance=args.guidance)
+            result = recommend_agent_model(args.repository, args.task, args.available, provider=args.provider,
+                                           premium_reason=args.premium_reason, guidance=args.guidance)
         elif args.agent_models_command == "record":
             result = record_model_outcome(args.repository, vars(args))
         else:

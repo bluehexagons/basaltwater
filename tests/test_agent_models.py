@@ -124,7 +124,7 @@ class AgentModelsTests(unittest.TestCase):
         self.assertTrue(result["provisional"])
         self.assertEqual(result["uncatalogued_models"], [])
         self.assertIsNone(self._recommend("specialist")["selection"])
-        selection = self._recommend("specialist", astra_reason="Complex integration")["selection"]
+        selection = self._recommend("specialist", premium_reason="Complex integration")["selection"]
         self.assertEqual((selection["model"], selection["effort"]), ("gpt-6.2-astra", "high"))
         for _ in range(3):
             self._record("gpt-6.1-sol", task="coding", cost=0.5)
@@ -150,14 +150,14 @@ class AgentModelsTests(unittest.TestCase):
             ("specialist", "gpt-6.3-astra", "high", "brief"),
         ):
             with self.subTest(task=task):
-                choice = self._recommend(task, astra_reason="Investigate an integration failure")["selection"]
+                choice = self._recommend(task, premium_reason="Investigate an integration failure")["selection"]
                 self.assertEqual((choice["model"], choice["effort"], choice["guidance"]), (model, effort, guidance))
         self.assertIsNone(self._recommend("specialist")["selection"])
         self._write(self.available_path, [self.available[-2]])
         self.assertIsNone(self._recommend()["selection"])
         self.assertIsNone(self._recommend("coding")["selection"])
         self._write(self.available_path, [{"id": "gpt-6.3-astra", "efforts": ["persistent"]}])
-        self.assertIsNone(self._recommend("specialist", astra_reason="Integration failure")["selection"])
+        self.assertIsNone(self._recommend("specialist", premium_reason="Integration failure")["selection"])
 
     def test_guidance_comparison_is_read_only_and_uses_only_matching_evidence(self) -> None:
         policy = self._policy()
@@ -436,7 +436,7 @@ class AgentModelsTests(unittest.TestCase):
 
     def test_astra_needs_a_reason_and_unsafe_runtime_efforts_are_excluded(self) -> None:
         self.assertIsNone(self._recommend("specialist")["selection"])
-        self.assertEqual(self._recommend("specialist", astra_reason="Independent specialized analysis")
+        self.assertEqual(self._recommend("specialist", premium_reason="Independent specialized analysis")
                          ["selection"]["model"], "gpt-6-astra")
         self._write(self.available_path, [{"id": "gpt-6-luna", "efforts": ["max", "ultra"]}])
         self.assertIsNone(self._recommend()["selection"])
@@ -466,7 +466,11 @@ class AgentModelsTests(unittest.TestCase):
             codex,
         ]
         self._write(self.available_path, {"providers": providers})
-        result = self._recommend("coding")
+        # Codex and Claude can both run children, so the parent names one.
+        with self.assertRaisesRegex(ValueError, "pass --provider"):
+            self._recommend("coding")
+        result = self._recommend("coding", provider="openai")
+        self.assertEqual(result["provider"], "openai")
         self.assertEqual(result["selection"]["model"], "gpt-6.2-sol")
         self.assertEqual(result["selection"]["effort"], "high")
         self.assertEqual(result["service"], "standard")
@@ -474,15 +478,161 @@ class AgentModelsTests(unittest.TestCase):
 
         model["options"][1]["values"] = ["priority"]
         self._write(self.available_path, {"providers": providers})
-        self.assertIsNone(self._recommend("coding")["selection"])
+        self.assertIsNone(self._recommend("coding", provider="openai")["selection"])
         model["options"][0]["values"] = [True]
         self._write(self.available_path, {"providers": providers})
         with self.assertRaisesRegex(ValueError, "reasoning or service tier"):
-            self._recommend("coding")
+            self._recommend("coding", provider="openai")
         for choices in (providers[:-1], [*providers, codex]):
             self._write(self.available_path, {"providers": choices})
             with self.assertRaisesRegex(ValueError, "one child-capable"):
-                self._recommend("coding")
+                self._recommend("coding", provider="openai")
+
+    def test_t3_claude_catalog_uses_effort_and_requires_standard_speed(self) -> None:
+        # Shape reported by T3's claudeAgent driver: max and ultrathink are
+        # reviewed out, and fast mode is a separately billed boolean.
+        efforts = ["low", "medium", "high", "xhigh", "max", "ultrathink"]
+        opus = {"id": "claude-opus-5-5", "options": [
+            {"id": "effort", "values": efforts, "default": "medium"},
+            {"id": "ultracode", "values": [False, True]},
+            {"id": "fastMode", "values": [False, True]},
+        ]}
+        haiku = {"id": "claude-haiku-5-5", "options": [{"id": "effort", "values": efforts, "default": "medium"}]}
+        claude = {"providerInstanceId": "claudeAgent", "driverKind": "claudeAgent", "canRunChildTask": True,
+                  "models": [opus, haiku, {"id": "claude-sonnet-4-6"}], "omittedModels": 10}
+        codex = {"driverKind": "codex", "canRunChildTask": True, "models": [{"id": "gpt-6.1-sol"}]}
+        self._write(self.available_path, {"providers": [codex, claude]})
+        result = self._recommend("coding", provider="anthropic")
+        self.assertEqual((result["provider"], result["route"]), ("anthropic", {"family": "opus", "effort": "medium"}))
+        self.assertEqual((result["selection"]["model"], result["selection"]["effort"]), ("claude-opus-5-5", "medium"))
+        self.assertEqual(result["uncatalogued_models"], ["claude-sonnet-4-6"])
+        self.assertEqual(self._recommend("classification", provider="anthropic")["selection"]["model"],
+                         "claude-haiku-5-5")
+        self._write(self.available_path, {"providers": [claude]})
+        self.assertEqual(self._recommend("coding")["provider"], "anthropic")
+
+        opus["options"][2]["values"] = [True]
+        self._write(self.available_path, {"providers": [claude]})
+        self.assertIsNone(self._recommend("coding")["selection"])
+        opus["options"][2]["values"] = ["off"]
+        self._write(self.available_path, {"providers": [claude]})
+        with self.assertRaisesRegex(ValueError, "reasoning or service tier"):
+            self._recommend("coding")
+
+    def test_claude_routes_start_at_the_reviewed_family_and_escalate_within_it(self) -> None:
+        claude = {
+            "claude-haiku-5-5": ["low", "medium", "high", "xhigh"],
+            "claude-sonnet-5-5": ["low", "medium", "high", "xhigh"],
+            "claude-opus-5-5": ["low", "medium", "high", "xhigh"],
+            "claude-fable-5-2": ["low", "medium", "high", "xhigh"],
+        }
+        self._write(self.available_path, [{"id": key, "efforts": value} for key, value in claude.items()])
+        for task, model, effort in (
+            ("classification", "claude-haiku-5-5", "medium"),
+            ("app_validation", "claude-haiku-5-5", "medium"),
+            ("visual_review", "claude-sonnet-5-5", "medium"),
+            ("implementation", "claude-sonnet-5-5", "medium"),
+            ("coding", "claude-opus-5-5", "medium"),
+            ("review", "claude-opus-5-5", "high"),
+        ):
+            with self.subTest(task=task):
+                result = self._recommend(task)
+                self.assertEqual(result["provider"], "anthropic")
+                self.assertEqual((result["selection"]["model"], result["selection"]["effort"]), (model, effort))
+        # Fable is the premium family, like Astra.
+        self.assertIsNone(self._recommend("specialist")["selection"])
+        choice = self._recommend("specialist", premium_reason="Diagnose a cross-host race")["selection"]
+        self.assertEqual((choice["model"], choice["effort"], choice["family"]), ("claude-fable-5-2", "high", "fable"))
+        # Without Haiku the cheapest next family in the route is the provisional choice.
+        del claude["claude-haiku-5-5"]
+        self._write(self.available_path, [{"id": key, "efforts": value} for key, value in claude.items()])
+        self.assertEqual(self._recommend()["selection"]["model"], "claude-sonnet-5-5")
+        # Haiku's higher rates apply to the whole request above 100,000 prompt tokens.
+        self._write(self.available_path, [{"id": "claude-haiku-5-5", "efforts": ["medium"]}])
+        policy = self._policy()
+        policy["tasks"]["classification"]["expected_input_tokens"] = 100001
+        self._write(self.policy_path, policy)
+        choice = self._recommend()["selection"]
+        self.assertEqual(choice["price_band"], "long")
+        self.assertAlmostEqual(choice["estimated_token_cost_usd"], 100001 / 1e6 * 0.5 + 1000 / 1e6 * 2.5)
+
+    def test_mixed_inventory_needs_a_provider_and_policies_need_a_route(self) -> None:
+        self.available.append({"id": "claude-haiku-5-5", "efforts": ["medium"]})
+        self._write(self.available_path, self.available)
+        with self.assertRaisesRegex(ValueError, "pass --provider"):
+            self._recommend()
+        self.assertEqual(self._recommend(provider="openai")["selection"]["model"], "gpt-6-luna")
+        self.assertEqual(self._recommend(provider="anthropic")["selection"]["model"], "claude-haiku-5-5")
+        with self.assertRaisesRegex(ValueError, "provider"):
+            self._recommend(provider="google")
+        parser = argparse.ArgumentParser()
+        add_agent_subparser(parser.add_subparsers(dest="command"))
+        for flag in ("--premium-reason", "--astra-reason"):
+            args = parser.parse_args(["agent", "models", "recommend", str(self.repository), "specialist",
+                                      "--available", str(self.available_path), "--provider", "openai",
+                                      flag, "Diagnose a cross-host race"])
+            with self.subTest(flag=flag), patch("builtins.print") as output:
+                self.assertEqual(run_agent_command(args), 0)
+                result = json.loads(output.call_args.args[0])
+                self.assertEqual((result["provider"], result["selection"]["model"]), ("openai", "gpt-6-astra"))
+                self.assertEqual(result["premium_reason"], "Diagnose a cross-host race")
+        args = parser.parse_args(["agent", "models", "recommend", str(self.repository), "classification",
+                                  "--available", str(self.available_path)])
+        with patch("builtins.print") as output:
+            self.assertNotEqual(run_agent_command(args), 0)
+        self.assertIn("--provider", json.loads(output.call_args.args[0])["error"])
+        # Policies created before Claude support keep working for OpenAI and
+        # report Claude IDs as uncatalogued until the owner adds them.
+        policy = self._policy()
+        policy["models"] = [model for model in policy["models"] if model["provider"] == "openai"]
+        for rule in policy["tasks"].values():
+            del rule["routes"]
+        self._write(self.policy_path, policy)
+        result = self._recommend()
+        self.assertEqual(result["selection"]["model"], "gpt-6-luna")
+        self.assertEqual(result["uncatalogued_models"], ["claude-haiku-5-5"])
+        self.assertTrue(result["refresh_required"])
+        with self.assertRaisesRegex(ValueError, "no anthropic route"):
+            self._recommend(provider="anthropic")
+        # A task may start with Claude and route OpenAI elsewhere.
+        policy = self._policy()
+        policy["tasks"]["classification"] = dict(policy["tasks"]["classification"], family="haiku", effort="low",
+                                                 routes={"openai": {"family": "luna", "effort": "medium"}})
+        validate_model_policy(policy)
+
+    def test_provider_rules_reject_mismatched_families_efforts_sources_and_routes(self) -> None:
+        claude = next(index for index, model in enumerate(self._policy()["models"])
+                      if model["id"] == "claude-sonnet-5-5")
+        for field, value, message in (
+            ("family", "sol", "family of their provider"),
+            ("provider", ["anthropic"], "family of their provider"),
+            ("efforts", ["none", "low"], "exclude max"),
+            ("efforts", ["max"], "exclude max"),
+            ("source", "https://developers.openai.com/api/docs/models/gpt-6.1-sol", "official source"),
+        ):
+            with self.subTest(field=field, value=value):
+                policy = self._policy()
+                policy["models"][claude][field] = value
+                with self.assertRaisesRegex(ValueError, message):
+                    validate_model_policy(policy)
+        for routes in (
+            {"openai": {"family": "luna", "effort": "medium"}},
+            {"anthropic": {"family": "luna", "effort": "medium"}},
+            {"anthropic": {"family": "haiku", "effort": "none"}},
+            {"anthropic": {"family": ["haiku"], "effort": "low"}},
+            {"anthropic": {"family": "haiku", "effort": "low", "model": "claude-haiku-5-5"}},
+            {"google": {"family": "haiku", "effort": "low"}},
+            ["anthropic"],
+        ):
+            with self.subTest(routes=routes):
+                policy = self._policy()
+                policy["tasks"]["classification"]["routes"] = routes
+                with self.assertRaisesRegex(ValueError, "route"):
+                    validate_model_policy(policy)
+        policy = self._policy()
+        policy["tasks"]["classification"]["family"] = ["luna"]
+        with self.assertRaisesRegex(ValueError, "task family"):
+            validate_model_policy(policy)
 
     def test_initialization_invalid_outcomes_and_symlinks_preserve_data(self) -> None:
         before = self.policy_path.read_bytes()

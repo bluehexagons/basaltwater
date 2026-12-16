@@ -9,6 +9,7 @@ worktrees. Keep private inventories, prompts and raw evidence outside Git.
 ```bash
 basaltw agent models init ~/repos/PROJECT --json
 basaltw agent models recommend ~/repos/PROJECT visual_review --available SESSION_MODELS.json --json
+basaltw agent models recommend ~/repos/PROJECT review --available T3_CAPABILITIES.json --provider anthropic --json
 ```
 
 Run `init` only for a new policy. It refuses to replace existing files.
@@ -17,21 +18,28 @@ Review changes against the [seed](../assets/agent-models.json).
 Supply the active worker interface's inventory. For example
 
 ```json
-[{"id":"gpt-6.1-terra","efforts":["medium","high"]}]
+[{"id":"claude-sonnet-5-5","efforts":["low","medium","high","xhigh"]}]
 ```
 
 A representative Codex `models_cache.json` also works. For T3 pass
-`orchestrator_capabilities` scoped to one child-capable Codex provider.
-Check for truncated results, `reasoningEffort` and `serviceTier` (`default`).
-A public model list alone cannot establish access.
+`orchestrator_capabilities`. With both Codex and Claude providers able to
+run children, or a list mixing their IDs, pass `--provider openai` or
+`--provider anthropic`. Check for truncated results and the reviewed
+options: Codex `reasoningEffort` with `serviceTier` `default`, or Claude
+`effort` with `fastMode` `false`. A public model list alone cannot
+establish access.
 
 ## Interpret a recommendation
 
 - Read `selection`. Null returns nonzero. Check tools, modality and inherited
   options. The selector launches nothing. It excludes nonstandard service.
-  Include Astra only with a specific `--astra-reason`.
+  Include Astra or Fable only with a specific `--premium-reason`.
+- `route` is the task's starting family and minimum effort for `provider`:
+  the top-level pair for one provider, `routes` for the other. Fallbacks stay
+  with that provider. Luna and Terra can each fall back to Sol, then
+  justified Astra. Haiku falls back to Sonnet, Opus, then justified Fable.
 - With sparse evidence, try the lowest supported effort meeting the task
-  minimum. Luna and Terra can each fall back to Sol, then justified Astra.
+  minimum.
   Compare estimated cost, then effort. `preferred` breaks provisional ties.
   `trial_candidates` have too few recent results to qualify.
 - Proven settings across eligible roles and efforts compete on cost per
@@ -84,3 +92,8 @@ IDs with role, guidance, efforts, prices, source and `verified_on`. Recheck
 before the 30-day default expiry. Compare the latest generation with the
 incumbent on identical tasks, including failures in the 90-day default
 window. Record any reason for retaining an older model.
+
+A policy created before Claude support selects OpenAI only and lists Claude
+IDs as uncatalogued. To add Claude, review the seed's Anthropic models and
+each task's `routes.anthropic`, then copy them. A Claude Code alias can move
+to a new release before the catalog does.

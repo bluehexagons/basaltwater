@@ -158,10 +158,17 @@ process.stdout.write(JSON.stringify({models:result, config:data.config, exports:
     def test_reviewed_model_ids_rates_and_dates_match_the_shipped_policy(self):
         template = Path(__file__).resolve().parents[1] / "common/agent_skills/basaltwater-subagents/assets/agent-models.json"
         models = json.loads(template.read_text(encoding="utf-8"))["models"]
-        self.assertEqual({model["verified_on"] for model in models}, {context.POLICY_VERIFIED_ON.isoformat()})
+        openai = [model for model in models if model["provider"] == "openai"]
+        self.assertEqual({model["verified_on"] for model in openai}, {context.POLICY_VERIFIED_ON.isoformat()})
         self.assertEqual(context._REVIEWED_OPENAI, {
-            model["id"]: (model["input_usd_per_million"], model["output_usd_per_million"]) for model in models
+            model["id"]: (model["input_usd_per_million"], model["output_usd_per_million"]) for model in openai
         })
+        # Claude's larger compaction window is reserved for reviewed flat-price models.
+        flat_claude = {
+            model["id"] for model in models
+            if model["provider"] == "anthropic" and "long_context" not in model
+        }
+        self.assertLessEqual(set(context.CLAUDE_CONTEXT_DEFAULTS["modelSettings"]), flat_claude)
 
     def test_reviewed_budgets_use_exact_prices_and_earlier_metadata_tiers(self):
         result = self.evaluate({

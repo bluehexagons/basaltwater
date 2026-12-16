@@ -123,8 +123,8 @@ the conservative fallback pending a client-specific window change.
 defaults to high for Fable and Sonnet, medium for Opus and Haiku here.
 [Claude Code](https://code.claude.com/docs/en/model-config) can send its
 own medium setting for all four. Check the actual runtime. Try high when
-verification or ambiguous edge cases dominate. Keep these choices outside
-the OpenAI-only selector.
+verification or ambiguous edge cases dominate. The [project selector](../../common/agent_skills/basaltwater-subagents/references/model-policy.md)
+routes task classes to these families with `--provider anthropic`.
 
 ### Gemini
 
