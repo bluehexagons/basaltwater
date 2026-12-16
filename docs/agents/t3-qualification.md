@@ -106,6 +106,20 @@ the default catalog's skills. No prompt was sent.
 Authenticated turns, skill invocation, billing and
 approval behavior still require an attended test.
 
+### Claude Code with sign-in
+
+On 2026-12-16 UTC, T3 0.1.16 launched Claude Code 2.1.348 on a Debian agent
+VM with native Claude subscription sign-in, Opus 5.5, adaptive thinking and
+**Full access**. Native status reported `loggedIn: true` through first-party
+Claude sign-in. The session loaded the repository `AGENTS.md` and the 15
+installed Basaltwater skills. It then completed edit, test, commit and push
+turns, including T3 MCP calls. It kept running 2.1.348 after the launcher
+moved to 2.1.349.
+
+The **Supervised** approve and deny check, the `/status` billing review, turn
+cancellation and a fresh session after a setup refresh remain untested. Keep
+account and billing details out of Git.
+
 ### Feature ownership and reduction candidates
 
 Use T3 as the owner of coding-session behavior and Basaltwater as the owner of

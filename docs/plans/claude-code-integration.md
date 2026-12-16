@@ -3,9 +3,19 @@
 ## Status
 
 Basaltwater provides opt-in Claude Code installation, updates, context defaults,
-skills, and inventory. The account holder signs in through Claude Code on the
-target. Native terminal and T3 provider turns still need Basaltwater
-qualification. The saved and scheduled task executor supports Codex only.
+skills, model policy, storage inventory and a hardened managed policy. The
+account holder signs in through Claude Code on the target. Full-access T3 turns
+work with native subscription sign-in. Supervised approvals, cancellation and
+native terminal sessions still need Basaltwater qualification. The saved and
+scheduled task executor supports Codex only.
+
+On 2026-12-16 UTC, an attended T3 0.1.16 session on a Debian agent VM ran
+Claude Code 2.1.348 with native Claude subscription sign-in, Opus 5.5 and
+**Full access**. Claude Code read the repository's `AGENTS.md` as project
+instructions without a `CLAUDE.md` and listed the 15 installed Basaltwater
+skills. The session completed edit, test, commit and push turns, including
+T3 MCP tool calls. It kept running 2.1.348 after the launcher moved to 2.1.349.
+See the [signed-in provider check](../agents/t3-qualification.md#claude-code-with-sign-in).
 
 On 2026-12-14, Claude Code 2.1.347 installed through Basaltwater
 in a temporary Linux x64 home. The managed updater verified the current
@@ -75,7 +85,9 @@ qualification work below remains open.
 
 | Area | Current behavior | Evidence |
 | --- | --- | --- |
-| Installation and updates | Explicitly selected setups install Claude Code with Anthropic's installer; the agent updater uses `claude update`. | `common/agent_steps.py`, `lib/agent_cli.py`, `tests/test_agent_tools.py` |
+| Installation and updates | Explicitly selected setups install Claude Code with Anthropic's installer; the agent updater uses `claude update`. Rollback keeps the launcher linked into Claude's release directory so the installer still updates and prunes it. | `common/agent_steps.py`, `lib/agent_cli.py`, `tests/test_agent_tools.py` |
+| Managed policy | Hardened postures install a root-owned managed-settings drop-in that disables bypass and auto modes, accepts only managed rules, hooks and MCP servers, and sandboxes Bash without network. The standard posture keeps Claude's own permission model and background updater. | `common/agent_security_steps.py`, `docs/agents/agent-security.md`, `tests/test_agent_security_policy.py` |
+| Models and storage | The project model policy selects reviewed Claude models alongside OpenAI. Storage inspection measures Claude releases, sessions and checkpoints; doctor warns when releases stop being pruned. | `lib/agent_models.py`, `common/agent_skills/basaltwater-subagents/assets/agent-models.json`, `lib/agent_storage_inventory.py`, `tests/test_agent_models.py`, `tests/test_agent_storage_inventory.py` |
 | Authentication | The recommended path is native sign-in on the target. An explicit `.credentials.json` import and rotation mechanism still exists for authorized files. SSH status reports standard-path metadata and selected override names without invoking Claude. | `lib/setup_common.py`, `lib/agent_auth.py`, `docs/agents/agent-authentication.md`, `tests/test_agent_setup.py`, `tests/test_agent_auth_validation.py` |
 | Settings and skills | Selected installations receive managed context defaults and the chosen skill catalog under `~/.claude`. Existing user settings are preserved according to the context ownership rules. | `common/agent_context_steps.py`, `lib/agent_skill_bundles.py`, `tests/test_agent_context.py`, `tests/test_agent_skills.py` |
 | Agent inventory | The web panel can display Claude Code installation, version, and whether local credential metadata exists. This does not launch Claude or validate provider authentication. | `common/service_tools/web_panel_agents.py`, `tests/test_web_panel_agents.py` |
@@ -124,6 +136,8 @@ Reviewed on 2026-11-22.
    synthetic repository, and verify a fresh session after setup refreshes
    skills and settings. Record an authenticated T3 turn separately if that
    provider route is in scope. Keep private session evidence outside Git.
+   A full-access T3 session is recorded under [Status](#status); approval,
+   denial, cancellation and the terminal checks remain.
 2. **Define any additional modes.** Write the accepted matrix for interactive plan
    login, commercial API-key use, and any supported enterprise platform. Name
    the account owner, execution identity, billing source, whether a human is
@@ -173,4 +187,6 @@ Existing starting points include `tests/test_agent_claude.py`, `tests/test_agent
 should be added to the appropriate domain suite in `run_tests.py`. Select the
 full affected suites after implementation; run an account-backed smoke test only
 when an account, dedicated environment, and approved authentication mode are
-available. No provider-backed Claude Code result is currently claimed.
+available. The only provider-backed result is the attended full-access T3
+session under [Status](#status). No terminal, Supervised or unattended result
+is claimed.
