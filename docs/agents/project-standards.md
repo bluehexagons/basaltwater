@@ -14,6 +14,13 @@ and release requirements in the project. Document the canonical commands once in
 its README or contributor guide. Keep `AGENTS.md` focused on local constraints
 and links to those commands and relevant shared skills.
 
+Claude Code 2.1.277 and later read `AGENTS.md` when no `CLAUDE.md`,
+`.claude/CLAUDE.md` or `CLAUDE.local.md` is in the working directory or above
+it. Adding any of those makes Claude read only the `CLAUDE.md` files, including
+a personal `CLAUDE.local.md`. Import `@AGENTS.md` from that file or keep one
+instruction file. Check **Memory files** in `/context all` from a new session.
+[Claude Code AGENTS.md](https://code.claude.com/docs/en/memory#agents-md)
+
 Use Basaltwater for environment preparation, runtime selection, browser and
 desktop access, development gateways, agent coordination and guarded cleanup.
 Prefer small adapters describing project paths and commands over copies of
