@@ -193,8 +193,13 @@ class TestOfficialAgentInstallers(unittest.TestCase):
         with tempfile.TemporaryDirectory() as home:
             binary = os.path.join(home, '.local', 'bin', 'agy')
             completed = subprocess.CompletedProcess([], 0, '1.5.27\n', '')
+            account = type('Account', (), {'pw_dir': home, 'pw_uid': os.getuid(), 'pw_gid': os.getgid()})()
             with (
                 patch('common.agent_steps._user_home', return_value=home),
+                patch('common.agent_steps.pwd.getpwnam', return_value=account),
+                patch('lib.agent_skill_bundles.os.chown'),
+                patch('common.agent_steps._prepare_agent_local_bin') as prepare_bin,
+                patch('common.agent_steps._ensure_agent_shell_path') as ensure_path,
                 patch('common.agent_steps._tool_path', side_effect=[None, binary, binary]),
                 patch('common.agent_steps.platform.machine', return_value='x86_64'),
                 patch('common.agent_steps._run_as_login_user', return_value=completed) as user_command,
@@ -204,13 +209,47 @@ class TestOfficialAgentInstallers(unittest.TestCase):
                 install_antigravity(self.config)
                 install_antigravity(self.config)
 
+            self.assertEqual(os.stat(os.path.join(home, '.gemini')).st_mode & 0o777, 0o700)
+            self.assertEqual(os.stat(os.path.join(home, '.gemini', 'config')).st_mode & 0o777, 0o700)
         root_command.assert_called_once()
+        prepare_bin.assert_called_once_with(self.config, home)
+        self.assertEqual(ensure_path.call_count, 2)
         self.assertEqual(user_command.call_args_list[0].args, ('agent', home, installer_command('antigravity')))
         version_invocations = [call.args for call in user_command.call_args_list[1:]]
         self.assertEqual(version_invocations, [
             ('agent', home, f'AGY_CLI_DISABLE_AUTO_UPDATE=true {binary} --version'),
         ] * 2)
         self.assertIn(f'{binary} (1.5.27)', output.getvalue())
+        self.assertIn('agy login --no-browser', output.getvalue())
+
+    def test_antigravity_warns_for_old_version_and_custom_path_with_t3(self):
+        config = SetupConfig(
+            host='192.0.2.10', username='agent', system_type='agent_vm_lite',
+            agent_tools=['antigravity'], web_interfaces=['t3code'],
+        )
+        with tempfile.TemporaryDirectory() as home:
+            custom = os.path.join(home, 'custom', 'agy')
+            completed = subprocess.CompletedProcess([], 0, '1.4.9\n', '')
+            with (
+                patch('common.agent_steps._user_home', return_value=home),
+                patch('common.agent_steps._ensure_agent_shell_path'),
+                patch('common.agent_steps._tool_path', return_value=custom),
+                patch('common.agent_steps._run_as_login_user', return_value=completed),
+                redirect_stdout(io.StringIO()) as output,
+            ):
+                install_antigravity(config)
+            rendered = output.getvalue()
+            self.assertIn("below T3 Code's 1.5.1 minimum", rendered)
+            self.assertIn("outside T3 Code's default service PATH", rendered)
+
+            with (
+                patch('common.agent_steps._user_home', return_value=home),
+                patch('common.agent_steps._ensure_agent_shell_path'),
+                patch('common.agent_steps._tool_path', return_value=os.path.join(home, '.local', 'bin', 'agy')),
+                patch('common.agent_steps._run_as_login_user', side_effect=TimeoutError),
+                self.assertRaisesRegex(RuntimeError, 'version check failed'),
+            ):
+                install_antigravity(config)
 
     def test_antigravity_reuses_custom_path_with_login_banner_and_shell_function(self):
         with tempfile.TemporaryDirectory() as home:
@@ -235,6 +274,7 @@ class TestOfficialAgentInstallers(unittest.TestCase):
 
             with (
                 patch('common.agent_steps._user_home', return_value=home),
+                patch('common.agent_steps._ensure_agent_shell_path'),
                 patch('common.agent_steps._run_as_login_user', side_effect=login_user),
                 patch('common.agent_steps.run') as root_command,
                 redirect_stdout(io.StringIO()) as output,
@@ -1509,6 +1549,8 @@ class TestAgentUpdate(unittest.TestCase):
                     'PATH': '/home/developer/.local/bin:/usr/bin',
                     'XDG_CONFIG_HOME': '/home/developer/.config',
                     'CODEX_HOME': '/home/developer/.codex',
+                    'GEMINI_HOME': '/home/developer/.gemini',
+                    'AGY_ADC_AUTH': 'true',
                     'NPM_CONFIG_PREFIX': '/home/developer/.npm-global',
                 },
             ), patch('lib.agent_cli.run_command', return_value=completed) as runner:
@@ -1522,6 +1564,8 @@ class TestAgentUpdate(unittest.TestCase):
         self.assertEqual(environment['HOME'], home)
         self.assertEqual(environment['PWD'], home)
         self.assertEqual(environment['CODEX_HOME'], os.path.join(home, '.codex'))
+        self.assertNotIn('GEMINI_HOME', environment)
+        self.assertNotIn('AGY_ADC_AUTH', environment)
         self.assertEqual(environment['XDG_CONFIG_HOME'], os.path.join(home, '.config'))
         self.assertNotIn('/home/developer', environment['PATH'])
         self.assertNotIn('OLDPWD', environment)

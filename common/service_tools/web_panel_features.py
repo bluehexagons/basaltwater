@@ -12,7 +12,8 @@ from lib.maintenance_agent_config import POLICY_FILE, SERVICE_NAME
 from lib.github_runner_config import POLICY as RUNNER_POLICY, SERVICE as RUNNER_SERVICE
 
 MANIFEST = "/etc/basaltwater/web-panel/config.json"
-AGENT_TOOLS = frozenset({"codex", "claude", "opencode", "gh"})
+CODING_AGENT_TOOLS = frozenset({"codex", "claude", "opencode", "antigravity"})
+AGENT_TOOLS = CODING_AGENT_TOOLS | {"gh"}
 
 
 @dataclass(frozen=True)
@@ -35,7 +36,7 @@ class PanelFeatures:
 
     @property
     def agents(self) -> bool:
-        return self.t3 or bool(self.tools & {"codex", "claude", "opencode"})
+        return self.t3 or bool(self.tools & CODING_AGENT_TOOLS)
 
     @property
     def pages(self) -> frozenset[str]:
@@ -114,10 +115,10 @@ def discover_features(
     if configured.get("git") is True:
         allowed.add("git")
 
-    tools = frozenset(name for name in ("codex", "claude", "opencode", "git", "gh", "butler", "steamcmd")
+    tools = frozenset(name for name in ("codex", "claude", "opencode", "antigravity", "git", "gh", "butler", "steamcmd")
                       if name in allowed and _tool_path(name, home))
     t3 = t3_selected(configured) and t3_installed(home)
-    agents = t3 or bool(tools & {"codex", "claude", "opencode"})
+    agents = t3 or bool(tools & CODING_AGENT_TOOLS)
     return PanelFeatures(
         tools=tools,
         t3=t3,

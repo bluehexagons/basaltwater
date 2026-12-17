@@ -40,7 +40,7 @@ class AgentDiagnostics:
     def _collect(self) -> None:
         try:
             features = self._features()
-            tools = inspect_agent_tools([name for name in ("codex", "claude", "opencode", "gh")
+            tools = inspect_agent_tools([name for name in ("codex", "claude", "opencode", "antigravity", "gh")
                                          if name in features.tools], home=self.home)
             t3 = inspect_t3code(home=self.home, fix=False) if features.t3 else None
             record_error = ""
@@ -66,7 +66,8 @@ def _render_diagnostics(snapshot: dict[str, Any], csrf: str, *, maintenance: boo
     if snapshot["status"] != "loaded":
         return '<p>Check selected tools, local credentials, T3 Code and restart holds. Checks never run prompts or repair the host.</p>' + form
     cards = []
-    names = {"codex": "Codex", "claude": "Claude Code", "opencode": "OpenCode", "gh": "GitHub CLI"}
+    names = {"codex": "Codex", "claude": "Claude Code", "opencode": "OpenCode",
+             "antigravity": "Antigravity CLI", "gh": "GitHub CLI"}
     for tool in snapshot["tools"]:
         title = _escape(names[tool["tool"]])
         if not tool["installed"]:

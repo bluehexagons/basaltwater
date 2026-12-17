@@ -160,6 +160,7 @@ _UPDATE_ENVIRONMENT_REDIRECTS = {
     "cdpath",
     "codex_home",
     "env",
+    "gemini_home",
     "git_config_global",
     "nvm_dir",
     "oldpwd",
@@ -588,6 +589,11 @@ def _tool_version(tool: str, path: str) -> Optional[str]:
 
 
 def _tool_smoke_test(path: str) -> bool:
+    environment = (
+        {**os.environ, DISABLE_AUTO_UPDATE: "true"}
+        if os.path.basename(path) in {"agy", "antigravity"}
+        else None
+    )
     try:
         result = subprocess.run(
             [path, "--help"],
@@ -595,6 +601,7 @@ def _tool_smoke_test(path: str) -> bool:
             capture_output=True,
             text=True,
             timeout=10,
+            env=environment,
         )
     except (OSError, subprocess.TimeoutExpired):
         return False
@@ -696,7 +703,7 @@ def _agent_update_environment(home: str, owner: pwd.struct_passwd) -> dict[str, 
             environment.pop(key, None)
         elif normalized in _UPDATE_ENVIRONMENT_REDIRECTS:
             environment.pop(key, None)
-        elif normalized.startswith(("codex_install", "codex_update")) or normalized == "codex_release":
+        elif normalized.startswith(("codex_install", "codex_update", "agy_")) or normalized == "codex_release":
             environment.pop(key, None)
         elif normalized in {
             "npm_config_userconfig",

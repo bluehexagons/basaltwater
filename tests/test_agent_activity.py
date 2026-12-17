@@ -114,6 +114,49 @@ class AgentActivityTest(unittest.TestCase):
         self.assertEqual(active_agent_workloads(os.getuid(), proc_root=str(self.proc)),
                          ["coding agent task"])
 
+    def test_agy_single_prompt_print_mode_counts_as_work(self):
+        for index, arguments in enumerate((
+            ["-p", "Check"],
+            ["--print", "Check"],
+            ["--prompt=Check"],
+            ["-model", "gemini-4-neon", "-p", "Check", "--output-format", "json"],
+            ["--sandbox", "--print=Check", "--input-format=text", "--", "--hub"],
+        )):
+            with self.subTest(arguments=arguments):
+                process = self.process(301 + index, "agy", ["agy", *arguments])
+                self.assertTrue(_one_shot(process, "agy"))
+        self.assertEqual(active_agent_workloads(os.getuid(), proc_root=str(self.proc)),
+                         ["coding agent task"])
+
+    def test_agy_interactive_persistent_and_unclassified_modes_do_not_block(self):
+        for index, arguments in enumerate((
+            [],
+            ["--resume", "conv-1"],
+            ["acp", "--gemini-dir", "/tmp/profile"],
+            ["acp", "-p", "Check"],
+            ["remote-control", "start"],
+            ["--hub"],
+            ["-p", "Check", "--hub"],
+            ["-p", "Check", "--remote-control"],
+            ["-p", "Check", "--help"],
+            ["-p", "Check", "--input-format", "stream-json"],
+            ["--input-format=stream-json", "--output-format=stream-json", "-p", "Check"],
+            ["--model", "-p"],
+            ["--", "-p", "Check"],
+            ["-p"],
+            ["--print="],
+            ["--unknown-flag", "-p", "Check"],
+            ["--model"],
+            ["---bad", "-p", "Check"],
+        )):
+            with self.subTest(arguments=arguments):
+                process = self.process(401 + index, "agy", ["agy", *arguments])
+                self.assertFalse(_one_shot(process, "agy"))
+        server = self.process(500, "t3", ["t3", "serve"])
+        (server / "fd/3").symlink_to(self.database)
+        self.process(501, "agy", ["agy", "-p", "Check"], parent=500)
+        self.assertEqual(active_agent_workloads(os.getuid(), proc_root=str(self.proc)), [])
+
     def test_unclassified_sessions_do_not_hold_back_a_restart(self):
         for index, arguments in enumerate((["--new-option", "value", "exec"],
                                            ["-c", "x" * 5000, "exec"],

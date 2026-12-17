@@ -30,12 +30,15 @@ and abandoned rolled-back work do not count as executing background tasks.
 Standalone Codex turns are detected
 from lifecycle events in rollouts held open by the provider. Executing Codex
 `exec`/`review`, including scheduled tasks with global options before the
-subcommand and no saved rollout, Claude `--print`, and OpenCode `run` commands
-also count as work.
+subcommand and no saved rollout, Claude `--print`, OpenCode `run`, and
+single-prompt Antigravity `-p`/`--print`/`--prompt` commands (with default
+`text` input) also count as work.
 An open Codex Cloud terminal alone is idle for this check. A running local
 `codex exec --cloud` process counts as work while it stays attached.
 [Codex CLI 0.175.0](https://github.com/openai/codex/releases/tag/rust-v0.175.0)
-Standalone interactive Claude, OpenCode, and Antigravity sessions do not
+Standalone interactive Claude, OpenCode, and Antigravity sessions — along with
+persistent Antigravity modes such as `agy acp`, `agy --hub`,
+`agy remote-control`, and `--input-format stream-json` — do not
 defer a restart, because an open session does not show whether it is working.
 A provider command line that cannot be read or classified, such as a Codex
 option this check does not know, is treated the same way. Create a hold

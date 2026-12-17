@@ -7,6 +7,7 @@ import shlex
 import urllib.parse
 
 from common.service_tools.web_panel_diagnostics import _redact_log_message
+from common.service_tools.web_panel_features import CODING_AGENT_TOOLS
 from common.service_tools.web_panel_templates import render_document, render_notice, render_heading
 from lib.agent_github import ACTIVE_LOGIN
 from lib.validation import validate_git_author_email, validate_git_author_name
@@ -146,7 +147,7 @@ def render_credentials(state, page_style: str, query: dict[str, str], *, error: 
                        error_heading: str = "Settings could not be saved", github_sign_in: bool = False,
                        identity_draft: tuple[str, str] | None = None, failed_token_action: str = "") -> str:
     features = state.features()
-    agent_tools = features.tools & {"codex", "claude", "opencode"}
+    agent_tools = features.tools & CODING_AGENT_TOOLS
     snapshot = state.git_settings.snapshot()
     escape = html.escape
     csrf = f'<input type="hidden" name="csrf" value="{escape(state.csrf_token, quote=True)}">'
@@ -247,9 +248,10 @@ def render_credentials(state, page_style: str, query: dict[str, str], *, error: 
     if agent_tools:
         codex_login = f'<p>Codex subscription sessions belong to each VM. From the controller, start a device login and authorize its code in your browser:</p><pre><code>{escape(login)}</code></pre>' if "codex" in agent_tools else ""
         other_login = '<p>Claude Code and OpenCode use their own sign-in flows or explicit credential file imports through <code>basaltw agent auth set</code>.</p>' if agent_tools & {"claude", "opencode"} else ""
+        antigravity_login = '<p>Antigravity CLI manages its own sign-in. Run <code>agy login --no-browser</code> as this VM account over SSH, or sign in separately in T3 Code provider settings. It is not imported through <code>basaltw agent auth set</code>.</p>' if "antigravity" in agent_tools else ""
         content += f'''<section class="account-section" id="provider-sign-in" aria-labelledby="provider-sign-in-heading">
 {render_heading("Agent sign-in", "agent-tools", heading_id="provider-sign-in-heading")}
-{codex_login}{other_login}
+{codex_login}{other_login}{antigravity_login}
 <a class="refresh-link" href="/agents?view=diagnostics">View tool credentials and readiness</a></section>'''
     footer = '<footer><a href="/">Back to dashboard</a><span>Settings apply to this VM account</span></footer>'
     return render_document(title="Git & credentials", style=page_style + _STYLE, header=header, content=content,

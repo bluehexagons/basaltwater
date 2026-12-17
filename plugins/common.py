@@ -382,6 +382,7 @@ def extend_agent_steps(config: SetupConfig, steps: list[tuple[str, StepFunc]]) -
     agent_workload = bool(
         config.system_type.startswith("agent_")
         or config.install_codex or config.install_claude or config.install_opencode
+        or config.install_antigravity
         or config.web_interfaces or config.agent_repos or config.agent_workspace
         or config.browser_automation
     )

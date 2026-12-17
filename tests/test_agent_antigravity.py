@@ -10,7 +10,7 @@ from unittest.mock import patch
 from common import agent_steps, t3code_steps, wsl_steps
 from lib.agent_cli import _t3_agent_skills_ready
 from lib.agent_skill_bundles import skill_catalogs
-from lib.antigravity import parse_version
+from lib.antigravity import parse_version, version_tuple
 from lib.config import SetupConfig
 from lib.system_types import get_steps_for_system_type
 
@@ -114,6 +114,46 @@ class ParseVersionTests(unittest.TestCase):
 
     def test_none_and_empty_streams(self) -> None:
         self.assertIsNone(parse_version(None, "", "no version here"))
+
+    def test_version_tuple_parses_leading_semver(self) -> None:
+        self.assertEqual(version_tuple("1.5.32"), (1, 5, 32))
+        self.assertEqual(version_tuple("1.5.30-rc.1+build.42"), (1, 5, 30))
+        self.assertIsNone(version_tuple("v1.5.32"))
+        self.assertIsNone(version_tuple("1.5"))
+        self.assertIsNone(version_tuple(None))
+
+
+class AntigravityPanelTests(unittest.TestCase):
+    def test_panel_discovers_and_renders_antigravity_only_host(self) -> None:
+        from common.service_tools import web_panel_agent_diagnostics as readiness
+        from common.service_tools import web_panel_features as features
+
+        with (
+            patch.object(features, "_tool_path", side_effect=lambda name, _home: "/bin/agy" if name == "antigravity" else None),
+            patch.object(features, "unit_installed", return_value=False),
+        ):
+            discovered = features.discover_features(
+                "/home/agent", admin=False, configured={"agent_tools": ["antigravity"]},
+            )
+        self.assertIn("antigravity", discovered.tools)
+        self.assertTrue(discovered.agents)
+        self.assertIn("agents", discovered.pages)
+        self.assertNotIn("agent-tools", discovered.pages)
+
+        collector = readiness.AgentDiagnostics("/home/agent", features=lambda: discovered)
+        with (
+            patch.object(readiness, "inspect_agent_tools", return_value=[
+                {"tool": "antigravity", "installed": True, "version": "1.5.32", "credential": None},
+            ]) as inspect_tools,
+            patch.object(readiness, "inspect_agent_maintenance", return_value={"status": "inactive", "active": False}),
+            patch.object(readiness, "load_agent_readiness_record", return_value=None),
+        ):
+            collector._collect()
+        inspect_tools.assert_called_once_with(["antigravity"], home="/home/agent")
+        rendered = readiness._render_diagnostics(collector.snapshot(), "fixture", maintenance=False)
+        self.assertIn("Antigravity CLI", rendered)
+        self.assertIn("1.5.32", rendered)
+        self.assertIn("Not checked", rendered)
 
 
 if __name__ == "__main__":

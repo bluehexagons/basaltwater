@@ -322,8 +322,16 @@ class CredentialViewTests(unittest.TestCase):
         self.assertIn("Check access to verify it", page)
         self.assertLess(page.index('id="github-token"'), page.index('id="git-identity"'))
         self.assertIn("authorize its code", page)
+        self.assertNotIn("agy login --no-browser", page)
         offline_page = view.render_credentials(self.state, panel._PAGE_STYLE, {})
         self.assertNotIn("<script", offline_page)
+
+    def test_antigravity_only_credentials_shows_native_sign_in_guidance(self):
+        with patch.object(self.state, "features", return_value=PanelFeatures(tools=frozenset({"antigravity"}))):
+            page = view.render_credentials(self.state, panel._PAGE_STYLE, {})
+        self.assertIn('id="provider-sign-in"', page)
+        self.assertIn("agy login --no-browser", page)
+        self.assertIn("not imported through", page)
 
     def test_get_does_not_change_settings_or_contact_provider(self):
         handler = self.handler("/credentials")

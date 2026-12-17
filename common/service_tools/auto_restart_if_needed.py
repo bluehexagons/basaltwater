@@ -60,7 +60,7 @@ def get_active_sessions() -> list[str] | None:
     config = load_setup_config() or {}
     tools = config.get("agent_tools") or []
     has_agents = any(tool in tools or config.get(f"install_{tool}") is True
-                     for tool in ("codex", "claude", "opencode", "t3code"))
+                     for tool in ("codex", "claude", "opencode", "antigravity", "t3code"))
     if has_agents:
         return []
     try:

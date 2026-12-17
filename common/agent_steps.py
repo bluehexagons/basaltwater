@@ -27,7 +27,13 @@ from lib.agent_skill_bundles import (
     remove_skill_bundle,
     skill_catalogs,
 )
-from lib.antigravity import DISABLE_AUTO_UPDATE, parse_version as parse_antigravity_version
+from lib.antigravity import (
+    DISABLE_AUTO_UPDATE,
+    T3_MINIMUM_VERSION as ANTIGRAVITY_T3_MINIMUM_VERSION,
+    T3_RECOMMENDED_VERSION as ANTIGRAVITY_T3_RECOMMENDED_VERSION,
+    parse_version as parse_antigravity_version,
+    version_tuple as antigravity_version_tuple,
+)
 from lib.config import SetupConfig
 from lib.maintenance_systemd import configure_maintenance_timer
 from lib.orchestrator_bootstrap import LAUNCHER_NAME
@@ -798,25 +804,61 @@ def install_antigravity(config: SetupConfig) -> None:
         destination = os.path.join(user_home, ".local", "bin", "agy")
         if os.path.lexists(destination):
             raise RuntimeError(f"Antigravity CLI cannot run from {destination}; inspect the existing entry")
+        account = pwd.getpwnam(config.username)
+        gemini_dir = Path(user_home)
+        for component in Path(ANTIGRAVITY_CATALOG).parts:
+            gemini_dir /= component
+            ensure_skill_directory(gemini_dir, account.pw_uid, account.pw_gid, mode=0o700)
         # Debian supplies the installer's coreutils and tar as essential packages.
         run(["apt-get", "install", "-y", "-qq", "ca-certificates", "curl", "bash"],
             env={**os.environ, "DEBIAN_FRONTEND": "noninteractive"})
+        _prepare_agent_local_bin(config, user_home)
         _run_as_login_user(config.username, user_home, installer_command("antigravity"))
+        _ensure_agent_shell_path(config)
         path = _tool_path(config, "agy")
         if path is None:
             raise RuntimeError("Google's installer did not make agy available to the target user")
+    else:
+        _ensure_agent_shell_path(config)
 
-    result = _run_as_login_user(
-        config.username, user_home,
-        f"{DISABLE_AUTO_UPDATE}=true {shlex.join([path, '--version'])}",
-        check=False, capture_output=True, timeout=15,
-        command_stdout_only=True,
-    )
+    validate_filesystem_path(path)
+    try:
+        result = _run_as_login_user(
+            config.username, user_home,
+            f"{DISABLE_AUTO_UPDATE}=true {shlex.join([path, '--version'])}",
+            check=False, capture_output=True, timeout=15,
+            command_stdout_only=True,
+        )
+    except (TimeoutError, UnicodeError):
+        raise RuntimeError(f"Antigravity CLI version check failed for {path}; inspect the executable") from None
     version = parse_antigravity_version(result.stdout, result.stderr)
     if result.returncode != 0 or version is None:
         raise RuntimeError(f"Antigravity CLI version check failed for {path}; inspect the executable")
     print(f"  Antigravity CLI available at {path} ({version})")
-    print("  For terminal sign-in, run agy acp --login as the target user.")
+    if "t3code" in (config.web_interfaces or ()):
+        parsed = antigravity_version_tuple(version)
+        if parsed is not None and parsed < ANTIGRAVITY_T3_MINIMUM_VERSION:
+            print(
+                f"  Warning: Antigravity CLI {version} is below T3 Code's 1.5.1 minimum; "
+                "update it with `agy update` or in T3 Code provider settings."
+            )
+        elif parsed is not None and parsed < ANTIGRAVITY_T3_RECOMMENDED_VERSION:
+            print(
+                f"  Warning: Antigravity CLI {version} is below T3 Code's recommended 1.5.22+; "
+                "update it with `agy update` or in T3 Code provider settings."
+            )
+        t3_dirs = {
+            os.path.join(user_home, ".local", "bin"),
+            os.path.join(user_home, ".opencode", "bin"),
+            "/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin",
+        }
+        nvm_dir = os.path.join(user_home, ".nvm")
+        if os.path.dirname(path) not in t3_dirs and not _path_within(path, nvm_dir):
+            print(
+                "  Warning: agy is outside T3 Code's default service PATH; set its binary path "
+                "in T3 Code's Antigravity provider settings if you want T3 to reuse it."
+            )
+    print("  For terminal sign-in, run agy login --no-browser as the target user.")
 
 
 def update_managed_agent_tools(config: SetupConfig) -> None:

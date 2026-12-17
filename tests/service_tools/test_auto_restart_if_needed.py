@@ -148,6 +148,16 @@ class TestAutoRestartIfNeeded(unittest.TestCase):
 
         self.assertEqual(categories, [])
 
+    def test_antigravity_only_host_ignores_login_sessions(self):
+        for config in ({"agent_tools": ["antigravity"]}, {"install_antigravity": True}):
+            with (
+                self.subTest(config=config),
+                patch.object(auto_restart_if_needed, "load_setup_config", return_value=config),
+                patch.object(auto_restart_if_needed.subprocess, "run") as loginctl,
+            ):
+                self.assertEqual(auto_restart_if_needed.get_active_sessions(), [])
+                loginctl.assert_not_called()
+
     def test_active_maintenance_hold_is_a_restart_blocker(self):
         account = SimpleNamespace(pw_uid=os.getuid(), pw_dir="/home/agent")
         with (

@@ -189,7 +189,7 @@ function Invoke-NativeAntigravityInstaller {
     $receipt = $script + '.json'
     try {
         $curl = Join-Path $env:SystemRoot 'System32\curl.exe'
-        & $curl --disable --proto '=https' --silent --show-error --fail --connect-timeout 15 `
+        & $curl --disable --location --proto '=https' --proto-redir '=https' --silent --show-error --fail --connect-timeout 15 `
             --max-time 120 --max-filesize 4194304 --output $script $url
         if ($LASTEXITCODE -ne 0) { throw 'Could not download the official Antigravity installer.' }
         $size = (Get-Item -LiteralPath $script).Length

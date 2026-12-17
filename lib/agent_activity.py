@@ -12,9 +12,21 @@ import stat
 from lib.validation import validate_filesystem_path
 
 
-_PROVIDERS = frozenset({"codex", "claude", "opencode"})
+_PROVIDERS = frozenset({"codex", "claude", "opencode", "agy"})
 _ROLLOUT_LIMIT = 1024 * 1024
 _T3_V2_DATABASE = "statev2.sqlite"
+_AGY_PRINT_OPTIONS = frozenset({b"p", b"print", b"prompt"})
+_AGY_NON_WORK_SWITCHES = frozenset({b"hub", b"remote-control", b"h", b"help", b"version"})
+_AGY_VALUE_OPTIONS = frozenset({
+    b"add-dir", b"agent", b"conversation", b"effort", b"hub-port", b"i",
+    b"input-format", b"json-schema", b"log-file", b"mode", b"model",
+    b"output-format", b"print-timeout", b"project", b"prompt-interactive",
+    b"r", b"resume", b"settings",
+})
+_AGY_SWITCHES = frozenset({
+    b"c", b"continue", b"dangerously-skip-permissions",
+    b"disable-slash-commands", b"new-project", b"remote-agent", b"sandbox",
+})
 _CODEX_VALUE_OPTIONS = frozenset({
     b"-c", b"--config", b"--enable", b"--disable", b"--remote",
     b"--remote-auth-token-env", b"-i", b"--image", b"-m", b"--model",
@@ -28,6 +40,44 @@ _CODEX_SWITCHES = frozenset({
     b"--worktree", b"--search", b"--no-alt-screen", b"--no-daemon", b"--cloud",
     b"-h", b"--help", b"-V", b"--version",
 })
+
+
+def _agy_one_shot(parts: list[bytes]) -> bool:
+    """Recognize non-streaming headless ``agy`` print invocations."""
+    arguments = iter(parts)
+    print_mode = False
+    for argument in arguments:
+        if argument == b"--":
+            break
+        if not argument.startswith(b"-") or argument == b"-":
+            break  # Subcommands such as acp and remote-control end top-level flags.
+        option, separator, value = argument.partition(b"=")
+        flag = option.removeprefix(b"--") if option.startswith(b"--") else option[1:]
+        if not flag or flag.startswith(b"-"):
+            return False
+        if flag in _AGY_NON_WORK_SWITCHES:
+            return False
+        if flag in _AGY_PRINT_OPTIONS:
+            if not separator:
+                value = next(arguments, b"")
+                if not value:
+                    return False
+            elif not value:
+                return False
+            print_mode = True
+        elif flag in _AGY_VALUE_OPTIONS:
+            if not separator:
+                supplied = next(arguments, None)
+                if supplied is None:
+                    return False
+                value = supplied
+            if flag == b"input-format" and value != b"text":
+                return False  # stream-json keeps stdin open across idle waits.
+        elif flag in _AGY_SWITCHES:
+            continue
+        else:
+            return False
+    return print_mode
 
 
 def _one_shot(process: Path, name: str) -> bool:
@@ -44,6 +94,8 @@ def _one_shot(process: Path, name: str) -> bool:
     arguments = iter(parts)
     if name == "claude":
         return any(argument in {b"-p", b"--print"} for argument in arguments)
+    if name == "agy":
+        return _agy_one_shot(parts)
     if name != "codex":
         return next(arguments, b"") == b"run"
     for argument in arguments:

@@ -1037,8 +1037,11 @@ class WebPanelRenderingTest(unittest.TestCase):
         config = _config(system_type="agent_vm_lite", agent_tools=["antigravity", "claude"],
                          web_interfaces=["t3code"])
         features = build_web_panel_manifest(config, ["agent-vm.local"])["features"]
-        self.assertEqual(features["agent_tools"], ["claude"])
+        self.assertEqual(features["agent_tools"], ["claude", "antigravity"])
         self.assertTrue(features["t3code"])
+        with patch.object(config, "selected_agent_tools", return_value=["claude", "antigravity", "other"]):
+            filtered = build_web_panel_manifest(config, ["agent-vm.local"])["features"]
+        self.assertEqual(filtered["agent_tools"], ["claude", "antigravity"])
 
 
     def test_homebox_probe_uses_only_the_local_status_endpoint(self) -> None:
