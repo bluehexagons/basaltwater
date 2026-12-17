@@ -62,7 +62,8 @@ class CPUQualificationTests(unittest.TestCase):
                     {"pts_time": str(t)} for t in (0, .04, .16)]}).encode(), b"")
             if args[-1] == "pipe:1":
                 size = 1 if fault == "frame_size" else 320 * 180 * 3
-                return subprocess.CompletedProcess(args, 0, b"\0" * size, b"")
+                byte = b"\x14" if fault == "boundary" and args[args.index("-i") + 1].endswith("trimmed.mp4") else b"\0"
+                return subprocess.CompletedProcess(args, 0, byte * size, b"")
             Path(args[-1]).write_bytes(b"synthetic source")
             return subprocess.CompletedProcess(args, 0, b"", b"")
 
@@ -130,8 +131,8 @@ class CPUQualificationTests(unittest.TestCase):
     def test_invalid_evidence_never_produces_a_qualification_report(self):
         for optimization in (0, 1, 2):
             for fault, message in (("fade", "fade-in"), ("frame_size", "frame size"),
-                                   ("duration", "duration mismatch"), ("deadline", "Deadline probe"),
-                                   ("no_decoder", "active decoder"), ("cancel_status", "cancelled manifest"),
-                                   ("decoder_survived", "Decoder survived")):
+                                   ("boundary", "boundary error"), ("duration", "duration mismatch"),
+                                   ("deadline", "Deadline probe"), ("no_decoder", "active decoder"),
+                                   ("cancel_status", "cancelled manifest"), ("decoder_survived", "Decoder survived")):
                 with self.subTest(optimization=optimization, fault=fault), self.assertRaisesRegex(RuntimeError, message):
                     self.run_qualification(optimization, fault)

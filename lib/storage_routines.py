@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import bisect
 import hashlib
 import json
 import math
 import os
-from pathlib import Path
 
 from lib.samba_accounts import HEX_ID, HEX_REVISION
-from lib.validation import validate_backup_specs, validate_filesystem_path, validate_scrub_specs, validate_sync_specs
+from lib.validation import (
+    has_control_characters, validate_backup_specs, validate_filesystem_path,
+    validate_scrub_specs, validate_sync_specs,
+)
 
 ROUTINE_HELPER = "/opt/basaltwater/sync/routine_job.py"
 ROUTINE_STATE = "/var/lib/basaltwater-privilege-broker/storage-routine.json"
@@ -17,6 +20,20 @@ ROUTINE_UNIT = "basaltwater-storage-routine.service"
 ROUTINE_TIMEOUT = 6 * 60 * 60
 MAX_ROUTINES = 256
 SPEC_FIELDS = {"sync": "sync_specs", "backup": "backup_specs", "scrub": "scrub_specs"}
+
+
+def _path_is_relative_to(path: str, base: str) -> bool:
+    """Return True when normalized absolute non-root ``path`` equals or lies inside ``base``."""
+    return path == base or path.startswith(base + "/")
+
+
+def _disjoint_prefix_index(sorted_prefixes: list[str], candidate: str) -> int | None:
+    """Return insertion index for ``candidate`` (ending in ``/``), or None if it overlaps."""
+    index = bisect.bisect_left(sorted_prefixes, candidate)
+    if (index > 0 and candidate.startswith(sorted_prefixes[index - 1])
+            or index < len(sorted_prefixes) and sorted_prefixes[index].startswith(candidate)):
+        return None
+    return index
 
 
 def _endpoints(kind: str, spec: list[str] | tuple[str, ...]) -> tuple[str, str]:
@@ -72,12 +89,12 @@ def validate_routine(value: object) -> dict:
     for path in spec[:2]:
         if (not path or len(path) > 512 or not os.path.isabs(path) or path == "/"
                 or path.startswith("//") or os.path.normpath(path) != path
-                or any(ord(character) < 32 or ord(character) == 127 for character in path)):
+                or has_control_characters(path)):
             raise ValueError("Routine paths must be normalized absolute directories, up to 512 characters")
         validate_filesystem_path(path)
     if kind == "scrub":
         validate_scrub_specs([spec])
-        if Path(spec[0]).is_relative_to(Path(spec[1])):
+        if _path_is_relative_to(spec[0], spec[1]):
             raise ValueError("Parity storage cannot equal or contain its scrub root")
     else:
         validate_sync_specs([spec])
@@ -91,7 +108,7 @@ def configured_routines(saved: dict, paused: set[str]) -> list[dict]:
         raise ValueError("Routine management needs a complete inventory of up to 256 routines")
     validate_unique_routine_endpoints(saved)
     rows = []
-    parity = []
+    parity: list[str] = []
     for kind, key in SPEC_FIELDS.items():
         declarations = saved.get(key)
         if declarations is None:
@@ -105,16 +122,17 @@ def configured_routines(saved: dict, paused: set[str]) -> list[dict]:
             identifier = routine_identity(kind, spec)
             row = validate_routine({"kind": kind, "spec": spec, "paused": identifier in paused})
             if kind == "scrub":
-                database = Path(spec[1])
-                if any(database.is_relative_to(previous) or previous.is_relative_to(database) for previous in parity):
+                database = spec[1] + "/"
+                index = _disjoint_prefix_index(parity, database)
+                if index is None:
                     raise ValueError("Scrub routines need separate parity directories")
-                parity.append(database)
+                parity.insert(index, database)
             rows.append(row)
-    for row in rows:
-        if row["kind"] != "scrub":
-            destination = Path(row["spec"][1])
-            if any(destination.is_relative_to(database) or database.is_relative_to(destination) for database in parity):
-                raise ValueError("Mirror destinations cannot overlap parity storage")
+    if parity:
+        for row in rows:
+            if row["kind"] != "scrub":
+                if _disjoint_prefix_index(parity, row["spec"][1] + "/") is None:
+                    raise ValueError("Mirror destinations cannot overlap parity storage")
     return rows
 
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from operator import sub
 import os
 from pathlib import Path
 import resource
@@ -94,7 +95,7 @@ def qualify(output: str) -> dict:
     for left, left_time, right, right_time in ((source, 1, trimmed, 0), (source, 2.95, trimmed, 1.95),
                                               (trimmed, 0, delivery, 2)):
         a, b = decoded_frame(left, left_time), decoded_frame(right, right_time)
-        error = sum(abs(x - y) for x, y in zip(a, b)) / len(a)
+        error = 0.0 if a == b else sum(map(abs, map(sub, a, b))) / len(a)
         require(error < 10, f"Decoded boundary error exceeds limit: {error}")
         boundary_errors.append(error)
     malformed = root / "malformed.mp4"

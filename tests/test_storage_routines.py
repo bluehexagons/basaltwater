@@ -67,6 +67,33 @@ class RoutineContractTests(unittest.TestCase):
             with self.subTest(saved=saved), self.assertRaises(ValueError):
                 configured_routines(saved, set())
 
+    def test_overlap_checks_distinguish_sibling_prefixes_from_nested_directories(self):
+        disjoint = {
+            "scrub_specs": [
+                ["/src/0", "/parity-a", "10%", "weekly"],
+                ["/src/1", "/parity.a", "10%", "weekly"],
+                ["/src/2", "/parity", "10%", "weekly"],
+                ["/src/3", "/parity0", "10%", "weekly"],
+                ["/src/4", "/parity_a", "10%", "weekly"],
+            ],
+            "sync_specs": [
+                ["/data/0", "/parity-b", "daily"],
+                ["/data/1", "/parity.b", "daily"],
+                ["/data/2", "/parity_b", "daily"],
+            ],
+        }
+        self.assertEqual(len(configured_routines(disjoint, set())), 8)
+        overlapping = [
+            {"scrub_specs": [["/src/0", "/parity/sub", "10%", "weekly"], ["/src/1", "/parity", "10%", "weekly"]]},
+            {"scrub_specs": [["/src/0", "/parity-a", "10%", "weekly"], ["/src/1", "/parity", "10%", "weekly"], ["/src/2", "/parity/sub", "10%", "weekly"]]},
+            {"scrub_specs": [["/src/0", "/parity", "10%", "weekly"]], "sync_specs": [["/data/0", "/parity", "daily"]]},
+            {"scrub_specs": [["/src/0", "/parity/sub", "10%", "weekly"]], "sync_specs": [["/data/0", "/parity", "daily"]]},
+            {"scrub_specs": [["/src/0", "/parity-a", "10%", "weekly"], ["/src/1", "/parity/sub", "10%", "weekly"]], "backup_specs": [["/data/0", "/parity/sub/deep", "daily"]]},
+        ]
+        for saved in overlapping:
+            with self.subTest(saved=saved), self.assertRaises(ValueError):
+                configured_routines(saved, set())
+
     def test_colon_paths_keep_distinct_routine_and_history_keys(self):
         mirrors = [["/a:/b", "/c", "daily"], ["/a", "/b:/c", "daily"]]
         scrubs = [["/data:/root", "/parity", "10%", "weekly"], ["/data", "/root:/parity", "10%", "weekly"]]

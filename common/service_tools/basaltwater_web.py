@@ -7,7 +7,7 @@ import argparse
 from contextlib import contextmanager
 from datetime import datetime
 import fcntl
-from functools import wraps
+from functools import lru_cache, wraps
 import grp
 import hashlib
 import http.client
@@ -134,8 +134,10 @@ def _serialized_mutation(function):
     return locked
 
 
-def _parser() -> argparse.ArgumentParser:
+@lru_cache(maxsize=2)
+def _cached_parser(prog: str) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
+        prog=prog,
         description="Manage the basaltwater HTTPS publishing gateway",
     )
     commands = parser.add_subparsers(dest="command", required=True)
@@ -319,6 +321,10 @@ def _parser() -> argparse.ArgumentParser:
     preview_prune.add_argument("--yes", action="store_true")
     preview_prune.add_argument("--json", action="store_true")
     return parser
+
+
+def _parser() -> argparse.ArgumentParser:
+    return _cached_parser(os.path.basename(sys.argv[0]))
 
 
 def _validate_name(value: str, label: str = "name") -> str:
