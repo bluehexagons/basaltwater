@@ -18,25 +18,75 @@ EXCLUDED = {".git", ".venv", "build", "dist", "artifacts", "__pycache__",
 DEV_MODULES = ("aiohttp", "build", "coverage", "argcomplete")
 
 
+_PARALLEL_COMPILE_THRESHOLD = 64
+_PARALLEL_COMPILE_MAX_WORKERS = 8
+
+
+def _available_cpus() -> int:
+    try:
+        return max(1, len(os.sched_getaffinity(0)))
+    except (AttributeError, OSError):
+        return max(1, os.cpu_count() or 1)
+
+
+def _compile_file(path: str) -> str | None:
+    try:
+        py_compile.compile(path, doraise=True)
+    except (OSError, py_compile.PyCompileError) as exc:
+        return str(exc)
+    return None
+
+
+def _compile_sequential(paths: list[str]) -> str | None:
+    for path in paths:
+        error = _compile_file(path)
+        if error is not None:
+            return error
+    return None
+
+
+def _compile_paths(paths: list[str]) -> str | None:
+    workers = min(_PARALLEL_COMPILE_MAX_WORKERS, _available_cpus())
+    if len(paths) < _PARALLEL_COMPILE_THRESHOLD or workers <= 1:
+        return _compile_sequential(paths)
+    from concurrent.futures import ProcessPoolExecutor
+
+    chunksize = max(1, min(64, len(paths) // (workers * 4)))
+    try:
+        executor = ProcessPoolExecutor(max_workers=workers)
+    except OSError:
+        return _compile_sequential(paths)
+    try:
+        for error in executor.map(_compile_file, paths, chunksize=chunksize):
+            if error is not None:
+                return error
+    finally:
+        executor.shutdown(wait=True, cancel_futures=True)
+    return None
+
+
 def compile_sources(root: Path) -> int:
     """Compile maintained Python, without entering dependency trees or symlinks."""
-    count = 0
+    paths: list[str] = []
     try:
         for directory, dirs, files in os.walk(root, onerror=_raise_walk_error):
-            parent = Path(directory)
             dirs[:] = sorted(name for name in dirs
                              if name not in EXCLUDED and not name.endswith(".egg-info")
-                             and not (parent / name).is_symlink()
-                             and not (parent / name / "pyvenv.cfg").exists())
+                             and not os.path.islink(os.path.join(directory, name))
+                             and not os.path.exists(os.path.join(directory, name, "pyvenv.cfg")))
             for name in sorted(files):
-                path = parent / name
-                if path.suffix == ".py" and not path.is_symlink():
-                    py_compile.compile(str(path), doraise=True)
-                    count += 1
-    except (OSError, py_compile.PyCompileError) as exc:
+                if name.endswith(".py"):
+                    path = os.path.join(directory, name)
+                    if not os.path.islink(path):
+                        paths.append(path)
+    except OSError as exc:
         print(f"Python compilation failed: {exc}", file=sys.stderr)
         return 1
-    print(f"Compiled {count} maintained Python files")
+    error = _compile_paths(paths)
+    if error is not None:
+        print(f"Python compilation failed: {error}", file=sys.stderr)
+        return 1
+    print(f"Compiled {len(paths)} maintained Python files")
     return 0
 
 
