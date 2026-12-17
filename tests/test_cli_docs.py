@@ -223,6 +223,18 @@ class CliDocumentationTests(unittest.TestCase):
             wide = parser.format_help()
         self.assertIn("demo", narrow)
         self.assertIn("demo", wide)
+        sentinel_file = StringIO()
+        with patch.object(argparse.ArgumentParser, "_get_formatter", return_value="fmt") as base_fmt:
+            self.assertEqual(parser._get_formatter(file=sentinel_file), "fmt")
+        base_fmt.assert_called_once_with(file=sentinel_file)
+        import basaltwater
+        root = basaltwater._RootArgumentParser(prog="basaltw")
+        with (
+            patch.object(basaltwater, "_build_basaltwater_epilog", return_value="epilog"),
+            patch.object(argparse.ArgumentParser, "format_help", return_value="rendered") as base_help,
+        ):
+            self.assertEqual(root.format_help(formatter="fmt"), "rendered")
+        base_help.assert_called_once_with(formatter="fmt")
 
         calls: list[tuple[str | None, str]] = []
 

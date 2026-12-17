@@ -443,10 +443,10 @@ class _LazySubParsersAction(LazySubParsersAction):
 
 
 class _RootArgumentParser(FastArgumentParser):
-    def format_help(self) -> str:
+    def format_help(self, *args, **kwargs) -> str:
         if self.epilog is None:
             self.epilog = _build_basaltwater_epilog()
-        return super().format_help()
+        return super().format_help(*args, **kwargs)
 
 
 class _VersionAction(argparse.Action):

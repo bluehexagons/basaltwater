@@ -72,10 +72,15 @@ class FastArgumentParser(argparse.ArgumentParser):
         finally:
             self._checking_argument = False
 
-    def _get_formatter(self) -> argparse.HelpFormatter:
-        if self._checking_argument and self.formatter_class._format_args is argparse.HelpFormatter._format_args:
+    def _get_formatter(self, *args: Any, **kwargs: Any) -> argparse.HelpFormatter:
+        if (
+            self._checking_argument
+            and not args
+            and not kwargs
+            and self.formatter_class._format_args is argparse.HelpFormatter._format_args
+        ):
             return _VALIDATION_FORMATTER
-        return super()._get_formatter()
+        return super()._get_formatter(*args, **kwargs)
 
 
 class LazySubParsersProxy:
@@ -109,6 +114,8 @@ class LazySubParsersProxy:
     def add_parser(self, name: str, *, deprecated: bool = False, **kwargs: Any) -> argparse.ArgumentParser:
         if kwargs.get("prog") is None:
             kwargs["prog"] = f"{self._action._prog_prefix} {name}"
+        if kwargs.get("color") is None and hasattr(self._action, "_color"):
+            kwargs["color"] = self._action._color
         aliases = kwargs.pop("aliases", ())
         kwargs.pop("help", None)
         parser = self._parser_class(**kwargs)
