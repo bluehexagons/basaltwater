@@ -26,6 +26,10 @@ function Read-NativeWebhookTarget([string]$Protected) {
     }
 }
 
+function Read-NativeWebhookTargets([string]$Protected) {
+    foreach ($link in $Protected.Split(',')) { Read-NativeWebhookTarget $link }
+}
+
 function ConvertTo-NativeWebhookTarget([string]$Value) {
     $uri = $null
     if ($Value.Length -gt 4096 -or $Value -notmatch '\Ahttps?://' -or $Value -match '[\x00-\x20\x7f\\]' -or
@@ -51,7 +55,6 @@ function Send-NativeSetupWebhook($State, [ValidateSet('complete','failed','resta
     if ($level -eq 'off' -or ($level -in @('warning','error') -and $Outcome -eq 'complete') -or
         ($level -eq 'error' -and $Outcome -eq 'restart-required')) { return }
     try {
-        $target = Read-NativeWebhookTarget $State.ProtectedWebhook
         if (-not ('Basaltwater.WindowsWebhook' -as [type])) {
             Add-Type -Path (Join-Path $PSScriptRoot 'WindowsWebhook.cs') -ErrorAction Stop 2>$null
         }
@@ -70,10 +73,22 @@ function Send-NativeSetupWebhook($State, [ValidateSet('complete','failed','resta
                 what_happened = $message; suggested_actions = @(); details = '' }
             data = @{ platform = 'windows'; profile = 'agent_windows'; revision = $State.Revision; phase = $Outcome }
         } | ConvertTo-Json -Depth 5 -Compress
-        $response = [Basaltwater.WindowsWebhook]::Send($target.Url, $target.Token, $target.CaHash, $id, $payload)
-        if ($response -ge 200 -and $response -lt 300) { Write-Host '  Setup webhook delivered.' }
-        else { Write-Host "  [WARNING] Setup webhook was rejected (HTTP $response)." }
     } catch {
-        Write-Host '  [WARNING] Setup webhook could not be delivered. Check the saved link, network and certificate.'
+        Write-Host '  [WARNING] Setup webhook delivery is unavailable.'
+        return
+    }
+    $index = 0
+    $links = $State.ProtectedWebhook.Split(',')
+    foreach ($link in $links) {
+        $index++
+        $label = if ($links.Count -eq 1) { 'Setup webhook' } else { "Setup webhook $index of $($links.Count)" }
+        try {
+            $target = Read-NativeWebhookTarget $link
+            $response = [Basaltwater.WindowsWebhook]::Send($target.Url, $target.Token, $target.CaHash, $id, $payload)
+            if ($response -ge 200 -and $response -lt 300) { Write-Host "  $label delivered." }
+            else { Write-Host "  [WARNING] $label was rejected (HTTP $response)." }
+        } catch {
+            Write-Host "  [WARNING] $label could not be delivered. Check the saved link, network and certificate."
+        }
     }
 }

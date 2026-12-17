@@ -398,12 +398,13 @@ function Watch-NativeRefresh($Id) { Write-Host 'fixture live setup output'; retu
         $forwarded = Get-Content -LiteralPath $env:BASALTWATER_TEST_CAPTURE -Raw | ConvertFrom-Json
         Assert-True (($forwarded -join ' ') -ceq '-Profile agent_windows -Resume -UpdateSource -AgentTool codex,claude,opencode,antigravity') 'Detached provider switches changed the worker arguments'
         $link = 'https://panel.example.invalid/api/v1/notifications#fixture_webhook_token_012345678901'
-        $output = & (Join-Path $bin 'basaltw.exe') refresh --detach --json --notify webhook $link --notification-level error | Out-String
-        Assert-True ($LASTEXITCODE -eq 0 -and ($output | ConvertFrom-Json).ok -and $output -notmatch 'panel\.example|fixture_webhook') 'Refresh could not submit or exposed a webhook'
+        $otherLink = 'https://hooks.example.invalid/setup?groups=one,two'
+        $output = & (Join-Path $bin 'basaltw.exe') refresh --detach --json --notify webhook $link --notify webhook $otherLink --notification-level error | Out-String
+        Assert-True ($LASTEXITCODE -eq 0 -and ($output | ConvertFrom-Json).ok -and $output -notmatch 'panel\.example|hooks\.example|fixture_webhook') 'Refresh could not submit or exposed a webhook'
         $capture = Get-Content -LiteralPath $env:BASALTWATER_TEST_CAPTURE -Raw
         $forwarded = $capture | ConvertFrom-Json
-        Assert-True (($forwarded -join ' ') -match '-NotificationLevel error -ProtectedWebhook [a-f0-9]+\z' -and
-            $capture -notmatch 'panel\.example|fixture_webhook') 'Refresh passed a plaintext webhook to the worker'
+        Assert-True (($forwarded -join ' ') -match '-NotificationLevel error -ProtectedWebhook [a-f0-9]+,[a-f0-9]+\z' -and
+            $capture -notmatch 'panel\.example|hooks\.example|fixture_webhook') 'Refresh lost a destination or passed a plaintext webhook to the worker'
         $output = & $launcher refresh --follow fixture | Out-String
         Assert-True ($LASTEXITCODE -eq 23 -and $output -match 'fixture live setup output') 'Existing-job follow lost output or result'
     } finally { Set-Content -LiteralPath $receiptPath -Value $receiptText -Encoding UTF8 }

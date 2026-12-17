@@ -16,7 +16,10 @@ function Write-NativeRefreshReceipt($Receipt, [switch]$Initial) {
         New-Item -ItemType Directory -Path $pending -ErrorAction Stop | Out-Null
         $staged = Join-Path $pending 'receipt.json'
         try {
-            $Receipt | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $staged -Encoding UTF8 -ErrorAction Stop
+            $json = $Receipt | ConvertTo-Json -Depth 5
+            # Leave room for the BOM and line ending written by Set-Content.
+            if ([Text.Encoding]::UTF8.GetByteCount($json) -gt 131064) { throw 'Refresh options exceed the job receipt limit.' }
+            Set-Content -LiteralPath $staged -Value $json -Encoding UTF8 -ErrorAction Stop
             [IO.Directory]::Move($pending, $directory)
         } catch {
             Remove-Item -LiteralPath $staged -Force -ErrorAction SilentlyContinue
@@ -149,8 +152,9 @@ function ConvertTo-NativeRefreshOptions([string[]]$Arguments) {
         } else { throw "Invalid refresh option: $name" }
     }
     if ($options.Profile -ne 'agent_windows' -or -not $options.Resume) { throw 'Refresh requires the saved native profile' }
-    if ($options.ContainsKey('ProtectedWebhook') -and $options.ProtectedWebhook -notmatch '\A[0-9a-f]{2,20000}\z') {
-        throw 'Invalid protected webhook link.'
+    if ($options.ContainsKey('ProtectedWebhook') -and
+        @($options.ProtectedWebhook.Split(',') | Where-Object { $_ -notmatch '\A[0-9a-f]{2,20000}\z' }).Count) {
+        throw 'Invalid protected webhook links.'
     }
     if ($options.ContainsKey('NotificationLevel') -and $options.NotificationLevel -notin @('verbose','normal','warning','error','off')) {
         throw 'Invalid notification level.'

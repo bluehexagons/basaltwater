@@ -22,55 +22,68 @@ function New-WebhookFixtureCertificate([string]$Address) {
     } finally { $key.Dispose() }
 }
 
-function Test-WebhookFixture([bool]$NameMatches, [int]$ResponseCode) {
+function Test-WebhookFixture([bool]$NameMatches, [int[]]$ResponseCodes) {
     $ip = if ($NameMatches) { '127.0.0.1' } else { '127.0.0.2' }
     $certificate = New-WebhookFixtureCertificate $ip
     $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
     $listener.Start()
     $job = $null
     try {
-        $job = Start-ThreadJob -ArgumentList $listener, $certificate, $ResponseCode, $NameMatches -ScriptBlock {
-            param($Listener, $Certificate, $ResponseCode, $NameMatches)
-            $client = $Listener.AcceptTcpClient()
-            $client.ReceiveTimeout = 12000
-            $stream = [Net.Security.SslStream]::new($client.GetStream())
-            try {
-                try { $stream.AuthenticateAsServer($Certificate) }
-                catch { return }
-                $reader = [IO.StreamReader]::new($stream, [Text.Encoding]::UTF8, $false, 1024, $true)
+        $job = Start-ThreadJob -ArgumentList $listener, $certificate, $ResponseCodes, $NameMatches -ScriptBlock {
+            param($Listener, $Certificate, $ResponseCodes, $NameMatches)
+            foreach ($status in $ResponseCodes) {
+                $client = $Listener.AcceptTcpClient()
+                $client.ReceiveTimeout = 12000
+                $stream = [Net.Security.SslStream]::new($client.GetStream())
                 try {
-                    $headers = @{}
-                    try { $requestLine = $reader.ReadLine() }
-                    catch { if (-not $NameMatches) { return }; throw }
-                    if (-not $requestLine) { return }
-                    while ($line = $reader.ReadLine()) {
-                        $name, $value = $line.Split(':', 2)
-                        $headers[$name] = $value.Trim()
-                    }
-                    $body = [char[]]::new([int]$headers['Content-Length'])
-                    $count = $reader.ReadBlock($body, 0, $body.Length)
-                    $response = "HTTP/1.1 $ResponseCode Fixture" + [string][char]13 + [char]10
-                    $response += "Location: /redirected" + [string][char]13 + [char]10
-                    $response += "Content-Length: 0" + ([string][char]13 + [char]10) * 2
-                    $bytes = [Text.Encoding]::ASCII.GetBytes($response)
-                    $stream.Write($bytes, 0, $bytes.Length)
-                    [pscustomobject]@{ Request = $requestLine; Headers = $headers; Payload = (-join $body[0..($count-1)] | ConvertFrom-Json) }
-                } finally { $reader.Dispose() }
-            } finally { $stream.Dispose(); $client.Dispose() }
+                    try { $stream.AuthenticateAsServer($Certificate) }
+                    catch { return }
+                    $reader = [IO.StreamReader]::new($stream, [Text.Encoding]::UTF8, $false, 1024, $true)
+                    try {
+                        $headers = @{}
+                        try { $requestLine = $reader.ReadLine() }
+                        catch { if (-not $NameMatches) { return }; throw }
+                        if (-not $requestLine) { return }
+                        while ($line = $reader.ReadLine()) {
+                            $name, $value = $line.Split(':', 2)
+                            $headers[$name] = $value.Trim()
+                        }
+                        $body = [char[]]::new([int]$headers['Content-Length'])
+                        $count = $reader.ReadBlock($body, 0, $body.Length)
+                        $crlf = [string][char]13 + [char]10
+                        $response = "HTTP/1.1 $status Fixture" + $crlf + "Location: /redirected" + $crlf + "Content-Length: 0" + $crlf * 2
+                        $bytes = [Text.Encoding]::ASCII.GetBytes($response)
+                        $stream.Write($bytes, 0, $bytes.Length)
+                        [pscustomobject]@{ Request = $requestLine; Headers = $headers; Payload = (-join $body[0..($count-1)] | ConvertFrom-Json) }
+                    } finally { $reader.Dispose() }
+                } finally { $stream.Dispose(); $client.Dispose() }
+            }
         }
         $token = 'fixture_token_' + ('x' * 32)
         $link = "https://127.0.0.1:$($listener.LocalEndpoint.Port)/api/v1/notifications#$token"
         $protected = Protect-NativeWebhook $link
+        if ($ResponseCodes.Count -eq 2) {
+            $first = "https://127.0.0.1:$($listener.LocalEndpoint.Port)/webhook?groups=one,two"
+            $protected = (Protect-NativeWebhook $first) + ',' + $protected
+        }
         Assert-True ($protected -notmatch 'fixture_token|127\.0\.0\.1') 'Webhook link was not encrypted'
         $state = [pscustomobject]@{ ProtectedWebhook = $protected; Revision = 'a' * 40 }
         $report = Send-NativeSetupWebhook $state failed 6>&1 | Out-String
         Assert-True ($report -notmatch 'fixture_token|127\.0\.0\.1') 'Webhook result exposed the receiver or bearer token'
         Assert-True ([bool](Wait-Job -Job $job -Timeout 14)) 'Loopback receiver did not settle'
         $delivery = Receive-Job -Job $job
+        if ($ResponseCodes.Count -eq 2) {
+            Assert-True ($delivery.Count -eq 2 -and $report -match 'webhook 1 of 2.*HTTP 503' -and
+                $report -match 'webhook 2 of 2 delivered') 'A failed destination prevented the next delivery'
+            Assert-True ($delivery[0].Request -ceq 'POST /webhook?groups=one,two HTTP/1.1' -and
+                -not $delivery[0].Headers.ContainsKey('Authorization') -and
+                $delivery[0].Payload.event.id -eq $delivery[1].Payload.event.id) 'Deliveries lost URL data, isolated credentials or event identity'
+            $delivery = $delivery[1]
+        }
         if (-not $NameMatches) {
             Assert-True (-not $delivery -and $report -match 'could not be delivered') 'A self-signed certificate with the wrong hostname was accepted'
         } else {
-            $expected = if ($ResponseCode -eq 204) { 'Setup webhook delivered' } else { "HTTP $ResponseCode" }
+            $expected = if ($ResponseCodes[-1] -eq 204) { 'Setup webhook.*delivered' } else { "HTTP $($ResponseCodes[-1])" }
             Assert-True ($report -match $expected -and $delivery) "Webhook result did not report the HTTP outcome: $report"
             Assert-True ($delivery.Request -eq 'POST /api/v1/notifications HTTP/1.1' -and
                 $delivery.Headers.Authorization -ceq "Bearer $token") 'Panel bearer fragment or authorization was mishandled'
@@ -88,6 +101,7 @@ function Test-WebhookFixture([bool]$NameMatches, [int]$ResponseCode) {
 Test-WebhookFixture $true 204
 Test-WebhookFixture $true 302
 Test-WebhookFixture $false 204
+Test-WebhookFixture $true 503,204
 foreach ($level in @('off','warning','error')) {
     $state = [pscustomobject]@{ ProtectedWebhook = 'invalid'; NotificationLevel = $level }
     Assert-True (-not (Send-NativeSetupWebhook $state complete 6>&1)) "Notification level $level leaked a success event"

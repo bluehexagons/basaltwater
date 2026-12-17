@@ -44,7 +44,7 @@ param(
     [switch]$Claude,
     [switch]$OpenCode,
     [switch]$Antigravity,
-    [string]$NotifyWebhook,
+    [string[]]$NotifyWebhook,
     [ValidateSet('verbose','normal','warning','error','off')][string]$NotificationLevel,
     [string]$ProtectedWebhook
 )
@@ -55,19 +55,26 @@ if ($PSBoundParameters.ContainsKey('NotifyWebhook')) {
     if ($Profile -ne 'agent_windows' -or $PSBoundParameters.ContainsKey('ProtectedWebhook')) {
         throw 'NotifyWebhook requires the native Windows profile and cannot be combined with ProtectedWebhook.'
     }
-    if (-not $NotifyWebhook -or $NotifyWebhook.Length -gt 4096) { throw 'Enter a webhook URL or use NotifyWebhook with a dash for hidden input.' }
-    $webhookInput = if ($NotifyWebhook -eq '-') { Read-Host 'Webhook URL or panel sender link' -AsSecureString }
-        else { ConvertTo-SecureString $NotifyWebhook -AsPlainText -Force }
-    if (-not $webhookInput) { throw 'Enter a webhook URL.' }
-    try {
-        if (-not $webhookInput.Length -or $webhookInput.Length -gt 4096) { throw 'Enter a webhook URL of at most 4096 characters.' }
-        $ProtectedWebhook = ConvertFrom-SecureString $webhookInput -ErrorAction Stop
-    } finally { $webhookInput.Dispose() }
+    if (-not $NotifyWebhook) { throw 'Enter a webhook URL or use NotifyWebhook with a dash for hidden input.' }
+    $protectedLinks = foreach ($link in $NotifyWebhook) {
+        if (-not $link -or $link.Length -gt 4096) { throw 'Enter a webhook URL of at most 4096 characters.' }
+        $webhookInput = if ($link -eq '-') { Read-Host 'Webhook URL or panel sender link' -AsSecureString }
+            else { ConvertTo-SecureString $link -AsPlainText -Force }
+        if (-not $webhookInput) { throw 'Enter a webhook URL.' }
+        try {
+            if (-not $webhookInput.Length -or $webhookInput.Length -gt 4096) { throw 'Enter a webhook URL of at most 4096 characters.' }
+            ConvertFrom-SecureString $webhookInput -ErrorAction Stop
+        } finally { $webhookInput.Dispose() }
+    }
+    # The native -File boundary accepts one argument. Commas separate ciphertext
+    # only, so commas inside URLs and credentials survive unchanged.
+    $ProtectedWebhook = $protectedLinks -join ','
     $null = $PSBoundParameters.Remove('NotifyWebhook')
     $PSBoundParameters['ProtectedWebhook'] = $ProtectedWebhook
 }
-if ($PSBoundParameters.ContainsKey('ProtectedWebhook') -and $ProtectedWebhook -notmatch '\A[0-9a-f]{2,20000}\z') {
-    throw 'Invalid protected webhook link.'
+if ($PSBoundParameters.ContainsKey('ProtectedWebhook') -and
+    @($ProtectedWebhook.Split(',') | Where-Object { $_ -notmatch '\A[0-9a-f]{2,20000}\z' }).Count) {
+    throw 'Invalid protected webhook links.'
 }
 
 function Invoke-InstallerScriptBlock([string]$Text, [Collections.IDictionary]$Options) {
@@ -247,14 +254,26 @@ function Assert-NativeSourceOptions([string]$source, $selection) {
 }
 
 function Set-InstallerWebhookSelection([string]$source, $selection) {
-    if (-not ($webhookSelected -or $notificationLevelSelected)) { return }
+    $links = if ($webhookSelected) { $ProtectedWebhook }
+        elseif ($selection.PSObject.Properties['ProtectedWebhook']) { $selection.ProtectedWebhook }
+    $multiple = $links -and $links.Contains(',')
+    if (-not ($webhookSelected -or $notificationLevelSelected -or $multiple)) { return }
     $helper = Join-Path $source 'windows\Webhook.Common.ps1'
     if (-not (Test-Path -LiteralPath $helper -PathType Leaf)) {
         throw 'Selected source does not support Windows webhooks. Select a newer Basaltwater revision.'
     }
-    if ($webhookSelected) {
+    if ($multiple -or $webhookSelected) {
         . $helper
-        $null = Read-NativeWebhookTarget $ProtectedWebhook
+        if ($multiple) {
+            $reader = Get-Command Read-NativeWebhookTargets -CommandType Function -ErrorAction SilentlyContinue
+            if (-not $reader -or $reader.ScriptBlock.File -ne $helper) {
+                throw 'Selected source does not support multiple Windows webhooks. Select a newer Basaltwater revision.'
+            }
+        }
+    }
+    if ($webhookSelected) {
+        if ($multiple) { $null = Read-NativeWebhookTargets $ProtectedWebhook }
+        else { $null = Read-NativeWebhookTarget $ProtectedWebhook }
         $selection | Add-Member NoteProperty ProtectedWebhook $ProtectedWebhook -Force
     }
     if ($notificationLevelSelected) {
@@ -627,7 +646,9 @@ try {
                 $level = if ($notificationLevelSelected) { $NotificationLevel }
                     elseif ($preview.PSObject.Properties['NotificationLevel']) { $preview.NotificationLevel } else { 'normal' }
                 $configured = $webhookSelected -or ($preview.PSObject.Properties['ProtectedWebhook'] -and $preview.ProtectedWebhook)
-                Write-Host "  Setup webhook configured: $configured (notification level: $level)."
+                $count = if ($webhookSelected) { $ProtectedWebhook.Split(',').Count }
+                    elseif ($configured) { $preview.ProtectedWebhook.Split(',').Count } else { 0 }
+                Write-Host "  Setup webhook configured: $configured ($count destinations, notification level: $level)."
             }
             $nativeHelpers = Join-Path $planSource 'windows\AgentWorkstation.Common.ps1'
             if (Test-Path -LiteralPath $nativeHelpers) {

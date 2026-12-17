@@ -93,8 +93,8 @@ for a bounded log excerpt, or `refresh --cancel ID` while still queued.
 
 ## Setup webhooks
 
-The native Windows profile can send setup and refresh results to one HTTP or
-HTTPS webhook. For a Basaltwater panel, open **Notifications → Reveal full sender
+The native Windows profile can send setup and refresh results to multiple HTTP
+or HTTPS webhooks. For a Basaltwater panel, open **Notifications → Reveal full sender
 link** in the administrator panel and paste the full link at the hidden prompt.
 Add these options to the downloaded installer command.
 
@@ -102,10 +102,23 @@ Add these options to the downloaded installer command.
 -NotifyWebhook '-' -NotificationLevel normal
 ```
 
-Once the installed CLI has webhook support, configure or replace the same
-destination with `basaltw refresh --notify webhook -`. Windows protects the
-saved URL with current-user DPAPI. Use the hidden prompt for panel links to
-keep their bearer token out of shell history and process arguments.
+Pass several URLs to the installer as a PowerShell array. Each `'-'` entry
+prompts for a link in that position.
+
+```powershell
+-NotifyWebhook 'https://hooks.example.net/first','https://hooks.example.net/second'
+```
+
+On an existing installation, repeat the refresh flag for each destination.
+
+```powershell
+basaltw refresh --notify webhook 'https://hooks.example.net/first' --notify webhook 'https://hooks.example.net/second'
+```
+
+Include every destination you want to keep when supplying a list. A refresh
+without webhook flags uses the saved destinations. Windows protects saved URLs
+with current-user DPAPI. Use a dash in place of a literal link to keep its
+bearer token out of shell history and process arguments.
 `basaltw info` shows whether a webhook is configured and its delivery level.
 Use `basaltw refresh --notification-level off` to pause delivery, and set
 `normal` to resume. `warning` includes failed and restart-required setup.
@@ -119,9 +132,10 @@ public CA from port 8442 and checks its hash before the HTTPS request. See the
 [panel sender setup](../services/notifications.md#2-configure-each-sender) for
 how to confirm the hash. Redirects are rejected, and bearer links require HTTPS.
 
-During native tool setup, each result gets one delivery attempt with a
-10-second timeout. Delivery failure is reported in the setup output and leaves
-the setup result intact. Preview runs send nothing. Windows does not queue a
+During native tool setup, each qualifying result gets one delivery attempt per
+destination with a 10-second timeout per attempt. A failed delivery is reported
+in the setup output, and delivery continues to the remaining destinations.
+Preview runs send nothing. Windows does not queue a
 retry or send events from WSL setup, Scheduler dispatch failures or development
 tasks through this option.
 

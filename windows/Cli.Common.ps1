@@ -98,7 +98,8 @@ Refresh options:
   --opencode        Add OpenCode
   --antigravity     Add Google Antigravity CLI
   --agent-tool LIST Deprecated comma-separated provider list
-  --notify webhook URL  Save a setup-result webhook. Use - for hidden entry.
+  --notify webhook URL  Save setup-result webhooks. Repeat for each receiver.
+                        Use - in place of a URL for hidden entry.
   --notification-level LEVEL  verbose, normal, warning, error or off
   --game-dev        Add native game build tools, Python, Go and fnm
   --shader-tools    Add Vulkan SDK shader validation
@@ -528,7 +529,7 @@ Tokens do not prove semantic or scene validity. Input without a token keeps its 
     $values = @{ '--storage-root' = '-StorageRoot'; '--storage-drive' = '-StorageRoot'; '--channel' = '-Channel';
                  '--version' = '-Version'; '--agent-tool' = '-AgentTool'; '--notification-level' = '-NotificationLevel' }
     $providers = @()
-    $webhookUrl = $null
+    $webhookUrls = @()
     $storageSelected = $false
     for ($index = 0; $index -lt $options.Count; $index++) {
         $option = $options[$index]
@@ -542,12 +543,11 @@ Tokens do not prove semantic or scene validity. Input without a token keeps its 
             continue
         }
         if ($option -eq '--notify') {
-            if ($null -ne $webhookUrl) { throw 'Windows refresh accepts one webhook destination.' }
             if ($index + 2 -ge $options.Count -or $options[$index + 1] -ne 'webhook' -or
                 -not $options[$index + 2] -or $options[$index + 2].StartsWith('--')) {
                 throw 'Use --notify webhook URL or --notify webhook - for hidden entry.'
             }
-            $webhookUrl = $options[$index + 2]
+            $webhookUrls += $options[$index + 2]
             $index += 2
             continue
         }
@@ -593,7 +593,7 @@ Tokens do not prove semantic or scene validity. Input without a token keeps its 
     if ('-NoUpdateSource' -in $forward -and '-Version' -in $forward) {
         throw 'Choose --version or --no-update-source. A pinned revision requires a source update.'
     }
-    $notificationOptions = $null -ne $webhookUrl -or '-NotificationLevel' -in $forward
+    $notificationOptions = $webhookUrls.Count -or '-NotificationLevel' -in $forward
     $source = $null
     $stage = 'load_setup'
     $saved = Read-NativeCliSetup
@@ -602,10 +602,11 @@ Tokens do not prove semantic or scene validity. Input without a token keeps its 
         $stage = 'validation'
         $source = Get-NativeCliSource
         $installer = Join-Path $source 'install.ps1'
-        if ($null -ne $webhookUrl) {
+        if ($webhookUrls.Count) {
             . (Join-Path $source 'windows\Webhook.Common.ps1')
-            if ($webhookUrl -eq '-' -and $json) { throw 'Hidden webhook entry requires an interactive refresh without --json.' }
-            $forward += @('-ProtectedWebhook', (Protect-NativeWebhook $webhookUrl))
+            if ($webhookUrls -contains '-' -and $json) { throw 'Hidden webhook entry requires an interactive refresh without --json.' }
+            $protected = foreach ($url in $webhookUrls) { Protect-NativeWebhook $url }
+            $forward += @('-ProtectedWebhook', ($protected -join ','))
         }
     }
     if (-not $wait -and '-Plan' -notin $forward) {
@@ -619,6 +620,14 @@ Tokens do not prove semantic or scene validity. Input without a token keeps its 
         Write-Host ("Status: $($job.StatusCommand)`nLog: $($job.LogsCommand)")
         if ($detach) { return 0 }
         return Watch-NativeRefresh $job.Id
+    }
+    if ($webhookUrls.Count -gt 1) {
+        # Multiple full-length links plus their DPAPI overhead can exceed
+        # Windows' native argument length limit. Reuse the worker's typed relay.
+        . (Join-Path $source 'windows\PowerShell.Common.ps1')
+        . (Join-Path $source 'windows\Refresh.Common.ps1')
+        Invoke-NativePowerShell7Installer -Shell (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -Installer $installer -Options (ConvertTo-NativeRefreshOptions $forward)
+        return 0
     }
     $previousPreference = $ErrorActionPreference
     try {

@@ -110,19 +110,21 @@ param($Profile, [switch]$Resume, [switch]$NoUpdateSource, [switch]$NoRestartT3, 
     (Get-Content -LiteralPath $entry -Raw).Replace('param($Profile,', 'param($Profile, [switch]$ImageMagick, [switch]$RenderDoc, [switch]$ObsStudio, [switch]$Jq,') |
         Set-Content -LiteralPath $entry -Encoding UTF8
     $webhook = 'https://panel.example.invalid/api/v1/notifications#fixture_webhook_token_012345678901'
-    $preview = & ([scriptblock]::Create($safe)) -Profile agent_windows -NotifyWebhook $webhook -Plan 6>&1 | Out-String
-    Assert-True ($preview -match 'webhook configured: True' -and $preview -notmatch 'panel\.example|fixture_webhook' -and
+    $otherWebhook = 'https://hooks.example.invalid/setup?groups=one,two'
+    $preview = & ([scriptblock]::Create($safe)) -Profile agent_windows -NotifyWebhook $webhook,$otherWebhook -Plan 6>&1 | Out-String
+    Assert-True ($preview -match 'webhook configured: True \(2 destinations' -and $preview -notmatch 'panel\.example|hooks\.example|fixture_webhook' -and
         (Get-Content -LiteralPath $statePath -Raw) -ceq $before) 'Installer preview exposed or saved the webhook'
-    $output = & ([scriptblock]::Create($apply)) -Profile agent_windows -Version $revision -Claude -Antigravity -ImageMagick -RenderDoc -ObsStudio -Jq -NotifyWebhook $webhook -NotificationLevel warning 6>&1 | Out-String
+    $output = & ([scriptblock]::Create($apply)) -Profile agent_windows -Version $revision -Claude -Antigravity -ImageMagick -RenderDoc -ObsStudio -Jq -NotifyWebhook $webhook,$otherWebhook -NotificationLevel warning 6>&1 | Out-String
     & ([scriptblock]::Create($safe)) -Profile agent_windows -NoUpdateSource
     $saved = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json
     Assert-True ($saved.ImageMagick -and $saved.RenderDoc -and $saved.ObsStudio -and $saved.Jq -and $saved.Python) 'Refresh lost saved tools or utility selections'
     Assert-True (($saved.AgentTool -join ',') -ceq 'gh,codex,claude,antigravity') 'Refresh lost saved or added providers'
     . (Join-Path $source 'windows\Webhook.Common.ps1')
-    $target = Read-NativeWebhookTarget $saved.ProtectedWebhook
-    Assert-True ($saved.NotificationLevel -eq 'warning' -and
-        ($target.Url + '#' + $target.Token) -ceq $webhook -and $output -notmatch 'panel\.example|fixture_webhook' -and
-        (Get-Content -LiteralPath $statePath -Raw) -notmatch 'panel\.example|fixture_webhook') 'Downloaded installer lost or exposed webhook settings'
+    $targets = @(Read-NativeWebhookTargets $saved.ProtectedWebhook)
+    Assert-True ($saved.NotificationLevel -eq 'warning' -and $targets.Count -eq 2 -and
+        ($targets[0].Url + '#' + $targets[0].Token) -ceq $webhook -and $targets[1].Url -ceq $otherWebhook -and
+        $output -notmatch 'panel\.example|hooks\.example|fixture_webhook' -and
+        (Get-Content -LiteralPath $statePath -Raw) -notmatch 'panel\.example|hooks\.example|fixture_webhook') 'Downloaded installer lost or exposed webhook settings'
     Write-Host 'Windows installer entry tests passed.'
 } finally {
     $env:LOCALAPPDATA = $savedLocal; $env:BASALTWATER_TEST_CAPTURE = $savedCapture
