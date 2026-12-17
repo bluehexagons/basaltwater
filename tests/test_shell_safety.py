@@ -6,6 +6,7 @@ import ast
 from collections.abc import Iterator
 import os
 from pathlib import Path
+import re
 import sys
 import tempfile
 import unicodedata
@@ -27,9 +28,13 @@ def _python_sources(repo_root: Path) -> Iterator[Path]:
                 yield Path(directory) / name
 
 
+_SHELL_KEYWORD_ASSIGN_RE = re.compile(r"\bshell(?:\s|\\\r?\n|#[^\n]*\n)*=")
+
+
 def _shell_true_lines(source: str, filename: str) -> list[int]:
-    """Parse only sources that can contain a normalized shell keyword."""
-    if "shell" not in source and "shell" not in unicodedata.normalize("NFKC", source):
+    """Parse only sources that can contain a normalized shell= keyword."""
+    normalized = source if source.isascii() else unicodedata.normalize("NFKC", source)
+    if "shell" not in normalized or _SHELL_KEYWORD_ASSIGN_RE.search(normalized) is None:
         return []
     tree = ast.parse(source, filename=filename)
     return [
@@ -49,6 +54,8 @@ class TestShellSafety(unittest.TestCase):
             ("run(command, shell=True)", [1]),
             ("run(command, sℎell=True)", [1]),
             ("run(command, ｓｈｅｌｌ=True)", [1]),
+            ("run(command, shell # note\n = True)", [1]),
+            ("run(command, shell\\\n=True)", [1]),
             ("run(command, shell=False)", []),
             ("# shell=True\nmessage = 'shell=True'", []),
             ("message = '✓'\nrun(command, café=True)", []),

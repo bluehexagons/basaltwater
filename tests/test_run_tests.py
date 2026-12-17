@@ -8,6 +8,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -192,9 +193,15 @@ class TestRunTestsSuites(unittest.TestCase):
         self.assertEqual(errors, [])
 
     def test_discovery_does_not_lose_redefined_tests(self) -> None:
+        definition_re = re.compile(r"\b(?:class(?:\s|\\\r?\n)+([A-Za-z_]\w*)|def(?:\s|\\\r?\n)+(test[A-Za-z0-9_]*))")
         errors = []
         for path in sorted((run_tests._REPO_ROOT / "tests").rglob("test_*.py")):
-            tree = ast.parse(path.read_bytes(), filename=str(path))
+            source = path.read_bytes()
+            if source.isascii():
+                names = [match.group(1) or match.group(2) for match in definition_re.finditer(source.decode("ascii"))]
+                if len(names) == len(set(names)):
+                    continue
+            tree = ast.parse(source, filename=str(path))
             errors.extend(test_inventory.duplicate_definition_errors(tree, str(path.relative_to(run_tests._REPO_ROOT))))
         self.assertEqual(errors, [])
 
