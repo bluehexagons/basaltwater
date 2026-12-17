@@ -25,6 +25,7 @@ Append optional flags to the same command:
 - `-StorageDrive F:` selects a mounted NTFS drive for development caches.
 - `-Plan` previews selections without applying setup.
 - `-NoUpdateSource` reapplies the saved Basaltwater revision while still updating tools.
+- `-SkipWingetUpgrade` skips the bulk WinGet upgrade while still reconciling selected tools.
 - `-NoRestartT3` skips the T3 Code start/restart after setup.
 - `-NoReboot` reports required Windows reboots without restarting Windows.
 
@@ -42,8 +43,9 @@ packages and the Windows Installer repair cache stay in place.
 [WinGet download workflow](https://github.com/microsoft/winget-cli/blob/master/src/AppInstallerCLICore/Workflows/DownloadFlow.cpp)
 [WinGet temp paths](https://github.com/microsoft/winget-cli/blob/master/src/AppInstallerCommonCore/Runtime.cpp)
 
-Setup shows numbered phases with elapsed times. Package and installer output
-appears under the phase that ran it. `-Plan` lists the selected phases before
+Setup reports elapsed times for source staging and the numbered phases.
+Package and installer output appears under the phase that ran it.
+`-Plan` lists the selected phases before
 anything is applied. If your saved installer predates a switch, use the
 download command above with the new switches. Its preview summarizes the
 combined selections without fetching the new source. Setup checks support

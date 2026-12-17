@@ -90,6 +90,7 @@ Refresh options:
   --cancel ID       Cancel a queued refresh before setup starts
   --dry-run         Preview saved/current selections without writes or downloads
   --no-update-source   Reapply the saved Basaltwater revision; still update tools
+  --skip-winget-upgrade  Skip winget upgrade --all for this run
   --no-restart-t3      Skip the T3 Code start/restart after setup
   --no-reboot          Report required Windows reboots without rebooting
   --game-dev        Add native game build tools, Python, Go and fnm
@@ -498,7 +499,8 @@ Tokens do not prove semantic or scene validity. Input without a token keeps its 
                    '--godot' = '-Godot'; '--av-tools' = '-AvTools'; '--sunshine' = '-Sunshine'; '--node-versions' = '-NodeVersions';
                    '--imagemagick' = '-ImageMagick'; '--renderdoc' = '-RenderDoc'; '--obs-studio' = '-ObsStudio';
                    '--obs' = '-ObsStudio'; '--jq' = '-Jq';
-                   '--no-restart-t3' = '-NoRestartT3'; '--no-reboot' = '-NoReboot' }
+                   '--no-restart-t3' = '-NoRestartT3'; '--no-reboot' = '-NoReboot';
+                   '--skip-winget-upgrade' = '-SkipWingetUpgrade' }
     $values = @{ '--storage-root' = '-StorageRoot'; '--storage-drive' = '-StorageRoot'; '--channel' = '-Channel'; '--version' = '-Version' }
     $storageSelected = $false
     for ($index = 0; $index -lt $options.Count; $index++) {

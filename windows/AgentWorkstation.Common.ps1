@@ -376,7 +376,7 @@ function Invoke-NativeAgentSetup {
           [switch]$Go, [switch]$NodeVersions, [switch]$GameDev, [switch]$ShaderTools, [switch]$Godot, [switch]$Sunshine, [switch]$AvTools,
           [switch]$ImageMagick, [switch]$RenderDoc, [switch]$ObsStudio, [switch]$Jq,
           [string]$StorageRoot = '',
-          [switch]$T3CodeDesktop, [switch]$Plan)
+          [switch]$T3CodeDesktop, [switch]$SkipWingetUpgrade, [switch]$Plan)
     $selected = @('gh')
     foreach ($selection in $AgentTool) {
         foreach ($tool in $selection.Split(',') | ForEach-Object { $_.Trim().ToLowerInvariant() }) {
@@ -411,10 +411,12 @@ function Invoke-NativeAgentSetup {
     if ($StorageRoot) {
         $steps['Preparing development storage'] = { Set-NativeDevelopmentStorage $StorageRoot -Plan:$Plan }
     }
-    $steps['Updating installed Windows packages (winget upgrade --all)'] = {
+    $packageStep = if ($SkipWingetUpgrade) { 'Checking WinGet (skip bulk package upgrade)' }
+                   else { 'Updating installed Windows packages (winget upgrade --all)' }
+    $steps[$packageStep] = {
         if ($Plan) { return }
         Ensure-Winget
-        Update-WingetPackages
+        if (-not $SkipWingetUpgrade) { Update-WingetPackages }
         Update-NativePath
     }
     $steps['Configuring Git, Git Bash and GitHub CLI'] = {

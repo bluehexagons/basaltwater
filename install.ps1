@@ -36,6 +36,7 @@ param(
     [switch]$Plan,
     [switch]$UpdateSource,
     [switch]$NoUpdateSource,
+    [switch]$SkipWingetUpgrade,
     [switch]$NoRestartT3,
     [switch]$NoReboot,
     [switch]$Resume
@@ -152,6 +153,10 @@ function Get-InstallerResumeOptions([string]$source) {
     # The parent already resolved a pinned revision. Re-entry must not fetch
     # main again or recurse; older installers did not update source by default.
     if ('NoUpdateSource' -in $parameters) { $options.NoUpdateSource = $true }
+    if ($SkipWingetUpgrade) {
+        if ('SkipWingetUpgrade' -notin $parameters) { throw 'Selected source does not support SkipWingetUpgrade; select a newer Basaltwater revision.' }
+        $options.SkipWingetUpgrade = $true
+    }
     if ($NoRestartT3) {
         if ('NoRestartT3' -notin $parameters) { throw 'Selected source does not support NoRestartT3; select a newer Basaltwater revision.' }
         $options.NoRestartT3 = $true
@@ -258,12 +263,17 @@ function Resolve-Source([string]$reference) {
     if ($reference -notmatch '\A[A-Za-z0-9._-]+\z') {
         throw "Invalid release reference"
     }
+    # Windows PowerShell 5.1 can spend more time reporting download progress
+    # than transferring the archive. Keep this preference local to staging.
+    $ProgressPreference = 'SilentlyContinue'
+    $timer = [Diagnostics.Stopwatch]::StartNew()
     Write-Host "Resolving Basaltwater source ($reference)..."
     $commit = Invoke-RestMethod -UseBasicParsing -Uri ("https://api.github.com/repos/bluehexagons/basaltwater/commits/" + $reference)
     $sha = [string]$commit.sha
     if ($sha -notmatch '\A[0-9a-f]{40}\z') {
         throw "Could not resolve a full source commit SHA"
     }
+    Write-Host ('  Resolved {0} in {1:0.0}s.' -f $sha, $timer.Elapsed.TotalSeconds)
     New-Item -ItemType Directory -Path $stateDirectory -Force | Out-Null
     $root = Join-Path $stateDirectory ("source\" + $sha)
     if (-not (Test-SourceFile (Join-Path $root $sourceMarker)) -or
@@ -273,7 +283,12 @@ function Resolve-Source([string]$reference) {
         $unpack = Join-Path $stateDirectory ("unpack-" + [guid]::NewGuid())
         New-Item -ItemType Directory -Path $unpack | Out-Null
         try {
+            Write-Host 'Downloading Basaltwater source archive...'
+            $timer.Restart()
             Invoke-WebRequest -UseBasicParsing -Uri ("https://github.com/bluehexagons/basaltwater/archive/" + $sha + ".zip") -OutFile $archive
+            Write-Host ('  Downloaded source in {0:0.0}s.' -f $timer.Elapsed.TotalSeconds)
+            Write-Host 'Extracting Basaltwater source archive...'
+            $timer.Restart()
             Expand-SourceArchive $archive $unpack
             $children = @(Get-ChildItem -LiteralPath $unpack -Directory)
             if ($children.Count -ne 1 -or -not (Test-SourceFile (Join-Path $children[0].FullName $sourceMarker))) {
@@ -287,6 +302,7 @@ function Resolve-Source([string]$reference) {
                 throw 'Refusing to move source outside the staging/setup directories'
             }
             [IO.Directory]::Move('\\?\' + $children[0].FullName, '\\?\' + $root)
+            Write-Host ('  Staged source in {0:0.0}s.' -f $timer.Elapsed.TotalSeconds)
         } finally {
             $unpackFull = [IO.Path]::GetFullPath($unpack)
             $stateRoot = [IO.Path]::GetFullPath($stateDirectory).TrimEnd('\') + '\'
@@ -296,7 +312,7 @@ function Resolve-Source([string]$reference) {
             if ([IO.Directory]::Exists('\\?\' + $unpackFull)) { [IO.Directory]::Delete('\\?\' + $unpackFull, $true) }
             Remove-Item -LiteralPath $archive -Force -ErrorAction SilentlyContinue
         }
-    }
+    } else { Write-Host 'Using the staged Basaltwater source.' }
     return @{ Revision = $sha; Source = $root }
 }
 
@@ -456,7 +472,7 @@ try {
             throw 'StorageRoot cannot be empty; omit it to retain saved storage or select a directory.'
         }
     } else {
-        foreach ($option in ($nativeToolSwitches + @('StorageRoot', 'StorageDrive', 'NoReboot'))) {
+        foreach ($option in ($nativeToolSwitches + @('StorageRoot', 'StorageDrive', 'NoReboot', 'SkipWingetUpgrade'))) {
             if ($PSBoundParameters.ContainsKey($option)) { throw "$option requires agent_windows" }
         }
     }
@@ -527,6 +543,9 @@ try {
                 # show the download-only summary when the saved source is older.
                 if ($updateSourceSelected -and $planSource -ne $PSScriptRoot) {
                     $unsupported = @(Get-UnsupportedNativeOptions $planSource (Get-NativeToolSelection))
+                    if ($SkipWingetUpgrade -and 'SkipWingetUpgrade' -notin @(Get-InstallerParameters $planSource)) {
+                        $unsupported += 'SkipWingetUpgrade'
+                    }
                     if ($unsupported.Count -or ($Version -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot $sourceMarker)))) {
                         $planSource = $PSScriptRoot
                         Write-Host 'Preview uses the current installer. Setup will check the requested revision before saving changes.'
@@ -537,13 +556,20 @@ try {
             if (Test-Path -LiteralPath $nativeHelpers) {
                 . $nativeHelpers
                 $nativeOptions = Get-NativeOptionalArguments (Get-NativeToolSelection)
+                if ($SkipWingetUpgrade) {
+                    if (-not (Get-Command Invoke-NativeAgentSetup).Parameters.ContainsKey('SkipWingetUpgrade')) {
+                        throw 'Selected source does not support SkipWingetUpgrade; select a newer Basaltwater revision.'
+                    }
+                    $nativeOptions.SkipWingetUpgrade = $true
+                }
                 Invoke-NativeAgentSetup -Source $planSource -AgentTool $agentTools -Node:$Node `
                     -Python:$Python -Go:$Go -T3CodeDesktop:$T3CodeDesktop -Plan @nativeOptions
             } else {
                 Write-Host "Agent tools: $($agentTools -join ', ')"
                 if ($StorageRoot) { Write-Host "Development storage: $StorageRoot (mounted NTFS directory)" }
                 Write-Host "`nSetup plan:"
-                Write-Host '  01. Update installed Windows packages (winget upgrade --all)'
+                if ($SkipWingetUpgrade) { Write-Host '  01. Check WinGet (skip bulk package upgrade)' }
+                else { Write-Host '  01. Update installed Windows packages (winget upgrade --all)' }
                 Write-Host '  02. Configure Git, Git Bash and GitHub CLI'
                 Write-Host '  03. Install selected agents and development tools'
                 $nodeSelected = $Node -or 'codex' -in $agentTools -or 'opencode' -in $agentTools
@@ -703,6 +729,7 @@ try {
         Assert-NativeDevelopmentIdle
         Clear-NativeWindowsRestart
         $nativeOptions = Get-NativeOptionalArguments (Get-NativeToolSelection $state)
+        if ($SkipWingetUpgrade) { $nativeOptions.SkipWingetUpgrade = $true }
         $state.Phase = 'applying'
         Save-State $state
         if (-not (Test-NativePowerShell7Host)) {
@@ -825,7 +852,10 @@ try {
         Save-State $state
         if ($Profile -eq 'agent_windows') {
             $installerReason = [string]$setupError.Exception.Data['Basaltwater.WindowsRestartReason']
-            if (Invoke-NativeWindowsRestart -State $state -Required -InstallerReason $installerReason -NoReboot:$NoReboot -NoRestartT3:$NoRestartT3) { return }
+            $recoveryOptions = @{}
+            if ($SkipWingetUpgrade) { $recoveryOptions.SkipWingetUpgrade = $true }
+            if (Invoke-NativeWindowsRestart -State $state -Required -InstallerReason $installerReason `
+                    -NoReboot:$NoReboot -NoRestartT3:$NoRestartT3 @recoveryOptions) { return }
         } else {
             Write-WslWindowsRestartInstructions $state.Source
         }

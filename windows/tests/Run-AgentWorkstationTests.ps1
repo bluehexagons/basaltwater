@@ -318,6 +318,7 @@ try {
     }
     function global:Invoke-WebRequest {
         param([switch]$UseBasicParsing, [string]$Uri, [string]$OutFile)
+        Assert-True ($ProgressPreference -eq 'SilentlyContinue') 'Source download can render slow Windows PowerShell progress'
         if ($Uri -notmatch '/archive/([a-f0-9]{40})\.zip\z' -or
             -not $global:AgentInstallerTestArchives.ContainsKey($Matches[1])) { throw 'Unexpected source download' }
         Copy-Item -LiteralPath $global:AgentInstallerTestArchives[$Matches[1]] -Destination $OutFile
@@ -387,9 +388,9 @@ function Invoke-NativeSetupCompletion {
             Set-Content -LiteralPath (Join-Path $pinned 'windows\WindowsRestart.Common.ps1') -Value @'
 function Clear-NativeWindowsRestart { }
 function Invoke-NativeWindowsRestart {
-    param($State, [switch]$Required, [switch]$NoReboot, [switch]$NoRestartT3, $InstallerReason)
+    param($State, [switch]$Required, [switch]$NoReboot, [switch]$NoRestartT3, $InstallerReason, [switch]$SkipWingetUpgrade)
     $global:AgentInstallerTestRestartCalls += [pscustomobject]@{ Phase = $State.Phase; Required = [bool]$Required;
-        NoReboot = [bool]$NoReboot; InstallerReason = $InstallerReason }
+        NoReboot = [bool]$NoReboot; InstallerReason = $InstallerReason; SkipWingetUpgrade = [bool]$SkipWingetUpgrade }
     return (-not $NoReboot)
 }
 '@
@@ -397,11 +398,12 @@ function Invoke-NativeWindowsRestart {
             Set-Content -LiteralPath (Join-Path $pinned 'windows\AgentWorkstation.Common.ps1') -Value @'
 function Invoke-NativeAgentSetup {
     param($Source, $AgentTool, [switch]$Node, [switch]$Python, [switch]$Go, [switch]$NodeVersions,
-          [switch]$GameDev, [switch]$ShaderTools, [switch]$Godot, [switch]$Sunshine, $StorageRoot, [switch]$T3CodeDesktop, [switch]$Plan)
+          [switch]$GameDev, [switch]$ShaderTools, [switch]$Godot, [switch]$Sunshine, $StorageRoot, [switch]$T3CodeDesktop,
+          [switch]$Plan, [switch]$SkipWingetUpgrade)
     $global:AgentInstallerTestCalls += [pscustomobject]@{ Source = $Source; Tools = $AgentTool; Node = [bool]$Node;
         Python = [bool]$Python; Go = [bool]$Go; NodeVersions = [bool]$NodeVersions;
         GameDev = [bool]$GameDev; ShaderTools = [bool]$ShaderTools; Godot = [bool]$Godot; Sunshine = [bool]$Sunshine; StorageRoot = $StorageRoot;
-        Desktop = [bool]$T3CodeDesktop; Plan = [bool]$Plan }
+        Desktop = [bool]$T3CodeDesktop; Plan = [bool]$Plan; SkipWingetUpgrade = [bool]$SkipWingetUpgrade }
     if ($global:AgentInstallerTestFailure) { throw 'simulated interrupted native setup' }
     if ($global:AgentInstallerTestRebootRequired) {
         $failure = New-Object InvalidOperationException('simulated package restart required')
@@ -470,9 +472,10 @@ function Invoke-NativeAgentSetup {
         & (Join-Path $repo 'install.ps1') -Profile agent_windows -NoReboot
         Assert-True $global:AgentInstallerTestCompletions[-1].NoReboot 'Successful completion lost the reboot opt-out'
         $global:AgentInstallerTestNeedsShell = $true
-        & (Join-Path $repo 'install.ps1') -Profile agent_windows -NoReboot -NoRestartT3
+        & (Join-Path $repo 'install.ps1') -Profile agent_windows -NoReboot -NoRestartT3 -SkipWingetUpgrade
         Assert-True ($global:AgentInstallerTestShellOptions.Resume -and $global:AgentInstallerTestShellOptions.NoUpdateSource -and
-            $global:AgentInstallerTestShellOptions.NoReboot -and $global:AgentInstallerTestShellOptions.NoRestartT3) 'PowerShell 7 handoff lost saved-source/runtime flags'
+            $global:AgentInstallerTestShellOptions.NoReboot -and $global:AgentInstallerTestShellOptions.NoRestartT3 -and
+            $global:AgentInstallerTestCalls[-1].SkipWingetUpgrade) 'PowerShell 7 handoff lost saved-source/runtime flags'
         $held = [IO.File]::Open((Join-Path $lockDirectory 'setup.lock'), [IO.FileMode]::Open,
             [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
         $beforeLocked = (Get-FileHash -LiteralPath $nativeStatePath).Hash
@@ -502,7 +505,9 @@ function Invoke-NativeAgentSetup {
             'claude' -in $selected.Tools) 'Reselection lost saved runtime/provider settings'
         $global:AgentInstallerTestRevision = 'b' * 40
         $beforeDefaultUpdate = $global:AgentInstallerTestRequests.Count
-        & (Join-Path $repo 'install.ps1') -Profile agent_windows -NoRestartT3
+        $stageOutput = & (Join-Path $repo 'install.ps1') -Profile agent_windows -NoRestartT3 6>&1 | Out-String
+        Assert-True ($stageOutput -match 'Resolved [a-f0-9]{40} in ' -and
+            $stageOutput -match 'Downloaded source in ' -and $stageOutput -match 'Staged source in ') 'Source update omitted stage timings'
         $nativeState = Get-Content -LiteralPath $nativeStatePath -Raw | ConvertFrom-Json
         Assert-True ($nativeState.Revision -eq $global:AgentInstallerTestRevision -and
             $global:AgentInstallerTestCalls[-1].Source -eq $nativeState.Source) 'Source update did not execute the newly pinned source'
@@ -523,6 +528,7 @@ function Invoke-NativeAgentSetup {
             $global:AgentInstallerTestEntryRoots[-1] -eq $nativeState.Source) 'Source opt-out bypassed the pinned installer entry'
         Assert-True (-not $global:AgentInstallerTestCompletions[-1].NoRestartT3) 'Restart opt-out was persisted across invocations'
         Assert-True (-not $global:AgentInstallerTestCompletions[-1].NoReboot) 'Windows reboot opt-out was persisted across invocations'
+        Assert-True (-not $global:AgentInstallerTestCalls[-1].SkipWingetUpgrade) 'WinGet upgrade opt-out was persisted across invocations'
         Assert-Throws { & (Join-Path $repo 'install.ps1') -Profile agent_windows -UpdateSource -NoUpdateSource -Plan } 'Choose UpdateSource or NoUpdateSource'
         Assert-Throws { & (Join-Path $repo 'install.ps1') -Profile agent_windows -Version main -NoUpdateSource -Plan } 'Version cannot be combined'
         $global:AgentInstallerTestRevision = 'd' * 40
@@ -921,6 +927,14 @@ function Invoke-NativeAgentSetup {
     Assert-Throws { Invoke-NativeAgentSetup -Source $setupSource -AgentTool codex } 'npm installation failed'
     $script:Tools = @{}; $script:FailPackage = $true
     Assert-Throws { Invoke-NativeAgentSetup -Source $setupSource -AgentTool codex } 'simulated package failure'
+    & {
+        function Update-WingetPackages { throw 'Opt-out ran the bulk upgrade' }
+        function Ensure-WingetPackage([string]$PackageId) {
+            Assert-True ($script:EnsureCalls -eq $script:UpgradeCalls + 1 -and $PackageId -eq 'Git.Git') 'Opt-out skipped WinGet readiness'
+            throw 'missing package still attempted'
+        }
+        Assert-Throws { Invoke-NativeAgentSetup -Source $setupSource -AgentTool codex -SkipWingetUpgrade } 'missing package still attempted'
+    }
     Assert-Throws { Invoke-NativeAgentSetup -Source $setupSource -AgentTool unsupported -Plan } 'Unsupported native agent tool'
     Write-Host 'Native agent workstation tests passed.'
 } finally {

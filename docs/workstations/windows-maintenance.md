@@ -62,6 +62,7 @@ basaltw doctor --skills --json
 basaltw storage
 basaltw refresh --dry-run
 basaltw refresh
+basaltw refresh --skip-winget-upgrade
 basaltw refresh --godot
 basaltw refresh --sunshine
 ```
@@ -76,7 +77,9 @@ The CLI shows status, elapsed time and setup output, then prints a completion
 or failure summary and the retained log path. Pressing Ctrl+C stops following
 and leaves setup running. Long steps can be quiet while their installer runs; the
 terminal prints a status heartbeat every 15 seconds. No completion percentage
-is estimated. Review setup output for separate T3 restart/reboot notices.
+is estimated. The log reports revision lookup, any archive download and
+extraction, and numbered setup step durations. Review setup output for
+separate T3 restart/reboot notices.
 The job ID supports `refresh --status ID`, `--logs ID`, `--follow ID`, and
 cancellation while queued with `--cancel ID`. Use `--detach` to return
 immediately after submission, or `--wait`
@@ -92,7 +95,11 @@ without a failure message.
 `--channel dev` is currently an alias for `main`; use `--version REF` for a
 specific source reference.
 `--no-update-source` reapplies the saved Basaltwater revision while still updating
-selected tools. `--no-restart-t3` skips the completion start/restart but retains
+selected tools. `--skip-winget-upgrade` omits `winget upgrade --all` for a run.
+Setup still installs missing packages, verifies required tools and updates
+npm providers. Missing packages and machine-wide configuration can still
+require UAC. Run a regular refresh to apply available WinGet upgrades.
+`--no-restart-t3` skips the completion start/restart but retains
 login startup. `--no-reboot` defers required Windows reboots. These options are
 not saved for subsequent runs. A source-update
 opt-out cannot be combined with an explicit source version.

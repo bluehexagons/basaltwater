@@ -56,7 +56,7 @@ try {
     $script:WorkerStartedBeforeFailure = $false; $script:DispatchClaim = $null
     $storageRoot = "F:\cache & quote's " + [char]0x03bb
     $argsForRefresh = @('-Profile','agent_windows','-Resume','-UpdateSource','-NoRestartT3','-NoReboot','-StorageRoot',$storageRoot)
-    $argsForRefresh += @('-ImageMagick','-RenderDoc','-ObsStudio','-Jq')
+    $argsForRefresh += @('-ImageMagick','-RenderDoc','-ObsStudio','-Jq','-SkipWingetUpgrade')
     $job = Start-NativeRefresh $saved $source $argsForRefresh
     Assert-True ($job.Status -eq 'queued' -and $script:Task.Principal.RunLevel -eq 'Limited' -and
         $script:Task.Action.Arguments -match '-WindowStyle Hidden') 'Refresh did not detach as a hidden limited-account task'
@@ -95,6 +95,7 @@ try {
     $receipt = Read-NativeRefreshReceipt $job.Id
     Assert-True ($receipt.Status -eq 'complete' -and $script:Received.NoRestartT3 -and $script:Received.NoReboot -and $script:Received.StorageRoot -ceq $storageRoot) 'Refresh worker lost typed options, Unicode storage paths or completion'
     Assert-True ($script:Received.ImageMagick -and $script:Received.RenderDoc -and $script:Received.ObsStudio -and $script:Received.Jq) 'Detached refresh dropped utility switches'
+    Assert-True $script:Received.SkipWingetUpgrade 'Detached refresh dropped the WinGet upgrade opt-out'
     Assert-True ((Get-Content -LiteralPath $receipt.Log -Raw) -match 'fixture setup output') 'Detached refresh omitted output logs'
     Assert-True ((Get-NativeRefreshElapsed ([pscustomobject]@{ StartedUtc = '2026-10-30T11:00:00Z'; CompletedUtc = '2026-10-30T11:01:07Z' })) -eq 67) 'Reconnected progress showed follow uptime instead of job duration'
     $follow = Watch-NativeRefresh $job.Id 6>&1

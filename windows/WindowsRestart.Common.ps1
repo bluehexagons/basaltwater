@@ -87,7 +87,7 @@ function Clear-NativeWindowsRestart {
 }
 
 function Invoke-NativeWindowsRestart($State, [switch]$Required, [switch]$NoReboot, [switch]$NoRestartT3,
-                                    [string]$InstallerReason = '') {
+                                    [string]$InstallerReason = '', [switch]$SkipWingetUpgrade) {
     $status = Get-NativeRebootStatus
     Show-NativeRebootAdvisories $status
     if (-not $Required -and -not $status.Required) {
@@ -111,6 +111,7 @@ function Invoke-NativeWindowsRestart($State, [switch]$Required, [switch]$NoReboo
     $request = [pscustomobject]@{ Version = 2; Id = [guid]::NewGuid().ToString('N');
         OwnerSid = $State.OwnerSid; Profile = $State.Profile; Revision = $State.Revision; Source = $State.Source;
         Boot = Get-NativeWindowsBoot; Resume = ($State.Phase -ne 'complete'); NoRestartT3 = [bool]$NoRestartT3;
+        SkipWingetUpgrade = [bool]$SkipWingetUpgrade;
         Status = 'queued'; InstallerRequired = [bool]$Required; Reasons = $reasons;
         QueuedUtc = [datetime]::UtcNow.ToString('o'); UpdatedUtc = $null; RestartAtUtc = $null }
     Write-NativeWindowsRestartRequest $request
@@ -208,8 +209,12 @@ function Invoke-NativeWindowsRestartWorker([ValidateSet('Restart', 'Resume')][st
             $setupLock.Dispose(); $setupLock = $null
             # Bound automatic recovery to one boot. A second required restart
             # remains visible for a deliberate setup rerun, preventing loops.
+            $options = @{}
+            if ($request.PSObject.Properties['SkipWingetUpgrade'] -and $request.SkipWingetUpgrade -eq $true) {
+                $options.SkipWingetUpgrade = $true
+            }
             & (Join-Path $request.Source 'install.ps1') -Profile agent_windows -Resume -NoUpdateSource `
-                -NoReboot -NoRestartT3:$request.NoRestartT3
+                -NoReboot -NoRestartT3:$request.NoRestartT3 @options
             if (-not $?) { throw 'Setup recovery did not complete' }
             $setupLock = Wait-NativeSetupCompletion (Join-Path $env:LOCALAPPDATA 'Basaltwater\setup.lock')
             if (-not (Test-NativeWindowsRestartIdentity $request)) { return }

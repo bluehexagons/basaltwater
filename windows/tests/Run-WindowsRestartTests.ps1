@@ -20,10 +20,10 @@ try {
     New-Item -ItemType Directory -Path (Join-Path $source 'windows'), (Join-Path $temporary 'Basaltwater') -Force | Out-Null
     Set-Content -LiteralPath (Join-Path $source 'windows\Restart-WindowsSetup.ps1') -Value '# fixture'
     Set-Content -LiteralPath (Join-Path $source 'install.ps1') -Value @'
-param($Profile, [switch]$Resume, [switch]$NoUpdateSource, [switch]$NoReboot, [switch]$NoRestartT3)
+param($Profile, [switch]$Resume, [switch]$NoUpdateSource, [switch]$NoReboot, [switch]$NoRestartT3, [switch]$SkipWingetUpgrade)
 $global:BasaltwaterRestartTestRecovery = [pscustomobject]@{ Resume = [bool]$Resume;
     NoUpdateSource = [bool]$NoUpdateSource; NoReboot = [bool]$NoReboot; NoRestartT3 = [bool]$NoRestartT3;
-    Removed = $global:BasaltwaterRestartTestRemoved }
+    Removed = $global:BasaltwaterRestartTestRemoved; SkipWingetUpgrade = [bool]$SkipWingetUpgrade }
 '@
     function Get-NativeCompletionOwner { return [pscustomobject]@{ User = [pscustomobject]@{ Value = 'owner' } } }
     function Get-NativeWindowsBoot { return $script:Boot }
@@ -118,7 +118,7 @@ $global:BasaltwaterRestartTestRecovery = [pscustomobject]@{ Resume = [bool]$Resu
     $state.Phase = 'restart-required'
     $state | ConvertTo-Json | Set-Content -LiteralPath $statePath -Encoding UTF8
     $script:Required = $false
-    Assert-True (Invoke-NativeWindowsRestart $state -Required -NoRestartT3 -InstallerReason 'Git.Git (installer exit code 3010)') 'Installer reboot was ignored when registry indicators were clear'
+    Assert-True (Invoke-NativeWindowsRestart $state -Required -NoRestartT3 -SkipWingetUpgrade -InstallerReason 'Git.Git (installer exit code 3010)') 'Installer reboot was ignored when registry indicators were clear'
     $request = Read-NativeWindowsRestartRequest ((Get-Content -LiteralPath (Get-NativeWindowsRestartPath) -Raw | ConvertFrom-Json).Id)
     Assert-True ($request.InstallerRequired -and $request.Reasons -contains 'Git.Git (installer exit code 3010)') 'Installer identity/exit code was not retained'
     Assert-True ($request.Resume -and $script:Tasks.Count -eq 2 -and
@@ -132,7 +132,7 @@ $global:BasaltwaterRestartTestRecovery = [pscustomobject]@{ Resume = [bool]$Resu
     Invoke-NativeWindowsRestartWorker Resume $request.Id
     $recovery = $global:BasaltwaterRestartTestRecovery
     Assert-True ($recovery.Removed -and $recovery.Resume -and $recovery.NoUpdateSource -and
-        $recovery.NoReboot -and $recovery.NoRestartT3) 'Recovery lost selections/opt-outs or can create a reboot loop'
+        $recovery.NoReboot -and $recovery.NoRestartT3 -and $recovery.SkipWingetUpgrade) 'Recovery lost selections/opt-outs or can create a reboot loop'
     Assert-True ((Read-NativeWindowsRestartRequest $request.Id).Status -eq 'resumed') 'Recovery completion was not recorded'
     $global:BasaltwaterRestartTestRecovery = $null
     Invoke-NativeWindowsRestartWorker Resume $request.Id
