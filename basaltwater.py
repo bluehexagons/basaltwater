@@ -22,7 +22,6 @@ import sys
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
     import getpass
     import ipaddress
     import json
@@ -397,8 +396,14 @@ def run_tool_upgrade_command(args: argparse.Namespace | None = None) -> int:
         return 1
 
 
-_VALIDATION_FORMATTER = argparse.HelpFormatter(prog="", width=80)
-_UNLOADED_SUBPARSER = object()
+from lib.cli_parser import (
+    FastArgumentParser,
+    LazySubParsersAction,
+    LazySubParsersProxy,
+    enable_cached_argparse_gettext,
+)
+
+enable_cached_argparse_gettext()
 _SYSADMIN_PARSER_CLASS: type[argparse.ArgumentParser] | None = None
 
 
@@ -414,25 +419,7 @@ def _sysadmin_parser_class() -> type[argparse.ArgumentParser]:
     return _SYSADMIN_PARSER_CLASS
 
 
-class _FastArgumentParser(argparse.ArgumentParser):
-    """Avoid instantiating a terminal-probing formatter on every add_argument check."""
-
-    _checking_argument = False
-
-    def add_argument(self, *args: str, **kwargs) -> argparse.Action:
-        self._checking_argument = True
-        try:
-            return super().add_argument(*args, **kwargs)
-        finally:
-            self._checking_argument = False
-
-    def _get_formatter(self) -> argparse.HelpFormatter:
-        if self._checking_argument and self.formatter_class._format_args is argparse.HelpFormatter._format_args:
-            return _VALIDATION_FORMATTER
-        return super()._get_formatter()
-
-
-class _CommandArgumentParser(_FastArgumentParser):
+class _CommandArgumentParser(FastArgumentParser):
     """Keep an inherited workspace unless this command explicitly replaces it."""
 
     def add_argument(self, *args: str, **kwargs) -> argparse.Action:
@@ -443,137 +430,19 @@ class _CommandArgumentParser(_FastArgumentParser):
         return super().add_argument(*args, **kwargs)
 
 
-class _LazySubParsersProxy:
-    """Register deferred subparsers into the owning action's map without duplicating help entries."""
+class _LazySubParsersAction(LazySubParsersAction):
+    """Resolve string loader names via basaltwater's lazy import table."""
 
-    def __init__(
-        self,
-        action: _LazySubParsersAction,
-        parser_class: type[argparse.ArgumentParser],
-    ) -> None:
-        self._action = action
-        self._parser_class = parser_class
+    def _resolve_loader(self, loader):
+        return _resolve_attr(loader) if isinstance(loader, str) else loader
 
-    def register_parser(
-        self,
-        name: str,
-        parser: argparse.ArgumentParser,
-        *,
-        aliases=(),
-        deprecated: bool = False,
-    ) -> argparse.ArgumentParser:
-        mapping = self._action._name_parser_map
-        dict.__setitem__(mapping, name, parser)
-        for alias in aliases:
-            dict.__setitem__(mapping, alias, parser)
-        if deprecated:
-            self._action._deprecated.add(name)
-            self._action._deprecated.update(aliases)
-        return parser
-
-    def add_parser(self, name: str, *, deprecated: bool = False, **kwargs) -> argparse.ArgumentParser:
-        if kwargs.get("prog") is None:
-            kwargs["prog"] = f"{self._action._prog_prefix} {name}"
-        aliases = kwargs.pop("aliases", ())
-        kwargs.pop("help", None)
-        parser = self._parser_class(**kwargs)
-        return self.register_parser(name, parser, aliases=aliases, deprecated=deprecated)
+    def _parser_class_for_loader(self, loader) -> type[argparse.ArgumentParser]:
+        if loader == "add_sysadmin_subparsers":
+            return _sysadmin_parser_class()
+        return self._parser_class
 
 
-class _LazyParserMap(dict):
-    """Preserve all root command keys while materializing subparsers on first lookup."""
-
-    def __init__(self, action: _LazySubParsersAction) -> None:
-        super().__init__()
-        self._action = action
-        self._loaders: dict[str, str | Callable[[_LazySubParsersProxy], None]] = {}
-
-    def _load(self, key: str) -> None:
-        loader = self._loaders.get(key)
-        if loader is None:
-            return
-        parser_class = (
-            _sysadmin_parser_class()
-            if loader == "add_sysadmin_subparsers"
-            else self._action._parser_class
-        )
-        builder = _resolve_attr(loader) if isinstance(loader, str) else loader
-        builder(_LazySubParsersProxy(self._action, parser_class))
-        if dict.__getitem__(self, key) is _UNLOADED_SUBPARSER:
-            raise RuntimeError(f"Lazy subparser loader did not register command {key!r}")
-        for name in [name for name, registered in self._loaders.items() if registered == loader]:
-            if dict.__getitem__(self, name) is not _UNLOADED_SUBPARSER:
-                del self._loaders[name]
-
-    def _load_all(self) -> None:
-        while self._loaders:
-            self._load(next(iter(self._loaders)))
-
-    def __getitem__(self, key: str):
-        value = super().__getitem__(key)
-        if value is _UNLOADED_SUBPARSER:
-            self._load(key)
-            value = super().__getitem__(key)
-        return value
-
-    def get(self, key: str, default=None):
-        if key in self:
-            return self[key]
-        return default
-
-    def values(self):
-        self._load_all()
-        return super().values()
-
-    def items(self):
-        self._load_all()
-        return super().items()
-
-    def copy(self):
-        self._load_all()
-        return dict(self)
-
-    def __eq__(self, other: object) -> bool:
-        self._load_all()
-        return super().__eq__(other)
-
-    def __repr__(self) -> str:
-        self._load_all()
-        return super().__repr__()
-
-
-class _LazySubParsersAction(argparse._SubParsersAction):
-    """Defer subparser tree construction until a specific command is inspected or parsed."""
-
-    def __init__(self, *args, **kwargs) -> None:
-        super().__init__(*args, **kwargs)
-        self._name_parser_map = _LazyParserMap(self)
-        self.choices = self._name_parser_map
-
-    def add_parser(self, name: str, *, deprecated: bool = False, _loader=None, **kwargs):
-        if _loader is None:
-            return super().add_parser(name, deprecated=deprecated, **kwargs)
-        aliases = kwargs.pop("aliases", ())
-        mapping = self._name_parser_map
-        if name in mapping:
-            raise argparse.ArgumentError(self, f"conflicting subparser: {name}")
-        for alias in aliases:
-            if alias in mapping:
-                raise argparse.ArgumentError(self, f"conflicting subparser alias: {alias}")
-        if "help" in kwargs:
-            self._choices_actions.append(self._ChoicesPseudoAction(name, aliases, kwargs.pop("help")))
-        dict.__setitem__(mapping, name, _UNLOADED_SUBPARSER)
-        mapping._loaders[name] = _loader
-        for alias in aliases:
-            dict.__setitem__(mapping, alias, _UNLOADED_SUBPARSER)
-            mapping._loaders[alias] = _loader
-        if deprecated:
-            self._deprecated.add(name)
-            self._deprecated.update(aliases)
-        return None
-
-
-class _RootArgumentParser(_FastArgumentParser):
+class _RootArgumentParser(FastArgumentParser):
     def format_help(self) -> str:
         if self.epilog is None:
             self.epilog = _build_basaltwater_epilog()
@@ -1052,18 +921,18 @@ def create_basaltwater_parser(*, _command: str | None = None) -> Tuple[argparse.
             _populate_setup_parser(setup_parser)
             setup_populated = True
 
-    def _load_setup(proxy: _LazySubParsersProxy) -> None:
+    def _load_setup(proxy: LazySubParsersProxy) -> None:
         _ensure_setup_parser()
         proxy.register_parser("setup", setup_parser)
 
-    def _load_patch(proxy: _LazySubParsersProxy) -> None:
+    def _load_patch(proxy: LazySubParsersProxy) -> None:
         nonlocal patch_populated
         if not patch_populated:
             _populate_patch_parser(patch_parser)
             patch_populated = True
         proxy.register_parser("patch", patch_parser)
 
-    def _load_refresh(proxy: _LazySubParsersProxy) -> None:
+    def _load_refresh(proxy: LazySubParsersProxy) -> None:
         _ensure_setup_parser()
         _add_refresh_parser(proxy, setup_parser)
 

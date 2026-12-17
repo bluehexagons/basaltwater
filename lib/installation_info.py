@@ -8,13 +8,29 @@ import pwd
 import re
 import stat
 import subprocess
-from importlib import metadata as importlib_metadata
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from lib.atomic_io import read_json_file, write_json_atomic
-from lib.agent_probe import run_probe
-from lib.types import JSONDict
 from lib.validation import validate_filesystem_path
+
+if TYPE_CHECKING:
+    from importlib import metadata as importlib_metadata
+    from lib.agent_probe import run_probe
+    from lib.types import JSONDict
+
+
+def __getattr__(name: str) -> Any:
+    if name == "importlib_metadata":
+        from importlib import metadata as module
+
+        globals()[name] = module
+        return module
+    if name == "run_probe":
+        from lib.agent_probe import run_probe as func
+
+        globals()[name] = func
+        return func
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 INSTALLATION_METADATA_FILENAME = ".basaltwater-installation.json"
@@ -54,9 +70,12 @@ def _project_version(project_root: str) -> str:
     except (OSError, ValueError, UnicodeError):
         pass
 
+    metadata_module = globals().get("importlib_metadata")
+    if metadata_module is None:
+        metadata_module = __getattr__("importlib_metadata")
     try:
-        version = importlib_metadata.version("basaltwater")
-    except importlib_metadata.PackageNotFoundError:
+        version = metadata_module.version("basaltwater")
+    except metadata_module.PackageNotFoundError:
         return "unknown"
     return version if _VERSION_RE.fullmatch(version) else "unknown"
 
@@ -224,8 +243,11 @@ def inspect_installation_provenance(installation_root: str) -> JSONDict:
     if os.path.exists(os.path.join(root, ".git")):
         environment = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
         environment.update({"GIT_OPTIONAL_LOCKS": "0", "LC_ALL": "C"})
+        probe = globals().get("run_probe")
+        if probe is None:
+            probe = __getattr__("run_probe")
         def git(arguments: list[str]) -> str | None:
-            result = run_probe(["git", "-c", "core.fsmonitor=false", "-C", root, *arguments], timeout=5, env=environment)
+            result = probe(["git", "-c", "core.fsmonitor=false", "-C", root, *arguments], timeout=5, env=environment)
             return result.output.strip() if result.issue is None else None
         git_root = git(["rev-parse", "--show-toplevel"])
         if git_root and os.path.realpath(git_root) == os.path.realpath(root):

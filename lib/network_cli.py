@@ -3,30 +3,8 @@
 from __future__ import annotations
 
 import argparse
-import json
 import sys
 from typing import Optional
-
-from lib.concurrency import ResourceBusyError, ResourceLockSafetyError
-from lib.network_firewall import (
-    format_proxmox_firewall_plan,
-    format_rendered_proxmox_plan,
-    plan_proxmox_control_plane_lockdown,
-    render_proxmox_firewall_plan,
-)
-from lib.network_inventory import (
-    NetworkHost,
-    NetworkProfile,
-    NetworkSubnet,
-    add_network_host,
-    find_network_profile,
-    load_network_profiles,
-    upsert_network_profile,
-)
-from lib.network_proxmox import (
-    import_proxmox_guest_networks,
-    import_registered_proxmox_hosts,
-)
 
 
 def add_network_subparser(subparsers: argparse._SubParsersAction) -> argparse.ArgumentParser:
@@ -201,6 +179,8 @@ def run_network_command(args: argparse.Namespace) -> int:
             "import-proxmox-guests, plan-proxmox)"
         )
         return 1
+    from lib.concurrency import ResourceBusyError, ResourceLockSafetyError
+
     try:
         return handler(args, getattr(args, "workspace", None))
     except (ValueError, OSError, ResourceBusyError, ResourceLockSafetyError) as exc:
@@ -209,6 +189,9 @@ def run_network_command(args: argparse.Namespace) -> int:
 
 
 def _cmd_list(args: argparse.Namespace, workspace: Optional[str]) -> int:
+    import json
+    from lib.network_inventory import load_network_profiles
+
     profiles = load_network_profiles(workspace)
     if args.json:
         print(json.dumps([profile.to_dict() for profile in profiles], indent=2))
@@ -231,6 +214,9 @@ def _cmd_list(args: argparse.Namespace, workspace: Optional[str]) -> int:
 
 
 def _cmd_show(args: argparse.Namespace, workspace: Optional[str]) -> int:
+    import json
+    from lib.network_inventory import find_network_profile
+
     profile = find_network_profile(args.profile, workspace)
     if profile is None:
         raise ValueError(f"No network profile named '{args.profile}'")
@@ -256,6 +242,8 @@ def _cmd_show(args: argparse.Namespace, workspace: Optional[str]) -> int:
 
 
 def _cmd_init(args: argparse.Namespace, workspace: Optional[str]) -> int:
+    from lib.network_inventory import NetworkProfile, NetworkSubnet, upsert_network_profile
+
     subnets = [
         NetworkSubnet(name=name, cidr=cidr, zone=zone)
         for name, cidr, zone in args.subnet
@@ -279,6 +267,8 @@ def _cmd_init(args: argparse.Namespace, workspace: Optional[str]) -> int:
 
 
 def _cmd_add_host(args: argparse.Namespace, workspace: Optional[str]) -> int:
+    from lib.network_inventory import NetworkHost, add_network_host
+
     host = NetworkHost(
         name=args.name,
         address=args.address,
@@ -297,6 +287,8 @@ def _cmd_add_host(args: argparse.Namespace, workspace: Optional[str]) -> int:
 
 
 def _cmd_import_proxmox(args: argparse.Namespace, workspace: Optional[str]) -> int:
+    from lib.network_proxmox import import_registered_proxmox_hosts
+
     result = import_registered_proxmox_hosts(
         args.profile,
         workspace,
@@ -327,6 +319,8 @@ def _cmd_import_proxmox_guests(
     args: argparse.Namespace,
     workspace: Optional[str],
 ) -> int:
+    from lib.network_proxmox import import_proxmox_guest_networks
+
     result = import_proxmox_guest_networks(
         args.profile,
         workspace,
@@ -352,6 +346,14 @@ def _cmd_import_proxmox_guests(
 
 
 def _cmd_plan_proxmox(args: argparse.Namespace, workspace: Optional[str]) -> int:
+    import json
+    from lib.network_firewall import (
+        format_proxmox_firewall_plan,
+        format_rendered_proxmox_plan,
+        plan_proxmox_control_plane_lockdown,
+        render_proxmox_firewall_plan,
+    )
+
     plan = plan_proxmox_control_plane_lockdown(args.profile, workspace)
     if args.proxmox and args.json:
         rendered = render_proxmox_firewall_plan(plan)

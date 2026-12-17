@@ -1869,6 +1869,8 @@ def create_setup_argument_parser(
     for_remote: bool = False,
     allow_steps: bool = False
 ) -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description=description)
+    from lib.cli_parser import FastArgumentParser
+
+    parser = FastArgumentParser(description=description)
     add_setup_arguments(parser, for_remote=for_remote, allow_steps=allow_steps)
     return parser

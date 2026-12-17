@@ -210,6 +210,46 @@ class CliDocumentationTests(unittest.TestCase):
         self.assertTrue(all(isinstance(child, argparse.ArgumentParser) for child in materialized.values()))
         self.assertEqual(focused.format_help(), lazy_help)
 
+    def test_fast_argument_parser_and_cached_gettext_contracts(self) -> None:
+        import argparse
+        from lib import cli_parser
+
+        parser = cli_parser.FastArgumentParser(prog="demo")
+        with self.assertRaisesRegex(ValueError, "metavar"):
+            parser.add_argument("--pair", nargs=2, metavar=("ONLY_ONE",))
+        with patch.dict(os.environ, {"COLUMNS": "40"}):
+            narrow = parser.format_help()
+        with patch.dict(os.environ, {"COLUMNS": "120"}):
+            wide = parser.format_help()
+        self.assertIn("demo", narrow)
+        self.assertIn("demo", wide)
+
+        calls: list[tuple[str | None, str]] = []
+
+        def fake_gettext(message: str) -> str:
+            calls.append((os.environ.get("LANG"), message))
+            return f"[{os.environ.get('LANG')}:{message}]"
+
+        with patch.object(argparse, "_", fake_gettext), patch.object(cli_parser, "_CACHED_ARGPARSE_GETTEXT", None):
+            cli_parser.enable_cached_argparse_gettext()
+            with patch.dict(os.environ, {"LANG": "en_US.UTF-8"}, clear=False):
+                self.assertEqual(argparse._("options"), "[en_US.UTF-8:options]")
+                self.assertEqual(argparse._("options"), "[en_US.UTF-8:options]")
+            with patch.dict(os.environ, {"LANG": "fr_FR.UTF-8"}, clear=False):
+                self.assertEqual(argparse._("options"), "[fr_FR.UTF-8:options]")
+            self.assertEqual(calls, [("en_US.UTF-8", "options"), ("fr_FR.UTF-8", "options")])
+
+    def test_local_timezone_prefers_localtime_symlink_before_timedatectl(self) -> None:
+        from lib import system_utils
+
+        with (
+            patch.object(system_utils.os.path, "exists", return_value=False),
+            patch.object(system_utils.os.path, "islink", return_value=True),
+            patch.object(system_utils.os, "readlink", return_value="../usr/share/zoneinfo/Etc/UTC"),
+            patch.object(system_utils.subprocess, "run", side_effect=AssertionError("timedatectl called")),
+        ):
+            self.assertEqual(system_utils.get_local_timezone(), "Etc/UTC")
+
 
 if __name__ == "__main__":
     unittest.main()

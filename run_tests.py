@@ -49,6 +49,7 @@ from tests.expensive_support import (  # noqa: E402  (after sys.path tweak)
     KNOWN_CATEGORIES,
     category_env_var,
 )
+from lib.cli_parser import enable_cached_argparse_gettext  # noqa: E402
 from lib.diagnostic_redaction import redact_diagnostic_text  # noqa: E402
 from lib.validation import validate_filesystem_path  # noqa: E402
 
@@ -705,6 +706,7 @@ class _TestOutput(TextIOBase):
 
 
 def main(argv: list[str] | None = None) -> int:
+    enable_cached_argparse_gettext()
     parser = _build_parser()
     args = parser.parse_args(argv)
 

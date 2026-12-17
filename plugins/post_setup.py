@@ -6,7 +6,6 @@ from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING, Optional
 
 from lib.plugin_registry import PluginDefinition
-from lib.github_runner_config import PROFILE as GITHUB_RUNNER_PROFILE
 
 if TYPE_CHECKING:
     from lib.config import SetupConfig
@@ -214,9 +213,12 @@ def build_post_setup_steps(
     maintenance_requested = config.maintenance_agent is not None or config.web_panel_port is not None or any(
         getattr(config, name) is not None for name in config.__dataclass_fields__ if name.startswith("maintenance_agent_")
     )
-    if config.system_type != GITHUB_RUNNER_PROFILE and maintenance_requested:
-        from common.maintenance_agent_steps import configure_maintenance_agent
+    if maintenance_requested:
+        from lib.github_runner_config import PROFILE as GITHUB_RUNNER_PROFILE
 
-        steps.append(("Configuring tailored maintenance agent", configure_maintenance_agent))
+        if config.system_type != GITHUB_RUNNER_PROFILE:
+            from common.maintenance_agent_steps import configure_maintenance_agent
+
+            steps.append(("Configuring tailored maintenance agent", configure_maintenance_agent))
 
     return steps
