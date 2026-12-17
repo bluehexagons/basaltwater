@@ -145,6 +145,71 @@ class CliDocumentationTests(unittest.TestCase):
         self.assertEqual(check_cli_docs.root_commands(check_cli_docs.ROOT),
                          set(parser._subparsers._group_actions[0].choices))
 
+    @unittest.skipIf(os.name == "nt", "Runtime controller parser requires POSIX")
+    def test_lazy_root_subparsers_match_materialized_metadata_and_defer_unrelated(self) -> None:
+        import argparse
+        import basaltwater
+        from lib import orchestrator_bootstrap
+
+        self.assertEqual(basaltwater.LAUNCHER_NAME, orchestrator_bootstrap.LAUNCHER_NAME)
+
+        focused, _, _ = basaltwater.create_basaltwater_parser(_command="list")
+        subparsers = next(a for a in focused._actions if isinstance(a, argparse._SubParsersAction))
+        choices = subparsers.choices
+        lazy_help = focused.format_help()
+
+        # Accessing one command must not materialize unrelated subparser trees.
+        with patch("lib.agent_cli.add_agent_subparser", side_effect=AssertionError("agent loaded")):
+            self.assertEqual(focused.parse_args(["ls"]).command, "ls")
+        self.assertIn("agent", choices._loaders)
+        self.assertIs(choices["list"], choices["ls"])
+
+        # Compare every declared (name, aliases, help) against what each loader registers.
+        declared_meta: dict[str, tuple[tuple[str, ...], str | None]] = {}
+        for action in subparsers._choices_actions:
+            parts = action.metavar.split(" (", 1)
+            aliases = tuple(parts[1][:-1].split(", ")) if len(parts) == 2 else ()
+            declared_meta[parts[0]] = (aliases, action.help)
+
+        fresh, _, _ = basaltwater.create_basaltwater_parser(_command="list")
+        fresh_sub = next(a for a in fresh._actions if isinstance(a, argparse._SubParsersAction))
+        loaded_meta: dict[str, tuple[tuple[str, ...], str | None]] = {}
+        seen_loaders: list[object] = []
+
+        class _Recorder:
+            def __init__(self, target_sub):
+                self._sub = target_sub
+
+            def register_parser(self, name, parser, *, aliases=(), deprecated=False):
+                del deprecated
+                # setup and patch supply their own help text in create_basaltwater_parser.
+                loaded_meta[name] = (tuple(aliases), declared_meta[name][1])
+                return parser
+
+            def add_parser(self, name, *, deprecated=False, **kwargs):
+                del deprecated
+                aliases = tuple(kwargs.pop("aliases", ()))
+                help_text = kwargs.pop("help", None)
+                loaded_meta[name] = (aliases, help_text)
+                return self._sub._parser_class(**kwargs)
+
+        for loader in fresh_sub.choices._loaders.values():
+            if loader in seen_loaders:
+                continue
+            seen_loaders.append(loader)
+            builder = basaltwater._resolve_attr(loader) if isinstance(loader, str) else loader
+            builder(_Recorder(fresh_sub))
+
+        self.assertEqual(loaded_meta, declared_meta)
+        # Materializing every choice preserves identical root help text and real parsers.
+        expected_names = set(declared_meta) | {
+            alias for aliases, _ in declared_meta.values() for alias in aliases
+        }
+        materialized = dict(choices.items())
+        self.assertEqual(set(materialized), expected_names)
+        self.assertTrue(all(isinstance(child, argparse.ArgumentParser) for child in materialized.values()))
+        self.assertEqual(focused.format_help(), lazy_help)
+
 
 if __name__ == "__main__":
     unittest.main()

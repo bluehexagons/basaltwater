@@ -17,19 +17,26 @@ Run `basaltw setup --help` for the current system types and their descriptions.
 from __future__ import annotations
 
 import argparse
-import getpass
-import ipaddress
-import json
 import os
-import subprocess
 import sys
-import time
-from typing import Optional, Tuple, cast
+from typing import TYPE_CHECKING
 
-try:
-    import argcomplete
-except ImportError:
-    argcomplete = None
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    import getpass
+    import ipaddress
+    import json
+    import subprocess
+    import time
+    from typing import Optional, Tuple, cast
+    from lib.types import Deployments, JSONDict, JSONList, NestedStrList, StrList
+else:
+    def cast(_typ, value):
+        return value
+
+_ARGCOMPLETE_UNSET = object()
+argcomplete = _ARGCOMPLETE_UNSET
+LAUNCHER_NAME = "basaltw"
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -50,7 +57,6 @@ def _direct_desktop_command(argv: list[str]) -> str | None:
 if __name__ == "__main__" and "_ARGCOMPLETE" not in os.environ and (direct := _direct_desktop_command(sys.argv[1:])):
     from lib.batch import track_command
     from lib.desktop_cli import add_desktop_subparser, run_desktop_command
-    from lib.orchestrator_bootstrap import LAUNCHER_NAME
 
     desktop_parser = argparse.ArgumentParser(prog=LAUNCHER_NAME)
     desktop_parser.set_defaults(workspace=None)
@@ -59,129 +65,203 @@ if __name__ == "__main__" and "_ARGCOMPLETE" not in os.environ and (direct := _d
     if not extra:
         sys.exit(track_command(desktop_args, lambda: run_desktop_command(desktop_args)))
 
-from lib.arg_parser import add_setup_arguments
-from lib.batch import add_batch_subparser, run_batch_command, track_command
-from lib.agent_cli import add_agent_subparser, run_agent_command
-from lib.gogs_cli import add_gogs_subparser, run_gogs_command
-from lib.homebox_cli import add_homebox_subparser, run_homebox_command
-from lib.headscale_cli import add_headscale_parser, run_headscale_command
-from lib.headscale_selection import resolve_cli_selection, validate_final_selection
-from lib.headscale_admin_cli import add_headscale_admin_parser, run_headscale_admin_command
-from lib.headscale_client_cli import add_headscale_client_parser, run_headscale_client_command
-from lib.headscale_management_cli import add_headscale_management_parser, run_headscale_management_command
-from lib.headscale_dns_cli import add_headscale_dns_parser, run_headscale_dns_command
-from lib.headscale_maintenance_cli import add_headscale_maintenance_parser, run_headscale_maintenance_command
-from lib.concurrency import ResourceBusyError, ResourceLockSafetyError
-from lib.build_setup_state import require_no_pending_build_setup
-from lib.scrub_cli import add_scrub_subparser, run_scrub_command
-from lib.homebox_config import validate_homebox_settings
-from lib.kiosk_config import validate_kiosk_settings
-from lib.kiosk_cli import add_kiosk_subparser, run_kiosk_command
-from lib.cache import load_all_setup_cache_records, load_setup_command, merge_setup_configs, remove_setup_command, save_setup_command
-from lib.command_display import redacted_git_url, redacted_saved_args
-from lib.channel_manager import (
-    ChannelError,
-    get_channel_info,
-    managed_repository_path,
-    switch_channel,
-    upgrade_channel,
-)
-from lib.manifest_init import add_project_manifest_subparser, run_project_manifest_command
-from lib.node_toolchain import add_node_subparser, run_node_command
-from lib.publishing_cli import add_publishing_subparser, run_publishing_command
-from lib.completions import run_completion_setup
-from lib.config_cleanup import run_cleanup
-from lib.config import WEB_PANEL_DEFAULT_PORT_SENTINEL, SetupConfig
-from lib.credentials import (
-    CREDENTIAL_SERVICES,
-    list_workspace_credentials,
-    migrate_workspace_credential,
-    prepare_runtime_config,
-    remove_workspace_credential,
-    set_workspace_credential,
-    store_cli_credentials,
-)
-from lib.firmware_cli import add_firmware_subparser, run_firmware_command
-from lib.github_maintenance import add_maintenance_subparser, run_maintenance_command
-from lib.display import (
-    print_name_and_tags,
-    print_service_access_summary,
-    print_setup_summary,
-)
-from lib.interactive_shell import run_interactive_shell
-from lib.notifications import validate_notification_args
-from lib.notification_cli import add_notify_subparser, run_notify_command
-from lib.orchestrator_bootstrap import LAUNCHER_NAME, run_orchestrator_bootstrap
-from lib.plugin_registry import (
-    format_system_type_help,
-    get_system_type_names,
-)
-from lib.network_cli import add_network_subparser, run_network_command
-from lib.local_cli import add_local_subparser, run_local_command
-from lib.desktop_cli import add_desktop_subparser, run_desktop_command
-from lib.proxmox_guest import (
-    ProvisionError,
-    _build_guest_hostname,
-    ensure_guest_ipv4_route,
-    refresh_managed_guest_host_keys,
-)
-from lib.proxmox_hosts import find_proxmox_host
-from lib.proxmox_lifecycle import LIFECYCLE_FIELD_FLAGS
-from lib.privilege_setup import resolve_approval_panel_args
-from lib.proxmox_cli import add_proxmox_subparser, run_proxmox_command
-from lib.vm_cli import add_vm_subparser, run_vm_command
-from lib.sysadmin_cli import SysadminArgumentParser, add_sysadmin_subparsers, run_sysadmin_command
-from lib.python_setup import run_local_python_setup
-from lib.recall import run_recall_command
-from lib.reconstruct import run_reconstruct_command
-from lib.remote_utils import confirm_unsupported_environment
-from lib.setup_common import (
-    REMOTE_SCRIPT_PATH,
-    _apply_hosted_proxmox_defaults,
-    _normalize_provisioned_target,
-    adopt_verified_network_host,
-    get_last_remote_access_details,
-    register_proxmox_setup_host,
-    remove_replaced_setup_cache,
-    run_remote_setup,
-)
-from lib.setup_reboot import restart_after_setup, shutdown_after_setup
-from lib.ssh_utils import workspace_pinned_ssh
-from lib.state_read import StateReadError
-from lib.storage_routines import validate_configured_storage_specs
-from lib.interactive_setup import (
-    prompt_for_missing_passwords,
-    prompt_for_web_panel_password,
-    prompt_for_webhook_targets,
-    run_interactive_setup,
-)
-from lib.system_utils import get_current_username
-from lib.types import Deployments, JSONDict, JSONList, NestedStrList, StrList
-from lib.validators import validate_host, validate_username
-from lib.validation import (
-    validate_apt_packages,
-    validate_agent_repositories,
-    validate_antistatic_settings,
-    validate_deploy_specs,
-    validate_gogs_settings,
-    validate_hosted_flags,
-    validate_network_setup_settings,
-    validate_rdp_settings,
-    validate_samba_settings,
-    validate_samba_share_credentials,
-    validate_samba_share_name,
-    validate_samba_share_specs,
-    validate_smb_mount_specs,
-    validate_scrub_specs,
-    validate_web_interface_settings,
-    validate_ssl_email,
-    validate_timezone_name,
-    validate_workspace_dir,
-)
-from lib.workspace import get_workspace_dir, set_workspace_dir
+_LAZY_IMPORTS: dict[str, tuple[str, str | None]] = {
+    "getpass": ("getpass", None),
+    "ipaddress": ("ipaddress", None),
+    "json": ("json", None),
+    "subprocess": ("subprocess", None),
+    "time": ("time", None),
+    "add_setup_arguments": ("lib.arg_parser", "add_setup_arguments"),
+    "add_batch_subparser": ("lib.batch", "add_batch_subparser"),
+    "run_batch_command": ("lib.batch", "run_batch_command"),
+    "track_command": ("lib.batch", "track_command"),
+    "add_agent_subparser": ("lib.agent_cli", "add_agent_subparser"),
+    "run_agent_command": ("lib.agent_cli", "run_agent_command"),
+    "add_gogs_subparser": ("lib.gogs_cli", "add_gogs_subparser"),
+    "run_gogs_command": ("lib.gogs_cli", "run_gogs_command"),
+    "add_homebox_subparser": ("lib.homebox_cli", "add_homebox_subparser"),
+    "run_homebox_command": ("lib.homebox_cli", "run_homebox_command"),
+    "add_headscale_parser": ("lib.headscale_cli", "add_headscale_parser"),
+    "run_headscale_command": ("lib.headscale_cli", "run_headscale_command"),
+    "resolve_cli_selection": ("lib.headscale_selection", "resolve_cli_selection"),
+    "validate_final_selection": ("lib.headscale_selection", "validate_final_selection"),
+    "add_headscale_admin_parser": ("lib.headscale_admin_cli", "add_headscale_admin_parser"),
+    "run_headscale_admin_command": ("lib.headscale_admin_cli", "run_headscale_admin_command"),
+    "add_headscale_client_parser": ("lib.headscale_client_cli", "add_headscale_client_parser"),
+    "run_headscale_client_command": ("lib.headscale_client_cli", "run_headscale_client_command"),
+    "add_headscale_management_parser": ("lib.headscale_management_cli", "add_headscale_management_parser"),
+    "run_headscale_management_command": ("lib.headscale_management_cli", "run_headscale_management_command"),
+    "add_headscale_dns_parser": ("lib.headscale_dns_cli", "add_headscale_dns_parser"),
+    "run_headscale_dns_command": ("lib.headscale_dns_cli", "run_headscale_dns_command"),
+    "add_headscale_maintenance_parser": ("lib.headscale_maintenance_cli", "add_headscale_maintenance_parser"),
+    "run_headscale_maintenance_command": ("lib.headscale_maintenance_cli", "run_headscale_maintenance_command"),
+    "ResourceBusyError": ("lib.concurrency", "ResourceBusyError"),
+    "ResourceLockSafetyError": ("lib.concurrency", "ResourceLockSafetyError"),
+    "require_no_pending_build_setup": ("lib.build_setup_state", "require_no_pending_build_setup"),
+    "add_scrub_subparser": ("lib.scrub_cli", "add_scrub_subparser"),
+    "run_scrub_command": ("lib.scrub_cli", "run_scrub_command"),
+    "validate_homebox_settings": ("lib.homebox_config", "validate_homebox_settings"),
+    "validate_kiosk_settings": ("lib.kiosk_config", "validate_kiosk_settings"),
+    "add_kiosk_subparser": ("lib.kiosk_cli", "add_kiosk_subparser"),
+    "run_kiosk_command": ("lib.kiosk_cli", "run_kiosk_command"),
+    "load_all_setup_cache_records": ("lib.cache", "load_all_setup_cache_records"),
+    "load_setup_command": ("lib.cache", "load_setup_command"),
+    "merge_setup_configs": ("lib.cache", "merge_setup_configs"),
+    "remove_setup_command": ("lib.cache", "remove_setup_command"),
+    "save_setup_command": ("lib.cache", "save_setup_command"),
+    "redacted_git_url": ("lib.command_display", "redacted_git_url"),
+    "redacted_saved_args": ("lib.command_display", "redacted_saved_args"),
+    "ChannelError": ("lib.channel_manager", "ChannelError"),
+    "get_channel_info": ("lib.channel_manager", "get_channel_info"),
+    "managed_repository_path": ("lib.channel_manager", "managed_repository_path"),
+    "switch_channel": ("lib.channel_manager", "switch_channel"),
+    "upgrade_channel": ("lib.channel_manager", "upgrade_channel"),
+    "add_project_manifest_subparser": ("lib.manifest_init", "add_project_manifest_subparser"),
+    "run_project_manifest_command": ("lib.manifest_init", "run_project_manifest_command"),
+    "add_node_subparser": ("lib.node_toolchain", "add_node_subparser"),
+    "run_node_command": ("lib.node_toolchain", "run_node_command"),
+    "add_publishing_subparser": ("lib.publishing_cli", "add_publishing_subparser"),
+    "run_publishing_command": ("lib.publishing_cli", "run_publishing_command"),
+    "run_completion_setup": ("lib.completions", "run_completion_setup"),
+    "run_cleanup": ("lib.config_cleanup", "run_cleanup"),
+    "WEB_PANEL_DEFAULT_PORT_SENTINEL": ("lib.config", "WEB_PANEL_DEFAULT_PORT_SENTINEL"),
+    "SetupConfig": ("lib.config", "SetupConfig"),
+    "CREDENTIAL_SERVICES": ("lib.credentials", "CREDENTIAL_SERVICES"),
+    "list_workspace_credentials": ("lib.credentials", "list_workspace_credentials"),
+    "migrate_workspace_credential": ("lib.credentials", "migrate_workspace_credential"),
+    "prepare_runtime_config": ("lib.credentials", "prepare_runtime_config"),
+    "remove_workspace_credential": ("lib.credentials", "remove_workspace_credential"),
+    "set_workspace_credential": ("lib.credentials", "set_workspace_credential"),
+    "store_cli_credentials": ("lib.credentials", "store_cli_credentials"),
+    "add_firmware_subparser": ("lib.firmware_cli", "add_firmware_subparser"),
+    "run_firmware_command": ("lib.firmware_cli", "run_firmware_command"),
+    "add_maintenance_subparser": ("lib.github_maintenance", "add_maintenance_subparser"),
+    "run_maintenance_command": ("lib.github_maintenance", "run_maintenance_command"),
+    "print_name_and_tags": ("lib.display", "print_name_and_tags"),
+    "print_service_access_summary": ("lib.display", "print_service_access_summary"),
+    "print_setup_summary": ("lib.display", "print_setup_summary"),
+    "run_interactive_shell": ("lib.interactive_shell", "run_interactive_shell"),
+    "validate_notification_args": ("lib.notifications", "validate_notification_args"),
+    "add_notify_subparser": ("lib.notification_cli", "add_notify_subparser"),
+    "run_notify_command": ("lib.notification_cli", "run_notify_command"),
+    "run_orchestrator_bootstrap": ("lib.orchestrator_bootstrap", "run_orchestrator_bootstrap"),
+    "format_system_type_help": ("lib.plugin_registry", "format_system_type_help"),
+    "add_network_subparser": ("lib.network_cli", "add_network_subparser"),
+    "run_network_command": ("lib.network_cli", "run_network_command"),
+    "add_local_subparser": ("lib.local_cli", "add_local_subparser"),
+    "run_local_command": ("lib.local_cli", "run_local_command"),
+    "add_desktop_subparser": ("lib.desktop_cli", "add_desktop_subparser"),
+    "run_desktop_command": ("lib.desktop_cli", "run_desktop_command"),
+    "ProvisionError": ("lib.proxmox_guest", "ProvisionError"),
+    "_build_guest_hostname": ("lib.proxmox_guest", "_build_guest_hostname"),
+    "ensure_guest_ipv4_route": ("lib.proxmox_guest", "ensure_guest_ipv4_route"),
+    "refresh_managed_guest_host_keys": ("lib.proxmox_guest", "refresh_managed_guest_host_keys"),
+    "find_proxmox_host": ("lib.proxmox_hosts", "find_proxmox_host"),
+    "LIFECYCLE_FIELD_FLAGS": ("lib.proxmox_lifecycle", "LIFECYCLE_FIELD_FLAGS"),
+    "resolve_approval_panel_args": ("lib.privilege_setup", "resolve_approval_panel_args"),
+    "add_proxmox_subparser": ("lib.proxmox_cli", "add_proxmox_subparser"),
+    "run_proxmox_command": ("lib.proxmox_cli", "run_proxmox_command"),
+    "add_vm_subparser": ("lib.vm_cli", "add_vm_subparser"),
+    "run_vm_command": ("lib.vm_cli", "run_vm_command"),
+    "SysadminArgumentParser": ("lib.sysadmin_cli", "SysadminArgumentParser"),
+    "add_sysadmin_subparsers": ("lib.sysadmin_cli", "add_sysadmin_subparsers"),
+    "run_sysadmin_command": ("lib.sysadmin_cli", "run_sysadmin_command"),
+    "run_local_python_setup": ("lib.python_setup", "run_local_python_setup"),
+    "run_recall_command": ("lib.recall", "run_recall_command"),
+    "run_reconstruct_command": ("lib.reconstruct", "run_reconstruct_command"),
+    "confirm_unsupported_environment": ("lib.remote_utils", "confirm_unsupported_environment"),
+    "REMOTE_SCRIPT_PATH": ("lib.setup_common", "REMOTE_SCRIPT_PATH"),
+    "_apply_hosted_proxmox_defaults": ("lib.setup_common", "_apply_hosted_proxmox_defaults"),
+    "_normalize_provisioned_target": ("lib.setup_common", "_normalize_provisioned_target"),
+    "adopt_verified_network_host": ("lib.setup_common", "adopt_verified_network_host"),
+    "get_last_remote_access_details": ("lib.setup_common", "get_last_remote_access_details"),
+    "register_proxmox_setup_host": ("lib.setup_common", "register_proxmox_setup_host"),
+    "remove_replaced_setup_cache": ("lib.setup_common", "remove_replaced_setup_cache"),
+    "run_remote_setup": ("lib.setup_common", "run_remote_setup"),
+    "restart_after_setup": ("lib.setup_reboot", "restart_after_setup"),
+    "shutdown_after_setup": ("lib.setup_reboot", "shutdown_after_setup"),
+    "workspace_pinned_ssh": ("lib.ssh_utils", "workspace_pinned_ssh"),
+    "StateReadError": ("lib.state_read", "StateReadError"),
+    "validate_configured_storage_specs": ("lib.storage_routines", "validate_configured_storage_specs"),
+    "prompt_for_missing_passwords": ("lib.interactive_setup", "prompt_for_missing_passwords"),
+    "prompt_for_web_panel_password": ("lib.interactive_setup", "prompt_for_web_panel_password"),
+    "prompt_for_webhook_targets": ("lib.interactive_setup", "prompt_for_webhook_targets"),
+    "run_interactive_setup": ("lib.interactive_setup", "run_interactive_setup"),
+    "get_current_username": ("lib.system_utils", "get_current_username"),
+    "validate_host": ("lib.validators", "validate_host"),
+    "validate_username": ("lib.validators", "validate_username"),
+    "validate_apt_packages": ("lib.validation", "validate_apt_packages"),
+    "validate_agent_repositories": ("lib.validation", "validate_agent_repositories"),
+    "validate_antistatic_settings": ("lib.validation", "validate_antistatic_settings"),
+    "validate_deploy_specs": ("lib.validation", "validate_deploy_specs"),
+    "validate_gogs_settings": ("lib.validation", "validate_gogs_settings"),
+    "validate_hosted_flags": ("lib.validation", "validate_hosted_flags"),
+    "validate_network_setup_settings": ("lib.validation", "validate_network_setup_settings"),
+    "validate_rdp_settings": ("lib.validation", "validate_rdp_settings"),
+    "validate_samba_settings": ("lib.validation", "validate_samba_settings"),
+    "validate_samba_share_credentials": ("lib.validation", "validate_samba_share_credentials"),
+    "validate_samba_share_name": ("lib.validation", "validate_samba_share_name"),
+    "validate_samba_share_specs": ("lib.validation", "validate_samba_share_specs"),
+    "validate_smb_mount_specs": ("lib.validation", "validate_smb_mount_specs"),
+    "validate_scrub_specs": ("lib.validation", "validate_scrub_specs"),
+    "validate_web_interface_settings": ("lib.validation", "validate_web_interface_settings"),
+    "validate_ssl_email": ("lib.validation", "validate_ssl_email"),
+    "validate_timezone_name": ("lib.validation", "validate_timezone_name"),
+    "validate_workspace_dir": ("lib.validation", "validate_workspace_dir"),
+    "get_workspace_dir": ("lib.workspace", "get_workspace_dir"),
+    "set_workspace_dir": ("lib.workspace", "set_workspace_dir"),
+}
+
+
+def __getattr__(name: str):
+    target = _LAZY_IMPORTS.get(name)
+    if target is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    module_name, attr_name = target
+    from importlib import import_module
+
+    module = import_module(module_name)
+    value = module if attr_name is None else getattr(module, attr_name)
+    globals()[name] = value
+    return value
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()) | set(_LAZY_IMPORTS))
+
+
+def _ensure_imports(*names: str) -> None:
+    """Populate requested lazy imports without overwriting active monkeypatches."""
+    namespace = globals()
+    for name in names:
+        if name not in namespace:
+            __getattr__(name)
+
+
+def _resolve_attr(name: str):
+    namespace = globals()
+    if name in namespace:
+        return namespace[name]
+    return __getattr__(name)
+
+
+def _get_argcomplete():
+    global argcomplete
+    if argcomplete is not _ARGCOMPLETE_UNSET:
+        return argcomplete
+    if "_ARGCOMPLETE" not in os.environ:
+        return None
+    try:
+        import argcomplete as module
+    except ImportError:
+        argcomplete = None
+        return None
+    argcomplete = module
+    return module
 
 
 def _build_basaltwater_epilog() -> str:
+    _ensure_imports("format_system_type_help")
     return f"""Available Commands:
     setup <type> <host> [args]   Run initial setup for a system type
     patch <host> [args]          Patch/update an existing system
@@ -267,11 +347,13 @@ def _is_local_host(host: str) -> bool:
 
 
 def _managed_repository() -> str:
+    _ensure_imports("managed_repository_path")
     return managed_repository_path(__file__)
 
 
 def run_channel_command(args: argparse.Namespace) -> int:
     """Show or switch the channel selected for the installed worktree."""
+    _ensure_imports("ChannelError", "get_channel_info", "switch_channel")
 
     try:
         repository = _managed_repository()
@@ -302,6 +384,7 @@ def run_tool_upgrade_command(args: argparse.Namespace | None = None) -> int:
     """Upgrade the installed source to the latest commit on its channel."""
 
     del args
+    _ensure_imports("ChannelError", "upgrade_channel")
     try:
         info = upgrade_channel(_managed_repository())
         if info.get("updated"):
@@ -314,7 +397,42 @@ def run_tool_upgrade_command(args: argparse.Namespace | None = None) -> int:
         return 1
 
 
-class _CommandArgumentParser(SysadminArgumentParser):
+_VALIDATION_FORMATTER = argparse.HelpFormatter(prog="", width=80)
+_UNLOADED_SUBPARSER = object()
+_SYSADMIN_PARSER_CLASS: type[argparse.ArgumentParser] | None = None
+
+
+def _sysadmin_parser_class() -> type[argparse.ArgumentParser]:
+    global _SYSADMIN_PARSER_CLASS
+    if _SYSADMIN_PARSER_CLASS is None:
+        base = _resolve_attr("SysadminArgumentParser")
+
+        class _SysadminCommandParser(_CommandArgumentParser, base):  # type: ignore[valid-type, misc]
+            """Combine inherited-workspace handling with sysadmin remote argv splitting."""
+
+        _SYSADMIN_PARSER_CLASS = _SysadminCommandParser
+    return _SYSADMIN_PARSER_CLASS
+
+
+class _FastArgumentParser(argparse.ArgumentParser):
+    """Avoid instantiating a terminal-probing formatter on every add_argument check."""
+
+    _checking_argument = False
+
+    def add_argument(self, *args: str, **kwargs) -> argparse.Action:
+        self._checking_argument = True
+        try:
+            return super().add_argument(*args, **kwargs)
+        finally:
+            self._checking_argument = False
+
+    def _get_formatter(self) -> argparse.HelpFormatter:
+        if self._checking_argument and self.formatter_class._format_args is argparse.HelpFormatter._format_args:
+            return _VALIDATION_FORMATTER
+        return super()._get_formatter()
+
+
+class _CommandArgumentParser(_FastArgumentParser):
     """Keep an inherited workspace unless this command explicitly replaces it."""
 
     def add_argument(self, *args: str, **kwargs) -> argparse.Action:
@@ -325,7 +443,137 @@ class _CommandArgumentParser(SysadminArgumentParser):
         return super().add_argument(*args, **kwargs)
 
 
-class _RootArgumentParser(argparse.ArgumentParser):
+class _LazySubParsersProxy:
+    """Register deferred subparsers into the owning action's map without duplicating help entries."""
+
+    def __init__(
+        self,
+        action: _LazySubParsersAction,
+        parser_class: type[argparse.ArgumentParser],
+    ) -> None:
+        self._action = action
+        self._parser_class = parser_class
+
+    def register_parser(
+        self,
+        name: str,
+        parser: argparse.ArgumentParser,
+        *,
+        aliases=(),
+        deprecated: bool = False,
+    ) -> argparse.ArgumentParser:
+        mapping = self._action._name_parser_map
+        dict.__setitem__(mapping, name, parser)
+        for alias in aliases:
+            dict.__setitem__(mapping, alias, parser)
+        if deprecated:
+            self._action._deprecated.add(name)
+            self._action._deprecated.update(aliases)
+        return parser
+
+    def add_parser(self, name: str, *, deprecated: bool = False, **kwargs) -> argparse.ArgumentParser:
+        if kwargs.get("prog") is None:
+            kwargs["prog"] = f"{self._action._prog_prefix} {name}"
+        aliases = kwargs.pop("aliases", ())
+        kwargs.pop("help", None)
+        parser = self._parser_class(**kwargs)
+        return self.register_parser(name, parser, aliases=aliases, deprecated=deprecated)
+
+
+class _LazyParserMap(dict):
+    """Preserve all root command keys while materializing subparsers on first lookup."""
+
+    def __init__(self, action: _LazySubParsersAction) -> None:
+        super().__init__()
+        self._action = action
+        self._loaders: dict[str, str | Callable[[_LazySubParsersProxy], None]] = {}
+
+    def _load(self, key: str) -> None:
+        loader = self._loaders.get(key)
+        if loader is None:
+            return
+        parser_class = (
+            _sysadmin_parser_class()
+            if loader == "add_sysadmin_subparsers"
+            else self._action._parser_class
+        )
+        builder = _resolve_attr(loader) if isinstance(loader, str) else loader
+        builder(_LazySubParsersProxy(self._action, parser_class))
+        if dict.__getitem__(self, key) is _UNLOADED_SUBPARSER:
+            raise RuntimeError(f"Lazy subparser loader did not register command {key!r}")
+        for name in [name for name, registered in self._loaders.items() if registered == loader]:
+            if dict.__getitem__(self, name) is not _UNLOADED_SUBPARSER:
+                del self._loaders[name]
+
+    def _load_all(self) -> None:
+        while self._loaders:
+            self._load(next(iter(self._loaders)))
+
+    def __getitem__(self, key: str):
+        value = super().__getitem__(key)
+        if value is _UNLOADED_SUBPARSER:
+            self._load(key)
+            value = super().__getitem__(key)
+        return value
+
+    def get(self, key: str, default=None):
+        if key in self:
+            return self[key]
+        return default
+
+    def values(self):
+        self._load_all()
+        return super().values()
+
+    def items(self):
+        self._load_all()
+        return super().items()
+
+    def copy(self):
+        self._load_all()
+        return dict(self)
+
+    def __eq__(self, other: object) -> bool:
+        self._load_all()
+        return super().__eq__(other)
+
+    def __repr__(self) -> str:
+        self._load_all()
+        return super().__repr__()
+
+
+class _LazySubParsersAction(argparse._SubParsersAction):
+    """Defer subparser tree construction until a specific command is inspected or parsed."""
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self._name_parser_map = _LazyParserMap(self)
+        self.choices = self._name_parser_map
+
+    def add_parser(self, name: str, *, deprecated: bool = False, _loader=None, **kwargs):
+        if _loader is None:
+            return super().add_parser(name, deprecated=deprecated, **kwargs)
+        aliases = kwargs.pop("aliases", ())
+        mapping = self._name_parser_map
+        if name in mapping:
+            raise argparse.ArgumentError(self, f"conflicting subparser: {name}")
+        for alias in aliases:
+            if alias in mapping:
+                raise argparse.ArgumentError(self, f"conflicting subparser alias: {alias}")
+        if "help" in kwargs:
+            self._choices_actions.append(self._ChoicesPseudoAction(name, aliases, kwargs.pop("help")))
+        dict.__setitem__(mapping, name, _UNLOADED_SUBPARSER)
+        mapping._loaders[name] = _loader
+        for alias in aliases:
+            dict.__setitem__(mapping, alias, _UNLOADED_SUBPARSER)
+            mapping._loaders[alias] = _loader
+        if deprecated:
+            self._deprecated.add(name)
+            self._deprecated.update(aliases)
+        return None
+
+
+class _RootArgumentParser(_FastArgumentParser):
     def format_help(self) -> str:
         if self.epilog is None:
             self.epilog = _build_basaltwater_epilog()
@@ -340,43 +588,20 @@ class _VersionAction(argparse.Action):
         parser.exit()
 
 
-def create_basaltwater_parser(*, _command: str | None = None) -> Tuple[argparse.ArgumentParser, argparse.ArgumentParser, argparse.ArgumentParser]:
-    """Create the main argument parser for basaltwater."""
-    parser = _RootArgumentParser(
-        prog=LAUNCHER_NAME,
-        description="Basaltwater — infrastructure management, from one machine to your whole network",
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog=_build_basaltwater_epilog() if _command is None else None,
-    )
-    parser.add_argument(
-        "--workspace",
-        help="Workspace root for saved setups, credentials, known_hosts, and history"
-    )
-    parser.add_argument(
-        "--version",
-        action=_VersionAction, nargs=0, dest=argparse.SUPPRESS,
-        default=argparse.SUPPRESS, help="show program's version number and exit",
-    )
-    
-    subparsers = parser.add_subparsers(
-        dest="command", help="Available commands", parser_class=_CommandArgumentParser,
-    )
-    migration_parser = subparsers.add_parser("migrate", help="One-time migration from recent infra-tools installations")
-    migration_parser.add_argument("--system", action="store_true", help="Migrate this host's system installation")
-    migration_parser.add_argument("--installation", help="Explicit recent source directory when installed at a custom path")
-    migration_action = migration_parser.add_mutually_exclusive_group()
-    migration_action.add_argument("--apply", action="store_true", help="Apply the cutover; default is preview")
-    migration_action.add_argument("--recover", action="store_true", help="Recover an interrupted migration")
-    
-    # Setup subcommand
-    setup_parser = subparsers.add_parser(
-        "setup",
-        help="Run initial setup for a system type",
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog="Run 'basaltw setup --help' for full options"
-    )
-    if _command is None or _command in {"setup", "refresh"}:
-        add_setup_arguments(setup_parser, allow_steps=True, include_system_type=True)
+def _complete_tailscale_server(prefix: str, parsed_args: argparse.Namespace, **kwargs):
+    from lib.headscale_cli import _complete_server_names
+
+    return _complete_server_names(prefix, parsed_args, **kwargs)
+
+
+def _attach_tailscale_completer(command_parser: argparse.ArgumentParser) -> None:
+    for action in command_parser._actions:
+        if action.dest == "tailscale_server":
+            action.completer = _complete_tailscale_server  # type: ignore[attr-defined]
+
+
+def _populate_setup_parser(setup_parser: argparse.ArgumentParser) -> None:
+    _resolve_attr("add_setup_arguments")(setup_parser, allow_steps=True, include_system_type=True)
     setup_parser.add_argument(
         "--ssh-key", dest="ssh_key", default=argparse.SUPPRESS,
         help="Controller SSH private key path (alias for --key)",
@@ -420,14 +645,10 @@ def create_basaltwater_parser(*, _command: str | None = None) -> Tuple[argparse.
         help=("Resume a retained --build-on build, download, verification, or stage, or retry after a verified terminal failure or "
               "unadmitted submission before activation"),
     )
-    
-    # Patch subcommand
-    patch_parser = subparsers.add_parser(
-        "patch",
-        help="Patch/update an existing system",
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog="Run 'basaltw patch --help' for full options"
-    )
+    _attach_tailscale_completer(setup_parser)
+
+
+def _populate_patch_parser(patch_parser: argparse.ArgumentParser) -> None:
     patch_parser.add_argument(
         "host",
         help="IP address or hostname of the remote host"
@@ -438,13 +659,24 @@ def create_basaltwater_parser(*, _command: str | None = None) -> Tuple[argparse.
         default=None,
         help="Username (defaults to current user)"
     )
-    if _command is None or _command == "patch":
-        add_setup_arguments(patch_parser, allow_steps=True, include_host=False)
-        patch_parser.add_argument(
-            "--notification-panel-ca-sha256", nargs=2, metavar=("PANEL_HOST", "HASH"),
-            help="Pin the independently verified CA file hash for one saved panel without replacing other targets.",
-        )
+    _resolve_attr("add_setup_arguments")(patch_parser, allow_steps=True, include_host=False)
+    patch_parser.add_argument(
+        "--notification-panel-ca-sha256", nargs=2, metavar=("PANEL_HOST", "HASH"),
+        help="Pin the independently verified CA file hash for one saved panel without replacing other targets.",
+    )
+    _attach_tailscale_completer(patch_parser)
 
+
+def _add_migrate_parser(subparsers) -> None:
+    migration_parser = subparsers.add_parser("migrate", help="One-time migration from recent infra-tools installations")
+    migration_parser.add_argument("--system", action="store_true", help="Migrate this host's system installation")
+    migration_parser.add_argument("--installation", help="Explicit recent source directory when installed at a custom path")
+    migration_action = migration_parser.add_mutually_exclusive_group()
+    migration_action.add_argument("--apply", action="store_true", help="Apply the cutover; default is preview")
+    migration_action.add_argument("--recover", action="store_true", help="Recover an interrupted migration")
+
+
+def _add_shares_parser(subparsers) -> None:
     shares_parser = subparsers.add_parser(
         "shares",
         help="Quickly reconcile Samba shares on an existing system",
@@ -489,6 +721,8 @@ def create_basaltwater_parser(*, _command: str | None = None) -> Tuple[argparse.
         help="Workspace root for saved setups, credentials, known_hosts, and history",
     )
 
+
+def _add_list_parser(subparsers) -> None:
     list_parser = subparsers.add_parser(
         "list",
         aliases=["ls"],
@@ -505,6 +739,8 @@ def create_basaltwater_parser(*, _command: str | None = None) -> Tuple[argparse.
         help="Output results as a JSON array for scripting",
     )
 
+
+def _add_info_parser(subparsers) -> None:
     info_parser = subparsers.add_parser(
         "info",
         help="Show saved configuration details",
@@ -520,6 +756,8 @@ def create_basaltwater_parser(*, _command: str | None = None) -> Tuple[argparse.
         help="Show one-line summary per configuration instead of full details",
     )
 
+
+def _add_cmd_parser(subparsers) -> None:
     cmd_parser = subparsers.add_parser(
         "cmd",
         aliases=["command"],
@@ -531,6 +769,8 @@ def create_basaltwater_parser(*, _command: str | None = None) -> Tuple[argparse.
         help="Workspace root for saved setups, credentials, known_hosts, and history"
     )
 
+
+def _add_rm_parser(subparsers) -> None:
     remove_parser = subparsers.add_parser(
         "rm",
         aliases=["remove"],
@@ -543,6 +783,8 @@ def create_basaltwater_parser(*, _command: str | None = None) -> Tuple[argparse.
         help="Workspace root for saved setups, credentials, known_hosts, and history"
     )
 
+
+def _add_cleanup_parser(subparsers) -> None:
     cleanup_parser = subparsers.add_parser(
         "cleanup",
         help="Remove obsolete local setup and Proxmox configuration state",
@@ -582,12 +824,16 @@ def create_basaltwater_parser(*, _command: str | None = None) -> Tuple[argparse.
         help="Workspace root for saved setups, credentials, known_hosts, and history",
     )
 
+
+def _add_deploy_parser(subparsers) -> None:
     deploy_parser = subparsers.add_parser(
         "deploy",
         help="Redeploy saved configurations",
     )
     add_deploy_command_arguments(deploy_parser, include_workspace=True)
 
+
+def _add_recall_parser(subparsers) -> None:
     recall_parser = subparsers.add_parser(
         "recall",
         help="Fetch or reconstruct a remote setup command",
@@ -601,6 +847,8 @@ def create_basaltwater_parser(*, _command: str | None = None) -> Tuple[argparse.
     )
     recall_parser.add_argument("-k", "--key", dest="ssh_key", help="SSH private key path")
 
+
+def _add_reconstruct_parser(subparsers) -> None:
     reconstruct_parser = subparsers.add_parser(
         "reconstruct",
         help="Analyze this host and emit a reconstructed setup summary",
@@ -612,6 +860,8 @@ def create_basaltwater_parser(*, _command: str | None = None) -> Tuple[argparse.
         help="Output compact JSON (default: pretty-printed)",
     )
 
+
+def _add_completions_parser(subparsers) -> None:
     completions_parser = subparsers.add_parser(
         "completions",
         help="Install shell completion for basaltw",
@@ -634,6 +884,8 @@ def create_basaltwater_parser(*, _command: str | None = None) -> Tuple[argparse.
         help="Install completions for current user only (default)",
     )
 
+
+def _add_python_tools_parser(subparsers) -> None:
     python_tools_parser = subparsers.add_parser(
         "python-tools",
         aliases=["admin-python"],
@@ -652,6 +904,8 @@ def create_basaltwater_parser(*, _command: str | None = None) -> Tuple[argparse.
         help="Absolute path to basaltwater.py (used to install the user launcher)",
     )
 
+
+def _add_bootstrap_parser(subparsers) -> None:
     bootstrap_parser = subparsers.add_parser(
         "bootstrap",
         aliases=["self-setup"],
@@ -679,6 +933,8 @@ def create_basaltwater_parser(*, _command: str | None = None) -> Tuple[argparse.
         help="Install, start, and enable Proxmox's qemu-guest-agent (requires root)",
     )
 
+
+def _add_channel_parser(subparsers) -> None:
     channel_parser = subparsers.add_parser(
         "channel",
         help="Show or switch the installed source channel",
@@ -693,6 +949,8 @@ def create_basaltwater_parser(*, _command: str | None = None) -> Tuple[argparse.
         help="Channel to select; omit to show the current channel",
     )
 
+
+def _add_refresh_parser(subparsers, setup_parser: argparse.ArgumentParser) -> None:
     refresh_parser = subparsers.add_parser(
         "refresh", help="Upgrade basaltwater and repeat the last successful local Debian or CachyOS setup",
         allow_abbrev=False,
@@ -700,11 +958,13 @@ def create_basaltwater_parser(*, _command: str | None = None) -> Tuple[argparse.
     refresh_parser.add_argument(
         "--dry-run", action="store_true", help="Show the saved setup without upgrading or applying it",
     )
-    if _command is None or _command == "refresh":
-        from lib.cachyos_refresh import add_refresh_arguments
+    from lib.cachyos_refresh import add_refresh_arguments
 
-        add_refresh_arguments(refresh_parser, setup_parser)
+    add_refresh_arguments(refresh_parser, setup_parser)
 
+
+def _add_credentials_parser(subparsers) -> None:
+    credential_services = _resolve_attr("CREDENTIAL_SERVICES")
     credentials_parser = subparsers.add_parser(
         "credentials",
         help="Manage workspace credentials",
@@ -735,7 +995,7 @@ def create_basaltwater_parser(*, _command: str | None = None) -> Tuple[argparse.
     for credential_parser in (credentials_set_parser, credentials_remove_parser, credentials_migrate_parser):
         migrating = credential_parser is credentials_migrate_parser
         credential_parser.add_argument(
-            "--service", choices=CREDENTIAL_SERVICES if migrating else (*CREDENTIAL_SERVICES, "legacy"),
+            "--service", choices=credential_services if migrating else (*credential_services, "legacy"),
             default="legacy", required=migrating, help="Credential service (legacy means unbound)",
         )
         credential_parser.add_argument(
@@ -743,38 +1003,8 @@ def create_basaltwater_parser(*, _command: str | None = None) -> Tuple[argparse.
             help="HTTPS origin for Git, //HOST/SHARE for SMB, or setup target for other services",
         )
 
-    add_network_subparser(subparsers)
-    add_batch_subparser(subparsers)
-    add_local_subparser(subparsers)
-    add_notify_subparser(subparsers)
-    add_desktop_subparser(subparsers)
-    add_firmware_subparser(subparsers)
-    add_proxmox_subparser(subparsers)
-    add_vm_subparser(subparsers)
-    add_maintenance_subparser(subparsers)
-    add_sysadmin_subparsers(subparsers)
-    add_agent_subparser(subparsers)
-    add_gogs_subparser(subparsers)
-    add_homebox_subparser(subparsers)
-    add_kiosk_subparser(subparsers)
-    add_scrub_subparser(subparsers)
-    add_project_manifest_subparser(subparsers)
-    add_node_subparser(subparsers)
-    add_publishing_subparser(subparsers)
-    add_headscale_parser(subparsers)
-    add_headscale_admin_parser(subparsers)
-    add_headscale_client_parser(subparsers)
-    add_headscale_management_parser(subparsers)
-    add_headscale_dns_parser(subparsers)
-    add_headscale_maintenance_parser(subparsers)
-    if _command is None or _command in {"setup", "patch"}:
-        from lib.headscale_cli import _complete_server_names
 
-        for command_parser in (setup_parser, patch_parser):
-            for action in command_parser._actions:
-                if action.dest == "tailscale_server":
-                    action.completer = _complete_server_names
-
+def _add_shell_parser(subparsers) -> None:
     shell_parser = subparsers.add_parser(
         "shell",
         help="Start the interactive basaltw REPL",
@@ -784,15 +1014,139 @@ def create_basaltwater_parser(*, _command: str | None = None) -> Tuple[argparse.
         help="Workspace root for saved setups, credentials, known_hosts, and history",
     )
 
+
+def create_basaltwater_parser(*, _command: str | None = None) -> Tuple[argparse.ArgumentParser, argparse.ArgumentParser, argparse.ArgumentParser]:
+    """Create the main argument parser for basaltwater."""
+    parser = _RootArgumentParser(
+        prog=LAUNCHER_NAME,
+        description="Basaltwater — infrastructure management, from one machine to your whole network",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=_build_basaltwater_epilog() if _command is None else None,
+    )
+    parser.add_argument(
+        "--workspace",
+        help="Workspace root for saved setups, credentials, known_hosts, and history"
+    )
+    parser.add_argument(
+        "--version",
+        action=_VersionAction, nargs=0, dest=argparse.SUPPRESS,
+        default=argparse.SUPPRESS, help="show program's version number and exit",
+    )
+
+    setup_parser = _CommandArgumentParser(
+        prog=f"{LAUNCHER_NAME} setup",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="Run 'basaltw setup --help' for full options",
+    )
+    patch_parser = _CommandArgumentParser(
+        prog=f"{LAUNCHER_NAME} patch",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="Run 'basaltw patch --help' for full options",
+    )
+    setup_populated = False
+    patch_populated = False
+
+    def _ensure_setup_parser() -> None:
+        nonlocal setup_populated
+        if not setup_populated:
+            _populate_setup_parser(setup_parser)
+            setup_populated = True
+
+    def _load_setup(proxy: _LazySubParsersProxy) -> None:
+        _ensure_setup_parser()
+        proxy.register_parser("setup", setup_parser)
+
+    def _load_patch(proxy: _LazySubParsersProxy) -> None:
+        nonlocal patch_populated
+        if not patch_populated:
+            _populate_patch_parser(patch_parser)
+            patch_populated = True
+        proxy.register_parser("patch", patch_parser)
+
+    def _load_refresh(proxy: _LazySubParsersProxy) -> None:
+        _ensure_setup_parser()
+        _add_refresh_parser(proxy, setup_parser)
+
+    if _command is None or _command in {"setup", "refresh"}:
+        _ensure_setup_parser()
+    if _command is None or _command == "patch":
+        _populate_patch_parser(patch_parser)
+        patch_populated = True
+
+    subparsers = parser.add_subparsers(
+        dest="command", help="Available commands",
+        parser_class=_CommandArgumentParser, action=_LazySubParsersAction,
+    )
+    subparsers.add_parser("migrate", help="One-time migration from recent infra-tools installations", _loader=_add_migrate_parser)
+    subparsers.add_parser("setup", help="Run initial setup for a system type", _loader=_load_setup)
+    subparsers.add_parser("patch", help="Patch/update an existing system", _loader=_load_patch)
+    subparsers.add_parser("shares", help="Quickly reconcile Samba shares on an existing system", _loader=_add_shares_parser)
+    subparsers.add_parser("list", aliases=["ls"], help="List saved configurations", _loader=_add_list_parser)
+    subparsers.add_parser("info", help="Show saved configuration details", _loader=_add_info_parser)
+    subparsers.add_parser("cmd", aliases=["command"], help="Show reconstructed setup commands", _loader=_add_cmd_parser)
+    subparsers.add_parser("rm", aliases=["remove"], help="Remove saved configurations", _loader=_add_rm_parser)
+    subparsers.add_parser("cleanup", help="Remove obsolete local setup and Proxmox configuration state", _loader=_add_cleanup_parser)
+    subparsers.add_parser("deploy", help="Redeploy saved configurations", _loader=_add_deploy_parser)
+    subparsers.add_parser("recall", help="Fetch or reconstruct a remote setup command", _loader=_add_recall_parser)
+    subparsers.add_parser("reconstruct", help="Analyze this host and emit a reconstructed setup summary", _loader=_add_reconstruct_parser)
+    subparsers.add_parser("completions", help="Install shell completion for basaltw", _loader=_add_completions_parser)
+    subparsers.add_parser("python-tools", aliases=["admin-python"], help="Install local Python aliases, uv, and completion", _loader=_add_python_tools_parser)
+    subparsers.add_parser("bootstrap", aliases=["self-setup"], help="Install local packages, launcher, and completions for basaltw", _loader=_add_bootstrap_parser)
+    subparsers.add_parser("channel", help="Show or switch the installed source channel", _loader=_add_channel_parser)
+    subparsers.add_parser("refresh", help="Upgrade basaltwater and repeat the last successful local Debian or CachyOS setup", _loader=_load_refresh)
+    subparsers.add_parser("credentials", help="Manage workspace credentials", _loader=_add_credentials_parser)
+    subparsers.add_parser("network", help="Manage generic network inventory profiles", _loader="add_network_subparser")
+    subparsers.add_parser("batch", help="Summarize a sequence of commands", _loader="add_batch_subparser")
+    subparsers.add_parser("local", help="Maintain local Debian or inspect CachyOS desktop prerequisites", _loader="add_local_subparser")
+    subparsers.add_parser("notify", help="Manage local notification delivery and trust", _loader="add_notify_subparser")
+    subparsers.add_parser("desktop", help="Use the shared Debian desktop or opt in to native CachyOS automation", _loader="add_desktop_subparser")
+    subparsers.add_parser("firmware", help="Audit and deliberately update local device firmware", _loader="add_firmware_subparser")
+    subparsers.add_parser("proxmox", help="Manage Proxmox hosts and the guests running on them", _loader="add_proxmox_subparser")
+    subparsers.add_parser("vm", help="Inspect and manage virtual machines through a provider-neutral API", _loader="add_vm_subparser")
+    subparsers.add_parser("maintenance", help="Audit and prune GitHub releases, artifacts, and caches", _loader="add_maintenance_subparser")
+    subparsers.add_parser("mount", help="Mount a remote directory via sshfs", _loader="add_sysadmin_subparsers")
+    subparsers.add_parser("umount", help="Unmount an sshfs mount", _loader="add_sysadmin_subparsers")
+    subparsers.add_parser("health", help="Show a health summary for a remote host", _loader="add_sysadmin_subparsers")
+    subparsers.add_parser("ssh", help="Open an SSH session using saved config", _loader="add_sysadmin_subparsers")
+    subparsers.add_parser("push", help="Push a local path to a remote host via rsync", _loader="add_sysadmin_subparsers")
+    subparsers.add_parser("pull", help="Pull a remote path to local via rsync", _loader="add_sysadmin_subparsers")
+    subparsers.add_parser("key", help="Manage SSH keys on remote hosts", _loader="add_sysadmin_subparsers")
+    subparsers.add_parser("ssh-key", help="Enroll and inspect workspace SSH host keys", _loader="add_sysadmin_subparsers")
+    subparsers.add_parser("df", help="Show disk usage across one or more remote hosts", _loader="add_sysadmin_subparsers")
+    subparsers.add_parser("fan", help="Run a command on multiple hosts in parallel", _loader="add_sysadmin_subparsers")
+    subparsers.add_parser("svc", help="Manage a systemd service on a remote host", _loader="add_sysadmin_subparsers")
+    subparsers.add_parser("logs", help="Show or follow journalctl logs for a remote service", _loader="add_sysadmin_subparsers")
+    subparsers.add_parser("upgrade", help="Upgrade basaltwater, or run apt upgrade on remote hosts", _loader="add_sysadmin_subparsers")
+    subparsers.add_parser("rolling-update", help="Apply point updates to Debian and Proxmox targets one at a time", _loader="add_sysadmin_subparsers")
+    subparsers.add_parser("reachable", help="Check which saved hosts are reachable via SSH", _loader="add_sysadmin_subparsers")
+    subparsers.add_parser("user", help="Manage the configured login account on a remote host", _loader="add_sysadmin_subparsers")
+    subparsers.add_parser("agent", help="Inspect local agentic coding tools", _loader="add_agent_subparser")
+    subparsers.add_parser("gogs", help="Inspect Gogs or configure a local GitHub/Gogs repository", _loader="add_gogs_subparser")
+    subparsers.add_parser("homebox", help="Inspect, back up, or restore managed HomeBox", _loader="add_homebox_subparser")
+    subparsers.add_parser("kiosk", help="Inspect or control this host's console kiosk", _loader="add_kiosk_subparser")
+    subparsers.add_parser("scrub", help="Inspect and remediate persistent file integrity findings", _loader="add_scrub_subparser")
+    subparsers.add_parser("manifest", help="Prepare a project, run local CI and check publishing mappings", _loader="add_project_manifest_subparser")
+    subparsers.add_parser("node", help="Select and run project-specific Node runtimes", _loader="add_node_subparser")
+    subparsers.add_parser("publish", help="Manage VM game uploads and reviewed release writing", _loader="add_publishing_subparser")
+    subparsers.add_parser("headscale", help="Manage saved Headscale server references", _loader="add_headscale_parser")
+    subparsers.add_parser("headscale-admin", help="Root local Headscale recovery", _loader="add_headscale_admin_parser")
+    subparsers.add_parser("headscale-client", help="Root local Headscale client lifecycle", _loader="add_headscale_client_parser")
+    subparsers.add_parser("headscale-manage", help="Manage saved networks, machine enrollment and DNS hookup", _loader="add_headscale_management_parser")
+    subparsers.add_parser("headscale-dns", help="Explicit root DNS publication/recovery", _loader="add_headscale_dns_parser")
+    subparsers.add_parser("headscale-maintenance", help="Root local backup and recovery", _loader="add_headscale_maintenance_parser")
+    subparsers.add_parser("shell", help="Start the interactive basaltw REPL", _loader=_add_shell_parser)
+
     return parser, setup_parser, patch_parser
 
 def get_all_configs(pattern: Optional[str] = None) -> Deployments:
-    configs = cast(Deployments, load_all_setup_cache_records(pattern=pattern))
+    _ensure_imports("load_all_setup_cache_records")
+    configs = cast("Deployments", load_all_setup_cache_records(pattern=pattern))
     configs.sort(key=lambda item: item.get("host", ""))
     return configs
 
 
 def _available_configs(pattern: Optional[str]) -> Optional[Deployments]:
+    _ensure_imports("StateReadError")
     try:
         return get_all_configs(pattern)
     except StateReadError as exc:
@@ -802,9 +1156,10 @@ def _available_configs(pattern: Optional[str]) -> Optional[Deployments]:
 
 def _public_cache_record(record: JSONDict) -> JSONDict:
     """Expose only recognized metadata and scrubbed setup arguments in JSON."""
+    _ensure_imports("SetupConfig", "redacted_saved_args")
     host = cast(str, record["host"])
     system_type = cast(str, record["system_type"])
-    args = cast(JSONDict, record["args"])
+    args = cast("JSONDict", record["args"])
     config = SetupConfig.from_dict(host, system_type, args)
     public: JSONDict = {
         key: record[key]
@@ -844,6 +1199,7 @@ def list_configurations(
         return 1
 
     if json_output:
+        _ensure_imports("json")
         print(json.dumps([_public_cache_record(config) for config in configs], indent=2, default=str))
         return 0
 
@@ -865,7 +1221,7 @@ def list_configurations(
         host = config.get("host", "Unknown")
         name = config.get("name", "")
         system_type = config.get("system_type", "Unknown")
-        args = cast(JSONDict, config.get("args", {}))
+        args = cast("JSONDict", config.get("args", {}))
         username = args.get("username", "Unknown")
 
         last_start_time = config.get("last_start_time")
@@ -914,9 +1270,9 @@ def show_info(pattern: Optional[str] = None, *, compact: bool = False) -> int:
     for config in configs:
         host = config.get("host", "Unknown")
         name = config.get("name")
-        tags = cast(StrList, config.get("tags", []))
+        tags = cast("StrList", config.get("tags", []))
         system_type = config.get("system_type", "Unknown")
-        args = cast(JSONDict, config.get("args", {}))
+        args = cast("JSONDict", config.get("args", {}))
         username = args.get("username", "Unknown")
 
         if compact:
@@ -939,8 +1295,9 @@ def show_info(pattern: Optional[str] = None, *, compact: bool = False) -> int:
         print(f"User: {username}")
         print("-" * 60)
 
-        deploy_specs = cast(JSONList, args.get("deploy_specs", []))
+        deploy_specs = cast("JSONList", args.get("deploy_specs", []))
         if deploy_specs:
+            _ensure_imports("redacted_git_url")
             print("Deployments:")
             for spec in deploy_specs:
                 if isinstance(spec, list):
@@ -1046,13 +1403,13 @@ def show_info(pattern: Optional[str] = None, *, compact: bool = False) -> int:
         if features:
             print(f"Features: {', '.join(features)}")
 
-        samba_shares = cast(JSONList, args.get("samba_shares", []))
+        samba_shares = cast("JSONList", args.get("samba_shares", []))
         if samba_shares:
             print("Samba Shares:")
             for share in samba_shares:
                 if isinstance(share, list):
                     try:
-                        share_list = cast(JSONList, share)
+                        share_list = cast("JSONList", share)
                         print(f"  - {share_list[1]}_{share_list[0]}: {share_list[2]}")
                     except Exception:
                         continue
@@ -1080,6 +1437,7 @@ def show_info(pattern: Optional[str] = None, *, compact: bool = False) -> int:
 
 
 def show_command(pattern: Optional[str] = None) -> int:
+    _ensure_imports("SetupConfig")
     configs = _available_configs(pattern)
     if configs is None:
         return 1
@@ -1093,7 +1451,7 @@ def show_command(pattern: Optional[str] = None) -> int:
     for config_data in configs:
         host = config_data.get("host", "Unknown")
         system_type = config_data.get("system_type", "Unknown")
-        args_dict = cast(JSONDict, config_data.get("args", {}))
+        args_dict = cast("JSONDict", config_data.get("args", {}))
 
         print("=" * 60)
         print(f"Host: {host}")
@@ -1128,6 +1486,7 @@ def _batch_configs(pattern: str) -> Optional[Deployments]:
 
 
 def remove_configurations(pattern: str, force: bool) -> int:
+    _ensure_imports("ResourceBusyError", "ResourceLockSafetyError", "remove_setup_command")
     configs = _batch_configs(pattern)
     if not configs:
         return 1
@@ -1157,6 +1516,13 @@ def remove_configurations(pattern: str, force: bool) -> int:
 
 
 def _execute_patch_config(config: SetupConfig) -> int:
+    _ensure_imports(
+        "REMOTE_SCRIPT_PATH", "ResourceBusyError", "ResourceLockSafetyError",
+        "adopt_verified_network_host", "get_last_remote_access_details",
+        "print_name_and_tags", "print_service_access_summary",
+        "remove_replaced_setup_cache", "run_remote_setup",
+        "save_setup_command", "store_cli_credentials", "time", "validate_username",
+    )
     if not validate_username(config.username):
         print(f"Error: Invalid username: {config.username}")
         return 1
@@ -1364,34 +1730,8 @@ def _patch_preserve_keys(args: argparse.Namespace) -> set[str]:
     return preserve_keys
 
 
-_PROVISIONING_CHANGE_ARGS = (
-    *LIFECYCLE_FIELD_FLAGS,
+_BASE_PROVISIONING_CHANGE_ARGS = (
     "machine_type",
-    "hosted_bridge",
-    "container_memory",
-    "vm_balloon_min",
-    "vm_balloon_shares",
-    "allow_memory_overcommit",
-    "container_storage",
-    "storage_mounts",
-    "storage_caches",
-    "container_cores",
-    "vm_cpu_type",
-    "vm_disk_discard",
-    "vm_disk_ssd",
-    "vm_disk_backup",
-    "vm_disk_settings",
-    "container_base",
-    "vm_image",
-    "vm_image_storage",
-)
-
-_CACHED_PROVISIONING_FIELDS = (
-    *LIFECYCLE_FIELD_FLAGS,
-    "machine_type",
-    "hosted_node",
-    "hosted_user",
-    "hosted_key",
     "hosted_bridge",
     "container_memory",
     "vm_balloon_min",
@@ -1431,8 +1771,7 @@ _PROVIDER_BINDING_FIELDS = {
     "hosted_bridge",
 }
 
-_PROVISIONING_FIELD_FLAGS = {
-    **LIFECYCLE_FIELD_FLAGS,
+_BASE_PROVISIONING_FIELD_FLAGS = {
     "machine_type": "--machine",
     "hosted_bridge": "--bridge",
     "container_memory": "--memory",
@@ -1453,6 +1792,27 @@ _PROVISIONING_FIELD_FLAGS = {
     "vm_image_storage": "--image-storage",
 }
 
+_PROVISIONING_CHANGE_ARGS: tuple[str, ...] = ()
+_CACHED_PROVISIONING_FIELDS: tuple[str, ...] = ()
+_PROVISIONING_FIELD_FLAGS: dict[str, str] = {}
+
+
+def _ensure_provisioning_fields() -> None:
+    global _PROVISIONING_CHANGE_ARGS, _CACHED_PROVISIONING_FIELDS, _PROVISIONING_FIELD_FLAGS
+    if _PROVISIONING_CHANGE_ARGS:
+        return
+    lifecycle_flags = _resolve_attr("LIFECYCLE_FIELD_FLAGS")
+    _PROVISIONING_CHANGE_ARGS = (*lifecycle_flags, *_BASE_PROVISIONING_CHANGE_ARGS)
+    _CACHED_PROVISIONING_FIELDS = (
+        *lifecycle_flags,
+        "machine_type",
+        "hosted_node",
+        "hosted_user",
+        "hosted_key",
+        *_BASE_PROVISIONING_CHANGE_ARGS[1:],
+    )
+    _PROVISIONING_FIELD_FLAGS = {**lifecycle_flags, **_BASE_PROVISIONING_FIELD_FLAGS}
+
 
 def _provisioning_changes_requested(
     config: SetupConfig,
@@ -1460,6 +1820,7 @@ def _provisioning_changes_requested(
     args: argparse.Namespace,
 ) -> bool:
     """Return whether explicit guest-shape arguments differ from local state."""
+    _ensure_provisioning_fields()
     return any(
         getattr(args, field, None) is not None
         and getattr(config, field) != getattr(cached_config, field)
@@ -1470,6 +1831,7 @@ def _provisioning_changes_requested(
 def _canonical_provisioning_node(node: object) -> str:
     """Return a stable registered-host address for provider comparisons."""
 
+    _ensure_imports("find_proxmox_host")
     value = str(node or "").strip()
     registered = find_proxmox_host(value) if value else None
     return (registered.address if registered else value).lower().rstrip(".")
@@ -1675,6 +2037,8 @@ def _unsupported_cached_provisioning_changes(
 ) -> list[str]:
     """Return explicit existing-guest changes setup cannot safely reconcile."""
 
+    _ensure_provisioning_fields()
+    _ensure_imports("LIFECYCLE_FIELD_FLAGS")
     changed_fields = [
         field
         for field in _PROVISIONING_CHANGE_ARGS
@@ -1711,6 +2075,7 @@ def _provisioning_cache_target(host: str) -> str:
     """Return the address used to look up saved provisioning metadata."""
     if "/" not in host:
         return host
+    _ensure_imports("ipaddress")
     try:
         return str(ipaddress.ip_interface(host).ip)
     except ValueError:
@@ -1723,6 +2088,7 @@ def _load_cached_provisioning_metadata(
     """Return saved provisioning metadata for this guest, when available."""
     if not config.hosted_node:
         return None
+    _ensure_imports("load_setup_command")
     cached_config = load_setup_command(_provisioning_cache_target(config.host))
     if cached_config is None or not cached_config.hosted_node:
         return None
@@ -1740,6 +2106,8 @@ def _reuse_cached_provisioning_metadata(
     if not config.hosted_node:
         return False
 
+    _ensure_provisioning_fields()
+    _ensure_imports("LIFECYCLE_FIELD_FLAGS", "_build_guest_hostname")
     cache_target = _provisioning_cache_target(config.host)
     cached_config = cached_config or _load_cached_provisioning_metadata(config)
     if cached_config is None:
@@ -1876,6 +2244,7 @@ def _refresh_existing_managed_guest_host_keys(
     """Refresh SSH trust only for an existing guest known in local metadata."""
     if not _is_cached_provisioned_guest_identity(config, cached_config):
         return
+    _ensure_imports("refresh_managed_guest_host_keys")
     refresh_managed_guest_host_keys(
         _provisioning_cache_target(config.host),
         cast(str, config.hosted_node),
@@ -1888,6 +2257,20 @@ def _refresh_existing_managed_guest_host_keys(
 
 
 def _prepare_runtime_config_for_cli(config: SetupConfig, *, recovering_build_setup: bool = False) -> SetupConfig:
+    _ensure_imports(
+        "_apply_hosted_proxmox_defaults", "prepare_runtime_config",
+        "require_no_pending_build_setup", "validate_agent_repositories",
+        "validate_antistatic_settings", "validate_apt_packages",
+        "validate_configured_storage_specs", "validate_deploy_specs",
+        "validate_gogs_settings", "validate_hosted_flags",
+        "validate_homebox_settings", "validate_kiosk_settings",
+        "validate_network_setup_settings", "validate_notification_args",
+        "validate_rdp_settings", "validate_samba_settings",
+        "validate_samba_share_credentials", "validate_samba_share_specs",
+        "validate_smb_mount_specs",
+        "validate_ssl_email", "validate_timezone_name",
+        "validate_web_interface_settings",
+    )
     from lib.headscale_config import validate_headscale_settings
     from common.headscale_preflight import validate_ingress
 
@@ -1979,7 +2362,7 @@ def deploy_configurations(pattern: str, force: bool, deploy_latest: bool = False
     print(f"Found {len(configs)} configuration(s) to deploy:")
     for config in configs:
         host = config.get("host")
-        deploy_specs = cast(JSONDict, config.get("args", {})).get("deploy_specs")
+        deploy_specs = cast("JSONDict", config.get("args", {})).get("deploy_specs")
         deployment_count = len(deploy_specs) if isinstance(deploy_specs, list) else 0
         print(f"  - {host} ({deployment_count} deployments)")
 
@@ -2002,7 +2385,8 @@ def deploy_configurations(pattern: str, force: bool, deploy_latest: bool = False
         try:
             if not isinstance(host, str) or not isinstance(system_type, str) or not isinstance(args_dict, dict):
                 raise ValueError("Invalid cached configuration format")
-            config = SetupConfig.from_dict(host, system_type, cast(JSONDict, args_dict))
+            _ensure_imports("SetupConfig")
+            config = SetupConfig.from_dict(host, system_type, cast("JSONDict", args_dict))
             config.deploy_latest = deploy_latest
             if _execute_patch_config(config) != 0:
                 failures += 1
@@ -2020,6 +2404,21 @@ def deploy_configurations(pattern: str, force: bool, deploy_latest: bool = False
 
 def run_setup_command(args: argparse.Namespace) -> int:
     """Execute the setup command."""
+    _ensure_imports(
+        "ProvisionError", "REMOTE_SCRIPT_PATH", "ResourceBusyError",
+        "ResourceLockSafetyError", "_build_guest_hostname",
+        "_normalize_provisioned_target", "adopt_verified_network_host",
+        "ensure_guest_ipv4_route", "get_last_remote_access_details",
+        "load_setup_command", "print_service_access_summary",
+        "print_setup_summary", "prompt_for_missing_passwords",
+        "register_proxmox_setup_host", "remove_replaced_setup_cache",
+        "resolve_approval_panel_args", "resolve_cli_selection",
+        "restart_after_setup", "run_interactive_setup", "run_remote_setup",
+        "save_setup_command", "shutdown_after_setup", "store_cli_credentials",
+        "subprocess", "time", "validate_configured_storage_specs",
+        "validate_final_selection", "validate_host", "validate_username",
+        "workspace_pinned_ssh",
+    )
     recovery_options = {name: True for name in ("resume_build_bootstrap", "retry_build_setup")
                         if getattr(args, name, False) is True}
     recovering_build_setup = bool(recovery_options)
@@ -2462,6 +2861,14 @@ def run_setup_command(args: argparse.Namespace) -> int:
 
 def run_patch_command(args: argparse.Namespace) -> int:
     """Execute the patch command."""
+    _ensure_imports(
+        "LIFECYCLE_FIELD_FLAGS", "ResourceBusyError", "ResourceLockSafetyError",
+        "SetupConfig", "WEB_PANEL_DEFAULT_PORT_SENTINEL", "get_current_username",
+        "load_setup_command", "merge_setup_configs",
+        "prompt_for_web_panel_password", "resolve_approval_panel_args",
+        "resolve_cli_selection", "validate_final_selection",
+        "validate_host", "validate_username",
+    )
     if any(getattr(args, field, None) is not None for field in LIFECYCLE_FIELD_FLAGS):
         print(
             "Error: guest startup and protection options require setup with "
@@ -2581,6 +2988,7 @@ def run_patch_command(args: argparse.Namespace) -> int:
 def _apply_share_updates(config: SetupConfig, args: argparse.Namespace) -> None:
     """Apply share CLI mutations to a cached configuration in place."""
 
+    _ensure_imports("validate_samba_share_name")
     remove_names = set(args.remove_share)
     for share_name in remove_names:
         validate_samba_share_name(share_name)
@@ -2606,6 +3014,12 @@ def _apply_share_updates(config: SetupConfig, args: argparse.Namespace) -> None:
 def run_shares_command(args: argparse.Namespace) -> int:
     """Reconcile only Samba shares without running the full setup lifecycle."""
 
+    _ensure_imports(
+        "SetupConfig", "load_setup_command", "prepare_runtime_config",
+        "run_remote_setup", "save_setup_command", "store_cli_credentials",
+        "time", "validate_samba_share_credentials", "validate_samba_share_specs",
+        "validate_scrub_specs", "validate_username",
+    )
     cached_config = load_setup_command(args.host)
     if not cached_config:
         print(f"Error: No cached setup found for {args.host}")
@@ -2707,8 +3121,10 @@ def main() -> int:
         _command=_parser_command(argv),
     )
 
-    if argcomplete:
-        argcomplete.autocomplete(parser)
+    if "_ARGCOMPLETE" in os.environ or argcomplete is not _ARGCOMPLETE_UNSET:
+        completer = _get_argcomplete()
+        if completer:
+            completer.autocomplete(parser)
 
     args = parser.parse_args(argv)
     if args.command == "migrate":
@@ -2716,6 +3132,7 @@ def main() -> int:
 
         return migrate(system=args.system, apply=args.apply, recovery=args.recover, installation=args.installation)
     if getattr(args, 'workspace', None):
+        _ensure_imports("set_workspace_dir", "validate_workspace_dir")
         try:
             validate_workspace_dir(args.workspace)
         except ValueError as e:
@@ -2724,18 +3141,19 @@ def main() -> int:
         set_workspace_dir(args.workspace)
 
     if args.command == "batch":
-        return run_batch_command(args)
+        return _resolve_attr("run_batch_command")(args)
     
     if not args.command:
         parser.print_help()
         return 0
 
-    return track_command(args, lambda: _dispatch_command(args, parser))
+    return _resolve_attr("track_command")(args, lambda: _dispatch_command(args, parser))
 
 
 def _dispatch_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     """Execute a parsed command inside the optional batch boundary."""
     if args.command in {"setup", "patch"}:
+        _ensure_imports("prompt_for_webhook_targets")
         try:
             prompt_for_webhook_targets(getattr(args, "notify_specs", None))
         except ValueError as exc:
@@ -2750,10 +3168,12 @@ def _dispatch_command(args: argparse.Namespace, parser: argparse.ArgumentParser)
         if is_cachyos():
             print("Error: CachyOS local setup supports only agent_cachyos; rerun that profile to add tools")
             return 1
+        _ensure_imports("confirm_unsupported_environment")
         if not confirm_unsupported_environment(f"{args.command} on the local host"):
             return 1
 
     if args.command in {"setup", "patch"}:
+        _ensure_imports("StateReadError")
         try:
             if args.command == "setup":
                 return run_setup_command(args)
@@ -2772,6 +3192,7 @@ def _dispatch_command(args: argparse.Namespace, parser: argparse.ArgumentParser)
     elif args.command in {"rm", "remove"}:
         return remove_configurations(args.pattern, args.yes)
     elif args.command == "cleanup":
+        _ensure_imports("run_cleanup")
         has_selector = args.setup_cache or args.proxmox_registry
         include_setup_cache = args.setup_cache or not has_selector
         include_proxmox_registry = args.proxmox_registry or (
@@ -2788,8 +3209,9 @@ def _dispatch_command(args: argparse.Namespace, parser: argparse.ArgumentParser)
     elif args.command == "deploy":
         return run_deploy_command(args)
     elif args.command == "reconstruct":
-        return run_reconstruct_command(args.compact)
+        return _resolve_attr("run_reconstruct_command")(args.compact)
     elif args.command == "recall":
+        _ensure_imports("get_current_username", "run_recall_command", "validate_host", "validate_username")
         username = args.username if args.username else get_current_username()
         if not validate_host(args.host):
             print(f"Error: Invalid IP address or hostname: {args.host}")
@@ -2799,13 +3221,13 @@ def _dispatch_command(args: argparse.Namespace, parser: argparse.ArgumentParser)
             return 1
         return run_recall_command(args.host, username, args.ssh_key)
     elif args.command == "completions":
-        return run_completion_setup(
+        return _resolve_attr("run_completion_setup")(
             shell=args.shell,
             global_install=args.global_install,
             command_name=_current_command_name(),
         )
     elif args.command in {"python-tools", "admin-python"}:
-        return run_local_python_setup(
+        return _resolve_attr("run_local_python_setup")(
             args.shell,
             command_name=_current_command_name(),
             script_path=getattr(args, "script_path", None) or sys.argv[0],
@@ -2813,9 +3235,9 @@ def _dispatch_command(args: argparse.Namespace, parser: argparse.ArgumentParser)
     elif args.command in {"bootstrap", "self-setup"}:
         from lib.cachyos import is_cachyos
 
-        if not is_cachyos() and not args.skip_system_packages and not confirm_unsupported_environment("local bootstrap"):
+        if not is_cachyos() and not args.skip_system_packages and not _resolve_attr("confirm_unsupported_environment")("local bootstrap"):
             return 1
-        return run_orchestrator_bootstrap(
+        return _resolve_attr("run_orchestrator_bootstrap")(
             script_path=sys.argv[0],
             shell=args.shell,
             requested_user=args.bootstrap_user,
@@ -2837,60 +3259,66 @@ def _dispatch_command(args: argparse.Namespace, parser: argparse.ArgumentParser)
             return 1
         return run_tool_upgrade_command(args)
     elif args.command == "network":
-        return run_network_command(args)
+        return _resolve_attr("run_network_command")(args)
     elif args.command == "notify":
-        return run_notify_command(args)
+        return _resolve_attr("run_notify_command")(args)
     elif args.command == "local":
-        if args.local_command != "cachyos-doctor" and not confirm_unsupported_environment("local maintenance"):
+        if args.local_command != "cachyos-doctor" and not _resolve_attr("confirm_unsupported_environment")("local maintenance"):
             return 1
-        return run_local_command(args)
+        return _resolve_attr("run_local_command")(args)
     elif args.command == "desktop":
-        return run_desktop_command(args)
+        return _resolve_attr("run_desktop_command")(args)
     elif args.command == "firmware":
-        return run_firmware_command(args)
+        return _resolve_attr("run_firmware_command")(args)
     elif args.command == "proxmox":
-        return run_proxmox_command(args)
+        return _resolve_attr("run_proxmox_command")(args)
     elif args.command == "vm":
-        return run_vm_command(args)
+        return _resolve_attr("run_vm_command")(args)
     elif args.command == "maintenance":
-        return run_maintenance_command(args)
+        return _resolve_attr("run_maintenance_command")(args)
     elif args.command == "agent":
-        return run_agent_command(args)
+        return _resolve_attr("run_agent_command")(args)
     elif args.command == "gogs":
-        return run_gogs_command(args)
+        return _resolve_attr("run_gogs_command")(args)
     elif args.command == "homebox":
-        return run_homebox_command(args)
+        return _resolve_attr("run_homebox_command")(args)
     elif args.command == "kiosk":
-        return run_kiosk_command(args)
+        return _resolve_attr("run_kiosk_command")(args)
     elif args.command == "scrub":
-        return run_scrub_command(args)
+        return _resolve_attr("run_scrub_command")(args)
     elif args.command == "manifest":
-        return run_project_manifest_command(args)
+        return _resolve_attr("run_project_manifest_command")(args)
     elif args.command == "node":
-        return run_node_command(args)
+        return _resolve_attr("run_node_command")(args)
     elif args.command == "publish":
-        return run_publishing_command(args)
+        return _resolve_attr("run_publishing_command")(args)
     elif args.command == "headscale":
+        _ensure_imports("ResourceBusyError", "ResourceLockSafetyError", "run_headscale_command")
         try:
             return run_headscale_command(args)
         except (ValueError, OSError, ResourceBusyError, ResourceLockSafetyError) as exc:
             print(f"Error: {exc}")
             return 1
     elif args.command == "headscale-admin":
-        return run_headscale_admin_command(args)
+        return _resolve_attr("run_headscale_admin_command")(args)
     elif args.command == "headscale-client":
-        return run_headscale_client_command(args)
+        return _resolve_attr("run_headscale_client_command")(args)
     elif args.command == "headscale-manage":
-        return run_headscale_management_command(args)
+        return _resolve_attr("run_headscale_management_command")(args)
     elif args.command == "headscale-dns":
-        return run_headscale_dns_command(args)
+        return _resolve_attr("run_headscale_dns_command")(args)
     elif args.command == "headscale-maintenance":
-        return run_headscale_maintenance_command(args)
+        return _resolve_attr("run_headscale_maintenance_command")(args)
     elif args.command in {"mount", "umount", "health", "ssh", "push", "pull", "key", "ssh-key", "df", "fan", "svc", "logs", "upgrade", "rolling-update", "reachable", "user"}:
-        return run_sysadmin_command(args)
+        return _resolve_attr("run_sysadmin_command")(args)
     elif args.command == "shell":
-        return run_interactive_shell(getattr(args, "workspace", None))
+        return _resolve_attr("run_interactive_shell")(getattr(args, "workspace", None))
     elif args.command == "credentials":
+        _ensure_imports(
+            "ResourceBusyError", "ResourceLockSafetyError", "get_workspace_dir",
+            "getpass", "list_workspace_credentials", "migrate_workspace_credential",
+            "remove_workspace_credential", "set_workspace_credential",
+        )
         try:
             if args.credentials_command == "set":
                 password = args.password
