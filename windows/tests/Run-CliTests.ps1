@@ -72,6 +72,10 @@ try {
     $help = & $launcher | Out-String
     Assert-True ($LASTEXITCODE -eq 0 -and $help -match 'refresh' -and $help -match '--godot') 'CLI help failed without saved state'
     Assert-Throws { Invoke-NativeCli @('refresh', '--unknown') } 'Unsupported refresh option'
+    Assert-Throws { Invoke-NativeCli @('refresh', '--agent-tool') } 'Missing value'
+    Assert-Throws { Invoke-NativeCli @('refresh', '--agent-tool', 'claude,,codex') } 'Choose codex'
+    $invalid = & $launcher refresh --detach --json --agent-tool 'claude,unknown' | ConvertFrom-Json
+    Assert-True ($LASTEXITCODE -eq 2 -and $invalid.issue -eq 'invalid_input' -and $invalid.effect -eq 'none') 'Invalid provider reached dispatch'
     Assert-Throws { Invoke-NativeCli @('refresh', '--storage-root') } 'Missing value'
     Assert-Throws { Invoke-NativeCli @('refresh', '--storage-root', 'C:relative') } 'absolute local'
     Assert-Throws { Invoke-NativeCli @('refresh', '--storage-drive') } 'Missing value'
@@ -319,7 +323,7 @@ public class WslInventoryFixture {
 param($Profile, [switch]$Resume, [switch]$UpdateSource, [switch]$NoUpdateSource, [switch]$NoRestartT3, [switch]$NoReboot,
       [switch]$SkipWingetUpgrade, [switch]$Plan,
       [switch]$GameDev, [switch]$ShaderTools, [switch]$Godot, [switch]$Sunshine, [switch]$NodeVersions,
-      $StorageRoot, $Channel, $Version)
+      $StorageRoot, $Channel, $Version, [string[]]$AgentTool)
 $PSBoundParameters | ConvertTo-Json | Set-Content -LiteralPath $env:BASALTWATER_TEST_CAPTURE -Encoding UTF8
 [Console]::Error.WriteLine('fixture warning on stderr')
 exit ([int]$env:BASALTWATER_TEST_EXIT)
@@ -338,6 +342,7 @@ exit ([int]$env:BASALTWATER_TEST_EXIT)
     $env:BASALTWATER_TEST_EXIT = '0'
     $before = (Get-FileHash -LiteralPath $statePath).Hash
     $code = Invoke-NativeCli @('refresh', '--dry-run', '--game-dev', '--shader-tools', '--godot', '--sunshine',
+        '--agent-tool', 'Claude, antigravity', '--agent-tool', 'claude',
         '--node-versions', '--storage-root', 'F:\cache with spaces & punctuation', '--channel', 'dev', '--version', 'main')
     $forwarded = Get-Content -LiteralPath $env:BASALTWATER_TEST_CAPTURE -Raw | ConvertFrom-Json
     Assert-True ($code -eq 0 -and $forwarded.Resume -and $forwarded.UpdateSource -and $forwarded.Plan -and
@@ -345,6 +350,7 @@ exit ([int]$env:BASALTWATER_TEST_EXIT)
     Assert-True ($forwarded.StorageRoot -eq 'F:\cache with spaces & punctuation' -and
         $forwarded.Profile -eq 'agent_windows') 'Refresh changed native argument boundaries/profile'
     Assert-True ((Get-FileHash -LiteralPath $statePath).Hash -eq $before) 'CLI rewrote saved setup during preview'
+    Assert-True ($forwarded.AgentTool.Count -eq 1 -and $forwarded.AgentTool[0] -ceq 'claude,antigravity') 'Preview split or lost provider selections'
     & $launcher refresh --wait --no-update-source --no-restart-t3 --no-reboot --skip-winget-upgrade | Out-Null
     $forwarded = Get-Content -LiteralPath $env:BASALTWATER_TEST_CAPTURE -Raw | ConvertFrom-Json
     Assert-True ($LASTEXITCODE -eq 0 -and $forwarded.NoUpdateSource -and $forwarded.NoRestartT3 -and $forwarded.NoReboot -and
@@ -354,10 +360,11 @@ exit ([int]$env:BASALTWATER_TEST_EXIT)
     $forwarded = Get-Content -LiteralPath $env:BASALTWATER_TEST_CAPTURE -Raw | ConvertFrom-Json
     Assert-True ($code -eq 0 -and $forwarded.StorageRoot -eq $trailingRoot.TrimEnd('\')) 'Refresh changed a storage path across native argument forwarding'
     # Exercise the actual cmd -> PowerShell -> installer argument boundary too.
-    & $launcher refresh --wait --storage-root 'F:\cache with spaces & punctuation' | Out-Null
+    & $launcher refresh --wait --agent-tool 'claude,antigravity' --storage-root 'F:\cache with spaces & punctuation' | Out-Null
     Assert-True ($LASTEXITCODE -eq 0) 'Installed refresh launcher failed'
     $forwarded = Get-Content -LiteralPath $env:BASALTWATER_TEST_CAPTURE -Raw | ConvertFrom-Json
     Assert-True ($forwarded.StorageRoot -eq 'F:\cache with spaces & punctuation') 'Installed launcher split the storage argument'
+    Assert-True ($forwarded.AgentTool[0] -ceq 'claude,antigravity') 'Installed launcher split the providers'
     # Test default following and explicit detachment without scheduling anything.
     $refreshSource = Join-Path $temporary 'refresh CLI fixture'
     New-Item -ItemType Directory -Path (Join-Path $refreshSource 'windows') -Force | Out-Null

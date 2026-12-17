@@ -102,7 +102,7 @@ function Complete-NativeInterruptedRefresh([string]$Id) {
 function ConvertTo-NativeRefreshOptions([string[]]$Arguments) {
     $switches = @('Resume','UpdateSource','NoUpdateSource','NoRestartT3','NoReboot','SkipWingetUpgrade','Plan','GameDev','ShaderTools',
                   'Godot','Sunshine','AvTools','NodeVersions','ImageMagick','RenderDoc','ObsStudio','Jq')
-    $values = @('Profile','StorageRoot','Channel','Version')
+    $values = @('Profile','StorageRoot','Channel','Version','AgentTool')
     $options = @{}
     for ($index = 0; $index -lt $Arguments.Count; $index++) {
         $name = $Arguments[$index].TrimStart('-')
@@ -111,7 +111,9 @@ function ConvertTo-NativeRefreshOptions([string[]]$Arguments) {
         elseif ($name -in $values) {
             $index++
             if ($index -ge $Arguments.Count) { throw "Missing refresh value for $name" }
-            $options[$name] = $Arguments[$index]
+            if ($name -eq 'AgentTool') {
+                $options[$name] = (ConvertTo-NativeRefreshProviders $Arguments[$index]) -join ','
+            } else { $options[$name] = $Arguments[$index] }
         } else { throw "Invalid refresh option: $name" }
     }
     if ($options.Profile -ne 'agent_windows' -or -not $options.Resume) { throw 'Refresh requires the saved native profile' }

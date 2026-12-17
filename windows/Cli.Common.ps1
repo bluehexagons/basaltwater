@@ -93,6 +93,8 @@ Refresh options:
   --skip-winget-upgrade  Skip winget upgrade --all for this run
   --no-restart-t3      Skip the T3 Code start/restart after setup
   --no-reboot          Report required Windows reboots without rebooting
+  --agent-tool LIST Add codex, claude, opencode or antigravity to saved tools
+                    Repeat or separate with commas (claude,antigravity)
   --game-dev        Add native game build tools, Python, Go and fnm
   --shader-tools    Add Vulkan SDK shader validation
   --godot           Add the standard Godot editor/CLI
@@ -245,6 +247,16 @@ function Add-NativeEvidenceArtifacts($Fields, [string]$Verb) {
         }
     }
     if ($files.Count) { $Fields['artifacts'] = $files }
+}
+
+function ConvertTo-NativeRefreshProviders([string]$Selection) {
+    foreach ($entry in $Selection.Split(',')) {
+        $provider = $entry.Trim().ToLowerInvariant()
+        if ($provider -notin @('codex','claude','opencode','antigravity')) {
+            throw 'Choose codex, claude, opencode or antigravity for --agent-tool. Separate multiple names with commas.'
+        }
+        $provider
+    }
 }
 
 function Invoke-NativeCli([string[]]$Arguments) {
@@ -501,7 +513,9 @@ Tokens do not prove semantic or scene validity. Input without a token keeps its 
                    '--obs' = '-ObsStudio'; '--jq' = '-Jq';
                    '--no-restart-t3' = '-NoRestartT3'; '--no-reboot' = '-NoReboot';
                    '--skip-winget-upgrade' = '-SkipWingetUpgrade' }
-    $values = @{ '--storage-root' = '-StorageRoot'; '--storage-drive' = '-StorageRoot'; '--channel' = '-Channel'; '--version' = '-Version' }
+    $values = @{ '--storage-root' = '-StorageRoot'; '--storage-drive' = '-StorageRoot'; '--channel' = '-Channel';
+                 '--version' = '-Version'; '--agent-tool' = '-AgentTool' }
+    $providers = @()
     $storageSelected = $false
     for ($index = 0; $index -lt $options.Count; $index++) {
         $option = $options[$index]
@@ -517,6 +531,10 @@ Tokens do not prove semantic or scene validity. Input without a token keeps its 
                 throw "Missing value for $option"
             }
             $value = $options[$index]
+            if ($option -eq '--agent-tool') {
+                $providers += @(ConvertTo-NativeRefreshProviders $value)
+                continue
+            }
             if ($option -in @('--storage-root', '--storage-drive')) {
                 if ($storageSelected) { throw 'Choose one --storage-drive or --storage-root option' }
                 $storageSelected = $true
@@ -537,6 +555,9 @@ Tokens do not prove semantic or scene validity. Input without a token keeps its 
         }
         throw "Unsupported refresh option '$option'. Run basaltw refresh --help."
     }
+    # Windows PowerShell -File accepts one string for the installer array.
+    # Keep the detached receipt identical and let install.ps1 merge saved tools.
+    if ($providers.Count) { $forward += @('-AgentTool', (($providers | Select-Object -Unique) -join ',')) }
     $stage = 'load_setup'
     $saved = Read-NativeCliSetup
     if (-not $wait -and '-Plan' -notin $forward) {

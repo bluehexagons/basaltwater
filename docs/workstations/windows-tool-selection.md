@@ -33,18 +33,25 @@ It does not replace another installation. Select project Python pins separately.
 `-AgentTool antigravity`. Combine selections in a comma-separated list.
 GitHub CLI remains a utility default.
 
-To add providers to an existing Windows installation, run the root installer
-with the additional selections. The saved selections carry forward to future
-refreshes. This preview adds three providers to the saved plan.
+To add providers to an existing Windows installation, preview the combined
+plan and then omit `--dry-run` to apply it. Repeat `--agent-tool` or use a
+comma-separated list. Existing providers stay selected on future refreshes.
 
 ```powershell
-.\install.ps1 -Profile agent_windows -AgentTool claude,opencode,antigravity -Plan
+basaltw.exe refresh --agent-tool claude,antigravity --dry-run
 ```
 
-Remove `-Plan` to apply the requested selections. Run `basaltw doctor` in a
-fresh terminal to check which executables the Windows account can use. Enable
-the corresponding provider in T3 for the local Windows environment and check
-its sign-in separately. [T3 provider sign-in](../agents/t3-providers.md#provider-sign-in)
+If `basaltw refresh --help` lacks this option, use the current checkout
+from a separate PowerShell window. Remove `-Plan` to update from main and
+add the providers in one run.
+
+```powershell
+.\install.ps1 -Profile agent_windows -AgentTool claude,antigravity -Plan
+```
+
+After setup, run `basaltw doctor` and `basaltw doctor --skills` in a fresh
+terminal. In T3 **Settings → Providers**, select the local Windows environment,
+enable each provider and verify a turn in a new Supervised thread.
 
 npm installations use the current account's `%APPDATA%\npm` prefix and
 invoke `npm.cmd`, avoiding PowerShell's script-policy restriction on `npm.ps1`.
@@ -67,16 +74,20 @@ and your script policy before retrying. See the
 
 Claude Code reuses an existing executable or installs through WinGet
 (`Anthropic.ClaudeCode`). WinGet updates its own package during refresh, while
-standalone native installations use Claude Code's updater. Run
-`claude auth login` in the account where it will run. Native Windows supports the PowerShell
+standalone native installations use Claude Code's updater. Sign in through T3
+or run `claude auth login` in the same account. Leave T3's Claude config
+directory at its default to use the managed skills under `%USERPROFILE%\.claude\skills`.
+Native Windows supports the PowerShell
 tool and Git Bash. Claude Code's OS sandbox on Windows requires WSL2.
 [Anthropic setup guide](https://code.claude.com/docs/en/setup#set-up-on-windows)
 
 Antigravity reuses `agy.exe`, including the `Google.AntigravityCLI` WinGet
 command, or runs Google's PowerShell installer for the current account.
-The vendor manages updates to the standalone install. Run `agy` from a fresh
-PowerShell window to sign in, or use the Windows environment's separate
-sign-in in T3. `basaltw doctor` reports the executable and version.
+The vendor manages updates to the standalone install. For T3, sign in
+inside the Antigravity provider settings. Each T3 instance has its own
+login, separate from terminal `agy`. T3 reads managed skills from
+`%USERPROFILE%\.gemini\config\skills`. `basaltw doctor` checks the
+executable and version without checking the login.
 [Google CLI installers](https://antigravity.google/download/#antigravity-cli)
 · [T3 provider sign-in](../agents/t3-providers.md#provider-sign-in)
 
