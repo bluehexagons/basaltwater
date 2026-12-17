@@ -164,6 +164,17 @@ function Ensure-NativeTool([string]$name, [string]$packageId, [switch]$Plan) {
     if ($needsPath) { Add-NativeUserPath (Split-Path -Parent $command) }
 }
 
+function Test-NativeNpmCodexInUse([string]$Prefix) {
+    $scope = [IO.Path]::Combine($Prefix, 'node_modules', '@openai') + '\'
+    foreach ($process in Get-Process -Name 'codex','codex-*' -ErrorAction SilentlyContinue) {
+        $path = $process.Path
+        if (-not $path -or -not $path.StartsWith($scope, [StringComparison]::OrdinalIgnoreCase)) { continue }
+        # npm can rename the package before reporting a locked old executable.
+        if ($path.Substring($scope.Length) -match '\A(?:codex|\.codex-[^\\]+)\\') { return $true }
+    }
+    return $false
+}
+
 function Ensure-NativeClaude([switch]$Plan) {
     if ($Plan) {
         Write-Host '      Claude Code: reuse the existing executable or install Anthropic.ClaudeCode via WinGet.'
@@ -438,12 +449,18 @@ function Invoke-NativeAgentSetup {
             if ($tool -eq 'opencode' -and (Test-Path -LiteralPath (Join-Path $prefix 'node_modules\opencode-ai'))) {
                 throw 'OpenCode 1.x shares the opencode command and database. Close OpenCode, back up its data and remove the legacy opencode-ai package from this npm prefix before rerunning setup.'
             }
-            $npm = Get-NativeCommand npm
-            if (-not $npm) { throw 'npm.cmd is unavailable after Node installation; repair Node.js and rerun setup.' }
             $shim = Join-Path $prefix "$tool.cmd"
             $previouslyInstalled = Test-Path -LiteralPath $shim -PathType Leaf
-            Invoke-NativeHostCommand $npm @('install', '--global', '--prefix', $prefix, $package)
-            $installExit = $LASTEXITCODE
+            $deferred = $tool -eq 'codex' -and $previouslyInstalled -and (Test-NativeNpmCodexInUse $prefix)
+            $installExit = 0
+            if ($deferred) {
+                Write-Warning 'Codex npm update deferred because the managed package is in use. Close Codex sessions and rerun setup from a separate PowerShell window to update it.'
+            } else {
+                $npm = Get-NativeCommand npm
+                if (-not $npm) { throw 'npm.cmd is unavailable after Node installation; repair Node.js and rerun setup.' }
+                Invoke-NativeHostCommand $npm @('install', '--global', '--prefix', $prefix, $package)
+                $installExit = $LASTEXITCODE
+            }
             if ($installExit -ne 0 -and -not $previouslyInstalled) {
                 throw "$tool npm installation failed (exit code $installExit)"
             }
@@ -454,6 +471,7 @@ function Invoke-NativeAgentSetup {
                     $detail += ' Check that npm allowed the @opencode/cli postinstall script to prepare its Windows executable.'
                 }
                 if ($installExit -ne 0) { $detail = "npm exited with code $installExit. $detail" }
+                if ($deferred) { $detail += ' Close Codex sessions and rerun setup to repair the package.' }
                 throw "$tool version check failed: $detail"
             }
             if ($installExit -ne 0) {

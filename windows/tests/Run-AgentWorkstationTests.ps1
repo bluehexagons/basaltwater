@@ -785,6 +785,18 @@ function Invoke-NativeAgentSetup {
         return $null
     }
     function Get-NativePortableCommand { return $null }
+    & {
+        function Get-Process { return [pscustomobject]@{ Path = $script:CodexProcessPath } }
+        $prefix = Join-Path $temporary 'npm fixture'
+        foreach ($relative in @('codex', '.codex-old')) {
+            $script:CodexProcessPath = Join-Path $prefix "node_modules\@openai\$relative\vendor\codex-code-mode-host.exe"
+            Assert-True (Test-NativeNpmCodexInUse $prefix) 'Managed Codex helper was overlooked'
+        }
+        $script:CodexProcessPath = Join-Path $prefix 'node_modules\@openai\codex-preview\codex.exe'
+        Assert-True (-not (Test-NativeNpmCodexInUse $prefix)) 'Unrelated Codex installation blocked update'
+    }
+    $script:CodexBusy = $false
+    function Test-NativeNpmCodexInUse { return $script:CodexBusy }
     function Get-NativeT3Desktop { if ($script:Desktop) { return 'C:\apps\T3 Code.exe' }; return $null }
     function Get-NativeGitBash { return 'C:\Git\bin\bash.exe' }
     function Ensure-WingetPackage([string]$packageId, [string]$label) {
@@ -917,6 +929,13 @@ function Invoke-NativeAgentSetup {
     $script:CodexProbeFails = $true
     Assert-Throws { Invoke-NativeAgentSetup -Source $setupSource -AgentTool codex } 'version check failed'
     $script:CodexProbeFails = $false
+    $script:CodexBusy = $true
+    $previousCalls = $script:NpmCalls.Count
+    $warning = Invoke-NativeAgentSetup -Source $setupSource -AgentTool codex 6>$null 3>&1 | Out-String
+    Assert-True ($warning -match 'Codex npm update deferred' -and $script:NpmCalls.Count -eq $previousCalls) 'Active Codex package was updated'
+    $script:CodexProbeFails = $true
+    Assert-Throws { Invoke-NativeAgentSetup -Source $setupSource -AgentTool codex } 'version check failed.*Close Codex sessions'
+    $script:CodexProbeFails = $false; $script:CodexBusy = $false
     $script:NpmExit = 23
     $warning = Invoke-NativeAgentSetup -Source $setupSource -AgentTool codex 6>$null 3>&1 | Out-String
     Assert-True ($warning -match 'npm update failed.*installed command passed') 'Failed update discarded the healthy installed provider'

@@ -63,6 +63,12 @@ npm installations use the current account's `%APPDATA%\npm` prefix and
 invoke `npm.cmd`, avoiding PowerShell's script-policy restriction on `npm.ps1`.
 Setup verifies the shim in that prefix before updating PATH. A failed npm
 upgrade logs a warning if the installed shim still passes its version check.
+Setup defers the npm upgrade of Codex when its executable or helper is running
+from the managed package. The installed CLI still has to pass its version check.
+An npm cleanup warning such as `EPERM` on `codex-code-mode-host.exe` can mean
+that Windows kept an old executable locked while npm updated the package.
+Check whether setup finished and run `basaltw doctor`. To apply a deferred
+upgrade, close Codex sessions and run setup from a separate PowerShell window.
 Doctor follows PATH order for `.exe` and `.cmd` commands and falls back to the
 standard per-user npm, native provider, or WinGet installation locations.
 An older terminal can use the executable reported by doctor until it is reopened.
