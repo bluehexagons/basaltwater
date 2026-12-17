@@ -254,7 +254,7 @@ if tool == 'antigravity':
     environment_overrides = antigravity_auth_env_names(name for name, value in os.environ.items() if value)
     # Settings, admin policy and T3 instances can alter routing outside the SSH login.
     try:
-        override_sources = inspect_antigravity_auth_sources(os.path.expanduser('~'))
+        override_sources = inspect_antigravity_auth_sources(os.path.expanduser('~'), include_environment=False)
     except Exception:
         override_sources = [{{'source': 'credential source check', 'path': '~', 'status': 'unreadable'}}]
 if tool == 'opencode':

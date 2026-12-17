@@ -217,10 +217,11 @@ only `gh`, `codex`, `claude`, and `opencode`.
 The Antigravity source check lists names and paths only and does not change
 doctor health. It reports:
 
-- `GEMINI_*`, `GOOGLE_*`, `GCLOUD_PROJECT`, `CLOUDSDK_CORE_PROJECT`,
-  `AGY_*`, and `AGY_LLM_GATEWAY_*` auth or routing variables in the SSH
-  environment, `~/.t3/service.env`, the `t3code` user unit and its drop-ins,
-  and `~/.config/environment.d`
+- known auth or routing variables such as `GEMINI_API_KEY`,
+  `GOOGLE_APPLICATION_CREDENTIALS`, and `AGY_LLM_GATEWAY_*` in the current
+  process environment, `~/.t3/service.env`, the `t3code` user unit and its
+  drop-ins, and `~/.config/environment.d`. The process is the local CLI
+  for a local doctor check and the SSH command for remote auth status.
 - active `modelProvider`, `gcp`, `useG1Credits`, `customModelsConfig`, and
   `sandboxProxy` keys in `antigravity-cli/settings.json`, plus `enableAdc` in
   `config/config.json` (under `GEMINI_HOME` or `~/.gemini`)

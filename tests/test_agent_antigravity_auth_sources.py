@@ -141,7 +141,10 @@ class AntigravityAuthSourceTests(unittest.TestCase):
         _write_json(self.home / ".gemini/config/config.json", {"enableAdc": True})
         with patch.dict(os.environ, {"GEMINI_HOME": str(custom)}):
             findings = self._inspect()
-        self.assertEqual([finding["path"] for finding in findings], [str(custom / "config/config.json")])
+        self.assertEqual(findings, [
+            {"source": "process_environment", "environment": ["GEMINI_HOME"]},
+            {"source": "config_settings", "path": str(custom / "config/config.json"), "settings": ["enableAdc"]},
+        ])
 
     def test_reports_enabled_t3_antigravity_instances(self) -> None:
         _write_json(self.home / ".t3/userdata/settings.json", {"providerInstances": {
@@ -263,7 +266,7 @@ class AntigravityAuthSourceReportingTests(unittest.TestCase):
         marker = "\nimport json, os, shutil, subprocess, sys, time\n"
         script = _remote_status_script("antigravity", "github.com")
         self.assertEqual(script.count(marker), 1)
-        script = script.replace(marker, marker + "def inspect_antigravity_auth_sources(home):\n"
+        script = script.replace(marker, marker + "def inspect_antigravity_auth_sources(home, *, include_environment):\n"
                                 "    raise RuntimeError('fixture')\n")
         with tempfile.TemporaryDirectory() as home:
             with patch.dict(os.environ, {"HOME": home}, clear=True), \
@@ -331,7 +334,8 @@ class AntigravityAuthSourceReportingTests(unittest.TestCase):
     def test_doctor_records_and_warns_about_antigravity_sources_without_changing_health(self) -> None:
         with tempfile.TemporaryDirectory() as home:
             _write_json(Path(home) / ".gemini/config/config.json", {"enableAdc": True})
-            with patch.dict(os.environ, {"HOME": home}, clear=True), \
+            environment = {"HOME": home, "GEMINI_API_KEY": SECRET, "AGY_ADC_AUTH": "", "UNRELATED_SECRET": SECRET}
+            with patch.dict(os.environ, environment, clear=True), \
                  patch("lib.agent_cli._tool_path", return_value="/fixture/agy"), \
                  patch("lib.agent_cli._tool_version", return_value="1.5.32"), \
                  patch("lib.agent_cli.inspect_antigravity_auth_sources",
@@ -339,9 +343,11 @@ class AntigravityAuthSourceReportingTests(unittest.TestCase):
                            user_home, admin_settings_path=os.path.join(home, "none.json"))):
                 results = inspect_agent_tools(["antigravity", "codex"], home=home)
         self.assertEqual(results[0]["credential_overrides"], [
+            {"source": "process_environment", "environment": ["GEMINI_API_KEY"]},
             {"source": "config_settings", "path": os.path.join(home, ".gemini/config/config.json"),
              "settings": ["enableAdc"]},
         ])
+        self.assertNotIn(SECRET, json.dumps(results))
         self.assertTrue(results[0]["healthy"])
         self.assertNotIn("credential_overrides", results[1])
 
@@ -353,17 +359,18 @@ class AntigravityAuthSourceReportingTests(unittest.TestCase):
         record = {
             "tool": "antigravity", "installed": True, "path": "/fixture/agy", "version": "1.5.32",
             "credential": None, "healthy": True,
-            "credential_overrides": [{"source": "byok_secrets", "path": "/fixture/byok-secrets.json", "present": True}],
+            "credential_overrides": results[0]["credential_overrides"],
         }
         with patch("lib.agent_cli.inspect_agent_tools", return_value=[record]), \
              redirect_stdout(io.StringIO()) as output:
             self.assertEqual(run_agent_command(args), 0)
         lines = output.getvalue().splitlines()
         start = lines.index("  ✓ antigravity: /fixture/agy (1.5.32)")
-        self.assertEqual(lines[start + 1:start + 4], [
+        self.assertEqual(lines[start + 1:start + 5], [
             "      authentication: unverified; check in agy or T3 Code",
             "      warning: other credential or provider sources may apply:",
-            "        Antigravity App BYOK secrets: file present",
+            "        Current process environment: GEMINI_API_KEY",
+            "        Antigravity config: enableAdc",
         ])
 
 

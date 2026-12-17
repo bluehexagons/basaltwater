@@ -39,6 +39,7 @@ _T3_AUTH_METHODS = frozenset(ANTIGRAVITY_T3_AUTH_METHODS)
 # Malformed, oversized, or deeply nested sources are reported, not raised.
 _SOURCE_ERRORS = (OSError, UnicodeDecodeError, ValueError, RecursionError)
 _SOURCE_LABELS = {
+    'process_environment': 'Current process environment',
     'cli_settings': 'Antigravity CLI settings',
     'config_settings': 'Antigravity config',
     'admin_settings': 'Antigravity admin settings',
@@ -245,16 +246,21 @@ def _t3_instance_findings(home):
 
 
 def inspect_antigravity_auth_sources(
-    home, gemini_home=None, admin_settings_path=ANTIGRAVITY_ADMIN_SETTINGS_PATH,
+    home, gemini_home=None, admin_settings_path=ANTIGRAVITY_ADMIN_SETTINGS_PATH, *, include_environment=True,
 ):
-    """Report names of Antigravity credential and routing overrides outside the SSH environment.
+    """Report Antigravity credential and routing sources without exposing values.
 
-    Values never leave this function. A source that cannot be parsed is reported as
-    unreadable because Antigravity may still apply it.
+    Remote auth status reports its process environment separately. A source that
+    cannot be parsed is reported as unreadable because Antigravity may still apply it.
     """
     selected_gemini_home = gemini_home or os.environ.get('GEMINI_HOME') or os.path.join(home, '.gemini')
     unit_dir = os.path.join(home, '.config', 'systemd', 'user')
-    findings = [
+    findings = []
+    if include_environment:
+        names = antigravity_auth_env_names(name for name, value in os.environ.items() if value)
+        if names:
+            findings.append({'source': 'process_environment', 'environment': names})
+    findings.extend((
         _inspect(
             'cli_settings',
             os.path.join(selected_gemini_home, 'antigravity-cli', 'settings.json'),
@@ -294,7 +300,7 @@ def inspect_antigravity_auth_sources(
             _environment_finding,
             _dotenv_names,
         ),
-    ]
+    ))
     try:
         findings.extend(_t3_instance_findings(home))
     except _SOURCE_ERRORS:
