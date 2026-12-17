@@ -59,9 +59,30 @@ try {
     $argsForRefresh = @('-Profile','agent_windows','-Resume','-UpdateSource','-NoRestartT3','-NoReboot','-StorageRoot',$storageRoot)
     $argsForRefresh += @('-ImageMagick','-RenderDoc','-ObsStudio','-Jq','-SkipWingetUpgrade')
     $argsForRefresh += @('-AgentTool','claude,antigravity')
+    $cli = Join-Path $source 'windows\Invoke-Basaltw.ps1'
+    $response = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $cli refresh --status --json | ConvertFrom-Json
+    Assert-True ($LASTEXITCODE -eq 1 -and $response.issue -eq 'refresh_job_unavailable' -and
+        $response.error -match 'No detached refresh') 'Empty history did not explain the missing refresh'
+    # Failure before dispatch must not leave a job without a readable receipt.
+    foreach ($stage in 'boot','write') {
+        & {
+            if ($stage -eq 'boot') {
+                function Get-NativeRefreshBoot { throw 'fixture initialization failure' }
+            } else {
+                function Set-Content { throw 'fixture initialization failure' }
+            }
+            $failed = $false
+            try { Start-NativeRefresh $saved $source $argsForRefresh | Out-Null }
+            catch { $failed = $_.Exception.Message -match 'fixture initialization failure' }
+            Assert-True $failed "Unexpected result of refresh initialization failure at $stage"
+        }
+        $jobs = @(Get-ChildItem -LiteralPath (Join-Path $temporary 'Basaltwater\refresh') -Directory)
+        Assert-True ($jobs.Count -eq 0) "Failed $stage left an incomplete refresh directory"
+    }
     $job = Start-NativeRefresh $saved $source $argsForRefresh
     Assert-True ($job.Status -eq 'queued' -and $script:Task.Principal.RunLevel -eq 'Limited' -and
         $script:Task.Action.Arguments -match '-WindowStyle Hidden') 'Refresh did not detach as a hidden limited-account task'
+    $firstId = $job.Id
     $blocked = $false
     try { Start-NativeRefresh $saved $source $argsForRefresh | Out-Null } catch { $blocked = $_.Exception.Message -match 'still pending' }
     Assert-True $blocked 'Concurrent refreshes were dispatched'
@@ -226,6 +247,19 @@ try {
     $replacement = Start-NativeRefresh $saved $source $argsForRefresh
     Assert-True ((Read-NativeRefreshReceipt $old.Id).Status -eq 'interrupted') 'Legacy orphan still blocks detached refresh'
     Stop-NativeQueuedRefresh $replacement.Id | Out-Null
+    # A recent write to an old receipt and a partial submission must not hide
+    # the newest job. Use explicit times to avoid filesystem timestamp races.
+    [IO.Directory]::SetCreationTimeUtc((Get-NativeRefreshDirectory $replacement.Id), [DateTime]::UtcNow.AddMinutes(1))
+    Write-NativeRefreshReceipt (Read-NativeRefreshReceipt $firstId)
+    New-Item -ItemType Directory -Path ((Get-NativeRefreshDirectory ('a' * 32)) + '.pending') | Out-Null
+    foreach ($flag in @('', '--json', $firstId)) {
+        $cliArgs = @('refresh','--status')
+        if ($flag) { $cliArgs += $flag }
+        $response = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $cli @cliArgs | ConvertFrom-Json
+        $expected = if ($flag -eq $firstId) { $firstId } else { $replacement.Id }
+        Assert-True ($LASTEXITCODE -eq 0 -and $response.ok -and $response.job.id -eq $expected -and
+            $response.summary -and $response.elapsed_seconds -ge 0) 'Status lost the requested job or progress'
+    }
     Write-Host 'Native detached refresh tests passed.'
 } finally {
     $env:LOCALAPPDATA = $savedLocal

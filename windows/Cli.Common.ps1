@@ -85,7 +85,7 @@ Refresh options:
                     Add --json for a job receipt
   --wait            Run refresh in this terminal instead of a detached job
   --follow ID       Follow live output and wait for an existing job's result
-  --status ID       Read a detached refresh receipt
+  --status [ID]     Read a detached refresh receipt (latest if ID omitted)
   --logs ID         Read the last 100 lines of its log
   --cancel ID       Cancel a queued refresh before setup starts
   --dry-run         Preview saved/current selections without writes or downloads
@@ -447,8 +447,10 @@ Tokens do not prove semantic or scene validity. Input without a token keeps its 
     }
     if ($command -ne 'refresh') { throw "Unsupported Windows command '$command'. Run basaltw --help for available commands." }
     if ($options.Count -eq 1 -and $options[0] -in @('--help', '-h')) { Show-NativeCliHelp; return 0 }
-    $json = $options.Count -eq 3 -and $options[2] -eq '--json'
-    if (($options.Count -eq 2 -or $json) -and $options[0] -in @('--status','--logs','--cancel','--follow')) {
+    $latest = $options.Count -ge 1 -and $options[0] -eq '--status' -and
+        ($options.Count -eq 1 -or ($options.Count -eq 2 -and $options[1] -eq '--json'))
+    $json = ($options.Count -eq 3 -and $options[2] -eq '--json') -or ($latest -and $options.Count -eq 2)
+    if (($latest -or $options.Count -eq 2 -or $json) -and $options[0] -in @('--status','--logs','--cancel','--follow')) {
         if ($json -and $options[0] -eq '--follow') { throw 'Refresh --follow streams live text' }
         try {
         $source = Get-NativeCliSource
@@ -459,7 +461,8 @@ Tokens do not prove semantic or scene validity. Input without a token keeps its 
             $receipt = Stop-NativeQueuedRefresh $options[1]
             return Write-NativeToolResult @{ job = (Get-NativeJobView $receipt.Id $receipt.Status); cancellation = 'confirmed' }
         }
-        $receipt = Get-NativeRefreshStatus $options[1]
+        $id = if ($latest) { Get-LatestNativeRefreshId } else { $options[1] }
+        $receipt = Get-NativeRefreshStatus $id
         $job = Get-NativeJobView $receipt.Id $receipt.Status
         if ($options[0] -eq '--logs') {
             $log = Join-Path (Get-NativeRefreshDirectory $receipt.Id) 'setup.log'
@@ -484,6 +487,8 @@ Tokens do not prove semantic or scene validity. Input without a token keeps its 
         } else {
             $fields = ConvertTo-NativeResultFields ($receipt | Select-Object Id,Status,StartedUtc,CompletedUtc,Log)
             $fields['job'] = $job
+            $fields['summary'] = Get-NativeRefreshSummary $receipt
+            $fields['elapsed_seconds'] = Get-NativeRefreshElapsed $receipt
             return Write-NativeToolResult $fields
         }
         return 0
@@ -558,6 +563,9 @@ Tokens do not prove semantic or scene validity. Input without a token keeps its 
     # Windows PowerShell -File accepts one string for the installer array.
     # Keep the detached receipt identical and let install.ps1 merge saved tools.
     if ($providers.Count) { $forward += @('-AgentTool', (($providers | Select-Object -Unique) -join ',')) }
+    if ('-NoUpdateSource' -in $forward -and '-Version' -in $forward) {
+        throw 'Choose --version or --no-update-source. A pinned revision requires a source update.'
+    }
     $stage = 'load_setup'
     $saved = Read-NativeCliSetup
     if (-not $wait -and '-Plan' -notin $forward) {

@@ -84,6 +84,7 @@ try {
     Assert-Throws { Invoke-NativeCli @('refresh', '--storage-drive', 'F', '--storage-root', 'G:\root') } 'Choose one'
     Assert-Throws { Invoke-NativeCli @('refresh', '--channel', 'other') } 'Channel must'
     Assert-Throws { Invoke-NativeCli @('refresh', '--wait', '--detach') } 'Choose --wait or --detach'
+    Assert-Throws { Invoke-NativeCli @('refresh', '--version', 'main', '--no-update-source') } 'Choose --version'
     Assert-Throws { Invoke-NativeCli @('refresh', '--version', "main`n") } 'Invalid release'
     Assert-Throws { Invoke-NativeCli @('agent') } 'Unsupported Windows command'
     Assert-Throws { Invoke-NativeCli @('refresh') } 'No saved native Windows setup'

@@ -4,9 +4,27 @@ function Get-NativeRefreshDirectory([string]$Id) {
     return Join-Path $env:LOCALAPPDATA ('Basaltwater\refresh\' + $Id)
 }
 
-function Write-NativeRefreshReceipt($Receipt) {
-    $path = Join-Path (Get-NativeRefreshDirectory $Receipt.Id) 'receipt.json'
+function Write-NativeRefreshReceipt($Receipt, [switch]$Initial) {
+    $directory = Get-NativeRefreshDirectory $Receipt.Id
+    $path = Join-Path $directory 'receipt.json'
     Assert-NativeSkillPath $path
+    if ($Initial) {
+        # Admission scans every job ID. Publish the directory and first receipt
+        # together so an interrupted write cannot block all future submissions.
+        $pending = $directory + '.pending'
+        Assert-NativeSkillPath $pending
+        New-Item -ItemType Directory -Path $pending -ErrorAction Stop | Out-Null
+        $staged = Join-Path $pending 'receipt.json'
+        try {
+            $Receipt | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $staged -Encoding UTF8 -ErrorAction Stop
+            [IO.Directory]::Move($pending, $directory)
+        } catch {
+            Remove-Item -LiteralPath $staged -Force -ErrorAction SilentlyContinue
+            try { [IO.Directory]::Delete($pending) } catch { } # Leave unexpected contents untouched.
+            throw
+        }
+        return
+    }
     $temporary = $path + '.tmp'
     try {
         $Receipt | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $temporary -Encoding UTF8
@@ -58,6 +76,20 @@ function Test-NativeRefreshPreviousBoot($Receipt) {
     # boot cannot describe a surviving worker; claim/setup locks still arbitrate.
     $path = Join-Path (Get-NativeRefreshDirectory $Receipt.Id) 'receipt.json'
     return (Get-Item -LiteralPath $path).LastWriteTimeUtc.Ticks -lt [long]$boot
+}
+
+function Get-LatestNativeRefreshId {
+    $root = Join-Path $env:LOCALAPPDATA 'Basaltwater\refresh'
+    Assert-NativeSkillPath $root
+    if (Test-Path -LiteralPath $root -PathType Container) {
+        # Completion, cancellation and boot recovery update older receipts.
+        # Use directory creation time so those writes don't reorder submissions.
+        $latest = Get-ChildItem -LiteralPath $root -Directory -ErrorAction Stop |
+            Where-Object { $_.Name -match '\A[0-9a-f]{32}\z' } |
+            Sort-Object CreationTimeUtc -Descending | Select-Object -First 1
+        if ($latest) { return $latest.Name }
+    }
+    throw 'No detached refresh jobs found for this Windows account.'
 }
 
 function Get-NativeRefreshStatus([string]$Id) {
@@ -142,12 +174,11 @@ function Start-NativeRefresh($Saved, [string]$Source, [string[]]$Arguments) {
         }
         $id = [guid]::NewGuid().ToString('N')
         $directory = Get-NativeRefreshDirectory $id
-        New-Item -ItemType Directory -Path $directory | Out-Null
         $receipt = [pscustomobject]@{ Version = 1; Id = $id; OwnerSid = $Saved.OwnerSid;
             Source = $Saved.Source; Status = 'queued'; StartedUtc = $null; CompletedUtc = $null;
             Boot = (Get-NativeRefreshBoot); WorkerPid = 0; WorkerStartedUtc = '';
             Options = $options; Log = (Join-Path $directory 'setup.log'); LogTruncated = $false }
-        Write-NativeRefreshReceipt $receipt
+        Write-NativeRefreshReceipt $receipt -Initial
         $task = 'Basaltwater-Refresh-' + $id
         try {
             $command = "& '" + $worker.Replace("'", "''") + "' -Id '$id'"

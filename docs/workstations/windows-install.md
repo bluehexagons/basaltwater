@@ -75,6 +75,17 @@ Package installers and selected machine-wide service configuration can ask for
 UAC; account tooling and provider logins remain with the intended account.
 CI runner registration and managed build-host setup use their existing flags.
 
+To add coding providers while keeping existing selections, preview
+`basaltw.exe refresh --agent-tool claude,antigravity --dry-run` and omit
+`--dry-run` to apply. See [tool selection](windows-tool-selection.md)
+for older launchers and provider sign-in.
+
+By default, `basaltw refresh` follows a background job. If T3 closes or
+you lose the terminal, run `basaltw refresh --status` in a new terminal
+to recover the most recently submitted job ID, status and elapsed time.
+Check the ID before following or cancelling a specific job. Foreground
+`--wait` runs and dry runs do not create jobs.
+
 `basaltw refresh --detach --json` returns the queued `job.id`. Pass that ID
 to `refresh --status ID` for the current `job.state`, `refresh --logs ID --json`
 for a bounded log excerpt, or `refresh --cancel ID` while still queued.
