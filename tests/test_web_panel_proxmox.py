@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import io
 import os
+import select
 import sys
 import tempfile
 import unittest
@@ -16,6 +17,7 @@ from unittest.mock import DEFAULT, Mock, call, patch
 from common import godot_web_steps as tls
 from common import proxmox_web_panel_steps as isolation
 from common import web_panel_steps as steps
+from common.service_tools import web_panel_diagnostics
 from common.service_tools import web_panel_service as panel
 from common.service_tools import web_panel_tls
 from lib.arg_parser import create_setup_argument_parser
@@ -243,21 +245,65 @@ class ProxmoxPanelTrustTest(unittest.TestCase):
 
             def stalled_collector(command, **kwargs):
                 self.assertEqual(kwargs["timeout"], 10)
+                ready_r, ready_w = os.pipe()
+                open_fds = {ready_r, ready_w}
+
+                def close_fd(fd: int) -> None:
+                    if fd in open_fds:
+                        open_fds.remove(fd)
+                        os.close(fd)
+
                 script = (
-                    "import runpy, socket, ssl, sys, threading\n"
+                    "import os, runpy, socket, ssl, sys, threading\n"
                     "from unittest.mock import Mock\n"
                     "def stalled_dns(*args, **kwargs):\n"
                     f"    with open({entered_dns!r}, 'w') as marker: marker.write('entered')\n"
+                    f"    os.write({ready_w}, b'1')\n"
                     "    threading.Event().wait()\n"
                     "socket.getaddrinfo = stalled_dns\n"
                     "ssl.create_default_context = Mock()\n"
                     f"sys.argv = [{command[1]!r}, *sys.argv[1:]]\n"
                     f"runpy.run_path({command[1]!r}, run_name='__main__')\n"
                 )
-                # Retain the real subprocess kill/wait behavior with a shorter
-                # test deadline; only DNS and the TLS context are simulated.
-                kwargs["timeout"] = 2
-                return bounded_command([command[0], "-c", script, *command[2:]], **kwargs)
+                real_subprocess = web_panel_diagnostics.subprocess
+                real_monotonic = web_panel_diagnostics.time.monotonic
+                ready_at: list[float] = []
+
+                def synced_popen(*popen_args, **popen_kwargs):
+                    popen_kwargs["pass_fds"] = (*popen_kwargs.get("pass_fds", ()), ready_w)
+                    process = real_subprocess.Popen(*popen_args, **popen_kwargs)
+                    close_fd(ready_w)
+                    try:
+                        if select.select([ready_r], [], [], 5.0)[0]:
+                            os.read(ready_r, 1)
+                    finally:
+                        close_fd(ready_r)
+                    ready_at.append(real_monotonic())
+                    return process
+
+                fake_subprocess = SimpleNamespace(
+                    Popen=synced_popen,
+                    DEVNULL=real_subprocess.DEVNULL,
+                    PIPE=real_subprocess.PIPE,
+                    STDOUT=real_subprocess.STDOUT,
+                    TimeoutExpired=real_subprocess.TimeoutExpired,
+                )
+                clock = SimpleNamespace(
+                    monotonic=lambda: 0.0 if not ready_at else real_monotonic() - ready_at[0],
+                )
+                # Start the short test deadline only after the child enters
+                # stalled_dns, keeping real selector timeout and kill/wait
+                # behavior without flaking on slow process startup.
+                kwargs["timeout"] = 0.02
+                try:
+                    with (
+                        patch.object(web_panel_diagnostics, "subprocess", fake_subprocess),
+                        patch.object(web_panel_diagnostics, "time", clock),
+                    ):
+                        return bounded_command([command[0], "-c", script, *command[2:]], **kwargs)
+                finally:
+                    close_fd(ready_r)
+                    close_fd(ready_w)
 
             with patch.object(panel, "_bounded_command", side_effect=stalled_collector):
                 trust = panel.discover_certificate_trust(manifest)
