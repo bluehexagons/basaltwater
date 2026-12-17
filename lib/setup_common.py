@@ -31,6 +31,10 @@ except ImportError:
 
 from lib.agent_auth import OPENCODE_AUTH_ENVIRONMENT
 from lib.agent_github import environment as github_environment
+from lib.antigravity_auth_sources import (
+    ANTIGRAVITY_AUTH_ENVIRONMENT,
+    ANTIGRAVITY_AUTH_ENVIRONMENT_PREFIXES,
+)
 from lib.atomic_io import DEFAULT_JSON_MAX_BYTES, parse_json, read_regular_file, write_json_atomic
 from lib.claude_auth_sources import CLAUDE_AUTH_ENVIRONMENT, CLAUDE_AUTH_SETTINGS
 from lib.streamed_process import run_streamed
@@ -1801,10 +1805,13 @@ def _run_remote_setup_locked(config: SetupConfig, *, expected_releases: object =
         for name in (
             "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GH_CONFIG_DIR",
             "OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN", "OPENAI_BASE_URL", "CODEX_HOME",
-            "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS",
+            *ANTIGRAVITY_AUTH_ENVIRONMENT,
             *CLAUDE_AUTH_ENVIRONMENT, *OPENCODE_AUTH_ENVIRONMENT,
         ):
             setup_env.pop(name, None)
+        for name in list(setup_env):
+            if name.startswith(ANTIGRAVITY_AUTH_ENVIRONMENT_PREFIXES):
+                setup_env.pop(name, None)
         setup_env["LC_ALL"] = "C"
         if is_local:
             print(f"\n{'='*60}")

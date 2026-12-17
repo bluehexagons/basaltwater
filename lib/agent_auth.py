@@ -16,12 +16,14 @@ from lib.agent_credentials import (
     inspect_codex_auth_payload,
     opencode_auth_summary,
 )
+from lib.antigravity_auth_sources import describe_antigravity_auth_source
 from lib.claude_auth_sources import CLAUDE_AUTH_ENVIRONMENT, describe_claude_auth_source
 from lib.ssh_utils import build_ssh_command, ssh_batch_mode, ssh_process_timeout
 from lib.tool_results import success, write_result
 
 
 AGENT_AUTH_TOOLS = ("gh", "codex", "claude", "opencode")
+AGENT_AUTH_STATUS_TOOLS = (*AGENT_AUTH_TOOLS, "antigravity")
 OPENCODE_AUTH_ENVIRONMENT = (
     "OPENCODE_API_KEY", "OPENCODE_AUTH_CONTENT", "OPENCODE_CONFIG",
     "OPENCODE_CONFIG_DIR", "OPENCODE_CONFIG_CONTENT", "OPENCODE_SERVER_PASSWORD", "OPENCODE_PASSWORD",
@@ -93,6 +95,7 @@ def _read_credential(
 _REMOTE_PROBES = {
     "opencode": "opencode_credentials.py",
     "claude": "claude_auth_sources.py",
+    "antigravity": "antigravity_auth_sources.py",
 }
 
 
@@ -186,29 +189,34 @@ print(json.dumps({{'path': destination, 'present': True, 'authentication': authe
 
 
 def _remote_status_script(tool: str, git_host: str) -> str:
-    path_literal = json.dumps(_AUTH_PATHS[tool])
+    relative_path = _AUTH_PATHS.get(tool)
+    path_literal = "None" if relative_path is None else json.dumps(relative_path)
     host_literal = json.dumps(git_host)
     return f"""{_remote_probe(tool)}
 import json, os, shutil, subprocess, sys, time
 
 tool = {json.dumps(tool)}
 relative_path = {path_literal}
-credential_path = os.path.abspath(os.path.expanduser(os.path.join('~', relative_path)))
 search_path = os.pathsep.join((os.path.expanduser('~/.local/bin'), os.path.expanduser('~/.opencode/bin'), os.environ.get('PATH', '')))
-tool_path = shutil.which(tool, path=search_path)
-credential = {{'path': credential_path, 'present': False}}
-try:
-    details = os.stat(credential_path, follow_symlinks=False)
-    if os.path.islink(credential_path) or not os.path.isfile(credential_path):
-        raise OSError('not a regular file')
-    credential.update({{
-        'present': True,
-        'mode': oct(details.st_mode & 0o777),
-        'owner_uid': details.st_uid,
-        'age_seconds': max(0, int(time.time() - details.st_mtime)),
-    }})
-except OSError:
-    pass
+tool_path = shutil.which('agy' if tool == 'antigravity' else tool, path=search_path)
+if relative_path is None:
+    credential_path = None
+    credential = {{'path': None, 'present': None}}
+else:
+    credential_path = os.path.abspath(os.path.expanduser(os.path.join('~', relative_path)))
+    credential = {{'path': credential_path, 'present': False}}
+    try:
+        details = os.stat(credential_path, follow_symlinks=False)
+        if os.path.islink(credential_path) or not os.path.isfile(credential_path):
+            raise OSError('not a regular file')
+        credential.update({{
+            'present': True,
+            'mode': oct(details.st_mode & 0o777),
+            'owner_uid': details.st_uid,
+            'age_seconds': max(0, int(time.time() - details.st_mtime)),
+        }})
+    except OSError:
+        pass
 
 if tool == 'opencode' or (tool == 'codex' and credential['present']):
     try:
@@ -240,6 +248,13 @@ if tool == 'claude':
     # T3 and managed settings can supply credentials the SSH login never sees.
     try:
         override_sources = inspect_claude_auth_sources(os.path.expanduser('~'))
+    except Exception:
+        override_sources = [{{'source': 'credential source check', 'path': '~', 'status': 'unreadable'}}]
+if tool == 'antigravity':
+    environment_overrides = antigravity_auth_env_names(name for name, value in os.environ.items() if value)
+    # Settings, admin policy and T3 instances can alter routing outside the SSH login.
+    try:
+        override_sources = inspect_antigravity_auth_sources(os.path.expanduser('~'))
     except Exception:
         override_sources = [{{'source': 'credential source check', 'path': '~', 'status': 'unreadable'}}]
 if tool == 'opencode':
@@ -362,7 +377,7 @@ def get_agent_auth_status(
     git_host = _validate_git_host(git_host)
     results: list[dict[str, Any]] = []
     for tool in dict.fromkeys(tools):
-        if tool not in AGENT_AUTH_TOOLS:
+        if tool not in AGENT_AUTH_STATUS_TOOLS:
             raise ValueError(f"Unsupported agent auth tool: {tool}")
         result = _run_remote_script(host, username, ssh_key, _remote_status_script(tool, git_host))
         if result.returncode != 0:
@@ -427,11 +442,14 @@ def run_agent_auth_status(args: Any) -> int:
             auth_detail = "; authentication failed"
         if result.get("tool") == "claude":
             auth_detail += "; verify account and billing with /status in Claude Code"
+        if result.get("tool") == "antigravity":
+            state = "managed natively; unverified"
+            auth_detail += "; check agy login --status in the target terminal or T3 Code provider settings"
         if result.get("tool") == "opencode" and "details" in credential:
             if credential.get("present") is None:
                 state = "unknown"
             auth_detail += "; " + opencode_auth_summary(credential.get("details", {}))
-        if result.get("tool") in ("claude", "opencode"):
+        if result.get("tool") in ("claude", "opencode", "antigravity"):
             overrides = result.get("environment_overrides", [])
             if overrides:
                 auth_detail += "; environment overrides: " + ", ".join(overrides)
@@ -441,7 +459,7 @@ def run_agent_auth_status(args: Any) -> int:
                 warning = codex_auth_warning(details)
                 if warning:
                     auth_detail += f"; {warning}"
-        sources = result.get("override_sources") if result.get("tool") == "claude" else None
+        sources = result.get("override_sources") if result.get("tool") in ("claude", "antigravity") else None
         sources = sources if isinstance(sources, list) else []
         if sources:
             auth_detail += "; other credential or provider sources:"
@@ -450,6 +468,7 @@ def run_agent_auth_status(args: Any) -> int:
             f"{'installed' if result.get('installed') else 'not installed'}, "
             f"credentials {state}{auth_detail}"
         )
+        describe = describe_antigravity_auth_source if result.get("tool") == "antigravity" else describe_claude_auth_source
         for source in sources:
-            print(f"      ! {describe_claude_auth_source(source)}")
+            print(f"      ! {describe(source)}")
     return 0

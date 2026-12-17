@@ -37,6 +37,20 @@ skill sources and policies separately. OpenCode gives `.agents/skills` priority
 over `.claude/skills`. See [skill precedence](https://opencode.ai/docs/skills/)
 and [T3 verification](t3-providers.md#opencode-through-t3).
 
+### Antigravity skill manifest
+
+The Antigravity catalog's `antigravity_manifest_present` field checks whether
+`~/.gemini/config/skills.json` exists as a regular file owned by the account
+without reading it (`false` when absent, `null` when unsafe or inaccessible).
+In `agy` 1.5, entries listed in `~/.gemini/config/skills.json` can take
+precedence over `~/.gemini/config/skills` even though T3's offline skill scan
+checks `~/.gemini/config/skills` first (and `agy` does not expand `~` in
+`skills.json`). For example, a legacy `skills.json` pointing at
+`~/.agents/skills` causes Antigravity to load Basaltwater skills from
+`~/.agents/skills` instead of `~/.gemini/config/skills`. Remove or trim an
+unneeded legacy `skills.json` if Antigravity loads shadowed copies, then
+restart the session.
+
 ## Linux inventory
 
 ```bash

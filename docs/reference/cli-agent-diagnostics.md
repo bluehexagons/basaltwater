@@ -185,6 +185,15 @@ T3 service environment and T3 instance configuration that can replace the
 native login. They list names and paths only and do not change health. See the
 [Claude source list](../agents/agent-authentication.md#claude-code-attended-testing).
 
+For Antigravity, `doctor --tool antigravity` and `agent auth status HOST USER
+--tool antigravity` similarly report known environment, CLI/config settings,
+admin settings, BYOK secrets file presence, and T3 instance overrides by name
+and path without changing health. Omitting `--tool` from `agent auth status`
+still inspects only `gh`, `codex`, `claude`, and `opencode`. Antigravity
+credentials remain managed natively and unverified (`agy login --status` or T3
+Code provider settings), and `agent auth set` does not accept `antigravity`.
+See [Antigravity CLI](../agents/agent-authentication.md#antigravity-cli).
+
 `--capability browser` additionally verifies managed launchers, MCP registration
 for installed compatible agents, and a local Chromium interaction/rendering
 smoke test.

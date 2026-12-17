@@ -118,7 +118,8 @@ preserved in the default posture; hardened setup refuses to replace them, so
 organization policy must be merged deliberately.
 
 This policy covers Codex; [Claude Code enforcement](#claude-code-enforcement)
-covers Claude Code. Other provider CLIs retain their provider-native
+covers Claude Code, and [Antigravity](#antigravity) covers Antigravity's
+current boundary. Other provider CLIs retain their provider-native
 permission model. T3 collaborative preview remains a distinct client
 capability, but hardened Codex sessions cannot load MCP servers from their
 configuration.
@@ -184,6 +185,37 @@ T3 instance. `basaltw agent auth status --tool claude` and
 `basaltw agent doctor --tool claude` report that variable and other
 [credential overrides](agent-authentication.md#claude-code-attended-testing)
 by name. Treat any unexpected report on a hardened host as a policy bypass.
+
+## Antigravity
+
+Basaltwater does not install a local CLI permission-lockdown policy for
+Antigravity under `--harden-agent`. Unlike Codex and Claude Code, Antigravity
+has no published local managed-settings file for locking down CLI permissions
+or network access. Organization-wide controls live in the Gemini Admin Console
+or Google Cloud console. The local MDM file
+`/etc/antigravity/admin_settings.json` governs enterprise gateway settings
+(overriding `AGY_LLM_GATEWAY_*`) and plugin controls (CLI `v1.5.16+`), not
+general shell or file permission locks.
+
+On Linux, Antigravity CLI's terminal sandbox isolates shell commands with
+kernel namespaces (unprivileged user namespaces). On `v1.5.7+`, personal
+accounts default to `auto` mode where the sandbox is available. When
+unprivileged user namespaces are unavailable (such as on restricted hosts or
+some containers), Antigravity does not fail closed: `enableTerminalSandbox` and
+`--sandbox` have no effect, `proceed-in-sandbox` behaves like
+`request-review`, and `auto` mode is hidden. Review
+[Antigravity's terminal sandbox](https://antigravity.google/docs/sandbox?tab=cli)
+before relying on it for untrusted work.
+
+Hardened Codex and Claude Code policies also deny reading and editing
+Antigravity's local credential and profile locations
+(`~/.t3/userdata/providers/antigravity`, `~/.gemini/antigravity-cli`,
+`~/.gemini/antigravity-acp`, `~/.gemini/antigravity-ide`, and
+`~/.config/antigravity/byok-secrets.json`) while keeping
+`~/.gemini/config/skills` and `~/.gemini/AGENTS.md` accessible. Use
+`basaltw agent auth status HOST USER --tool antigravity` and
+`basaltw agent doctor --tool antigravity` to inspect environment, settings,
+admin-settings, BYOK-secrets, and T3-instance overrides by name and path.
 
 ## Accepted convenience boundaries
 

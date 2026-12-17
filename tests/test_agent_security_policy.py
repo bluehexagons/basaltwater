@@ -144,6 +144,16 @@ class TestCodexSecurityPolicy(unittest.TestCase):
             "~/.codex/auth.json",
             requirements["permissions"]["filesystem"]["deny_read"],
         )
+        for path in (
+            "~/.config/antigravity/byok-secrets.json",
+            "~/.gemini/antigravity-acp",
+            "~/.gemini/antigravity-cli",
+            "~/.gemini/antigravity-ide",
+            "~/.t3/userdata/providers/antigravity",
+        ):
+            self.assertIn(path, requirements["permissions"]["filesystem"]["deny_read"])
+        self.assertNotIn("~/.gemini/config/skills", requirements["permissions"]["filesystem"]["deny_read"])
+        self.assertNotIn("~/.gemini/AGENTS.md", requirements["permissions"]["filesystem"]["deny_read"])
         self.assertFalse(requirements["features"]["apps"])
         self.assertFalse(requirements["features"]["plugins"])
         self.assertFalse(requirements["features"]["browser_use"])
@@ -384,9 +394,17 @@ class TestClaudeSecurityPolicy(unittest.TestCase):
             "Read(//run/secrets/**)",
             "Read(//**/*.env)",
             "Read(~/.claude/.credentials.json)",
+            "Read(~/.config/antigravity/byok-secrets.json)",
+            "Edit(~/.config/antigravity/byok-secrets.json)",
+            "Read(~/.gemini/antigravity-acp/**)",
+            "Edit(~/.gemini/antigravity-cli/**)",
+            "Read(~/.gemini/antigravity-ide/**)",
+            "Read(~/.t3/userdata/providers/antigravity/**)",
             "Read(~/.config/basaltwater/git/credentials)",
         ):
             self.assertIn(rule, permissions["deny"])
+        self.assertNotIn("Read(~/.gemini/config/skills/**)", permissions["deny"])
+        self.assertNotIn("Read(~/.gemini/AGENTS.md)", permissions["deny"])
         self.assertNotIn("Edit(//**/*.env)", permissions["deny"])
         self.assertTrue(settings["allowManagedPermissionRulesOnly"])
         self.assertTrue(settings["allowManagedHooksOnly"])

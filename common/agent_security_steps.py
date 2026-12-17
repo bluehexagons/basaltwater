@@ -74,6 +74,7 @@ _CREDENTIAL_READ_DENY_PATHS = (
     "~/.cargo/credentials*",
     "~/.claude/.credentials.json",
     "~/.codex/auth.json",
+    "~/.config/antigravity/byok-secrets.json",
     "~/.config/basaltwater/git/credentials",
     "~/.config/containers/auth.json",
     "~/.config/gcloud",
@@ -85,6 +86,9 @@ _CREDENTIAL_READ_DENY_PATHS = (
     "~/.config/sops",
     "~/.docker/config.json",
     "~/.gem/credentials",
+    "~/.gemini/antigravity-acp",
+    "~/.gemini/antigravity-cli",
+    "~/.gemini/antigravity-ide",
     "~/.git-credentials",
     "~/.gnupg",
     "~/.gradle/gradle.properties",
@@ -98,6 +102,7 @@ _CREDENTIAL_READ_DENY_PATHS = (
     "~/.password-store",
     "~/.pypirc",
     "~/.ssh",
+    "~/.t3/userdata/providers/antigravity",
     "~/.terraform.d/credentials.tfrc.json",
     "~/.vault-token",
 )
@@ -112,12 +117,16 @@ _CREDENTIAL_DIRECTORIES = frozenset(
         "~/.config/huggingface",
         "~/.config/rclone",
         "~/.config/sops",
+        "~/.gemini/antigravity-acp",
+        "~/.gemini/antigravity-cli",
+        "~/.gemini/antigravity-ide",
         "~/.gnupg",
         "~/.kube",
         "~/.local/share/keyrings",
         "~/.oci",
         "~/.password-store",
         "~/.ssh",
+        "~/.t3/userdata/providers/antigravity",
     }
 )
 _USER_DENIED_GROUPS = _AGENT_DENIED_GROUPS | {

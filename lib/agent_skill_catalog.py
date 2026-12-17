@@ -9,6 +9,7 @@ from pathlib import Path
 import stat
 
 from lib.agent_skill_bundles import (
+    ANTIGRAVITY_CATALOG,
     SKILL_CATALOG_PROVIDERS,
     _INVENTORY,
     _digest,
@@ -107,6 +108,18 @@ def _opencode_override(home: str, name: str, uid: int) -> bool | None:
     except (OSError, RuntimeError, ValueError):
         return None
     return False
+
+
+def _antigravity_manifest_present(home: str, uid: int) -> bool | None:
+    """Check whether ~/.gemini/config/skills.json exists without reading it."""
+    path = Path(home) / ANTIGRAVITY_CATALOG / "skills.json"
+    try:
+        check_skill_path(path, uid)
+        if not os.path.lexists(path):
+            return False
+        return True if stat.S_ISREG(path.lstat().st_mode) else None
+    except (OSError, RuntimeError, ValueError):
+        return None
 
 
 def _bundle_digest(files: dict[str, tuple[bytes, int]]) -> str:
@@ -208,8 +221,13 @@ def inspect_skill_catalogs(home: str, *, names: Collection[str] | None = None) -
                             "instruction_footprint": _footprint(entrypoint_size, references_size)})
             if "opencode" in providers:
                 entries[-1]["opencode_global_override"] = _opencode_override(home, name, uid)
-        catalogs.append({"path": str(root), "providers": list(providers), "skills": entries,
-                         "instruction_footprint": _sum_footprints([entry["instruction_footprint"] for entry in entries])})
+        catalog_entry: dict[str, object] = {
+            "path": str(root), "providers": list(providers), "skills": entries,
+            "instruction_footprint": _sum_footprints([entry["instruction_footprint"] for entry in entries]),
+        }
+        if "antigravity" in providers:
+            catalog_entry["antigravity_manifest_present"] = _antigravity_manifest_present(home, uid)
+        catalogs.append(catalog_entry)
     return {
         "catalogs": catalogs,
         "instruction_footprint": _sum_footprints([

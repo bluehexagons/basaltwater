@@ -38,7 +38,10 @@ with no approval escalation and also disable live web search, common
 credential-path reads, apps/plugins, MCP servers, native browser/computer use,
 remote control, and unmanaged hooks. Hardened Claude Code sessions accept only
 managed permission rules, run Bash in a sandbox without network access, and
-cannot use bypass permissions, web tools, or unmanaged MCP servers. See
+cannot use bypass permissions, web tools, or unmanaged MCP servers. Antigravity
+has no equivalent local CLI permission-lockdown file, so `--harden-agent`
+applies Linux account restrictions and hides Antigravity's credential paths
+from hardened Codex and Claude Code sessions only. See
 [Agentic coding security](../agents/agent-security.md) for the exact
 boundaries and supply-chain guidance.
 

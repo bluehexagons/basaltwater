@@ -76,6 +76,26 @@ class SkillCatalogTests(unittest.TestCase):
         row = catalog.inspect_skill_catalogs(str(self.home))["catalogs"][0]["skills"][0]
         self.assertIsNone(row["opencode_global_override"])
 
+    def test_antigravity_manifest_presence_is_reported_without_reading_it(self) -> None:
+        self.install(".gemini/config")
+        initial = catalog.inspect_skill_catalogs(str(self.home))
+        self.assertNotIn("antigravity_manifest_present", initial["catalogs"][0])
+        self.assertFalse(initial["catalogs"][2]["antigravity_manifest_present"])
+
+        manifest = self.home / ".gemini/config/skills.json"
+        manifest.write_text('{"entries": [{"path": "/private/fixture"}]}')
+        with patch.object(catalog, "_read", wraps=catalog._read) as read:
+            present = catalog.inspect_skill_catalogs(str(self.home))
+        self.assertTrue(present["catalogs"][2]["antigravity_manifest_present"])
+        self.assertNotIn(manifest, [call.args[0] for call in read.call_args_list])
+
+        manifest.unlink()
+        manifest.symlink_to("/unreadable")
+        self.assertIsNone(catalog.inspect_skill_catalogs(str(self.home))["catalogs"][2]["antigravity_manifest_present"])
+        manifest.unlink()
+        manifest.mkdir()
+        self.assertIsNone(catalog.inspect_skill_catalogs(str(self.home))["catalogs"][2]["antigravity_manifest_present"])
+
     def test_delivered_content_identity_and_legacy_revision_are_separate(self) -> None:
         destination = self.install()
         def provenance():

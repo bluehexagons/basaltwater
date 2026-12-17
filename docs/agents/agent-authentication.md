@@ -196,12 +196,43 @@ It can report a missing keyring and fall back to local storage. Check the
 final login result separately from the T3 provider status. Keep the output
 private and review the storage choice before signing in.
 
-Over SSH, run `agy acp --login` as the target user, open the URL in your
+Over SSH, run `agy login --no-browser` as the target user, open the URL in your
 browser, and paste Google's one-time code into the same terminal. Run `agy`
 to start a session. If the command is missing in an already open shell, start
 a fresh login shell or use the path reported by doctor. Doctor checks the
 binary and version. Use the native UI to verify sign-in and inspect `/usage`.
-[Google terminal sign-in](https://antigravity.google/docs/ide/extensions/acp/#flags) · [CLI troubleshooting](https://antigravity.google/docs/cli/troubleshooting/#authorize-keyring-permissions)
+[CLI installation and auth](https://antigravity.google/docs/install) · [CLI troubleshooting](https://antigravity.google/docs/cli/troubleshooting/#authorize-keyring-permissions)
+
+To check for overrides that can redirect billing or sign-in without exposing
+values, run `basaltw agent auth status HOST USER --tool antigravity` or
+`basaltw agent doctor --tool antigravity`. Both leave credentials as managed
+natively and unverified (run `agy login --status` in the target terminal for
+the standalone login, and check T3 Code provider settings separately because T3
+runs each Antigravity instance with its own `GEMINI_HOME` and isolated file
+storage, setting `AGY_ACP_FORCE_FILE_STORAGE=1` and a placeholder
+`SSH_CONNECTION` for `oauth-personal` when unset so profiles do not share one
+keyring entry). Omitting `--tool` from `agent auth status` continues to check
+only `gh`, `codex`, `claude`, and `opencode`.
+
+The Antigravity source check lists names and paths only and does not change
+doctor health. It reports:
+
+- `GEMINI_*`, `GOOGLE_*`, `GCLOUD_PROJECT`, `CLOUDSDK_CORE_PROJECT`,
+  `AGY_*`, and `AGY_LLM_GATEWAY_*` auth or routing variables in the SSH
+  environment, `~/.t3/service.env`, the `t3code` user unit and its drop-ins,
+  and `~/.config/environment.d`
+- active `modelProvider`, `gcp`, `useG1Credits`, `customModelsConfig`, and
+  `sandboxProxy` keys in `antigravity-cli/settings.json`, plus `enableAdc` in
+  `config/config.json` (under `GEMINI_HOME` or `~/.gemini`)
+- whether `/etc/antigravity/admin_settings.json` is configured (non-empty) and
+  whether `~/.config/antigravity/byok-secrets.json` exists (without reading it)
+- enabled T3 `antigravity` instances with matching environment variable names,
+  a non-default `authMethod`, a configured `apiKey` or GCP project/location, a
+  custom `binaryPath`, or `customModels`
+
+Unparseable, oversized, or non-regular files are reported as unreadable.
+Setup also removes these Google and Antigravity auth/routing variables from the
+environment passed to local setup or the SSH transport.
 
 ### Linux keyring for Antigravity
 

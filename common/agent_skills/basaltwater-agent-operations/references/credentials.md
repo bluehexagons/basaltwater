@@ -42,6 +42,17 @@ For requested login use T3's Claude Code provider settings or
 Check the account and billing route with `/status` before a test turn.
 Use the [attended procedure](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/agent-authentication.md#claude-code-attended-testing).
 
+## Antigravity
+
+`basaltw agent auth status HOST USER --tool antigravity` inspects non-secret
+environment, settings, admin-settings, BYOK-secrets, and T3 instance overrides
+by name and path; `agent auth set` does not accept `antigravity`. For standalone
+login state run `agy login --status` as the target user over SSH (keep output
+private). For requested terminal login run `agy login --no-browser` as the
+target user. T3 Code uses a separate isolated `GEMINI_HOME` per Antigravity
+instance; check or complete its sign-in in T3 provider settings. See
+[Antigravity CLI](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/agent-authentication.md#antigravity-cli).
+
 ## OpenCode Console
 
 Check `opencode auth list --standalone` as the provider user on OpenCode 2.

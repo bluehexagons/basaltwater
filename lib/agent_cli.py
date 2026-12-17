@@ -20,6 +20,10 @@ from pathlib import Path
 from typing import Iterator, Optional
 
 from lib.antigravity import DISABLE_AUTO_UPDATE, parse_version as parse_antigravity_version
+from lib.antigravity_auth_sources import (
+    describe_antigravity_auth_source,
+    inspect_antigravity_auth_sources,
+)
 from lib.atomic_io import parse_json, write_json_atomic
 from lib.browser_registration import browser_registrations
 from lib.claude_auth_sources import describe_claude_auth_source, inspect_claude_auth_sources
@@ -34,7 +38,7 @@ from lib.agent_maintenance import (
     MAX_HOLD_HOURS,
     inspect_agent_maintenance,
 )
-from lib.agent_auth import AGENT_AUTH_TOOLS
+from lib.agent_auth import AGENT_AUTH_STATUS_TOOLS, AGENT_AUTH_TOOLS
 from lib.agent_storage_inventory import inspect_host_storage as _agent_storage_inventory
 from lib.agent_storage import (
     cleanup_codex_standalone_releases,
@@ -412,7 +416,7 @@ def add_agent_subparser(subparsers: argparse._SubParsersAction) -> None:
         "--tool",
         dest="agent_auth_tools",
         action="append",
-        choices=AGENT_AUTH_TOOLS,
+        choices=AGENT_AUTH_STATUS_TOOLS,
         help="Tool to inspect; repeat as needed",
     )
     auth_status.add_argument(
@@ -1199,6 +1203,9 @@ def inspect_agent_tools(tools: StrList, home: Optional[str] = None) -> list[JSON
         if tool == "claude":
             # Names and paths only: settings, managed policy and T3 can replace the stored sign-in.
             result["credential_overrides"] = inspect_claude_auth_sources(user_home)
+        if tool == "antigravity":
+            # Names and paths only: settings, admin policy and T3 can alter the active route.
+            result["credential_overrides"] = inspect_antigravity_auth_sources(user_home)
         result["healthy"] = bool(result["version"]) and result.get("credential_healthy") is not False
         results.append(result)
     return results
@@ -3494,10 +3501,15 @@ def run_agent_command(args: argparse.Namespace) -> int:
             elif tool == "antigravity":
                 print("      authentication: unverified; check in agy or T3 Code")
             overrides = result.get("credential_overrides")
-            if tool == "claude" and isinstance(overrides, list) and overrides:
+            if tool in ("claude", "antigravity") and isinstance(overrides, list) and overrides:
+                describe = (
+                    describe_antigravity_auth_source
+                    if tool == "antigravity"
+                    else describe_claude_auth_source
+                )
                 print("      warning: other credential or provider sources may apply:")
                 for override in overrides:
-                    print(f"        {describe_claude_auth_source(override)}")
+                    print(f"        {describe(override)}")
 
         for result in capability_results:
             if result["capability"] == "t3code":
