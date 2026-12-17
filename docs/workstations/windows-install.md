@@ -91,6 +91,40 @@ to `refresh --status ID` for the current `job.state`, `refresh --logs ID --json`
 for a bounded log excerpt, or `refresh --cancel ID` while still queued.
 `refresh --follow ID` streams text, as does an ordinary foreground refresh.
 
+## Setup webhooks
+
+The native Windows profile can send setup and refresh results to one HTTP or
+HTTPS webhook. For a Basaltwater panel, open **Notifications → Reveal full sender
+link** in the administrator panel and paste the full link at the hidden prompt.
+Add these options to the downloaded installer command.
+
+```powershell
+-NotifyWebhook '-' -NotificationLevel normal
+```
+
+Once the installed CLI has webhook support, configure or replace the same
+destination with `basaltw refresh --notify webhook -`. Windows protects the
+saved URL with current-user DPAPI. Use the hidden prompt for panel links to
+keep their bearer token out of shell history and process arguments.
+`basaltw info` shows whether a webhook is configured and its delivery level.
+Use `basaltw refresh --notification-level off` to pause delivery, and set
+`normal` to resume. `warning` includes failed and restart-required setup.
+`error` reports failures only. `verbose` and `normal` report all setup outcomes.
+
+Windows accepts self-signed HTTPS server certificates by default and still
+checks their hostname, validity and server usage. A matching self-signed
+certificate alone does not establish server identity. Use a panel link with
+its verified CA hash to authenticate a private panel. The sender fetches the
+public CA from port 8442 and checks its hash before the HTTPS request. See the
+[panel sender setup](../services/notifications.md#2-configure-each-sender) for
+how to confirm the hash. Redirects are rejected, and bearer links require HTTPS.
+
+During native tool setup, each result gets one delivery attempt with a
+10-second timeout. Delivery failure is reported in the setup output and leaves
+the setup result intact. Preview runs send nothing. Windows does not queue a
+retry or send events from WSL setup, Scheduler dispatch failures or development
+tasks through this option.
+
 ## Verify the fresh installation
 
 After setup and any requested reboot, open a new terminal as the same Windows

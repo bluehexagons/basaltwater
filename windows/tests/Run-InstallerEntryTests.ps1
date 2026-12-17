@@ -64,6 +64,7 @@ function Invoke-WebRequest { throw 'Plan tried to download source' }
     $revision = 'a' * 40
     $source = Join-Path $temporary ('Basaltwater\source\' + $revision)
     New-Item -ItemType Directory -Path (Join-Path $source 'windows') -Force | Out-Null
+    Copy-Item -LiteralPath (Join-Path $repo 'windows\Webhook.Common.ps1') -Destination (Join-Path $source 'windows')
     Set-Content -LiteralPath (Join-Path $source 'windows\AgentWorkstation.Common.ps1') -Value @'
 function Invoke-NativeAgentSetup { param($Source, $AgentTool, $Node, $Python, $Go, $T3CodeDesktop, [switch]$Plan)
     Write-Host "Saved helper preview: $($AgentTool -join ', ')"
@@ -108,11 +109,20 @@ param($Profile, [switch]$Resume, [switch]$NoUpdateSource, [switch]$NoRestartT3, 
     $entry = Join-Path $source 'install.ps1'
     (Get-Content -LiteralPath $entry -Raw).Replace('param($Profile,', 'param($Profile, [switch]$ImageMagick, [switch]$RenderDoc, [switch]$ObsStudio, [switch]$Jq,') |
         Set-Content -LiteralPath $entry -Encoding UTF8
-    & ([scriptblock]::Create($apply)) -Profile agent_windows -Version $revision -Claude -Antigravity -ImageMagick -RenderDoc -ObsStudio -Jq
+    $webhook = 'https://panel.example.invalid/api/v1/notifications#fixture_webhook_token_012345678901'
+    $preview = & ([scriptblock]::Create($safe)) -Profile agent_windows -NotifyWebhook $webhook -Plan 6>&1 | Out-String
+    Assert-True ($preview -match 'webhook configured: True' -and $preview -notmatch 'panel\.example|fixture_webhook' -and
+        (Get-Content -LiteralPath $statePath -Raw) -ceq $before) 'Installer preview exposed or saved the webhook'
+    $output = & ([scriptblock]::Create($apply)) -Profile agent_windows -Version $revision -Claude -Antigravity -ImageMagick -RenderDoc -ObsStudio -Jq -NotifyWebhook $webhook -NotificationLevel warning 6>&1 | Out-String
     & ([scriptblock]::Create($safe)) -Profile agent_windows -NoUpdateSource
     $saved = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json
     Assert-True ($saved.ImageMagick -and $saved.RenderDoc -and $saved.ObsStudio -and $saved.Jq -and $saved.Python) 'Refresh lost saved tools or utility selections'
     Assert-True (($saved.AgentTool -join ',') -ceq 'gh,codex,claude,antigravity') 'Refresh lost saved or added providers'
+    . (Join-Path $source 'windows\Webhook.Common.ps1')
+    $target = Read-NativeWebhookTarget $saved.ProtectedWebhook
+    Assert-True ($saved.NotificationLevel -eq 'warning' -and
+        ($target.Url + '#' + $target.Token) -ceq $webhook -and $output -notmatch 'panel\.example|fixture_webhook' -and
+        (Get-Content -LiteralPath $statePath -Raw) -notmatch 'panel\.example|fixture_webhook') 'Downloaded installer lost or exposed webhook settings'
     Write-Host 'Windows installer entry tests passed.'
 } finally {
     $env:LOCALAPPDATA = $savedLocal; $env:BASALTWATER_TEST_CAPTURE = $savedCapture

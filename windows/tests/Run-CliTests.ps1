@@ -77,6 +77,8 @@ try {
     Assert-Throws { Invoke-NativeCli @('refresh', '--unknown') } 'Unsupported refresh option'
     Assert-Throws { Invoke-NativeCli @('refresh', '--agent-tool') } 'Missing value'
     Assert-Throws { Invoke-NativeCli @('refresh', '--agent-tool', 'claude,,codex') } 'Choose codex'
+    Assert-Throws { Invoke-NativeCli @('refresh', '--notify', 'webhook') } 'Use --notify webhook'
+    Assert-Throws { Invoke-NativeCli @('refresh', '--notification-level', 'unknown') } 'Choose one notification level'
     $invalid = & $launcher refresh --detach --json --agent-tool 'claude,unknown' | ConvertFrom-Json
     Assert-True ($LASTEXITCODE -eq 2 -and $invalid.issue -eq 'invalid_input' -and $invalid.effect -eq 'none') 'Invalid provider reached dispatch'
     Assert-Throws { Invoke-NativeCli @('refresh', '--storage-root') } 'Missing value'
@@ -336,12 +338,14 @@ exit ([int]$env:BASALTWATER_TEST_EXIT)
     $state = [pscustomobject]@{ Version = 1; Profile = 'agent_windows';
         OwnerSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value;
         Revision = 'a' * 40; Source = $source; Phase = 'complete'; AgentTool = @('gh', 'codex');
-        GameDev = $true; Godot = $true; Sunshine = $true; StorageRoot = 'F:\Basaltwater'; Secret = 'must-not-print' }
+        GameDev = $true; Godot = $true; Sunshine = $true; StorageRoot = 'F:\Basaltwater';
+        ProtectedWebhook = 'must-not-print'; NotificationLevel = 'warning'; Secret = 'must-not-print' }
     [IO.File]::WriteAllText($statePath, ($state | ConvertTo-Json), [Text.UTF8Encoding]::new($false))
     $info = & $launcher info --json | Out-String
     Assert-True ($LASTEXITCODE -eq 0 -and $info -notmatch 'must-not-print') 'Info failed or disclosed arbitrary saved fields'
     $record = $info | ConvertFrom-Json
     Assert-True ($record.Revision -eq $state.Revision -and $record.Godot -and $record.Sunshine) 'Info omitted saved installation evidence'
+    Assert-True ($record.WebhookConfigured -and $record.NotificationLevel -eq 'warning') 'Info omitted webhook configuration state'
     $env:BASALTWATER_TEST_CAPTURE = Join-Path $temporary 'forwarded.json'
     $env:BASALTWATER_TEST_EXIT = '0'
     $before = (Get-FileHash -LiteralPath $statePath).Hash
@@ -372,6 +376,7 @@ exit ([int]$env:BASALTWATER_TEST_EXIT)
     # Test default following and explicit detachment without scheduling anything.
     $refreshSource = Join-Path $temporary 'refresh CLI fixture'
     New-Item -ItemType Directory -Path (Join-Path $refreshSource 'windows') -Force | Out-Null
+    Copy-Item -LiteralPath (Join-Path $repo 'windows\Webhook.Common.ps1') -Destination (Join-Path $refreshSource 'windows')
     Set-Content -LiteralPath (Join-Path $refreshSource 'windows\AgentWorkstation.Common.ps1') -Value '# fixture'
     Set-Content -LiteralPath (Join-Path $refreshSource 'windows\Refresh.Common.ps1') -Value @'
 function Start-NativeRefresh($Saved, $Source, $Arguments) {
@@ -392,6 +397,13 @@ function Watch-NativeRefresh($Id) { Write-Host 'fixture live setup output'; retu
             $submitted.job.state -eq 'queued') 'Refresh machine submission lost the queued job handle'
         $forwarded = Get-Content -LiteralPath $env:BASALTWATER_TEST_CAPTURE -Raw | ConvertFrom-Json
         Assert-True (($forwarded -join ' ') -ceq '-Profile agent_windows -Resume -UpdateSource -AgentTool codex,claude,opencode,antigravity') 'Detached provider switches changed the worker arguments'
+        $link = 'https://panel.example.invalid/api/v1/notifications#fixture_webhook_token_012345678901'
+        $output = & (Join-Path $bin 'basaltw.exe') refresh --detach --json --notify webhook $link --notification-level error | Out-String
+        Assert-True ($LASTEXITCODE -eq 0 -and ($output | ConvertFrom-Json).ok -and $output -notmatch 'panel\.example|fixture_webhook') 'Refresh could not submit or exposed a webhook'
+        $capture = Get-Content -LiteralPath $env:BASALTWATER_TEST_CAPTURE -Raw
+        $forwarded = $capture | ConvertFrom-Json
+        Assert-True (($forwarded -join ' ') -match '-NotificationLevel error -ProtectedWebhook [a-f0-9]+\z' -and
+            $capture -notmatch 'panel\.example|fixture_webhook') 'Refresh passed a plaintext webhook to the worker'
         $output = & $launcher refresh --follow fixture | Out-String
         Assert-True ($LASTEXITCODE -eq 23 -and $output -match 'fixture live setup output') 'Existing-job follow lost output or result'
     } finally { Set-Content -LiteralPath $receiptPath -Value $receiptText -Encoding UTF8 }

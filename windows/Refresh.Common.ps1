@@ -134,7 +134,7 @@ function Complete-NativeInterruptedRefresh([string]$Id) {
 function ConvertTo-NativeRefreshOptions([string[]]$Arguments) {
     $switches = @('Resume','UpdateSource','NoUpdateSource','NoRestartT3','NoReboot','SkipWingetUpgrade','Plan','GameDev','ShaderTools',
                   'Godot','Sunshine','AvTools','NodeVersions','ImageMagick','RenderDoc','ObsStudio','Jq')
-    $values = @('Profile','StorageRoot','Channel','Version','AgentTool')
+    $values = @('Profile','StorageRoot','Channel','Version','AgentTool','ProtectedWebhook','NotificationLevel')
     $options = @{}
     for ($index = 0; $index -lt $Arguments.Count; $index++) {
         $name = $Arguments[$index].TrimStart('-')
@@ -149,6 +149,12 @@ function ConvertTo-NativeRefreshOptions([string[]]$Arguments) {
         } else { throw "Invalid refresh option: $name" }
     }
     if ($options.Profile -ne 'agent_windows' -or -not $options.Resume) { throw 'Refresh requires the saved native profile' }
+    if ($options.ContainsKey('ProtectedWebhook') -and $options.ProtectedWebhook -notmatch '\A[0-9a-f]{2,20000}\z') {
+        throw 'Invalid protected webhook link.'
+    }
+    if ($options.ContainsKey('NotificationLevel') -and $options.NotificationLevel -notin @('verbose','normal','warning','error','off')) {
+        throw 'Invalid notification level.'
+    }
     return $options
 }
 
@@ -318,8 +324,12 @@ function Invoke-NativeRefreshWorker([string]$Id) {
                 elseif (-not $options[$key]) { throw 'Unexpected false switch in refresh request' }
             }
             $options = ConvertTo-NativeRefreshOptions $arguments
+            $installer = Join-Path $saved.Source 'install.ps1'
+            if ($options.ContainsKey('ProtectedWebhook') -or $options.ContainsKey('NotificationLevel')) {
+                $installer = Join-Path (Split-Path -Parent $PSScriptRoot) 'install.ps1'
+            }
             & { Invoke-NativePowerShell7Installer -Shell (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') `
-                -Installer (Join-Path $saved.Source 'install.ps1') -Options $options } 6>&1 | ForEach-Object {
+                -Installer $installer -Options $options } 6>&1 | ForEach-Object {
                 Write-NativeRefreshLogLine $stream $receipt "$_"
             }
         } catch {

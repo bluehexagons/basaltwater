@@ -6,6 +6,7 @@ $source = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 . (Join-Path $source 'windows\AgentWorkstation.Common.ps1')
 . (Join-Path $source 'windows\Cli.Common.ps1')
 . (Join-Path $source 'windows\Refresh.Common.ps1')
+. (Join-Path $source 'windows\Webhook.Common.ps1')
 $temporary = Join-Path ([IO.Path]::GetTempPath()) ('basaltwater-refresh-' + [guid]::NewGuid().ToString('N'))
 $savedLocal = $env:LOCALAPPDATA
 New-Item -ItemType Directory -Path $temporary | Out-Null
@@ -59,6 +60,8 @@ try {
     $argsForRefresh = @('-Profile','agent_windows','-Resume','-UpdateSource','-NoRestartT3','-NoReboot','-StorageRoot',$storageRoot)
     $argsForRefresh += @('-ImageMagick','-RenderDoc','-ObsStudio','-Jq','-SkipWingetUpgrade')
     $argsForRefresh += @('-AgentTool','claude,antigravity')
+    $webhook = 'https://panel.example.invalid/api/v1/notifications#fixture_webhook_token_012345678901'
+    $argsForRefresh += @('-ProtectedWebhook',(Protect-NativeWebhook $webhook),'-NotificationLevel','warning')
     $cli = Join-Path $source 'windows\Invoke-Basaltw.ps1'
     $response = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $cli refresh --status --json | ConvertFrom-Json
     Assert-True ($LASTEXITCODE -eq 1 -and $response.issue -eq 'refresh_job_unavailable' -and
@@ -88,6 +91,7 @@ try {
     Assert-True $blocked 'Concurrent refreshes were dispatched'
     # PowerShell 7 state has no BOM; the PowerShell 5.1 dispatcher must read UTF-8.
     $receiptPath = Join-Path (Get-NativeRefreshDirectory $job.Id) 'receipt.json'
+    Assert-True ((Get-Content -LiteralPath $receiptPath -Raw) -notmatch 'panel\.example|fixture_webhook') 'Detached refresh receipt exposed the webhook'
     [IO.File]::WriteAllText($receiptPath, [IO.File]::ReadAllText($receiptPath), [Text.UTF8Encoding]::new($false))
     # Keep a progress reader open across a real NTFS receipt replacement. It
     # must retain valid old JSON while new readers see the complete new receipt.
@@ -120,6 +124,9 @@ try {
     Assert-True ($script:Received.ImageMagick -and $script:Received.RenderDoc -and $script:Received.ObsStudio -and $script:Received.Jq) 'Detached refresh dropped utility switches'
     Assert-True $script:Received.SkipWingetUpgrade 'Detached refresh dropped the WinGet upgrade opt-out'
     Assert-True ($script:Received.AgentTool -ceq 'claude,antigravity') 'Detached refresh dropped the provider selection'
+    $target = Read-NativeWebhookTarget $script:Received.ProtectedWebhook
+    Assert-True ($script:Received.NotificationLevel -eq 'warning' -and
+        ($target.Url + '#' + $target.Token) -ceq $webhook) 'Detached refresh changed the encrypted webhook settings'
     Assert-True ((Get-Content -LiteralPath $receipt.Log -Raw) -match 'fixture setup output') 'Detached refresh omitted output logs'
     Assert-True ((Get-NativeRefreshElapsed ([pscustomobject]@{ StartedUtc = '2026-10-30T11:00:00Z'; CompletedUtc = '2026-10-30T11:01:07Z' })) -eq 67) 'Reconnected progress showed follow uptime instead of job duration'
     $follow = Watch-NativeRefresh $job.Id 6>&1

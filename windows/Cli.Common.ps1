@@ -98,6 +98,8 @@ Refresh options:
   --opencode        Add OpenCode
   --antigravity     Add Google Antigravity CLI
   --agent-tool LIST Deprecated comma-separated provider list
+  --notify webhook URL  Save a setup-result webhook. Use - for hidden entry.
+  --notification-level LEVEL  verbose, normal, warning, error or off
   --game-dev        Add native game build tools, Python, Go and fnm
   --shader-tools    Add Vulkan SDK shader validation
   --godot           Add the standard Godot editor/CLI
@@ -422,6 +424,8 @@ Tokens do not prove semantic or scene validity. Input without a token keeps its 
                             'Godot', 'Sunshine', 'AvTools', 'ImageMagick', 'RenderDoc', 'ObsStudio', 'Jq', 'StorageRoot')) {
             if ($saved.PSObject.Properties[$name]) { $info[$name] = $saved.$name }
         }
+        $info.WebhookConfigured = [bool]($saved.PSObject.Properties['ProtectedWebhook'] -and $saved.ProtectedWebhook)
+        $info.NotificationLevel = if ($saved.PSObject.Properties['NotificationLevel']) { $saved.NotificationLevel } else { 'normal' }
         if ($options -contains '--json') { return Write-NativeToolResult $info }
         else { Write-Host (($info.GetEnumerator() | ForEach-Object { "  $($_.Key): $($_.Value -join ', ')" }) -join "`n") }
         return 0
@@ -522,8 +526,9 @@ Tokens do not prove semantic or scene validity. Input without a token keeps its 
                    '--no-restart-t3' = '-NoRestartT3'; '--no-reboot' = '-NoReboot';
                    '--skip-winget-upgrade' = '-SkipWingetUpgrade' }
     $values = @{ '--storage-root' = '-StorageRoot'; '--storage-drive' = '-StorageRoot'; '--channel' = '-Channel';
-                 '--version' = '-Version'; '--agent-tool' = '-AgentTool' }
+                 '--version' = '-Version'; '--agent-tool' = '-AgentTool'; '--notification-level' = '-NotificationLevel' }
     $providers = @()
+    $webhookUrl = $null
     $storageSelected = $false
     for ($index = 0; $index -lt $options.Count; $index++) {
         $option = $options[$index]
@@ -534,6 +539,16 @@ Tokens do not prove semantic or scene validity. Input without a token keeps its 
         }
         if ($option -in @('--codex','--claude','--opencode','--antigravity')) {
             $providers += $option.Substring(2).ToLowerInvariant()
+            continue
+        }
+        if ($option -eq '--notify') {
+            if ($null -ne $webhookUrl) { throw 'Windows refresh accepts one webhook destination.' }
+            if ($index + 2 -ge $options.Count -or $options[$index + 1] -ne 'webhook' -or
+                -not $options[$index + 2] -or $options[$index + 2].StartsWith('--')) {
+                throw 'Use --notify webhook URL or --notify webhook - for hidden entry.'
+            }
+            $webhookUrl = $options[$index + 2]
+            $index += 2
             continue
         }
         if ($switches.ContainsKey($option)) { $forward += $switches[$option]; continue }
@@ -557,6 +572,11 @@ Tokens do not prove semantic or scene validity. Input without a token keeps its 
             }
             if ($option -eq '--channel' -and $value -notin @('main', 'dev')) { throw 'Channel must be main or dev' }
             if ($option -eq '--version' -and $value -notmatch '\A[A-Za-z0-9._-]+\z') { throw 'Invalid release reference' }
+            if ($option -eq '--notification-level') {
+                if ('-NotificationLevel' -in $forward -or $value -notin @('verbose','normal','warning','error','off')) {
+                    throw 'Choose one notification level: verbose, normal, warning, error or off.'
+                }
+            }
             if ($option -eq '--storage-root' -and ($value -notmatch '\A[A-Za-z]:[\\/]' -or $value -match '["\x00-\x1f]')) {
                 throw 'Storage root must be an absolute local Windows drive path'
             }
@@ -573,10 +593,23 @@ Tokens do not prove semantic or scene validity. Input without a token keeps its 
     if ('-NoUpdateSource' -in $forward -and '-Version' -in $forward) {
         throw 'Choose --version or --no-update-source. A pinned revision requires a source update.'
     }
+    $notificationOptions = $null -ne $webhookUrl -or '-NotificationLevel' -in $forward
+    $source = $null
     $stage = 'load_setup'
     $saved = Read-NativeCliSetup
-    if (-not $wait -and '-Plan' -notin $forward) {
+    $installer = Join-Path $saved.Source 'install.ps1'
+    if ($notificationOptions) {
+        $stage = 'validation'
         $source = Get-NativeCliSource
+        $installer = Join-Path $source 'install.ps1'
+        if ($null -ne $webhookUrl) {
+            . (Join-Path $source 'windows\Webhook.Common.ps1')
+            if ($webhookUrl -eq '-' -and $json) { throw 'Hidden webhook entry requires an interactive refresh without --json.' }
+            $forward += @('-ProtectedWebhook', (Protect-NativeWebhook $webhookUrl))
+        }
+    }
+    if (-not $wait -and '-Plan' -notin $forward) {
+        if (-not $source) { $source = Get-NativeCliSource }
         . (Join-Path $source 'windows\AgentWorkstation.Common.ps1')
         . (Join-Path $source 'windows\Refresh.Common.ps1')
         $stage = 'submit'
@@ -592,7 +625,7 @@ Tokens do not prove semantic or scene validity. Input without a token keeps its 
         # PS 5.1 converts redirected native stderr (including harmless tool
         # warnings) to error records. The installer exit code owns success.
         $ErrorActionPreference = 'Continue'
-        & powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File (Join-Path $saved.Source 'install.ps1') @forward 2>&1 |
+        & powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File $installer @forward 2>&1 |
             ForEach-Object { Write-Host "$_" }
         $code = $LASTEXITCODE
     } finally { $ErrorActionPreference = $previousPreference }

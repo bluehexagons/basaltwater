@@ -43,8 +43,32 @@ param(
     [switch]$Codex,
     [switch]$Claude,
     [switch]$OpenCode,
-    [switch]$Antigravity
+    [switch]$Antigravity,
+    [string]$NotifyWebhook,
+    [ValidateSet('verbose','normal','warning','error','off')][string]$NotificationLevel,
+    [string]$ProtectedWebhook
 )
+
+# Encrypt before the downloaded entrypoint writes its PowerShell relay script.
+# Refresh already supplies current-user ciphertext from the invoking terminal.
+if ($PSBoundParameters.ContainsKey('NotifyWebhook')) {
+    if ($Profile -ne 'agent_windows' -or $PSBoundParameters.ContainsKey('ProtectedWebhook')) {
+        throw 'NotifyWebhook requires the native Windows profile and cannot be combined with ProtectedWebhook.'
+    }
+    if (-not $NotifyWebhook -or $NotifyWebhook.Length -gt 4096) { throw 'Enter a webhook URL or use NotifyWebhook with a dash for hidden input.' }
+    $webhookInput = if ($NotifyWebhook -eq '-') { Read-Host 'Webhook URL or panel sender link' -AsSecureString }
+        else { ConvertTo-SecureString $NotifyWebhook -AsPlainText -Force }
+    if (-not $webhookInput) { throw 'Enter a webhook URL.' }
+    try {
+        if (-not $webhookInput.Length -or $webhookInput.Length -gt 4096) { throw 'Enter a webhook URL of at most 4096 characters.' }
+        $ProtectedWebhook = ConvertFrom-SecureString $webhookInput -ErrorAction Stop
+    } finally { $webhookInput.Dispose() }
+    $null = $PSBoundParameters.Remove('NotifyWebhook')
+    $PSBoundParameters['ProtectedWebhook'] = $ProtectedWebhook
+}
+if ($PSBoundParameters.ContainsKey('ProtectedWebhook') -and $ProtectedWebhook -notmatch '\A[0-9a-f]{2,20000}\z') {
+    throw 'Invalid protected webhook link.'
+}
 
 function Invoke-InstallerScriptBlock([string]$Text, [Collections.IDictionary]$Options) {
     # A pasted download has no file path or script policy context. Relay through
@@ -85,6 +109,9 @@ $statePath = Join-Path $stateDirectory $(if ($Profile -eq 'agent_windows') { 'wi
 $sourceMarker = if ($Profile -eq 'agent_windows') { 'windows\AgentWorkstation.Common.ps1' } else { 'windows\wsl_prepare.py' }
 $owner = [Security.Principal.WindowsIdentity]::GetCurrent()
 $setupLock = $null
+$reportNativeSetup = $false
+$webhookSelected = $PSBoundParameters.ContainsKey('ProtectedWebhook')
+$notificationLevelSelected = $PSBoundParameters.ContainsKey('NotificationLevel')
 $nativeToolSwitches = @('NodeVersions', 'GameDev', 'ShaderTools', 'Godot', 'Sunshine', 'AvTools',
                         'ImageMagick', 'RenderDoc', 'ObsStudio', 'Jq')
 $nativeSelections = @('Node', 'Python', 'Go', 'T3CodeDesktop') + $nativeToolSwitches
@@ -216,6 +243,22 @@ function Assert-NativeSourceOptions([string]$source, $selection) {
         . (Join-Path $source 'windows\DevelopmentStorage.Common.ps1')
         # Validate the entire layout before persisting source or storage changes.
         Set-NativeDevelopmentStorage $selection.StorageRoot -Plan 6>$null
+    }
+}
+
+function Set-InstallerWebhookSelection([string]$source, $selection) {
+    if (-not ($webhookSelected -or $notificationLevelSelected)) { return }
+    $helper = Join-Path $source 'windows\Webhook.Common.ps1'
+    if (-not (Test-Path -LiteralPath $helper -PathType Leaf)) {
+        throw 'Selected source does not support Windows webhooks. Select a newer Basaltwater revision.'
+    }
+    if ($webhookSelected) {
+        . $helper
+        $null = Read-NativeWebhookTarget $ProtectedWebhook
+        $selection | Add-Member NoteProperty ProtectedWebhook $ProtectedWebhook -Force
+    }
+    if ($notificationLevelSelected) {
+        $selection | Add-Member NoteProperty NotificationLevel $NotificationLevel.ToLowerInvariant() -Force
     }
 }
 
@@ -454,6 +497,9 @@ function Ensure-WorkerTask {
 
 try {
     Check-Host
+    if ($Profile -ne 'agent_windows' -and ($webhookSelected -or $notificationLevelSelected)) {
+        throw 'Windows webhook options require the agent_windows profile.'
+    }
     if ($UpdateSource -and $NoUpdateSource) { throw 'Choose UpdateSource or NoUpdateSource, not both' }
     if ($NoUpdateSource -and $Version) { throw 'Version cannot be combined with NoUpdateSource' }
     if ($Profile -eq 'agent_windows' -and (Test-Path -LiteralPath $statePath)) { $Resume = $true }
@@ -541,6 +587,7 @@ try {
             if ($NoReboot) { Write-Host 'Windows restart: report only.' }
             else { Write-Host 'Windows restart: restart when required and resume interrupted setup at the next login.' }
             $planSource = $PSScriptRoot
+            $preview = [pscustomobject]@{}
             if ($Resume) {
                 $preview = Read-State
                 $planSource = $preview.Source
@@ -563,6 +610,24 @@ try {
                         Write-Host 'Preview uses the current installer. Setup will check the requested revision before saving changes.'
                     }
                 }
+            }
+            if ($webhookSelected -or $notificationLevelSelected) {
+                $webhookSource = $planSource
+                if ($updateSourceSelected -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'windows\Webhook.Common.ps1'))) {
+                    $webhookSource = $PSScriptRoot
+                }
+                if (Test-Path -LiteralPath (Join-Path $webhookSource 'windows\Webhook.Common.ps1')) {
+                    Set-InstallerWebhookSelection $webhookSource $preview
+                } elseif (-not $updateSourceSelected) {
+                    throw 'Selected source does not support Windows webhooks. Select a newer Basaltwater revision.'
+                } else { Write-Host '  Webhook settings will be checked against the selected source before setup.' }
+            }
+            if ($webhookSelected -or ($preview.PSObject.Properties['ProtectedWebhook'] -and $preview.ProtectedWebhook) -or
+                $notificationLevelSelected) {
+                $level = if ($notificationLevelSelected) { $NotificationLevel }
+                    elseif ($preview.PSObject.Properties['NotificationLevel']) { $preview.NotificationLevel } else { 'normal' }
+                $configured = $webhookSelected -or ($preview.PSObject.Properties['ProtectedWebhook'] -and $preview.ProtectedWebhook)
+                Write-Host "  Setup webhook configured: $configured (notification level: $level)."
             }
             $nativeHelpers = Join-Path $planSource 'windows\AgentWorkstation.Common.ps1'
             if (Test-Path -LiteralPath $nativeHelpers) {
@@ -686,6 +751,7 @@ try {
         foreach ($option in $nativeToolSwitches) {
             $state | Add-Member -NotePropertyName $option -NotePropertyValue ([bool](Get-Variable -Name $option -ValueOnly))
         }
+        if ($Profile -eq 'agent_windows') { Set-InstallerWebhookSelection $resolved.Source $state }
         Save-State $state
         $stagedInstaller = Join-Path $state.Source "install.ps1"
         $setupLock.Dispose()
@@ -713,7 +779,10 @@ try {
     if ($updateSourceSelected) {
         $resolved = Resolve-Source $sourceReference
     }
-    if ($Profile -eq 'agent_windows') { Assert-NativeSourceOptions $resolved.Source $state }
+    if ($Profile -eq 'agent_windows') {
+        Assert-NativeSourceOptions $resolved.Source $state
+        Set-InstallerWebhookSelection $resolved.Source $state
+    }
     $resumeOptions = Get-InstallerResumeOptions $resolved.Source
     # A pasted download has no companion helpers. Always enter the selected
     # source directory, even when its revision is unchanged or updates are off.
@@ -755,6 +824,10 @@ try {
         }
         Write-WindowsSetupBanner "Native Windows Setup ($Profile)"
         Write-Host "User: $($owner.Name)"
+        if ($state.PSObject.Properties['ProtectedWebhook'] -and $state.ProtectedWebhook) {
+            . (Join-Path $state.Source 'windows\Webhook.Common.ps1')
+            $reportNativeSetup = $true
+        }
         Invoke-NativeAgentSetup -Source $state.Source -AgentTool @($state.AgentTool) -Node:$state.Node `
             -Python:$state.Python -Go:$state.Go -T3CodeDesktop:$state.T3CodeDesktop @nativeOptions
         $state.Phase = 'complete'
@@ -762,6 +835,7 @@ try {
         Write-Host "`nFinalizing Windows setup..."
         Invoke-NativeSetupCompletion -Source $state.Source -T3CodeDesktop:$state.T3CodeDesktop `
             -SetupState $state -NoReboot:$NoReboot @completionOptions
+        if ($reportNativeSetup) { Send-NativeSetupWebhook $state complete }
         Write-Host ''
         Write-WindowsSetupBanner '[OK] Basaltwater native Windows coding setup complete.'
         Write-Host '  Open a new terminal and run basaltw doctor. Authenticate each selected provider.'
@@ -859,6 +933,10 @@ try {
     }
 } catch {
     $setupError = $_
+    if ($reportNativeSetup) {
+        $outcome = if ($setupError.Exception.Data['Basaltwater.WindowsRestartRequired']) { 'restart-required' } else { 'failed' }
+        Send-NativeSetupWebhook $state $outcome
+    }
     if ($setupLock -and $setupError.Exception.Data['Basaltwater.WindowsRestartRequired']) {
         $state.Phase = 'restart-required'
         Save-State $state

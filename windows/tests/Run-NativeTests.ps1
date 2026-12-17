@@ -535,6 +535,8 @@ New-Item -ItemType Junction -Path (Join-Path (Split-Path -Parent $PSScriptRoot) 
     if (-not $?) { throw 'Windows capture/pacing contracts failed' }
     & pwsh.exe -NoProfile -File (Join-Path $PSScriptRoot 'Run-ProcessAudioTests.ps1')
     if ($LASTEXITCODE -ne 0) { throw 'Windows process-audio contracts failed' }
+    & pwsh.exe -NoProfile -File (Join-Path $PSScriptRoot 'Run-WebhookTests.ps1')
+    if ($LASTEXITCODE -ne 0) { throw 'Windows setup webhook tests failed' }
     Write-Host 'Native Windows qualification passed.'
 } finally {
     $env:LOCALAPPDATA = $originalLocalAppData

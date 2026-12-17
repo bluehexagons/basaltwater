@@ -4,6 +4,10 @@ Basaltwater can send setup, maintenance, security, storage, and CI/CD events to
 webhooks or local mail. Targets and the delivery level are saved per managed
 system and reused by scheduled jobs.
 
+Native Windows supports one webhook for setup and refresh results. See
+[Windows setup webhooks](../workstations/windows-install.md#setup-webhooks)
+for its flags, certificate handling and delivery behavior.
+
 ## Quick start
 
 Configure one or more repeatable targets:
