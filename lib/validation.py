@@ -24,10 +24,25 @@ def _resolve_plugin_validator(name: str) -> Callable[..., object]:
     return resolve_validator(name)
 
 
+_CONTROL_CHARACTER_PATTERN = re.compile(r"[\x00-\x1f\x7f]")
+_MULTILINE_CONTROL_CHARACTER_PATTERN = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+def has_control_characters(value: str, *, allow_multiline: bool = False) -> bool:
+    """Return True when ``value`` contains disallowed ASCII control characters."""
+
+    pattern = (
+        _MULTILINE_CONTROL_CHARACTER_PATTERN
+        if allow_multiline
+        else _CONTROL_CHARACTER_PATTERN
+    )
+    return pattern.search(value) is not None
+
+
 def validate_no_control_characters(value: str, name: str) -> None:
     """Reject values that could add lines to generated configuration files."""
 
-    if any(ord(char) < 32 or ord(char) == 127 for char in value):
+    if _CONTROL_CHARACTER_PATTERN.search(value) is not None:
         raise ValueError(f"{name} must not contain control characters")
 
 
@@ -54,7 +69,7 @@ def validate_github_runner_labels(value: object) -> None:
 def validate_github_runner_group(value: object) -> str:
     """Accept a bounded runner-group name, including GitHub's default group."""
     if (not isinstance(value, str) or not 1 <= len(value) <= 100 or value != value.strip()
-            or any(ord(char) < 32 or ord(char) == 127 for char in value)):
+            or _CONTROL_CHARACTER_PATTERN.search(value) is not None):
         raise ValueError("--ci-runner-group requires a trimmed group name of 1–100 characters")
     return value
 
@@ -675,14 +690,12 @@ def validate_antistatic_settings(config: "SetupConfig") -> None:
     username = config.antistatic_admin
     if username != username.strip() or ":" in username or "," in username:
         raise ValueError(f"Invalid Antistatic admin username: {username}")
-    if any(ord(char) < 32 or ord(char) == 127 for char in username):
-        raise ValueError("Antistatic admin username must not contain control characters")
+    validate_no_control_characters(username, "Antistatic admin username")
 
     password = get_runtime_credential(config, username, service="antistatic")
     if password is None:
         raise ValueError(f"Missing credential for Antistatic admin: {username}")
-    if any(ord(char) < 32 or ord(char) == 127 for char in password):
-        raise ValueError("Antistatic admin password must not contain control characters")
+    validate_no_control_characters(password, "Antistatic admin password")
 
 
 def validate_network_port(port: int, name: str = "port", *, minimum: int = 1) -> int:
@@ -1505,7 +1518,7 @@ def validate_agent_repositories(repositories: Optional[list[str]]) -> None:
             raise ValueError(f"Invalid --repo git URL: {repository}")
         if git_url.startswith('-'):
             raise ValueError(f"Invalid --repo git URL: {repository}")
-        if any(ord(char) < 32 or ord(char) == 127 for char in git_url):
+        if _CONTROL_CHARACTER_PATTERN.search(git_url) is not None:
             raise ValueError(f"Invalid --repo git URL: {repository}")
 
         parsed = urlparse(git_url)

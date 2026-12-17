@@ -36,7 +36,7 @@ from lib.agent_task_templates import FOLLOW_UP_ACCESS_PROMPT
 from lib.agent_task_access import text_requirements, validate_existing_workspace, writable_directories
 from lib.agent_task_storage import run_storage_operation, validate_storage_operation
 from lib.maintenance_agent_config import POLICY_FILE, validate_policy
-from lib.validation import validate_filesystem_path
+from lib.validation import has_control_characters, validate_filesystem_path
 
 
 MAX_TASKS = 32
@@ -115,10 +115,7 @@ def _text(value: object, label: str, limit: int, *, multiline: bool = False) -> 
     if not isinstance(value, str) or len(value.encode("utf-8")) > limit:
         raise ValueError(f"{label} is too long or invalid")
     value = value.strip()
-    if not value or any(
-        ord(char) < 32 and not (multiline and char in "\n\r\t") or ord(char) == 127
-        for char in value
-    ):
+    if not value or has_control_characters(value, allow_multiline=multiline):
         raise ValueError(f"{label} is required and must contain printable text")
     return value
 

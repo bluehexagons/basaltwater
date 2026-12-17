@@ -18,7 +18,11 @@ import uuid
 from lib.agent_inbox import mailbox_name
 from lib.atomic_io import parse_json, write_json_atomic
 from lib.remote_utils import CommandTimeoutError, run as run_command
-from lib.validation import validate_filesystem_path, validate_no_control_characters
+from lib.validation import (
+    has_control_characters,
+    validate_filesystem_path,
+    validate_no_control_characters,
+)
 
 
 MAX_ENTRIES = 256
@@ -73,7 +77,7 @@ def _kind(value: str) -> str:
 
 def _text(value: str) -> str:
     if (not isinstance(value, str) or not value.strip() or len(value.encode("utf-8")) > MAX_TEXT_BYTES
-            or any(ord(char) < 32 and char not in "\n\r\t" or ord(char) == 127 for char in value)):
+            or has_control_characters(value, allow_multiline=True)):
         raise ValueError("Memory text requires printable UTF-8, at most 16384 bytes")
     return value
 

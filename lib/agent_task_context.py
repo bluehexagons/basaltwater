@@ -13,7 +13,7 @@ from lib.atomic_io import read_json_file, write_json_atomic
 from lib.agent_task_access import text_requirements
 from lib.agent_task_storage import STORAGE_OPERATIONS, validate_storage_operation
 from lib.privilege_policy import UNIT_PATTERN
-from lib.validation import validate_filesystem_path
+from lib.validation import has_control_characters, validate_filesystem_path
 
 
 PERSISTENCE_MODES = ("fresh", "checkpoint", "conversation")
@@ -29,6 +29,7 @@ FOLLOW_UP_WARNING = (
 )
 _ID = re.compile(r"[a-f0-9]{32}\Z")
 _SESSION = re.compile(r"[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\Z")
+_FEEDBACK_CONTROL_CHARACTER_PATTERN = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 _RESOLVED_FOLLOW_UP_REQUEST_STATES = frozenset({
     "cancelled", "expired", "denied", "invalidated", "failed", "succeeded",
 })
@@ -81,8 +82,7 @@ def validate_follow_up(value: object) -> dict[str, Any] | None:
     for name, limit in (("title", 120), ("reason", 2000), ("prompt", 3800), ("directory", 4096)):
         text = value[name]
         if (not isinstance(text, str) or not text.strip() or len(text.encode("utf-8")) > limit
-                or any(ord(char) < 32 and not (name in {"reason", "prompt"} and char in "\n\r\t")
-                       or ord(char) == 127 for char in text)):
+                or has_control_characters(text, allow_multiline=name in {"reason", "prompt"})):
             raise ValueError(f"Invalid task follow-up {name}")
     validate_filesystem_path(value["directory"])
     if not os.path.isabs(value["directory"]):
@@ -161,7 +161,7 @@ def validate_report(value: object) -> dict[str, Any]:
         raise ValueError("Codex did not return a complete task report")
     feedback = value.get("environment_feedback", "")
     if (not isinstance(feedback, str) or len(feedback.encode()) > 3000
-            or any(ord(char) < 32 and char not in "\n\t" or ord(char) == 127 for char in feedback)):
+            or _FEEDBACK_CONTROL_CHARACTER_PATTERN.search(feedback) is not None):
         raise ValueError("Invalid environment feedback")
     if value["outcome"] not in OUTCOMES:
         raise ValueError("Invalid task report outcome")

@@ -11,6 +11,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
 from lib.config import SetupConfig
 from lib.validation import (
+    has_control_characters,
     parse_memory_mib,
     validate_apt_packages,
     validate_agent_repositories,
@@ -25,6 +26,7 @@ from lib.validation import (
     validate_network_endpoint,
     validate_positive_integer,
     validate_memory_string,
+    validate_no_control_characters,
     validate_package_name,
     validate_hosted_flags,
     validate_smb_mount_specs,
@@ -1282,6 +1284,28 @@ class TestValidateVMStorageSettings(unittest.TestCase):
                     agent_workspace=path,
                 )
                 validate_vm_storage_settings(config, require_provisioning=False)
+
+
+class TestControlCharacters(unittest.TestCase):
+    def test_matches_ascii_control_boundaries(self):
+        for code in range(256):
+            char = chr(code)
+            sample = f"prefix{char}suffix"
+            expected_single = code < 32 or code == 127
+            expected_multi = (code < 32 and char not in "\n\r\t") or code == 127
+            self.assertEqual(has_control_characters(sample), expected_single, code)
+            self.assertEqual(
+                has_control_characters(sample, allow_multiline=True),
+                expected_multi,
+                code,
+            )
+            if expected_single:
+                with self.assertRaisesRegex(ValueError, "Field must not contain control characters"):
+                    validate_no_control_characters(sample, "Field")
+            else:
+                validate_no_control_characters(sample, "Field")
+        self.assertFalse(has_control_characters(""))
+        self.assertFalse(has_control_characters("plain-text-日本語-✓"))
 
 
 if __name__ == '__main__':
