@@ -49,6 +49,7 @@ basaltw agent models init ~/repos/project --json
 basaltw agent models recommend ~/repos/project coding --available SESSION_MODELS.json --json
 basaltw agent models recommend ~/repos/project visual_review --available SESSION_MODELS.json --guidance brief --json
 basaltw agent models recommend ~/repos/project review --available T3_CAPABILITIES.json --provider anthropic --json
+basaltw agent models recommend ~/repos/project review --available T3_CAPABILITIES.json --provider google --json
 basaltw agent models report ~/repos/project --json
 basaltw agent maintenance hold --hours 8
 basaltw agent maintenance status --json

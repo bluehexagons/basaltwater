@@ -135,18 +135,51 @@
       "output_usd_per_million": 40,
       "verified_on": "2026-12-16",
       "source": "https://platform.claude.com/docs/en/about-claude/pricing"
+    },
+    {
+      "id": "gemini-4-hydrogen",
+      "provider": "google",
+      "family": "hydrogen",
+      "guidance": "brief",
+      "efforts": ["low", "medium", "high", "xhigh"],
+      "input_usd_per_million": 1.5,
+      "output_usd_per_million": 7.5,
+      "verified_on": "2026-12-16",
+      "source": "https://aistudio.google.com/docs/pricing"
+    },
+    {
+      "id": "gemini-4-neon",
+      "provider": "google",
+      "family": "neon",
+      "guidance": "brief",
+      "efforts": ["low", "medium", "high", "xhigh"],
+      "input_usd_per_million": 3,
+      "output_usd_per_million": 15,
+      "verified_on": "2026-12-16",
+      "source": "https://aistudio.google.com/docs/pricing"
+    },
+    {
+      "id": "gemini-4-carbon",
+      "provider": "google",
+      "family": "carbon",
+      "guidance": "brief",
+      "efforts": ["low", "medium", "high"],
+      "input_usd_per_million": 4,
+      "output_usd_per_million": 20,
+      "verified_on": "2026-12-16",
+      "source": "https://aistudio.google.com/docs/pricing"
     }
   ],
   "tasks": {
-    "classification": {"family": "luna", "effort": "medium", "evaluation": "v1", "expected_input_tokens": 4000, "expected_output_tokens": 1000, "routes": {"anthropic": {"family": "haiku", "effort": "medium"}}},
-    "documentation": {"family": "luna", "effort": "medium", "evaluation": "v1", "expected_input_tokens": 4000, "expected_output_tokens": 1000, "routes": {"anthropic": {"family": "haiku", "effort": "medium"}}},
-    "bounded_test": {"family": "luna", "effort": "medium", "evaluation": "v1", "expected_input_tokens": 4000, "expected_output_tokens": 1000, "routes": {"anthropic": {"family": "haiku", "effort": "medium"}}},
-    "regression_design": {"family": "sol", "effort": "medium", "evaluation": "v1", "expected_input_tokens": 4000, "expected_output_tokens": 1000, "routes": {"anthropic": {"family": "sonnet", "effort": "medium"}}},
-    "app_validation": {"family": "luna", "effort": "medium", "evaluation": "v1", "expected_input_tokens": 4000, "expected_output_tokens": 1000, "routes": {"anthropic": {"family": "haiku", "effort": "medium"}}},
-    "visual_review": {"family": "terra", "effort": "medium", "evaluation": "v1", "expected_input_tokens": 4000, "expected_output_tokens": 1000, "routes": {"anthropic": {"family": "sonnet", "effort": "medium"}}},
-    "implementation": {"family": "sol", "effort": "medium", "evaluation": "v1", "expected_input_tokens": 4000, "expected_output_tokens": 1000, "routes": {"anthropic": {"family": "sonnet", "effort": "medium"}}},
-    "coding": {"family": "sol", "effort": "high", "evaluation": "v1", "expected_input_tokens": 4000, "expected_output_tokens": 1000, "routes": {"anthropic": {"family": "opus", "effort": "medium"}}},
-    "review": {"family": "sol", "effort": "high", "evaluation": "v1", "expected_input_tokens": 4000, "expected_output_tokens": 1000, "routes": {"anthropic": {"family": "opus", "effort": "high"}}},
-    "specialist": {"family": "astra", "effort": "high", "evaluation": "v1", "expected_input_tokens": 4000, "expected_output_tokens": 1000, "routes": {"anthropic": {"family": "fable", "effort": "high"}}}
+    "classification": {"family": "luna", "effort": "medium", "evaluation": "v1", "expected_input_tokens": 4000, "expected_output_tokens": 1000, "routes": {"anthropic": {"family": "haiku", "effort": "medium"}, "google": {"family": "hydrogen", "effort": "medium"}}},
+    "documentation": {"family": "luna", "effort": "medium", "evaluation": "v1", "expected_input_tokens": 4000, "expected_output_tokens": 1000, "routes": {"anthropic": {"family": "haiku", "effort": "medium"}, "google": {"family": "hydrogen", "effort": "medium"}}},
+    "bounded_test": {"family": "luna", "effort": "medium", "evaluation": "v1", "expected_input_tokens": 4000, "expected_output_tokens": 1000, "routes": {"anthropic": {"family": "haiku", "effort": "medium"}, "google": {"family": "hydrogen", "effort": "medium"}}},
+    "regression_design": {"family": "sol", "effort": "medium", "evaluation": "v1", "expected_input_tokens": 4000, "expected_output_tokens": 1000, "routes": {"anthropic": {"family": "sonnet", "effort": "medium"}, "google": {"family": "neon", "effort": "medium"}}},
+    "app_validation": {"family": "luna", "effort": "medium", "evaluation": "v1", "expected_input_tokens": 4000, "expected_output_tokens": 1000, "routes": {"anthropic": {"family": "haiku", "effort": "medium"}, "google": {"family": "hydrogen", "effort": "medium"}}},
+    "visual_review": {"family": "terra", "effort": "medium", "evaluation": "v1", "expected_input_tokens": 4000, "expected_output_tokens": 1000, "routes": {"anthropic": {"family": "sonnet", "effort": "medium"}, "google": {"family": "neon", "effort": "medium"}}},
+    "implementation": {"family": "sol", "effort": "medium", "evaluation": "v1", "expected_input_tokens": 4000, "expected_output_tokens": 1000, "routes": {"anthropic": {"family": "sonnet", "effort": "medium"}, "google": {"family": "neon", "effort": "medium"}}},
+    "coding": {"family": "sol", "effort": "high", "evaluation": "v1", "expected_input_tokens": 4000, "expected_output_tokens": 1000, "routes": {"anthropic": {"family": "opus", "effort": "medium"}, "google": {"family": "neon", "effort": "high"}}},
+    "review": {"family": "sol", "effort": "high", "evaluation": "v1", "expected_input_tokens": 4000, "expected_output_tokens": 1000, "routes": {"anthropic": {"family": "opus", "effort": "high"}, "google": {"family": "carbon", "effort": "high"}}},
+    "specialist": {"family": "astra", "effort": "high", "evaluation": "v1", "expected_input_tokens": 4000, "expected_output_tokens": 1000, "routes": {"anthropic": {"family": "fable", "effort": "high"}, "google": {"family": "carbon", "effort": "high"}}}
   }
 }

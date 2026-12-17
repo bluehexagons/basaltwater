@@ -57,7 +57,21 @@ and five for Ubuntu WSL. An unselected Antigravity catalog yielded none.
 Repeating the mixed case with a pre-existing manifest for the shared
 catalog still returned 15 distinct skills from the native directory.
 These checks exercised setup's skill steps and T3 discovery offline.
-Live Gemini turns with the new delivery path remain to be qualified.
+In a subsequent check with live `agy` 1.5.32, however, a legacy
+`~/.gemini/config/skills.json` still took precedence over
+`~/.gemini/config/skills` and caused Antigravity to load Basaltwater skills
+from the manifest target (`~/.agents/skills`). Check
+`antigravity_manifest_present` in `basaltw agent manifest . --capability skills --json`
+and remove or trim an unneeded legacy `skills.json`.
+Live Gemini turns with the new delivery path alone remain to be qualified.
+
+## Model recommendations
+
+The project policy supports Gemini 4 Hydrogen, Neon, and Carbon. It reads the
+child-capable T3 `antigravity` inventory and matches each model's `thought_level`
+options. The starter policy's costs use Gemini Developer API rates as a
+comparison baseline. T3 sign-in and the selected Antigravity plan determine
+actual access, quota, and billing. See [project model policy](../../common/agent_skills/basaltwater-subagents/references/model-policy.md).
 
 ## Initial scope
 
@@ -81,11 +95,11 @@ or bypassing the runtime, using it as a raw model proxy, and sharing, pooling,
 or reselling individual entitlements across users.
 [Antigravity terms](https://antigravity.google/terms/) · [Antigravity FAQ](https://antigravity.google/docs/faq/#can-i-use-antigravity-cli-headless-mode-from-another-harness-or-share-accounts)
 
-Basaltwater's initial support covers attended terminal use, the existing T3
-provider, and executable diagnostics. Basaltwater task workers, scheduled
-prompts, cross-provider delegation, credential imports, Gemini API and
-Enterprise provisioning are outside this implementation. Use native account,
-model and quota controls for each session. [CLI command reference](https://antigravity.google/docs/cli/reference/)
+Use the native account, model and quota controls for attended terminal
+sessions. For T3 sessions and delegation, use the selected environment's
+live capabilities. Credential setup for Gemini API and Enterprise stays
+with Antigravity or T3. Basaltwater task workers remain Codex-only.
+[CLI command reference](https://antigravity.google/docs/cli/reference/)
 
 ## Acceptance
 

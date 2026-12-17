@@ -9,7 +9,7 @@ The active harness governs delegation. Start with the
 | Policy, inventory and outcomes | [Project recommendations](../../common/agent_skills/basaltwater-subagents/references/model-policy.md) |
 | T3 or linked environments | [T3 orchestration](../../common/agent_skills/basaltwater-subagents/references/t3-orchestration.md) |
 | Independent Linux worktree | [Managed lifecycle](../../common/agent_skills/basaltwater-subagents/references/lifecycle.md) |
-| Fresh worker or separate account | [Session context](../../common/agent_skills/basaltwater-subagents/references/session-context.md) · [Codex inheritance](https://learn.chatgpt.com/docs/agent-configuration/subagents) · [Claude Code subagents](https://code.claude.com/docs/en/sub-agents) |
+| Fresh worker or separate account | [Session context](../../common/agent_skills/basaltwater-subagents/references/session-context.md) · [Codex inheritance](https://learn.chatgpt.com/docs/agent-configuration/subagents) · [Claude Code subagents](https://code.claude.com/docs/en/sub-agents) · [Antigravity subagents](https://antigravity.google/docs/subagents) |
 | Scheduling or bounded goals | [Agent tasks](agent-tasks.md) |
 
 ## Match guidance to the assignment

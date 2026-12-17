@@ -55,22 +55,41 @@ An ordinary CLI update stays on its channel and leaves skills unchanged.
 
 [Provider checks and recovery](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/t3-providers.md#opencode-through-t3)
 
+## Antigravity through T3
+
+Run `basaltw agent doctor --tool antigravity --capability t3code` on the project
+environment and `basaltw agent auth status HOST USER --tool antigravity` from
+the controller to check `agy`, its version (1.5.1+ required, 1.5.22+
+recommended and needed for `agy usage`), and any override names or paths.
+Compare with **Settings → Providers → Antigravity**. T3 prefers a compatible
+`agy` on `PATH` and otherwise offers a shared managed runtime.
+
+- [Sign-in](../../basaltwater-agent-operations/references/credentials.md#antigravity)
+  in T3 is separate from standalone CLI login; each instance uses an isolated
+  `GEMINI_HOME` (`agent auth set` does not accept `antigravity`). For a
+  standalone account, check `agy login --status` when `agy help login` lists it,
+  or sign in with `agy login --no-browser`. Graphical Debian setup leaves the
+  store alone unless `--antigravity-keyring` is selected with `--antigravity`;
+  with Secret Service, verify the
+  [unlocked collection](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/agent-authentication.md#linux-keyring-for-antigravity).
+- Basaltwater installs skills under `~/.gemini/config/skills`. Check
+  `antigravity_manifest_present` in `basaltw agent manifest . --capability skills --json`:
+  a legacy `~/.gemini/config/skills.json` can shadow `~/.gemini/config/skills`
+  in `agy` 1.5. Remove or trim an unneeded manifest and restart the session.
+- Servers listed in `~/.gemini/config/mcp_config.json` add up to 10 seconds to
+  session startup and stop Antigravity from generating thread titles or commit
+  messages while present (T3 falls back to another ready provider).
+
+[Provider checks and recovery](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/t3-providers.md#gemini-through-antigravity)
+
 ## Additional providers
 
 - [Codex](https://github.com/pingdotgg/t3code/blob/v0.1.10/docs/user/providers-codex.md) — check the selected instance's version, workspace settings, login,
   model and client support, including image tools. CLI login changes leave
   managed ChatGPT (Standard speed) intact. A shadow home shares config and
   sessions but has its own login. Separate homes isolate sessions.
-- [Gemini through Antigravity](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/t3-providers.md#gemini-through-antigravity)
-  — check the selected environment, runtime and Google sign-in in T3.
-  For a standalone install, `basaltw agent doctor --tool antigravity`
-  checks the `agy` version. T3 can also use a managed runtime and has
-  its own sign-in. If `agy help login` offers `--status`, use
-  `agy login --status` for the standalone account. Check the final status
-  after any keyring fallback. Graphical Debian setup leaves storage alone
-  unless `--antigravity-keyring` is selected with `--antigravity`. If using
-  Secret Service, verify the [unlocked collection](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/agent-authentication.md#linux-keyring-for-antigravity)
-  in the CLI session before sign-in. Verify the Gemini model list and skills in T3.
+- [Antigravity](#antigravity-through-t3) — Gemini models and optional partner
+  models through Google's Antigravity runtime.
 - [ACP](https://github.com/pingdotgg/t3code/blob/v0.1.10/docs/user/providers-acp.md) — **Settings → Providers → Add provider → Show more**.
   Registry agents own authentication and sandboxing. Local commands take
   literal arguments. Both run on the environment host. Verify negotiated

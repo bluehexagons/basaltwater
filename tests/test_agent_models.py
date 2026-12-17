@@ -564,7 +564,7 @@ class AgentModelsTests(unittest.TestCase):
         self.assertEqual(self._recommend(provider="openai")["selection"]["model"], "gpt-6-luna")
         self.assertEqual(self._recommend(provider="anthropic")["selection"]["model"], "claude-haiku-5-5")
         with self.assertRaisesRegex(ValueError, "provider"):
-            self._recommend(provider="google")
+            self._recommend(provider="other")
         parser = argparse.ArgumentParser()
         add_agent_subparser(parser.add_subparsers(dest="command"))
         for flag in ("--premium-reason", "--astra-reason"):
@@ -622,6 +622,8 @@ class AgentModelsTests(unittest.TestCase):
             {"anthropic": {"family": ["haiku"], "effort": "low"}},
             {"anthropic": {"family": "haiku", "effort": "low", "model": "claude-haiku-5-5"}},
             {"google": {"family": "haiku", "effort": "low"}},
+            {"google": {"family": "hydrogen", "effort": "none"}},
+            {"other": {"family": "haiku", "effort": "low"}},
             ["anthropic"],
         ):
             with self.subTest(routes=routes):
@@ -677,6 +679,110 @@ class AgentModelsTests(unittest.TestCase):
         args = parser.parse_args(["agent", "models", "report", str(self.repository), "--json"])
         with patch("builtins.print"):
             self.assertEqual(run_agent_command(args), 0)
+
+    def test_t3_antigravity_catalog_uses_thought_level_and_google_routes(self) -> None:
+        hydrogen = {"id": "gemini-4-hydrogen", "options": [
+            {"id": None, "values": [True]},
+            {"id": "thought_level", "values": ["low", "medium", "high", "xhigh"]},
+        ]}
+        neon = {"id": "gemini-4-neon", "options": [
+            {"id": "thought_level", "values": ["low", "medium", "high", "xhigh"]},
+        ]}
+        carbon = {"id": "gemini-4-carbon", "options": [
+            {"id": "thought_level", "values": ["low", "medium", "high", "xhigh"]},
+        ]}
+        partner = {"id": "claude-opus-5-5", "options": [
+            {"id": "thought_level", "values": ["low", "medium", "high"]},
+        ]}
+        orchestrator = {"id": "gemini-pro-orchestrator", "options": []}
+        antigravity = {
+            "providerInstanceId": "antigravity", "driverKind": "antigravity", "canRunChildTask": True,
+            "models": [hydrogen, neon, carbon, partner, orchestrator],
+        }
+        codex = {"driverKind": "codex", "canRunChildTask": True, "models": [{"id": "gpt-6.1-sol"}]}
+        claude = {"driverKind": "claudeAgent", "canRunChildTask": True, "models": [{"id": "claude-opus-5-5"}]}
+        self._write(self.available_path, {"providers": [codex, claude, antigravity]})
+        with self.assertRaisesRegex(ValueError, "pass --provider"):
+            self._recommend("coding")
+        result = self._recommend("coding", provider="google")
+        self.assertEqual((result["provider"], result["route"]), ("google", {"family": "neon", "effort": "high"}))
+        self.assertEqual((result["selection"]["model"], result["selection"]["effort"]), ("gemini-4-neon", "high"))
+        self.assertEqual(result["uncatalogued_models"], ["gemini-pro-orchestrator"])
+
+        # Antigravity alone infers google, skips partner Claude models, and does not satisfy anthropic.
+        self._write(self.available_path, {"providers": [antigravity]})
+        with self.assertRaisesRegex(ValueError, "one child-capable"):
+            self._recommend("review", provider="anthropic")
+        for task, model, effort in (
+            ("classification", "gemini-4-hydrogen", "medium"),
+            ("documentation", "gemini-4-hydrogen", "medium"),
+            ("bounded_test", "gemini-4-hydrogen", "medium"),
+            ("app_validation", "gemini-4-hydrogen", "medium"),
+            ("regression_design", "gemini-4-neon", "medium"),
+            ("visual_review", "gemini-4-neon", "medium"),
+            ("implementation", "gemini-4-neon", "medium"),
+            ("coding", "gemini-4-neon", "high"),
+            ("review", "gemini-4-carbon", "high"),
+            ("specialist", "gemini-4-carbon", "high"),
+        ):
+            with self.subTest(task=task):
+                choice = self._recommend(task)["selection"]
+                self.assertEqual((choice["model"], choice["effort"]), (model, effort))
+
+        parser = argparse.ArgumentParser()
+        add_agent_subparser(parser.add_subparsers(dest="command"))
+        args = parser.parse_args(["agent", "models", "recommend", str(self.repository), "review",
+                                  "--available", str(self.available_path), "--provider", "google", "--json"])
+        with patch("builtins.print") as output:
+            self.assertEqual(run_agent_command(args), 0)
+        cli_result = json.loads(output.call_args.args[0])
+        self.assertEqual((cli_result["provider"], cli_result["selection"]["model"]), ("google", "gemini-4-carbon"))
+
+        # Invalid thought_level option values fail validation.
+        bad = copy.deepcopy(antigravity)
+        bad["models"][1]["options"][0]["values"] = [True]
+        self._write(self.available_path, {"providers": [bad]})
+        with self.assertRaisesRegex(ValueError, "reasoning or service tier"):
+            self._recommend("coding")
+
+        # Fallback stays within Google families without requiring --premium-reason for Carbon.
+        self._write(self.available_path, [
+            {"id": "gemini-4-neon", "efforts": ["medium", "high"]},
+            {"id": "gemini-4-carbon", "efforts": ["medium", "high"]},
+        ])
+        self.assertEqual(self._recommend("classification")["selection"]["model"], "gemini-4-neon")
+        self._write(self.available_path, [{"id": "gemini-4-carbon", "efforts": ["medium", "high", "xhigh"]}])
+        self.assertEqual(self._recommend("classification")["selection"]["model"], "gemini-4-carbon")
+
+        # Carbon's catalog stops at high even if the runtime reports xhigh.
+        policy = self._policy()
+        policy["tasks"]["specialist"]["routes"]["google"]["effort"] = "xhigh"
+        self._write(self.policy_path, policy)
+        self.assertIsNone(self._recommend("specialist")["selection"])
+
+        # Flat mixed inventories require --provider, and older policies reject missing Google routes.
+        self._write(self.available_path, [
+            {"id": "gpt-6-luna", "efforts": ["medium"]},
+            {"id": "gemini-4-hydrogen", "efforts": ["medium"]},
+        ])
+        with self.assertRaisesRegex(ValueError, "pass --provider"):
+            self._recommend()
+        self.assertEqual(self._recommend(provider="google")["selection"]["model"], "gemini-4-hydrogen")
+        google_index = next(i for i, m in enumerate(policy["models"]) if m["id"] == "gemini-4-neon")
+        policy["models"][google_index]["source"] = "https://antigravity.google/docs/models"
+        validate_model_policy(policy)
+        bad_source = copy.deepcopy(policy)
+        bad_source["models"][google_index]["source"] = "https://developers.openai.com/api/docs/models/gpt-6.1-sol"
+        with self.assertRaisesRegex(ValueError, "official source"):
+            validate_model_policy(bad_source)
+        policy["models"] = [m for m in policy["models"] if m["provider"] != "google"]
+        for rule in policy["tasks"].values():
+            rule["routes"].pop("google", None)
+        self._write(self.policy_path, policy)
+        result = self._recommend()
+        self.assertEqual(result["uncatalogued_models"], ["gemini-4-hydrogen"])
+        with self.assertRaisesRegex(ValueError, "no google route"):
+            self._recommend(provider="google")
 
 
 if __name__ == "__main__":

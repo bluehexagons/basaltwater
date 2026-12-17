@@ -201,16 +201,54 @@ Setup preserves personal skills and any existing `skills.json`. Enabling
 the provider only in T3 leaves Basaltwater's setup selection unchanged.
 
 1. After remote setup, run `basaltw agent doctor HOST USER --tool antigravity --capability t3code`
-   from the controller if you selected the standalone CLI.
+   from the controller if you selected the standalone CLI, and
+   `basaltw agent auth status HOST USER --tool antigravity` to inspect
+   environment, config, admin-settings, BYOK-file, or T3 instance overrides by
+   name and path.
 2. In **Settings → Providers**, choose the project environment, enable
    **Antigravity** and check the executable. T3 0.1.16 prefers `agy` 1.5.1+
-   on the service's `PATH` (1.5.22+ recommended) and offers a managed runtime
-   if needed. T3 can update supported native and managed installs. Use the
-   original installer for package-managed or custom paths.
-3. Choose **Google account** and **Sign in** with the account that owns
-   the plan. Enter any completion code only in the originating T3 client.
-   T3 sign-in is separate from terminal login. Wait for the Gemini models
-   to appear, then verify a turn in a new Supervised thread.
+   on the service's `PATH` (1.5.22+ recommended, and required for `agy usage`
+   in **Usage → Limits**). Without a compatible `PATH` binary it offers a
+   shared managed runtime under `~/.t3/tools/antigravity-acp` (requiring
+   1.25+ GiB free disk space). T3 downloads updates for its managed runtime.
+   For `PATH` installs that resolve to a writable native `~/.local/bin/agy`
+   or `%LOCALAPPDATA%\agy\bin\agy.exe`, T3 runs `agy update` with
+   `AGY_CLI_DISABLE_AUTO_UPDATE` unset. Use the original installation method
+   for package-managed, wrapped, read-only, or custom-path installs. T3 also
+   needs Node.js on its `PATH` for Antigravity sign-in and verification helpers.
+3. Choose **Sign-in method** in the instance settings: **Google account**
+   (`oauth-personal`), **Gemini Enterprise** (`oauth-business`, with GCP
+   project and location), **Gemini API key** (`gemini-api-key`, no browser), or
+   **Agent Platform / Vertex AI** (`agent-platform`, API key or GCP project and
+   location with ADC). API keys are stored outside `settings.json`, and T3
+   strips ambient `GEMINI_API_KEY` and Google auth variables when spawning the
+   runtime. For **Google account**, click **Sign in** with the account that
+   owns the plan and enter any completion code (or full URL) only in the
+   originating T3 client. T3 sign-in is separate from terminal login: each
+   instance uses its own `GEMINI_HOME`, sets `AGY_ACP_FORCE_FILE_STORAGE=1`,
+   and for `oauth-personal` supplies a placeholder `SSH_CONNECTION` when unset
+   so profiles do not share one OS keyring entry. Wait for the Gemini models to
+   appear, then verify a turn in a new Supervised thread.
+
+T3 isolates each instance's `GEMINI_HOME` under
+`~/.t3/userdata/providers/antigravity/`. On Unix it symlinks `~/.gemini/AGENTS.md`,
+`~/.gemini/GEMINI.md`, `~/.gemini/config/skills.json`,
+`~/.gemini/config/mcp_config.json`, `~/.gemini/config/skills`, and
+`~/.gemini/antigravity-cli/skills` into the profile (on Windows it creates
+directory junctions for the two skill folders and copies the four config
+files). It does not link `~/.gemini/config/hooks.json` or
+`~/.gemini/antigravity-cli/settings.json`.
+
+- **Skill manifests**: `basaltw agent manifest . --capability skills --json`
+  reports `antigravity_manifest_present` for `~/.gemini/config/skills.json`.
+  Remove or trim an unneeded legacy `skills.json` if it shadows
+  `~/.gemini/config/skills`; see [Antigravity skill manifest](agent-skill-access.md#antigravity-skill-manifest).
+- **Workspace directories**: Antigravity creates empty untracked
+  `.gemini/skills` and `.agents/skills` directories in workspaces on start.
+- **Global MCP servers**: Servers listed in `~/.gemini/config/mcp_config.json`
+  add up to 10 seconds of startup wait per new session. While that file lists
+  servers, Antigravity does not generate thread titles or commit messages, and
+  T3 falls back to another ready provider when available.
 
 For an existing installation, rerun setup from updated source with
 Antigravity selected. No additional flag or skill manifest is needed.

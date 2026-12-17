@@ -18,6 +18,8 @@ or renew a hold automatically.
 Automatic restart protection follows active T3 runs/turns, standalone Codex
 turns, and executing provider CLI tasks. Idle provider servers, terminals,
 multiplexers, worktree processes, the account's login and interactive
-Claude/OpenCode sessions do not imply active work, so a restart proceeds. Use
+Claude, OpenCode, or Antigravity sessions (plus persistent `agy acp`,
+`agy --hub`, `agy remote-control`, or `--input-format stream-json`) do not imply
+active work, so a restart proceeds. Use
 a bounded hold when such a session or an independent build must cross the
 restart window.

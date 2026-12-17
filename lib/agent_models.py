@@ -28,13 +28,13 @@ class _Provider(NamedTuple):
     # Provisional routes only. Visual review and bounded text work have
     # different requirements. Neither automatically substitutes for the other.
     routes: dict[str, tuple[str, ...]]
-    premium: str
+    premium: str | None
     efforts: tuple[str, ...]
     sources: tuple[str, ...]
     t3_driver: str
     t3_effort: str
-    t3_service: str
-    t3_standard: str | bool
+    t3_service: str | None
+    t3_standard: str | bool | None
 
 
 _PROVIDERS = {
@@ -52,6 +52,13 @@ _PROVIDERS = {
         premium="fable", efforts=("low", "medium", "high", "xhigh"),
         sources=("https://platform.claude.com/docs/",),
         t3_driver="claudeAgent", t3_effort="effort", t3_service="fastMode", t3_standard=False,
+    ),
+    "google": _Provider(
+        routes={"hydrogen": ("hydrogen", "neon", "carbon"), "neon": ("neon", "carbon"),
+                "carbon": ("carbon",)},
+        premium=None, efforts=("low", "medium", "high", "xhigh"),
+        sources=("https://aistudio.google.com/docs/", "https://antigravity.google/docs/"),
+        t3_driver="antigravity", t3_effort="thought_level", t3_service=None, t3_standard=None,
     ),
 }
 _PROVISIONAL = {family: route for provider in _PROVIDERS.values() for family, route in provider.routes.items()}
@@ -140,7 +147,8 @@ def validate_model_policy(value: object) -> JSONDict:
         provider = _PROVIDERS.get(model["provider"]) if isinstance(model.get("provider"), str) else None
         if identifier in seen or provider is None or not _known(model.get("family"), provider.routes):
             raise ValueError("Models need unique IDs and a family of their provider: "
-                             "OpenAI Luna, Terra, Sol or Astra, or Anthropic Haiku, Sonnet, Opus or Fable")
+                             "OpenAI Luna, Terra, Sol or Astra, Anthropic Haiku, Sonnet, Opus or Fable, "
+                             "or Google Hydrogen, Neon or Carbon")
         seen.add(identifier)
         _validate_guidance(model)
         if type(model.get("preferred", False)) is not bool:
@@ -326,7 +334,7 @@ def _t3_catalog(providers: object, provider: str | None) -> tuple[object, str]:
                 if _known(item.get("driverKind"), _T3_PROVIDER) and item.get("canRunChildTask") is True
                 and provider in (None, _T3_PROVIDER[item["driverKind"]])]
     if len(runnable) != 1:
-        raise ValueError("Expected one child-capable T3 Codex or Claude provider; pass --provider "
+        raise ValueError("Expected one child-capable T3 Codex, Claude, or Antigravity provider; pass --provider "
                          "or scope the inventory to the intended instance")
     return runnable[0].get("models"), _T3_PROVIDER[runnable[0]["driverKind"]]
 
@@ -341,16 +349,18 @@ def _t3_efforts(model: JSONDict, provider: str) -> list[str]:
     choices: dict[str, list[object]] = {}
     for option in options:
         identifier = option.get("id")
-        if identifier not in (settings.t3_effort, settings.t3_service):
+        is_service = settings.t3_service is not None and identifier == settings.t3_service
+        if identifier != settings.t3_effort and not is_service:
             continue
         values = option.get("values")
-        kind = type(settings.t3_standard) if identifier == settings.t3_service else str
+        kind = type(settings.t3_standard) if is_service else str
         if (identifier in choices or not isinstance(values, list)
                 or any(type(value) is not kind for value in values)):
             raise ValueError("Invalid T3 reasoning or service tier options")
         choices[identifier] = values
     # Faster or priority service is billed differently; Standard must stay selectable.
-    if settings.t3_standard not in choices.get(settings.t3_service, [settings.t3_standard]):
+    if (settings.t3_service is not None
+            and settings.t3_standard not in choices.get(settings.t3_service, [settings.t3_standard])):
         return []
     return [effort for effort in choices.get(settings.t3_effort, []) if isinstance(effort, str)]
 
@@ -403,7 +413,7 @@ def recommend_agent_model(
     if guidance is not None:
         _validate_guidance({"guidance": guidance})
     if provider is not None and not _known(provider, _PROVIDERS):
-        raise ValueError("Expected an openai or anthropic provider")
+        raise ValueError("Expected an openai, anthropic, or google provider")
     if (not isinstance(premium_reason, str) or len(premium_reason) > 500
             or any(ord(char) < 32 for char in premium_reason)):
         raise ValueError("Invalid premium model justification")
@@ -427,7 +437,8 @@ def recommend_agent_model(
         identifier = model["id"]
         if model["provider"] != provider or identifier not in available:
             continue
-        if model["family"] == _PROVIDERS[provider].premium and not premium_reason.strip():
+        premium = _PROVIDERS[provider].premium
+        if premium is not None and model["family"] == premium and not premium_reason.strip():
             continue
         if not 0 <= (now - _date(model["verified_on"])).days <= policy["catalog_max_age_days"]:
             stale.append(identifier)

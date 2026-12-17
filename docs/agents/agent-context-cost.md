@@ -128,10 +128,14 @@ routes task classes to these families with `--provider anthropic`.
 
 ### Gemini
 
-Check the selected provider and Antigravity plan separately. The [Gemini API](https://aistudio.google.com/docs/pricing)
-quotes Standard USD per million tokens, again in input / cached / output
-order. Output includes thinking. These models share a 1,048,576-token
-input and output window. Check streaming and long-decode limits separately.
+Reviewed **2026-12-16 UTC**. Check the selected provider and Antigravity plan
+separately. The [Gemini API](https://aistudio.google.com/docs/pricing) quotes
+Standard USD per million tokens, again in input / cached / output order. Output
+includes thinking. These API models share a 1,048,576-token input and output
+window; in [Antigravity](https://antigravity.google/docs/models), Gemini 4 Neon
+uses up to a 512K context window. Check streaming and long-decode limits
+separately. Hydrogen offers a free tier in Google AI Studio (check its data-use
+terms); Carbon has no free tier.
 
 | Model | USD per million | API thinking and trial use |
 | --- | --- | --- |
@@ -140,10 +144,15 @@ input and output window. Check streaming and long-decode limits separately.
 | [Hydrogen](https://aistudio.google.com/docs/models/gemini-4-hydrogen) | 1.50 / 0.075 / 7.50 | High default, low for latency-sensitive work |
 
 [Thinking levels](https://aistudio.google.com/docs/thinking) differ even within
-Gemini 4. Neon and Hydrogen expose `xhigh` while Carbon tops out at `high`.
-Google lists an automatic [Argon to Carbon transition](https://aistudio.google.com/docs/models/gemini-4-argon)
-for December 15, 2026. Record the resolved model when comparing outcomes
-across an alias change.
+Gemini 4. Neon and Hydrogen expose `xhigh` (`Extra` in the Antigravity UI)
+while Carbon tops out at `high`. Google's automatic
+[Argon to Carbon transition](https://aistudio.google.com/docs/models/gemini-4-argon)
+took effect on December 15, 2026; record the resolved model when comparing
+outcomes across an alias change. Starting January 12, 2027, Gemini API cache
+writes on Gemini 4 models bill at 1.25x the service tier's base input rate with
+a default 5-minute minimum TTL for the 95% (0.05x) read discount (unless opted
+out per request). The [project selector](../../common/agent_skills/basaltwater-subagents/references/model-policy.md)
+routes task classes to these families with `--provider google`.
 
 ## Keeping pricing guidance current
 
@@ -152,8 +161,10 @@ across an alias change.
    Time alone changes no budgets. Reinstalling or fetching a new catalog
    cannot advance the review date.
 2. Verify all reviewed IDs against the official [OpenAI API pricing](https://openai.com/api/pricing/),
-   [Codex subscription terms](https://learn.chatgpt.com/docs/pricing) and
-   [Anthropic pricing](https://platform.claude.com/docs/en/about-claude/pricing).
+   [Codex subscription terms](https://learn.chatgpt.com/docs/pricing),
+   [Anthropic pricing](https://platform.claude.com/docs/en/about-claude/pricing),
+   [Gemini API pricing](https://aistudio.google.com/docs/pricing) and
+   [Antigravity models](https://antigravity.google/docs/models).
    Record dated evidence including thresholds, cache rates, input/output
    capacity, aliases and billing route. Recheck fallback headroom too.
 3. Check the applicable [Codex controls](https://learn.chatgpt.com/docs/config-file/config-reference),

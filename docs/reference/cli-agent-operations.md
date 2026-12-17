@@ -97,12 +97,12 @@ primary checkout and refuses to overwrite existing policies. `recommend
 REPOSITORY TASK_CLASS --available JSON_FILE` intersects current session
 capabilities with verified project rates and reviewed results. Inspect
 `selection.guidance` for briefing depth and `price_band` for the rate used.
-The selector never launches a worker. `--provider openai|anthropic` picks
-the catalog and task route, and an inventory with both requires it. OpenAI
-Astra and Claude Fable require `--premium-reason JUSTIFICATION` (formerly
-`--astra-reason`). Only Standard service, without Claude fast mode, and
-reviewed efforts through `xhigh` qualify. No match returns nonzero with a
-null selection.
+The selector never launches a worker. `--provider openai|anthropic|google`
+picks the catalog and task route. Supply it for an inventory matching several
+providers. OpenAI Astra and Claude Fable require `--premium-reason JUSTIFICATION`
+(formerly `--astra-reason`). The selector uses reviewed efforts through `xhigh`
+and Standard service where the provider exposes a choice. No match returns
+nonzero with a null selection.
 
 `record REPOSITORY --task CLASS --model ID --effort EFFORT --outcome
 accepted|reworked|failed --validation TEXT` stores the parent's outcome in
@@ -178,11 +178,12 @@ checkout commit does not create a setup receipt. Add `--container-storage` for
 aggregate engine/storage data; graph-root paths, image names, labels, registry
 URLs and cgroup paths remain excluded. Graphics probes are always separate.
 
-Use `basaltw agent doctor --tool antigravity` to check the `agy` path and version
-in the standard user-local and system tool directories. The check leaves
-authentication unverified. Inspect any T3 binary override in its provider
-settings. Google handles standalone updates through `agy` and T3 Code updates
-its supported runtimes through its provider settings.
+Use `basaltw agent doctor --tool antigravity` to check the path and version
+of `agy` and list credential and routing overrides by name. Inspect T3's
+binary selection and sign-in in its provider settings. Use `agy update` for
+standalone updates and `AGY_CLI_DISABLE_AUTO_UPDATE=true` to disable automatic
+updates. T3 updates its managed runtime or a writable native `~/.local/bin/agy`
+through provider settings.
 
 `agent update` deliberately updates installed user-managed terminal agents; it
 is never run by an automatic host timer. With no `--tool` selection, it skips
@@ -290,9 +291,11 @@ OpenCode active credential copying has been removed. GitHub
 input is filtered to `github.com` and is installed with an atomic mode-`0600`
 replacement. Status reports installation, credential file metadata, safe Codex
 refresh and cached-token dates, the GitHub authentication check, and the names
-of selected Claude environment overrides. Credential contents and override
-values stay private. Normal setup preserves existing credentials except for a
-safe refresh of known-outdated Codex auth. Use `auth login` for Codex
+of selected Claude environment overrides. Pass `--tool antigravity` to inspect
+Antigravity override names and paths (`auth set` does not accept `antigravity`).
+Credential contents and override values stay private. Normal setup preserves
+existing credentials except for a safe refresh of known-outdated Codex auth.
+Use `auth login` for Codex
 reauthorization, [native Claude sign-in](../agents/agent-authentication.md#claude-code-attended-testing)
 for Claude subscriptions, and `auth set` for authorized explicit file imports.
 `auth login` defaults to a target-owned ChatGPT subscription session. The

@@ -10,6 +10,7 @@ worktrees. Keep private inventories, prompts and raw evidence outside Git.
 basaltw agent models init ~/repos/PROJECT --json
 basaltw agent models recommend ~/repos/PROJECT visual_review --available SESSION_MODELS.json --json
 basaltw agent models recommend ~/repos/PROJECT review --available T3_CAPABILITIES.json --provider anthropic --json
+basaltw agent models recommend ~/repos/PROJECT review --available T3_CAPABILITIES.json --provider google --json
 ```
 
 Run `init` only for a new policy. It refuses to replace existing files.
@@ -21,13 +22,18 @@ Supply the active worker interface's inventory. For example
 [{"id":"claude-sonnet-5-5","efforts":["low","medium","high","xhigh"]}]
 ```
 
-A representative Codex `models_cache.json` also works. For T3 pass
-`orchestrator_capabilities`. With both Codex and Claude providers able to
-run children, or a list mixing their IDs, pass `--provider openai` or
-`--provider anthropic`. Check for truncated results and the reviewed
-options: Codex `reasoningEffort` with `serviceTier` `default`, or Claude
-`effort` with `fastMode` `false`. A public model list alone cannot
-establish access.
+A representative Codex `models_cache.json` also works. For standalone
+Antigravity, use `agy models` and the `/model` picker to build a flat inventory
+with base IDs and their supported efforts listed separately. For T3 pass the
+JSON result from `orchestrator_capabilities`. When multiple Codex, Claude, or
+Antigravity providers can run children, or a list mixes their IDs, pass
+`--provider openai`, `--provider anthropic`, or `--provider google`. Check for truncated results and
+the reviewed options: Codex `reasoningEffort` with `serviceTier` `default`,
+Claude `effort` with `fastMode` `false`, or Antigravity `thought_level` (no
+separate service-tier option). Partner models such as Claude IDs inside a T3
+Antigravity catalog are skipped when `provider` is `google`; `--provider
+anthropic` matches a child-capable `claudeAgent` instance. A public model list
+alone cannot establish access.
 
 ## Interpret a recommendation
 
@@ -35,9 +41,11 @@ establish access.
   options. The selector launches nothing. It excludes nonstandard service.
   Include Astra or Fable only with a specific `--premium-reason`.
 - `route` is the task's starting family and minimum effort for `provider`:
-  the top-level pair for one provider, `routes` for the other. Fallbacks stay
+  the top-level pair for one provider, `routes` for the others. Fallbacks stay
   with that provider. Luna and Terra can each fall back to Sol, then
   justified Astra. Haiku falls back to Sonnet, Opus, then justified Fable.
+  Hydrogen falls back to Neon, then Carbon (Carbon does not require
+  `--premium-reason`).
 - With sparse evidence, try the lowest supported effort meeting the task
   minimum.
   Compare estimated cost, then effort. `preferred` breaks provisional ties.
@@ -46,10 +54,12 @@ establish access.
   initial acceptance, including failures. The default screen is three
   recent samples and 80% acceptance. Require more for consequential work.
   If any proven cost is missing, the comparison uses estimates throughout.
-- Estimates cover one Standard request at the task's expected token counts.
+- Estimates cover one Standard API request at the task's expected token counts.
   Above `above_input_tokens`, `long_context` rates apply to the entire
-  request. `base_only` means no tier supplied. Account for cache, tools,
-  reasoning, repeated requests and subscription terms separately.
+  request. `base_only` means no tier supplied. For Antigravity, the Gemini
+  Developer API rates give a comparison baseline. Check the active plan for
+  quota, credits, and billing. Account for caching, tools, reasoning and retries
+  when recording actual costs.
 
 ## Compare guidance depths
 
@@ -93,7 +103,8 @@ before the 30-day default expiry. Compare the latest generation with the
 incumbent on identical tasks, including failures in the 90-day default
 window. Record any reason for retaining an older model.
 
-A policy created before Claude support selects OpenAI only and lists Claude
-IDs as uncatalogued. To add Claude, review the seed's Anthropic models and
-each task's `routes.anthropic`, then copy them. A Claude Code alias can move
-to a new release before the catalog does.
+An older policy without Anthropic or Google entries selects only the providers
+it already defines and lists added IDs as uncatalogued. To add one, review the
+seed's models for that provider and each task's `routes.anthropic` or
+`routes.google`, then copy them. A Claude Code alias can move to a new release
+before the catalog does.

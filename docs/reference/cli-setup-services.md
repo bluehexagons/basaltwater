@@ -112,11 +112,16 @@ The other agent tools are not installed with npm. Any
 selected agent installs only that agent's tool and its required installer
 dependencies.
 
-On Debian and Ubuntu WSL, setup checks the resolved Codex and Claude Code executables
-with `--version` as the target user on both first install and refresh.
+On Debian and Ubuntu WSL, setup checks the resolved Codex, Claude Code, and
+Antigravity executables with `--version` as the target user on both first
+install and refresh (passing `AGY_CLI_DISABLE_AUTO_UPDATE=true` for `agy`).
 A shell function alone cannot provide the executable T3 needs. If the
 version check fails, inspect the reported path as that user. Setup leaves
-an existing broken launcher in place for inspection.
+an existing broken launcher in place for inspection. For Antigravity, setup
+also ensures `~/.local/bin` is on the user's shell PATH. On first install it
+creates `~/.gemini/config/skills` and its parent directories with mode `0700`.
+When T3 Code is selected, setup checks `agy` against the minimum version
+(1.5.1), recommended version (1.5.22), and default service PATH.
 Debian Playwright registration runs the resolved Codex executable against
 the target user's `~/.codex`. It updates the named MCP entry in one command
 so an unsuccessful launch leaves a previous registration in place.

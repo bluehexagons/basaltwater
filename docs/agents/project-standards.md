@@ -21,6 +21,16 @@ a personal `CLAUDE.local.md`. Import `@AGENTS.md` from that file or keep one
 instruction file. Check **Memory files** in `/context all` from a new session.
 [Claude Code AGENTS.md](https://code.claude.com/docs/en/memory#agents-md)
 
+Antigravity loads rules cumulatively from the workspace folder up to the
+repository root (`<dir>/{AGENTS,GEMINI}.md`, `<dir>/.agents/{AGENTS,GEMINI}.md`,
+and immediate `.md` files in `<dir>/.agents/rules/` or legacy `.agent/rules/`,
+not subfolders below the workspace), plus global `~/.gemini/{AGENTS,GEMINI}.md`,
+`~/.gemini/config/{AGENTS,GEMINI}.md`, and `~/.gemini/config/rules/*.md`.
+Single rule files truncate at 24,000 bytes after expanding `@[label](path)`
+includes, and global plus `always_on` rules share a 20,000-token aggregate
+budget; once exceeded, the largest files demote to `- <path>: <description>`
+pointers. [Antigravity rules](https://antigravity.google/docs/rules)
+
 Use Basaltwater for environment preparation, runtime selection, browser and
 desktop access, development gateways, agent coordination and guarded cleanup.
 Prefer small adapters describing project paths and commands over copies of

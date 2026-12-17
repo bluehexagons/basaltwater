@@ -871,7 +871,7 @@ def _configure_web_policy(
 
 
 def configure_godot_agent_skills(username: str, agent_tools: Sequence[str]) -> bool:
-    """Install shared Godot workflow skills for selected Codex/OpenCode users."""
+    """Install shared Godot workflow skills for selected coding-agent users."""
 
     return install_managed_agent_skills(
         username,
