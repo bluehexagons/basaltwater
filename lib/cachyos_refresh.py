@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import replace
+from functools import lru_cache
 import json
 import os
 from pathlib import Path
@@ -32,6 +33,13 @@ _MAX_REPLAY_BYTES = 65536
 class _SavedSetupParser(argparse.ArgumentParser):
     def error(self, message: str) -> None:
         raise ValueError(f"Invalid saved CachyOS setup: {message}")
+
+
+@lru_cache(maxsize=1)
+def _saved_setup_parser() -> _SavedSetupParser:
+    parser = _SavedSetupParser(add_help=False, allow_abbrev=False)
+    add_setup_arguments(parser, allow_steps=True, include_system_type=True)
+    return parser
 
 
 class _RefreshOption(argparse.Action):
@@ -139,8 +147,7 @@ def _merge_webhooks(saved: list[list[str]], additions: list[list[str]]) -> list[
 
 def _merge_overrides(arguments: list[str], overrides: dict[str, list[str]]) -> tuple[list[str], SetupConfig]:
     _parse_saved_arguments(arguments)
-    parser = _SavedSetupParser(add_help=False, allow_abbrev=False)
-    add_setup_arguments(parser, allow_steps=True, include_system_type=True)
+    parser = _saved_setup_parser()
     saved = parser.parse_intermixed_args(arguments[1:])
     tokens = [token for values in overrides.values() for token in values]
     additions = parser.parse_args(["agent_cachyos", "localhost", _account().pw_name, *tokens])
@@ -246,8 +253,7 @@ def saved_setup_record(config: SetupConfig) -> dict[str, object]:
 def _parse_execution_arguments(arguments: object) -> SetupConfig:
     """Validate immediate execution without treating one-shot authorization as saved policy."""
     _validate_argument_limits(arguments)
-    parser = _SavedSetupParser(add_help=False, allow_abbrev=False)
-    add_setup_arguments(parser, allow_steps=True, include_system_type=True)
+    parser = _saved_setup_parser()
     # Older records placed --t3code-desktop before the optional username.
     config = cachyos_config_from_args(parser.parse_intermixed_args(arguments[1:]))
     if config.username != _account().pw_name or config.dry_run:

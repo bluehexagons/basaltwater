@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import copy
 from dataclasses import fields
+from functools import lru_cache
 import ipaddress
 import os
 from pathlib import Path
@@ -61,15 +63,24 @@ def is_cachyos() -> bool:
         return False
 
 
-def _default_args(*, for_remote: bool = False) -> argparse.Namespace:
+@lru_cache(maxsize=2)
+def _default_arg_items(for_remote: bool) -> tuple[tuple[str, object], ...]:
     from lib.arg_parser import add_setup_arguments
 
     parser = argparse.ArgumentParser(add_help=False)
     add_setup_arguments(parser, for_remote=for_remote, allow_steps=True,
                         include_system_type=not for_remote)
-    return parser.parse_args(
+    parsed = parser.parse_args(
         ["--system-type", PROFILE] if for_remote else [PROFILE, "localhost"]
     )
+    return tuple(vars(parsed).items())
+
+
+def _default_args(*, for_remote: bool = False) -> argparse.Namespace:
+    return argparse.Namespace(**{
+        name: copy.deepcopy(value) if isinstance(value, (list, dict, set)) else value
+        for name, value in _default_arg_items(for_remote)
+    })
 
 
 def cachyos_config_from_args(
