@@ -22,6 +22,17 @@ as the login user. Rootless Podman does not require a Docker daemon or adding
 the coding account to a privileged Docker group. The images and build cache
 consume several GB; include their storage in VM capacity planning.
 
+On a Debian host that advertises an IPv6 route but cannot reach IPv6
+destinations, Alpine builds using rootless `pasta` can stall fetching packages.
+Host address sorting in `/etc/gai.conf` does not control Alpine's musl resolver.
+Use `--podman-ipv4-only` in the saved setup for an affected host. It adds
+`-4` to the managed Podman `pasta_options` drop-in. This affects new
+`pasta` networks and keeps host IPv6 enabled. Use
+`--no-podman-ipv4-only` after fixing upstream IPv6 routing to remove the
+managed drop-in. A single build can instead use `podman build --network=pasta:-4`.
+For one login account, the same `[network]` drop-in can be placed under
+`${XDG_CONFIG_HOME:-$HOME/.config}/containers/containers.conf.d/`.
+
 ### Container storage and SDK headroom
 
 Read-only container diagnostics are opt-in and work with existing tools on

@@ -71,6 +71,7 @@ PLUGIN = PluginDefinition(
         "install_mail_utils",
         "configure_swap",
         "install_apt_packages",
+        "configure_podman_ipv4",
         "install_flatpak_packages",
     ),
     custom_step_provider="plugins.common:get_custom_step_functions",
@@ -242,6 +243,11 @@ def extend_package_steps(config: SetupConfig, steps: list[tuple[str, StepFunc]])
 
     if config.apt_packages:
         steps.append(("Installing custom apt packages", install_apt_packages))
+
+    if config.podman_ipv4_only is not None:
+        from common.podman_network_steps import configure_podman_ipv4
+
+        steps.append(("Configuring Podman pasta networking", configure_podman_ipv4))
 
     if config.install_blender:
         from desktop.steps import install_blender
@@ -472,6 +478,7 @@ def extend_web_panel_steps(
 def get_custom_step_functions() -> Mapping[str, StepFunc]:
     """Return plugin-owned custom step functions exported by the common capability."""
 
+    from common.podman_network_steps import configure_podman_ipv4
     from common.steps import (
         check_restart_required,
         configure_auto_update_gogs,
@@ -590,5 +597,6 @@ def get_custom_step_functions() -> Mapping[str, StepFunc]:
         "install_mail_utils": install_mail_utils,
         "configure_swap": configure_swap,
         "install_apt_packages": install_apt_packages,
+        "configure_podman_ipv4": configure_podman_ipv4,
         "install_flatpak_packages": install_flatpak_packages,
     }

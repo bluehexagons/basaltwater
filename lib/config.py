@@ -555,6 +555,7 @@ class SetupConfig:
     use_flatpak: bool = False
     install_office: bool = False
     apt_packages: Optional[StrList] = None
+    podman_ipv4_only: Optional[bool] = None
     flatpak_packages: Optional[StrList] = None
     dark_theme: bool = False
     dry_run: bool = False
@@ -802,6 +803,8 @@ class SetupConfig:
         from lib.headscale_config import validate_headscale_settings
 
         validate_headscale_settings(self)
+        if self.podman_ipv4_only is not None and type(self.podman_ipv4_only) is not bool:
+            raise ValueError("podman_ipv4_only must be a boolean")
         if self.install_audio_tools is not None and type(self.install_audio_tools) is not bool:
             raise ValueError("install_audio_tools must be a boolean")
         if self.system_type != "agent_cachyos":
@@ -1647,6 +1650,8 @@ class SetupConfig:
         if self.apt_packages:
             for package in self.apt_packages:
                 args.append(f"--apt-install {shlex.quote(package)}")
+        if self.podman_ipv4_only is not None:
+            args.append("--podman-ipv4-only" if self.podman_ipv4_only else "--no-podman-ipv4-only")
         
         if self.flatpak_packages:
             for package in self.flatpak_packages:
@@ -2248,6 +2253,8 @@ class SetupConfig:
         if self.apt_packages:
             for package in self.apt_packages:
                 cmd_parts.append(f"--apt-install {shlex.quote(package)}")
+        if self.podman_ipv4_only is not None:
+            cmd_parts.append("--podman-ipv4-only" if self.podman_ipv4_only else "--no-podman-ipv4-only")
         
         if self.flatpak_packages:
             for package in self.flatpak_packages:
@@ -3359,6 +3366,7 @@ class SetupConfig:
             use_flatpak=getattr(args, 'use_flatpak', False),
             install_office=install_office,
             apt_packages=getattr(args, 'apt_packages', None),
+            podman_ipv4_only=_optional_bool_arg(args, 'podman_ipv4_only'),
             flatpak_packages=getattr(args, 'flatpak_packages', None),
             dark_theme=getattr(args, 'dark_theme', False),
             dry_run=getattr(args, 'dry_run', False),

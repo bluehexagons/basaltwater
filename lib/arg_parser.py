@@ -803,6 +803,10 @@ def add_setup_arguments(
             flag, dest="apt_packages", action=AptToolBundleAction,
             nargs=0, const=packages, help=description,
         )
+    parser.add_argument(
+        "--podman-ipv4-only", action=argparse.BooleanOptionalAction, default=None,
+        help="Use IPv4 for Podman pasta networking on hosts with broken IPv6 connectivity",
+    )
     parser.add_argument("--audio-tools", dest="install_audio_tools", action="store_true", default=None,
                         help="Install native audio processing and inspection clients (Debian or CachyOS KDE; preserves routing)")
     parser.add_argument("--flatpak-install", dest="flatpak_packages",
