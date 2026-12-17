@@ -339,11 +339,11 @@ class ApprovalHandler(BaseHTTPRequestHandler):
                 username = self.server.auth["username"]
                 stop_token = csrf(self.server.secret, request, username, "stop")
                 if page == "log":
-                    offset = parse_log_query(query)
-                    chunk = self.server.exchange({"action": "log", "id": identifier, "offset": offset})
-                    content = self.page(render_log(identifier, chunk, stop_token, follow=offset is None),
+                    position = parse_log_query(query)
+                    chunk = self.server.exchange({"action": "log", "id": identifier, **position})
+                    content = self.page(render_log(identifier, chunk, stop_token, follow=not query),
                                         title="Job output")
-                    if offset is None and chunk["state"] in {"executing", *JOB_ACTIVE_STATES}:
+                    if not query and chunk["state"] in {"executing", *JOB_ACTIVE_STATES}:
                         headers = (("Refresh", str(LOG_REFRESH_SECONDS)),)
                 else:
                     content = render_request(request, csrf(self.server.secret, request, username),

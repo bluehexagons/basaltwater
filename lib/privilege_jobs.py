@@ -156,12 +156,12 @@ class JobStore:
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd="/",
                               env=ENVIRONMENT, close_fds=True, timeout=30, check=False)
         except subprocess.TimeoutExpired:
-            # systemd may have started the unit after the client was killed.
-            return {"state": "running", "exit_code": None, "failure": None, "job": job}
+            result = None
         except OSError:
             return {"state": "failed", "exit_code": None, "failure": "executor_unavailable", "job": job}
-        if result.returncode:
-            return {"state": "failed", "exit_code": None, "failure": "executor_unavailable", "job": job}
+        if result is None or result.returncode:
+            # Losing the client reply does not prove the manager rejected the launch.
+            job["launch_unconfirmed_at"] = time.time()
         return {"state": "running", "exit_code": None, "failure": None, "job": job}
 
     def result(self, request_id: str) -> dict | None:
@@ -178,12 +178,18 @@ class JobStore:
     def unit_state(self, request_id: str) -> str:
         """Read the job unit state; anything unexpected is unavailable, never idle."""
         try:
-            result = self.run(["/usr/bin/systemctl", "show", self.unit(request_id), "--property=ActiveState", "--value"],
+            result = self.run(["/usr/bin/systemctl", "show", self.unit(request_id), "--all", "--property=ActiveState,Job"],
                               capture_output=True, text=True, timeout=3, check=False, env=ENVIRONMENT)
         except (OSError, subprocess.TimeoutExpired):
             return "unavailable"
-        value = result.stdout.strip() if isinstance(result.stdout, str) else ""
-        return value if result.returncode == 0 and value in UNIT_STATES else "unavailable"
+        if result.returncode or not isinstance(result.stdout, str):
+            return "unavailable"
+        properties = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
+        state, queued = properties.get("ActiveState"), properties.get("Job")
+        if state not in UNIT_STATES or queued is None:
+            return "unavailable"
+        # A queued start can exist before the unit switches to activating.
+        return "activating" if queued not in {"", "0"} and state in {"inactive", "failed"} else state
 
     def stop(self, request_id: str) -> bool:
         """Ask systemd to stop the job; the helper records it as stopped."""
@@ -196,23 +202,23 @@ class JobStore:
         return result.returncode == 0
 
     def summary(self, request_id: str) -> str | None:
-        """Read the job's current status file, keeping its most recent lines."""
+        """Read the optional status file, keeping its most recent lines."""
         try:
             directory = self.directory(request_id)
             self.protect(directory, directory=True)
             descriptor = _open_regular(os.path.join(directory, STATUS))
-        except (FileNotFoundError, ValueError):
+            try:
+                size = os.fstat(descriptor).st_size
+                data = os.pread(descriptor, MAX_STATUS_BYTES, max(0, size - MAX_STATUS_BYTES))
+            finally:
+                os.close(descriptor)
+        except (OSError, ValueError):
             return None
-        try:
-            size = os.fstat(descriptor).st_size
-            data = os.pread(descriptor, MAX_STATUS_BYTES, max(0, size - MAX_STATUS_BYTES))
-        finally:
-            os.close(descriptor)
         return sanitize_summary(data)
 
     def read_log(self, request_id: str, offset: int, limit: int) -> tuple[bytes, int]:
         """Return up to limit bytes from offset and the current log size."""
-        if type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= 65536:
+        if type(offset) is not int or offset < 0 or type(limit) is not int or not 0 <= limit <= 65536:
             raise ValueError("Invalid log range")
         if not self.exists(request_id):
             return b"", 0
@@ -224,7 +230,7 @@ class JobStore:
             return b"", 0
         try:
             size = min(os.fstat(descriptor).st_size, MAX_LOG_BYTES)
-            data = os.pread(descriptor, max(0, min(limit, size - offset)), offset) if offset < size else b""
+            data = os.pread(descriptor, min(limit, size - offset), offset) if limit and offset < size else b""
         finally:
             os.close(descriptor)
         return data, size

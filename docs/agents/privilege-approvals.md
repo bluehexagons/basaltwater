@@ -206,7 +206,8 @@ environment, closed standard input, a 1 GiB memory limit and a 128-task limit.
 Accepted jobs can run across broker and panel restarts.
 
 Both approval panels show job status, exit code and combined stdout and stderr.
-Open **View output** for the latest log or **Download log** for a text copy.
+Open **View output** for the latest log and use the paging links to read earlier
+output. **Download log** provides a text snapshot of the output at download time.
 The log streams its first 2 MiB while running and saves the final 256 KiB
 afterward if the output exceeded the live limit. The log and download render
 text with terminal control sequences removed. Job artifacts are kept for up to
@@ -234,8 +235,12 @@ basaltw agent privilege stop REQUEST_ID --json
 
 Use **Stop job** on either approval panel or `stop` from the owning account
 to request termination. Stopping can leave partial changes. Check for the
-final result before submitting another request. `wait` observes completion and
-exits unsuccessfully for a failed, stopped or uncertain job. Use
+final result before submitting another request. If a result is overdue, the
+broker keeps tracking the job until it has a result or confirms the service has
+ended. `wait` observes completion and exits unsuccessfully for a failed, stopped
+or uncertain job. `logs --follow` resumes through brief broker outages and exits
+with status 124 if its local wait budget expires. Use the reported byte offset
+with `--offset` to resume from the last read. Use
 `basaltw agent privilege list --page 1` for older requests.
 
 ## Withdraw a request before execution

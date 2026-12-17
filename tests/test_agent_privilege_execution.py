@@ -11,8 +11,9 @@ import unittest
 from unittest.mock import Mock, patch
 
 from common.service_tools import privilege_broker, privilege_command, privilege_job
+from common.service_tools.privilege_approval_jobs import collect_log, parse_log_query, render_log
 from lib.privilege_execution import ENVIRONMENT, JOB_HELPER, ExecutionResult
-from lib.privilege_jobs import JobStore, PAYLOAD
+from lib.privilege_jobs import LOG, PAYLOAD, STATUS, JobStore
 from lib.privilege_policy import MAX_MESSAGE, canonical
 from tests.test_agent_privilege_broker import policy
 
@@ -125,7 +126,7 @@ class CommandExecutionTests(unittest.TestCase):
                 broker.db.close()
 
     def test_unconfirmed_stop_leaves_job_running_and_natural_result_intact(self):
-        run = Mock(return_value=Mock(returncode=0, stdout="inactive"))
+        run = Mock(return_value=Mock(returncode=0))
         protect = Mock()
         with tempfile.TemporaryDirectory() as root:
             jobs = JobStore(root + "/jobs", run=run, protect=protect)
@@ -145,6 +146,93 @@ class CommandExecutionTests(unittest.TestCase):
             broker.poll_jobs()
             self.assertEqual(broker.status(identifier)["execution"]["failure"], "nonzero_exit")
             self.assertTrue(broker.log(identifier, 0, 1000)["complete"])
+
+    def test_delayed_launch_is_reconciled_after_a_restart_with_no_initial_unit(self):
+        for launch_reply in (subprocess.TimeoutExpired("systemd-run", 30), Mock(returncode=-9), Mock(returncode=1)):
+            with self.subTest(launch_reply=launch_reply), tempfile.TemporaryDirectory() as root:
+                run = Mock(side_effect=[launch_reply, Mock(returncode=0, stdout="ActiveState=inactive\nJob=\n")])
+                protect = Mock()
+                jobs = JobStore(root + "/jobs", run=run, protect=protect)
+                database = root + "/state.db"
+                broker = privilege_broker.Broker(database, policy, jobs=jobs)
+                request = broker.request(1000, "command.run", {"argv": ["/usr/bin/true"]}, "Check launch")
+                identifier = request["id"]
+                broker.decide(identifier, request["digest"], True, "operator")
+                broker.execute_next()
+                broker.db.close()
+                broker = privilege_broker.Broker(database, policy, jobs=jobs)
+                try:
+                    self.assertEqual(broker.poll_jobs(), 0)
+                    self.assertEqual(broker.status(identifier)["state"], "running")
+                    self.assertEqual(privilege_job.run_job(identifier, jobs.root, protect=protect), 0)
+                    self.assertEqual(broker.poll_jobs(), 1)
+                    self.assertEqual(broker.status(identifier)["state"], "succeeded")
+                    self.assertEqual(run.call_count, 2)
+                finally:
+                    broker.db.close()
+
+    def test_overdue_job_keeps_its_slot_during_a_manager_outage_or_queued_start(self):
+        with tempfile.TemporaryDirectory() as root:
+            run = Mock(return_value=Mock(returncode=0))
+            jobs = JobStore(root + "/jobs", run=run, protect=Mock())
+            broker = privilege_broker.Broker(root + "/state.db", lambda: {**policy(), "ttl_seconds": 3600}, jobs=jobs)
+            self.addCleanup(broker.db.close)
+            requests = [broker.request(1000, "command.run", {"argv": ["/usr/bin/true"]}, "Check slot")
+                        for _ in range(2)]
+            for request in requests:
+                broker.decide(request["id"], request["digest"], True, "operator")
+            identifier = requests[0]["id"]
+            broker.execute_next()
+            job = broker.status(identifier)["execution"]["job"]
+            overdue = job["started"] + job["runtime_seconds"] + 1000
+            with patch.object(privilege_broker.time, "time", return_value=overdue), \
+                    patch.object(privilege_broker, "MAX_RUNNING_JOBS", 1), \
+                    patch.object(privilege_broker.time, "monotonic") as clock:
+                for index, state in enumerate((Mock(returncode=1), Mock(returncode=0, stdout="ActiveState=active\nJob=\n"),
+                                               Mock(returncode=0, stdout="ActiveState=inactive\nJob=42\n"))):
+                    clock.return_value = 100 + index * 30
+                    run.return_value = state
+                    self.assertEqual(broker.poll_jobs(), 0)
+                    self.assertTrue(broker.status(identifier)["execution"]["job"]["result_overdue"])
+                    self.assertTrue(broker.log(identifier, 0)["result_overdue"])
+                    self.assertFalse(broker.execute_next())
+                run.return_value = Mock(returncode=0, stdout="ActiveState=inactive\nJob=\n")
+                clock.return_value += 30
+                self.assertEqual(broker.poll_jobs(), 1)
+                self.assertEqual(broker.status(identifier)["execution"]["failure"], "job_interrupted")
+                self.assertTrue(broker.execute_next())
+
+    def test_log_pages_and_download_snapshot_use_byte_boundaries(self):
+        with tempfile.TemporaryDirectory() as root:
+            jobs = JobStore(root + "/jobs", run=Mock(return_value=Mock(returncode=0)), protect=Mock())
+            broker = privilege_broker.Broker(root + "/state.db", policy, jobs=jobs)
+            self.addCleanup(broker.db.close)
+            request = broker.request(1000, "command.run", {"argv": ["/usr/bin/true"]}, "Check paging")
+            identifier = request["id"]
+            broker.decide(identifier, request["digest"], True, "operator")
+            broker.execute_next()
+            directory = Path(jobs.directory(identifier))
+            output = directory / LOG
+            original = "é" * 6001
+            output.write_text(original, encoding="utf-8")
+            (directory / STATUS).symlink_to(directory / "missing")
+            latest = broker.log(identifier, None)
+            self.assertTrue(0 < latest["next_offset"] - latest["offset"] < privilege_broker.LOG_CHUNK_BYTES)
+            self.assertIsNone(latest["summary"])
+            rendered = render_log(identifier, latest, "token", follow=True)
+            self.assertIn(f'?before={latest["offset"]}', rendered)
+            previous = broker.log(identifier, **parse_log_query(f'before={latest["offset"]}'))
+            self.assertEqual(previous["next_offset"], latest["offset"])
+            self.assertIn(f'?offset={latest["offset"]}', render_log(identifier, previous, "token", follow=False))
+
+            def append_during_download(message):
+                result = broker.dispatch(message, 999, approval=True)
+                if message["offset"] == 0:
+                    with output.open("a", encoding="utf-8") as stream:
+                        stream.write("more output")
+                return result
+
+            self.assertEqual(collect_log(append_during_download, identifier), original)
 
     def test_bounded_log_preserves_head_tail_and_utf8_paging(self):
         with tempfile.TemporaryDirectory() as root:

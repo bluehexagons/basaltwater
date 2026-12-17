@@ -26,9 +26,9 @@ font:14px/1.45 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywher
 """
 
 LOG_REFRESH_SECONDS = 5
-PAGE_BYTES = 8192
 _DOWNLOAD_SECONDS = 7
 _ACTIVE_JOB_STATES = {"executing", *JOB_ACTIVE_STATES}
+_OVERDUE_NOTICE = '<p class="notice">The broker is still waiting for a result past the expected finish time.</p>'
 
 
 def _escape(value: object) -> str:
@@ -122,6 +122,8 @@ def render_job_status(request: dict, stop_token: str) -> str:
     content = '<h3>Job</h3>' + _facts(rows)
     if state == "stopping":
         content += f'<p class="notice">Stop requested. The job gets up to {STOP_GRACE_SECONDS} seconds to exit before it is killed.</p>'
+    if job.get("result_overdue"):
+        content += _OVERDUE_NOTICE
     if job.get("log_incomplete"):
         content += '<p class="notice">Some output could not be written to the log.</p>'
     if job.get("summary"):
@@ -134,14 +136,14 @@ def render_job_status(request: dict, stop_token: str) -> str:
     return content
 
 
-def parse_log_query(query: str) -> int | None:
-    """Accept only an empty query (latest output) or offset=N."""
+def parse_log_query(query: str) -> dict:
+    """Accept latest output, a starting offset, or the bytes before a page."""
     if not query:
-        return None
+        return {"offset": None}
     name, separator, value = query.partition("=")
-    if name != "offset" or not separator or not value.isascii() or not value.isdigit() or len(value) > 10:
+    if name not in {"offset", "before"} or not separator or not value.isascii() or not value.isdigit() or len(value) > 10:
         raise ValueError("Invalid log position")
-    return int(value)
+    return {"offset": int(value)} if name == "offset" else {"offset": None, "end": int(value)}
 
 
 def render_log(request_id: str, chunk: dict, stop_token: str, *, follow: bool) -> str:
@@ -150,6 +152,8 @@ def render_log(request_id: str, chunk: dict, stop_token: str, *, follow: bool) -
     content = (f'<p class="approval-nav"><a href="/requests/{request_id}">Request details</a>'
                f'<a href="/requests/{request_id}/log.txt" download>Download log</a></p>')
     content += f'<p class="approval-state" role="status"><strong>Status: {_escape(state)}</strong></p>'
+    if chunk.get("result_overdue"):
+        content += _OVERDUE_NOTICE
     if not chunk["available"]:
         content += '<p class="notice">No output is stored. The job did not start, or retention removed its log.</p>'
     elif not size:
@@ -170,8 +174,7 @@ def render_log(request_id: str, chunk: dict, stop_token: str, *, follow: bool) -
     links = []
     if offset > 0:
         links.append(f'<a href="/requests/{request_id}/log?offset=0">Beginning</a>')
-        back = max(0, offset - max(next_offset - offset, PAGE_BYTES))
-        links.append(f'<a href="/requests/{request_id}/log?offset={back}">Earlier output</a>')
+        links.append(f'<a href="/requests/{request_id}/log?before={offset}">Earlier output</a>')
     if next_offset < size:
         links.append(f'<a href="/requests/{request_id}/log?offset={next_offset}">Later output</a>')
     running = state in _ACTIVE_JOB_STATES
@@ -187,14 +190,22 @@ def render_log(request_id: str, chunk: dict, stop_token: str, *, follow: bool) -
 
 
 def collect_log(exchange, request_id: str) -> str:
-    """Read display-safe output with a bounded budget on the sequential server."""
+    """Read a display-safe snapshot bounded by the size in the first reply."""
     deadline = time.monotonic() + _DOWNLOAD_SECONDS
     chunk = exchange({"action": "log", "id": request_id, "offset": 0})
     parts, end = [chunk["data"]], chunk["size"]
-    while chunk["offset"] < chunk["next_offset"] < end:
+    while chunk["next_offset"] < end:
+        position = chunk["next_offset"]
         if time.monotonic() >= deadline:
             parts.append("\n[basaltwater: the download timed out. Read the remaining output in the log viewer.]\n")
             break
-        chunk = exchange({"action": "log", "id": request_id, "offset": chunk["next_offset"]})
+        try:
+            chunk = exchange({"action": "log", "id": request_id, "offset": position, "end": end})
+        except OSError:
+            parts.append("\n[basaltwater: the broker stopped responding. Check the log viewer for remaining output.]\n")
+            break
+        if chunk["next_offset"] <= position:
+            parts.append("\n[basaltwater: the download is incomplete. Check the log viewer for remaining output.]\n")
+            break
         parts.append(chunk["data"])
     return "".join(parts)

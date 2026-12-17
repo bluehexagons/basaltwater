@@ -195,7 +195,7 @@ class BrokerTests(unittest.TestCase):
         self.assertEqual(request["plan"]["argv"], ["/usr/bin/true"])
         self.assertFalse(self.broker.execute_next())
         self.broker.decide(request["id"], request["digest"], True, "operator")
-        execution = self.broker._job_execution(request["id"], request["plan"], "running")
+        execution = self.broker._unconfirmed_job(request["id"], request["plan"])
         with patch.object(self.broker.jobs, "start", return_value=execution) as start:
             self.assertTrue(self.broker.execute_next())
             self.assertFalse(self.broker.execute_next())
@@ -494,6 +494,41 @@ class ClientTests(unittest.TestCase):
         self.assertEqual([call.kwargs["timeout"] for call in exchange.call_args_list], [3, 1])
         sleep.assert_called_once_with(1)
 
+    @patch("lib.privilege_client.time.monotonic", return_value=0)
+    @patch("lib.privilege_client.time.sleep")
+    @patch("lib.privilege_client.exchange")
+    def test_log_follow_retries_disconnect_before_and_after_reading_output(self, exchange, sleep, _clock):
+        args = self.arguments("logs", "a" * 32, "--follow", "--tail")
+        first = {"id": args.request_id, "state": "running", "offset": 4, "next_offset": 7, "size": 10,
+                 "data": "abc", "truncated": False, "incomplete": False, "summary": None,
+                 "complete": False, "available": True}
+        last = {**first, "state": "succeeded", "offset": 7, "next_offset": 10, "data": "def", "complete": True}
+        exchange.side_effect = [ConnectionResetError(), first, PrivilegeBrokerUnavailable("restarting"), last]
+        with redirect_stdout(output := io.StringIO()):
+            self.assertEqual(run_privilege_command(args), 0)
+        result = json.loads(output.getvalue())
+        self.assertEqual((result["offset"], result["next_offset"], result["data"]), (4, 10, "abcdef"))
+        self.assertEqual([call.args[0]["offset"] for call in exchange.call_args_list], [None, None, 7, 7])
+        self.assertEqual(sleep.call_count, 2)
+
+    @patch("lib.privilege_client.time.monotonic", side_effect=[10, 10, 11, 13, 13])
+    @patch("lib.privilege_client.time.sleep")
+    @patch("lib.privilege_client.exchange")
+    def test_log_follow_timeout_retains_partial_output_and_resume_position(self, exchange, _sleep, _clock):
+        args = self.arguments("logs", "a" * 32, "--follow", "--offset", "20", "--timeout", "3")
+        exchange.side_effect = [
+            {"id": args.request_id, "state": "running", "offset": 20, "next_offset": 23, "size": 30,
+             "data": "abc", "truncated": False, "incomplete": False, "summary": None,
+             "complete": False, "available": True},
+            TimeoutError(),
+        ]
+        with redirect_stdout(output := io.StringIO()):
+            self.assertEqual(run_privilege_command(args), 124)
+        result = json.loads(output.getvalue())
+        self.assertEqual((result["id"], result["state"], result["next_offset"], result["data"]),
+                         (args.request_id, "running", 23, "abc"))
+        self.assertEqual([call.kwargs["timeout"] for call in exchange.call_args_list], [3, 2])
+
 
 class SocketClientTests(unittest.TestCase):
     def exchange_response(self, response, message):
@@ -592,6 +627,13 @@ class SocketClientTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             with self.assertRaises(PrivilegeBrokerUnavailable):
                 privilege_client.exchange({"action": "request"}, os.path.join(directory, "missing.sock"))
+
+    def test_incomplete_log_reply_is_a_retryable_disconnect(self):
+        reply = b'{"ok":true,"result":'
+        with self.assertRaises(ConnectionResetError):
+            self.exchange_response(reply, {"action": "log", "id": "a" * 32, "offset": 17})
+        with self.assertRaises(PrivilegeRequestUnconfirmed):
+            self.exchange_response(reply, {"action": "stop", "id": "a" * 32})
 
 
 class TransportTests(unittest.TestCase):

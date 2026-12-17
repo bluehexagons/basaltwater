@@ -67,8 +67,9 @@ def simulate_script(request: dict, message: dict) -> dict:
         available = request["execution"] is not None
         output = output if available else ""
         offset = message["offset"] or 0
-        return {"id": request["id"], "state": state, "data": output[offset:], "available": available,
+        end = min(len(output), message.get("end", len(output)))
+        return {"id": request["id"], "state": state, "data": output[offset:end], "available": available,
                 "truncated": False, "incomplete": False, "offset": offset, "size": len(output),
-                "next_offset": max(offset, len(output)), "complete": state != "running",
+                "next_offset": max(offset, end), "complete": state != "running" and end == len(output),
                 "summary": summary if available else None}
     return request

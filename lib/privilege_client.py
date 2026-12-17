@@ -52,8 +52,8 @@ def exchange(message: dict, path: str = REQUEST_SOCKET, *, timeout: float | None
         connection.sendall(data)
         with connection.makefile("rb") as stream:
             raw = stream.readline(MAX_MESSAGE + 1)
-    if not raw and message.get("action") in {"status", "log"}:
-        raise ConnectionResetError("The broker closed the connection")
+    if len(raw) <= MAX_MESSAGE and not raw.endswith(b"\n") and message.get("action") in {"status", "log"}:
+        raise ConnectionResetError("The broker closed the connection before the reply was complete")
     if len(raw) > MAX_MESSAGE or not raw.endswith(b"\n"):
         raise PrivilegeRequestUnconfirmed("Invalid broker response framing; request acceptance is unknown")
     try:
@@ -150,6 +150,8 @@ def _job_lines(result: dict) -> list[str]:
         lines.append("Result: " + JOB_FAILURES.get(execution["failure"], str(execution["failure"])))
     if type(job.get("started")) in {int, float} and type(job.get("finished")) in {int, float}:
         lines.append(f"Duration: {round(job['finished'] - job['started'])} seconds")
+    if job.get("result_overdue"):
+        lines.append("The broker is still waiting for a result past the expected finish time.")
     if job.get("output_private"):
         lines.append("Output: visible only on approval pages")
     elif job.get("summary"):
@@ -160,36 +162,45 @@ def _job_lines(result: dict) -> list[str]:
 def _read_log(request_id: str, offset: int | None, *, follow: bool, timeout: int, json_output: bool) -> dict:
     """Read job output to its current end; when following, keep reading until the job settles."""
     deadline = time.monotonic() + timeout
-    chunk = exchange({"action": "log", "id": request_id, "offset": offset})
-    start, parts = chunk["offset"], []
+    chunk = {"id": request_id, "state": "unknown", "size": 0, "next_offset": offset,
+             "truncated": False, "incomplete": False, "summary": None, "complete": False, "available": False}
+    position, start, parts = offset, None, []
     idle = 0
-    while True:
+    timed_out = False
+    while not follow or (remaining := deadline - time.monotonic()) > 0:
+        message = {"action": "log", "id": request_id, "offset": position}
+        try:
+            chunk = exchange(message, timeout=min(5, remaining)) if follow else exchange(message)
+        except (ConnectionError, TimeoutError):
+            if not follow:
+                raise
+            time.sleep(min(FOLLOW_INTERVAL_SECONDS, max(0.0, deadline - time.monotonic())))
+            continue
+        if start is None:
+            start = chunk["offset"]
         if json_output:
             parts.append(chunk["data"])
         else:
             sys.stdout.write(chunk["data"])
             sys.stdout.flush()
-        caught_up = chunk["next_offset"] >= chunk["size"] or chunk["next_offset"] <= chunk["offset"]
+        position = chunk["next_offset"]
+        caught_up = position >= chunk["size"] or position <= chunk["offset"]
         settled = chunk["state"] not in {"pending", *IN_PROGRESS_STATES}
         if caught_up and (not follow or settled and chunk["complete"]):
-            break
-        if follow and time.monotonic() >= deadline:
             break
         if caught_up:
             # Poll quickly while output may arrive; back off while waiting for a decision.
             idle = idle + 1 if chunk["state"] == "pending" else 0
             time.sleep(min(FOLLOW_INTERVAL_SECONDS * 2 ** min(idle, 3), max(0.0, deadline - time.monotonic())))
-        try:
-            chunk = exchange({"action": "log", "id": request_id, "offset": chunk["next_offset"]})
-        except (ConnectionError, TimeoutError):
-            # A broker restart must not end the follow or repeat output already written.
-            if not follow or time.monotonic() >= deadline:
-                raise
-            time.sleep(min(FOLLOW_INTERVAL_SECONDS, max(0.0, deadline - time.monotonic())))
-            chunk = {**chunk, "offset": chunk["next_offset"], "data": ""}
+    else:
+        timed_out = True
     result = {key: chunk[key] for key in ("id", "state", "size", "next_offset", "truncated", "incomplete",
                                           "summary", "complete", "available")}
-    result["offset"] = start
+    result["offset"] = start if start is not None else offset
+    if timed_out:
+        result.update(issue="wait_timeout", error="Log follow reached its local wait limit.")
+    if chunk.get("result_overdue"):
+        result["result_overdue"] = True
     if json_output:
         result["data"] = "".join(parts)
     return result
@@ -306,10 +317,14 @@ def run_privilege_command(args: argparse.Namespace) -> int:
                 raise ValueError("Follow timeout must be between one second and seven days plus six hours")
             result = _read_log(args.request_id, None if args.tail else args.offset, follow=args.follow,
                                timeout=args.timeout, json_output=args.json)
-            ok = not args.follow or result["state"] == "succeeded" and result["complete"]
+            timed_out = result.get("issue") == "wait_timeout"
+            ok = not timed_out and (not args.follow or result["state"] == "succeeded" and result["complete"])
             notes = (["Output exceeded the log limit; a marker shows where the middle was omitted."] if result["truncated"] else []) + (
                 ["Some output could not be written to the log."] if result["incomplete"] else []) + (
-                ["No output is stored for this request."] if not result["available"] else [])
+                ["No output is stored for this request."] if result["state"] != "unknown" and not result["available"] else [])
+            if timed_out:
+                resume = " with --tail" if result["next_offset"] is None else f" with --offset {result['next_offset']}"
+                notes.append(result["error"] + " Resume" + resume + ".")
             result = from_report(result, ok=ok, issue="request_milestone_failed",
                                  error=f"The job is {result['state']}. Inspect its status before acting again.")
             if args.json:

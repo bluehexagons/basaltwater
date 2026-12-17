@@ -48,9 +48,9 @@ from lib import headscale_portal
 ACTIVE_STATES = ("pending", "approved", "awaiting_controller", "saving", "ready", "executing", "running", "stopping")
 _REVIEW_ORDER = f"CASE WHEN state IN ({','.join(repr(state) for state in ACTIVE_STATES)}) THEN 0 ELSE 1 END, created DESC"
 _JOB_SQL = ",".join(repr(operation) for operation in sorted(JOB_OPERATIONS))
-# A job with no result this long after its limit (systemd's own backstop
-# included) is reported as uncertain instead of waiting forever.
+# Keep tracking jobs past their expected finish, and surface the delayed result.
 JOB_RESULT_GRACE_SECONDS = 600
+JOB_LAUNCH_GRACE_SECONDS = 30
 JOB_UNIT_CHECK_SECONDS = 10
 LOG_CHUNK_BYTES = 8192
 
@@ -161,8 +161,7 @@ class Broker:
                 plan = json.loads(row["plan"])
                 if row["state"] == "executing" and plan["operation"] in JOB_OPERATIONS:
                     # A job unit may have started; keep polling for its result.
-                    execution = self._job_execution(row["id"], plan, "running")
-                    execution["job"]["started"] = time.time()
+                    execution = self._unconfirmed_job(row["id"], plan)
                     self.db.execute("UPDATE requests SET execution=? WHERE id=?", (canonical(execution), row["id"]))
                     self._transition(row["id"], "running", "restart")
                     continue
@@ -275,10 +274,18 @@ class Broker:
             result["review_url"] = policy["origin"] + "/requests/" + request_id
             return result
 
-    def _job_execution(self, request_id: str, plan: dict, state: str, failure: str | None = None) -> dict:
-        return {"state": state, "exit_code": None, "failure": failure,
+    def _unconfirmed_job(self, request_id: str, plan: dict) -> dict:
+        now = time.time()
+        return {"state": "running", "exit_code": None, "failure": None,
                 "job": {"unit": self.jobs.unit(request_id), "runtime_seconds": plan["runtime_seconds"],
-                        "output": plan["parameters"].get("output", "private"), "started": None}}
+                        "output": plan["parameters"].get("output", "private"), "started": now,
+                        "launch_unconfirmed_at": now}}
+
+    @staticmethod
+    def _result_overdue(job: dict) -> bool:
+        started = job.get("started")
+        return (isinstance(started, (int, float))
+                and time.time() >= started + job["runtime_seconds"] + STOP_GRACE_SECONDS + JOB_RESULT_GRACE_SECONDS)
 
     def _visible_execution(self, request_id: str, state: str, plan: dict, execution: dict | None,
                            uid: int | None) -> dict | None:
@@ -286,14 +293,14 @@ class Broker:
         if plan["operation"] not in JOB_OPERATIONS or not isinstance(execution, dict) or not isinstance(execution.get("job"), dict):
             return execution
         job = execution["job"]
+        active = state in {"running", "stopping"}
+        if active and self._result_overdue(job):
+            job["result_overdue"] = True
         if uid is not None and plan["parameters"].get("output", "private") != "requester":
             job["summary"] = None
             job["output_private"] = True
-        elif state in {"running", "stopping"}:
-            try:
-                job["summary"] = self.jobs.summary(request_id)
-            except (OSError, ValueError):
-                job["summary"] = None
+        elif active:
+            job["summary"] = self.jobs.summary(request_id)
         return execution
 
     @staticmethod
@@ -349,10 +356,12 @@ class Broker:
                                             + ("; cancel it instead" if row["state"] in {"pending", "approved"} else ""))
         return self.status(request_id, uid)
 
-    def log(self, request_id: str, offset: object, uid: int | None = None) -> dict:
-        """Return one display-safe chunk of a job's combined output; a null offset reads the latest chunk."""
+    def log(self, request_id: str, offset: int | None, uid: int | None = None, *, end: int | None = None) -> dict:
+        """Read a display-safe chunk. A null offset reads backward from end or the current file size."""
         if offset is not None and (type(offset) is not int or offset < 0 or offset >= 10**10):
             raise BrokerRequestRejected("Invalid log offset")
+        if end is not None and (type(end) is not int or not (offset or 0) <= end < 10**10):
+            raise BrokerRequestRejected("Invalid log end")
         with self.lock, self.db:
             self._expire()
             row = self._get(request_id)
@@ -372,16 +381,22 @@ class Broker:
                   "summary": job.get("summary")}
         if running:
             result["summary"] = self.jobs.summary(request_id)
-        latest = self.jobs.read_log(request_id, 0, 1)[1] if offset is None else 0
+            if self._result_overdue(job):
+                result["result_overdue"] = True
+        if offset is None:
+            size = self.jobs.read_log(request_id, 0, 0)[1]
+            end = size if end is None else min(size, end)
         limit = LOG_CHUNK_BYTES
         while True:
-            start = max(0, latest - limit) if offset is None else offset
-            data, size = self.jobs.read_log(request_id, start, limit)
+            start = max(0, end - limit) if offset is None else offset
+            count = limit if end is None else min(limit, end - start)
+            data, size = self.jobs.read_log(request_id, start, count)
             if start:
                 # Begin at a character boundary so paging backward never splits one.
                 skip = next((index for index, byte in enumerate(data[:4]) if byte & 0xC0 != 0x80), len(data[:4]))
                 data, start = data[skip:], start + skip
-            if running or start + len(data) < size:
+            reached_snapshot_end = offset is not None and start + len(data) == end
+            if not reached_snapshot_end and (running or start + len(data) < size):
                 # The next chunk starts at the first byte of a split character.
                 data = utf8_prefix(data)
             result.update(offset=start, next_offset=start + len(data), size=size, data=sanitize_log_text(data),
@@ -447,8 +462,7 @@ class Broker:
                 execution = self.jobs.start(request["id"], request["plan"])
             except Exception:
                 # The unit may exist; polling reconciles its result or absence.
-                execution = self._job_execution(request["id"], request["plan"], "running")
-                execution["job"]["started"] = time.time()
+                execution = self._unconfirmed_job(request["id"], request["plan"])
             with self.lock, self.db:
                 self.db.execute("UPDATE requests SET execution=? WHERE id=?", (canonical(execution), request["id"]))
                 self._transition(request["id"], execution["state"], request["actor"])
@@ -486,24 +500,23 @@ class Broker:
             # The job may still be active. Check its unit before releasing its slot.
             result = None
         if result is None:
-            started = job.get("started") if isinstance(job.get("started"), (int, float)) else now
-            deadline = started + job.get("runtime_seconds", 0) + STOP_GRACE_SECONDS + JOB_RESULT_GRACE_SECONDS
-            if monotonic < self._unit_checks.get(request_id, 0) and now < deadline:
+            if monotonic < self._unit_checks.get(request_id, 0):
                 return None
             self._unit_checks[request_id] = monotonic + JOB_UNIT_CHECK_SECONDS
             unit = self.jobs.unit_state(request_id)
-            if unit in {"inactive", "failed"}:
-                try:
-                    # The helper may have written its result just before exiting.
-                    result = self.jobs.result(request_id)
-                except (OSError, ValueError):
-                    return "uncertain", {**execution, "state": "uncertain", "failure": "result_invalid", "job": job}
-                if result is None:
-                    return "uncertain", {**execution, "state": "uncertain", "failure": "job_interrupted", "job": job}
-            elif now >= deadline:
-                return "uncertain", {**execution, "state": "uncertain", "failure": "wait_timeout", "job": job}
-            else:
+            unconfirmed_at = job.get("launch_unconfirmed_at")
+            if unit not in {"inactive", "failed"}:
                 return None
+            if unconfirmed_at is not None and now < unconfirmed_at + JOB_LAUNCH_GRACE_SECONDS:
+                return None
+            try:
+                # The helper may have written its result just before exiting.
+                result = self.jobs.result(request_id)
+            except (OSError, ValueError):
+                return "uncertain", {**execution, "state": "uncertain", "failure": "result_invalid", "job": job}
+            if result is None:
+                return "uncertain", {**execution, "state": "uncertain", "failure": "job_interrupted", "job": job}
+        job.pop("launch_unconfirmed_at", None)
         job.update({key: result[key] for key in ("started", "finished", "log_bytes", "log_truncated",
                                                   "log_incomplete", "summary")})
         return result["state"], {"state": result["state"], "exit_code": result["exit_code"],
@@ -812,10 +825,10 @@ class Broker:
             if not approval and uid != self.policy_loader()["requester_uid"]:
                 raise PermissionError("Account is not authorized")
             return self.stop(message["id"], message["actor"] if approval else f"uid:{uid}", None if approval else uid)
-        if action == "log" and set(message) == {"action", "id", "offset"}:
+        if action == "log" and set(message) - {"end"} == {"action", "id", "offset"}:
             if not approval and uid != self.policy_loader()["requester_uid"]:
                 raise PermissionError("Account is not authorized")
-            return self.log(message["id"], message["offset"], None if approval else uid)
+            return self.log(message["id"], message["offset"], None if approval else uid, end=message.get("end"))
         if not approval and action == "request" and set(message) - {"review_seconds"} == {"action", "operation", "parameters", "reason"}:
             return self.request(uid, message["operation"], message["parameters"], message["reason"],
                                 review_seconds=message.get("review_seconds"))
