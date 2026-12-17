@@ -285,28 +285,42 @@ function Install-NativeSkill([string]$source, [string]$destination, [switch]$Pla
     }
     $inventoryPath = Join-Path $destination '.basaltwater-windows-files.json'
     Assert-NativeSkillAccess $inventoryPath
-    $recorded = (Read-NativeSkillInventory $inventoryPath).Files
+    $inventory = Read-NativeSkillInventory $inventoryPath
+    $recorded = $inventory.Files
     # Preflight every source and previously managed destination before any write.
-    $pending = @{}
-    foreach ($relative in @(@($files.Keys) + @($recorded.Keys) | Select-Object -Unique)) {
+    $toCopy = @(foreach ($relative in $files.Keys) {
         $path = Join-Path $destination $relative
         Assert-NativeSkillAccess $path
-        $digest = $null
-        if (Test-Path -LiteralPath $path) {
-            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Skill file is a directory: $path" }
-            $digest = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
-            if ($files.ContainsKey($relative) -and $digest -ne $files[$relative] -and
-                (-not $recorded.ContainsKey($relative) -or $digest -notin $recorded[$relative])) {
-                throw "Refusing to replace personal or modified skill file: $path"
-            }
+        if (-not (Test-Path -LiteralPath $path)) { $relative; continue }
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Skill file is a directory: $path" }
+        $digest = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
+        if ($digest -eq $files[$relative]) { continue }
+        if ($digest -notin $recorded[$relative]) {
+            throw "Refusing to replace personal or modified skill file: $path"
         }
-        $pending[$relative] = @(@($recorded[$relative]) + @($files[$relative]) | Where-Object { $_ } | Select-Object -Unique)
-    }
+        $relative
+    })
+    $obsolete = @(foreach ($relative in $recorded.Keys) {
+        if ($files.ContainsKey($relative)) { continue }
+        $path = Join-Path $destination $relative
+        Assert-NativeSkillAccess $path
+        if (Test-Path -LiteralPath $path -PathType Container) { throw "Skill file is a directory: $path" }
+        $relative
+    })
     if ($Plan) { return }
+    if ($inventory.Complete -eq $true -and -not $toCopy.Count -and -not $obsolete.Count -and
+        $recorded.Count -eq $files.Count) {
+        $different = @($files.Keys | Where-Object { $recorded[$_].Count -ne 1 -or $files[$_] -notin $recorded[$_] })
+        if (-not $different.Count) { return }
+    }
     New-Item -ItemType Directory -Path $destination -Force | Out-Null
     # Checkpoint both old and new hashes so an interrupted copy can be resumed.
-    Write-NativeSkillInventory $inventoryPath $pending
+    $pending = $recorded.Clone()
     foreach ($relative in $files.Keys) {
+        $pending[$relative] = @(@($recorded[$relative]) + @($files[$relative]) | Where-Object { $_ } | Select-Object -Unique)
+    }
+    Write-NativeSkillInventory $inventoryPath $pending
+    foreach ($relative in $toCopy) {
         $target = Join-Path $destination $relative
         New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force | Out-Null
         $temporary = $target + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
@@ -319,15 +333,13 @@ function Install-NativeSkill([string]$source, [string]$destination, [switch]$Pla
             else { [IO.File]::Move($temporary, $target) }
         } finally { Remove-Item -LiteralPath $temporary -Force -ErrorAction SilentlyContinue }
     }
-    foreach ($relative in $recorded.Keys) {
-        if ($files.ContainsKey($relative)) { continue }
+    foreach ($relative in $obsolete) {
         $path = Join-Path $destination $relative
         if ((Test-Path -LiteralPath $path -PathType Leaf) -and
             (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -in $recorded[$relative]) {
             Remove-Item -LiteralPath $path
         }
     }
-    Write-NativeSkillInventory $inventoryPath $files
     Write-NativeSkillInventory $inventoryPath $files -Complete
 }
 

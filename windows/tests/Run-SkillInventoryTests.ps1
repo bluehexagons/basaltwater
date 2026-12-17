@@ -33,7 +33,11 @@ try {
         Install-NativeSkill $source $destination
         Assert-True ((Get-NativeSkillComparison $source $destination).State -eq 'current') 'Clean install was not current'
         $before = (Get-FileHash $inventory).Hash
-        Install-NativeSkill $source $destination
+        & {
+            function Copy-Item { throw 'Current skill unexpectedly copied a file' }
+            function Write-NativeSkillInventory { throw 'Current inventory unexpectedly rewritten' }
+            Install-NativeSkill $source $destination
+        }
         Assert-True ((Get-FileHash $inventory).Hash -eq $before) 'Idempotent inventory changed'
         foreach ($name in @('.basaltwater-windows-files.json', 'unrecordable name.md')) {
             $invalidSource = Join-Path $source $name
@@ -54,7 +58,8 @@ try {
         Assert-True ((Get-NativeSkillComparison $source $destination).State -eq 'incomplete') 'Legacy inventory claimed verified completion'
         Install-NativeSkill $source $destination
 
-        # Fail after final file delivery/final inventory, before completion.
+        # Fail after file delivery, before recording completion.
+        Set-Content (Join-Path $source 'guide.md') 'interrupted version'
         function Write-NativeSkillInventory([string]$path, [hashtable]$files, [switch]$Complete) {
             if ($Complete) { throw 'completion interruption' }
             & $writer $path $files
@@ -62,11 +67,17 @@ try {
         Assert-Throws { Install-NativeSkill $source $destination } 'completion interruption'
         Assert-True ((Get-NativeSkillComparison $source $destination).State -eq 'incomplete') 'Matching bytes promoted unfinished delivery'
         Set-Item Function:\Write-NativeSkillInventory $writer
-        Install-NativeSkill $source $destination
+        & {
+            function Copy-Item { throw 'Recovery recopied a delivered skill file' }
+            Install-NativeSkill $source $destination
+        }
         Set-Content (Join-Path $source 'guide.md') 'v2'
         Assert-True ((Get-NativeSkillComparison $source $destination).State -eq 'different') 'Managed old reference was not different'
         & {
-            function Copy-Item($LiteralPath, $Destination, [switch]$Force) { throw 'file interruption' }
+            function Copy-Item($LiteralPath, $Destination, [switch]$Force) {
+                if ($LiteralPath -notlike '*\guide.md') { throw 'Unchanged skill file was copied' }
+                throw 'file interruption'
+            }
             Assert-Throws { Install-NativeSkill $source $destination } 'file interruption'
         }
         Assert-True ((Get-NativeSkillComparison $source $destination).State -eq 'incomplete') 'Copy interruption lost completion state'
