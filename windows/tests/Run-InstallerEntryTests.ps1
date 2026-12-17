@@ -47,12 +47,16 @@ function Get-PSDrive { return [pscustomobject]@{ Free = 100GB } }
 function Invoke-RestMethod { throw 'Plan tried to download source' }
 function Invoke-WebRequest { throw 'Plan tried to download source' }
 '@)
-    $plan = & ([scriptblock]::Create($safe)) -Profile agent_windows -AgentTool codex -GameDev -ShaderTools -Godot -Sunshine -ImageMagick -RenderDoc -ObsStudio -Jq -StorageDrive F: -Plan 6>&1 | Out-String
+    $plan = & ([scriptblock]::Create($safe)) -Profile agent_windows -Codex -GameDev -ShaderTools -Godot -Sunshine -ImageMagick -RenderDoc -ObsStudio -Jq -StorageDrive F: -Plan 6>&1 | Out-String
     Assert-True ($plan -match 'ImageMagick: True, RenderDoc: True, OBS Studio: True, jq: True') 'Pasted preview omitted selected utilities'
     Assert-True ($plan -match 'Sunshine: True' -and $plan -match 'Game dev: True' -and $plan -match 'F:\\Basaltwater') 'Pasted installer did not forward optional feature flags'
     Assert-True ($plan -match 'DRY-RUN MODE ENABLED' -and $plan -match '01\. Update installed Windows packages' -and
         $plan -notmatch 'Step completed in') 'Pasted preview did not display a numbered dry run'
     Assert-True ($plan -match 'Node.js: True, Python: True, Go: True, Node versions: True') 'Pasted preview omitted implicit runtime dependencies'
+    $plan = & ([scriptblock]::Create($safe)) -Profile agent_windows -Claude -Antigravity -Plan 6>&1 | Out-String
+    Assert-True ($plan -match 'Agent tools: gh, claude, antigravity' -and $plan -match 'Node.js: False') 'Provider switches selected the wrong tools'
+    $plan = & ([scriptblock]::Create($safe)) -Profile server_wsl -Claude -OpenCode -Antigravity -AgentTool claude -Plan 6>&1 | Out-String
+    Assert-True ($plan -match '(?m)^Agent tools: claude, opencode, antigravity\s*$') 'WSL preview lost or duplicated providers'
     Assert-True (-not (Test-Path -LiteralPath (Join-Path $temporary 'Basaltwater\windows-setup.json'))) 'Downloaded preview wrote saved setup'
 
     # Re-pasting on an installed account must enter its pinned installer even
@@ -62,7 +66,7 @@ function Invoke-WebRequest { throw 'Plan tried to download source' }
     New-Item -ItemType Directory -Path (Join-Path $source 'windows') -Force | Out-Null
     Set-Content -LiteralPath (Join-Path $source 'windows\AgentWorkstation.Common.ps1') -Value @'
 function Invoke-NativeAgentSetup { param($Source, $AgentTool, $Node, $Python, $Go, $T3CodeDesktop, [switch]$Plan)
-    Write-Host 'Saved helper preview'
+    Write-Host "Saved helper preview: $($AgentTool -join ', ')"
 }
 '@
     Set-Content -LiteralPath (Join-Path $source 'install.ps1') -Value @'
@@ -90,8 +94,8 @@ param($Profile, [switch]$Resume, [switch]$NoUpdateSource, [switch]$NoRestartT3, 
     $before = Get-Content -LiteralPath $statePath -Raw
     $legacy = $before | ConvertFrom-Json
     Assert-True (-not ($legacy.ImageMagick -or $legacy.RenderDoc -or $legacy.ObsStudio -or $legacy.Jq)) 'Legacy state implicitly selected utilities'
-    $ordinary = & ([scriptblock]::Create($safe)) -Profile agent_windows -Plan 6>&1 | Out-String
-    Assert-True ($ordinary -match 'Saved helper preview') 'Compatible preview skipped saved helper checks'
+    $ordinary = & ([scriptblock]::Create($safe)) -Profile agent_windows -Claude -Antigravity -Plan 6>&1 | Out-String
+    Assert-True ($ordinary -match 'Saved helper preview: gh, codex, claude, antigravity') 'Compatible preview lost saved or added providers'
     $upgrade = & ([scriptblock]::Create($safe)) -Profile agent_windows -ImageMagick -RenderDoc -ObsStudio -Jq -Plan 6>&1 | Out-String
     Assert-True ($upgrade -match 'Python: True' -and $upgrade -match 'ImageMagick: True, RenderDoc: True, OBS Studio: True, jq: True' -and
         $upgrade -notmatch 'Saved helper preview' -and (Get-Content -LiteralPath $statePath -Raw) -ceq $before) 'Upgrade preview lost selections or wrote state'
@@ -104,10 +108,11 @@ param($Profile, [switch]$Resume, [switch]$NoUpdateSource, [switch]$NoRestartT3, 
     $entry = Join-Path $source 'install.ps1'
     (Get-Content -LiteralPath $entry -Raw).Replace('param($Profile,', 'param($Profile, [switch]$ImageMagick, [switch]$RenderDoc, [switch]$ObsStudio, [switch]$Jq,') |
         Set-Content -LiteralPath $entry -Encoding UTF8
-    & ([scriptblock]::Create($apply)) -Profile agent_windows -Version $revision -ImageMagick -RenderDoc -ObsStudio -Jq
+    & ([scriptblock]::Create($apply)) -Profile agent_windows -Version $revision -Claude -Antigravity -ImageMagick -RenderDoc -ObsStudio -Jq
     & ([scriptblock]::Create($safe)) -Profile agent_windows -NoUpdateSource
     $saved = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json
     Assert-True ($saved.ImageMagick -and $saved.RenderDoc -and $saved.ObsStudio -and $saved.Jq -and $saved.Python) 'Refresh lost saved tools or utility selections'
+    Assert-True (($saved.AgentTool -join ',') -ceq 'gh,codex,claude,antigravity') 'Refresh lost saved or added providers'
     Write-Host 'Windows installer entry tests passed.'
 } finally {
     $env:LOCALAPPDATA = $savedLocal; $env:BASALTWATER_TEST_CAPTURE = $savedCapture

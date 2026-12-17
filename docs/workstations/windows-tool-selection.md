@@ -13,7 +13,7 @@ local helpers to preview the combined selections. Setup checks the requested
 revision when you apply the changes.
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Profile agent_windows -AgentTool codex -Node -Python -Plan
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Profile agent_windows -Codex -Node -Python -Plan
 ```
 
 Omitting `-Plan` follows the normal pinned-source installation flow. Use
@@ -29,24 +29,30 @@ and executable discovery temporarily clear `UV_PYTHON`, `UV_CONFIG_FILE`,
 and keeps the configured uv cache and installation directories.
 It does not replace another installation. Select project Python pins separately.
 `-Go` selects Go. No coding provider is installed by default; new setup requires
-`-AgentTool codex`, `-AgentTool claude`, `-AgentTool opencode`, or
-`-AgentTool antigravity`. Combine selections in a comma-separated list.
-GitHub CLI remains a utility default.
+at least one provider switch. GitHub CLI remains a utility default.
+
+| Provider | PowerShell installer | `basaltw refresh` |
+| --- | --- | --- |
+| Codex CLI | `-Codex` | `--codex` |
+| Claude Code | `-Claude` | `--claude` |
+| OpenCode | `-OpenCode` | `--opencode` |
+| Google Antigravity CLI | `-Antigravity` | `--antigravity` |
 
 To add providers to an existing Windows installation, preview the combined
-plan and then omit `--dry-run` to apply it. Repeat `--agent-tool` or use a
-comma-separated list. Existing providers stay selected on future refreshes.
+plan and then omit `--dry-run` to apply it. Combine any of the provider flags.
+Existing providers stay selected on future refreshes. Older scripts using
+`-AgentTool` or the deprecated `--agent-tool` list remain supported.
 
 ```powershell
-basaltw.exe refresh --agent-tool claude,antigravity --dry-run
+basaltw refresh --claude --antigravity --dry-run
 ```
 
-If `basaltw refresh --help` lacks this option, use the current checkout
+If `basaltw refresh --help` lacks these flags, use the current checkout
 from a separate PowerShell window. Remove `-Plan` to update from main and
 add the providers in one run.
 
 ```powershell
-.\install.ps1 -Profile agent_windows -AgentTool claude,antigravity -Plan
+.\install.ps1 -Profile agent_windows -Claude -Antigravity -Plan
 ```
 
 After setup, run `basaltw doctor` and `basaltw doctor --skills` in a fresh

@@ -33,9 +33,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $state.Source
 
 Native Windows reruns reuse saved tool selections and update source by default.
 `-Resume` remains available to require an existing saved installation.
-Explicit runtime, game-tool and desktop
-switches update those selections; `-AgentTool` adds providers to the saved list.
-For example, append `-Go -AgentTool claude` to add Go and Claude while
+Explicit runtime, game-tool and desktop switches update those selections.
+For example, append `-Go -Claude` to the installer to add Go and Claude while
 retaining existing providers. Add `-Plan` to preview the merged selections
 without writes. Selected bundles continue to supply their dependencies;
 selected host tools receive available updates and provider logins are retained.
@@ -61,6 +60,7 @@ basaltw doctor --json
 basaltw doctor --skills --json
 basaltw storage
 basaltw refresh --dry-run
+basaltw refresh --claude --antigravity --dry-run
 basaltw refresh
 basaltw refresh --skip-winget-upgrade
 basaltw refresh --godot
@@ -103,6 +103,7 @@ require UAC. Run a regular refresh to apply available WinGet upgrades.
 login startup. `--no-reboot` defers required Windows reboots. These options are
 not saved for subsequent runs. A source-update
 opt-out cannot be combined with an explicit source version.
+`--codex`, `--claude`, `--opencode` and `--antigravity` add coding providers.
 `--game-dev`, `--shader-tools`, `--godot`, `--sunshine`, `--node-versions`,
 `--av-tools`, `--imagemagick`, `--renderdoc`, `--obs-studio`, `--jq` and
 `--storage-drive F:` (or `--storage-root PATH`) can add saved selections;
@@ -116,7 +117,7 @@ The CLI reports setup failures through its exit code, including restart needs.
 native Windows application/task interface. Linux controller, server and agent
 subcommands remain unavailable on Windows.
 `refresh`/`info`/`doctor` require the pinned installation created by
-`install.ps1 -Profile agent_windows -AgentTool PROVIDER`. Existing
+`install.ps1 -Profile agent_windows` with at least one provider switch. Existing
 PCs missing the launcher or a new CLI switch can use the
 [current installer download](windows-install.md#install) with
 `-Profile agent_windows` and the desired installer switches. Existing

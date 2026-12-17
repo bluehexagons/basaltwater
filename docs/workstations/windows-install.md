@@ -9,11 +9,11 @@ tools, plus space for projects and dependencies. This invocation adds Node.js
 LTS and Python/uv to the [default tool set](windows.md).
 
 ```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/bluehexagons/basaltwater/main/install.ps1))) -Profile agent_windows -AgentTool codex -Node -Python
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/bluehexagons/basaltwater/main/install.ps1))) -Profile agent_windows -Codex -Node -Python
 ```
 
-To add providers on the first run, replace `-AgentTool codex` with one list,
-such as `-AgentTool claude,antigravity`.
+Choose one or more providers with `-Codex`, `-Claude`, `-OpenCode` and
+`-Antigravity`. For example, replace `-Codex` with `-Claude -Antigravity`.
 
 Append optional flags to the same command:
 
@@ -76,7 +76,7 @@ UAC; account tooling and provider logins remain with the intended account.
 CI runner registration and managed build-host setup use their existing flags.
 
 To add coding providers while keeping existing selections, preview
-`basaltw.exe refresh --agent-tool claude,antigravity --dry-run` and omit
+`basaltw refresh --claude --antigravity --dry-run` and omit
 `--dry-run` to apply. See [tool selection](windows-tool-selection.md)
 for older launchers and provider sign-in.
 

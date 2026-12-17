@@ -93,8 +93,11 @@ Refresh options:
   --skip-winget-upgrade  Skip winget upgrade --all for this run
   --no-restart-t3      Skip the T3 Code start/restart after setup
   --no-reboot          Report required Windows reboots without rebooting
-  --agent-tool LIST Add codex, claude, opencode or antigravity to saved tools
-                    Repeat or separate with commas (claude,antigravity)
+  --codex           Add Codex CLI
+  --claude          Add Claude Code
+  --opencode        Add OpenCode
+  --antigravity     Add Google Antigravity CLI
+  --agent-tool LIST Deprecated comma-separated provider list
   --game-dev        Add native game build tools, Python, Go and fnm
   --shader-tools    Add Vulkan SDK shader validation
   --godot           Add the standard Godot editor/CLI
@@ -527,6 +530,10 @@ Tokens do not prove semantic or scene validity. Input without a token keeps its 
         if ($option -eq '--no-update-source') {
             $forward = @($forward | Where-Object { $_ -ne '-UpdateSource' })
             $forward += '-NoUpdateSource'
+            continue
+        }
+        if ($option -in @('--codex','--claude','--opencode','--antigravity')) {
+            $providers += $option.Substring(2).ToLowerInvariant()
             continue
         }
         if ($switches.ContainsKey($option)) { $forward += $switches[$option]; continue }

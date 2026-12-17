@@ -39,7 +39,11 @@ param(
     [switch]$SkipWingetUpgrade,
     [switch]$NoRestartT3,
     [switch]$NoReboot,
-    [switch]$Resume
+    [switch]$Resume,
+    [switch]$Codex,
+    [switch]$Claude,
+    [switch]$OpenCode,
+    [switch]$Antigravity
 )
 
 function Invoke-InstallerScriptBlock([string]$Text, [Collections.IDictionary]$Options) {
@@ -501,7 +505,13 @@ try {
     } elseif (($CIAllowedUser.Count -or $CIRegisterWithGh -or $CIRegistrationTokenFile -or $CIPromptToken) -and -not $Resume) {
         throw 'CI options require CIRepository or CIOrganization'
     }
-    $agentTools = @()
+    # Use the existing saved list across installer versions and PowerShell handoffs.
+    $agentTools = @(
+        if ($Codex) { 'codex' }
+        if ($Claude) { 'claude' }
+        if ($OpenCode) { 'opencode' }
+        if ($Antigravity) { 'antigravity' }
+    )
     foreach ($selection in $AgentTool) {
         foreach ($tool in $selection.Split(',') | ForEach-Object { $_.Trim().ToLowerInvariant() }) {
             if ($tool -notin @('gh', 'codex', 'claude', 'opencode', 'antigravity')) {
@@ -510,12 +520,14 @@ try {
             $agentTools += $tool
         }
     }
+    $toolsRequested = $agentTools.Count -gt 0
     if ($Profile -eq 'agent_windows') {
-        $agentTools = @(@('gh') + $agentTools | Select-Object -Unique)
+        $agentTools = @('gh') + $agentTools
         if (-not $Resume -and -not @($agentTools | Where-Object { $_ -in @('codex', 'claude', 'opencode', 'antigravity') }).Count) {
-            throw 'Agent setup requires -AgentTool codex, claude, opencode, or antigravity; no provider is selected by default.'
+            throw 'Select -Codex, -Claude, -OpenCode or -Antigravity. The legacy form requires -AgentTool followed by a provider name.'
         }
     }
+    $agentTools = @($agentTools | Select-Object -Unique)
     if ($Plan) {
         if ($Resume -and -not (Test-Path -LiteralPath $statePath)) {
             throw "No saved $Profile setup is available to resume"
@@ -532,7 +544,7 @@ try {
             if ($Resume) {
                 $preview = Read-State
                 $planSource = $preview.Source
-                if ($PSBoundParameters.ContainsKey('AgentTool')) {
+                if ($toolsRequested) {
                     $agentTools = @(@($preview.AgentTool) + $agentTools | Select-Object -Unique)
                 } else { $agentTools = @($preview.AgentTool) }
                 foreach ($option in $nativeSelections) {
@@ -593,7 +605,7 @@ try {
             $Node = $preview.Node
             $Python = $preview.Python
             $Go = $preview.Go
-            if ($PSBoundParameters.ContainsKey('AgentTool')) {
+            if ($toolsRequested) {
                 $agentTools = @(@($preview.AgentTool) + $agentTools | Select-Object -Unique)
             } else { $agentTools = @($preview.AgentTool) }
             $BuildServer = $preview.BuildServer
@@ -694,7 +706,7 @@ try {
         }
         if ($storageSelected) { $state.StorageRoot = $StorageRoot }
     }
-    if ($PSBoundParameters.ContainsKey('AgentTool')) {
+    if ($toolsRequested) {
         $state.AgentTool = @(@($state.AgentTool) + $agentTools | Select-Object -Unique)
     }
     $resolved = @{ Revision = $state.Revision; Source = $state.Source }

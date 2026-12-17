@@ -71,6 +71,9 @@ try {
     Assert-True ($LASTEXITCODE -eq 0 -and $version -match 'native Windows') 'Unqualified basaltw command was blocked by script execution policy'
     $help = & $launcher | Out-String
     Assert-True ($LASTEXITCODE -eq 0 -and $help -match 'refresh' -and $help -match '--godot') 'CLI help failed without saved state'
+    foreach ($flag in @('--codex', '--claude', '--opencode', '--antigravity')) {
+        Assert-True ($help.Contains($flag)) "Refresh help omitted $flag"
+    }
     Assert-Throws { Invoke-NativeCli @('refresh', '--unknown') } 'Unsupported refresh option'
     Assert-Throws { Invoke-NativeCli @('refresh', '--agent-tool') } 'Missing value'
     Assert-Throws { Invoke-NativeCli @('refresh', '--agent-tool', 'claude,,codex') } 'Choose codex'
@@ -343,7 +346,7 @@ exit ([int]$env:BASALTWATER_TEST_EXIT)
     $env:BASALTWATER_TEST_EXIT = '0'
     $before = (Get-FileHash -LiteralPath $statePath).Hash
     $code = Invoke-NativeCli @('refresh', '--dry-run', '--game-dev', '--shader-tools', '--godot', '--sunshine',
-        '--agent-tool', 'Claude, antigravity', '--agent-tool', 'claude',
+        '--claude', '--antigravity', '--agent-tool', 'Claude, antigravity', '--agent-tool', 'claude',
         '--node-versions', '--storage-root', 'F:\cache with spaces & punctuation', '--channel', 'dev', '--version', 'main')
     $forwarded = Get-Content -LiteralPath $env:BASALTWATER_TEST_CAPTURE -Raw | ConvertFrom-Json
     Assert-True ($code -eq 0 -and $forwarded.Resume -and $forwarded.UpdateSource -and $forwarded.Plan -and
@@ -361,7 +364,7 @@ exit ([int]$env:BASALTWATER_TEST_EXIT)
     $forwarded = Get-Content -LiteralPath $env:BASALTWATER_TEST_CAPTURE -Raw | ConvertFrom-Json
     Assert-True ($code -eq 0 -and $forwarded.StorageRoot -eq $trailingRoot.TrimEnd('\')) 'Refresh changed a storage path across native argument forwarding'
     # Exercise the actual cmd -> PowerShell -> installer argument boundary too.
-    & $launcher refresh --wait --agent-tool 'claude,antigravity' --storage-root 'F:\cache with spaces & punctuation' | Out-Null
+    & $launcher refresh --wait --claude --antigravity --storage-root 'F:\cache with spaces & punctuation' | Out-Null
     Assert-True ($LASTEXITCODE -eq 0) 'Installed refresh launcher failed'
     $forwarded = Get-Content -LiteralPath $env:BASALTWATER_TEST_CAPTURE -Raw | ConvertFrom-Json
     Assert-True ($forwarded.StorageRoot -eq 'F:\cache with spaces & punctuation') 'Installed launcher split the storage argument'
@@ -372,6 +375,7 @@ exit ([int]$env:BASALTWATER_TEST_EXIT)
     Set-Content -LiteralPath (Join-Path $refreshSource 'windows\AgentWorkstation.Common.ps1') -Value '# fixture'
     Set-Content -LiteralPath (Join-Path $refreshSource 'windows\Refresh.Common.ps1') -Value @'
 function Start-NativeRefresh($Saved, $Source, $Arguments) {
+    $Arguments | ConvertTo-Json | Set-Content -LiteralPath $env:BASALTWATER_TEST_CAPTURE -Encoding UTF8
     return [pscustomobject]@{ Id = 'fixture'; Status = 'queued'; StatusCommand = 'status fixture'; LogsCommand = 'logs fixture' }
 }
 function Watch-NativeRefresh($Id) { Write-Host 'fixture live setup output'; return 23 }
@@ -382,10 +386,12 @@ function Watch-NativeRefresh($Id) { Write-Host 'fixture live setup output'; retu
         Assert-True ($LASTEXITCODE -eq 23 -and $output -match 'fixture live setup output') 'Default refresh did not follow output or propagate the result'
         $output = & $launcher refresh --detach | Out-String
         Assert-True ($LASTEXITCODE -eq 0 -and $output -notmatch 'fixture live setup output' -and $output -match 'queued') 'Explicit detachment waited or lost submission status'
-        $output = & $launcher refresh --detach --json | Out-String
+        $output = & (Join-Path $bin 'basaltw.exe') refresh --codex --claude --opencode --antigravity --claude --detach --json | Out-String
         $submitted = $output | ConvertFrom-Json
         Assert-True ($LASTEXITCODE -eq 0 -and $submitted.ok -and $submitted.job.id -eq 'fixture' -and
             $submitted.job.state -eq 'queued') 'Refresh machine submission lost the queued job handle'
+        $forwarded = Get-Content -LiteralPath $env:BASALTWATER_TEST_CAPTURE -Raw | ConvertFrom-Json
+        Assert-True (($forwarded -join ' ') -ceq '-Profile agent_windows -Resume -UpdateSource -AgentTool codex,claude,opencode,antigravity') 'Detached provider switches changed the worker arguments'
         $output = & $launcher refresh --follow fixture | Out-String
         Assert-True ($LASTEXITCODE -eq 23 -and $output -match 'fixture live setup output') 'Existing-job follow lost output or result'
     } finally { Set-Content -LiteralPath $receiptPath -Value $receiptText -Encoding UTF8 }
