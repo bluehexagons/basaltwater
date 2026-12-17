@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 from contextlib import ExitStack
+import copy
 import http.client
 import re
 from http.server import ThreadingHTTPServer
@@ -296,24 +297,54 @@ class PanelDevelopmentTests(unittest.TestCase):
 
     def test_obsolete_admin_submission_cannot_create_a_request(self) -> None:
         self.serve()
+        before = copy.deepcopy(self.scenario.data["requests"])
         self.assertEqual(self.request("/actions/admin", {"csrf": self.state.csrf_token, "action": "reboot"})[0], 404)
         self.assertEqual(self.request("/admin?action=reboot")[0], 400)
-        self.assertEqual(self.scenario.data["requests"], [])
+        self.assertEqual(self.scenario.data["requests"], before)
 
     def test_integrated_action_review_submits_once_through_production_handler(self) -> None:
         self.serve()
+        before = copy.deepcopy(self.scenario.data["requests"])
         path = "/approvals/admin/reboot"
         self.assertIn('href="' + path + '"', self.request("/admin")[2])
         status, _, body = self.request(path)
         self.assertEqual(status, 200)
         self.assertIn("In 5 seconds", body)
-        self.assertEqual(self.scenario.data["requests"], [])
+        self.assertEqual(self.scenario.data["requests"], before)
         fields = {"ticket": re.search(r'name="ticket" value="([^"]+)"', body)[1], "variant": "reboot", "decision": "approve"}
         status, headers, _ = self.request(path, fields, headers={"Origin": self.settings["url"]})
         self.assertEqual(status, 303)
         self.assertIn("dispatched", self.request(headers["Location"])[2])
         self.assertEqual(self.request(path, fields, headers={"Origin": self.settings["url"]})[0], 409)
-        self.assertEqual(len(self.scenario.data["requests"]), 1)
+        new, *original = self.scenario.data["requests"]
+        self.assertEqual(new["plan"]["operation"], "admin.run")
+        self.assertEqual(original, before)
+
+    def test_integrated_script_review_exposes_logs_and_requires_a_separate_stop_token(self) -> None:
+        self.serve()
+        script, = self.scenario.data["requests"]
+        path = "/requests/" + script["id"]
+        origin = {"Origin": self.settings["url"]}
+        status, _, review = self.request(path)
+        self.assertEqual(status, 200)
+        self.assertIn("Exact script source", review)
+        form = review[review.index('<form class="approval-buttons"'):]
+        approve_token = re.search(r'name="csrf" value="([^"]+)"', form)[1]
+        fields = {"csrf": approve_token, "digest": script["digest"], "decision": "approve"}
+        self.assertEqual(self.request(path, fields, headers=origin)[0], 303)
+        status, headers, output = self.request(path + "/log")
+        self.assertEqual((status, headers["Refresh"]), (200, "5"))
+        self.assertIn("Reading archive metadata", output)
+        self.assertIn("Checking the sample archive", output)
+        status, headers, data = self.request(path + "/log.txt")
+        self.assertEqual(status, 200)
+        self.assertTrue(headers["Content-Disposition"].startswith("attachment;"))
+        self.assertEqual(data, "Reading archive metadata\n")
+        self.assertEqual(self.request(path + "/stop", {"csrf": approve_token, "stop": "1"}, headers=origin)[0], 409)
+        form = output[output.index('<form class="approval-buttons"'):]
+        stop_token = re.search(r'name="csrf" value="([^"]+)"', form)[1]
+        self.assertEqual(self.request(path + "/stop", {"csrf": stop_token, "stop": "1"}, headers=origin)[0], 303)
+        self.assertIn("The job was stopped on request.", self.request(path)[2])
 
     def test_integrated_request_review_can_decide_a_simulated_routine(self) -> None:
         self.serve()

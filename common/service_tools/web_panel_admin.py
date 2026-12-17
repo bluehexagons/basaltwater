@@ -202,21 +202,21 @@ def _privilege_requests(snapshot: dict, csrf: str, approval_url: str | None) -> 
         actions = f'<a class="refresh-link" href="{escape(url, quote=True)}" target="_blank" rel="noopener noreferrer">Review exact action ↗</a>' if url else ''
         identifier = record.get('id')
         execution = record.get('execution')
+        job = execution.get('job') if isinstance(execution, dict) else None
         if approval_url == "/approvals" and isinstance(identifier, str) and ID_PATTERN.fullmatch(identifier):
             actions = f'<a class="refresh-link" href="/requests/{identifier}">Review exact action</a>'
-            if operation in JOB_OPERATIONS and isinstance(execution, dict) and execution.get("job"):
+            if operation in JOB_OPERATIONS and isinstance(job, dict):
                 actions += f'<a class="refresh-link" href="/requests/{identifier}/log">View output</a>'
         if status in {'pending', 'approved', 'awaiting_controller'} and isinstance(identifier, str) and ID_PATTERN.fullmatch(identifier):
             actions += f'<form method="post" action="/actions/admin/cancel">{csrf}<input type="hidden" name="id" value="{identifier}"><button>Cancel request</button></form>'
         detail = ''
         if isinstance(execution, dict) and status not in _ACTIVE:
-            failure = execution.get('failure')
-            outcome = JOB_FAILURES.get(failure, str(failure)) if failure else 'Execution finished'
-            exit_code = execution.get('exit_code')
-            detail = '<p class="event-meta">' + escape(outcome)
-            if exit_code is not None:
-                detail += ' · Exit code ' + escape(str(exit_code))
-            detail += '</p>'
+            outcome = str(execution.get('failure') or 'Execution finished')
+            if isinstance(job, dict):
+                outcome = JOB_FAILURES.get(outcome, outcome)
+            exit_code = execution.get('exit_code', 'Unavailable')
+            exit_label = '' if exit_code is None and isinstance(job, dict) else 'Exit code: ' + escape(str(exit_code)) + ' · '
+            detail = '<p class="event-meta">' + exit_label + escape(outcome) + '</p>'
         rows.append((status, f'<li><div class="event-head"><strong>{escape(title)}</strong><span class="badge {tone}">{escape(status)}</span></div><p class="event-meta">Requested {_timestamp(record.get("created"))} · Approval expires {_timestamp(record.get("expires"))}</p>{detail}<div class="admin-request-actions">{actions}</div></li>'))
     if not rows:
         return content + '<p class="empty">No privilege requests for this panel account.</p></section>'
