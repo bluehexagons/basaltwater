@@ -784,6 +784,71 @@ class AgentModelsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no google route"):
             self._recommend(provider="google")
 
+    def test_t3_antigravity_catalog_can_select_an_exact_provider_instance(self) -> None:
+        personal = {
+            "driverKind": "antigravity", "canRunChildTask": True, "providerInstanceId": "antigravity",
+            "models": [{"id": "gemini-4-neon", "options": [{"id": "thought_level", "values": ["high"]}]}],
+        }
+        workspace = {
+            "driverKind": "antigravity", "canRunChildTask": True, "providerInstanceId": "antigravity-workspace",
+            "models": [{"id": "gemini-4-carbon", "options": [{"id": "thought_level", "values": ["high"]}]}],
+        }
+        self._write(self.available_path, {"providers": [personal, workspace]})
+        with self.assertRaisesRegex(ValueError, "--provider-instance"):
+            self._recommend("coding", provider="google")
+        parser = argparse.ArgumentParser()
+        add_agent_subparser(parser.add_subparsers(dest="command"))
+        args = parser.parse_args(["agent", "models", "recommend", str(self.repository), "coding",
+                                  "--available", str(self.available_path),
+                                  "--provider-instance", "antigravity-workspace"])
+        with patch("builtins.print") as output:
+            self.assertEqual(run_agent_command(args), 0)
+        result = json.loads(output.call_args.args[0])
+        self.assertEqual((result["provider"], result["selection"]["model"]), ("google", "gemini-4-carbon"))
+        with self.assertRaisesRegex(ValueError, "one child-capable"):
+            self._recommend("coding", provider="anthropic", provider_instance="antigravity-workspace")
+        workspace["canRunChildTask"] = False
+        self._write(self.available_path, {"providers": [personal, workspace]})
+        with self.assertRaisesRegex(ValueError, "one child-capable"):
+            self._recommend("coding", provider_instance="antigravity-workspace")
+        self._write(self.available_path, self.available)
+        with self.assertRaisesRegex(ValueError, "T3 capabilities"):
+            self._recommend("coding", provider_instance="antigravity-workspace")
+
+    def test_standalone_antigravity_catalog_uses_listed_gemini_slugs(self) -> None:
+        self.available_path.write_text(
+            "gemini-4-hydrogen-high      Gemini 4 Hydrogen (High)\n"
+            "gemini-4-hydrogen-medium    Gemini 4 Hydrogen (Medium)\n"
+            "gemini-4-neon-medium        Gemini 4 Neon (Medium)\n"
+            "\n"
+            "gemini-4-carbon-max         Gemini 4 Carbon (Max)\n"
+            "gemini-4-carbon             Gemini 4 Carbon\n"
+            "gemini-pro-orchestrator-neon  Orchestrator (Neon)\n"
+            "gemini-3.8-flash-high       Gemini 3.8 Flash (High)\n"
+            "claude-opus-5-5             Claude Opus 5.5\n",
+            encoding="utf-8",
+        )
+        parser = argparse.ArgumentParser()
+        add_agent_subparser(parser.add_subparsers(dest="command"))
+        args = parser.parse_args(["agent", "models", "recommend", str(self.repository), "classification",
+                                  "--agy-models", str(self.available_path)])
+        with patch("builtins.print") as output:
+            self.assertEqual(run_agent_command(args), 0)
+        result = json.loads(output.call_args.args[0])
+        self.assertEqual(result["provider"], "google")
+        self.assertEqual((result["selection"]["model"], result["selection"]["effort"]),
+                         ("gemini-4-hydrogen", "medium"))
+        self.assertEqual(result["uncatalogued_models"], ["gemini-3.8-flash", "gemini-pro-orchestrator-neon"])
+        self.assertIsNone(self._recommend("coding", agy_models=True)["selection"])
+        with self.assertRaisesRegex(ValueError, "Google provider"):
+            self._recommend(agy_models=True, provider="anthropic")
+        for content in ("", "Error: Please sign in to view available models.\n", "gemini-4-hydrogen-medium\n"):
+            with self.subTest(content=content):
+                self.available_path.write_text(content, encoding="utf-8")
+                with patch("builtins.print") as output:
+                    self.assertEqual(run_agent_command(args), 2)
+                self.assertEqual(json.loads(output.call_args.args[0])["issue"], "invalid_input")
+
 
 if __name__ == "__main__":
     unittest.main()

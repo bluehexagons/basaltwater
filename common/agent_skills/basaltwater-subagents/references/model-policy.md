@@ -23,12 +23,29 @@ Supply the active worker interface's inventory. For example
 ```
 
 A representative Codex `models_cache.json` also works. For standalone
-Antigravity, use `agy models` and the `/model` picker to build a flat inventory
-with base IDs and their supported efforts listed separately. For T3 pass the
-JSON result from `orchestrator_capabilities`. When multiple Codex, Claude, or
-Antigravity providers can run children, or a list mixes their IDs, pass
-`--provider openai`, `--provider anthropic`, or `--provider google`. Check for truncated results and
-the reviewed options: Codex `reasoningEffort` with `serviceTier` `default`,
+Antigravity, capture model slugs from the active CLI in a private temporary
+file.
+
+```bash
+(
+  inventory=$(mktemp) || exit
+  trap 'rm -f -- "$inventory"' EXIT
+  agy models > "$inventory" &&
+    basaltw agent models recommend ~/repos/PROJECT review --agy-models "$inventory" --json
+)
+```
+
+`--agy-models` selects Google and uses the efforts in the listed Gemini
+slugs. For a native run, use the corresponding slug with `agy --model`,
+such as `gemini-4-carbon-high`, and record the base ID and effort separately.
+
+For T3 pass the JSON result from `orchestrator_capabilities`. When multiple
+Codex, Claude, or Antigravity providers can run children, or a list mixes their
+IDs, pass `--provider openai`, `--provider anthropic`, or `--provider google`.
+When several instances use the same driver, pass
+`--provider-instance INSTANCE_ID` with the exact `providerInstanceId` from
+the intended instance. Check for truncated results and the reviewed options:
+Codex `reasoningEffort` with `serviceTier` `default`,
 Claude `effort` with `fastMode` `false`, or Antigravity `thought_level` (no
 separate service-tier option). Partner models such as Claude IDs inside a T3
 Antigravity catalog are skipped when `provider` is `google`; `--provider

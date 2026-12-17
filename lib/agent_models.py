@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Iterator, NamedTuple
 
 from lib.agent_workspace import primary_agent_repository
-from lib.atomic_io import read_json_file, write_json_atomic
+from lib.atomic_io import read_json_file, read_regular_file, write_json_atomic
 from lib.tool_results import add_json_option, exception_issue, failure, success, write_result
 from lib.types import JSONDict
 from lib.validation import validate_filesystem_path
@@ -67,6 +67,7 @@ _T3_PROVIDER = {provider.t3_driver: name for name, provider in _PROVIDERS.items(
 _GUIDANCE = ("brief", "guided")
 _OUTCOMES = ("accepted", "reworked", "failed")
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}\Z")
+_AGY_SLUG = re.compile(r"[a-z0-9][a-z0-9._-]{0,127}\Z")
 _TEMPLATE = Path(__file__).resolve().parents[1] / "common/agent_skills/basaltwater-subagents/assets/agent-models.json"
 _MAX_BYTES = 2 * 1024 * 1024
 
@@ -327,15 +328,16 @@ def report_model_outcomes(repository: str) -> list[JSONDict]:
             for key, group in sorted(groups.items())]
 
 
-def _t3_catalog(providers: object, provider: str | None) -> tuple[object, str]:
+def _t3_catalog(providers: object, provider: str | None, instance: str | None) -> tuple[object, str]:
     if not isinstance(providers, list) or any(not isinstance(item, dict) for item in providers):
         raise ValueError("Invalid T3 provider inventory")
     runnable = [item for item in providers
                 if _known(item.get("driverKind"), _T3_PROVIDER) and item.get("canRunChildTask") is True
-                and provider in (None, _T3_PROVIDER[item["driverKind"]])]
+                and provider in (None, _T3_PROVIDER[item["driverKind"]])
+                and (instance is None or item.get("providerInstanceId") == instance)]
     if len(runnable) != 1:
         raise ValueError("Expected one child-capable T3 Codex, Claude, or Antigravity provider; pass --provider "
-                         "or scope the inventory to the intended instance")
+                         "or --provider-instance to match the intended instance")
     return runnable[0].get("models"), _T3_PROVIDER[runnable[0]["driverKind"]]
 
 
@@ -365,13 +367,15 @@ def _t3_efforts(model: JSONDict, provider: str) -> list[str]:
     return [effort for effort in choices.get(settings.t3_effort, []) if isinstance(effort, str)]
 
 
-def _available(path: str, provider: str | None = None) -> tuple[dict[str, list[str]], str | None]:
+def _available(path: str, provider: str | None, instance: str | None) -> tuple[dict[str, list[str]], str | None]:
     """Read a session inventory, T3 capabilities, or Codex's model-selector cache."""
     value = read_json_file(os.path.abspath(os.path.expanduser(path)), max_bytes=4 * 1024 * 1024)
     t3_provider = None
     if isinstance(value, dict) and "models" not in value and "providers" in value:
-        models, t3_provider = _t3_catalog(value["providers"], provider)
+        models, t3_provider = _t3_catalog(value["providers"], provider, instance)
     else:
+        if instance is not None:
+            raise ValueError("--provider-instance requires a T3 capabilities inventory")
         models = value.get("models") if isinstance(value, dict) else value
     if not isinstance(models, list) or len(models) > 100:
         raise ValueError("Available models must be a list or an object containing models")
@@ -401,9 +405,35 @@ def _inventory_provider(policy: JSONDict, available: dict[str, list[str]]) -> st
     return next(iter(matched), None)
 
 
+def _agy_catalog(path: str) -> dict[str, list[str]]:
+    """Convert the slugs in `agy models` stdout into base IDs and available efforts."""
+    contents = read_regular_file(os.path.abspath(os.path.expanduser(path)),
+                                 max_bytes=256 * 1024, label="Antigravity model inventory")
+    catalog: dict[str, list[str]] = {}
+    efforts = _PROVIDERS["google"].efforts
+    for line in contents.decode("utf-8").splitlines():
+        if not line.strip():
+            continue
+        fields = line.split(maxsplit=1)
+        if len(fields) != 2 or not _AGY_SLUG.fullmatch(fields[0]):
+            raise ValueError("Expected model slugs and labels from agy models stdout")
+        slug = fields[0]
+        model, _, effort = slug.rpartition("-")
+        if model.startswith("gemini-") and effort in (*efforts, "max"):
+            supported = catalog.setdefault(model, [])
+            if effort in efforts and effort not in supported:
+                supported.append(effort)
+        else:
+            catalog.setdefault(slug, [])
+    if not catalog:
+        raise ValueError("Empty Antigravity model inventory; check that agy models succeeded")
+    return catalog
+
+
 def recommend_agent_model(
     repository: str, task: str, available_path: str, *, provider: str | None = None,
     premium_reason: str = "", guidance: str | None = None, today: date | None = None,
+    agy_models: bool = False, provider_instance: str | None = None,
 ) -> JSONDict:
     """Choose from current capabilities using fresh project evidence and costs."""
     policy, runs = _policy_and_runs(repository)
@@ -414,11 +444,20 @@ def recommend_agent_model(
         _validate_guidance({"guidance": guidance})
     if provider is not None and not _known(provider, _PROVIDERS):
         raise ValueError("Expected an openai, anthropic, or google provider")
+    if provider_instance is not None:
+        _name(provider_instance, "T3 provider instance ID")
     if (not isinstance(premium_reason, str) or len(premium_reason) > 500
             or any(ord(char) < 32 for char in premium_reason)):
         raise ValueError("Invalid premium model justification")
-    available, t3_provider = _available(available_path, provider)
-    provider = provider or t3_provider or _inventory_provider(policy, available)
+    if agy_models:
+        if provider not in (None, "google"):
+            raise ValueError("--agy-models requires the Google provider")
+        if provider_instance is not None:
+            raise ValueError("--provider-instance requires a T3 capabilities inventory")
+        available, provider = _agy_catalog(available_path), "google"
+    else:
+        available, inventory_provider = _available(available_path, provider, provider_instance)
+        provider = provider or inventory_provider or _inventory_provider(policy, available)
     rule = policy["tasks"][task]
     route = _task_route(rule, provider) if provider else None
     if provider and route is None:
@@ -511,10 +550,15 @@ def add_models_parser(commands: argparse._SubParsersAction) -> None:
         add_json_option(command, default=True)
         if action == "recommend":
             command.add_argument("task", metavar="TASK_CLASS")
-            command.add_argument("--available", required=True, metavar="JSON_FILE",
-                                 help="Session model inventory, T3 capabilities, or Codex model cache")
+            inventory = command.add_mutually_exclusive_group(required=True)
+            inventory.add_argument("--available", metavar="JSON_FILE",
+                                   help="Session model inventory, T3 capabilities, or Codex model cache")
+            inventory.add_argument("--agy-models", metavar="TEXT_FILE",
+                                   help="Captured stdout from a successful agy models command")
             command.add_argument("--provider", choices=tuple(_PROVIDERS),
                                  help="Catalog and task route to use; required for a mixed inventory")
+            command.add_argument("--provider-instance", metavar="INSTANCE_ID",
+                                 help="Select an exact providerInstanceId from T3 capabilities")
             command.add_argument("--premium-reason", "--astra-reason", dest="premium_reason", default="",
                                  metavar="JUSTIFICATION", help="Allow OpenAI Astra or Claude Fable")
             command.add_argument("--guidance", choices=_GUIDANCE,
@@ -534,8 +578,12 @@ def run_models_command(args: argparse.Namespace) -> int:
         if args.agent_models_command == "init":
             result = init_model_policy(args.repository)
         elif args.agent_models_command == "recommend":
-            result = recommend_agent_model(args.repository, args.task, args.available, provider=args.provider,
-                                           premium_reason=args.premium_reason, guidance=args.guidance)
+            native_catalog = args.agy_models is not None
+            result = recommend_agent_model(
+                args.repository, args.task, args.agy_models if native_catalog else args.available,
+                provider=args.provider, premium_reason=args.premium_reason, guidance=args.guidance,
+                agy_models=native_catalog, provider_instance=args.provider_instance,
+            )
         elif args.agent_models_command == "record":
             result = record_model_outcome(args.repository, vars(args))
         else:

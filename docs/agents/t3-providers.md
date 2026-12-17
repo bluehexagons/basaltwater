@@ -239,6 +239,11 @@ directory junctions for the two skill folders and copies the four config
 files). It does not link `~/.gemini/config/hooks.json` or
 `~/.gemini/antigravity-cli/settings.json`.
 
+- **Rules**. Use `~/.gemini/AGENTS.md` or `~/.gemini/GEMINI.md` for global
+  rules shared with T3. The global rule files and folders under
+  `~/.gemini/config` stay outside T3's shared rules. Use the repository's
+  `AGENTS.md` or `.agents/rules/` for project rules.
+  [T3 profile setup](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/server/src/provider/antigravityAuthSupport.ts#L286-L317)
 - **Skill manifests**: `basaltw agent manifest . --capability skills --json`
   reports `antigravity_manifest_present` for `~/.gemini/config/skills.json`.
   Remove or trim an unneeded legacy `skills.json` if it shadows

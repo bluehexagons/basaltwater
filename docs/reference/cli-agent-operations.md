@@ -97,9 +97,13 @@ primary checkout and refuses to overwrite existing policies. `recommend
 REPOSITORY TASK_CLASS --available JSON_FILE` intersects current session
 capabilities with verified project rates and reviewed results. Inspect
 `selection.guidance` for briefing depth and `price_band` for the rate used.
-The selector never launches a worker. `--provider openai|anthropic|google`
-picks the catalog and task route. Supply it for an inventory matching several
-providers. OpenAI Astra and Claude Fable require `--premium-reason JUSTIFICATION`
+For standalone Antigravity use `--agy-models TEXT_FILE` with stdout from
+a successful `agy models` command in place of `--available`. The selector
+never launches a worker. `--provider openai|anthropic|google` picks the catalog
+and task route. Supply it for an inventory matching several providers. With
+T3 capabilities JSON, `--provider-instance INSTANCE_ID` selects the exact
+`providerInstanceId` when several instances share a driver.
+OpenAI Astra and Claude Fable require `--premium-reason JUSTIFICATION`
 (formerly `--astra-reason`). The selector uses reviewed efforts through `xhigh`
 and Standard service where the provider exposes a choice. No match returns
 nonzero with a null selection.
