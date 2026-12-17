@@ -43,8 +43,16 @@ public class HealthProbeFixture {
             Console.WriteLine("llvm-symbolizer\nLLVM (http://llvm.org/):\n  LLVM version 23.1.7\nprivate build info");
             return 0;
         }
-        if (mode == "agy" || mode == "agy-invalid") {
+        if (mode != null && mode.StartsWith("agy")) {
             if (Environment.GetEnvironmentVariable("AGY_CLI_DISABLE_AUTO_UPDATE") != "true") return 24;
+            if (args[0] == "acp") {
+                if (args.Length != 2 || args[1] != "--help") return 25;
+                Console.Error.WriteLine("private ACP help");
+                return mode == "agy-no-acp" ? 23 : 0;
+            }
+            if (mode == "agy-old") { Console.WriteLine("1.5.0"); return 0; }
+            if (mode == "agy-t3") { Console.WriteLine("agy_acp_server_1.5.1"); return 0; }
+            if (mode == "agy-no-acp") { Console.WriteLine("1.5.32"); return 0; }
             Console.WriteLine(mode == "agy" ? "agy 1.5.27" : "private vendor output");
             return 0;
         }
@@ -143,6 +151,18 @@ public class HealthProbeFixture {
     $env:BASALTWATER_HEALTH_FIXTURE_MODE = 'agy-invalid'
     $result = Invoke-NativeHealthProbe $fixture -Provider antigravity
     Assert-True ($result.State -eq 'failed' -and $result.Detail -notmatch 'private') 'Antigravity doctor published unrecognized version output'
+    $env:BASALTWATER_HEALTH_FIXTURE_MODE = 'agy-old'
+    Assert-True ((Get-NativeAntigravityHealth $fixture).State -eq 'ok') 'Standalone agy required T3 compatibility'
+    $result = Get-NativeAntigravityHealth $fixture -ForT3
+    Assert-True ($result.State -eq 'failed' -and $result.Detail -match '1\.5\.1') 'T3 accepted an older restricted agy'
+    $env:BASALTWATER_HEALTH_FIXTURE_MODE = 'agy-t3'
+    $result = Get-NativeAntigravityHealth $fixture -ForT3
+    Assert-True ($result.State -eq 'ok' -and $result.Detail -match '1\.5\.1.*ACP help available' -and
+        $result.Detail -notmatch 'private') 'T3 rejected the first supported agy or leaked help output'
+    $env:BASALTWATER_HEALTH_FIXTURE_MODE = 'agy-no-acp'
+    $result = Get-NativeAntigravityHealth $fixture -ForT3
+    Assert-True ($result.State -eq 'failed' -and $result.Detail -match 'acp --help' -and
+        $result.Detail -notmatch 'private') 'T3 accepted an agy without ACP or leaked its help output'
     foreach ($provider in @('codex','claude','opencode')) {
         $env:BASALTWATER_HEALTH_FIXTURE_MODE = $provider
         Assert-True ((Invoke-NativeHealthProbe $fixture -Provider $provider).State -eq 'ok') "Current $provider banner failed"
@@ -411,6 +431,13 @@ public class HealthGuiFixture {
         $report = Get-NativeWorkstationHealth $minimal
         Assert-True ($report.Healthy -and @($report.Checks | Where-Object { $_.Name -in @('claude', 'node', 'npm') }).Count -eq 0 -and
             @($script:Probes | Where-Object { $_.Provider -eq 'antigravity' -and $_.Command -like '*\agy.exe' }).Count -eq 1) 'Antigravity-only health used the wrong executable or selected extra tools'
+        $minimal | Add-Member NoteProperty T3CodeDesktop $true
+        $minimal | Add-Member NoteProperty Source 'C:\fixture'
+        $script:Probes = @()
+        $report = Get-NativeWorkstationHealth $minimal
+        Assert-True ($report.Healthy -and @($script:Probes | Where-Object {
+            $_.Provider -eq 'antigravity' -and $_.Arguments -eq 'acp --help'
+        }).Count -eq 1) 'T3 doctor skipped the selected Antigravity ACP check'
         $minimal.AgentTool = @('gh', 'codex')
         $script:MissingNpm = $true
         $report = Get-NativeWorkstationHealth $minimal

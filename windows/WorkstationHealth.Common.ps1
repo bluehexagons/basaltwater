@@ -49,9 +49,9 @@ function Get-NativeHostOverrides([switch]$Go) {
 
 function Invoke-NativeHealthProbe {
     param([string]$Command,
-          [ValidateSet('--version', '-version', 'version', 'i', '--headless --version')][string]$Arguments = '--version',
+          [ValidateSet('--version', '-version', 'version', 'i', '--headless --version', 'acp --help')][string]$Arguments = '--version',
           [ValidateRange(1, 300)][int]$TimeoutSeconds = 30,
-          [switch]$RequireOutput, [switch]$LLVM,
+          [switch]$RequireOutput, [switch]$LLVM, [switch]$ForT3,
           [ValidateSet('codex','claude','opencode','antigravity')][string]$Provider)
     if (-not $Command) {
         return [pscustomobject]@{ State = 'missing'; Command = $null; Detail = 'Not found; open a fresh terminal or reconcile setup.' }
@@ -120,15 +120,30 @@ function Invoke-NativeHealthProbe {
                 $result.Detail = "Version probe exited with code $($process.ExitCode)."
             } else {
                 $version = $output.GetAwaiter().GetResult()
-                if ($Provider) {
+                if ($Arguments -eq 'acp --help') {
+                    # agy writes help to stderr. Like T3, check only the exit code.
+                    $result.State = 'ok'
+                    $result.Detail = 'ACP help exited successfully.'
+                } elseif ($Provider) {
                     $semver = '[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?'
                     $pattern = switch ($Provider) {
                         'codex' { "\Acodex-cli\s+v?($semver)\z" }
                         'claude' { "\Av?($semver)\s+\(Claude Code\)\z" }
                         'opencode' { '\A(?:opencode\s+)?v?(2\.[0-9]+\.[0-9]+)\z' }
-                        'antigravity' { "\A(?:(?:agy|antigravity(?: cli)?)\s+)?v?($semver)\z" }
+                        'antigravity' {
+                            if ($ForT3) { '\A(?:v|agy_acp_server_)?([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?)\z' }
+                            else { "\A(?:(?:agy|antigravity(?: cli)?)\s+)?(?:v|agy_acp_server_)?($semver)\z" }
+                        }
                     }
                     if ($version -match $pattern) {
+                        if ($Provider -eq 'antigravity' -and $ForT3) {
+                            $release = $null
+                            if (-not [version]::TryParse($Matches[1].Split('-')[0], [ref]$release) -or
+                                $release -lt [version]'1.5.1') {
+                                $result.Detail = 'T3 Code requires Antigravity 1.5.1 or newer. Update agy using its original installation method.'
+                                return $result
+                            }
+                        }
                         if ($Provider -eq 'opencode') {
                             $openCodeVersion = $null
                             if (-not [version]::TryParse($Matches[1], [ref]$openCodeVersion)) {
@@ -144,6 +159,8 @@ function Invoke-NativeHealthProbe {
                         $result.Detail = if ($Provider -eq 'antigravity') {
                             "Version $($Matches[1]); sign-in unverified."
                         } else { $version }
+                    } elseif ($Provider -eq 'antigravity' -and $ForT3) {
+                        $result.Detail = 'T3 Code cannot recognize this agy version. Check the executable on PATH and update Antigravity.'
                     } elseif ($Provider -eq 'opencode') {
                         $result.Detail = 'Expected stable OpenCode 2.x. Check for a legacy opencode-ai installation or a competing command on PATH.'
                     } else {
@@ -174,6 +191,19 @@ function Invoke-NativeHealthProbe {
         }
     }
     return $result
+}
+
+function Get-NativeAntigravityHealth {
+    param([string]$Command, [switch]$ForT3, [ValidateRange(1, 300)][int]$TimeoutSeconds = 30)
+    $check = Invoke-NativeHealthProbe $Command -Provider antigravity -TimeoutSeconds $TimeoutSeconds -ForT3:$ForT3
+    if ($ForT3 -and $check.State -eq 'ok') {
+        $acp = Invoke-NativeHealthProbe $Command -Provider antigravity -Arguments 'acp --help' -TimeoutSeconds $TimeoutSeconds
+        if ($acp.State -ne 'ok') {
+            $check.State = $acp.State
+            $check.Detail += ' T3 Code requires a working agy acp --help command. Check or update the selected executable.'
+        } else { $check.Detail += ' ACP help available.' }
+    }
+    return $check
 }
 
 function Get-NativePythonHealth {
@@ -271,7 +301,10 @@ function Get-NativeWorkstationHealth {
     }
     foreach ($name in $tools | Select-Object -Unique) {
         if ($name -in @('codex', 'claude', 'opencode', 'antigravity')) {
-            $check = Invoke-NativeHealthProbe (Get-NativeProviderCommand $name) -Provider $name -TimeoutSeconds $TimeoutSeconds
+            $command = Get-NativeProviderCommand $name
+            $check = if ($name -eq 'antigravity') {
+                Get-NativeAntigravityHealth $command -ForT3:(& $selected 'T3CodeDesktop') -TimeoutSeconds $TimeoutSeconds
+            } else { Invoke-NativeHealthProbe $command -Provider $name -TimeoutSeconds $TimeoutSeconds }
             $check | Add-Member -NotePropertyName Name -NotePropertyValue $name
             $checks.Add($check)
             continue

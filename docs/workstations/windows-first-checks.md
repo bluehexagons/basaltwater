@@ -42,8 +42,12 @@ version probes for WinGet, Git, Git Bash, GitHub CLI, PowerShell 7 and the
 selected providers and runtimes, including dependencies of the game bundle.
 Command-line tools must produce nonblank version output. Godot can use a GUI
 executable, so its headless version check also accepts a silent successful exit.
-The provider probes verify their version banners. OpenCode must report
-stable 2.x, which matches setup's package selection. The checks suppress
+The provider probes verify their version banners. OpenCode must report a
+stable 2.x release at least as recent as 2.2.6. When you select Antigravity
+and T3 Code together, setup and doctor also require a T3-compatible version
+banner (1.5.1 or newer) and a successful `agy acp --help` command. This checks
+for Agent Client Protocol support without starting a session. Update older
+copies through their original installation method. The checks suppress
 auto-updates in the Claude Code, OpenCode and Antigravity probe processes.
 It checks Node/npm for Codex and OpenCode even without explicit `-Node`, verifies
 that the selected `python.exe` reports Python 3.11 or newer (including working

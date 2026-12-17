@@ -208,9 +208,10 @@ function Invoke-NativeAntigravityInstaller {
     }
 }
 
-function Ensure-NativeAntigravity([switch]$Plan) {
+function Ensure-NativeAntigravity([switch]$Plan, [switch]$ForT3) {
     if ($Plan) {
         Write-Host "      Antigravity CLI: reuse agy.exe or run Google's installer as the current Windows user."
+        if ($ForT3) { Write-Host '      Check T3 Code compatibility with agy 1.5.1+ and agy acp --help.' }
         return
     }
     $command = Get-NativeProviderCommand antigravity
@@ -223,7 +224,7 @@ function Ensure-NativeAntigravity([switch]$Plan) {
         Update-NativePath
         $command = Get-NativeProviderCommand antigravity
     }
-    $probe = Invoke-NativeHealthProbe $command -Provider antigravity
+    $probe = Get-NativeAntigravityHealth $command -ForT3:$ForT3
     if ($probe.State -ne 'ok') { throw "Antigravity CLI version check failed: $($probe.Detail)" }
     if (-not (Get-NativeCommand agy.exe)) { Add-NativeUserPath (Split-Path -Parent $command) }
     Write-Host "  Antigravity CLI available at $command. $($probe.Detail)"
@@ -462,7 +463,7 @@ function Invoke-NativeAgentSetup {
             Write-Host "  $($probe.Detail)"
         }
         if ('claude' -in $AgentTool) { Ensure-NativeClaude -Plan:$Plan }
-        if ('antigravity' -in $AgentTool) { Ensure-NativeAntigravity -Plan:$Plan }
+        if ('antigravity' -in $AgentTool) { Ensure-NativeAntigravity -Plan:$Plan -ForT3:$T3CodeDesktop }
     }
     if ($Python) {
         $steps['Installing host Python and uv'] = {
