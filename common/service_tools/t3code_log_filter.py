@@ -27,6 +27,8 @@ from lib.validation import validate_filesystem_path
 
 
 _REDACTED = "[redacted]"
+_REDACT_PREFIX_GROUP = rf"\g<prefix>{_REDACTED}"
+_REDACT_FIRST_GROUP = rf"\g<1>{_REDACTED}"
 _SERVICE_RELATIVE_PATH = Path(".config/systemd/user/t3code.service")
 _LOG_RELATIVE_PATH = Path(".t3/userdata/logs/boot-service.log")
 _LOG_FILTER_MARKER = ".basaltwater-t3-log-filter"
@@ -35,7 +37,9 @@ _TERMINAL_ESCAPE = re.compile(
     r"\x1b(?:\][^\x07\x1b]*(?:\x07|\x1b\\)|\[[0-?]*[ -/]*[@-~])"
 )
 _SENSITIVE_FIELD = re.compile(
-    r"(?i)(?P<prefix>['\"]?[a-z0-9_-]*"
+    # Anchor the optional key prefix to a quote or non-identifier boundary so
+    # long non-matching identifiers cannot trigger quadratic re-scanning.
+    r"(?i)(?P<prefix>(?:['\"]|(?<![a-z0-9_-]))[a-z0-9_-]*"
     r"(?:api[_-]?key|authorization|cookie|credential|pairing[_-]?url|"
     r"pairurl|password|secret|token)['\"]?\s*[:=]\s*)"
     r"(?P<value>\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|\[redacted\]|[^\s,;}\]]+)"
@@ -60,40 +64,42 @@ class T3ServiceError(RuntimeError):
     """A safe-to-log failure while resolving or supervising the T3 service."""
 
 
+def _redact_field(match: re.Match[str]) -> str:
+    value = match["value"]
+    if value.startswith('"'):
+        replacement = f'"{_REDACTED}"'
+    elif value.startswith("'"):
+        replacement = f"'{_REDACTED}'"
+    else:
+        replacement = _REDACTED
+    return match["prefix"] + replacement
+
+
 def redact_line(line: str) -> str:
     """Redact credential fields and terminal QR rows from one output line."""
 
     # Color codes can split a label from its delimiter, and OSC hyperlinks can
     # contain a credential URL separate from the visible text. Persistent logs
     # need neither form of terminal formatting.
-    line = redact_diagnostic_text(_TERMINAL_ESCAPE.sub("", line))
-    qr_characters = set(line.rstrip("\r\n"))
-    if qr_characters <= _QR_CHARACTERS and qr_characters & _QR_MARKERS:
-        return ""
-
-    def redact_field(match: re.Match[str]) -> str:
-        value = match["value"]
-        if value.startswith('"'):
-            replacement = f'"{_REDACTED}"'
-        elif value.startswith("'"):
-            replacement = f"'{_REDACTED}'"
-        else:
-            replacement = _REDACTED
-        return match["prefix"] + replacement
-
-    redacted = _SENSITIVE_FIELD.sub(
-        redact_field,
-        line,
-    )
-    redacted = _PLAIN_SECRET_LABEL.sub(lambda match: match["prefix"] + _REDACTED, redacted)
-    return _BEARER_TOKEN.sub(lambda match: match[1] + _REDACTED, redacted)
+    if "\x1b" in line:
+        line = _TERMINAL_ESCAPE.sub("", line)
+    line = redact_diagnostic_text(line)
+    if not line.isascii():
+        qr_characters = set(line.rstrip("\r\n"))
+        if qr_characters <= _QR_CHARACTERS and qr_characters & _QR_MARKERS:
+            return ""
+    redacted = line
+    if ":" in redacted or "=" in redacted:
+        redacted = _SENSITIVE_FIELD.sub(_redact_field, redacted)
+        redacted = _PLAIN_SECRET_LABEL.sub(_REDACT_PREFIX_GROUP, redacted)
+    return _BEARER_TOKEN.sub(_REDACT_FIRST_GROUP, redacted)
 
 
 def _filtered_lines(source: BinaryIO) -> Iterator[tuple[bytes, bytes]]:
     in_private_key = False
     for raw_line in source:
         decoded = raw_line.decode("utf-8", errors="surrogateescape")
-        plain_line = _TERMINAL_ESCAPE.sub("", decoded)
+        plain_line = _TERMINAL_ESCAPE.sub("", decoded) if "\x1b" in decoded else decoded
         if in_private_key:
             end = _PRIVATE_KEY_END.search(plain_line)
             if end is None:
@@ -105,13 +111,14 @@ def _filtered_lines(source: BinaryIO) -> Iterator[tuple[bytes, bytes]]:
                 yield raw_line, b""
                 continue
         # A complete block can be followed by another opening on the same line.
-        offset = 0
-        while start := _PRIVATE_KEY_START.search(plain_line, offset):
-            end = _PRIVATE_KEY_END.search(plain_line, start.end())
-            if end is None:
-                in_private_key = True
-                break
-            offset = end.end()
+        if "PRIVATE KEY-----" in plain_line:
+            offset = 0
+            while start := _PRIVATE_KEY_START.search(plain_line, offset):
+                end = _PRIVATE_KEY_END.search(plain_line, start.end())
+                if end is None:
+                    in_private_key = True
+                    break
+                offset = end.end()
         safe_line = redact_line(plain_line)
         if in_private_key and plain_line.endswith("\n") and not safe_line.endswith("\n"):
             safe_line += "\n"
@@ -335,11 +342,13 @@ def _run_filtered_command(
     """Run T3 and filter both output streams without buffering the service log."""
 
     try:
+        # BufferedReader avoids RawIOBase.readline()'s 1-byte read() loop while
+        # still returning each newline-terminated write from a pipe immediately.
         process = subprocess.Popen(
             command,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            bufsize=0,
+            bufsize=-1,
         )
     except OSError as exc:
         raise T3ServiceError("The T3 service command could not be started") from exc

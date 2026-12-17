@@ -6,9 +6,11 @@ import io
 import json
 import os
 from pathlib import Path
+import socket
 import stat
 import sys
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -51,6 +53,12 @@ class T3CodeLogFilterTests(unittest.TestCase):
         structured = safe.splitlines()[3]
         self.assertTrue(json.loads(structured)["ready"])
         self.assertEqual(log_filter.redact_line("Token: [redacted]\n"), "Token: [redacted]\n")
+        self.assertEqual(log_filter.redact_line("foo=bar_token=fixture-val\n"), "foo=bar_token=[redacted]\n")
+        self.assertEqual(log_filter.redact_line('a"token":"fixture-val"\n'), 'a"token":"[redacted]"\n')
+        self.assertEqual(
+            log_filter.redact_line("x" * 200 + "token=fixture-val\n"),
+            "x" * 200 + "token=[redacted]\n",
+        )
 
     def test_stream_filter_preserves_non_sensitive_diagnostics(self) -> None:
         output = io.BytesIO()
@@ -286,6 +294,54 @@ class T3CodeLogFilterTests(unittest.TestCase):
         self.assertNotIn("https://example.test/pair", safe_stderr)
         self.assertNotIn("fixture-header-secret", safe_stderr)
         self.assertIn('"pairingUrl":"[redacted]"', safe_stderr)
+
+    def test_supervisor_flushes_redacted_line_before_child_eof(self) -> None:
+        line_flushed = threading.Event()
+        captured = bytearray()
+
+        class _SignalStream(io.RawIOBase):
+            def write(self, data):
+                captured.extend(data)
+                return len(data)
+
+            def flush(self):
+                if b"Token: [redacted]\n" in captured:
+                    line_flushed.set()
+
+        flushed_before_eof: list[bool] = []
+        with tempfile.TemporaryDirectory() as temporary:
+            gate = os.path.join(temporary, "gate.sock")
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
+                server.settimeout(5)
+                server.bind(gate)
+                server.listen(1)
+
+                def release_after_flush() -> None:
+                    conn, _ = server.accept()
+                    try:
+                        flushed_before_eof.append(line_flushed.wait(timeout=5))
+                    finally:
+                        conn.close()
+
+                watcher = threading.Thread(target=release_after_flush, daemon=True)
+                watcher.start()
+                child = (
+                    "import socket\n"
+                    "print('Token: fixture-live-secret', flush=True)\n"
+                    f"s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)\n"
+                    f"s.connect({gate!r})\n"
+                    "s.recv(1)\n"
+                    "s.close()\n"
+                )
+                status = log_filter._run_filtered_command(
+                    [sys.executable, "-c", child],
+                    stdout=_SignalStream(),  # type: ignore[arg-type]
+                    stderr=io.BytesIO(),
+                )
+                watcher.join(timeout=5)
+        self.assertEqual(status, 0)
+        self.assertEqual(flushed_before_eof, [True])
+        self.assertNotIn(b"fixture-live-secret", captured)
 
     def test_debian_dropin_scrubs_old_log_and_wraps_upstream_execstart(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
