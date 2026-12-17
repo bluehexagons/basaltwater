@@ -77,10 +77,16 @@ class StorageInventoryTests(unittest.TestCase):
             (directory / "state.sqlite-wal").write_text("private transaction payload")
             (directory / "link.sqlite").symlink_to(directory / "state.sqlite")
             os.mkfifo(directory / "pipe.sqlite")
+        agy_cli = self.home / ".gemini/antigravity-cli"
+        agy_cli.mkdir(parents=True)
+        (agy_cli / "conversation_summaries.db").write_text("private database payload")
+        (agy_cli / "conversation_summaries.db-wal").write_text("private transaction payload")
+        (agy_cli / "other.db").write_text("ignored")
+        (agy_cli / "link.db").symlink_to(agy_cli / "conversation_summaries.db")
         with patch("builtins.open", side_effect=AssertionError("Must not read database contents")):
             result = self.inspect()
         files = result["session_state"]["files"]
-        self.assertEqual(len(files), 4)
+        self.assertEqual(len(files), 6)
         self.assertEqual(result["session_state"]["issues"], [])
         self.assertTrue(all(row["apparent_bytes"] > 0 and row["owner_uid"] == os.getuid() for row in files))
         self.assertNotIn("private database payload", json.dumps(result))
@@ -107,6 +113,14 @@ class StorageInventoryTests(unittest.TestCase):
             ".local/share/claude/versions": "claude-releases",
             ".claude/projects": "claude-sessions",
             ".claude/file-history": "claude-checkpoints",
+            ".gemini/antigravity-cli/conversations": "antigravity-sessions",
+            ".gemini/antigravity-cli/brain": "antigravity-artifacts",
+            ".gemini/antigravity-cli/cache": "antigravity-cache",
+            ".gemini/antigravity-cli/log": "antigravity-logs",
+            ".gemini/antigravity-cli/crashes": "antigravity-crashes",
+            ".t3/userdata/providers/antigravity": "antigravity-t3-profiles",
+            ".t3/userdata/antigravity-tmp": "antigravity-t3-temp",
+            ".t3/tools/antigravity-acp": "antigravity-runtime",
         }
         for relative in roots:
             directory = self.home / relative
@@ -206,7 +220,7 @@ class StorageInventoryTests(unittest.TestCase):
             SimpleNamespace(name=database.name, stat=Mock(return_value=database.stat())),
         ]
         descriptor = inventory._open_directory(str(directory))
-        with patch.object(inventory, "_open_directory", side_effect=[FileNotFoundError(), descriptor]), \
+        with patch.object(inventory, "_open_directory", side_effect=[FileNotFoundError(), descriptor, FileNotFoundError()]), \
                 patch.object(inventory.os, "scandir", return_value=nullcontext(iter(entries))), \
                 patch("builtins.open", side_effect=AssertionError("No database content reads")):
             result = inventory._session_state_files(str(self.home), {"/": "ext4"})
@@ -232,7 +246,7 @@ class StorageInventoryTests(unittest.TestCase):
         for failure in (FileNotFoundError, PermissionError):
             descriptor = inventory._open_directory(str(self.home))
             with self.subTest(failure=failure), patch.object(
-                inventory, "_open_directory", side_effect=[FileNotFoundError(), descriptor],
+                inventory, "_open_directory", side_effect=[FileNotFoundError(), descriptor, FileNotFoundError()],
             ), patch.object(inventory.os, "scandir", side_effect=failure):
                 result = inventory._session_state_files(str(self.home), {"/": "ext4"})
             self.assertEqual(result, {"files": [], "issues": ["session_state_metadata_unavailable"]})

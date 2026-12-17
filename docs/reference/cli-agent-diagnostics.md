@@ -281,8 +281,8 @@ the flag also includes host checks and supports the remote `HOST USER` form.
 Ordinary host checks and support collection do not invoke container engines.
 
 Host storage scans share a budget of 250000 entries and a cooperative five-second deadline
-across caches, T3 logs and scratch space, Codex packages, Claude Code releases
-and the workspace.
+across caches, T3 logs and scratch space, Codex packages, Claude Code releases,
+T3's managed Antigravity runtime and the workspace.
 They count regular file sizes once per inode in each directory tree, skipping
 symbolic links, nested mounts and remote filesystems. Check `agent_storage.size_status`
 alongside `size_bytes`. A `partial` total is a lower bound, `unavailable`
@@ -304,13 +304,19 @@ normally keeps three plus any that are running, and it stops pruning when
 launcher points. `basaltw agent update --tool claude` repairs a launcher left on
 Basaltwater's rollback copy.
 
+The `antigravity_runtime` warning reports more than 2 GiB under
+`~/.t3/tools/antigravity-acp`. T3 Code shares that managed runtime across
+Antigravity instances; inspect or remove an unused downloaded runtime in T3
+Code provider settings after disabling Antigravity instances.
+
 `agent storage inspect` prints JSON capacity and cleanup-candidate evidence
 without deleting files, reading their contents or creating reports. Default
 roots cover caches, Trash, logs, temporary data, managed runtimes, projects,
 browser test evidence, other Basaltwater state, sessions and attachments.
 A separate metadata-only listing covers session
-SQLite/WAL/SHM files, at most 1024 entries in each of `~/.codex` and
-`~/.t3/userdata`; it never opens databases.
+SQLite/WAL/SHM files, at most 1024 entries in each of `~/.codex`,
+`~/.t3/userdata`, and `~/.gemini/antigravity-cli`
+(`conversation_summaries.db*`); it never opens databases.
 Repeat `--path` for up to eight exact local directories instead. Scans skip
 symlinks, nested mounts and remote or unknown filesystems. Defaults are 250000
 entries shared across roots, up to 50000 per default root with up to 2000

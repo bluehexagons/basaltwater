@@ -150,6 +150,8 @@ _AGENT_STORAGE_WARNING_BYTES = {
     "t3_logs": 512 * BYTES_PER_MB,
     # The installer keeps about three 300 MB releases; much more means pruning stalled.
     "claude_releases": 2 * BYTES_PER_GB,
+    # T3 shares one managed runtime; much more than 2 GiB suggests stale or extra copies.
+    "antigravity_runtime": 2 * BYTES_PER_GB,
 }
 
 _CREDENTIAL_PATHS = {

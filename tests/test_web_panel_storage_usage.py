@@ -275,15 +275,24 @@ class StorageDashboardTests(unittest.TestCase):
             modified = now - 40 * 86400
             os.utime(claude_transcript, (modified, modified))
             claude_blocks = claude_transcript.stat().st_blocks * 512
+            agy_transcript = home / ".gemini/antigravity-cli/conversations/conv-1.pb"
+            agy_transcript.parent.mkdir(parents=True)
+            agy_transcript.write_bytes(b"Fixture content.")
+            os.utime(agy_transcript, (modified, modified))
+            agy_blocks = agy_transcript.stat().st_blocks * 512
+            agy_db = home / ".gemini/antigravity-cli/conversation_summaries.db"
+            agy_db.write_bytes(b"Fixture summary db.")
             with patch("lib.agent_storage_inventory._mounts", return_value={"/": "ext4"}):
                 report = inspect_session_storage(directory)
-            saved, archived, claude = report["transcripts"]
+            saved, archived, claude, antigravity = report["transcripts"]
             self.assertEqual(saved["age_bytes"], {7: blocks[8] + blocks[16] + blocks[32],
                                                   14: blocks[16] + blocks[32], 30: blocks[32]})
             self.assertEqual(archived["status"], "absent")
             self.assertEqual(claude["label"], "Saved Claude Code sessions")
             self.assertEqual(claude["age_bytes"], {7: claude_blocks, 14: claude_blocks, 30: claude_blocks})
-            self.assertEqual(report["state_bytes"], database.stat().st_blocks * 512)
+            self.assertEqual(antigravity["label"], "Saved Antigravity CLI sessions")
+            self.assertEqual(antigravity["age_bytes"], {7: agy_blocks, 14: agy_blocks, 30: agy_blocks})
+            self.assertEqual(report["state_bytes"], database.stat().st_blocks * 512 + agy_db.stat().st_blocks * 512)
             self.assertTrue(report["partial"])
 
     def test_partial_cleanup_labels_only_confirmed_removals_and_keeps_recovery_instructions(self) -> None:

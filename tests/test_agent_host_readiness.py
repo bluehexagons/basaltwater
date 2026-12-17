@@ -585,6 +585,7 @@ LoadState=not-found
                     "t3_logs": 0,
                     "codex_packages": 0,
                     "claude_releases": 3 * BYTES_PER_GB,
+                    "antigravity_runtime": 3 * BYTES_PER_GB,
                     "workspace": 0,
                 },
                 "codex_release_count": 3,
@@ -632,6 +633,10 @@ LoadState=not-found
         )
         self.assertIn(
             "claude_releases exceeds its diagnostic size threshold",
+            result["warnings"],
+        )
+        self.assertIn(
+            "antigravity_runtime exceeds its diagnostic size threshold",
             result["warnings"],
         )
         self.assertIn(

@@ -22,6 +22,7 @@ HOST_STORAGE_ROOTS = {
     "t3_logs": ".t3/userdata/logs",
     "codex_packages": ".codex/packages",
     "claude_releases": ".local/share/claude/versions",
+    "antigravity_runtime": ".t3/tools/antigravity-acp",
     "browser_cache": ".cache/ms-playwright",
     "npm_cache": ".npm",
     "t3_scratch": ".t3/scratch",
@@ -57,6 +58,14 @@ _ROOTS = (
     (".local/share/claude/versions", "claude-releases", "Claude Code's installer prunes on update, keeping the launcher's release, running releases and the two newest. Update with basaltw agent update --tool claude; never delete the launcher's release or the directory."),
     (".claude/projects", "claude-sessions", "Resumable transcripts, subagent logs, spilled tool output and per-project memory. Claude Code sweeps transcripts after cleanupPeriodDays (default 30) and keeps memory; preview claude purge --dry-run for one project instead of deleting files."),
     (".claude/file-history", "claude-checkpoints", "Pre-edit snapshots for checkpoint restore, swept with transcripts after cleanupPeriodDays. Removing them loses rewind for those sessions."),
+    (".gemini/antigravity-cli/conversations", "antigravity-sessions", "Resumable Antigravity CLI conversations. Use agy conversations list, clean ... --dry-run, or compact --dry-run instead of deleting files directly."),
+    (".gemini/antigravity-cli/brain", "antigravity-artifacts", "Antigravity CLI conversation artifacts and scratch files; agy conversations clean keeps artifacts intact, so review references before retiring old entries."),
+    (".gemini/antigravity-cli/cache", "antigravity-cache", "Antigravity CLI cache; verify no active agy session before clearing rebuildable cache data."),
+    (".gemini/antigravity-cli/log", "antigravity-logs", "Antigravity CLI logs; check active sessions and preserve recent logs needed for diagnosis."),
+    (".gemini/antigravity-cli/crashes", "antigravity-crashes", "Antigravity CLI crash dumps; review before removing."),
+    (".t3/userdata/providers/antigravity", "antigravity-t3-profiles", "Per-instance T3 Antigravity profiles (isolated GEMINI_HOME) holding credentials, settings, conversations, brain artifacts and logs under antigravity-acp. Never delete while enabled; sign out in T3 provider settings and inspect threads through T3 Code."),
+    (".t3/userdata/antigravity-tmp", "antigravity-t3-temp", "Legacy T3 Antigravity temporary runtime directories; verify no active Antigravity session references them."),
+    (".t3/tools/antigravity-acp", "antigravity-runtime", "Shared T3-managed Antigravity runtime. Update or remove through T3 Code provider settings after disabling Antigravity instances."),
     (".t3/runtime/versions", "t3-runtimes", "Preserve the active runtime, rollback and all process references; use managed retention."),
     (".t3/userdata/logs", "t3-logs", "Prefer old numbered rotations; preserve current logs, sessions, attachments and application state."),
     (".t3/userdata/attachments", "session-attachments", "Preserve attachments referenced by sessions and visual development history; use app-managed retention."),
@@ -188,7 +197,17 @@ def _session_state_files(home: str, mounts: dict[str, str]) -> dict:
         if code not in result["issues"]:
             result["issues"].append(code)
 
-    for relative in (".codex", ".t3/userdata"):
+    sqlite_suffixes = (".sqlite", ".sqlite-wal", ".sqlite-shm")
+    antigravity_dbs = frozenset((
+        "conversation_summaries.db",
+        "conversation_summaries.db-wal",
+        "conversation_summaries.db-shm",
+    ))
+    for relative, exact_names in (
+        (".codex", None),
+        (".t3/userdata", None),
+        (".gemini/antigravity-cli", antigravity_dbs),
+    ):
         directory = os.path.join(home, relative)
         if not _local(directory, mounts):
             issue("session_state_filesystem_unavailable")
@@ -206,7 +225,10 @@ def _session_state_files(home: str, mounts: dict[str, str]) -> dict:
                     if index >= 1024:
                         issue("session_state_listing_limit")
                         break
-                    if not entry.name.endswith((".sqlite", ".sqlite-wal", ".sqlite-shm")):
+                    if exact_names is not None:
+                        if entry.name not in exact_names:
+                            continue
+                    elif not entry.name.endswith(sqlite_suffixes):
                         continue
                     try:
                         info = entry.stat(follow_symlinks=False)
@@ -411,7 +433,7 @@ def inspect_host_storage(home: str) -> dict:
 
 
 def inspect_session_storage(home: str) -> dict:
-    """Measure fixed Codex and Claude Code transcript roots and app state, without reading their contents."""
+    """Measure fixed Codex, Claude Code and Antigravity CLI transcript roots and app state, without reading their contents."""
     try:
         mounts = _mounts()
     except (OSError, ValueError, IndexError):
@@ -421,7 +443,8 @@ def inspect_session_storage(home: str) -> dict:
     transcripts = []
     for label, relative in (("Saved Codex sessions", ".codex/sessions"),
                             ("Archived Codex sessions", ".codex/archived_sessions"),
-                            ("Saved Claude Code sessions", ".claude/projects")):
+                            ("Saved Claude Code sessions", ".claude/projects"),
+                            ("Saved Antigravity CLI sessions", ".gemini/antigravity-cli/conversations")):
         row = _scan(os.path.join(home, relative), mounts, budget, entry_limit=10_000,
                     now=now, age_days=SESSION_AGE_DAYS)
         transcripts.append({**row, "label": label})

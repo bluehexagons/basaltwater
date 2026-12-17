@@ -228,7 +228,7 @@ def _sessions(report: dict) -> str:
     state = report["state_bytes"]
     state_size = "Unavailable" if state is None else ("≥ " if report["partial"] else "") + _size(state)
     coverage = '<p class="storage-footnote">Some paths could not be fully inspected.</p>' if report["partial"] else ""
-    return ("".join(rows) + f'<p>Codex and T3 state databases and sidecars · <strong>{state_size}</strong></p>' + coverage
+    return ("".join(rows) + f'<p>Codex, T3, and Antigravity state databases and sidecars · <strong>{state_size}</strong></p>' + coverage
             + '<p class="storage-footnote">Age uses file modification time. The cutoffs overlap and show observed usage. '
               'Review pinned threads, scheduled work and resume links in the owning app before retiring any sessions.</p>')
 

@@ -65,6 +65,30 @@ state, preview with `claude purge /absolute/project --dry-run`, then run it
 without `--dry-run` after approval. Purge also removes that project's auto
 memory and prompt history.
 
+Antigravity CLI stores standalone conversations, artifacts, cache, logs, crash
+dumps, and `conversation_summaries.db` (plus any `-wal`/`-shm` sidecars) under
+`~/.gemini/antigravity-cli/`. T3 Code keeps a separate `GEMINI_HOME` per
+Antigravity instance under `~/.t3/userdata/providers/antigravity/` (alongside
+any legacy `~/.t3/userdata/antigravity-tmp/` directories and the shared
+managed runtime under `~/.t3/tools/antigravity-acp/`). Use Antigravity's own
+conversation commands instead of deleting or editing database files directly:
+
+- `agy conversations list` (read-only; add `--sort age` or `--limit 0`)
+- `agy conversations clean --older-than 30d --dry-run` (requires a filter such
+  as `--older-than`, `--keep-recent`, or `--min-size`, or explicit IDs; skips
+  active subtrees and keeps `brain/` artifacts intact)
+- `agy conversations compact --dry-run` (shrinks idle databases `>= 10 MB`
+  older than 10 minutes while saving restorable originals in
+  `conversations_precompact/`; remove verified backups later with
+  `--delete-backups`)
+
+These `agy conversations` commands manage the standalone CLI directory under
+`~/.gemini/antigravity-cli/`; T3 Code stores per-instance ACP histories under
+`~/.t3/userdata/providers/antigravity/<id>/antigravity-acp/`, so manage T3
+threads and sign-outs in T3 Code (keeping credentials private). To remove T3's
+shared managed runtime, disable Antigravity instances and use **Remove
+downloaded runtime** in T3 Code provider settings.
+
 ## Preserve useful context and evidence
 
 Before any retention decision, export or checkpoint the selected findings,

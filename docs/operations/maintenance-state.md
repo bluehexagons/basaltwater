@@ -258,8 +258,10 @@ cache locations. A known cache reference or active package manager defers
 eviction. Symbolic links and paths outside the configured user's home are
 never followed or removed. OpenCode data under `.local/share/opencode`, Codex sessions,
 memories, credentials and plugins, Claude Code's `~/.claude` and installed
-releases, and unrecognized package layouts are persistent state and are not
-cleanup targets. Root-only setups retain system cleanup but
+releases, Antigravity's `~/.gemini/antigravity-cli`, T3 provider profiles under
+`~/.t3/userdata/providers/antigravity`, T3's managed runtime under
+`~/.t3/tools/antigravity-acp`, and unrecognized package layouts are persistent
+state and are not cleanup targets. Root-only setups retain system cleanup but
 intentionally skip the user-cache timer.
 
 ### Disposable agent output
