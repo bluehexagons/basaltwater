@@ -5,28 +5,56 @@ from __future__ import annotations
 import argparse
 from collections.abc import Callable
 from datetime import datetime, timezone
+from importlib import import_module
 import json
 import math
 import os
 from pathlib import Path
 import pwd
 import re
-import secrets
-import shlex
 import shutil
 import stat
 import subprocess
 import sys
 import time
+from typing import TYPE_CHECKING, Any
 
 from desktop.browser_session import BROWSERS, browser_command, create_browser_profile, validate_browser_url
 from desktop.receipts import DesktopRequestError
-from lib.atomic_io import read_json_file, write_json_atomic
-from lib.cachyos import is_cachyos
-from lib.cachyos_doctor import _owned_socket, _probe
-from lib.remote_utils import is_dry_run
 from lib.tool_results import add_json_option, artifact, exception_issue, exit_status, from_report, write_result
 from lib.validation import validate_filesystem_path, validate_no_control_characters
+
+if TYPE_CHECKING:
+    import secrets
+    from lib.cachyos import is_cachyos
+    from lib.cachyos_doctor import _owned_socket, _probe
+    from lib.remote_utils import is_dry_run
+
+_LAZY_IMPORTS: dict[str, tuple[str, str | None]] = {
+    "secrets": ("secrets", None),
+    "is_cachyos": ("lib.cachyos", "is_cachyos"),
+    "_owned_socket": ("lib.cachyos_doctor", "_owned_socket"),
+    "_probe": ("lib.cachyos_doctor", "_probe"),
+    "is_dry_run": ("lib.remote_utils", "is_dry_run"),
+}
+
+
+def __getattr__(name: str) -> Any:
+    spec = _LAZY_IMPORTS.get(name)
+    if spec is not None:
+        module_name, attr_name = spec
+        module = import_module(module_name)
+        value = module if attr_name is None else getattr(module, attr_name)
+        globals()[name] = value
+        return value
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def _lazy(name: str) -> Any:
+    value = globals().get(name)
+    if value is not None:
+        return value
+    return __getattr__(name)
 
 
 LOG_LIMIT = 16 * 1024 * 1024
@@ -134,7 +162,7 @@ def _guard() -> int:
     uid = os.getuid()
     if uid == 0 or os.geteuid() != uid:
         raise RuntimeError("Run as the existing desktop account, without sudo")
-    if not is_cachyos():
+    if not _lazy("is_cachyos")():
         from desktop.session_runtime import configuration
         configuration()  # Debian inventory uses the configured non-root owner.
     return uid
@@ -243,13 +271,17 @@ def _properties(text: str) -> dict[str, str]:
 
 def session_environment(uid: int) -> tuple[dict[str, str], str]:
     """Recover only the owned user manager's existing graphical environment."""
+    import shlex
+
+    owned_socket = _lazy("_owned_socket")
+    probe = _lazy("_probe")
     runtime = Path(f"/run/user/{uid}")
-    if not _owned_socket(runtime / "bus", uid):
+    if not owned_socket(runtime / "bus", uid):
         return {}, "Owned user bus is unavailable; log into KDE with the existing account"
-    state, text = _probe(["/usr/bin/systemctl", "--user", "show", "graphical-session.target", "--property=ActiveState"], uid)
+    state, text = probe(["/usr/bin/systemctl", "--user", "show", "graphical-session.target", "--property=ActiveState"], uid)
     if state != "ok" or _properties(text).get("ActiveState") != "active":
         return {}, "The existing KDE graphical session is not active; SSH alone cannot create it"
-    state, text = _probe(["/usr/bin/systemctl", "--user", "show-environment"], uid)
+    state, text = probe(["/usr/bin/systemctl", "--user", "show-environment"], uid)
     if state != "ok":
         return {}, "Could not read the existing user manager's graphical environment"
     selected = {}
@@ -262,7 +294,7 @@ def session_environment(uid: int) -> tuple[dict[str, str], str]:
             return {}, "User manager has an ambiguous graphical environment"
         selected[key] = values[0].partition("=")[2]
     display = selected.get("WAYLAND_DISPLAY", "")
-    if not re.fullmatch(r"wayland-[A-Za-z0-9_-]{1,64}", display) or not _owned_socket(runtime / display, uid):
+    if not re.fullmatch(r"wayland-[A-Za-z0-9_-]{1,64}", display) or not owned_socket(runtime / display, uid):
         return {}, "The user manager's Wayland display is missing or stale; reconnect to the existing KDE session"
     environment = {
         "XDG_RUNTIME_DIR": str(runtime), "DBUS_SESSION_BUS_ADDRESS": f"unix:path={runtime}/bus",
@@ -343,6 +375,8 @@ def _private_json(path: Path) -> dict:
     info = path.lstat()
     if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
         raise ValueError("Development records must be owned private regular files")
+    from lib.atomic_io import read_json_file
+
     value = read_json_file(str(path), max_bytes=64 * 1024)
     if not isinstance(value, dict):
         raise ValueError("Invalid development record")
@@ -420,7 +454,7 @@ def validate_argv(argv: list[str]) -> None:
 
 
 def _unit(task: dict, uid: int) -> dict[str, str]:
-    state, text = _probe(["/usr/bin/systemctl", "--user", "show", task["unit"],
+    state, text = _lazy("_probe")(["/usr/bin/systemctl", "--user", "show", task["unit"],
         "--property=LoadState,Transient,Description,InvocationID,ActiveState,SubState,MainPID,ControlGroup,TasksCurrent"], uid)
     if state != "ok":
         raise RuntimeError("Task service could not be inspected; no service was changed")
@@ -475,18 +509,20 @@ def task_status(task_id: str, *, stop: bool = False, dry_run: bool = False) -> d
         if stop:
             raise  # Stopping still requires verified live unit identity.
         unit, service_error = {}, str(exc)
-    if stop and (dry_run or is_dry_run()):
+    if stop and (dry_run or _lazy("is_dry_run")()):
         return {"schema_version": 1, "ok": True, "dry_run": True, "operation": "stop",
                 "task": task_id, "unit": task["unit"]}
     if not stop or unit.get("LoadState") == "not-found":
         return _task_snapshot(directory, task, unit, service_error)
     _honor_agent_control()
-    state, _ = _probe(["/usr/bin/systemctl", "--user", "stop", "--no-block", task["unit"]], uid)
+    state, _ = _lazy("_probe")(["/usr/bin/systemctl", "--user", "stop", "--no-block", task["unit"]], uid)
     receipt = {"task": task_id, "unit": task["unit"], "state": "unverified"}
     if state != "ok":
         raise DesktopRequestError({**receipt, "stage": "stop_dispatch", "effect": "unknown", "issue": "operation_failed",
                                    "error": "Task stop was not acknowledged; inspect its status before retrying"})
     try:
+        from lib.atomic_io import write_json_atomic
+
         write_json_atomic(str(directory / "stop-requested.json"), {"requested_at": datetime.now(timezone.utc).isoformat()}, mode=0o600)
         return _task_snapshot(directory, task, _unit(task, uid))
     except (OSError, ValueError, RuntimeError) as exc:
@@ -696,7 +732,7 @@ def cleanup_browser(task_id: str, *, include_downloads: bool = False, dry_run: b
         raise RuntimeError("Browser task service may still have processes; wait before cleanup")
     names = ("profile", "downloads") if include_downloads else ("profile",)
     paths = [_private_directory(directory / name) for name in names if os.path.lexists(directory / name)]
-    preview = dry_run or is_dry_run()
+    preview = dry_run or _lazy("is_dry_run")()
     if not preview:
         for path in paths:
             shutil.rmtree(path)
@@ -808,7 +844,7 @@ def launch(project: str, kind: str, *, engine: str | None = None, scene: str | N
         environment["NVM_DIR"] = str(_project(os.environ["NVM_DIR"]))
     if kind == "node":
         environment["COREPACK_ENABLE_NETWORK"] = "0"
-    if dry_run or is_dry_run():
+    if dry_run or _lazy("is_dry_run")():
         result = {"schema_version": 1, "ok": True, "dry_run": True, "kind": kind,
                   "project": str(path), "argv": arguments,
                   "session": "existing-xrdp" if session_generation else "existing-kde-wayland"}
@@ -820,8 +856,10 @@ def launch(project: str, kind: str, *, engine: str | None = None, scene: str | N
         return result
     if kind == "playtest" and attach_playtest is None:
         raise ValueError("An active desktop evidence recorder is required for playtest launch")
+    from lib.atomic_io import write_json_atomic
+
     revision = _honor_agent_control(control_revision)
-    directory = _root(create=True) / secrets.token_hex(16)
+    directory = _root(create=True) / _lazy("secrets").token_hex(16)
     if kind in CHECK_KINDS:
         arguments.extend(["--output", str(directory / ("check" if kind == "check" else "comparison"))])
         validate_argv(arguments)
@@ -874,7 +912,7 @@ def launch(project: str, kind: str, *, engine: str | None = None, scene: str | N
     command.extend(f"--setenv={name}={value}" for name, value in environment.items())
     command.extend(["--", sys.executable,
         str(Path(__file__).with_name("development_worker.py")), str(directory)])
-    state, _ = _probe(command, uid)
+    state, _ = _lazy("_probe")(command, uid)
     receipt = {**playtest_receipt, **browser_receipt, "schema_version": 1, "task": directory.name, "unit": task["unit"],
                "directory": str(directory), "log": str(directory / "output.log")}
     if state != "ok":
@@ -962,7 +1000,7 @@ def run_development_command(args: argparse.Namespace) -> int:
             result = cleanup_browser(args.task, include_downloads=args.include_downloads, dry_run=args.dry_run)
         elif action == "playtest":
             from desktop.native_session import playtest_attachment
-            dry_run = args.dry_run or is_dry_run()
+            dry_run = args.dry_run or _lazy("is_dry_run")()
             result = launch(args.project, action, playtest=args.playtest, dry_run=dry_run,
                             attach_playtest=None if dry_run else playtest_attachment())
         else:
@@ -983,7 +1021,7 @@ def run_development_command(args: argparse.Namespace) -> int:
         result = {**exc.receipt, "ok": False}
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
         result = {"ok": False, "issue": exception_issue(exc), "error": str(exc)}
-    result = _development_result(action, result, dry_run=getattr(args, "dry_run", False) or is_dry_run())
+    result = _development_result(action, result, dry_run=getattr(args, "dry_run", False) or _lazy("is_dry_run")())
     if action == "logs" and not args.json:
         if result["ok"]:
             sys.stdout.write(result["output"])

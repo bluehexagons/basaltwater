@@ -3,15 +3,36 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import ExitStack, closing
-import http.client
-import socket
-import ssl
-from urllib.parse import quote
+from importlib import import_module
+from typing import TYPE_CHECKING, Any
 
-from lib.local_http import has_corp_isolation_headers, http_status_is_healthy, http_transport_issue
 from lib.tool_results import add_json_option, failure, write_result
 from lib.validation import validate_network_ip, validate_network_port, validate_no_control_characters, validate_positive_integer
+
+if TYPE_CHECKING:
+    import http
+    import socket
+    import ssl
+
+
+def __getattr__(name: str) -> Any:
+    if name == "http":
+        module = import_module("http")
+        import_module("http.client")
+        globals()[name] = module
+        return module
+    if name in ("socket", "ssl"):
+        module = import_module(name)
+        globals()[name] = module
+        return module
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def _module(name: str) -> Any:
+    module = globals().get(name)
+    if module is not None:
+        return module
+    return __getattr__(name)
 
 
 def add_t3_preview_arguments(parser: argparse.ArgumentParser) -> None:
@@ -27,18 +48,21 @@ def preview_navigation_path(path: str) -> str:
     validate_no_control_characters(path, "Preview path")
     if not path.startswith("/") or path.startswith("//") or "\\" in path:
         raise ValueError("Preview path must start with one '/' and use no backslashes")
+    from urllib.parse import quote
+
     return quote(path, safe="/%?:@!$&'()*+,;=-._~[]#")
 
 
 def _connect_upstream(host: str, port: int, *, try_ipv6: bool) -> tuple[str, socket.socket]:
     # Match the preview tunnel's IPv4-first order and fall back on dial failure.
+    socket_mod = _module("socket")
     try:
-        return host, socket.create_connection((host, port), timeout=3)
+        return host, socket_mod.create_connection((host, port), timeout=3)
     except OSError as primary_error:
         if not try_ipv6:
             raise
         try:
-            return "::1", socket.create_connection(("::1", port), timeout=3)
+            return "::1", socket_mod.create_connection(("::1", port), timeout=3)
         except OSError as fallback_error:
             raise primary_error from fallback_error
 
@@ -46,12 +70,15 @@ def _connect_upstream(host: str, port: int, *, try_ipv6: bool) -> tuple[str, soc
 def _upstream_headers(transport: socket.socket, port: int, protocol: str, path: str) -> tuple[int, dict[str, str]]:
     # T3's environment-port URLs use localhost as the HTTP and TLS origin
     # even though the probe dials a literal loopback address.
+    from contextlib import ExitStack, closing
+
     with ExitStack() as stack:
         if protocol == "https":
             transport = stack.enter_context(
-                ssl.create_default_context().wrap_socket(transport, server_hostname="localhost"),
+                _module("ssl").create_default_context().wrap_socket(transport, server_hostname="localhost"),
             )
-        connection = stack.enter_context(closing(http.client.HTTPConnection("localhost", port)))
+        http_client = _module("http").client
+        connection = stack.enter_context(closing(http_client.HTTPConnection("localhost", port)))
         connection.sock = transport
         connection.request("GET", path, headers={"Host": f"localhost:{port}", "User-Agent": "basaltwater-web-preview/1"})
         with connection.getresponse() as response:
@@ -76,11 +103,14 @@ def _resolve_t3_preview(args: argparse.Namespace) -> dict[str, object]:
         "issue": None,
         "remediation": "Start or repair the loopback server, then retry resolution.",
     }
+    from lib.local_http import has_corp_isolation_headers, http_status_is_healthy, http_transport_issue
+
+    http_client = _module("http").client
     try:
         host, transport = _connect_upstream(host, port, try_ipv6=args.host is None)
         with transport:
             status, headers = _upstream_headers(transport, port, protocol, request_path)
-    except (OSError, http.client.HTTPException) as exc:
+    except (OSError, http_client.HTTPException) as exc:
         issue = http_transport_issue(exc)
         result.update(issue=issue, error=str(exc))
         if issue == "certificate_untrusted":

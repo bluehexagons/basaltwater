@@ -8,73 +8,130 @@ the management surface can grow independently of the setup/patch flow.
 from __future__ import annotations
 
 import argparse
-import json
-import subprocess
+from importlib import import_module
 import sys
-from contextlib import nullcontext, redirect_stdout
-from typing import Optional
+from typing import TYPE_CHECKING, Any, Optional
 
-from lib.cluster_update import run_cluster_update
-from lib.proxmox_cluster_join import ProxmoxClusterJoinError, run_cluster_join
-from lib.proxmox_backup import (
-    DEFAULT_BACKUP_TIMEOUT, BackupInfo, ProxmoxBackupError, create_backup, list_backups,
+if TYPE_CHECKING:
+    from lib.proxmox_hosts import ProxmoxHost
+    from lib.proxmox_manage import ContainerInfo
+    from lib.proxmox_shell import ProxmoxShell
+
+DEFAULT_BACKUP_TIMEOUT = 86400
+DEFAULT_MIGRATION_TIMEOUT = 3600
+DEFAULT_SHUTDOWN_TIMEOUT = 180
+DEFAULT_NOTIFICATION_ENDPOINT = "basaltwater-webhook"
+DEFAULT_NOTIFICATION_MATCHER = "basaltwater-system"
+DEFAULT_NOTIFICATION_SEVERITIES = ["info", "notice", "warning", "error", "unknown"]
+
+_LAZY_IMPORTS: dict[str, tuple[str, str]] = {
+    "run_cluster_update": ("lib.cluster_update", "run_cluster_update"),
+    "ProxmoxClusterJoinError": ("lib.proxmox_cluster_join", "ProxmoxClusterJoinError"),
+    "run_cluster_join": ("lib.proxmox_cluster_join", "run_cluster_join"),
+    "BackupInfo": ("lib.proxmox_backup", "BackupInfo"),
+    "ProxmoxBackupError": ("lib.proxmox_backup", "ProxmoxBackupError"),
+    "create_backup": ("lib.proxmox_backup", "create_backup"),
+    "list_backups": ("lib.proxmox_backup", "list_backups"),
+    "ProvisionError": ("lib.proxmox_guest", "ProvisionError"),
+    "probe_proxmox_cluster": ("lib.proxmox_guest", "probe_proxmox_cluster"),
+    "probe_proxmox_host": ("lib.proxmox_guest", "probe_proxmox_host"),
+    "ProxmoxMigrateError": ("lib.proxmox_migrate", "ProxmoxMigrateError"),
+    "migrate_guest": ("lib.proxmox_migrate", "migrate_guest"),
+    "collect_maintenance_report": ("lib.proxmox_maintenance", "collect_maintenance_report"),
+    "format_maintenance_report": ("lib.proxmox_maintenance", "format_maintenance_report"),
+    "OrphanedVolume": ("lib.proxmox_storage", "OrphanedVolume"),
+    "ProxmoxStorageError": ("lib.proxmox_storage", "ProxmoxStorageError"),
+    "delete_volume": ("lib.proxmox_storage", "delete_volume"),
+    "list_orphaned_volumes": ("lib.proxmox_storage", "list_orphaned_volumes"),
+    "PlacementRequest": ("lib.proxmox_placement", "PlacementRequest"),
+    "collect_snapshots": ("lib.proxmox_placement", "collect_snapshots"),
+    "format_plan": ("lib.proxmox_placement", "format_plan"),
+    "format_rebalance": ("lib.proxmox_placement", "format_rebalance"),
+    "plan_placement": ("lib.proxmox_placement", "plan_placement"),
+    "plan_rebalance": ("lib.proxmox_placement", "plan_rebalance"),
+    "NodeSummary": ("lib.proxmox_summary", "NodeSummary"),
+    "ProxmoxSummaryError": ("lib.proxmox_summary", "ProxmoxSummaryError"),
+    "format_node_summary": ("lib.proxmox_summary", "format_node_summary"),
+    "get_node_summary": ("lib.proxmox_summary", "get_node_summary"),
+    "ProxmoxHost": ("lib.proxmox_hosts", "ProxmoxHost"),
+    "add_proxmox_host": ("lib.proxmox_hosts", "add_proxmox_host"),
+    "find_proxmox_host": ("lib.proxmox_hosts", "find_proxmox_host"),
+    "load_proxmox_hosts": ("lib.proxmox_hosts", "load_proxmox_hosts"),
+    "remove_proxmox_host": ("lib.proxmox_hosts", "remove_proxmox_host"),
+    "sync_proxmox_hosts": ("lib.proxmox_hosts", "sync_proxmox_hosts"),
+    "update_proxmox_host_facts": ("lib.proxmox_hosts", "update_proxmox_host_facts"),
+    "ContainerInfo": ("lib.proxmox_manage", "ContainerInfo"),
+    "ProxmoxManageError": ("lib.proxmox_manage", "ProxmoxManageError"),
+    "delete_snapshot": ("lib.proxmox_manage", "delete_snapshot"),
+    "destroy_container": ("lib.proxmox_manage", "destroy_container"),
+    "get_container_config": ("lib.proxmox_manage", "get_container_config"),
+    "get_container_pending": ("lib.proxmox_manage", "get_container_pending"),
+    "get_container_status": ("lib.proxmox_manage", "get_container_status"),
+    "health_check": ("lib.proxmox_manage", "health_check"),
+    "install_webhook_notifications": ("lib.proxmox_manage", "install_webhook_notifications"),
+    "list_containers": ("lib.proxmox_manage", "list_containers"),
+    "list_snapshots": ("lib.proxmox_manage", "list_snapshots"),
+    "modify_container": ("lib.proxmox_manage", "modify_container"),
+    "reconfigure_container": ("lib.proxmox_manage", "reconfigure_container"),
+    "resume_guest": ("lib.proxmox_manage", "resume_guest"),
+    "resize_container_disk": ("lib.proxmox_manage", "resize_container_disk"),
+    "rollback_guest": ("lib.proxmox_manage", "rollback_guest"),
+    "send_webhook_test_notification": ("lib.proxmox_manage", "send_webhook_test_notification"),
+    "snapshot_guest": ("lib.proxmox_manage", "snapshot_guest"),
+    "start_container": ("lib.proxmox_manage", "start_container"),
+    "stop_container": ("lib.proxmox_manage", "stop_container"),
+    "suspend_guest": ("lib.proxmox_manage", "suspend_guest"),
+    "unlock_guest": ("lib.proxmox_manage", "unlock_guest"),
+    "ProxmoxShell": ("lib.proxmox_shell", "ProxmoxShell"),
+    "run_proxmox_shell": ("lib.proxmox_shell", "run_proxmox_shell"),
+    "VMHealth": ("lib.vm_models", "VMHealth"),
+    "VMRecord": ("lib.vm_models", "VMRecord"),
+    "envelope": ("lib.vm_models", "envelope"),
+}
+_ERROR_SOURCES: tuple[tuple[str, str], ...] = (
+    ("lib.proxmox_guest", "ProvisionError"),
+    ("lib.proxmox_backup", "ProxmoxBackupError"),
+    ("lib.proxmox_cluster_join", "ProxmoxClusterJoinError"),
+    ("lib.proxmox_manage", "ProxmoxManageError"),
+    ("lib.proxmox_migrate", "ProxmoxMigrateError"),
+    ("lib.proxmox_storage", "ProxmoxStorageError"),
+    ("lib.proxmox_summary", "ProxmoxSummaryError"),
 )
-from lib.proxmox_guest import ProvisionError, probe_proxmox_cluster, probe_proxmox_host
-from lib.proxmox_migrate import (
-    DEFAULT_MIGRATION_TIMEOUT, DEFAULT_SHUTDOWN_TIMEOUT, ProxmoxMigrateError, migrate_guest,
-)
-from lib.proxmox_maintenance import (
-    collect_maintenance_report,
-    format_maintenance_report,
-)
-from lib.proxmox_storage import OrphanedVolume, ProxmoxStorageError, delete_volume, list_orphaned_volumes
-from lib.proxmox_placement import (
-    PlacementRequest,
-    collect_snapshots,
-    format_plan,
-    format_rebalance,
-    plan_placement,
-    plan_rebalance,
-)
-from lib.proxmox_summary import NodeSummary, ProxmoxSummaryError, format_node_summary, get_node_summary
-from lib.proxmox_hosts import (
-    ProxmoxHost,
-    add_proxmox_host,
-    find_proxmox_host,
-    load_proxmox_hosts,
-    remove_proxmox_host,
-    sync_proxmox_hosts,
-    update_proxmox_host_facts,
-)
-from lib.proxmox_manage import (
-    ContainerInfo,
-    DEFAULT_NOTIFICATION_ENDPOINT,
-    DEFAULT_NOTIFICATION_MATCHER,
-    DEFAULT_NOTIFICATION_SEVERITIES,
-    ProxmoxManageError,
-    delete_snapshot,
-    destroy_container,
-    get_container_config,
-    get_container_pending,
-    get_container_status,
-    health_check,
-    install_webhook_notifications,
-    list_containers,
-    list_snapshots,
-    modify_container,
-    reconfigure_container,
-    resume_guest,
-    resize_container_disk,
-    rollback_guest,
-    send_webhook_test_notification,
-    snapshot_guest,
-    start_container,
-    stop_container,
-    suspend_guest,
-    unlock_guest,
-)
-from lib.proxmox_shell import ProxmoxShell, run_proxmox_shell
-from lib.vm_models import VMHealth, VMRecord, envelope
+
+
+def __getattr__(name: str) -> Any:
+    spec = _LAZY_IMPORTS.get(name)
+    if spec is not None:
+        module_name, attr_name = spec
+        value = getattr(import_module(module_name), attr_name)
+        globals()[name] = value
+        return value
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__() -> list[str]:
+    return sorted({*globals(), *_LAZY_IMPORTS})
+
+
+def _load(name: str) -> Any:
+    value = globals().get(name)
+    if value is not None:
+        return value
+    return __getattr__(name)
+
+
+def _is_handled_error(exc: Exception) -> bool:
+    if isinstance(exc, ValueError):
+        return True
+    for module_name, attr_name in _ERROR_SOURCES:
+        err_type = globals().get(attr_name)
+        if err_type is None:
+            module = sys.modules.get(module_name)
+            if module is not None:
+                err_type = getattr(module, attr_name, None)
+        if err_type is not None and isinstance(exc, err_type):
+            return True
+    return False
 
 
 def add_proxmox_subparser(subparsers: argparse._SubParsersAction) -> argparse.ArgumentParser:
@@ -720,19 +777,12 @@ def run_proxmox_command(args: argparse.Namespace) -> int:
     workspace = getattr(args, "workspace", None)
     handler = getattr(args, "_handler", None)
     if handler is None:
-        return run_proxmox_shell(workspace)
+        return _load("run_proxmox_shell")(workspace)
     try:
         return handler(args, workspace)
-    except (
-        ProvisionError,
-        ProxmoxBackupError,
-        ProxmoxClusterJoinError,
-        ProxmoxManageError,
-        ProxmoxMigrateError,
-        ProxmoxStorageError,
-        ProxmoxSummaryError,
-        ValueError,
-    ) as exc:
+    except Exception as exc:
+        if not _is_handled_error(exc):
+            raise
         print(f"Error: {exc}", file=sys.stderr if getattr(args, "json", False) else sys.stdout)
         return 1
 
@@ -742,7 +792,7 @@ def run_proxmox_command(args: argparse.Namespace) -> int:
 
 
 def _resolve_host(target: str, workspace: Optional[str]) -> ProxmoxHost:
-    host = find_proxmox_host(target, workspace)
+    host = _load("find_proxmox_host")(target, workspace)
     if not host:
         raise ValueError(
             f"No registered Proxmox host matching '{target}'. "
@@ -752,13 +802,15 @@ def _resolve_host(target: str, workspace: Optional[str]) -> ProxmoxHost:
 
 
 def _cmd_shell(args: argparse.Namespace, workspace: Optional[str]) -> int:
-    return run_proxmox_shell(workspace)
+    return _load("run_proxmox_shell")(workspace)
 
 
 def _cmd_hosts_list(args: argparse.Namespace, workspace: Optional[str]) -> int:
-    hosts = load_proxmox_hosts(workspace)
+    hosts = _load("load_proxmox_hosts")(workspace)
     if args.json:
-        payload = envelope(
+        import json
+
+        payload = _load("envelope")(
             provider="proxmox",
             host="workspace",
             operation="hosts",
@@ -787,7 +839,7 @@ def _cmd_hosts_list(args: argparse.Namespace, workspace: Optional[str]) -> int:
 
 
 def _cmd_hosts_add(args: argparse.Namespace, workspace: Optional[str]) -> int:
-    host = ProxmoxHost(
+    host = _load("ProxmoxHost")(
         name=args.name,
         address=args.address,
         user=args.user,
@@ -797,13 +849,13 @@ def _cmd_hosts_add(args: argparse.Namespace, workspace: Optional[str]) -> int:
         default_template_storage=args.default_template_storage,
         default_bridge=args.default_bridge,
     )
-    add_proxmox_host(host, workspace, replace=args.replace)
+    _load("add_proxmox_host")(host, workspace, replace=args.replace)
     print(f"Registered Proxmox host '{host.name}' ({host.address}).")
     return 0
 
 
 def _cmd_hosts_remove(args: argparse.Namespace, workspace: Optional[str]) -> int:
-    if remove_proxmox_host(args.target, workspace):
+    if _load("remove_proxmox_host")(args.target, workspace):
         print(f"Removed Proxmox host '{args.target}'.")
         return 0
     print(f"No Proxmox host matching '{args.target}'.")
@@ -812,8 +864,8 @@ def _cmd_hosts_remove(args: argparse.Namespace, workspace: Optional[str]) -> int
 
 def _cmd_probe(args: argparse.Namespace, workspace: Optional[str]) -> int:
     host = _resolve_host(args.host, workspace)
-    facts = probe_proxmox_host(host.address, user=host.user, hosted_key=host.ssh_key)
-    updated_host = update_proxmox_host_facts(host, facts, workspace)
+    facts = _load("probe_proxmox_host")(host.address, user=host.user, hosted_key=host.ssh_key)
+    updated_host = _load("update_proxmox_host_facts")(host, facts, workspace)
 
     print(f"Probed Proxmox host '{updated_host.name}' ({updated_host.address}).")
     print(f"  node:      {facts.node_name or '-'}")
@@ -841,7 +893,7 @@ def _cmd_probe(args: argparse.Namespace, workspace: Optional[str]) -> int:
 
 
 def _cmd_probe_cluster(args: argparse.Namespace, workspace: Optional[str]) -> int:
-    discovered_hosts = probe_proxmox_cluster(
+    discovered_hosts = _load("probe_proxmox_cluster")(
         args.address,
         user=args.user,
         hosted_key=args.ssh_key,
@@ -851,7 +903,7 @@ def _cmd_probe_cluster(args: argparse.Namespace, workspace: Optional[str]) -> in
         print("No Proxmox nodes discovered.")
         return 0
 
-    saved_hosts = sync_proxmox_hosts(discovered_hosts, workspace)
+    saved_hosts = _load("sync_proxmox_hosts")(discovered_hosts, workspace)
     print(
         f"Discovered {len(saved_hosts)} Proxmox node(s) from {args.address}:"
     )
@@ -868,7 +920,7 @@ def _cmd_probe_cluster(args: argparse.Namespace, workspace: Optional[str]) -> in
 
 
 def _cmd_rolling_update(args: argparse.Namespace, workspace: Optional[str]) -> int:
-    return run_cluster_update(
+    return _load("run_cluster_update")(
         list(args.targets),
         workspace=workspace,
         dry_run=args.dry_run,
@@ -879,7 +931,7 @@ def _cmd_rolling_update(args: argparse.Namespace, workspace: Optional[str]) -> i
 
 
 def _cmd_join_cluster(args: argparse.Namespace, workspace: Optional[str]) -> int:
-    return run_cluster_join(
+    return _load("run_cluster_join")(
         _resolve_host(args.host, workspace), _resolve_host(args.via, workspace),
         workspace=workspace, links=args.link, join_address=args.join_address,
         timeout=args.timeout, dry_run=args.dry_run, yes=args.yes,
@@ -887,16 +939,21 @@ def _cmd_join_cluster(args: argparse.Namespace, workspace: Optional[str]) -> int
 
 
 def _cmd_containers_ls(args: argparse.Namespace, workspace: Optional[str]) -> int:
+    from contextlib import nullcontext, redirect_stdout
+
     host = _resolve_host(args.host, workspace)
     with redirect_stdout(sys.stderr) if args.json else nullcontext():
-        rows = list_containers(host)
+        rows = _load("list_containers")(host)
     if args.json:
-        payload = envelope(
+        import json
+
+        vm_record = _load("VMRecord")
+        payload = _load("envelope")(
             provider=host.provider,
             host=host.name,
             operation="list",
             resources=[
-                VMRecord(
+                vm_record(
                     id=str(row.vmid),
                     kind=row.guest_type,
                     name=row.name,
@@ -922,20 +979,24 @@ def _cmd_containers_ls(args: argparse.Namespace, workspace: Optional[str]) -> in
 
 
 def _cmd_status(args: argparse.Namespace, workspace: Optional[str]) -> int:
+    from contextlib import nullcontext, redirect_stdout
+
     host = _resolve_host(args.host, workspace)
     with redirect_stdout(sys.stderr) if args.json else nullcontext():
-        state = get_container_status(host, args.vmid)
-        guests = list_containers(host) if args.json else []
+        state = _load("get_container_status")(host, args.vmid)
+        guests = _load("list_containers")(host) if args.json else []
     if args.json:
+        import json
+
         guest = next((item for item in guests if item.vmid == args.vmid), None)
-        resource = VMRecord(
+        resource = _load("VMRecord")(
             id=str(args.vmid),
             kind=guest.guest_type if guest else "unknown",
             name=guest.name if guest else "",
             state=state,
             lock=guest.lock if guest else None,
         ).to_dict()
-        payload = envelope(
+        payload = _load("envelope")(
             provider=host.provider,
             host=host.name,
             operation="status",
@@ -949,28 +1010,28 @@ def _cmd_status(args: argparse.Namespace, workspace: Optional[str]) -> int:
 
 def _cmd_start(args: argparse.Namespace, workspace: Optional[str]) -> int:
     host = _resolve_host(args.host, workspace)
-    start_container(host, args.vmid)
+    _load("start_container")(host, args.vmid)
     print(f"Started guest {args.vmid} on {host.name}.")
     return 0
 
 
 def _cmd_pause(args: argparse.Namespace, workspace: Optional[str]) -> int:
     host = _resolve_host(args.host, workspace)
-    suspend_guest(host, args.vmid)
+    _load("suspend_guest")(host, args.vmid)
     print(f"Paused guest {args.vmid} on {host.name}.")
     return 0
 
 
 def _cmd_resume(args: argparse.Namespace, workspace: Optional[str]) -> int:
     host = _resolve_host(args.host, workspace)
-    resume_guest(host, args.vmid)
+    _load("resume_guest")(host, args.vmid)
     print(f"Resumed guest {args.vmid} on {host.name}.")
     return 0
 
 
 def _cmd_stop(args: argparse.Namespace, workspace: Optional[str]) -> int:
     host = _resolve_host(args.host, workspace)
-    stop_container(host, args.vmid, force=args.force)
+    _load("stop_container")(host, args.vmid, force=args.force)
     verb = "Stopped" if args.force else "Shut down"
     print(f"{verb} guest {args.vmid} on {host.name}.")
     return 0
@@ -992,22 +1053,26 @@ def _cmd_destroy(args: argparse.Namespace, workspace: Optional[str]) -> int:
         if response.strip().lower() != "yes":
             print("Aborted.")
             return 1
-    destroy_container(host, args.vmid, force=args.force)
+    _load("destroy_container")(host, args.vmid, force=args.force)
     print(f"Destroyed guest {args.vmid} on {host.name}.")
     return 0
 
 
 def _cmd_health(args: argparse.Namespace, workspace: Optional[str]) -> int:
+    from contextlib import nullcontext, redirect_stdout
+
     host = _resolve_host(args.host, workspace)
     with redirect_stdout(sys.stderr) if args.json else nullcontext():
-        report = health_check(host, args.vmid, probe_ssh=not args.no_ssh)
+        report = _load("health_check")(host, args.vmid, probe_ssh=not args.no_ssh)
     if args.json:
-        payload = envelope(
+        import json
+
+        payload = _load("envelope")(
             provider=host.provider,
             host=host.name,
             operation="health",
             resources=[
-                VMHealth(
+                _load("VMHealth")(
                     id=str(report.vmid),
                     kind=report.guest_type,
                     state=report.status,
@@ -1035,10 +1100,10 @@ def _cmd_health(args: argparse.Namespace, workspace: Optional[str]) -> int:
 def _cmd_config(args: argparse.Namespace, workspace: Optional[str]) -> int:
     host = _resolve_host(args.host, workspace)
     if args.pending:
-        data = get_container_pending(host, args.vmid)
+        data = _load("get_container_pending")(host, args.vmid)
         label = "Pending configuration"
     else:
-        data = get_container_config(host, args.vmid)
+        data = _load("get_container_config")(host, args.vmid)
         label = "Configuration"
     if not data:
         print(f"{label} for VMID {args.vmid} on {host.name}: (empty)")
@@ -1061,7 +1126,7 @@ def _cmd_reconfigure(args: argparse.Namespace, workspace: Optional[str]) -> int:
         key, _, value = item.partition("=")
         options[key] = value
     host = _resolve_host(args.host, workspace)
-    reconfigure_container(host, args.vmid, options, dry_run=args.dry_run)
+    _load("reconfigure_container")(host, args.vmid, options, dry_run=args.dry_run)
     prefix = "Would set" if args.dry_run else "Set"
     print(
         f"{prefix} {len(options)} option(s) on VMID {args.vmid} "
@@ -1104,7 +1169,7 @@ def _cmd_modify(args: argparse.Namespace, workspace: Optional[str]) -> int:
             print(f"Error: {exc}")
             return 1
     host = _resolve_host(args.host, workspace)
-    modify_container(
+    _load("modify_container")(
         host,
         args.vmid,
         cores=args.cores,
@@ -1125,7 +1190,7 @@ def _cmd_modify(args: argparse.Namespace, workspace: Optional[str]) -> int:
 
 def _cmd_resize_disk(args: argparse.Namespace, workspace: Optional[str]) -> int:
     host = _resolve_host(args.host, workspace)
-    resize_container_disk(
+    _load("resize_container_disk")(
         host, args.vmid, args.volume, args.size, dry_run=args.dry_run
     )
     prefix = "Would resize" if args.dry_run else "Resized"
@@ -1137,25 +1202,30 @@ def _cmd_resize_disk(args: argparse.Namespace, workspace: Optional[str]) -> int:
 
 
 def _cmd_top(args: argparse.Namespace, workspace: Optional[str]) -> int:
+    summary_error = _load("ProxmoxSummaryError")
+    fetch_summary = _load("get_node_summary")
+    format_summary = _load("format_node_summary")
     any_error = False
     summaries: list[dict[str, object]] = []
     error_stream = sys.stderr if args.json else sys.stdout
     for name in args.hosts:
         try:
             host = _resolve_host(name, workspace)
-            summary = get_node_summary(host)
-        except (ProxmoxSummaryError, ValueError) as exc:
+            summary = fetch_summary(host)
+        except (summary_error, ValueError) as exc:
             print(f"Error ({name}): {exc}", file=error_stream)
             any_error = True
             continue
         summaries.append({"host": host.name, **summary.to_dict()})
         if args.json:
             continue
-        print(format_node_summary(summary))
+        print(format_summary(summary))
         if len(args.hosts) > 1:
             print()
     if args.json:
-        payload = envelope(
+        import json
+
+        payload = _load("envelope")(
             provider="proxmox",
             host="multiple" if len(args.hosts) > 1 else args.hosts[0],
             operation="top",
@@ -1166,12 +1236,15 @@ def _cmd_top(args: argparse.Namespace, workspace: Optional[str]) -> int:
 
 
 def _cmd_audit(args: argparse.Namespace, workspace: Optional[str]) -> int:
+    collect_report = _load("collect_maintenance_report")
     reports = [
-        collect_maintenance_report(_resolve_host(name, workspace))
+        collect_report(_resolve_host(name, workspace))
         for name in args.hosts
     ]
     if args.json:
-        payload = envelope(
+        import json
+
+        payload = _load("envelope")(
             provider="proxmox",
             host="multiple" if len(reports) > 1 else reports[0].host_name,
             operation="audit",
@@ -1179,10 +1252,11 @@ def _cmd_audit(args: argparse.Namespace, workspace: Optional[str]) -> int:
         )
         print(json.dumps(payload, indent=2, sort_keys=True))
     else:
+        format_report = _load("format_maintenance_report")
         for index, report in enumerate(reports):
             if index:
                 print()
-            print(format_maintenance_report(report))
+            print(format_report(report))
     return 0 if all(report.healthy for report in reports) else 1
 
 
@@ -1192,11 +1266,11 @@ def _cmd_plan_missing(args: argparse.Namespace, workspace: Optional[str]) -> int
 
 
 def _cmd_plan_place(args: argparse.Namespace, workspace: Optional[str]) -> int:
-    hosts = load_proxmox_hosts(workspace)
+    hosts = _load("load_proxmox_hosts")(workspace)
     if not hosts:
         print("No Proxmox hosts registered. Use 'proxmox add' first.")
         return 1
-    request = PlacementRequest(
+    request = _load("PlacementRequest")(
         cores=args.cores,
         memory_mib=args.memory_mib,
         disk_gib=args.disk_gib,
@@ -1204,24 +1278,28 @@ def _cmd_plan_place(args: argparse.Namespace, workspace: Optional[str]) -> int:
         avoid_tags=list(args.avoid_tags or []),
         exclude_nodes=list(args.exclude_nodes or []),
     )
-    snapshots, warnings = collect_snapshots(hosts)
-    plan = plan_placement(snapshots, request)
+    snapshots, warnings = _load("collect_snapshots")(hosts)
+    plan = _load("plan_placement")(snapshots, request)
     plan.warnings.extend(warnings)
-    print(format_plan(plan, limit=args.limit))
+    print(_load("format_plan")(plan, limit=args.limit))
     return 0 if any(c.fits for c in plan.candidates) else 1
 
 
 def _cmd_plan_rebalance(args: argparse.Namespace, workspace: Optional[str]) -> int:
-    hosts = load_proxmox_hosts(workspace)
+    import subprocess
+
+    hosts = _load("load_proxmox_hosts")(workspace)
     if not hosts:
         print("No Proxmox hosts registered. Use 'proxmox add' first.")
         return 1
-    snapshots, warnings = collect_snapshots(hosts)
+    snapshots, warnings = _load("collect_snapshots")(hosts)
+    fetch_containers = _load("list_containers")
+    manage_error = _load("ProxmoxManageError")
     guests_by_host: dict[str, list[ContainerInfo]] = {}
     for snap in snapshots:
         try:
-            guests = list_containers(snap.host)
-        except (ProxmoxManageError, OSError, subprocess.TimeoutExpired) as exc:
+            guests = fetch_containers(snap.host)
+        except (manage_error, OSError, subprocess.TimeoutExpired) as exc:
             warnings.append(f"{snap.host.name}: list_containers failed: {exc}")
             continue
         guests_by_host[snap.host.name] = guests
@@ -1233,9 +1311,9 @@ def _cmd_plan_rebalance(args: argparse.Namespace, workspace: Optional[str]) -> i
         ]
         for host_name, guests in guests_by_host.items()
     }
-    suggestions = plan_rebalance(snapshots, guest_descriptions)
+    suggestions = _load("plan_rebalance")(snapshots, guest_descriptions)
     if snapshots:
-        print(format_rebalance(suggestions, limit=args.limit))
+        print(_load("format_rebalance")(suggestions, limit=args.limit))
     else:
         print("No node summaries available for rebalance.")
     if warnings:
@@ -1313,7 +1391,7 @@ def _cmd_plan_rebalance(args: argparse.Namespace, workspace: Optional[str]) -> i
             print("Aborted.")
             return 1
 
-    migrate_guest(
+    _load("migrate_guest")(
         source_host,
         args.apply,
         target_host,
@@ -1334,7 +1412,7 @@ def _cmd_plan_rebalance(args: argparse.Namespace, workspace: Optional[str]) -> i
 
 def _cmd_backups_list(args: argparse.Namespace, workspace: Optional[str]) -> int:
     host = _resolve_host(args.host, workspace)
-    backups = list_backups(host, args.vmid)
+    backups = _load("list_backups")(host, args.vmid)
     if not backups:
         print(f"No backups found for VMID {args.vmid} on {host.name}.")
         return 0
@@ -1349,7 +1427,7 @@ def _cmd_backups_list(args: argparse.Namespace, workspace: Optional[str]) -> int
 
 def _cmd_backup(args: argparse.Namespace, workspace: Optional[str]) -> int:
     host = _resolve_host(args.host, workspace)
-    create_backup(
+    _load("create_backup")(
         host,
         args.vmid,
         storage=args.storage,
@@ -1366,7 +1444,7 @@ def _cmd_backup(args: argparse.Namespace, workspace: Optional[str]) -> int:
 def _cmd_migrate(args: argparse.Namespace, workspace: Optional[str]) -> int:
     src = _resolve_host(args.host, workspace)
     target = _resolve_host(args.target, workspace)
-    migrate_guest(
+    _load("migrate_guest")(
         src,
         args.vmid,
         target,
@@ -1386,7 +1464,7 @@ def _cmd_migrate(args: argparse.Namespace, workspace: Optional[str]) -> int:
 
 def _cmd_clean_disks(args: argparse.Namespace, workspace: Optional[str]) -> int:
     host = _resolve_host(args.host, workspace)
-    orphans = list_orphaned_volumes(host)
+    orphans = _load("list_orphaned_volumes")(host)
     if not orphans:
         print(f"No orphaned volumes found on {host.name}.")
         return 0
@@ -1416,12 +1494,14 @@ def _cmd_clean_disks(args: argparse.Namespace, workspace: Optional[str]) -> int:
             print("Aborted.")
             return 1
 
+    remove_volume = _load("delete_volume")
+    storage_error = _load("ProxmoxStorageError")
     errors = 0
     for vol in orphans:
         try:
-            delete_volume(host, vol.volid)
+            remove_volume(host, vol.volid)
             print(f"  Deleted {vol.volid}")
-        except ProxmoxStorageError as exc:
+        except storage_error as exc:
             print(f"  Error deleting {vol.volid}: {exc}")
             errors += 1
     return 1 if errors else 0
@@ -1442,7 +1522,7 @@ def _fmt_timestamp(ts: int) -> str:
 
 def _cmd_unlock(args: argparse.Namespace, workspace: Optional[str]) -> int:
     host = _resolve_host(args.host, workspace)
-    unlock_guest(host, args.vmid, dry_run=args.dry_run)
+    _load("unlock_guest")(host, args.vmid, dry_run=args.dry_run)
     prefix = "Would unlock" if args.dry_run else "Unlocked"
     print(f"{prefix} VMID {args.vmid} on {host.name}.")
     return 0
@@ -1450,7 +1530,7 @@ def _cmd_unlock(args: argparse.Namespace, workspace: Optional[str]) -> int:
 
 def _cmd_snapshots_list(args: argparse.Namespace, workspace: Optional[str]) -> int:
     host = _resolve_host(args.host, workspace)
-    snaps = list_snapshots(host, args.vmid)
+    snaps = _load("list_snapshots")(host, args.vmid)
     if not snaps:
         print(f"No snapshots for VMID {args.vmid} on {host.name}.")
         return 0
@@ -1464,7 +1544,7 @@ def _cmd_snapshots_list(args: argparse.Namespace, workspace: Optional[str]) -> i
 
 def _cmd_snapshot(args: argparse.Namespace, workspace: Optional[str]) -> int:
     host = _resolve_host(args.host, workspace)
-    snapshot_guest(
+    _load("snapshot_guest")(
         host, args.vmid, args.name,
         description=args.description,
         dry_run=args.dry_run,
@@ -1476,7 +1556,7 @@ def _cmd_snapshot(args: argparse.Namespace, workspace: Optional[str]) -> int:
 
 def _cmd_rollback(args: argparse.Namespace, workspace: Optional[str]) -> int:
     host = _resolve_host(args.host, workspace)
-    rollback_guest(host, args.vmid, args.name, dry_run=args.dry_run)
+    _load("rollback_guest")(host, args.vmid, args.name, dry_run=args.dry_run)
     prefix = "Would roll back" if args.dry_run else "Rolled back"
     print(f"{prefix} VMID {args.vmid} on {host.name} to snapshot '{args.name}'.")
     return 0
@@ -1492,7 +1572,7 @@ def _cmd_delsnapshot(args: argparse.Namespace, workspace: Optional[str]) -> int:
         if response.strip().lower() != 'yes':
             print('Aborted.')
             return 1
-    delete_snapshot(host, args.vmid, args.name, dry_run=args.dry_run)
+    _load("delete_snapshot")(host, args.vmid, args.name, dry_run=args.dry_run)
     prefix = "Would delete" if args.dry_run else "Deleted"
     print(f"{prefix} snapshot '{args.name}' for VMID {args.vmid} on {host.name}.")
     return 0
@@ -1503,7 +1583,7 @@ def _cmd_notifications_install_webhook(
     workspace: Optional[str],
 ) -> int:
     host = _resolve_host(args.host, workspace)
-    config = install_webhook_notifications(
+    config = _load("install_webhook_notifications")(
         host,
         args.url,
         endpoint_name=args.endpoint_name,
@@ -1529,7 +1609,7 @@ def _cmd_notifications_test_webhook(
     workspace: Optional[str],
 ) -> int:
     host = _resolve_host(args.host, workspace)
-    send_webhook_test_notification(
+    _load("send_webhook_test_notification")(
         host,
         args.endpoint_name,
         dry_run=args.dry_run,

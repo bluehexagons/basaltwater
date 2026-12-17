@@ -3,9 +3,9 @@
 
 from __future__ import annotations
 
-import argparse
 from dataclasses import asdict
 import fcntl
+from importlib import import_module
 import json
 import os
 import pwd
@@ -18,6 +18,7 @@ import subprocess
 import sys
 import threading
 import time
+from typing import TYPE_CHECKING, Any
 import unicodedata
 
 if __name__ == "__main__" and not __package__:
@@ -27,23 +28,59 @@ from lib.privilege_policy import (
     APPROVAL_SOCKET, DATABASE_PATH, ID_PATTERN, MAX_MESSAGE,
     REQUEST_SOCKET, WEB_USER, canonical, digest, load_policy, operation_plan, protected_path,
 )
-from common.service_tools.admin_job import availability as admin_availability, job_status
 from lib.admin_actions import ADMIN_ACTIONS, ADMIN_HELPER
 from lib.data_actions import DATA_HELPER
 from lib.samba_accounts import PASSWORD_ACTIONS, SAMBA_ACCOUNT_HELPER
 from lib.samba_shares import SHARE_HELPER, share_label, share_name
-from smb.share_job import job_status as share_job_status, stage_share_job
-from smb.password_staging import discard_password, prune_passwords, require_password, stage_password
-from common.service_tools.data_job import job_status as data_job_status, stage_data_job
 from lib.storage_routines import ROUTINE_HELPER
-from sync.routine_job import job_status as routine_job_status, stage_routine_job
 from lib.privilege_execution import (
     COMMAND_HELPER, ENVIRONMENT, JOB_OPERATIONS, MAX_REQUEST_PAGE, MAX_RUNNING_JOBS, REQUESTS_PER_PAGE,
     STOP_GRACE_SECONDS, ExecutionResult,
     command_executor_argv, sanitize_log_text, validate_runtime,
 )
 from lib.privilege_jobs import JobStore, utf8_prefix
-from lib import headscale_portal
+
+if TYPE_CHECKING:
+    from common.service_tools.admin_job import availability as admin_availability, job_status
+    from common.service_tools.data_job import job_status as data_job_status, stage_data_job
+    from lib import headscale_portal
+    from smb.password_staging import discard_password, prune_passwords, require_password, stage_password
+    from smb.share_job import job_status as share_job_status, stage_share_job
+    from sync.routine_job import job_status as routine_job_status, stage_routine_job
+
+_LAZY_IMPORTS: dict[str, tuple[str, str | None]] = {
+    "admin_availability": ("common.service_tools.admin_job", "availability"),
+    "job_status": ("common.service_tools.admin_job", "job_status"),
+    "data_job_status": ("common.service_tools.data_job", "job_status"),
+    "stage_data_job": ("common.service_tools.data_job", "stage_data_job"),
+    "headscale_portal": ("lib.headscale_portal", None),
+    "discard_password": ("smb.password_staging", "discard_password"),
+    "prune_passwords": ("smb.password_staging", "prune_passwords"),
+    "require_password": ("smb.password_staging", "require_password"),
+    "stage_password": ("smb.password_staging", "stage_password"),
+    "share_job_status": ("smb.share_job", "job_status"),
+    "stage_share_job": ("smb.share_job", "stage_share_job"),
+    "routine_job_status": ("sync.routine_job", "job_status"),
+    "stage_routine_job": ("sync.routine_job", "stage_routine_job"),
+}
+
+
+def __getattr__(name: str) -> Any:
+    spec = _LAZY_IMPORTS.get(name)
+    if spec is not None:
+        module_name, attr_name = spec
+        module = import_module(module_name)
+        value = module if attr_name is None else getattr(module, attr_name)
+        globals()[name] = value
+        return value
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def _lazy(name: str) -> Any:
+    value = globals().get(name)
+    if value is not None:
+        return value
+    return __getattr__(name)
 
 ACTIVE_STATES = ("pending", "approved", "awaiting_controller", "saving", "ready", "executing", "running", "stopping")
 _REVIEW_ORDER = f"CASE WHEN state IN ({','.join(repr(state) for state in ACTIVE_STATES)}) THEN 0 ELSE 1 END, created DESC"
@@ -71,30 +108,30 @@ def execute(plan: dict) -> ExecutionResult:
     try:
         if plan["operation"] == "admin.run":
             protected_path(ADMIN_HELPER)
-            if plan["parameters"]["action"] in admin_availability():
+            if plan["parameters"]["action"] in _lazy("admin_availability")():
                 return ExecutionResult("failed", failure="action_unavailable")
         if plan["operation"] == "data.run":
             protected_path(DATA_HELPER)
-            status = data_job_status()
+            status = _lazy("data_job_status")()
             if (not status["available"] or status.get("blocked") is not False or status["unit_state"] not in {"inactive", "failed"}
-                    or routine_job_status().get("unit_state") in {"active", "activating", "deactivating"}):
+                    or _lazy("routine_job_status")().get("unit_state") in {"active", "activating", "deactivating"}):
                 return ExecutionResult("failed", failure="action_unavailable")
-            stage_data_job(plan["parameters"])
+            _lazy("stage_data_job")(plan["parameters"])
         if plan["operation"] == "data.routine":
             protected_path(ROUTINE_HELPER)
-            status = routine_job_status()
+            status = _lazy("routine_job_status")()
             if (not status["available"] or status["blocked"] or status["unit_state"] not in {"inactive", "failed"}
-                    or data_job_status().get("unit_state") in {"active", "activating", "deactivating"}):
+                    or _lazy("data_job_status")().get("unit_state") in {"active", "activating", "deactivating"}):
                 return ExecutionResult("failed", failure="action_unavailable")
-            stage_routine_job(plan["parameters"])
+            _lazy("stage_routine_job")(plan["parameters"])
         if plan["operation"] == "samba.account":
             protected_path(SAMBA_ACCOUNT_HELPER)
         if plan["operation"] == "samba.shares":
             protected_path(SHARE_HELPER)
-            status = share_job_status()
+            status = _lazy("share_job_status")()
             if not status["available"] or status["blocked"] or status["unit_state"] not in {"inactive", "failed"}:
                 return ExecutionResult("failed", failure="action_unavailable")
-            stage_share_job(plan["parameters"])
+            _lazy("stage_share_job")(plan["parameters"])
         command = plan["operation"] == "software.install"
         if command:
             protected_path(COMMAND_HELPER)
@@ -135,7 +172,7 @@ class Broker:
         self.jobs = JobStore(os.path.join(os.path.dirname(database), "jobs")) if jobs is None else jobs
         self._unit_checks: dict[str, float] = {}
         self.lock = threading.RLock()
-        self.registrations = headscale_portal.TransientRegistrations()
+        self.registrations = _lazy("headscale_portal").TransientRegistrations()
         self.db = sqlite3.connect(database, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA journal_mode=WAL")
@@ -179,7 +216,7 @@ class Broker:
                 self.registrations.discard(plan["parameters"]["token"])
             if plan["operation"] == "samba.account" and plan["parameters"]["action"] in PASSWORD_ACTIONS:
                 try:
-                    discard_password(plan["parameters"]["job_id"])
+                    _lazy("discard_password")(plan["parameters"]["job_id"])
                 except (OSError, ValueError, subprocess.SubprocessError):
                     # Expiry and runtime-directory removal remain independent
                     # cleanup paths. Never log the payload or obscure the outcome.
@@ -234,13 +271,13 @@ class Broker:
                     if self.db.execute("SELECT 1 FROM requests WHERE json_extract(plan,'$.parameters.token')=?",
                                        (parameters["token"],)).fetchone():
                         raise ValueError("Registration input already used")
-                    ttl = min(ttl, headscale_portal.TTL)
+                    ttl = min(ttl, _lazy("headscale_portal").TTL)
                 if operation == "samba.account" and plan["parameters"]["action"] in PASSWORD_ACTIONS:
                     ttl = min(ttl, 3600)
                     if self.db.execute("SELECT 1 FROM requests WHERE json_extract(plan,'$.operation')='samba.account' AND json_extract(plan,'$.parameters.job_id')=? LIMIT 1",
                                        (plan["parameters"]["job_id"],)).fetchone():
                         raise ValueError("This password staging identity was already used")
-                    require_password(plan["parameters"], uid)
+                    _lazy("require_password")(plan["parameters"], uid)
                 if operation in {"admin.run", "data.run", "data.routine", "samba.account", "samba.shares"}:
                     for row in self.db.execute("SELECT plan FROM requests WHERE state IN ('pending','approved','executing')"):
                         existing = json.loads(row["plan"])["operation"]
@@ -475,10 +512,10 @@ class Broker:
                     parameters.pop("token")
                     parameters["auth_id"] = self.registrations.consume(request)
                 if action == "users_delete":
-                    if any(node["user_id"] == parameters["id"] for node in headscale_portal.snapshot()["nodes"]):
+                    if any(node["user_id"] == parameters["id"] for node in _lazy("headscale_portal").snapshot()["nodes"]):
                         raise ValueError("Remove owned nodes first")
-                headscale_portal.native(action, parameters,
-                                       expected_endpoint=request["plan"]["headscale_endpoint"])
+                _lazy("headscale_portal").native(action, parameters,
+                                                 expected_endpoint=request["plan"]["headscale_endpoint"])
                 result = ExecutionResult("succeeded", exit_code=0)
             else:
                 result = self.runner(request["plan"])
@@ -572,7 +609,7 @@ class Broker:
         with self.lock, self.db:
             self._expire()
             policy = self.policy_loader()
-            status = job_status()
+            status = _lazy("job_status")()
             blocked = dict(status["blocked"])
             if policy["reboot"] == "deny":
                 blocked.update({key: "Power control is denied by administrator policy."
@@ -620,16 +657,17 @@ class Broker:
             with self.lock:
                 if uid != self.policy_loader()["requester_uid"]:
                     raise PermissionError("Account is not authorized")
-                headscale_portal.require_installed()
+                portal = _lazy("headscale_portal")
+                portal.require_installed()
                 if action == "headscale-inspect" and set(message) == {"action"}:
-                    result = headscale_portal.snapshot()
+                    result = portal.snapshot()
                     if len(canonical(result).encode()) > MAX_MESSAGE - 512:
                         raise ValueError("Headscale inventory exceeds portal limit")
                     return result
                 if action == "headscale-register" and set(message) == {"action", "user", "auth_id"}:
                     user = message["user"]
-                    headscale_portal.validate_action({"action": "register", "user": user, "token": "0" * 32})
-                    if user not in {record["id"] for record in headscale_portal.snapshot()["users"]}:
+                    portal.validate_action({"action": "register", "user": user, "token": "0" * 32})
+                    if user not in {record["id"] for record in portal.snapshot()["users"]}:
                         raise ValueError("Selected person unavailable")
                     token = self.registrations.capture(uid, user, message["auth_id"])
                     try:
@@ -650,8 +688,8 @@ class Broker:
             policy = self.policy_loader()
             if uid != policy["requester_uid"]:
                 raise PermissionError("Account is not authorized")
-            result = routine_job_status()
-            result["other_active"] = data_job_status().get("unit_state") in {"active", "activating", "deactivating"}
+            result = _lazy("routine_job_status")()
+            result["other_active"] = _lazy("data_job_status")().get("unit_state") in {"active", "activating", "deactivating"}
             try:
                 protected_path(ROUTINE_HELPER)
             except (OSError, ValueError):
@@ -675,7 +713,7 @@ class Broker:
                 if self.db.execute("SELECT 1 FROM requests WHERE json_extract(plan,'$.operation')='samba.account' AND json_extract(plan,'$.parameters.job_id')=? LIMIT 1",
                                    (message["job_id"],)).fetchone():
                     raise ValueError("Inspect or cancel the accepted Samba password request")
-                discard_password(message["job_id"])
+                _lazy("discard_password")(message["job_id"])
                 return {"discarded": True}
         if not approval and action == "samba-stage-password" and set(message) == {"action", "parameters", "password"}:
             with self.lock:
@@ -686,12 +724,12 @@ class Broker:
                                            (plan["parameters"]["job_id"],)).fetchone()):
                     raise ValueError("Invalid or previously used password staging identity")
                 protected_path(SAMBA_ACCOUNT_HELPER)
-                return stage_password(plan["parameters"], message["password"], uid)
+                return _lazy("stage_password")(plan["parameters"], message["password"], uid)
         if not approval and action == "share-status" and set(message) == {"action"}:
             policy = self.policy_loader()
             if uid != policy["requester_uid"]:
                 raise PermissionError("Account is not authorized")
-            status = share_job_status()
+            status = _lazy("share_job_status")()
             try:
                 protected_path(SHARE_HELPER)
             except (OSError, ValueError):
@@ -729,8 +767,8 @@ class Broker:
             policy = self.policy_loader()
             if uid != policy["requester_uid"]:
                 raise PermissionError("Account is not authorized")
-            result = data_job_status()
-            result["other_active"] = routine_job_status().get("unit_state") in {"active", "activating", "deactivating"}
+            result = _lazy("data_job_status")()
+            result["other_active"] = _lazy("routine_job_status")().get("unit_state") in {"active", "activating", "deactivating"}
             with self.lock, self.db:
                 self._expire()
                 result["outstanding"] = self.db.execute("SELECT 1 FROM requests WHERE state IN ('pending','approved','executing') AND json_extract(plan,'$.operation') IN ('data.run','data.routine') LIMIT 1").fetchone() is not None
@@ -758,7 +796,7 @@ class Broker:
             policy = self.policy_loader()
             if uid != policy["requester_uid"]:
                 raise PermissionError("Account is not authorized")
-            result = job_status()
+            result = _lazy("job_status")()
             result["restartable_services"] = sorted(policy["services"])
             if policy["reboot"] == "deny":
                 result["blocked"].update({key: "Power control is denied by administrator policy." for key in ("reboot", "reboot-warning", "shutdown")})
@@ -900,6 +938,8 @@ class Server(socketserver.UnixStreamServer):
 
 
 def main() -> None:
+    import argparse
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.parse_args()
     if os.geteuid() != 0:
@@ -914,7 +954,7 @@ def main() -> None:
     lock = open(DATABASE_PATH + ".lock", "a")
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     broker = Broker(DATABASE_PATH)
-    prune_passwords(clear=True)
+    _lazy("prune_passwords")(clear=True)
     approver = pwd.getpwnam(WEB_USER)
     requester = pwd.getpwuid(policy["requester_uid"])
     servers = []
@@ -932,7 +972,7 @@ def main() -> None:
     while True:
         if time.monotonic() >= next_password_cleanup:
             try:
-                prune_passwords()
+                _lazy("prune_passwords")()
             except (OSError, ValueError, subprocess.SubprocessError):
                 print("Samba password staging cleanup unavailable", file=sys.stderr)
             next_password_cleanup = time.monotonic() + 30

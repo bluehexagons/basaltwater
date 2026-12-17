@@ -3,17 +3,36 @@
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import re
-import shutil
-import stat
-import tempfile
+from typing import TYPE_CHECKING, Any
 
-from lib.agent_probe import run_probe
-from lib.disk_utils import filesystem_usage_percent
 from lib.tool_results import add_json_option, failure, from_report, write_result
 from lib.validation import validate_filesystem_path
+
+if TYPE_CHECKING:
+    import shutil
+    import tempfile
+    from lib.agent_probe import run_probe
+
+
+def __getattr__(name: str) -> Any:
+    if name == "run_probe":
+        from lib.agent_probe import run_probe as func
+
+        globals()[name] = func
+        return func
+    if name == "shutil":
+        import shutil as module
+
+        globals()[name] = module
+        return module
+    if name == "tempfile":
+        import tempfile as module
+
+        globals()[name] = module
+        return module
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 ENGINES = ("podman", "docker")
@@ -52,7 +71,10 @@ def _filesystem(graph_root: str, home: str) -> dict:
     validate_filesystem_path(graph_root, must_exist=True)
     if not os.path.isabs(graph_root) or not os.path.isdir(graph_root):
         raise ValueError("Container graph root is unavailable")
-    disk = shutil.disk_usage(graph_root)
+    from lib.disk_utils import filesystem_usage_percent
+
+    shutil_mod = globals().get("shutil") or __getattr__("shutil")
+    disk = shutil_mod.disk_usage(graph_root)
     usage_percent = filesystem_usage_percent(disk.used, disk.free)
     if disk.total <= 0 or usage_percent is None:
         raise ValueError("Container filesystem capacity is unavailable")
@@ -74,7 +96,12 @@ def inspect_container_engine(engine: str, *, home: str | None = None) -> dict:
     result = {"engine": engine, "available": False, "rootless": None, "graph_root": None,
               "filesystem": {"available": False}, "issues": [], **dict.fromkeys(_COUNTS),
               "reclaimable_is_estimate": True, "shared_layers_may_overestimate_reclaimable": True}
-    executable = shutil.which(engine, path="/usr/local/bin:/usr/bin:/bin")
+    import json
+    import stat
+
+    shutil_mod = globals().get("shutil") or __getattr__("shutil")
+    tempfile_mod = globals().get("tempfile") or __getattr__("tempfile")
+    executable = shutil_mod.which(engine, path="/usr/local/bin:/usr/bin:/bin")
     if executable is None:
         result["issues"].append("engine_missing")
         return result
@@ -87,7 +114,7 @@ def inspect_container_engine(engine: str, *, home: str | None = None) -> dict:
     account_home = home or os.path.expanduser("~")
     environment = dict(os.environ, LC_ALL="C")
     try:
-        configuration = tempfile.TemporaryDirectory(prefix="basaltwater-container-probe-")
+        configuration = tempfile_mod.TemporaryDirectory(prefix="basaltwater-container-probe-")
     except OSError:
         result["issues"].append("probe_unavailable")
         return result
@@ -106,7 +133,8 @@ def inspect_container_engine(engine: str, *, home: str | None = None) -> dict:
                 return result
             # Empty config excludes credential helpers and the user's saved contexts.
             prefix = [executable, "--config", config, "--host", "unix://" + socket]
-        info = run_probe([*prefix, "info", "--format", _PODMAN_INFO if engine == "podman" else _DOCKER_INFO])
+        probe = globals().get("run_probe") or __getattr__("run_probe")
+        info = probe([*prefix, "info", "--format", _PODMAN_INFO if engine == "podman" else _DOCKER_INFO])
         if info.issue:
             result["issues"].append(info.issue)
             return result
@@ -132,7 +160,7 @@ def inspect_container_engine(engine: str, *, home: str | None = None) -> dict:
             result["filesystem"] = _filesystem(value["graph_root"], account_home)
         except (OSError, ValueError):
             result["issues"].append("filesystem_unavailable")
-        usage = run_probe([*prefix, "system", "df", "--format", "json" if engine == "podman" else "{{json .}}"])
+        usage = probe([*prefix, "system", "df", "--format", "json" if engine == "podman" else "{{json .}}"])
         if usage.issue:
             result["issues"].append(usage.issue)
             return result

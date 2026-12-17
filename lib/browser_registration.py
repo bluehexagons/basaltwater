@@ -2,29 +2,54 @@
 
 from __future__ import annotations
 
+from importlib import import_module
 import os
-import shutil
 import stat
+from typing import TYPE_CHECKING, Any
 
-from common.browser_automation_steps import (
-    PLAYWRIGHT_MCP_SERVER_NAME,
-    PLAYWRIGHT_MCP_WRAPPER,
-    _load_opencode_config,
-    _opencode_config_path,
-)
-from lib.atomic_io import DEFAULT_JSON_MAX_BYTES, write_json_atomic
-from lib.opencode_config import opencode_browser_registered, register_opencode_browser
-from lib.remote_utils import run
-from lib.validation import validate_filesystem_path
+if TYPE_CHECKING:
+    import shutil
+    from common.browser_automation_steps import (
+        PLAYWRIGHT_MCP_SERVER_NAME,
+        PLAYWRIGHT_MCP_WRAPPER,
+    )
+    from lib.remote_utils import run
+
+_LAZY_IMPORTS: dict[str, tuple[str, str | None]] = {
+    "run": ("lib.remote_utils", "run"),
+    "shutil": ("shutil", None),
+    "PLAYWRIGHT_MCP_SERVER_NAME": ("common.browser_automation_steps", "PLAYWRIGHT_MCP_SERVER_NAME"),
+    "PLAYWRIGHT_MCP_WRAPPER": ("common.browser_automation_steps", "PLAYWRIGHT_MCP_WRAPPER"),
+}
+
+
+def __getattr__(name: str) -> Any:
+    spec = _LAZY_IMPORTS.get(name)
+    if spec is not None:
+        module_name, attr_name = spec
+        module = import_module(module_name)
+        value = module if attr_name is None else getattr(module, attr_name)
+        globals()[name] = value
+        return value
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def _lazy(name: str) -> Any:
+    value = globals().get(name)
+    if value is not None:
+        return value
+    return __getattr__(name)
 
 
 def browser_registration(engine: str) -> tuple[str, list[str]]:
     """Keep the default Chromium server and opt-in Firefox server distinct."""
     if engine not in ("chromium", "firefox"):
         raise ValueError("Browser engine must be chromium or firefox")
+    server_name = _lazy("PLAYWRIGHT_MCP_SERVER_NAME")
+    wrapper = _lazy("PLAYWRIGHT_MCP_WRAPPER")
     if engine == "chromium":
-        return PLAYWRIGHT_MCP_SERVER_NAME, [PLAYWRIGHT_MCP_WRAPPER]
-    return PLAYWRIGHT_MCP_SERVER_NAME + "-firefox", [PLAYWRIGHT_MCP_WRAPPER, "--engine", "firefox"]
+        return server_name, [wrapper]
+    return server_name + "-firefox", [wrapper, "--engine", "firefox"]
 
 
 def registration_status(registrations: dict[str, bool | None]) -> bool | None:
@@ -69,6 +94,9 @@ def browser_registrations(engine: str, home: str | None = None, *, wrapper: str 
         for filename in ("opencode.jsonc", "opencode.json"):
             path = os.path.join(directory, filename)
             if os.path.lexists(path):
+                from common.browser_automation_steps import _load_opencode_config
+                from lib.opencode_config import opencode_browser_registered
+
                 registered = opencode_browser_registered(_load_opencode_config(path), name, command)
                 if registered is not None:
                     opencode = registered
@@ -80,19 +108,26 @@ def browser_registrations(engine: str, home: str | None = None, *, wrapper: str 
 
 def register_browser_agent(engine: str, agent_tool: str) -> None:
     """Register an already verified runtime for the invoking user's agent."""
+    from lib.validation import validate_filesystem_path
+
     name, command = browser_registration(engine)
     home = os.path.expanduser("~")
     validate_filesystem_path(home, must_exist=True)
     if os.stat(home).st_uid != os.geteuid():
         raise ValueError("Browser registration must run as the owner of the agent home")
     if agent_tool == "codex":
-        executable = shutil.which("codex")
+        shutil_mod = globals().get("shutil") or __getattr__("shutil")
+        executable = shutil_mod.which("codex")
         if not executable:
             raise ValueError("Codex is not on PATH")
         environment = {**os.environ, "CODEX_HOME": os.path.join(home, ".codex")}
-        run([executable, "mcp", "add", name, "--", *command], capture_output=True, timeout=30, env=environment)
+        run_fn = globals().get("run") or __getattr__("run")
+        run_fn([executable, "mcp", "add", name, "--", *command], capture_output=True, timeout=30, env=environment)
     elif agent_tool == "opencode":
         from common.agent_steps import _ensure_agent_directory, _reject_symlinked_agent_destination
+        from common.browser_automation_steps import _load_opencode_config, _opencode_config_path
+        from lib.atomic_io import DEFAULT_JSON_MAX_BYTES, write_json_atomic
+        from lib.opencode_config import register_opencode_browser
 
         directory = os.path.join(home, ".config", "opencode")
         _ensure_agent_directory(directory)

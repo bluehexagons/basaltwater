@@ -2,24 +2,29 @@
 
 from __future__ import annotations
 
-import ipaddress
 import os
 import pwd
 import re
-import subprocess
-from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Optional, cast
-from urllib.parse import urlparse
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
-
-from lib.plugin_registry import resolve_validator
 
 if TYPE_CHECKING:
+    import ipaddress
+    import subprocess
     from lib.config import SetupConfig
+
+
+def __getattr__(name: str) -> Any:
+    if name == "subprocess":
+        import subprocess as module
+
+        globals()[name] = module
+        return module
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def _resolve_plugin_validator(name: str) -> Callable[..., object]:
     """Resolve a plugin-owned validator or parser callable."""
+    from lib.plugin_registry import resolve_validator
 
     return resolve_validator(name)
 
@@ -181,13 +186,7 @@ def validate_filesystem_path(path: str, must_exist: bool = False, check_writable
         raise ValueError("Path must be a non-empty string")
 
     validate_no_control_characters(path, "Path")
-    
-    # Basic path format validation
-    try:
-        Path(path)
-    except (ValueError, TypeError) as e:
-        raise ValueError(f"Invalid path format: {path}") from e
-    
+
     if must_exist and not os.path.exists(path):
         raise ValueError(f"Path does not exist: {path}")
     
@@ -521,6 +520,8 @@ def validate_gogs_settings(config: "SetupConfig") -> None:
     if len(gogs) not in (1, 2):
         raise ValueError("--gogs requires DOMAIN[:PORT] and optional DATA_PATH")
 
+    import ipaddress
+
     spec = str(gogs[0]).strip()
     if not spec:
         raise ValueError("Gogs target spec must be a non-empty string")
@@ -735,6 +736,7 @@ def validate_deploy_git_url(git_url: str) -> None:
     validate_no_control_characters(git_url, "Deploy git URL")
     if git_url.startswith("-"):
         raise ValueError("Deploy git URL must not start with an option")
+    from urllib.parse import urlparse
     from lib.deploy_utils import parse_repository_source, repository_stage_name
 
     repository_url, _ref = parse_repository_source(git_url)
@@ -812,6 +814,8 @@ def validate_t3_bind_host(host: str) -> str:
     if isinstance(host, str) and host.lower() == "localhost":
         return "localhost"
     normalized = validate_network_ip(host, "T3 Code bind address")
+    import ipaddress
+
     address = ipaddress.ip_address(normalized)
     if not (address.is_loopback or address.is_unspecified):
         raise ValueError(
@@ -926,6 +930,8 @@ def validate_web_interface_settings(config: Any) -> None:
         normalized_host = validate_t3_bind_host(host)
     elif normalized_host != "localhost":
         normalized_host = validate_network_ip_or_cidr(host, "web interface bind address")
+    import ipaddress
+
     loopback = normalized_host in {"127.0.0.1", "::1", "localhost"}
     if "t3code" in interfaces and normalized_host != "localhost":
         loopback = ipaddress.ip_address(normalized_host).is_loopback
@@ -1190,6 +1196,8 @@ def validate_samba_settings(config: "SetupConfig") -> None:
         raise ValueError("--samba-source requires --samba")
 
     normalized_sources: set[str] = set()
+    if sources:
+        import ipaddress
     for source in sources:
         normalized = validate_network_ip_or_cidr(source, "Samba source")
         canonical_source = (
@@ -1289,6 +1297,8 @@ def validate_timezone_name(timezone: Optional[str]) -> None:
 
     if not timezone:
         return
+
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
     try:
         ZoneInfo(timezone)
@@ -1506,6 +1516,8 @@ def validate_agent_repositories(repositories: Optional[list[str]]) -> None:
     if not repositories:
         return
 
+    from urllib.parse import urlparse
+
     seen_repo_names: set[str] = set()
     for repository in repositories:
         if not isinstance(repository, str):
@@ -1622,6 +1634,8 @@ def validate_agent_git_settings(config: Any) -> None:
         raise ValueError(
             "--git-credential requires --git-access read or read-write"
         )
+
+    from urllib.parse import urlparse
 
     seen_credential_origins: set[str] = set()
     for spec in git_credentials:
@@ -1821,6 +1835,7 @@ def validate_network_provider(value: str) -> str:
 
 def validate_network_ip(value: str, name: str = "network address") -> str:
     """Validate an IP address and return its normalized text form."""
+    import ipaddress
 
     try:
         return str(ipaddress.ip_address(value))
@@ -1854,6 +1869,8 @@ def validate_network_interface_name(value: str) -> str:
 def _validate_static_interface(value: str, version: int, flag: str) -> ipaddress.IPv4Interface | ipaddress.IPv6Interface:
     if "/" not in value:
         raise ValueError(f"{flag} requires CIDR notation with a prefix length")
+    import ipaddress
+
     try:
         interface = ipaddress.ip_interface(value)
     except ValueError as exc:
@@ -1907,6 +1924,8 @@ def validate_network_setup_settings(config: Any) -> None:
 
     if activate_network and not (ipv4_interface or ipv6_interface):
         raise ValueError("--activate-network requires --ip or --ipv6")
+
+    import ipaddress
 
     if activate_network:
         setup_host = str(getattr(config, "host", "")).lower().rstrip(".")
@@ -2006,6 +2025,7 @@ def validate_network_setup_settings(config: Any) -> None:
 
 def validate_network_cidr(value: str, name: str = "network CIDR") -> str:
     """Validate a CIDR and return its normalized text form."""
+    import ipaddress
 
     try:
         return str(ipaddress.ip_network(value, strict=False))
@@ -2722,6 +2742,8 @@ def validate_hosted_flags(config: Any) -> None:
             )
 
         if not getattr(config, "static_ipv4", None):
+            import ipaddress
+
             try:
                 target_ip = ipaddress.ip_address(str(getattr(config, "host", "")))
             except ValueError as exc:
@@ -2822,8 +2844,9 @@ def validate_rdp_settings(config: Any) -> None:
                 "--rdp-existing-password requires an existing local desktop account"
             ) from exc
 
+        subprocess_mod = globals().get("subprocess") or __getattr__("subprocess")
         try:
-            password_status = subprocess.run(
+            password_status = subprocess_mod.run(
                 ["passwd", "-S", username],
                 capture_output=True,
                 text=True,

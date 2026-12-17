@@ -3,15 +3,9 @@
 from __future__ import annotations
 
 import os
-from pathlib import Path
-import pwd
 import re
 import stat
-import subprocess
 from typing import TYPE_CHECKING, Any
-
-from lib.atomic_io import read_json_file, write_json_atomic
-from lib.validation import validate_filesystem_path
 
 if TYPE_CHECKING:
     from importlib import metadata as importlib_metadata
@@ -81,6 +75,8 @@ def _project_version(project_root: str) -> str:
 
 
 def _git_output(project_root: str, arguments: list[str]) -> str | None:
+    import subprocess
+
     try:
         result = subprocess.run(
             ["git", "-C", project_root, *arguments],
@@ -98,6 +94,7 @@ def _git_output(project_root: str, arguments: list[str]) -> str | None:
 
 def build_setup_snapshot_metadata(project_root: str) -> JSONDict:
     """Describe the controller source copied by one target setup run."""
+    from lib.validation import validate_filesystem_path
 
     source_root = os.path.abspath(project_root)
     validate_filesystem_path(source_root, must_exist=True)
@@ -138,6 +135,8 @@ def build_setup_snapshot_metadata(project_root: str) -> JSONDict:
 
 def write_setup_snapshot_metadata(project_root: str, destination: str) -> str:
     """Write source provenance into a staged target runtime tree."""
+    from lib.atomic_io import write_json_atomic
+    from lib.validation import validate_filesystem_path
 
     target_root = os.path.abspath(destination)
     validate_filesystem_path(target_root, must_exist=True)
@@ -153,12 +152,15 @@ def write_setup_snapshot_metadata(project_root: str, destination: str) -> str:
 
 def read_installation_metadata(installation_root: str) -> JSONDict | None:
     """Return validated setup-snapshot metadata when one is installed."""
+    from lib.validation import validate_filesystem_path
 
     root = os.path.abspath(installation_root)
     validate_filesystem_path(root, must_exist=True)
     path = os.path.join(root, INSTALLATION_METADATA_FILENAME)
     if os.path.islink(path) or not os.path.isfile(path):
         return None
+    from lib.atomic_io import read_json_file
+
     try:
         value: Any = read_json_file(path, max_bytes=16384)
     except (OSError, ValueError, UnicodeError):
@@ -196,11 +198,15 @@ def installation_version(installation_root: str) -> str:
 
 def read_refresh_source_metadata(installation_root: str) -> JSONDict | None:
     """Read a source-activation receipt; it never attests to successful setup."""
+    from lib.validation import validate_filesystem_path
+
     root = os.path.abspath(installation_root)
     validate_filesystem_path(root, must_exist=True)
     path = os.path.join(root, REFRESH_METADATA_FILENAME)
     if os.path.islink(path) or not os.path.isfile(path):
         return None
+    from lib.atomic_io import read_json_file
+
     try:
         value = read_json_file(path, max_bytes=16384)
     except (OSError, ValueError, UnicodeError):
@@ -219,6 +225,8 @@ def read_refresh_source_metadata(installation_root: str) -> JSONDict | None:
 
 def write_refresh_source_metadata(installation_root: str) -> str:
     """Record observed Git source after activation, before saved setup replay."""
+    from lib.atomic_io import write_json_atomic
+
     source = inspect_installation_provenance(installation_root)["running_source"]
     if source is None:
         raise ValueError("Cannot record refresh source without an observed Git revision")
@@ -233,6 +241,8 @@ def inspect_installation_provenance(installation_root: str) -> JSONDict:
     Only inspect a Git root, never the enclosing project's repository. Neither
     branches, status filenames nor installation paths are returned.
     """
+    from lib.validation import validate_filesystem_path
+
     root = os.path.abspath(installation_root)
     validate_filesystem_path(root, must_exist=True)
     receipt = read_installation_metadata(root)
@@ -278,6 +288,8 @@ def _same_revision(left: object, right: object) -> bool | None:
 
 def _cachyos_service_context() -> JSONDict:
     """Observe managed web unit identity without guessing its loaded source."""
+    from pathlib import Path
+
     from lib.cachyos_doctor import _owned_socket, _probe
 
     uid = os.getuid()
@@ -352,7 +364,11 @@ def _source_drift(left: object, right: object) -> bool | None:
 
 def inspect_installation_context(installation_root: str, *, managed_root: str | None = None) -> JSONDict:
     """Compare known source receipts; never change a launcher or infer service code."""
+    from pathlib import Path
+    import pwd
+
     from lib.cachyos import is_cachyos
+    from lib.validation import validate_filesystem_path
 
     invoked = inspect_installation_provenance(installation_root)
     native = is_cachyos()

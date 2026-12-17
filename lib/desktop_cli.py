@@ -3,15 +3,39 @@
 from __future__ import annotations
 
 import argparse
+from importlib import import_module
 from pathlib import Path
 import subprocess
 import time
+from typing import TYPE_CHECKING, Any
 
-from desktop import session_runtime as runtime
-from desktop import client
 from desktop.receipts import DesktopRequestError, confirm_input_completion
 from lib.tool_results import add_json_to_leaves, artifact, exception_issue, from_report, report_artifacts, write_result
 from lib.validation import validate_filesystem_path
+
+if TYPE_CHECKING:
+    from desktop import client
+    from desktop import session_runtime as runtime
+
+_INPUT_KINDS = ("key", "keycode", "text", "click", "move", "drag", "relative", "scroll", "touch")
+_WINDOW_OPERATIONS = ("focus", "move", "resize", "maximize", "minimize", "restore", "close")
+_LAZY_MODULES = {"runtime": "desktop.session_runtime", "client": "desktop.client"}
+
+
+def __getattr__(name: str) -> Any:
+    module_name = _LAZY_MODULES.get(name)
+    if module_name is not None:
+        module = import_module(module_name)
+        globals()[name] = module
+        return module
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def _module(name: str) -> Any:
+    module = globals().get(name)
+    if module is not None:
+        return module
+    return __getattr__(name)
 
 
 class _NativeBackendAction(argparse.Action):
@@ -170,7 +194,7 @@ def _add_application_commands(commands: argparse._SubParsersAction) -> None:
     window = commands.add_parser("window", help="Request a normal window-manager action",
         description="Request a window-manager action, then verify its result. Close can be blocked by an application dialog. "
                     "Use wait --condition absent and check the owned launch status; a close request alone does not prove exit.")
-    window.add_argument("operation", choices=client.WINDOW_OPERATIONS)
+    window.add_argument("operation", choices=_WINDOW_OPERATIONS)
     window.add_argument("--window", required=True)
     window.add_argument("--identity", required=True, help="Window identity from 'desktop windows'")
     window.add_argument("--generation", required=True)
@@ -235,7 +259,7 @@ def _add_input_command(commands: argparse._SubParsersAction) -> None:
                         help="Full desktop or monitor dimensions; required with --generation unless using --capture")
     action.add_argument("--capture", metavar="CAPTURE_RECEIPT.json",
                         help="For key, keycode or text, use this saved JSON receipt (maximum 64 KiB) instead of explicit context flags")
-    action.add_argument("kind", choices=client.INPUT_KINDS)
+    action.add_argument("kind", choices=_INPUT_KINDS)
     action.add_argument("--key")
     action.add_argument("--codes", nargs="+", type=int, help="Native physical chord: 1–8 distinct Linux evdev keyboard codes (1–255), e.g. 29 30 for Ctrl+A; no XKB +8 offset")
     action.add_argument("--text")
@@ -416,7 +440,8 @@ def run_desktop_command(args: argparse.Namespace) -> int:
     if args.desktop_command == "develop":
         from desktop.development import run_development_command
         return run_development_command(args)
-    backend = runtime
+    runtime_mod = _module("runtime")
+    backend = runtime_mod
     if getattr(args, "native", False):
         from desktop import native_session
         backend = native_session
@@ -427,16 +452,16 @@ def run_desktop_command(args: argparse.Namespace) -> int:
             _validate_input_observation_options(args)
             if args.capture is not None:
                 input_capture = _read_capture_context(args.capture)
-        control_command = "basaltw desktop --native" if backend is not runtime else "basaltw desktop"
+        control_command = "basaltw desktop --native" if backend is not runtime_mod else "basaltw desktop"
         if command == "gamepad":
             from desktop.gamepad_qa import run_command
-            result = run_command(args, native=backend is not runtime)
+            result = run_command(args, native=backend is not runtime_mod)
         elif command == "team":
             from desktop.team_cli import run_team_command
-            result = run_team_command(args, backend=backend, native=backend is not runtime)
+            result = run_team_command(args, backend=backend, native=backend is not runtime_mod)
         elif command == "preflight":
             from desktop.preflight import preflight
-            result = preflight(args.repository, backend=backend, native=backend is not runtime,
+            result = preflight(args.repository, backend=backend, native=backend is not runtime_mod,
                                managed_source=args.managed_source, expected_revision=args.expect_revision,
                                instructions=args.instruction, output=args.output)
         elif command == "instructions":
@@ -449,7 +474,7 @@ def run_desktop_command(args: argparse.Namespace) -> int:
             from desktop.accessibility_recording import run_recording_command
             result = run_recording_command(args)
         elif command == "audio" or (command == "evidence" and args.evidence_command in ("crop", "point-preview", "excerpt", "export", "timeline")):
-            if backend is runtime and command == "audio" and args.audio_command != "analyze":
+            if backend is runtime_mod and command == "audio" and args.audio_command != "analyze":
                 raise ValueError("Native QA tools require --native")
             from desktop.qa_cli import run_qa_command
             result = run_qa_command(args)
@@ -512,10 +537,10 @@ def run_desktop_command(args: argparse.Namespace) -> int:
         elif command == "status":
             result = backend.status()
         elif command == "wake":
-            if backend is runtime:
+            if backend is runtime_mod:
                 raise ValueError("Display wake requires --native in the existing KDE Wayland session")
             result = backend.wake()
-        elif command == "handoff" and backend is not runtime:
+        elif command == "handoff" and backend is not runtime_mod:
             backend.check_session()
             process = subprocess.Popen(
                 ["/usr/bin/python3", str(Path(backend.__file__).with_name("native_handoff.py"))],
@@ -525,7 +550,7 @@ def run_desktop_command(args: argparse.Namespace) -> int:
             result = {"pid": process.pid, "control_window_requested": True, "window_visibility": "unverified",
                       "ownership_transferred": False, "permission_changed": False, "desktop_preserved": True}
         elif command == "start":
-            if backend is runtime:
+            if backend is runtime_mod:
                 if args.remember or args.touch or args.session_seconds != 0:
                     raise ValueError("Persistent grants, touchscreen consent and session lifetime require --native")
                 result = backend.start()
@@ -533,31 +558,31 @@ def run_desktop_command(args: argparse.Namespace) -> int:
                 result = backend.start(remember=args.remember, session_seconds=args.session_seconds,
                                        **({"touch": True} if args.touch else {}))
         elif command == "revoke":
-            if backend is runtime:
+            if backend is runtime_mod:
                 raise ValueError("Portal grant revocation requires --native")
             result = backend.revoke()
         elif command == "renew":
-            if backend is runtime:
+            if backend is runtime_mod:
                 raise ValueError("Portal session renewal requires --native")
             backend.validate_session_seconds(args.seconds)
             current = backend.status()
             result = backend.request({"action": "renew", "generation": args.generation, "seconds": args.seconds,
                                       "control_revision": current["control_revision"]})
         elif command == "stop":
-            if backend is runtime:
+            if backend is runtime_mod:
                 raise RuntimeError("Stop closes a native portal session; use --native stop, or logout for a Debian desktop")
             result = backend.request({"action": "stop"})
         elif command == "control":
-            if backend is not runtime:
+            if backend is not runtime_mod:
                 raise PermissionError(backend.CONTROL_WINDOW_REQUIRED)
             if args.operation != "human-override" and (args.indefinite or args.seconds != 900):
                 raise ValueError("Duration applies only to human-override")
-            result = runtime.set_control(args.operation, seconds=None if args.indefinite else args.seconds,
-                                         human_approved=args.human_approved)
+            result = runtime_mod.set_control(args.operation, seconds=None if args.indefinite else args.seconds,
+                                             human_approved=args.human_approved)
         elif command == "doctor":
-            result = backend.doctor() if backend is not runtime else client.doctor()
+            result = backend.doctor() if backend is not runtime_mod else _module("client").doctor()
         elif command == "sequence":
-            result = client.run_sequence(args.path, args.generation, backend=backend)
+            result = _module("client").run_sequence(args.path, args.generation, backend=backend)
         else:
             current = backend.status()
             if current["state"] != "running":
@@ -577,8 +602,8 @@ def run_desktop_command(args: argparse.Namespace) -> int:
                 if command != "wait" and wait_title is None and (exclude_titles or stable_seconds):
                     raise ValueError("Window filters and stability require --wait-window")
                 if command == "wait" or wait_title is not None:
-                    client.validate_window_wait_options(timeout=args.timeout, exclude_titles=exclude_titles,
-                                                        stable_seconds=stable_seconds)
+                    _module("client").validate_window_wait_options(timeout=args.timeout, exclude_titles=exclude_titles,
+                                                                    stable_seconds=stable_seconds)
             if wait_title is not None:
                 if not wait_title or len(wait_title) > 512:
                     raise ValueError("Window title must be a nonempty string of at most 512 characters")
@@ -602,7 +627,7 @@ def run_desktop_command(args: argparse.Namespace) -> int:
                 if latest.get("control_revision") != current["control_revision"]:
                     raise RuntimeError("Desktop control changed before application launch; inspect status")
             if command == "smoke":
-                if backend is not runtime:
+                if backend is not runtime_mod:
                     raise RuntimeError("The GTK XRDP smoke check requires a managed Debian desktop")
                 from desktop.smoke import run_smoke_check
                 result = run_smoke_check(current["generation"])
@@ -614,16 +639,17 @@ def run_desktop_command(args: argparse.Namespace) -> int:
                 result = backend.request({**payload, "generation": args.generation or current["generation"],
                     **{name: getattr(args, name) for name in ("pid", "name", "role", "root")}})
             elif command == "wait-element":
-                result = client.wait_for_element(args.generation, backend=backend,
+                result = _module("client").wait_for_element(args.generation, backend=backend,
                     **{name: getattr(args, name) for name in ("pid", "name", "role", "state", "text", "timeout", "root")})
             elif command == "launch-status":
                 result = backend.request({**payload, "launch": args.launch, "generation": args.generation})
             elif command == "wait":
-                result = client.wait_for_window(args.generation or current["generation"], backend=backend,
+                result = _module("client").wait_for_window(args.generation or current["generation"], backend=backend,
                     exclude_titles=exclude_titles, stable_seconds=stable_seconds,
                     **{name: getattr(args, name) for name in ("window", "title", "pid", "condition", "timeout")})
             elif command == "screenshot":
                 from desktop.observations import validate_capture_max_age
+                client_mod = _module("client")
                 validate_capture_max_age(args.max_age_seconds)
                 if args.preview_width is not None:
                     from desktop.capture_preview import validate_width, with_preview
@@ -632,16 +658,16 @@ def run_desktop_command(args: argparse.Namespace) -> int:
                     payload["max_age_seconds"] = args.max_age_seconds
                 if args.crop is not None:
                     payload["crop"] = args.crop
-                    client.validate_capture_crop(payload, backend=backend)
-                if args.next_frame and backend is runtime:
+                    client_mod.validate_capture_crop(payload, backend=backend)
+                if args.next_frame and backend is runtime_mod:
                     raise ValueError("Subsequent-frame capture requires --native")
-                payload["output"] = str(Path(args.output).absolute()) if args.output else client.artifact_path()
+                payload["output"] = str(Path(args.output).absolute()) if args.output else client_mod.artifact_path()
                 payload["window"] = args.window
                 payload["active_window"] = args.active_window
                 if args.next_frame:
                     payload["next_frame"] = True
                 capture_started = time.monotonic_ns()
-                result = client.send_action(payload, backend=backend)
+                result = client_mod.send_action(payload, backend=backend)
                 capture_ms = (time.monotonic_ns() - capture_started) / 1e6
                 if args.compact:
                     from desktop.observations import compact_capture
@@ -650,6 +676,7 @@ def run_desktop_command(args: argparse.Namespace) -> int:
                 if args.preview_width is not None:
                     result = with_preview(result, args.preview_width)
             else:
+                client_mod = _module("client")
                 if command == "exec":
                     payload["argv"] = args.argv[1:] if args.argv[:1] == ["--"] else args.argv
                     payload["cwd"] = str(Path.cwd())
@@ -677,18 +704,18 @@ def run_desktop_command(args: argparse.Namespace) -> int:
                         payload["observation_id"] = observation_id
                     if args.observe_task is not None:
                         task_timeout = 10 if args.task_timeout is None else args.task_timeout
-                        client.validate_followup_task(args.observe_task, task_timeout, generation, backend=backend)
+                        client_mod.validate_followup_task(args.observe_task, task_timeout, generation, backend=backend)
                     if args.observe_process is not None:
                         process_timeout = 10 if args.process_timeout is None else args.process_timeout
-                        processes = client.validate_followup_processes(args.observe_process, process_timeout)
-                    observation_window = client.validate_followup_window(args.observe_window, backend=backend)
+                        processes = client_mod.validate_followup_processes(args.observe_process, process_timeout)
+                    observation_window = client_mod.validate_followup_window(args.observe_window, backend=backend)
                     observation_output = None
                     if args.observe:
                         if args.preview_width is not None:
                             from desktop.capture_preview import validate_width
                             validate_width(args.preview_width)
-                        observation_output = str(Path(args.output).absolute()) if args.output else client.artifact_path()
-                        client.validate_capture_output(observation_output, backend=backend)
+                        observation_output = str(Path(args.output).absolute()) if args.output else client_mod.artifact_path()
+                        client_mod.validate_capture_output(observation_output, backend=backend)
                     payload.update(generation=generation, geometry=geometry,
                                    **{name: getattr(args, name) for name in ("kind", "key", "text", "x", "y", "button")})
                     if args.dx is not None:
@@ -701,37 +728,37 @@ def run_desktop_command(args: argparse.Namespace) -> int:
                         validate_filesystem_path(args.frames, must_exist=True)
                         payload["frames"] = read_json_file(args.frames, max_bytes=MAX_PLAN_BYTES)
                     payload["codes"] = getattr(args, "codes", None)
-                    client.validate_keycodes(payload)
-                    payload["delay_ms"] = (10 if backend is not runtime and args.kind == "text" and args.delay_ms is None else args.delay_ms)
-                    client.validate_text_delay(payload)
+                    client_mod.validate_keycodes(payload)
+                    payload["delay_ms"] = (10 if backend is not runtime_mod and args.kind == "text" and args.delay_ms is None else args.delay_ms)
+                    client_mod.validate_text_delay(payload)
                     if args.hold_ms is not None:
                         payload["hold_ms"] = args.hold_ms
-                    client.validate_hold(payload)
+                    client_mod.validate_hold(payload)
                     payload.update({name: getattr(args, name) for name in ("to_x", "to_y", "duration_ms")})
-                    client.validate_drag(payload)
-                    if args.hold_ms is not None and backend is runtime:
+                    client_mod.validate_drag(payload)
+                    if args.hold_ms is not None and backend is runtime_mod:
                         raise ValueError("Hold duration requires --native")
-                result = client.send_action(payload, backend=backend)
+                result = client_mod.send_action(payload, backend=backend)
                 if command == "input":
                     result = confirm_input_completion(result)
                     if not result.get("error") and result.get("ok") is not False:
                         if args.observe:
                             settle_ms = 120 if args.settle_ms is None else args.settle_ms
-                            result = client.observe_after_input(result, payload, observation_output,
-                                                                settle_ms=settle_ms, backend=backend, window=observation_window)
+                            result = client_mod.observe_after_input(result, payload, observation_output,
+                                                                    settle_ms=settle_ms, backend=backend, window=observation_window)
                             if args.preview_width is not None:
                                 from desktop.capture_preview import with_preview
                                 result = with_preview(result, args.preview_width, followup=True)
                         elif args.observe_task is not None:
-                            result = client.observe_task_after_input(result, args.observe_task, timeout=task_timeout)
+                            result = client_mod.observe_task_after_input(result, args.observe_task, timeout=task_timeout)
                         elif args.observe_process is not None:
-                            result = client.observe_processes_after_input(result, processes, timeout=process_timeout)
+                            result = client_mod.observe_processes_after_input(result, processes, timeout=process_timeout)
                 if wait_title:
                     result["window_baseline"] = baseline
                     try:
-                        observed = client.wait_for_window(current["generation"], title=wait_title, backend=backend,
-                                                          timeout=args.timeout, launch=result["launch"],
-                                                          exclude_titles=exclude_titles, stable_seconds=stable_seconds)
+                        observed = client_mod.wait_for_window(current["generation"], title=wait_title, backend=backend,
+                                                              timeout=args.timeout, launch=result["launch"],
+                                                              exclude_titles=exclude_titles, stable_seconds=stable_seconds)
                     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
                         result["error"] = str(exc)  # Preserve launch identity for inspection after timeout.
                         result["issue"] = getattr(exc, "receipt", {}).get("issue", exception_issue(exc))
@@ -764,7 +791,7 @@ def run_desktop_command(args: argparse.Namespace) -> int:
         return write_result(result)
     except (OSError, ValueError, RuntimeError, KeyError, subprocess.SubprocessError) as exc:
         result = getattr(exc, "receipt", {"error": str(exc)})
-        if args.desktop_command == "handoff" and backend is runtime:
+        if args.desktop_command == "handoff" and backend is runtime_mod:
             result = {**result, "backend": "debian-xrdp", "permission_changed": False}
             if "Shared desktop is not configured" in str(exc):
                 result["hint"] = "On CachyOS/KDE use 'basaltw desktop --native handoff' from the local graphical session. Opening the window does not transfer ownership or change permission."

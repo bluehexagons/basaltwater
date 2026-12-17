@@ -5,38 +5,101 @@ Supports webhook and email notifications for important events.
 
 from __future__ import annotations
 
-import http.client
-import json
 import os
 import re
-import socket
-import ssl
-import subprocess
 import time
 from collections.abc import Iterable
-from datetime import datetime, timezone
 from dataclasses import dataclass, field
 from enum import StrEnum
-from logging import DEBUG, ERROR, INFO, Logger, WARNING
-from typing import Any, Literal, Optional, cast
-from uuid import uuid4
-import urllib.request
-import urllib.error
-import urllib.parse
+from importlib import import_module
+from typing import TYPE_CHECKING, Any, Literal, Optional, cast
 
-from lib.logging_utils import log_event
-from lib.notification_trust import (
-    LAN_FIRST_USE,
-    LAN_SUFFIX,
-    PanelTrustError,
-    lan_panel_context,
-    panel_context,
-    split_panel_fragment,
-    validate_lan_panel,
-    validate_panel_pin,
-)
 from lib.types import JSONDict
-from lib.validation import validate_filesystem_path
+
+if TYPE_CHECKING:
+    from logging import Logger
+    import ssl
+    import urllib.error
+    import urllib.request
+    from lib.notification_trust import PanelTrustError, panel_context
+
+_LAZY_IMPORTS: dict[str, tuple[str, str | None]] = {
+    "ssl": ("ssl", None),
+    "LAN_FIRST_USE": ("lib.notification_trust", "LAN_FIRST_USE"),
+    "LAN_SUFFIX": ("lib.notification_trust", "LAN_SUFFIX"),
+    "PanelTrustError": ("lib.notification_trust", "PanelTrustError"),
+    "lan_panel_context": ("lib.notification_trust", "lan_panel_context"),
+    "panel_context": ("lib.notification_trust", "panel_context"),
+    "split_panel_fragment": ("lib.notification_trust", "split_panel_fragment"),
+    "validate_lan_panel": ("lib.notification_trust", "validate_lan_panel"),
+    "validate_panel_pin": ("lib.notification_trust", "validate_panel_pin"),
+}
+DEBUG = 10
+INFO = 20
+WARNING = 30
+ERROR = 40
+
+
+def __getattr__(name: str) -> Any:
+    if name == "_RejectWebhookRedirects":
+        import urllib.request
+
+        class _RejectWebhookRedirects(urllib.request.HTTPRedirectHandler):
+            """Keep delivery and setup probes on the configured origin."""
+
+            def redirect_request(
+                self,
+                req: urllib.request.Request,
+                fp: Any,
+                code: int,
+                msg: str,
+                headers: Any,
+                newurl: str,
+            ) -> None:
+                del req, fp, code, msg, headers, newurl
+                return None
+
+        globals()[name] = _RejectWebhookRedirects
+        return _RejectWebhookRedirects
+    spec = _LAZY_IMPORTS.get(name)
+    if spec is not None:
+        module_name, attr_name = spec
+        module = import_module(module_name)
+        value = module if attr_name is None else getattr(module, attr_name)
+        globals()[name] = value
+        return value
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def _lazy(name: str) -> Any:
+    value = globals().get(name)
+    if value is not None:
+        return value
+    return __getattr__(name)
+
+
+def _log_event(logger: Logger, message: str, *, level: int, **kwargs: Any) -> None:
+    from lib.logging_utils import log_event
+
+    log_event(logger, message, level=level, **kwargs)
+
+
+def _default_hostname() -> str:
+    import socket
+
+    return socket.gethostname()
+
+
+def _default_event_id() -> str:
+    from uuid import uuid4
+
+    return uuid4().hex
+
+
+def _default_occurred_at() -> str:
+    from datetime import datetime, timezone
+
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 NotificationStatus = Literal["good", "info", "warning", "error"]
 NotificationState = Literal["firing", "resolved", "success"]
@@ -104,7 +167,10 @@ class _WebhookCAError(RuntimeError):
 
 
 def _classify_webhook_failure(error: Exception) -> WebhookFailure:
-    if isinstance(error, PanelTrustError) and not isinstance(error.__cause__, ssl.SSLCertVerificationError):
+    import urllib.error
+
+    ssl_mod = _lazy("ssl")
+    if isinstance(error, _lazy("PanelTrustError")) and not isinstance(error.__cause__, ssl_mod.SSLCertVerificationError):
         return WebhookFailure.PANEL_CA
     if isinstance(error, _WebhookCAError):
         return WebhookFailure.CA_FILE
@@ -112,9 +178,9 @@ def _classify_webhook_failure(error: Exception) -> WebhookFailure:
     if isinstance(cause, urllib.error.HTTPError):
         return WebhookFailure.HTTP
     reason = cause.reason if isinstance(cause, urllib.error.URLError) else cause
-    if isinstance(reason, ssl.SSLCertVerificationError):
+    if isinstance(reason, ssl_mod.SSLCertVerificationError):
         return WebhookFailure.CERTIFICATE
-    if isinstance(reason, ssl.SSLError):
+    if isinstance(reason, ssl_mod.SSLError):
         return WebhookFailure.TLS
     if isinstance(cause, OSError):
         return WebhookFailure.CONNECTION
@@ -145,7 +211,7 @@ class NotificationConfig:
             self.type = "web-panel"
         if self.type == "web-panel" and self.implicit_tls:
             try:
-                validate_lan_panel(self.target)
+                _lazy("validate_lan_panel")(self.target)
             except ValueError:
                 pass
             else:
@@ -155,7 +221,7 @@ class NotificationConfig:
     def has_panel_pin(self) -> bool:
         if self.type not in ("webhook", "web-panel") or not isinstance(self.target, str):
             return False
-        _, pin = split_panel_fragment(self.target.partition("#")[2])
+        _, pin = _lazy("split_panel_fragment")(self.target.partition("#")[2])
         return pin is not None
     
     def __str__(self) -> str:
@@ -189,19 +255,15 @@ class Notification:
     status: NotificationStatus
     message: str
     details: Optional[str] = None
-    hostname: str = field(default_factory=lambda: socket.gethostname())
+    hostname: str = field(default_factory=_default_hostname)
     data: Optional[JSONDict] = None
     event_type: Optional[str] = None
     state: Optional[NotificationState] = None
     dedup_key: Optional[str] = None
     actions: Optional[list[str]] = None
     delivery_policy: NotificationDeliveryPolicy = "always"
-    event_id: str = field(default_factory=lambda: uuid4().hex)
-    occurred_at: str = field(
-        default_factory=lambda: datetime.now(timezone.utc).isoformat(
-            timespec="seconds"
-        )
-    )
+    event_id: str = field(default_factory=_default_event_id)
+    occurred_at: str = field(default_factory=_default_occurred_at)
 
     def __post_init__(self) -> None:
         """Fill the common event fields used by every notification target."""
@@ -215,6 +277,8 @@ class Notification:
             raise ValueError("Notification event ID is invalid")
         if not isinstance(self.occurred_at, str) or len(self.occurred_at) > 64:
             raise ValueError("Notification occurrence time is invalid")
+        from datetime import datetime
+
         try:
             occurred_time = datetime.fromisoformat(self.occurred_at)
         except ValueError as exc:
@@ -283,7 +347,7 @@ class NotificationSender:
             rules = delivery.routes()
         except (OSError, RuntimeError, ValueError):
             if self.logger:
-                log_event(self.logger, "Notification filters unavailable, skipping delivery", level=ERROR)
+                _log_event(self.logger, "Notification filters unavailable, skipping delivery", level=ERROR)
             return False
         try:
             saved = {delivery.key(item) for item in delivery.saved_targets()}
@@ -315,7 +379,7 @@ class NotificationSender:
                         outgoing = delivery.with_recovery(config, notification)
                     except (OSError, ValueError, RuntimeError, KeyError, TypeError, AttributeError):
                         if self.logger:
-                            log_event(self.logger, "Notification history unavailable", level=WARNING)
+                            _log_event(self.logger, "Notification history unavailable", level=WARNING)
                 if config.type in ("webhook", "web-panel"):
                     self._send_webhook(
                         config.target,
@@ -331,6 +395,8 @@ class NotificationSender:
                 all_succeeded = False
                 category = _classify_webhook_failure(e)
                 if config.type in ("webhook", "web-panel"):
+                    import urllib.error
+
                     cause = e.__cause__ or e
                     retryable = category == WebhookFailure.CONNECTION or (
                         isinstance(cause, urllib.error.HTTPError) and cause.code in _WEBHOOK_RETRYABLE_STATUS_CODES
@@ -340,7 +406,7 @@ class NotificationSender:
                     if self.webhook_failures is not None:
                         self.webhook_failures.add(category)
                 if self.logger:
-                    log_event(
+                    _log_event(
                         self.logger,
                         "Notification delivery failed",
                         level=WARNING if category == WebhookFailure.CERTIFICATE_WARNING else ERROR,
@@ -356,10 +422,10 @@ class NotificationSender:
                     delivery.record(config, notification, category, retryable=retryable, replay=self.replay)
                 except (OSError, RuntimeError, ValueError, TypeError, KeyError, AttributeError):
                     if self.logger:
-                        log_event(self.logger, "Could not save notification outcome or retry", level=WARNING)
+                        _log_event(self.logger, "Could not save notification outcome or retry", level=WARNING)
 
         if eligible_count == 0 and suppressed_levels and self.logger:
-            log_event(
+            _log_event(
                 self.logger,
                 "Notification suppressed by notification level",
                 level=DEBUG,
@@ -383,6 +449,11 @@ class NotificationSender:
         replay: bool = False,
     ) -> None:
         """Send webhook notification via HTTP POST."""
+        import json
+        import urllib.error
+        import urllib.request
+
+        ssl_mod = _lazy("ssl")
         request_url, bearer_token, digest = _webhook_request_target(url)
         panel_tls = _panel_context_for_target(
             request_url, digest, enroll=(notification.job == "setup" or self.test) and not replay, automatic=automatic,
@@ -421,7 +492,7 @@ class NotificationSender:
                             response,
                         )
                 if self.logger:
-                    log_event(
+                    _log_event(
                         self.logger,
                         "Webhook notification sent",
                         level=INFO,
@@ -447,7 +518,7 @@ class NotificationSender:
             except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
                 reason = getattr(exc, "reason", exc)
                 if (
-                    isinstance(reason, ssl.SSLError)
+                    isinstance(reason, ssl_mod.SSLError)
                     or attempt == attempts - 1
                 ):
                     raise RuntimeError(
@@ -458,7 +529,7 @@ class NotificationSender:
                 delay = _WEBHOOK_RETRY_DELAYS_SECONDS[attempt]
 
             if self.logger:
-                log_event(
+                _log_event(
                     self.logger,
                     "Webhook notification retry scheduled",
                     level=WARNING,
@@ -474,6 +545,9 @@ class NotificationSender:
     
     def _send_mailbox(self, email: str, notification: Notification) -> None:
         """Send email notification."""
+        import json
+        import subprocess
+
         body_parts = [
             f"[{notification.status.upper()}] {notification.subject}",
             f"Job: {notification.job}",
@@ -521,7 +595,7 @@ class NotificationSender:
                 timeout=NETWORK_TIMEOUT_SECONDS
             )
             if self.logger:
-                log_event(
+                _log_event(
                     self.logger,
                     "Mailbox notification sent",
                     level=INFO,
@@ -608,7 +682,7 @@ def send_notification_safe(
             notification_kwargs["data"] = data
         delivered = send_notification(configs, **notification_kwargs)  # type: ignore[arg-type]
         if delivered is False and logger:
-            log_event(
+            _log_event(
                 logger,
                 "Notification delivery incomplete",
                 level=WARNING,
@@ -617,7 +691,7 @@ def send_notification_safe(
         return delivered
     except Exception as e:
         if logger:
-            log_event(
+            _log_event(
                 logger,
                 "Notification send suppressed after delivery failure",
                 level=WARNING,
@@ -715,6 +789,8 @@ def _webhook_request_target(target: str) -> tuple[str, str | None, str | None]:
         or any(ord(character) <= 32 or ord(character) == 127 for character in target)
     ):
         raise ValueError("Webhook URL is too long")
+    import urllib.parse
+
     try:
         parsed = urllib.parse.urlsplit(target)
         port = parsed.port
@@ -728,14 +804,14 @@ def _webhook_request_target(target: str) -> tuple[str, str | None, str | None]:
         or (port is not None and not 1 <= port <= 65535)
     ):
         raise ValueError("Webhook URL is malformed")
-    token, digest = split_panel_fragment(parsed.fragment)
+    token, digest = _lazy("split_panel_fragment")(parsed.fragment)
     if digest is not None:
         if not token or parsed.scheme != "https":
             raise ValueError("Panel trust requires an HTTPS bearer target")
-        if parsed.fragment.endswith(LAN_SUFFIX):
-            validate_lan_panel(target)
+        if parsed.fragment.endswith(_lazy("LAN_SUFFIX")):
+            _lazy("validate_lan_panel")(target)
         else:
-            validate_panel_pin(parsed.hostname, digest)
+            _lazy("validate_panel_pin")(parsed.hostname, digest)
     bearer_token = token or None
     if bearer_token is not None:
         if parsed.scheme != "https" or not _BEARER_TOKEN_PATTERN.fullmatch(
@@ -755,6 +831,8 @@ def is_panel_link(target: str) -> bool:
         url, token, _ = _webhook_request_target(target)
     except ValueError:
         return False
+    import urllib.parse
+
     return bool(token and urllib.parse.urlsplit(url).path == WEB_PANEL_NOTIFICATION_ENDPOINT)
 
 
@@ -762,14 +840,16 @@ def _panel_context_for_target(
     request_url: str, digest: str | None, *, enroll: bool = False, automatic: bool = False,
 ) -> ssl.SSLContext | None:
     if automatic and not digest:
-        return lan_panel_context(request_url, enroll=enroll, automatic=True)
+        return _lazy("lan_panel_context")(request_url, enroll=enroll, automatic=True)
     if not digest:
         return None
-    if digest == LAN_FIRST_USE:
-        return lan_panel_context(request_url, enroll=enroll)
+    if digest == _lazy("LAN_FIRST_USE"):
+        return _lazy("lan_panel_context")(request_url, enroll=enroll)
+    import urllib.parse
+
     host = urllib.parse.urlsplit(request_url).hostname
     assert host is not None
-    return panel_context(host, digest)
+    return _lazy("panel_context")(host, digest)
 
 
 def validate_notification_args(notify_args: Optional[list[list[str]]]) -> None:
@@ -821,7 +901,7 @@ def notification_level_from_state(
         return normalize_notification_level(value)
     except ValueError as exc:
         if logger:
-            log_event(
+            _log_event(
                 logger,
                 "Invalid saved notification level; using default",
                 level=WARNING,
@@ -851,6 +931,8 @@ def normalize_notification_ca_file(value: object, strict_https: bool) -> str | N
         raise ValueError("Notification CA files require verified HTTPS")
     if not isinstance(value, str) or not os.path.isabs(value):
         raise ValueError("Notification CA file must be an absolute path on the sender")
+    from lib.validation import validate_filesystem_path
+
     validate_filesystem_path(value)
     return value
 
@@ -888,7 +970,7 @@ def load_notification_configs_from_state(logger: Optional[Logger] = None) -> lis
         return notification_configs_from_state(load_notification_state(), logger)
     except (ImportError, OSError, ValueError) as exc:
         if logger:
-            log_event(logger, "Failed to load notification configs from machine state",
+            _log_event(logger, "Failed to load notification configs from machine state",
                       level=WARNING, error=str(exc))
         return []
 
@@ -926,7 +1008,7 @@ def notification_configs_from_state(
                     seen.add(identity)
                     configs.append(config)
             if invalid_count and logger:
-                log_event(
+                _log_event(
                     logger,
                     "Failed to load notification configs from machine state",
                     level=WARNING,
@@ -935,7 +1017,7 @@ def notification_configs_from_state(
             return configs
     except (ImportError, OSError, ValueError, KeyError, TypeError) as e:
         if logger:
-            log_event(
+            _log_event(
                 logger,
                 "Failed to load notification configs from machine state",
                 level=WARNING,
@@ -1063,6 +1145,8 @@ def notification_target_summary(notification_type: str, target: str) -> str:
     """Return a display-safe target without endpoint paths or credentials."""
 
     if notification_type in ("webhook", "web-panel"):
+        import urllib.parse
+
         try:
             request_url, _, _ = _webhook_request_target(target)
             parsed = urllib.parse.urlsplit(request_url)
@@ -1092,22 +1176,6 @@ def notification_target_summary(notification_type: str, target: str) -> str:
     return "unknown notification target"
 
 
-class _RejectWebhookRedirects(urllib.request.HTTPRedirectHandler):
-    """Keep delivery and setup probes on the configured origin."""
-
-    def redirect_request(
-        self,
-        req: urllib.request.Request,
-        fp: Any,
-        code: int,
-        msg: str,
-        headers: Any,
-        newurl: str,
-    ) -> None:
-        del req, fp, code, msg, headers, newurl
-        return None
-
-
 def _open_webhook_request(
     request: urllib.request.Request,
     *,
@@ -1115,7 +1183,9 @@ def _open_webhook_request(
     ca_file: str | None = None,
     panel_tls: ssl.SSLContext | None = None,
 ) -> Any:
-    handlers: list[Any] = [_RejectWebhookRedirects()]
+    import urllib.request
+
+    handlers: list[Any] = [_lazy("_RejectWebhookRedirects")()]
     if request.type == "https":
         handlers.append(
             urllib.request.HTTPSHandler(
@@ -1128,6 +1198,11 @@ def _open_webhook_request(
 
 def _probe_pinned_webhook(target: str, *, automatic: bool = False) -> None:
     """Verify the pinned HTTPS origin without sending notification data."""
+    import http.client
+    import urllib.error
+    import urllib.parse
+    import urllib.request
+
     request_url, _, digest = _webhook_request_target(target)
     context = _panel_context_for_target(request_url, digest, enroll=True, automatic=automatic)
     parsed = urllib.parse.urlsplit(request_url)
@@ -1145,18 +1220,19 @@ def _probe_pinned_webhook(target: str, *, automatic: bool = False) -> None:
 
 def _webhook_ssl_context(strict_https: bool | None = None, ca_file: str | None = None) -> ssl.SSLContext:
     """Return the configured TLS policy for an HTTPS webhook."""
+    ssl_mod = _lazy("ssl")
 
     if normalize_notification_strict_https(strict_https, ca_file):
-        context = ssl.create_default_context()
+        context = ssl_mod.create_default_context()
         if ca_file:
             try:
                 context.load_verify_locations(cafile=ca_file)
             except (OSError, ValueError) as exc:
                 raise _WebhookCAError("Could not load the notification CA file on the sender") from exc
         return context
-    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context = ssl_mod.SSLContext(ssl_mod.PROTOCOL_TLS_CLIENT)
     context.check_hostname = False
-    context.verify_mode = ssl.CERT_NONE
+    context.verify_mode = ssl_mod.CERT_NONE
     return context
 
 

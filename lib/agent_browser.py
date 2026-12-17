@@ -3,28 +3,59 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import redirect_stdout
-import json
+from importlib import import_module
 import os
-from pathlib import Path
 import re
-import shutil
 import sys
+from typing import TYPE_CHECKING, Any
 
-from common.browser_automation_steps import (
-    PLAYWRIGHT_ROOT, PLAYWRIGHT_STABLE_ROOT, managed_playwright_root, verify_playwright_release,
-)
-from desktop.browser_session import BROWSER_APPLICATIONS, FLATPAK_BROWSER_IDS, supervised_browser_argv
-from lib.atomic_io import read_json_file
 from lib.browser_registration import browser_registrations, register_browser_agent, registration_status
-from lib.cachyos import is_cachyos
-from lib.maintenance_defaults import DEFAULT_SETUP_TMPDIR
-from lib.remote_utils import CommandTimeoutError, get_os_id, run as run_command
-from lib.node_toolchain import select_node
-from lib.service_node import SERVICE_NODE, verify_service_node
 from lib.t3_preview import add_t3_preview_arguments, run_t3_preview_command
 from lib.tool_results import add_json_option, exception_issue, from_report, write_result
 from lib.validation import validate_filesystem_path
+
+if TYPE_CHECKING:
+    import shutil
+    from common.browser_automation_steps import (
+        PLAYWRIGHT_ROOT, PLAYWRIGHT_STABLE_ROOT, managed_playwright_root, verify_playwright_release,
+    )
+    from lib.cachyos import is_cachyos
+    from lib.node_toolchain import select_node
+    from lib.remote_utils import CommandTimeoutError, get_os_id, run as run_command
+    from lib.service_node import SERVICE_NODE, verify_service_node
+
+_LAZY_IMPORTS: dict[str, tuple[str, str | None]] = {
+    "shutil": ("shutil", None),
+    "PLAYWRIGHT_ROOT": ("common.browser_automation_steps", "PLAYWRIGHT_ROOT"),
+    "PLAYWRIGHT_STABLE_ROOT": ("common.browser_automation_steps", "PLAYWRIGHT_STABLE_ROOT"),
+    "managed_playwright_root": ("common.browser_automation_steps", "managed_playwright_root"),
+    "verify_playwright_release": ("common.browser_automation_steps", "verify_playwright_release"),
+    "is_cachyos": ("lib.cachyos", "is_cachyos"),
+    "select_node": ("lib.node_toolchain", "select_node"),
+    "CommandTimeoutError": ("lib.remote_utils", "CommandTimeoutError"),
+    "get_os_id": ("lib.remote_utils", "get_os_id"),
+    "run_command": ("lib.remote_utils", "run"),
+    "SERVICE_NODE": ("lib.service_node", "SERVICE_NODE"),
+    "verify_service_node": ("lib.service_node", "verify_service_node"),
+}
+
+
+def __getattr__(name: str) -> Any:
+    spec = _LAZY_IMPORTS.get(name)
+    if spec is not None:
+        module_name, attr_name = spec
+        module = import_module(module_name)
+        value = module if attr_name is None else getattr(module, attr_name)
+        globals()[name] = value
+        return value
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def _lazy(name: str) -> Any:
+    value = globals().get(name)
+    if value is not None:
+        return value
+    return __getattr__(name)
 
 
 _PACKAGES = ("playwright", "@playwright/test", "playwright-core")
@@ -58,9 +89,9 @@ def _runtime(context: str, project: str | None) -> dict[str, str] | None:
     if context in ("managed", "managed-mcp"):
         if project is not None:
             raise ValueError("--project requires --context project")
-        prefix = PLAYWRIGHT_STABLE_ROOT if context == "managed" else PLAYWRIGHT_ROOT
+        prefix = _lazy("PLAYWRIGHT_STABLE_ROOT") if context == "managed" else _lazy("PLAYWRIGHT_ROOT")
         try:
-            root = str(managed_playwright_root(prefix))
+            root = str(_lazy("managed_playwright_root")(prefix))
         except (OSError, RuntimeError):
             return None
     else:
@@ -70,6 +101,8 @@ def _runtime(context: str, project: str | None) -> dict[str, str] | None:
         validate_filesystem_path(root, must_exist=True)
         if not os.path.isdir(root):
             raise ValueError("Browser project must be a directory")
+    from lib.atomic_io import read_json_file
+
     for name in (_PACKAGES if context == "project" else ("playwright",)):
         # pnpm and monorepos may link packages; deliberately resolve the installed
         # package rather than searching global modules or downloading a fallback.
@@ -89,10 +122,12 @@ def _runtime(context: str, project: str | None) -> dict[str, str] | None:
 def browser_node(context: str, project: str | None) -> str:
     """Select the verified service interpreter or the project's supported Node."""
     if context in ("managed", "managed-mcp"):
+        from contextlib import redirect_stdout
+
         with redirect_stdout(sys.stderr):
-            verify_service_node()
-        return SERVICE_NODE
-    return select_node(project or ".").executable
+            _lazy("verify_service_node")()
+        return _lazy("SERVICE_NODE")
+    return _lazy("select_node")(project or ".").executable
 
 
 def browser_context_inventory(project: str) -> list[dict[str, object]]:
@@ -110,8 +145,10 @@ def browser_context_inventory(project: str) -> list[dict[str, object]]:
         for engine in engines:
             readiness = "unverified" if runtime else "runtime-missing"
             if context != "project" and runtime:
+                from pathlib import Path
+
                 try:
-                    verify_playwright_release(Path(runtime["root"]), stable=context == "managed")
+                    _lazy("verify_playwright_release")(Path(runtime["root"]), stable=context == "managed")
                 except (OSError, ValueError, RuntimeError):
                     readiness = "runtime-version-mismatch"
             command = ["basaltw", "agent", "browser", "doctor", "--context", context, "--engine", engine]
@@ -137,22 +174,28 @@ def desktop_firefox_inventory() -> list[dict[str, object]]:
 
 def _desktop_inventory(engine: str) -> list[dict[str, object]]:
     """Discover desktop installations without opening a browser profile."""
+    from contextlib import redirect_stdout
+    from desktop.browser_session import BROWSER_APPLICATIONS, FLATPAK_BROWSER_IDS
+
+    shutil_mod = _lazy("shutil")
+    run_fn = _lazy("run_command")
+    timeout_error = _lazy("CommandTimeoutError")
     found = []
     for name in BROWSER_APPLICATIONS[engine]:
-        executable = shutil.which(name)
+        executable = shutil_mod.which(name)
         if executable and not any(item["executable"] == os.path.realpath(executable) for item in found):
             found.append({"installation": "native", "application": name,
                           "channel": "esr" if name == "firefox-esr" else "unknown",
                           "executable": os.path.realpath(executable), "version_argv": [executable, "--version"]})
-    if flatpak := shutil.which("flatpak"):
+    if flatpak := shutil_mod.which("flatpak"):
         for application, app_id in FLATPAK_BROWSER_IDS.items():
             if application not in BROWSER_APPLICATIONS[engine]:
                 continue
             try:
                 with redirect_stdout(sys.stderr):
-                    info = run_command([flatpak, "info", "--show-version", app_id],
-                                       check=False, capture_output=True, text=True, timeout=5)
-            except (OSError, CommandTimeoutError):
+                    info = run_fn([flatpak, "info", "--show-version", app_id],
+                                  check=False, capture_output=True, text=True, timeout=5)
+            except (OSError, timeout_error):
                 continue
             if info.returncode == 0:
                 found.append({"installation": "flatpak", "application": application, "channel": "unknown",
@@ -163,9 +206,9 @@ def _desktop_inventory(engine: str) -> list[dict[str, object]]:
         if version:
             try:
                 with redirect_stdout(sys.stderr):
-                    info = run_command(version, check=False, capture_output=True, text=True, timeout=5)
+                    info = run_fn(version, check=False, capture_output=True, text=True, timeout=5)
                 item["browser_version"] = info.stdout.strip()[:120] if info.returncode == 0 else None
-            except (OSError, CommandTimeoutError):
+            except (OSError, timeout_error):
                 item["browser_version"] = None
     return [{"engine": engine, "context": "interactive-desktop", "headless": False,
              "network_origin": "host", "readiness": "unverified" if found else "not-found",
@@ -178,6 +221,8 @@ def _desktop_inventory(engine: str) -> list[dict[str, object]]:
 def _environment(context: str) -> dict[str, str]:
     environment = {key: value for key, value in os.environ.items() if key not in ("NODE_OPTIONS", "NODE_PATH")}
     if sys.platform.startswith("linux") and not environment.get("TMPDIR"):
+        from lib.maintenance_defaults import DEFAULT_SETUP_TMPDIR
+
         environment["TMPDIR"] = DEFAULT_SETUP_TMPDIR
     if context in ("managed", "managed-mcp"):
         environment["PLAYWRIGHT_BROWSERS_PATH"] = os.path.expanduser("~/.cache/ms-playwright")
@@ -203,8 +248,10 @@ def check_browser(engine: str, context: str, project: str | None, *, install: bo
     if runtime is None:
         return {**result, "issue": "runtime_missing", "remediation": "rerun_setup_with_browser_automation" if context != "project" else "install_project_dependencies_from_its_lockfile"}
     if context != "project":
+        from pathlib import Path
+
         try:
-            verify_playwright_release(Path(runtime["root"]), stable=context == "managed")
+            _lazy("verify_playwright_release")(Path(runtime["root"]), stable=context == "managed")
         except (OSError, ValueError, RuntimeError) as exc:
             return {**result, "issue": "runtime_version_mismatch", "error": str(exc),
                     "remediation": "rerun_setup_with_browser_automation"}
@@ -217,22 +264,27 @@ def check_browser(engine: str, context: str, project: str | None, *, install: bo
                 "remediation": "select_installed_project_node_runtime" if context == "project" else "rerun_setup_with_browser_automation"}
     environment = _environment(context)
     environment["PATH"] = os.pathsep.join((os.path.dirname(node), environment.get("PATH", os.defpath)))
+    from contextlib import redirect_stdout
+    import json
+
+    run_fn = _lazy("run_command")
+    timeout_error = _lazy("CommandTimeoutError")
     try:
         if install:
             if not os.path.isfile(runtime["cli"]):
                 return {**result, "issue": "cli_missing", "remediation": "inspect_selected_playwright_package"}
             with redirect_stdout(sys.stderr):
-                installed = run_command([node, runtime["cli"], "install", engine], check=False,
-                                        capture_output=True, text=True, timeout=600,
-                                        env=environment, cwd=runtime["root"])
+                installed = run_fn([node, runtime["cli"], "install", engine], check=False,
+                                   capture_output=True, text=True, timeout=600,
+                                   env=environment, cwd=runtime["root"])
             if installed.returncode != 0:
                 return {**result, "issue": "browser_install_failed", "remediation": "inspect_browser_download_or_system_dependencies",
                         "error": (installed.stderr or installed.stdout or "Browser install failed")[-2000:]}
             result["payload_install_completed"] = True
         with redirect_stdout(sys.stderr):
             result["launchable"] = False
-            tested = run_command([node, "-e", _SMOKE_SCRIPT, runtime["module"], engine], check=False,
-                                 capture_output=True, text=True, timeout=180, env=environment, cwd=runtime["root"])
+            tested = run_fn([node, "-e", _SMOKE_SCRIPT, runtime["module"], engine], check=False,
+                            capture_output=True, text=True, timeout=180, env=environment, cwd=runtime["root"])
         if tested.returncode == 0:
             smoke = json.loads(tested.stdout)
             if isinstance(smoke, dict) and smoke.get("healthy") is True and smoke.get("engine") == engine:
@@ -243,7 +295,7 @@ def check_browser(engine: str, context: str, project: str | None, *, install: bo
         if "Browser executable missing:" in error or "Executable doesn't exist" in error:
             issue, remediation = "browser_payload_missing", "install_selected_browser_payload"
         return {**result, "issue": issue, "remediation": remediation, "error": error[-2000:]}
-    except CommandTimeoutError:
+    except timeout_error:
         return {**result, "issue": "browser_timeout", "remediation": "inspect_host_capacity_and_browser_runtime"}
     except (OSError, ValueError) as exc:
         return {**result, "issue": "browser_check_failed", "remediation": "inspect_selected_playwright_package", "error": str(exc)}
@@ -269,8 +321,10 @@ def add_browser_parser(commands: argparse._SubParsersAction) -> None:
 
 
 def _doctor_options(result: dict[str, object], project: str | None) -> None:
+    from desktop.browser_session import supervised_browser_argv
+
     engine, context = result["engine"], result["context"]
-    native = is_cachyos()
+    native = _lazy("is_cachyos")()
     desktop = _desktop_inventory(engine)
     for installation in desktop:
         if installation["installation"] == "native":
@@ -289,7 +343,7 @@ def _doctor_options(result: dict[str, object], project: str | None) -> None:
         result["provisioning"] = "Rerun the saved VM setup with --browser-automation playwright and a compatible agent tool."
     elif result["remediation"] == "install_project_dependencies_from_its_lockfile":
         result["provisioning"] = "Install the project's locked dependencies, then run this doctor again."
-    if not native and get_os_id() == "debian" and not any(item["discovered"] for item in desktop):
+    if not native and _lazy("get_os_id")() == "debian" and not any(item["discovered"] for item in desktop):
         result["desktop_provisioning_argv"] = ["basaltw", "local", "browser", engine, "--no-default"]
 
 
@@ -319,6 +373,8 @@ def run_browser_command(args: argparse.Namespace) -> int:
             with open(PLAYWRIGHT_MCP_WRAPPER, encoding="utf-8") as source:
                 if args.engine == "firefox" and '--engine' not in source.read():
                     raise ValueError("Managed launcher lacks Firefox support; rerun the saved setup")
+            from contextlib import redirect_stdout
+
             with redirect_stdout(sys.stderr):
                 stage = "register"
                 register_browser_agent(args.engine, args.agent_tool)
@@ -327,7 +383,7 @@ def run_browser_command(args: argparse.Namespace) -> int:
             if not result["mcp_registered"]:
                 raise ValueError("Agent registration could not be verified in the user's configuration")
             result["registered_agent"] = args.agent_tool
-    except (OSError, RuntimeError, ValueError, CommandTimeoutError) as exc:
+    except (OSError, RuntimeError, ValueError, _lazy("CommandTimeoutError")) as exc:
         if result is not None and args.browser_command == "register":
             result = {**result, "ok": False, "issue": "browser_registration_failed",
                       "remediation": "inspect_managed_launcher_and_agent_configuration", "error": str(exc)}

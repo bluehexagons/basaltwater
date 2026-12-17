@@ -2,24 +2,29 @@
 
 from __future__ import annotations
 
-import html
-import json
 import os
 import re
-import selectors
-import shlex
 import subprocess
 import threading
 import time
-import urllib.parse
 from dataclasses import dataclass, replace
 from collections.abc import Iterable
-from datetime import datetime, timezone
+from typing import TYPE_CHECKING, Any
 
-from common.service_tools.web_panel_templates import NavigationItem, panel_navigation, render_document, render_heading
-from common.service_tools.web_panel_agent_tools import tool_link
-from common.service_tools.web_panel_refresh import render_log_time
 from lib.diagnostic_redaction import redact_diagnostic_text as _redact_log_message
+
+if TYPE_CHECKING:
+    import selectors
+    from common.service_tools.web_panel_templates import NavigationItem
+
+
+def __getattr__(name: str) -> Any:
+    if name == "selectors":
+        import selectors as module
+
+        globals()[name] = module
+        return module
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 SYSTEM_UNITS = {
     "nginx.service": "Web gateway",
@@ -146,6 +151,8 @@ def parse_query(raw: str) -> DiagnosticQuery:
 
     if len(raw) > 2048:
         raise ValueError("Diagnostic query is too long")
+    import urllib.parse
+
     values = urllib.parse.parse_qs(raw, keep_blank_values=True, max_num_fields=5)
     choices = {"service": SOURCES, "window": WINDOWS, "priority": PRIORITIES, "load": {"1": "Load"}}
     for key, entries in values.items():
@@ -198,6 +205,7 @@ def _command_issue(command: list[str], code: int, output: str) -> str:
 def _bounded_command(command: list[str], *, timeout: float | None = None,
                      max_bytes: int | None = None) -> tuple[str, str]:
     """Bound a fixed command's runtime and captured output; always reap it."""
+    selectors_mod = globals().get("selectors") or __getattr__("selectors")
 
     output = bytearray()
     limit = _MAX_BYTES if max_bytes is None else max_bytes
@@ -208,8 +216,8 @@ def _bounded_command(command: list[str], *, timeout: float | None = None,
             stderr=subprocess.STDOUT, env={**os.environ, "LC_ALL": "C", "SYSTEMD_COLORS": "0"},
         ) as process:
             try:
-                with selectors.DefaultSelector() as selector:
-                    selector.register(process.stdout, selectors.EVENT_READ)
+                with selectors_mod.DefaultSelector() as selector:
+                    selector.register(process.stdout, selectors_mod.EVENT_READ)
                     while True:
                         remaining = deadline - time.monotonic()
                         if remaining <= 0 or not selector.select(remaining):
@@ -258,6 +266,9 @@ def collect_diagnostics(query: DiagnosticQuery) -> dict[str, object]:
         raise ValueError("Invalid diagnostic filter")
     if not _COLLECTORS.acquire(blocking=False):
         return {"issues": ["Diagnostics are busy. Try loading again shortly."], "properties": {}, "events": []}
+    from datetime import datetime, timezone
+    import json
+
     try:
         scope = ["--user"] if query.service == "t3code.service" else []
         properties, property_issue = _bounded_command([
@@ -311,6 +322,8 @@ def collect_diagnostics(query: DiagnosticQuery) -> dict[str, object]:
 
 
 def _options(choices: dict[str, str], selected: str) -> str:
+    import html
+
     return "".join(
         f'<option value="{html.escape(key, quote=True)}"{" selected" if key == selected else ""}>{html.escape(label)}</option>'
         for key, label in choices.items()
@@ -329,6 +342,9 @@ def load_errors_link(service: str) -> str:
     """Only an explicit click reads the selected service's journal."""
     if service not in SOURCES:
         return ""
+    import html
+    import urllib.parse
+
     query = urllib.parse.urlencode({"service": service, "window": "24h", "priority": "3", "load": "1"})
     return f'<a class="load-errors" href="/logs?{html.escape(query)}#diagnostic-results">Load errors · 24h</a>'
 
@@ -348,6 +364,9 @@ def _journal_tools(query: DiagnosticQuery) -> str:
         changes.append(("Search last 7 days", "window", "168h"))
     if not changes:
         return ""
+    import html
+    import urllib.parse
+
     links = []
     for label, key, value in changes:
         params = urllib.parse.urlencode({**filters, key: value})
@@ -365,6 +384,10 @@ def render_diagnostics(
     sources: dict[str, str] | None = None,
 ) -> str:
     """Render a separate screen; opening the form never invokes a collector."""
+    import html
+    import shlex
+
+    from common.service_tools.web_panel_templates import panel_navigation, render_document, render_heading
 
     sources = dict(SOURCES if sources is None else sources)
     if (not query.explicit_service and not query.load and query.service == "nginx.service"
@@ -377,6 +400,8 @@ def render_diagnostics(
 
     content = '<p class="empty">Choose a service and select Load diagnostics. No log query has run yet.</p>'
     if query.load:
+        from common.service_tools.web_panel_refresh import render_log_time
+
         result = collect_diagnostics(query)
         historical = historical or result["properties"].get("LoadState") == "not-found"
         issues = "".join(f'<li>{html.escape(issue)}</li>' for issue in result["issues"])
@@ -444,6 +469,8 @@ def render_diagnostics(
         else:
             actions = f'<a href="/services?load=1#service-{source}">Check current service status →</a>'
     if agent_tools:
+        from common.service_tools.web_panel_agent_tools import tool_link
+
         actions += tool_link("logs", "Prepare agent log review", service=query.service, window=query.window, priority=query.priority)
     if actions:
         body += f'<nav class="catalog-nav" aria-label="Related checks">{actions}</nav>'

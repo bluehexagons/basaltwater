@@ -3,11 +3,8 @@
 from __future__ import annotations
 
 import re
-import unicodedata
-from typing import TYPE_CHECKING
-from urllib.parse import urlsplit
+from typing import TYPE_CHECKING, Any
 
-from lib.machine_state import can_manage_system_services
 from lib.validation import (
     validate_network_ip,
     validate_network_port,
@@ -17,10 +14,23 @@ from lib.validators import validate_host, validate_ip_address
 
 if TYPE_CHECKING:
     from lib.config import SetupConfig
+    from lib.machine_state import can_manage_system_services
+
+
+def __getattr__(name: str) -> Any:
+    if name == "can_manage_system_services":
+        from lib.machine_state import can_manage_system_services as func
+
+        globals()[name] = func
+        return func
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def validate_kiosk_url(value: str) -> str:
     """Return an unchanged HTTP(S) URL with an unambiguous, credential-free authority."""
+    import unicodedata
+    from urllib.parse import urlsplit
+
     if not isinstance(value, str) or not value:
         raise ValueError("--kiosk-url requires a non-empty HTTP or HTTPS URL")
     if len(value.encode("utf-8")) > 8192:
@@ -63,6 +73,8 @@ def validate_kiosk_destinations(value: list[dict[str, str]] | None) -> list[dict
         return None
     if not isinstance(value, list) or len(value) > 16:
         raise ValueError("kiosk_destinations must be a list of at most 16 destinations")
+    import unicodedata
+
     names: set[str] = set()
     for destination in value:
         if not isinstance(destination, dict) or set(destination) != {"name", "url"}:
@@ -87,6 +99,8 @@ def parse_kiosk_destination(value: str) -> dict[str, str]:
     name, separator, url = value.partition("=")
     if not separator:
         raise ValueError("--kiosk-destination requires NAME=URL")
+    import unicodedata
+
     if any(unicodedata.category(char) in {"Cc", "Cf", "Cs"} for char in name):
         raise ValueError("Kiosk destination names must not contain control, format or surrogate characters")
     destination = {"name": name.strip(), "url": url}
@@ -113,7 +127,8 @@ def validate_kiosk_settings(config: SetupConfig, complete: bool = True) -> None:
     if mode in {"web", "cli"}:
         if config.include_desktop or config.enable_rdp or config.guacamole:
             raise ValueError("--kiosk cannot be combined with a shared desktop, --desktop, --rdp, or --guacamole")
-        if complete and config.machine_type != "auto" and not can_manage_system_services(config.machine_type):
+        can_manage = globals().get("can_manage_system_services") or __getattr__("can_manage_system_services")
+        if complete and config.machine_type != "auto" and not can_manage(config.machine_type):
             raise ValueError("--kiosk requires a machine that can manage persistent system services")
         if complete and config.machine_type not in {"auto", "hardware", "vm"}:
             raise ValueError("--kiosk requires a hardware or VM console, not a container or WSL")

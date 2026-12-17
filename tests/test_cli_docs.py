@@ -262,6 +262,20 @@ class CliDocumentationTests(unittest.TestCase):
         ):
             self.assertEqual(system_utils.get_local_timezone(), "Etc/UTC")
 
+    @unittest.skipIf(os.name == "nt", "Runtime controller parser requires POSIX")
+    def test_deferred_cli_parser_constants_match_owning_modules(self) -> None:
+        from desktop import client as desktop_client
+        from lib import desktop_cli, proxmox_backup, proxmox_cli, proxmox_manage, proxmox_migrate
+
+        self.assertEqual(desktop_cli._INPUT_KINDS, desktop_client.INPUT_KINDS)
+        self.assertEqual(desktop_cli._WINDOW_OPERATIONS, desktop_client.WINDOW_OPERATIONS)
+        self.assertEqual(proxmox_cli.DEFAULT_BACKUP_TIMEOUT, proxmox_backup.DEFAULT_BACKUP_TIMEOUT)
+        self.assertEqual(proxmox_cli.DEFAULT_MIGRATION_TIMEOUT, proxmox_migrate.DEFAULT_MIGRATION_TIMEOUT)
+        self.assertEqual(proxmox_cli.DEFAULT_SHUTDOWN_TIMEOUT, proxmox_migrate.DEFAULT_SHUTDOWN_TIMEOUT)
+        self.assertEqual(proxmox_cli.DEFAULT_NOTIFICATION_ENDPOINT, proxmox_manage.DEFAULT_NOTIFICATION_ENDPOINT)
+        self.assertEqual(proxmox_cli.DEFAULT_NOTIFICATION_MATCHER, proxmox_manage.DEFAULT_NOTIFICATION_MATCHER)
+        self.assertEqual(proxmox_cli.DEFAULT_NOTIFICATION_SEVERITIES, proxmox_manage.DEFAULT_NOTIFICATION_SEVERITIES)
+
 
 if __name__ == "__main__":
     unittest.main()

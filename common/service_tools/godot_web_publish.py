@@ -4,22 +4,30 @@
 from __future__ import annotations
 
 import argparse
-import gzip
 import os
 import re
-import shutil
 import stat
 import sys
 import time
-import webbrowser
+from typing import TYPE_CHECKING, Any
 
 SOURCE_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 if SOURCE_ROOT not in sys.path:
     sys.path.insert(0, SOURCE_ROOT)
 
-from lib.remote_utils import run
-from lib.tool_results import exception_issue, failure, success, write_result
 from lib.validation import validate_positive_integer
+
+if TYPE_CHECKING:
+    from lib.remote_utils import run
+
+
+def __getattr__(name: str) -> Any:
+    if name == "run":
+        from lib.remote_utils import run as func
+
+        globals()[name] = func
+        return func
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 _PROJECT_NAME_PATTERN = re.compile(
@@ -121,6 +129,8 @@ def project_display_name(project_dir: str) -> str:
 
 def _precompress_export(export_dir: str) -> list[str]:
     """Create reproducible gzip assets for large Godot web payloads."""
+    import gzip
+    import shutil
 
     compressed: list[str] = []
     for current_dir, _directory_names, file_names in os.walk(export_dir):
@@ -200,7 +210,8 @@ def export_site(args: argparse.Namespace, project_dir: str, staging_dir: str) ->
         "--export-debug" if args.debug else "--export-release",
         preset, export_path,
     ]
-    result = run(
+    run_fn = globals().get("run") or __getattr__("run")
+    result = run_fn(
         command, check=False, stdout=sys.stderr if args.json else None,
         timeout=args.build_timeout,
     )
@@ -231,6 +242,8 @@ def _publish(args: argparse.Namespace) -> tuple[str, str, dict[str, object]]:
 
 
 def publish_legacy(args: argparse.Namespace) -> int:
+    from lib.tool_results import exception_issue, failure, success, write_result
+
     started_at = time.monotonic()
     try:
         game, published_url, metadata = _publish(args)
@@ -252,6 +265,8 @@ def publish_legacy(args: argparse.Namespace) -> int:
     else:
         print(f"Published {game} to {published_url}")
     if args.open:
+        import webbrowser
+
         webbrowser.open(published_url)
     return 0
 
