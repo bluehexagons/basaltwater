@@ -160,6 +160,32 @@ function Write-NativeToolResult($Result, [bool]$Ok = $true, [string]$Issue = 'op
     }
 }
 
+function Get-NativeWebhookDeliveryInfo($Saved, [int]$DestinationCount) {
+    if (-not $DestinationCount -or -not $Saved.PSObject.Properties['WebhookDelivery']) { return $null }
+    $delivery = $Saved.WebhookDelivery
+    try {
+        if ($delivery.State -notin @('attempted','skipped','unavailable') -or
+            $delivery.SetupOutcome -notin @('complete','failed','restart-required') -or
+            -not $delivery.CompletedUtc) { return $null }
+        $completed = [DateTimeOffset]$delivery.CompletedUtc
+        $count = @($delivery.Results).Count
+        $expected = if ($delivery.State -eq 'attempted') { $DestinationCount } else { 0 }
+        if ($count -ne $expected) { return $null }
+        $results = @(for ($index = 0; $index -lt $count; $index++) {
+            $result = $delivery.Results[$index]
+            if ($result.State -notin @('delivered','rejected','failed')) { return $null }
+            $http = $result.HttpStatus
+            if ($result.State -eq 'failed') {
+                if ($null -ne $http) { return $null }
+            } elseif (($http -isnot [int] -and $http -isnot [long]) -or $http -lt 100 -or $http -gt 599 -or
+                (($http -ge 200 -and $http -lt 300) -ne ($result.State -eq 'delivered'))) { return $null }
+            [ordered]@{ Destination = $index + 1; State = $result.State; HttpStatus = $http }
+        })
+        return [ordered]@{ State = $delivery.State; SetupOutcome = $delivery.SetupOutcome
+            CompletedUtc = $completed.ToUniversalTime().ToString('o'); Results = $results }
+    } catch { return $null }
+}
+
 function Get-NativeJobView([string]$Id, [string]$State) {
     $states = @{ queued = 'queued'; running = 'running'; complete = 'succeeded'; failed = 'failed';
         cancelled = 'cancelled'; 'timed-out' = 'failed'; 'dispatch-failed' = 'failed' }
@@ -427,8 +453,25 @@ Tokens do not prove semantic or scene validity. Input without a token keeps its 
         }
         $info.WebhookConfigured = [bool]($saved.PSObject.Properties['ProtectedWebhook'] -and $saved.ProtectedWebhook)
         $info.NotificationLevel = if ($saved.PSObject.Properties['NotificationLevel']) { $saved.NotificationLevel } else { 'normal' }
-        if ($options -contains '--json') { return Write-NativeToolResult $info }
-        else { Write-Host (($info.GetEnumerator() | ForEach-Object { "  $($_.Key): $($_.Value -join ', ')" }) -join "`n") }
+        $info.WebhookDestinations = if ($info.WebhookConfigured -and $saved.ProtectedWebhook -is [string]) {
+            $saved.ProtectedWebhook.Split(',').Count
+        } else { 0 }
+        $delivery = Get-NativeWebhookDeliveryInfo $saved $info.WebhookDestinations
+        if ($options -contains '--json') {
+            $info.WebhookDelivery = $delivery
+            return Write-NativeToolResult $info
+        }
+        Write-Host (($info.GetEnumerator() | ForEach-Object { "  $($_.Key): $($_.Value -join ', ')" }) -join "`n")
+        if ($info.WebhookConfigured) {
+            if (-not $delivery) { Write-Host '  Setup webhook delivery: no result recorded.' }
+            else {
+                Write-Host "  Setup webhook delivery: $($delivery.State) at $($delivery.CompletedUtc)"
+                foreach ($result in $delivery.Results) {
+                    $http = if ($result.HttpStatus) { " (HTTP $($result.HttpStatus))" }
+                    Write-Host "    Destination $($result.Destination): $($result.State)$http"
+                }
+            }
+        }
         return 0
     }
     if ($command -eq 'doctor') {

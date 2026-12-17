@@ -476,6 +476,25 @@ function Invoke-NativeAgentSetup {
         Assert-True ($global:AgentInstallerTestShellOptions.Resume -and $global:AgentInstallerTestShellOptions.NoUpdateSource -and
             $global:AgentInstallerTestShellOptions.NoReboot -and $global:AgentInstallerTestShellOptions.NoRestartT3 -and
             $global:AgentInstallerTestCalls[-1].SkipWingetUpgrade) 'PowerShell 7 handoff lost saved-source/runtime flags'
+        $savedFixtureText = Get-Content -LiteralPath $nativeStatePath -Raw
+        Set-Content -LiteralPath (Join-Path $nativeState.Source 'windows\Webhook.Common.ps1') -Value @'
+function Read-NativeWebhookTarget($Protected) { }
+function Send-NativeSetupWebhook($State, $Outcome) {
+    $State | Add-Member NoteProperty WebhookDelivery ([pscustomobject]@{ SetupOutcome = $Outcome; State = 'attempted' }) -Force
+}
+'@
+        try {
+            & (Join-Path $repo 'install.ps1') -Profile agent_windows -NoUpdateSource -NotifyWebhook 'https://hooks.example.invalid/setup'
+            $result = Get-Content -LiteralPath $nativeStatePath -Raw | ConvertFrom-Json
+            Assert-True ($result.Phase -eq 'complete' -and $result.WebhookDelivery.SetupOutcome -eq 'complete') 'Foreground setup lost the successful webhook receipt'
+            $global:AgentInstallerTestFailure = $true
+            Assert-Throws { & (Join-Path $repo 'install.ps1') -Profile agent_windows -NoUpdateSource } 'interrupted native setup'
+            $result = Get-Content -LiteralPath $nativeStatePath -Raw | ConvertFrom-Json
+            Assert-True ($result.Phase -eq 'applying' -and $result.WebhookDelivery.SetupOutcome -eq 'failed') 'A failed rerun retained the previous successful webhook receipt'
+        } finally {
+            $global:AgentInstallerTestFailure = $false
+            Set-Content -LiteralPath $nativeStatePath -Value $savedFixtureText -Encoding UTF8
+        }
         $held = [IO.File]::Open((Join-Path $lockDirectory 'setup.lock'), [IO.FileMode]::Open,
             [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
         $beforeLocked = (Get-FileHash -LiteralPath $nativeStatePath).Hash

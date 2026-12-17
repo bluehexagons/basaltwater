@@ -281,6 +281,15 @@ function Set-InstallerWebhookSelection([string]$source, $selection) {
     }
 }
 
+function Complete-InstallerWebhookDelivery($selection, [string]$outcome) {
+    try {
+        Send-NativeSetupWebhook $selection $outcome
+        Save-State $selection
+    } catch {
+        Write-Host '  [WARNING] Could not record the setup webhook result.'
+    }
+}
+
 function Check-Host {
     $system = Get-CimInstance Win32_OperatingSystem
     if ($system.ProductType -ne 1 -or [int]$system.BuildNumber -lt 22000 -or
@@ -803,6 +812,7 @@ try {
     if ($Profile -eq 'agent_windows') {
         Assert-NativeSourceOptions $resolved.Source $state
         Set-InstallerWebhookSelection $resolved.Source $state
+        $state.PSObject.Properties.Remove('WebhookDelivery')
     }
     $resumeOptions = Get-InstallerResumeOptions $resolved.Source
     # A pasted download has no companion helpers. Always enter the selected
@@ -856,7 +866,7 @@ try {
         Write-Host "`nFinalizing Windows setup..."
         Invoke-NativeSetupCompletion -Source $state.Source -T3CodeDesktop:$state.T3CodeDesktop `
             -SetupState $state -NoReboot:$NoReboot @completionOptions
-        if ($reportNativeSetup) { Send-NativeSetupWebhook $state complete }
+        if ($reportNativeSetup) { Complete-InstallerWebhookDelivery $state complete }
         Write-Host ''
         Write-WindowsSetupBanner '[OK] Basaltwater native Windows coding setup complete.'
         Write-Host '  Open a new terminal and run basaltw doctor. Authenticate each selected provider.'
@@ -956,7 +966,7 @@ try {
     $setupError = $_
     if ($reportNativeSetup) {
         $outcome = if ($setupError.Exception.Data['Basaltwater.WindowsRestartRequired']) { 'restart-required' } else { 'failed' }
-        Send-NativeSetupWebhook $state $outcome
+        Complete-InstallerWebhookDelivery $state $outcome
     }
     if ($setupLock -and $setupError.Exception.Data['Basaltwater.WindowsRestartRequired']) {
         $state.Phase = 'restart-required'

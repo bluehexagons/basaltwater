@@ -119,7 +119,10 @@ Include every destination you want to keep when supplying a list. A refresh
 without webhook flags uses the saved destinations. Windows protects saved URLs
 with current-user DPAPI. Use a dash in place of a literal link to keep its
 bearer token out of shell history and process arguments.
-`basaltw info` shows whether a webhook is configured and its delivery level.
+`basaltw info` shows the destination count, delivery level and the latest
+recorded setup delivery results. Results list destinations in their saved
+order and include HTTP status codes when available. Earlier installations
+show no recorded result until setup runs again.
 Use `basaltw refresh --notification-level off` to pause delivery, and set
 `normal` to resume. `warning` includes failed and restart-required setup.
 `error` reports failures only. `verbose` and `normal` report all setup outcomes.
@@ -134,10 +137,9 @@ how to confirm the hash. Redirects are rejected, and bearer links require HTTPS.
 
 During native tool setup, each qualifying result gets one delivery attempt per
 destination with a 10-second timeout per attempt. A failed delivery is reported
-in the setup output, and delivery continues to the remaining destinations.
-Preview runs send nothing. Windows does not queue a
-retry or send events from WSL setup, Scheduler dispatch failures or development
-tasks through this option.
+in the setup output and saved status. Delivery continues to the remaining
+destinations. Preview runs send nothing. This option covers outcomes from the
+native tool setup phase.
 
 ## Verify the fresh installation
 

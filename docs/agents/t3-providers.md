@@ -149,13 +149,16 @@ explicit. [T3 OpenCode guide](https://github.com/pingdotgg/t3code/blob/v0.1.16/d
 ### Claude Code through T3
 
 Add `--claude` to the full Linux setup command, keeping the existing
-providers and access options. `agent_code_vm` already includes T3.
+providers and access options. On native Windows, use `-Claude` with the
+PowerShell installer or `basaltw refresh --claude` on a current installation.
+`agent_code_vm` already includes T3.
 No credential import or experimental task flag is needed. Finish active
 turns before setup refreshes the service.
 
 **Before sign-in** run
 `basaltw agent doctor HOST USER --tool claude --capability t3code`
-from the controller or omit `HOST USER` on the target. Check the
+from the Linux controller or omit `HOST USER` on the Linux target.
+Run `basaltw doctor` and `basaltw doctor --skills` on native Windows. Check the
 [native login state](agent-authentication.md#claude-code-before-sign-in)
 separately. Open **Settings → Providers → Claude Code** on the project
 environment. Compare the executable and version and refresh provider status.
@@ -191,8 +194,10 @@ project skill in the Claude picker.
 
 ### Gemini through Antigravity
 
-Select `--antigravity` on the full Linux setup command or
-`-AgentTool antigravity` on Windows. Keep any other provider selections.
+Select `--antigravity` on the full Linux setup command. On native Windows,
+use `-Antigravity` with the PowerShell installer or
+`basaltw refresh --antigravity` on a current installation. Keep your other
+provider selections.
 `agent_code_vm` already includes T3. Setup installs the
 [standalone CLI](agent-authentication.md#antigravity-cli) and refreshes the
 [platform's skills](agent-skill-catalog.md) in the provider account's
@@ -204,7 +209,8 @@ the provider only in T3 leaves Basaltwater's setup selection unchanged.
    from the controller if you selected the standalone CLI, and
    `basaltw agent auth status HOST USER --tool antigravity` to inspect
    environment, config, admin-settings, BYOK-file, or T3 instance overrides by
-   name and path.
+   name and path. On native Windows, run `basaltw doctor` and
+   `basaltw doctor --skills`.
 2. In **Settings → Providers**, choose the project environment, enable
    **Antigravity** and check the executable. T3 0.1.16 prefers `agy` 1.5.1+
    on the service's `PATH` (1.5.22+ recommended, and required for `agy usage`

@@ -346,6 +346,32 @@ exit ([int]$env:BASALTWATER_TEST_EXIT)
     $record = $info | ConvertFrom-Json
     Assert-True ($record.Revision -eq $state.Revision -and $record.Godot -and $record.Sunshine) 'Info omitted saved installation evidence'
     Assert-True ($record.WebhookConfigured -and $record.NotificationLevel -eq 'warning') 'Info omitted webhook configuration state'
+    Assert-True ($record.WebhookDestinations -eq 1 -and $null -eq $record.WebhookDelivery) 'Info misrepresented a legacy setup without delivery evidence'
+    $state.ProtectedWebhook = 'must-not-print,must-not-print'
+    $state | Add-Member NoteProperty WebhookDelivery ([pscustomobject]@{
+        State = 'attempted'; SetupOutcome = 'complete'; CompletedUtc = '2026-11-01T02:03:04+00:00'
+        Results = @(
+            @{ State = 'rejected'; HttpStatus = 503; Url = 'https://private.example.invalid' }
+            @{ State = 'delivered'; HttpStatus = 204; Authorization = 'must-not-print' }
+        )
+        Secret = 'must-not-print'
+    })
+    [IO.File]::WriteAllText($statePath, ($state | ConvertTo-Json -Depth 6))
+    $info = & $launcher info --json | Out-String
+    $record = $info | ConvertFrom-Json
+    Assert-True ($LASTEXITCODE -eq 0 -and $record.WebhookDestinations -eq 2 -and
+        $record.WebhookDelivery.Results[0].Destination -eq 1 -and $record.WebhookDelivery.Results[0].HttpStatus -eq 503 -and
+        $record.WebhookDelivery.Results[1].State -eq 'delivered' -and
+        $info -notmatch 'private\.example|must-not-print') 'Info did not publish an ordered, redacted status'
+    $info = & $launcher info | Out-String
+    Assert-True ($LASTEXITCODE -eq 0 -and $info -match 'Destination 1: rejected \(HTTP 503\)' -and
+        $info -match 'Destination 2: delivered \(HTTP 204\)' -and
+        $info -notmatch 'private\.example|must-not-print') 'Text info did not publish a redacted delivery status'
+    $state.WebhookDelivery.Results[0].State = 'must-not-print'
+    [IO.File]::WriteAllText($statePath, ($state | ConvertTo-Json -Depth 6))
+    $info = & $launcher info --json | Out-String
+    Assert-True ($LASTEXITCODE -eq 0 -and $null -eq ($info | ConvertFrom-Json).WebhookDelivery -and
+        $info -notmatch 'must-not-print') 'Info exposed unsupported delivery data or failed to show setup state'
     $env:BASALTWATER_TEST_CAPTURE = Join-Path $temporary 'forwarded.json'
     $env:BASALTWATER_TEST_EXIT = '0'
     $before = (Get-FileHash -LiteralPath $statePath).Hash

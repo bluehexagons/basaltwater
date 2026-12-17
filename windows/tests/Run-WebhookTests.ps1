@@ -70,11 +70,17 @@ function Test-WebhookFixture([bool]$NameMatches, [int[]]$ResponseCodes) {
         $state = [pscustomobject]@{ ProtectedWebhook = $protected; Revision = 'a' * 40 }
         $report = Send-NativeSetupWebhook $state failed 6>&1 | Out-String
         Assert-True ($report -notmatch 'fixture_token|127\.0\.0\.1') 'Webhook result exposed the receiver or bearer token'
+        $receipt = $state.WebhookDelivery
+        Assert-True ($receipt.State -eq 'attempted' -and $receipt.SetupOutcome -eq 'failed' -and
+            $receipt.Results.Count -eq $ResponseCodes.Count -and
+            ($receipt | ConvertTo-Json -Depth 5) -notmatch 'fixture_token|127\.0\.0\.1|ProtectedWebhook') 'Delivery receipt lost outcomes or retained webhook credentials'
         Assert-True ([bool](Wait-Job -Job $job -Timeout 14)) 'Loopback receiver did not settle'
         $delivery = Receive-Job -Job $job
         if ($ResponseCodes.Count -eq 2) {
             Assert-True ($delivery.Count -eq 2 -and $report -match 'webhook 1 of 2.*HTTP 503' -and
                 $report -match 'webhook 2 of 2 delivered') 'A failed destination prevented the next delivery'
+            Assert-True ($receipt.Results[0].State -eq 'rejected' -and $receipt.Results[0].HttpStatus -eq 503 -and
+                $receipt.Results[1].State -eq 'delivered' -and $receipt.Results[1].HttpStatus -eq 204) 'Delivery receipt lost destination order or HTTP outcomes'
             Assert-True ($delivery[0].Request -ceq 'POST /webhook?groups=one,two HTTP/1.1' -and
                 -not $delivery[0].Headers.ContainsKey('Authorization') -and
                 $delivery[0].Payload.event.id -eq $delivery[1].Payload.event.id) 'Deliveries lost URL data, isolated credentials or event identity'
@@ -82,6 +88,7 @@ function Test-WebhookFixture([bool]$NameMatches, [int[]]$ResponseCodes) {
         }
         if (-not $NameMatches) {
             Assert-True (-not $delivery -and $report -match 'could not be delivered') 'A self-signed certificate with the wrong hostname was accepted'
+            Assert-True ($receipt.Results[0].State -eq 'failed' -and $null -eq $receipt.Results[0].HttpStatus) 'TLS failure was not retained as a failed attempt'
         } else {
             $expected = if ($ResponseCodes[-1] -eq 204) { 'Setup webhook.*delivered' } else { "HTTP $($ResponseCodes[-1])" }
             Assert-True ($report -match $expected -and $delivery) "Webhook result did not report the HTTP outcome: $report"
@@ -105,6 +112,7 @@ Test-WebhookFixture $true 503,204
 foreach ($level in @('off','warning','error')) {
     $state = [pscustomobject]@{ ProtectedWebhook = 'invalid'; NotificationLevel = $level }
     Assert-True (-not (Send-NativeSetupWebhook $state complete 6>&1)) "Notification level $level leaked a success event"
+    Assert-True ($state.WebhookDelivery.State -eq 'skipped' -and $state.WebhookDelivery.Results.Count -eq 0) 'Suppressed delivery was recorded as attempted'
 }
 $pin = 'a' * 64
 $panel = ConvertTo-NativeWebhookTarget ("https://panel.example.invalid/api/v1/notifications#" + ('b' * 32) + ".ca-sha256=$pin")
