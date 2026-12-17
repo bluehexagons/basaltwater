@@ -77,7 +77,7 @@ def load_plan(path: Path) -> dict:
         raise ValueError("Expected edit version 1, 720/1080p, 24/25/30/50/60 fps")
     if not isinstance(plan["tracks"], list) or not 1 <= len(plan["tracks"]) <= 16:
         raise ValueError("Expected 1–16 tracks")
-    video_end = end = count = key_count = 0
+    video_end = end = key_count = 0
     for track in plan["tracks"]:
         _fields(track, {"name", "kind", "clips"})
         _text(track["name"])
@@ -112,12 +112,11 @@ def load_plan(path: Path) -> dict:
             key_count += len(clip.get("transform", ())) + len(clip.get("crop", ()))
             if key_count > 1024:
                 raise ValueError("Expected at most 1024 total transform and crop keys")
-            count += 1
         end = max(end, position)
         if track["kind"] == "video":
             video_end = max(video_end, position)
-    if end != video_end or end > plan["fps"] * 600 or count > 256:
-        raise ValueError("Expected video through the end, at most 600 seconds and 256 total cuts")
+    if end != video_end or end > plan["fps"] * 600:
+        raise ValueError("Expected video through the end and at most 600 seconds")
     markers = plan.setdefault("markers", [])
     if not isinstance(markers, list) or len(markers) > 1024:
         raise ValueError("Expected up to 1024 markers")

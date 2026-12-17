@@ -72,8 +72,10 @@ python3 -m lib.edit_cli edit.json --output draft-03 --mix-only
   A missing timestamp, duplicate or gap fails before editing. The same checks
   apply to exports alongside a decoded picture count. Use a 720 or 1080 height
   for 16:9 progressive SDR.
-- Limit plans to 1 MiB, 16 nonempty tracks, 256 clips, 600 seconds, 1024 unique
+- Limit plans to 1 MiB, 16 nonempty tracks, 600 seconds, 1024 unique
   marker positions, 1024 rectangle keys and 8 GiB of sources. End the last picture with the timeline.
+  There is no separate clip count limit. For large review grids the tool passes
+  the filter graph in a file, which requires FFmpeg with `-/filter:v` support.
   Track names and marker labels allow 128 characters. Markers are optional.
 - Choose a new directory under an existing parent. Each source is copied once.
   Keep the complete private directory with its relative media links. Edit the

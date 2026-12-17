@@ -56,6 +56,19 @@ class EditTest(unittest.TestCase):
         recut = ET.parse(self.base / "recut" / "draft.kdenlive")
         self.assertEqual(recut.find("chain[@id='bin4']/property[@name='kdenlive:clipname']").text, self.movie)
 
+    def test_dense_plan_preserves_all_cuts_and_still_checks_duration(self):
+        clips = [{"source": self.movie, "frames": 2} for _ in range(512)]
+        self.data["tracks"][0]["clips"] = clips
+        self.assertTrue(self.run_edit()["ok"])
+        doc = ET.parse(self.out / "draft.kdenlive")
+        self.assertEqual(len(doc.findall("playlist[@id='playlist1_0']/entry")), len(clips))
+        portable = load_plan(self.out / "edit.json")
+        self.assertEqual(portable["tracks"][0]["clips"][-1]["at"], 1022)
+        clips[-1]["at"] = self.data["fps"] * 600 - 1
+        self.plan.write_text(json.dumps(self.data))
+        with self.assertRaisesRegex(ValueError, "600 seconds"):
+            load_plan(self.plan)
+
     def test_one_name_per_source(self):
         clips = self.data["tracks"][0]["clips"]
         clips[0]["name"], clips[1]["name"] = "First", "Second"
@@ -131,11 +144,31 @@ class EditTest(unittest.TestCase):
         self.assertEqual(_review_frames(load_plan(self.plan)), [0, 1, 2, 4, 8])
 
     def test_dense_marker_selection_balances_the_filter_expression(self):
-        samples = list(range(1024 + 3 * 256))
+        samples = list(range(36000))
         select = _selection(samples)
         self.assertTrue(select.startswith("(((("))
         self.assertEqual(select.replace("(", "").replace(")", "").split("+"), [f"eqn,{n}" for n in samples])
         self.assertEqual(_selection([42]), "eq(n,42)")
+
+    def test_large_review_keeps_the_filter_out_of_the_argument_list(self):
+        samples = list(range(12000))
+        script = None
+
+        def command(args, **options):
+            nonlocal script
+            if args[-1].endswith(".png"):
+                script = Path(args[args.index("-/filter:v") + 1])
+                self.assertIn(_selection(samples), script.read_text())
+                self.assertLess(sum(map(len, args)), 4096)
+                raise RuntimeError("stop after reading graph")
+            return ""
+
+        streams = {"video": {"frames": 12000, "width": 1280, "height": 720}}
+        self.data["tracks"] = self.data["tracks"][:1]
+        self.data["tracks"][0]["clips"] = [{"source": self.movie, "frames": 3} for _ in range(4000)]
+        with patch("lib.edit_cli.command", side_effect=command), patch("lib.edit_cli.probe", return_value=streams):
+            self.assertIn("stop after reading graph", self.run_edit(render=True)["error"])
+        self.assertFalse(script.exists())
 
     def test_invalid_plans(self):
         for change in ({"fps": True}, {"version": 2}, {"extra": 1}, {"markers": [{"frame": 9, "label": "after"}]},

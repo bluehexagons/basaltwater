@@ -141,10 +141,18 @@ def _review(folder: Path, plan: dict, frames: int, delivery: bool, *, mix_only: 
         return [artifact("mix", path, "audio/mp4"), artifact("review", folder / "review.json", "application/json")]
     holds = _holds(path, plan["fps"], frames)
     samples = _review_frames(plan)
-    select = _selection(samples)
-    command(["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-n", "-i", str(path), "-an",
-             "-vf", f"select='{select}',scale=320:180,tile=3x6", "-fps_mode", "passthrough",
-             str(folder / "cuts-%02d.png")], timeout=300)
+    filters = f"select='{_selection(samples)}',scale=320:180,tile=3x6"
+    # Dense edits can exceed Linux's per-argument byte limit. Give FFmpeg
+    # the graph as a file in that case, keeping short reviews compatible
+    # with older versions that lack the -/option syntax.
+    with tempfile.TemporaryDirectory(prefix="edit-review-") as tmp:
+        graph = ["-vf", filters]
+        if len(filters) > 64 * 1024:
+            script = Path(tmp) / "review.txt"
+            script.write_text(filters, encoding="ascii")
+            graph = ["-/filter:v", str(script)]
+        command(["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-n", "-i", str(path), "-an",
+                 *graph, "-fps_mode", "passthrough", str(folder / "cuts-%02d.png")], timeout=300)
     sheets = [folder / f"cuts-{i + 1:02d}.png" for i in range((len(samples) + 17) // 18)]
     if not all(sheet.is_file() for sheet in sheets):
         raise RuntimeError("Incomplete cut review")
