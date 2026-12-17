@@ -10,7 +10,6 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-import copy
 import errno
 import fcntl
 import hashlib
@@ -28,8 +27,7 @@ from lib.build_protocol import (
     MAX_DESCRIPTOR_BYTES,
     decode_document,
     encode_document,
-    parse_build_request,
-    request_digest,
+    parse_build_request_with_digest,
     validate_artifact_for_request,
 )
 from lib.setup_directories import directory_fd
@@ -120,14 +118,18 @@ def _artifact_identity(value: object, request: dict[str, Any]) -> dict[str, Any]
         "size": size,
         "descriptor_sha256": hashlib.sha256(descriptor_bytes).hexdigest(),
         "request_id": request["request_id"],
-        "request_sha256": request_digest(request),
+        "request_sha256": descriptor["request_sha256"],
         "project": request["project"],
-        "source": copy.deepcopy(request["source"]),
-        "platform": copy.deepcopy(request["platform"]),
+        "source": dict(request["source"]),
+        "platform": dict(request["platform"]),
     }
 
 
-def _validate_artifact_identity(value: object, request: dict[str, Any]) -> dict[str, Any]:
+def _validate_artifact_identity(
+    value: object,
+    request: dict[str, Any],
+    request_sha256: str,
+) -> dict[str, Any]:
     if not isinstance(value, dict) or set(value) != _ARTIFACT_IDENTITY_FIELDS:
         raise ValueError("Build store contains an invalid artifact identity")
     result = {
@@ -142,30 +144,32 @@ def _validate_artifact_identity(value: object, request: dict[str, Any]) -> dict[
     }
     expected = {
         "request_id": request["request_id"],
-        "request_sha256": request_digest(request),
+        "request_sha256": request_sha256,
         "project": request["project"],
         "source": request["source"],
         "platform": request["platform"],
     }
     if any(result[key] != expected[key] for key in expected):
         raise ValueError("Build store artifact identity does not match its request")
+    result["source"] = dict(result["source"])
+    result["platform"] = dict(result["platform"])
     return result
 
 
 def _validate_record(key: object, value: object) -> dict[str, Any]:
     if not isinstance(value, dict) or set(value) != _RECORD_FIELDS:
         raise ValueError("Build store contains an invalid job record")
-    record = copy.deepcopy(value)
+    record = dict(value)
     record["request_id"] = _identifier(key, "Request ID")
     if record["request_id"] != value["request_id"]:
         raise ValueError("Build job key does not match its request ID")
     record["owner"] = _owner(record["owner"])
-    request = parse_build_request(record["request"])
+    request, computed_digest = parse_build_request_with_digest(record["request"])
     if request["request_id"] != record["request_id"]:
         raise ValueError("Build job request ID does not match its record")
     record["request"] = request
     record["request_sha256"] = _identifier(record["request_sha256"], "Request digest", _SHA256)
-    if record["request_sha256"] != request_digest(request):
+    if record["request_sha256"] != computed_digest:
         raise ValueError("Build job request digest does not match its request")
     record["sequence"] = _integer(record["sequence"], 1, MAX_OPERATIONS, "Submission sequence")
     record["created_at"] = _timestamp(record["created_at"], "Build creation time")
@@ -213,7 +217,7 @@ def _validate_record(key: object, value: object) -> dict[str, Any]:
         if state == "succeeded":
             if started is None or record["artifact"] is None or record["cancel_requested"]:
                 raise ValueError("Successful build job has invalid artifact or cancellation metadata")
-            record["artifact"] = _validate_artifact_identity(record["artifact"], request)
+            record["artifact"] = _validate_artifact_identity(record["artifact"], request, computed_digest)
         elif record["artifact"] is not None:
             raise ValueError("Unsuccessful build job cannot retain an artifact")
         elif state == "expired":
@@ -241,7 +245,8 @@ def _validate_state(value: object) -> dict[str, Any]:
         raise ValueError("Build store exceeds its operation limit")
     records = {key: _validate_record(key, record) for key, record in jobs.items()}
     sequences = {record["sequence"] for record in records.values()}
-    if len(sequences) != len(records) or sequences != set(range(1, last_sequence + 1)):
+    if (len(sequences) != len(records) or len(sequences) != last_sequence
+            or (last_sequence and max(sequences) != last_sequence)):
         raise ValueError("Build store submission sequence is incomplete or duplicated")
     if last_sequence != len(records):
         raise ValueError("Build store sequence does not match retained operations")
@@ -569,20 +574,25 @@ class BuildJobStore:
     @staticmethod
     def _public(record: dict[str, Any]) -> dict[str, Any]:
         request = record["request"]
+        artifact = record["artifact"]
         return {
             "request_id": record["request_id"],
             "sequence": record["sequence"],
             "project": request["project"],
-            "source": copy.deepcopy(request["source"]),
-            "platform": copy.deepcopy(request["platform"]),
-            "limits": copy.deepcopy(request["limits"]),
+            "source": dict(request["source"]),
+            "platform": dict(request["platform"]),
+            "limits": dict(request["limits"]),
             "state": record["state"],
             "cancel_requested": record["cancel_requested"],
             "created_at": record["created_at"],
             "expires_at": record["expires_at"],
             "started_at": record["started_at"],
             "finished_at": record["finished_at"],
-            "artifact": copy.deepcopy(record["artifact"]),
+            "artifact": None if artifact is None else {
+                **artifact,
+                "source": dict(artifact["source"]),
+                "platform": dict(artifact["platform"]),
+            },
             "reason": record["reason"],
         }
 
@@ -602,8 +612,7 @@ class BuildJobStore:
     def submit(self, request: object, *, owner: str) -> dict[str, Any]:
         """Durably admit a validated request or return its exact replay."""
         principal = _owner(owner)
-        job = parse_build_request(request)
-        digest = request_digest(job)
+        job, digest = parse_build_request_with_digest(request)
         with self._locked() as (state, parent_fd):
             existing = state["jobs"].get(job["request_id"])
             if existing is not None:
@@ -688,7 +697,7 @@ class BuildJobStore:
         request_id = _identifier(request_id, "Request ID")
         with self._lease_guard(lease):
             with self._readonly_state() as state:
-                return copy.deepcopy(self._record(state, request_id))
+                return self._record(state, request_id)
 
     def replay_terminal(self, request: object, *, owner: str, expected_job_sha256: str) -> dict[str, Any]:
         """Return an existing exact certain-terminal receipt; never create work.
@@ -697,8 +706,7 @@ class BuildJobStore:
         bytes. It neither expires queued work nor hashes files under state lock.
         """
         principal = _owner(owner)
-        job = parse_build_request(request)
-        digest = request_digest(job)
+        job, digest = parse_build_request_with_digest(request)
         expected_job_sha256 = _identifier(expected_job_sha256, "Terminal job identity", _SHA256)
         with self._readonly_state() as state:
             record = self._owned_record(state, job["request_id"], principal)
@@ -889,7 +897,7 @@ class BuildJobStore:
                     "request_id": record["request_id"],
                     "owner": record["owner"],
                     "sequence": record["sequence"],
-                    "request": copy.deepcopy(record["request"]),
+                    "request": record["request"],
                 }
 
     def _finish(
@@ -923,7 +931,7 @@ class BuildJobStore:
                         self._save(parent_fd, state)
                     if record["cancel_requested"]:
                         raise ValueError("A cancellation-requested build cannot finish as succeeded")
-                    request = copy.deepcopy(record["request"])
+                    request = record["request"]
                 identity = _artifact_identity(artifact, request)
 
             with self._locked() as (state, parent_fd):
@@ -974,7 +982,7 @@ class BuildJobStore:
                     self._save(parent_fd, state)
                 interrupted_lease = record["lease_id"]
                 digest = record["request_sha256"]
-                request = copy.deepcopy(record["request"])
+                request = record["request"]
             verified = cleanup(request_id, request)
             if verified is not True:
                 raise RuntimeError("Recovery cleanup did not verify that all supervised work stopped")

@@ -164,14 +164,25 @@ class Publishing:
                                      draft_id=draft_id, writing=writing)
         if include_tools:
             result["tools"] = self._tools()
+        languages_by_repo: dict[str, dict | None] = {}
         for project in result["projects"]:
-            try:
-                languages = project_languages(project)
-                project["revision"] = project_revision(project, languages=languages)
-                project["languages"] = languages
-                project["language_coverage"] = "English and Spanish structural coverage; provider rendering needs live qualification"
-            except (ValueError, OSError):
+            repository = project["repository"]
+            if repository not in languages_by_repo:
+                try:
+                    languages_by_repo[repository] = project_languages(project)
+                except (ValueError, OSError):
+                    languages_by_repo[repository] = None
+            languages = languages_by_repo[repository]
+            if languages is None:
                 project["languages"] = None
+            else:
+                copied_languages = {
+                    key: list(value) if isinstance(value, list) else value
+                    for key, value in languages.items()
+                }
+                project["revision"] = project_revision(project, languages=copied_languages)
+                project["languages"] = copied_languages
+                project["language_coverage"] = "English and Spanish structural coverage; provider rendering needs live qualification"
         return result
 
     def save_project(self, project_id: str, repository: str, service: str, destination: str,

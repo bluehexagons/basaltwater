@@ -39,3 +39,12 @@ class PublishingStoreTests(unittest.TestCase):
             self.publisher.status()
         self.assertNotIn("SECRET", str(error.exception))
         self.assertEqual(path.read_bytes(), original)
+
+    def test_schema_reinitializes_after_database_unlink_or_truncation(self):
+        path = self.publisher.store.root / "state.sqlite3"
+        self.assertEqual([row["id"] for row in self.publisher.status()["projects"]], ["game"])
+        path.unlink()
+        self.assertEqual(self.publisher.status()["projects"], [])
+        self.assertTrue(path.is_file())
+        path.write_bytes(b"")
+        self.assertEqual(self.publisher.status()["projects"], [])

@@ -17,9 +17,9 @@ from typing import Any
 
 from lib.atomic_io import parse_json
 from lib.validation import (
+    has_control_characters,
     validate_environment_variable_name,
     validate_filesystem_path,
-    validate_no_control_characters,
 )
 
 
@@ -29,6 +29,7 @@ MAX_DESCRIPTOR_BYTES = 64 * 1024 * 1024
 MAX_FILES = 100_000
 MAX_ARTIFACT_BYTES = 32 * 1024**3
 _SHA256 = re.compile(r"[0-9a-f]{64}")
+_REVISION = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 _ID = re.compile(r"[0-9a-f]{32}")
 _NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 _TOKEN = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
@@ -55,8 +56,8 @@ def _record(value: object, fields: set[str], where: str) -> dict[str, Any]:
 def _text(value: object, where: str, maximum: int = 4096, *, multiline: bool = False) -> str:
     if not isinstance(value, str) or len(value) > maximum:
         raise ValueError(f"{where}: expected a bounded string")
-    checked = value.translate({ord(c): None for c in "\n\r\t"}) if multiline else value
-    validate_no_control_characters(checked, where)
+    if has_control_characters(value, allow_multiline=multiline):
+        raise ValueError(f"{where} must not contain control characters")
     try:
         value.encode("utf-8")
     except UnicodeError as exc:
@@ -92,7 +93,7 @@ def validate_artifact_path(value: object, *, allow_root: bool = False) -> str:
     if (not path or "\\" in path or ":" in path
             or any(part in {"", ".", ".."} for part in parts)
             or any(part.casefold() in CONTROL_NAMES for part in parts)
-            or any(unicodedata.category(char) == "Cc" for char in path)):
+            or (not path.isascii() and any(unicodedata.category(char) == "Cc" for char in path))):
         raise ValueError("Artifact path is not a supported relative export")
     return path
 
@@ -109,7 +110,7 @@ def _exports(value: object) -> list[str]:
 def _source(value: object) -> dict[str, str]:
     data = _record(value, {"revision", "snapshot_sha256", "manifest_sha256"}, "source")
     revision = data["revision"]
-    if not isinstance(revision, str) or re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", revision) is None:
+    if not isinstance(revision, str) or _REVISION.fullmatch(revision) is None:
         raise ValueError("source revision: expected a complete Git object identity")
     return {
         "revision": revision,
@@ -199,6 +200,12 @@ def _build_request_document(value: object) -> tuple[dict[str, Any], bytes]:
         "limits": _limits(data["limits"]),
     }
     return result, encode_document(result, maximum=MAX_REQUEST_BYTES)
+
+
+def parse_build_request_with_digest(value: object) -> tuple[dict[str, Any], str]:
+    """Validate a build request once and return both the copy and its digest."""
+    result, encoded = _build_request_document(value)
+    return result, hashlib.sha256(encoded).hexdigest()
 
 
 def parse_build_request(value: object) -> dict[str, Any]:
@@ -291,13 +298,13 @@ def parse_artifact_descriptor(value: object) -> dict[str, Any]:
 def validate_artifact_for_request(descriptor: object, request: object) -> dict[str, Any]:
     """Require exact request/source/platform/export identity before deployment."""
     artifact = parse_artifact_descriptor(descriptor)
-    job = parse_build_request(request)
+    job, digest = parse_build_request_with_digest(request)
     for key in ("request_id", "project", "source", "platform"):
         if artifact[key] != job[key]:
             raise ValueError("Artifact identity does not match the admitted build")
     components = [{key: item[key] for key in ("name", "type", "artifacts")}
                   for item in job["components"]]
-    if artifact["request_sha256"] != request_digest(job) or artifact["components"] != components:
+    if artifact["request_sha256"] != digest or artifact["components"] != components:
         raise ValueError("Artifact inputs do not match the admitted build")
     if (len(artifact["entries"]) > job["limits"]["artifact_entries"]
             or sum(item["size"] for item in artifact["entries"]) > job["limits"]["artifact_bytes"]):

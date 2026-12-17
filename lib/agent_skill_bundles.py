@@ -50,11 +50,26 @@ def skill_catalogs(agent_tools: Iterable[str]) -> tuple[str, ...]:
 
 def check_skill_path(path: Path, uid: int) -> None:
     """Reject symlink ancestors and existing entries owned by another user."""
-    validate_filesystem_path(str(path))
-    for parent in (*reversed(path.parents), path):
-        if parent.is_symlink():
-            raise RuntimeError(f"Refusing unsafe agent skill path: {parent}")
-    if path.exists() and path.stat().st_uid != uid:
+    path_str = os.fspath(path)
+    validate_filesystem_path(path_str)
+    ancestors: list[str] = []
+    current = path_str
+    while True:
+        parent = os.path.dirname(current)
+        if not parent or parent == current:
+            break
+        ancestors.append(parent)
+        current = parent
+    for ancestor in reversed(ancestors):
+        if os.path.islink(ancestor):
+            raise RuntimeError(f"Refusing unsafe agent skill path: {ancestor}")
+    try:
+        info = os.lstat(path_str)
+    except (FileNotFoundError, NotADirectoryError):
+        return
+    if stat.S_ISLNK(info.st_mode):
+        raise RuntimeError(f"Refusing unsafe agent skill path: {path}")
+    if info.st_uid != uid:
         raise RuntimeError(f"Refusing agent skill path owned by another user: {path}")
 
 
@@ -168,8 +183,9 @@ def _inventory_state(directory: Path, uid: int) -> tuple[dict[str, str], dict[st
     return files, pending, complete
 
 
-def _managed_resources(directory: Path, recorded: dict[str, str], pending: dict[str, str],
-                       uid: int) -> dict[str, str]:
+def _read_managed_resources(
+    directory: Path, recorded: dict[str, str], pending: dict[str, str], uid: int,
+) -> tuple[dict[str, str], dict[str, bytes | None]]:
     """Snapshot recognized actual digests without adopting personal modifications.
 
     Each checkpoint needs only the recognized on-disk version and its next target,
@@ -178,12 +194,20 @@ def _managed_resources(directory: Path, recorded: dict[str, str], pending: dict[
     Read every tracked path here so unsafe obsolete paths fail before any writes.
     """
     managed = {**pending, **recorded}
+    cached: dict[str, bytes | None] = {}
     for name in managed:
         content = _read(directory / name, uid)
+        cached[name] = content
         if content is not None:
             digest = _digest(content)
             if digest in {recorded.get(name), pending.get(name)}:
                 managed[name] = digest
+    return managed, cached
+
+
+def _managed_resources(directory: Path, recorded: dict[str, str], pending: dict[str, str],
+                       uid: int) -> dict[str, str]:
+    managed, _cached = _read_managed_resources(directory, recorded, pending, uid)
     return managed
 
 
@@ -263,34 +287,35 @@ def install_skill_bundle(source: Path, directory: Path, uid: int, gid: int) -> b
     if directory.exists() and not directory.is_dir():
         raise RuntimeError(f"Refusing unsafe agent skill directory: {directory}")
     recorded, pending, complete = _inventory_state(directory, uid)
-    recorded = _managed_resources(directory, recorded, pending, uid)
+    recorded, cached_reads = _read_managed_resources(directory, recorded, pending, uid)
+    inventory = {name: _digest(content) for name, (content, _mode) in files.items() if name != "SKILL.md"}
+    checked_parents: set[Path] = {directory}
     previous: dict[str, bytes | None] = {}
     for name, (content, _mode) in files.items():
         path = directory / name
         for parent in path.parents:
-            if parent == directory.parent:
+            if parent in checked_parents or parent == directory.parent:
                 break
             check_skill_path(parent, uid)
             if parent.exists() and not parent.is_dir():
                 raise RuntimeError(f"Refusing unsafe agent skill directory: {parent}")
-        previous[name] = _read(path, uid)
+            checked_parents.add(parent)
+        previous[name] = cached_reads[name] if name in cached_reads else _read(path, uid)
         if previous[name] is None:
             continue
         if name == "SKILL.md":
             if not managed_entrypoint(previous[name]):
                 raise RuntimeError(f"Refusing to replace unmanaged agent skill: {path}")
-        elif name not in recorded or _digest(previous[name]) not in {recorded[name], _digest(content)}:
+        elif name not in recorded or _digest(previous[name]) not in {recorded[name], inventory[name]}:
             raise RuntimeError(f"Refusing to replace personal or modified agent skill resource: {path}")
     stale = {name: digest for name, digest in recorded.items() if name not in files}
     changed = ensure_skill_directory(directory, uid, gid)
     # Persist recognized actual contents and the next target before publishing
     # any files. A retry may use a newer source or roll back, so it cannot rely
     # on the source still containing the digests of this attempt's writes.
-    inventory = {name: _digest(content) for name, (content, _mode) in files.items() if name != "SKILL.md"}
     claimed = {
         **recorded,
-        **{name: _digest(content) for name, (content, _mode) in files.items()
-           if name != "SKILL.md" and name not in recorded},
+        **{name: digest for name, digest in inventory.items() if name not in recorded},
     }
     updating = not complete or changed or inventory != recorded or any(
         previous[name] != content or stat.S_IMODE((directory / name).stat().st_mode) != mode

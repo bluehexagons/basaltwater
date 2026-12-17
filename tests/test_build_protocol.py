@@ -80,8 +80,9 @@ class BuildProtocolTest(unittest.TestCase):
         with patch.object(build_protocol, "MAX_REQUEST_BYTES", len(raw)):
             self.assertEqual(parse_build_request(request), request)
             self.assertEqual(request_digest(request), expected)
+            self.assertEqual(build_protocol.parse_build_request_with_digest(request), (request, expected))
         with patch.object(build_protocol, "MAX_REQUEST_BYTES", len(raw) - 1):
-            for operation in (parse_build_request, request_digest):
+            for operation in (parse_build_request, request_digest, build_protocol.parse_build_request_with_digest):
                 with self.subTest(operation=operation.__name__), self.assertRaisesRegex(ValueError, "byte limit"):
                     operation(request)
 

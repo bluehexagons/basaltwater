@@ -31,9 +31,20 @@ def private_directory(path: Path) -> Path:
     """Reject linked ancestors and insecure owned state, never silently chmod it."""
     validate_filesystem_path(str(path), must_exist=False)
     path = path.absolute()
-    for ancestor in (*reversed(path.parents), path):
-        if ancestor.is_symlink():
+    path_str = os.fspath(path)
+    ancestors: list[str] = []
+    current = path_str
+    while True:
+        parent = os.path.dirname(current)
+        if not parent or parent == current:
+            break
+        ancestors.append(parent)
+        current = parent
+    for ancestor in reversed(ancestors):
+        if os.path.islink(ancestor):
             raise ValueError("Publishing paths cannot have symbolic links")
+    if os.path.islink(path_str):
+        raise ValueError("Publishing paths cannot have symbolic links")
     path.mkdir(mode=0o700, parents=True, exist_ok=True)
     info = path.stat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
@@ -74,6 +85,7 @@ class PublishingStore:
         self.home = Path(home or Path.home()).absolute()
         validate_filesystem_path(str(self.home), must_exist=False)
         self.root = self.home / ".local/share/basaltwater/publishing"
+        self._schema_identity: tuple[int, int] | None = None
 
     @contextmanager
     def transaction(self):
@@ -83,15 +95,21 @@ class PublishingStore:
             private_file(path)
             # Pre-create securely: sqlite's default file mode follows umask.
             fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
-            os.close(fd)
+            try:
+                info = os.fstat(fd)
+            finally:
+                os.close(fd)
+            identity = (info.st_dev, info.st_ino) if info.st_size > 0 else None
             try:
                 connection = sqlite3.connect(path, timeout=10)
                 try:
                     connection.execute("PRAGMA synchronous=FULL")
-                    connection.execute("CREATE TABLE IF NOT EXISTS records (kind TEXT, id TEXT, document TEXT, PRIMARY KEY(kind,id))")
-                    connection.execute("CREATE TABLE IF NOT EXISTS dispatches (identity TEXT PRIMARY KEY, run TEXT NOT NULL)")
-                    connection.execute("CREATE TABLE IF NOT EXISTS reviews (revision TEXT PRIMARY KEY, hash TEXT, principal TEXT, reviewed REAL)")
-                    connection.commit()
+                    if identity is None or identity != self._schema_identity:
+                        connection.execute("CREATE TABLE IF NOT EXISTS records (kind TEXT, id TEXT, document TEXT, PRIMARY KEY(kind,id))")
+                        connection.execute("CREATE TABLE IF NOT EXISTS dispatches (identity TEXT PRIMARY KEY, run TEXT NOT NULL)")
+                        connection.execute("CREATE TABLE IF NOT EXISTS reviews (revision TEXT PRIMARY KEY, hash TEXT, principal TEXT, reviewed REAL)")
+                        connection.commit()
+                        self._schema_identity = (info.st_dev, info.st_ino)
                     connection.execute("BEGIN IMMEDIATE")
                     yield connection
                     connection.commit()
@@ -101,6 +119,7 @@ class PublishingStore:
                 finally:
                     connection.close()
             except sqlite3.Error:
+                self._schema_identity = None
                 # Disk exhaustion, corruption and SQL errors use the same
                 # bounded recovery surface as other private-state failures.
                 raise RuntimeError("Publishing database is unavailable; inspect private state and backups") from None
@@ -219,25 +238,59 @@ class PublishingStore:
                     db, result["artifacts"], {project["id"]: project for project in result["projects"]},
                 )
             reviews = {}
-            for draft in result["drafts"]:
-                row = db.execute("SELECT hash,principal,reviewed FROM reviews WHERE revision=?", (draft["id"],)).fetchone()
-                if row and row[0] == draft["hash"]:
-                    reviews[draft["id"]] = {"hash": row[0], "principal": row[1], "at": row[2]}
-            for run in result["runs"]:
-                if not run.get("build_id") and run.get("artifact"):
-                    row = db.execute("""
-                        SELECT json_extract(document,'$.build_id'), json_extract(document,'$.digest')
-                        FROM records WHERE kind='artifacts' AND id=?
-                        """, (run["artifact"],)).fetchone()
-                    if row:
-                        run["build_id"], run["artifact_digest"] = row
+            draft_ids = [draft["id"] for draft in result["drafts"]]
+            if draft_ids:
+                placeholders = ",".join("?" for _ in draft_ids)
+                review_rows = {
+                    revision: (digest_value, principal, reviewed)
+                    for revision, digest_value, principal, reviewed in db.execute(
+                        f"SELECT revision,hash,principal,reviewed FROM reviews WHERE revision IN ({placeholders})",
+                        draft_ids,
+                    )
+                }
+                for draft in result["drafts"]:
+                    row = review_rows.get(draft["id"])
+                    if row and row[0] == draft["hash"]:
+                        reviews[draft["id"]] = {"hash": row[0], "principal": row[1], "at": row[2]}
+            missing_artifacts = sorted({
+                run["artifact"] for run in result["runs"]
+                if not run.get("build_id") and run.get("artifact")
+            })
+            if missing_artifacts:
+                placeholders = ",".join("?" for _ in missing_artifacts)
+                artifact_info = {
+                    item_id: (build_id, artifact_digest)
+                    for item_id, build_id, artifact_digest in db.execute(
+                        "SELECT id, json_extract(document,'$.build_id'), json_extract(document,'$.digest') "
+                        f"FROM records WHERE kind='artifacts' AND id IN ({placeholders})",
+                        missing_artifacts,
+                    )
+                }
+                for run in result["runs"]:
+                    if not run.get("build_id") and run.get("artifact"):
+                        row = artifact_info.get(run["artifact"])
+                        if row is not None:
+                            run["build_id"], run["artifact_digest"] = row
             recent_runs = {run["id"] for run in result["runs"]}
-            for release in result["releases"]:
-                if release["run"] not in recent_runs:
-                    row = db.execute("""SELECT json_extract(document, '$.source'), json_extract(document, '$.project_config')
-                        FROM records WHERE kind='runs' AND id=?""", (release["run"],)).fetchone()
-                    if row and row[0] and row[1]:
-                        release["upload"] = {"source": json.loads(row[0]), "project_config": json.loads(row[1])}
+            missing_runs = sorted({
+                release["run"] for release in result["releases"]
+                if release["run"] not in recent_runs
+            })
+            if missing_runs:
+                placeholders = ",".join("?" for _ in missing_runs)
+                run_info = {
+                    item_id: (source_json, config_json)
+                    for item_id, source_json, config_json in db.execute(
+                        "SELECT id, json_extract(document, '$.source'), json_extract(document, '$.project_config') "
+                        f"FROM records WHERE kind='runs' AND id IN ({placeholders})",
+                        missing_runs,
+                    )
+                }
+                for release in result["releases"]:
+                    if release["run"] not in recent_runs:
+                        row = run_info.get(release["run"])
+                        if row and row[0] and row[1]:
+                            release["upload"] = {"source": json.loads(row[0]), "project_config": json.loads(row[1])}
         for draft in result["drafts"]:
             draft["review"] = reviews.get(draft["id"])
         return result
