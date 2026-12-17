@@ -53,9 +53,14 @@ public class HealthProbeFixture {
             Console.WriteLine("2.1.123 (Claude Code)");
             return 0;
         }
-        if (mode == "opencode" || mode == "opencode-legacy") {
+        if (mode == "opencode" || mode == "opencode-legacy" || mode == "opencode-affected" || mode == "opencode-patched") {
             if (Environment.GetEnvironmentVariable("OPENCODE_DISABLE_AUTOUPDATE") != "true") return 28;
-            Console.WriteLine(mode == "opencode" ? "opencode v2.5.1" : "1.19.6");
+            switch (mode) {
+                case "opencode-legacy": Console.WriteLine("1.19.6"); break;
+                case "opencode-affected": Console.WriteLine("opencode v2.2.5"); break;
+                case "opencode-patched": Console.WriteLine("2.2.6"); break;
+                default: Console.WriteLine("opencode v2.5.1"); break;
+            }
             return 0;
         }
         if (mode == "codex") { Console.WriteLine("codex-cli 0.177.4"); return 0; }
@@ -147,6 +152,11 @@ public class HealthProbeFixture {
     $env:BASALTWATER_HEALTH_FIXTURE_MODE = 'opencode-legacy'
     $result = Invoke-NativeHealthProbe $fixture -Provider opencode
     Assert-True ($result.State -eq 'failed' -and $result.Detail -match 'OpenCode 2.x') 'Doctor claimed OpenCode 1.x met setup requirements'
+    $env:BASALTWATER_HEALTH_FIXTURE_MODE = 'opencode-affected'
+    $result = Invoke-NativeHealthProbe $fixture -Provider opencode
+    Assert-True ($result.State -eq 'failed' -and $result.Detail -match 'CVE-2026-154438') 'An affected OpenCode release passed the setup and doctor probe'
+    $env:BASALTWATER_HEALTH_FIXTURE_MODE = 'opencode-patched'
+    Assert-True ((Invoke-NativeHealthProbe $fixture -Provider opencode).State -eq 'ok') 'The first patched OpenCode release failed the setup and doctor probe'
     & {
         $savedPaths = @{ USERPROFILE = $env:USERPROFILE; LOCALAPPDATA = $env:LOCALAPPDATA
             APPDATA = $env:APPDATA; ProgramFiles = $env:ProgramFiles }

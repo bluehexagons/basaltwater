@@ -129,6 +129,17 @@ function Invoke-NativeHealthProbe {
                         'antigravity' { "\A(?:(?:agy|antigravity(?: cli)?)\s+)?v?($semver)\z" }
                     }
                     if ($version -match $pattern) {
+                        if ($Provider -eq 'opencode') {
+                            $openCodeVersion = $null
+                            if (-not [version]::TryParse($Matches[1], [ref]$openCodeVersion)) {
+                                $result.Detail = 'OpenCode did not report a recognizable version.'
+                                return $result
+                            }
+                            if ($openCodeVersion -lt [version]'2.2.6') {
+                                $result.Detail = 'OpenCode 2.2.6 or newer is required for CVE-2026-154438. Update from the stable OpenCode 2 channel.'
+                                return $result
+                            }
+                        }
                         $result.State = 'ok'
                         $result.Detail = if ($Provider -eq 'antigravity') {
                             "Version $($Matches[1]); sign-in unverified."
