@@ -8,6 +8,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import stat
 import tempfile
@@ -293,8 +294,16 @@ class SetupTests(unittest.TestCase):
 
         document = render_web_panel_nginx(["vm.example"], 443, approvals=True)
         self.assertIn('auth_basic_user_file ', document)
-        route_pattern = 'location ~ "^/(approvals(?:/admin(?:/[a-z-]+)?)?$|requests/[a-f0-9]{32}$)"'
+        route_pattern = 'location ~ "^/(approvals(?:/admin(?:/[a-z-]+)?)?$|requests/[a-f0-9]{32}(?:/(?:log|log[.]txt|stop))?$)"'
         self.assertIn(route_pattern, document)
+        # Mirror Nginx's regex to check which panel paths reach the approval service.
+        expression = re.compile(route_pattern.split('"')[1])
+        identifier = "a" * 32
+        for path in ("/approvals", "/approvals/admin/reboot", f"/requests/{identifier}",
+                     f"/requests/{identifier}/log", f"/requests/{identifier}/log.txt", f"/requests/{identifier}/stop"):
+            self.assertTrue(expression.match(path), path)
+        for path in (f"/requests/{identifier}/logXtxt", f"/requests/{identifier}/other", "/requests/short/log"):
+            self.assertFalse(expression.match(path), path)
         route = document.split(route_pattern, 1)[1].split('\n    }', 1)[0]
         self.assertIn('proxy_pass http://unix:' + PANEL_APPROVAL_SOCKET, route)
         self.assertIn('proxy_set_header X-Basaltwater-User $remote_user;', route)

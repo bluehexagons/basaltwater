@@ -193,9 +193,15 @@ class BrokerTests(unittest.TestCase):
     def test_exact_command_is_reviewable_and_requires_approval(self):
         request = self.broker.request(1000, "command.run", {"argv": ["/usr/bin/true"]}, "Verify command approval")
         self.assertEqual(request["plan"]["argv"], ["/usr/bin/true"])
+        self.assertFalse(self.broker.execute_next())
         self.broker.decide(request["id"], request["digest"], True, "operator")
-        self.broker.execute_next()
-        self.runner.assert_called_once_with(request["plan"])
+        execution = self.broker._job_execution(request["id"], request["plan"], "running")
+        with patch.object(self.broker.jobs, "start", return_value=execution) as start:
+            self.assertTrue(self.broker.execute_next())
+            self.assertFalse(self.broker.execute_next())
+        start.assert_called_once_with(request["id"], request["plan"])
+        self.assertEqual(self.broker.status(request["id"])["state"], "running")
+        self.runner.assert_not_called()
         for argv in ([], ["sudo", "id"], ["bad command"], ["/bin/echo", "line\nbreak"]):
             with self.subTest(argv=argv), self.assertRaises(ValueError):
                 self.broker.request(1000, "command.run", {"argv": argv}, "test")
@@ -404,10 +410,25 @@ class PolicyTests(unittest.TestCase):
 
 
 class ClientTests(unittest.TestCase):
-    def arguments(self, action):
+    def arguments(self, action, *options):
         parser = argparse.ArgumentParser()
         add_privilege_parser(parser.add_subparsers(dest="command"))
-        return parser.parse_args(["privilege", action, "a" * 32, "--json"])
+        return parser.parse_args(["privilege", action, *(options or ("a" * 32,)), "--json"])
+
+    @patch("lib.privilege_client.exchange")
+    def test_script_request_copies_exact_file_and_sharing_into_plan_input(self, exchange):
+        exchange.return_value = {"id": "a" * 32, "state": "pending"}
+        with tempfile.TemporaryDirectory() as directory, redirect_stdout(io.StringIO()):
+            path = os.path.join(directory, "check.sh")
+            script = "printf '%s\\n' 'archive checked'\n"
+            with open(path, "w", encoding="utf-8") as stream:
+                stream.write(script)
+            args = self.arguments("request", "script.run", "--script-file", path, "--interpreter", "/bin/sh",
+                                  "--reason", "Check archive", "--runtime", "1h", "--share-output")
+            self.assertEqual(run_privilege_command(args), 0)
+        exchange.assert_called_once_with({"action": "request", "operation": "script.run", "reason": "Check archive",
+                                          "parameters": {"script": script, "interpreter": "/bin/sh",
+                                                         "runtime_seconds": 3600, "output": "requester"}})
 
     @patch("lib.privilege_client.exchange")
     def test_cancel_dispatch_and_already_closed_exit_status(self, exchange):

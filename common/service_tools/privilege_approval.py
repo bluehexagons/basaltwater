@@ -29,9 +29,13 @@ from lib.privilege_auth import authenticate, validate_auth
 from lib.admin_actions import ADMIN_ACTIONS, action_spec
 from lib.data_actions import DATA_ACTIONS
 from lib.privilege_client import exchange
+from lib.privilege_execution import JOB_ACTIVE_STATES, JOB_OPERATIONS, MAX_REQUEST_PAGE
 from lib.privilege_policy import APPROVAL_SOCKET, ID_PATTERN, PANEL_APPROVAL_SOCKET, canonical, load_policy
 from common.service_tools.web_panel_templates import render_favicon
 from common.service_tools.privilege_approval_admin import ADMIN_PREFIX, admin_action, approve_review, render_catalog, render_review
+from common.service_tools.privilege_approval_jobs import (
+    JOB_STYLE, LOG_REFRESH_SECONDS, collect_log, parse_log_query, render_job_review, render_job_status, render_log,
+)
 
 STYLE = """
 body{font:17px system-ui,sans-serif;color:#172a3a;background:#eef2f5;margin:0;overflow-wrap:anywhere}
@@ -53,7 +57,13 @@ border-radius:8px;text-decoration:none;min-height:44px}.approval-task span{color
 .approval-buttons button{min-height:44px}.approval-details{margin-top:24px}.approval-details summary{cursor:pointer;padding:12px 0}
 fieldset{border:1px solid #8798a5;border-radius:8px;padding:8px}legend{padding:0 8px}
 @media(max-width:600px){main{margin:0;padding:20px;border-radius:0}button{white-space:normal}.approval-buttons button{width:100%}}
-"""
+""" + JOB_STYLE
+
+OPERATION_TITLES = {"software.install": "Install agent software", "command.run": "Run privileged command",
+                    "script.run": "Run privileged script", "service.restart": "Restart service",
+                    "system.reboot": "Restart host"}
+ACTIVE_STATES = {"pending", "approved", "awaiting_controller", "saving", "ready", "executing", *JOB_ACTIVE_STATES}
+REQUEST_PAGES = {"", "log", "log.txt", "stop"}
 
 
 def page(content: str, *, title: str = "Privilege approvals") -> str:
@@ -65,27 +75,32 @@ def page(content: str, *, title: str = "Privilege approvals") -> str:
             '<footer>Approve from your own device. Keep this password out of the agent VM’s browser and chat.</footer></main></html>')
 
 
-def csrf(secret: bytes, request: dict, username: str) -> str:
-    return hmac.new(secret, canonical([request["id"], request["digest"], username]).encode(), hashlib.sha256).hexdigest()
+def csrf(secret: bytes, request: dict, username: str, purpose: str = "decide") -> str:
+    """Bind a form to one request, its reviewed plan, the approver and the form's purpose."""
+    fields = [request["id"], request["digest"], username] + ([] if purpose == "decide" else [purpose])
+    return hmac.new(secret, canonical(fields).encode(), hashlib.sha256).hexdigest()
 
 
-def render_request(request: dict, token: str, *, integrated: bool = False) -> str:
+def render_request(request: dict, token: str, *, integrated: bool = False, stop_token: str = "") -> str:
     escape = lambda value: html.escape(str(value), quote=True)
     plan = request["plan"]
     expires = datetime.fromtimestamp(request["expires"], timezone.utc).strftime("%d %b %Y, %H:%M UTC")
     title = (ADMIN_ACTIONS.get(plan["parameters"].get("action"), {}).get("title", "Administration job")
              if plan["operation"] == "admin.run" else
              DATA_ACTIONS[plan["parameters"]["action"]][0] if plan["operation"] == "data.run" else
-             {"software.install": "Install agent software", "command.run": "Run privileged command", "service.restart": "Restart service",
-              "system.reboot": "Restart host"}.get(plan["operation"], "Review privilege request"))
+             OPERATION_TITLES.get(plan["operation"], "Review privilege request"))
     listing = "/approvals" if integrated else "/"
     content = f'<p><a href="{listing}">All requests</a></p>'
     content += f'<p class="approval-state" role="status"><strong>Status: {escape(request["state"])}</strong></p>'
     effect = DATA_ACTIONS[plan["parameters"]["action"]][1] if plan["operation"] == "data.run" else plan["effect"]
     content += '<p class="notice">' + escape(effect) + '</p>'
-    # Keep the exact executable arguments visible for general command reviews.
-    if plan["operation"] == "command.run":
-        content += '<h3>Exact command arguments</h3><pre>' + escape(canonical(plan["argv"])) + '</pre>'
+    # Keep the exact executable arguments or script visible for general job reviews.
+    if plan["operation"] in JOB_OPERATIONS:
+        if request["reason"]:
+            content += '<p><strong>Requester’s reason</strong><br>' + escape(request["reason"]) + '</p>'
+        if plan["operation"] == "command.run":
+            content += '<h3>Exact command arguments</h3><pre>' + escape(canonical(plan["argv"])) + '</pre>'
+        content += render_job_review(plan)
     elif plan["operation"] == "software.install":
         info, params = plan["software"], plan["parameters"]
         command = f'basaltw agent software plan --{params["kind"]} {params["name"]}'
@@ -118,7 +133,9 @@ def render_request(request: dict, token: str, *, integrated: bool = False) -> st
         content += '<h3>Action parameters</h3><pre>' + escape(json.dumps(plan["parameters"], indent=2)) + '</pre>'
     if request["state"] == "pending":
         content += f'<p class="muted">Approve before {escape(expires)}.</p>'
-    if request.get("execution") and not (plan["operation"] == "data.run" and request["state"] == "dispatched"):
+    if plan["operation"] in JOB_OPERATIONS:
+        content += render_job_status(request, stop_token)
+    elif request.get("execution") and not (plan["operation"] == "data.run" and request["state"] == "dispatched"):
         execution = request["execution"]
         content += '<p>Exit code: ' + escape(execution["exit_code"]) + ' · ' + escape(execution["failure"] or
                     ("Dispatched; check job status for completion." if request["state"] == "dispatched" else "Completed")) + '</p>'
@@ -133,9 +150,12 @@ def render_request(request: dict, token: str, *, integrated: bool = False) -> st
         if integrated and plan["operation"] == "admin.run":
             content += ' · <a href="/admin?view=activity">View latest maintenance activity</a>'
         content += '</p>'
+    # The script is shown in full above; keep the remaining parameters here.
+    parameters = {key: value for key, value in plan["parameters"].items()
+                  if not (plan["operation"] == "script.run" and key == "script")}
     fields = [("Machine identity", plan["machine"]), ("Requesting account UID", plan["uid"]),
               ("Operation", plan["operation"]), ("Command", canonical(plan["argv"])),
-              ("Parameters", json.dumps(plan["parameters"], indent=2)),
+              ("Parameters", json.dumps(parameters, indent=2)),
               ("Review window", f'{round(request["expires"] - request["created"])} seconds')]
     if plan["operation"] == "data.run":
         fields.append(("Execution rules", plan["effect"]))
@@ -143,7 +163,10 @@ def render_request(request: dict, token: str, *, integrated: bool = False) -> st
             fields.extend((("Dispatch exit code", execution["exit_code"]), ("Dispatch failure", execution["failure"] or "None")))
     content += '<details class="approval-details"><summary>Technical details and request context</summary><dl>'
     content += ''.join(f'<dt>{escape(label)}</dt><dd>{escape(value)}</dd>' for label, value in fields)
-    content += '</dl><p class="notice">Agent-provided explanation (untrusted): ' + escape(request["reason"]) + '</p></details>'
+    content += '</dl>'
+    if plan["operation"] not in JOB_OPERATIONS:
+        content += '<p class="notice">Agent-provided explanation (untrusted): ' + escape(request["reason"]) + '</p>'
+    content += '</details>'
     return approval_page(content, integrated=integrated, title=title)
 
 
@@ -155,21 +178,29 @@ def approval_page(content: str, *, integrated: bool = False, title: str = "Privi
     return page(content, title=title)
 
 
-def render_queue(records: list[dict]) -> str:
+def render_queue(records: list[dict], *, page_number: int = 0, more: bool = False, running_jobs: int = 0) -> str:
     active, recent = [], []
     for row in records:
         operation, target = row["operation"], row.get("target", "")
         title = (ADMIN_ACTIONS.get(target, {}).get("title", "Administration job") if operation == "admin.run" else
-                 {"software.install": "Install agent software", "command.run": "Run privileged command", "service.restart": "Restart service" + (": " + target if target else ""),
-                  "system.reboot": "Restart host"}.get(operation, operation))
+                 OPERATION_TITLES.get(operation, operation) + (": " + target if target else ""))
         item = (f'<li><a class="approval-task" href="/requests/{row["id"]}"><strong>{html.escape(title)}</strong>'
                 f'<span>{html.escape(row["state"])} · UID {row["uid"]}</span></a></li>')
-        (active if row["state"] in {"pending", "approved", "awaiting_controller", "saving", "ready", "executing"} else recent).append(item)
-    content = '<h2>Active requests</h2>' + ('<ul class="approval-tasks">' + ''.join(active) + '</ul>' if active else '<p>No active approval requests.</p>')
-    if recent:
-        content += '<h2>Recent history</h2><ul class="approval-tasks">' + ''.join(recent[:3]) + '</ul>'
-        if len(recent) > 3:
-            content += f'<details><summary>Show {len(recent) - 3} older requests</summary><ul class="approval-tasks">' + ''.join(recent[3:]) + '</ul></details>'
+        (active if row["state"] in ACTIVE_STATES else recent).append(item)
+    content = f'<p class="muted">{running_jobs} job{"s" if running_jobs != 1 else ""} running.</p>' if running_jobs else ""
+    if page_number:
+        content += '<h2>Older requests</h2>' + ('<ul class="approval-tasks">' + ''.join(active + recent) + '</ul>'
+                                                if records else '<p>No older requests.</p>')
+    else:
+        content += '<h2>Active requests</h2>' + ('<ul class="approval-tasks">' + ''.join(active) + '</ul>' if active else '<p>No active approval requests.</p>')
+        if recent:
+            content += '<h2>Recent history</h2><ul class="approval-tasks">' + ''.join(recent[:3]) + '</ul>'
+            if len(recent) > 3:
+                content += f'<details><summary>Show {len(recent) - 3} older requests</summary><ul class="approval-tasks">' + ''.join(recent[3:]) + '</ul></details>'
+    links = ([f'<a href="?page={page_number - 1}">Newer requests</a>' if page_number > 1 else '<a href="?">Newer requests</a>']
+             if page_number else []) + ([f'<a href="?page={page_number + 1}">Older requests</a>'] if more else [])
+    if links:
+        content += '<p class="approval-nav">' + ''.join(links) + '</p>'
     return content
 
 
@@ -194,10 +225,12 @@ class ApprovalHandler(BaseHTTPRequestHandler):
         super().setup()
 
     def respond(self, status: int, content: str, *, challenge: bool = False, location: str | None = None,
-                content_type: str = "text/html; charset=utf-8"):
+                content_type: str = "text/html; charset=utf-8", headers: tuple[tuple[str, str], ...] = ()):
         payload = content.encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", content_type)
+        for name, value in headers:
+            self.send_header(name, value)
         self.send_header("Content-Length", str(len(payload)))
         self.send_header("Cache-Control", "no-store")
         # no-referrer makes Chromium send Origin: null on form POSTs.
@@ -249,12 +282,27 @@ class ApprovalHandler(BaseHTTPRequestHandler):
     def page(self, content: str, *, title: str = "Privilege approvals") -> str:
         return approval_page(content, integrated=self.server.integrated, title=title)
 
-    def request_id(self) -> str:
+    def request_route(self) -> tuple[str, str, str]:
+        """Split /requests/ID[/log|/log.txt|/stop][?query]; only the log view takes a query."""
+        path, _, query = self.path.partition("?")
         prefix = "/requests/"
-        value = self.path[len(prefix):] if self.path.startswith(prefix) else ""
-        if not ID_PATTERN.fullmatch(value):
+        identifier, _, page = (path[len(prefix):] if path.startswith(prefix) else "").partition("/")
+        if not ID_PATTERN.fullmatch(identifier) or page not in REQUEST_PAGES or query and page != "log":
             raise ValueError("Request not found")
-        return value
+        return identifier, page, query
+
+    def listing_page(self) -> int | None:
+        """Return the list page number for the list path, or None for another path."""
+        path, _, query = self.path.partition("?")
+        if path != ("/approvals" if self.server.integrated else "/"):
+            return None
+        if not query:
+            return 0
+        name, separator, value = query.partition("=")
+        if (name != "page" or not separator or not value.isascii() or not value.isdigit()
+                or len(value) > len(str(MAX_REQUEST_PAGE))):
+            raise ValueError("Invalid page")
+        return int(value)
 
     def do_GET(self):
         if not self.authorized():
@@ -262,24 +310,45 @@ class ApprovalHandler(BaseHTTPRequestHandler):
         if self.path == "/favicon.svg":
             self.respond(200, render_favicon(), content_type="image/svg+xml")
             return
+        headers: tuple[tuple[str, str], ...] = ()
         try:
             if self.path == "/approvals/admin":
                 content = self.page(render_catalog(self.server), title="Host actions")
             elif self.path.startswith(ADMIN_PREFIX):
                 action = admin_action(self.path)
                 content = self.page(render_review(self.server, action), title=action_spec(action)["title"])
-            elif self.path == ("/approvals" if self.server.integrated else "/"):
-                records = self.server.exchange({"action": "list"})["requests"]
+            elif (page_number := self.listing_page()) is not None:
+                listing = self.server.exchange({"action": "list", "page": page_number} if page_number else {"action": "list"})
                 content = self.page(('<p><a href="/admin">Host actions</a></p>' if self.server.integrated else
                                      '<p><a href="/approvals/admin">Host actions</a></p>') +
                                     '<p>Review the exact action, effects and expiry before deciding. '
                                     'Approval permits one execution attempt.</p>'
-                                    + render_queue(records))
+                                    + render_queue(listing["requests"], page_number=page_number,
+                                                   more=listing.get("more") is True,
+                                                   running_jobs=listing.get("running_jobs") or 0))
             else:
-                request = self.server.exchange({"action": "status", "id": self.request_id()})
-                content = render_request(request, csrf(self.server.secret, request, self.server.auth["username"]),
-                                         integrated=self.server.integrated)
-            self.respond(200, content)
+                identifier, page, query = self.request_route()
+                if page == "stop":
+                    raise ValueError("Use the stop form")
+                if page == "log.txt":
+                    text = collect_log(self.server.exchange, identifier)
+                    self.respond(200, text, content_type="text/plain; charset=utf-8", headers=(
+                        ("Content-Disposition", f'attachment; filename="privilege-job-{identifier}.log"'),))
+                    return
+                request = self.server.exchange({"action": "status", "id": identifier})
+                username = self.server.auth["username"]
+                stop_token = csrf(self.server.secret, request, username, "stop")
+                if page == "log":
+                    offset = parse_log_query(query)
+                    chunk = self.server.exchange({"action": "log", "id": identifier, "offset": offset})
+                    content = self.page(render_log(identifier, chunk, stop_token, follow=offset is None),
+                                        title="Job output")
+                    if offset is None and chunk["state"] in {"executing", *JOB_ACTIVE_STATES}:
+                        headers = (("Refresh", str(LOG_REFRESH_SECONDS)),)
+                else:
+                    content = render_request(request, csrf(self.server.secret, request, username),
+                                             integrated=self.server.integrated, stop_token=stop_token)
+            self.respond(200, content, headers=headers)
         except (OSError, ValueError):
             listing = "/approvals" if self.server.integrated else "/"
             self.respond(503, self.page('<p>Request unavailable. No approval was submitted.</p>'
@@ -289,10 +358,13 @@ class ApprovalHandler(BaseHTTPRequestHandler):
         if not self.authorized():
             return
         request_id = None
+        page = ""
         try:
             direct_action = admin_action(self.path) if self.path.startswith(ADMIN_PREFIX) else None
             if direct_action is None:
-                request_id = self.request_id()
+                request_id, page, query = self.request_route()
+                if page not in {"", "stop"} or query:
+                    raise ValueError("Request not found")
             if (self.headers.get_all("Content-Type") != ["application/x-www-form-urlencoded"]
                 or self.headers.get_all("Transfer-Encoding") is not None or len(self.headers.get_all("Content-Length") or []) != 1):
                 raise ValueError("Invalid form")
@@ -311,6 +383,16 @@ class ApprovalHandler(BaseHTTPRequestHandler):
                 request = approve_review(self.server, direct_action, form)
                 self.respond(303, "", location="/requests/" + request["id"])
                 return
+            if page == "stop":
+                if set(form) != {"csrf", "stop"} or len(form["csrf"]) != 1 or form["stop"] != ["1"]:
+                    raise ValueError("Invalid form fields")
+                request = self.server.exchange({"action": "status", "id": request_id})
+                expected = csrf(self.server.secret, request, self.server.auth["username"], "stop")
+                if not hmac.compare_digest(form["csrf"][0].encode(), expected.encode()):
+                    raise ValueError("Invalid stop token")
+                self.server.exchange({"action": "stop", "id": request_id, "actor": self.server.auth["username"]})
+                self.respond(303, "", location=f"/requests/{request_id}/log")
+                return
             if set(form) != {"csrf", "digest", "decision"} or any(len(v) != 1 for v in form.values()):
                 raise ValueError("Invalid form fields")
             request = self.server.exchange({"action": "status", "id": request_id})
@@ -324,8 +406,9 @@ class ApprovalHandler(BaseHTTPRequestHandler):
             recovery = (f'<p><a href="/requests/{request_id}">Check request status</a></p>'
                         if request_id else "")
             listing = "/approvals" if self.server.integrated else "/"
-            self.respond(409, self.page("<p>Approval was not confirmed. Check its status before taking further action.</p>"
-                                   + recovery + f'<p><a href="{listing}">All requests</a></p>'))
+            message = ("<p>The stop request was not confirmed. The job may have finished already; check its status.</p>"
+                       if page == "stop" else "<p>Approval was not confirmed. Check its status before taking further action.</p>")
+            self.respond(409, self.page(message + recovery + f'<p><a href="{listing}">All requests</a></p>'))
 
 
 class ApprovalServer(HTTPServer):

@@ -44,6 +44,17 @@ already work without this approval flow. See
 [Privilege approvals](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/privilege-approvals.md)
 for the supported actions and portal setup.
 
+For a multi-step job, use `basaltw agent privilege request script.run
+--script-file ./check.sh --runtime 30m --reason 'Check the archive' --json`.
+The approver sees the script text, interpreter, runtime and output policy.
+The job captures combined stdout and stderr. Write a short progress or result
+summary to `$BASALTWATER_STATUS_FILE`. Logs and summaries are private to
+approvers unless the approved request includes `--share-output`.
+For shared logs, use `basaltw agent privilege logs REQUEST_ID --follow`.
+Use `basaltw agent privilege stop REQUEST_ID` to request termination of a
+running job, then wait for its final state. An interrupted job can leave
+partial changes.
+
 Waiting can time out while the original request remains pending or executing.
 Request a review window with `--review-window 2d` and a command budget with
 `--runtime 30m` before `--command`. Keep the ID and continue independent work.

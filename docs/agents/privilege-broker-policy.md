@@ -17,6 +17,7 @@ rules:
   },
   "reboot": "approve",
   "commands": "approve",
+  "scripts": "approve",
   "software": "approve",
   "ttl_seconds": 86400,
   "max_review_seconds": 604800,
@@ -31,6 +32,7 @@ Unregistered services are denied. Reboot accepts only `approve` or `deny`.
 The schema permits at most 32 exact `.service` names and an expiry of 30–604,800
 seconds. New installations default to 86,400 seconds. Setup reruns preserve the
 administrator's existing value. Commands always require individual approval.
+The optional `scripts` setting defaults to `approve` and accepts `deny`.
 The broker reads policy for every request and before execution, so a
 change invalidates an outstanding request.
 
@@ -74,7 +76,8 @@ not share the web-panel credential.
 
 Main-panel approvals are enabled by default. Nginx authenticates the ordinary
 panel login and routes `/approvals`, `/approvals/admin`, fixed-action review paths
-under `/approvals/admin/ACTION`, and exact `/requests/ID` paths to an HTTP
+under `/approvals/admin/ACTION`, and exact `/requests/ID` paths with their
+`/log`, `/log.txt` and `/stop` subroutes to an HTTP
 Unix socket owned by the isolated approval identity and proxy group. The
 approval service checks the kernel peer UID against `www-data`, the single
 forwarded login, and the configured panel Host/Origin. The requester account
@@ -85,31 +88,34 @@ content on that origin could act through the signed-in browser. Deploy only
 the standalone panel when an independent credential and origin are needed.
 Integrated approvals follow panel transport; HTTPS is recommended.
 
-Both sockets accept bounded messages with strict action fields. Execution uses
-the reviewed exact argv (fixed `systemctl` argv for structured service/reboot
-actions), a clean environment, no shell, and no privileged output
-returned to the agent. Policy, code, credentials, and their ancestor paths must
-be root-owned, non-symlinked, and not group/world writable.
+Both sockets accept bounded messages with strict action fields. The broker
+uses the reviewed argv, and scripts run through an explicit interpreter.
+Policy, code, credentials and their ancestor paths must be root-owned and
+free of symlinks or group and world write access.
 
-The broker and HTTPS service retain their filesystem/device/home sandboxes.
-An approved `command.run` dispatches a unique transient root unit through the
-system manager and waits for it to stop. Its fixed, root-owned
-`common/service_tools/privilege_command.py` helper receives only the reviewed
-argv as bounded JSON on a private stdin pipe. User arguments never enter
-systemd's command-line/environment substitution. The helper revalidates argv
-and executes it with a clean environment and closed interactive stdin.
+The broker and approval service run in restricted systemd units. Each approved
+`command.run` or `script.run` starts a separate transient root service with
+host filesystem, device and network access. systemd receives only the request
+ID and fixed helper arguments. The root helper revalidates the staged argv and
+script, runs with a fixed environment and closed stdin, and writes a final
+result. At most four such jobs run concurrently. Software installs continue to
+use the bounded package execution helper.
 
-The transient unit deliberately has host filesystem, device and network access;
-that authority is described in the reviewed effects. It has no restart, a
-reviewed command timeout (default 900 seconds), five seconds of unit runtime
-grace, a five-second stop deadline and control-group termination. The broker
-waits for the selected timeout plus 20 seconds. Administrators can lower the
-six-hour ceiling with `max_runtime_seconds`, which also caps the default.
-the unit is limited to 1 GiB of memory and 128 tasks. A signalled systemd client or
-a lost wait response stays uncertain and is never replayed. Child output is
-discarded. `execution` metadata records only state, exit code and a fixed failure
-category, including on the review page. Existing audit databases gain a nullable
-execution column without losing requests or events.
+Each transient job has a 1 GiB memory limit, a 128-task limit and no automatic
+restart. The default job runtime is 900 seconds. Administrators can lower the
+six-hour ceiling and cap the default with `max_runtime_seconds`. The helper
+signals its process group at the deadline or after an acknowledged stop and
+allows up to 20 seconds for cleanup. systemd bounds the unit's runtime and kills
+remaining processes in its control group. When the broker cannot establish a
+result, it marks the execution `uncertain`. It never replays a claimed request.
+
+Job files live below `/var/lib/basaltwater-privilege-broker/jobs` in root-only
+directories. Approvers can read combined output and a bounded status summary.
+The requester can see them only when the approved plan shares output. Log
+rotation keeps the live beginning and final tail. The broker prunes known
+artifacts from finished jobs after 30 days or when retaining more than 40,
+preserving the SQLite request and events. Plan and summary text remain in the
+root-only database after the job files expire.
 
 The approval page checks the configured Host and Origin, uses per-request CSRF
 tokens, escapes agent-supplied text, disables caching and framing, and has no
@@ -131,7 +137,8 @@ The root-only database is
 `events` tables record decisions and outcomes. It is protected from the coding
 account, but not tamper-proof against root. Execution claims are committed
 before effects. Pending, approved and unclaimed software requests expire on
-restart. An interrupted execution is marked uncertain. Software saves already
+restart. An interrupted fixed action is marked uncertain. Jobs under systemd
+are reconciled from their recorded results after restart. Software saves already
 claimed by the controller can finish synchronization after restart. The broker
 revalidates the reviewed package plan and policy before starting installation.
 
@@ -162,7 +169,9 @@ query errors, and failed stops fail closed and retain recovery evidence.
 
 A rerun, re-enable, or password rotation deliberately stops and restarts both
 services. This reloads systemd credentials and expires pending/approved requests;
-executing requests become uncertain on broker startup and are never replayed.
+claimed commands and scripts are reconciled on startup. Already-running jobs
+continue until they finish, reach their runtime limit or are stopped. Disabling
+approvals also leaves those already-approved units running within their limits.
 The policy's machine identity and administrator choices, audit database, and
 terminal decisions are retained. Rollback never restores a database snapshot or
 replays an approval.

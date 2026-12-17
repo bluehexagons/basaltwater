@@ -38,11 +38,21 @@ from common.service_tools.data_job import job_status as data_job_status, stage_d
 from lib.storage_routines import ROUTINE_HELPER
 from sync.routine_job import job_status as routine_job_status, stage_routine_job
 from lib.privilege_execution import (
-    COMMAND_HELPER, ENVIRONMENT, ExecutionResult, command_executor_argv, validate_runtime,
+    COMMAND_HELPER, ENVIRONMENT, JOB_OPERATIONS, MAX_REQUEST_PAGE, MAX_RUNNING_JOBS, REQUESTS_PER_PAGE,
+    STOP_GRACE_SECONDS, ExecutionResult,
+    command_executor_argv, sanitize_log_text, validate_runtime,
 )
+from lib.privilege_jobs import JobStore, utf8_prefix
 from lib import headscale_portal
 
-_REVIEW_ORDER = "CASE WHEN state IN ('pending','approved','awaiting_controller','saving','ready','executing') THEN 0 ELSE 1 END, created DESC"
+ACTIVE_STATES = ("pending", "approved", "awaiting_controller", "saving", "ready", "executing", "running", "stopping")
+_REVIEW_ORDER = f"CASE WHEN state IN ({','.join(repr(state) for state in ACTIVE_STATES)}) THEN 0 ELSE 1 END, created DESC"
+_JOB_SQL = ",".join(repr(operation) for operation in sorted(JOB_OPERATIONS))
+# A job with no result this long after its limit (systemd's own backstop
+# included) is reported as uncertain instead of waiting forever.
+JOB_RESULT_GRACE_SECONDS = 600
+JOB_UNIT_CHECK_SECONDS = 10
+LOG_CHUNK_BYTES = 8192
 
 
 class BrokerRequestRejected(ValueError):
@@ -55,6 +65,9 @@ class BrokerPermissionRejected(PermissionError):
 
 def execute(plan: dict) -> ExecutionResult:
     """Execute claimed actions; only approved command argv crosses the helper boundary."""
+    if plan["operation"] in JOB_OPERATIONS:
+        # Commands and scripts run only as supervised jobs (Broker.jobs).
+        return ExecutionResult("failed", failure="executor_unavailable")
     try:
         if plan["operation"] == "admin.run":
             protected_path(ADMIN_HELPER)
@@ -82,7 +95,7 @@ def execute(plan: dict) -> ExecutionResult:
             if not status["available"] or status["blocked"] or status["unit_state"] not in {"inactive", "failed"}:
                 return ExecutionResult("failed", failure="action_unavailable")
             stage_share_job(plan["parameters"])
-        command = plan["operation"] in {"command.run", "software.install"}
+        command = plan["operation"] == "software.install"
         if command:
             protected_path(COMMAND_HELPER)
             runtime = validate_runtime(plan.get("runtime_seconds", 60))
@@ -110,11 +123,17 @@ def execute(plan: dict) -> ExecutionResult:
 
 
 class Broker:
-    """A durable one-shot authorization state machine with serialized execution."""
+    """A durable one-shot authorization state machine.
 
-    def __init__(self, database: str, policy_loader=load_policy, runner=execute):
+    Fixed actions run one at a time. Commands and scripts start as supervised
+    jobs that continue independently; the broker polls their recorded result.
+    """
+
+    def __init__(self, database: str, policy_loader=load_policy, runner=execute, jobs: JobStore | None = None):
         self.policy_loader = policy_loader
         self.runner = runner
+        self.jobs = JobStore(os.path.join(os.path.dirname(database), "jobs")) if jobs is None else jobs
+        self._unit_checks: dict[str, float] = {}
         self.lock = threading.RLock()
         self.registrations = headscale_portal.TransientRegistrations()
         self.db = sqlite3.connect(database, check_same_thread=False)
@@ -137,9 +156,18 @@ class Broker:
             self.db.execute("ALTER TABLE requests ADD COLUMN execution TEXT")
         with self.db:
             for row in self.db.execute(
-                "SELECT id,state FROM requests WHERE state IN ('pending','approved','awaiting_controller','executing')"
+                "SELECT id,state,plan FROM requests WHERE state IN ('pending','approved','awaiting_controller','executing')"
             ).fetchall():
+                plan = json.loads(row["plan"])
+                if row["state"] == "executing" and plan["operation"] in JOB_OPERATIONS:
+                    # A job unit may have started; keep polling for its result.
+                    execution = self._job_execution(row["id"], plan, "running")
+                    execution["job"]["started"] = time.time()
+                    self.db.execute("UPDATE requests SET execution=? WHERE id=?", (canonical(execution), row["id"]))
+                    self._transition(row["id"], "running", "restart")
+                    continue
                 self._transition(row["id"], "uncertain" if row["state"] == "executing" else "expired", "restart")
+            # Running and stopping jobs survive a broker restart.
 
     def _transition(self, request_id: str, state: str, actor: str) -> None:
         self.db.execute("UPDATE requests SET state=?,actor=? WHERE id=?", (state, actor, request_id))
@@ -247,13 +275,46 @@ class Broker:
             result["review_url"] = policy["origin"] + "/requests/" + request_id
             return result
 
+    def _job_execution(self, request_id: str, plan: dict, state: str, failure: str | None = None) -> dict:
+        return {"state": state, "exit_code": None, "failure": failure,
+                "job": {"unit": self.jobs.unit(request_id), "runtime_seconds": plan["runtime_seconds"],
+                        "output": plan["parameters"].get("output", "private"), "started": None}}
+
+    def _visible_execution(self, request_id: str, state: str, plan: dict, execution: dict | None,
+                           uid: int | None) -> dict | None:
+        """Show a job's summary to approvers, and to its requester only when output is shared."""
+        if plan["operation"] not in JOB_OPERATIONS or not isinstance(execution, dict) or not isinstance(execution.get("job"), dict):
+            return execution
+        job = execution["job"]
+        if uid is not None and plan["parameters"].get("output", "private") != "requester":
+            job["summary"] = None
+            job["output_private"] = True
+        elif state in {"running", "stopping"}:
+            try:
+                job["summary"] = self.jobs.summary(request_id)
+            except (OSError, ValueError):
+                job["summary"] = None
+        return execution
+
+    @staticmethod
+    def _fit(result: dict) -> dict:
+        """Shorten a job summary until the response fits one broker message."""
+        job = result["execution"].get("job") if isinstance(result.get("execution"), dict) else None
+        while (isinstance(job, dict) and job.get("summary")
+               and len(canonical({"ok": True, "result": result}).encode()) > MAX_MESSAGE - 64):
+            job["summary"] = job["summary"][len(job["summary"]) // 2 + 1:] or None
+            job["summary_shortened"] = True
+        return result
+
     def status(self, request_id: str, uid: int | None = None) -> dict:
         with self.lock, self.db:
             self._expire()
             result = self._get(request_id)
             if uid is not None and result["uid"] != uid:
                 raise PermissionError("Request unavailable")
-            return result
+            result["execution"] = self._visible_execution(request_id, result["state"], result["plan"],
+                                                          result["execution"], uid)
+            return self._fit(result)
 
     def cancel(self, request_id: str, uid: int) -> dict:
         """Withdraw an owned request before the worker claims execution."""
@@ -264,9 +325,77 @@ class Broker:
                 raise PermissionError("Request unavailable")
             if row["state"] in {"pending", "approved", "awaiting_controller"}:
                 self._transition(request_id, "cancelled", f"uid:{uid}")
+            elif row["state"] in {"running", "stopping"}:
+                raise BrokerRequestRejected("The job is already running; stop it instead")
             elif row["state"] not in {"cancelled", "expired", "denied", "invalidated"}:
-                raise ValueError("Execution was already claimed; cancellation cannot undo the action")
+                raise BrokerRequestRejected("Execution was already claimed; cancellation cannot undo the action")
             return self._get(request_id)
+
+    def stop(self, request_id: str, actor: str, uid: int | None = None) -> dict:
+        """Ask a running job to stop. Its process group gets SIGTERM, then SIGKILL after a grace period."""
+        if not isinstance(actor, str) or not actor or len(actor) > 128 or any(ord(c) < 32 for c in actor):
+            raise ValueError("Invalid actor identity")
+        with self.lock, self.db:
+            self._expire()
+            row = self._get(request_id)
+            if uid is not None and row["uid"] != uid:
+                raise PermissionError("Request unavailable")
+            if row["state"] == "running":
+                if not self.jobs.stop(request_id):
+                    raise OSError("The job stop could not be confirmed")
+                self._transition(request_id, "stopping", actor)
+            elif row["state"] != "stopping":
+                raise BrokerRequestRejected("Only a running job can be stopped"
+                                            + ("; cancel it instead" if row["state"] in {"pending", "approved"} else ""))
+        return self.status(request_id, uid)
+
+    def log(self, request_id: str, offset: object, uid: int | None = None) -> dict:
+        """Return one display-safe chunk of a job's combined output; a null offset reads the latest chunk."""
+        if offset is not None and (type(offset) is not int or offset < 0 or offset >= 10**10):
+            raise BrokerRequestRejected("Invalid log offset")
+        with self.lock, self.db:
+            self._expire()
+            row = self._get(request_id)
+            if uid is not None and row["uid"] != uid:
+                raise PermissionError("Request unavailable")
+            plan = row["plan"]
+            if plan["operation"] not in JOB_OPERATIONS:
+                raise BrokerRequestRejected("This request has no job output")
+            if uid is not None and plan["parameters"].get("output", "private") != "requester":
+                raise BrokerPermissionRejected("Output of this job is visible only on approval pages")
+            state, execution = row["state"], row["execution"]
+        job = execution.get("job", {}) if isinstance(execution, dict) else {}
+        running = state in {"executing", "running", "stopping"}
+        result = {"id": request_id, "state": state, "offset": offset or 0, "next_offset": offset or 0, "size": 0,
+                  "data": "", "available": self.jobs.exists(request_id),
+                  "truncated": bool(job.get("log_truncated")), "incomplete": bool(job.get("log_incomplete")),
+                  "summary": job.get("summary")}
+        if running:
+            result["summary"] = self.jobs.summary(request_id)
+        latest = self.jobs.read_log(request_id, 0, 1)[1] if offset is None else 0
+        limit = LOG_CHUNK_BYTES
+        while True:
+            start = max(0, latest - limit) if offset is None else offset
+            data, size = self.jobs.read_log(request_id, start, limit)
+            if start:
+                # Begin at a character boundary so paging backward never splits one.
+                skip = next((index for index, byte in enumerate(data[:4]) if byte & 0xC0 != 0x80), len(data[:4]))
+                data, start = data[skip:], start + skip
+            if running or start + len(data) < size:
+                # The next chunk starts at the first byte of a split character.
+                data = utf8_prefix(data)
+            result.update(offset=start, next_offset=start + len(data), size=size, data=sanitize_log_text(data),
+                          complete=not running and start + len(data) >= size)
+            if len(canonical({"ok": True, "result": result}).encode()) <= MAX_MESSAGE - 64 or limit <= 256:
+                break
+            limit //= 2
+        return self._fit_log(result)
+
+    @staticmethod
+    def _fit_log(result: dict) -> dict:
+        while result["summary"] and len(canonical({"ok": True, "result": result}).encode()) > MAX_MESSAGE - 64:
+            result["summary"] = result["summary"][len(result["summary"]) // 2 + 1:] or None
+        return result
 
     def decide(self, request_id: str, fingerprint: str, approve: bool, actor: str) -> dict:
         if not isinstance(actor, str) or not actor or len(actor) > 128 or any(ord(c) < 32 for c in actor):
@@ -290,7 +419,12 @@ class Broker:
             # Also protects against accidental multiple worker threads.
             if self.db.execute("SELECT 1 FROM requests WHERE state='executing'").fetchone():
                 return False
-            row = self.db.execute("SELECT id FROM requests WHERE state IN ('approved','ready') ORDER BY created LIMIT 1").fetchone()
+            running = self.db.execute("SELECT count(*) FROM requests WHERE state IN ('running','stopping')").fetchone()[0]
+            # Jobs wait for a free slot; other approved actions are not held behind them.
+            row = self.db.execute(
+                "SELECT id FROM requests WHERE state IN ('approved','ready') "
+                f"AND (? OR json_extract(plan,'$.operation') NOT IN ({_JOB_SQL})) ORDER BY created LIMIT 1",
+                (running < MAX_RUNNING_JOBS,)).fetchone()
             if row is None:
                 return False
             request = self._get(row["id"])
@@ -308,6 +442,17 @@ class Broker:
                 return True
             self._transition(request["id"], "executing", request["actor"])
         # The execution claim must be durably committed BEFORE any side effect.
+        if request["plan"]["operation"] in JOB_OPERATIONS:
+            try:
+                execution = self.jobs.start(request["id"], request["plan"])
+            except Exception:
+                # The unit may exist; polling reconciles its result or absence.
+                execution = self._job_execution(request["id"], request["plan"], "running")
+                execution["job"]["started"] = time.time()
+            with self.lock, self.db:
+                self.db.execute("UPDATE requests SET execution=? WHERE id=?", (canonical(execution), request["id"]))
+                self._transition(request["id"], execution["state"], request["actor"])
+            return True
         try:
             if request["plan"]["operation"] == "headscale.admin":
                 parameters = dict(request["plan"]["parameters"])
@@ -331,6 +476,83 @@ class Broker:
             self.db.execute("UPDATE requests SET execution=? WHERE id=?", (canonical(asdict(result)), request["id"]))
             self._transition(request["id"], result.state, request["actor"])
         return True
+
+    def _job_outcome(self, request_id: str, execution: dict, now: float, monotonic: float) -> tuple[str, dict] | None:
+        """Return a final outcome when known, without holding the broker lock."""
+        job = dict(execution.get("job") or {})
+        try:
+            result = self.jobs.result(request_id)
+        except (OSError, ValueError):
+            # The job may still be active. Check its unit before releasing its slot.
+            result = None
+        if result is None:
+            started = job.get("started") if isinstance(job.get("started"), (int, float)) else now
+            deadline = started + job.get("runtime_seconds", 0) + STOP_GRACE_SECONDS + JOB_RESULT_GRACE_SECONDS
+            if monotonic < self._unit_checks.get(request_id, 0) and now < deadline:
+                return None
+            self._unit_checks[request_id] = monotonic + JOB_UNIT_CHECK_SECONDS
+            unit = self.jobs.unit_state(request_id)
+            if unit in {"inactive", "failed"}:
+                try:
+                    # The helper may have written its result just before exiting.
+                    result = self.jobs.result(request_id)
+                except (OSError, ValueError):
+                    return "uncertain", {**execution, "state": "uncertain", "failure": "result_invalid", "job": job}
+                if result is None:
+                    return "uncertain", {**execution, "state": "uncertain", "failure": "job_interrupted", "job": job}
+            elif now >= deadline:
+                return "uncertain", {**execution, "state": "uncertain", "failure": "wait_timeout", "job": job}
+            else:
+                return None
+        job.update({key: result[key] for key in ("started", "finished", "log_bytes", "log_truncated",
+                                                  "log_incomplete", "summary")})
+        return result["state"], {"state": result["state"], "exit_code": result["exit_code"],
+                                 "failure": result["failure"], "job": job}
+
+    def poll_jobs(self) -> int:
+        """Record finished jobs; return how many changed state."""
+        with self.lock, self.db:
+            rows = self.db.execute("SELECT id,execution FROM requests WHERE state IN ('running','stopping')").fetchall()
+        now, monotonic = time.time(), time.monotonic()
+        finished = 0
+        for row in rows:
+            execution = json.loads(row["execution"]) if row["execution"] else {}
+            outcome = self._job_outcome(row["id"], execution, now, monotonic)
+            if outcome is None:
+                continue
+            final, record = outcome
+            with self.lock, self.db:
+                current = self.db.execute("SELECT state,actor FROM requests WHERE id=?", (row["id"],)).fetchone()
+                if current is None or current["state"] not in {"running", "stopping"}:
+                    continue
+                self.db.execute("UPDATE requests SET execution=? WHERE id=?", (canonical(record), row["id"]))
+                self._transition(row["id"], final, current["actor"])
+            self._unit_checks.pop(row["id"], None)
+            finished += 1
+        return finished
+
+    def prune_jobs(self) -> None:
+        """Expire job artifacts while keeping request and decision history."""
+        with self.lock, self.db:
+            keep = {row["id"] for row in self.db.execute(
+                "SELECT id FROM requests WHERE state IN ('approved','executing','running','stopping')")}
+        self.jobs.prune(keep)
+
+    def monitor_jobs(self) -> None:
+        """Reconcile jobs even while the execution worker waits for a fixed action."""
+        next_prune = time.monotonic() + 60
+        while True:
+            try:
+                self.poll_jobs()
+            except (OSError, ValueError, sqlite3.Error):
+                print("Privileged job polling unavailable", file=sys.stderr)
+            if time.monotonic() >= next_prune:
+                try:
+                    self.prune_jobs()
+                except (OSError, ValueError, sqlite3.Error):
+                    print("Privileged job cleanup unavailable", file=sys.stderr)
+                next_prune = time.monotonic() + 3600
+            time.sleep(1)
 
     def admin_catalog(self) -> dict:
         """Report fixed host-action availability to the isolated approver."""
@@ -541,35 +763,59 @@ class Broker:
                 for row in rows:
                     plan = json.loads(row["plan"])
                     target = (plan["parameters"]["unit"] if plan["operation"] == "service.restart" else
-                              plan["parameters"]["action"] if plan["operation"] == "admin.run" else "")
-                    result["privilege_requests"].append({"id": row["id"], "created": row["created"],
+                              plan["parameters"]["action"] if plan["operation"] == "admin.run" else
+                              plan["parameters"]["interpreter"] if plan["operation"] == "script.run" else "")
+                    execution = self._visible_execution(row["id"], row["state"], plan,
+                                                        json.loads(row["execution"]) if row["execution"] else None, uid)
+                    record = {"id": row["id"], "created": row["created"],
                         "expires": row["expires"], "state": row["state"], "operation": plan["operation"],
-                        "target": target, "execution": json.loads(row["execution"]) if row["execution"] else None,
-                        "review_url": policy["origin"] + "/requests/" + row["id"]})
+                        "target": target, "execution": execution,
+                        "review_url": policy["origin"] + "/requests/" + row["id"]}
+                    if plan["operation"] in JOB_OPERATIONS:
+                        record["output_shared"] = plan["parameters"].get("output", "private") == "requester"
+                        if execution and isinstance(execution.get("job"), dict) and execution["job"].get("summary"):
+                            # Keep the list bounded; full status carries the whole summary.
+                            execution["job"]["summary"] = execution["job"]["summary"][-300:]
+                    result["privilege_requests"].append(record)
+                result["running_jobs"] = self.db.execute("SELECT count(*) FROM requests WHERE state IN ('running','stopping')").fetchone()[0]
                 while (result["privilege_requests"] or result["requests"]) and len(canonical({"ok": True, "result": result}).encode()) > MAX_MESSAGE:
                     (result["privilege_requests"] or result["requests"]).pop()
             return result
-        if action == ("list" if approval else "owned-requests") and set(message) == {"action"}:
+        if action == ("list" if approval else "owned-requests") and set(message) - {"page"} == {"action"}:
             if not approval and uid != self.policy_loader()["requester_uid"]:
                 raise PermissionError("Account is not authorized")
+            page = message.get("page", 0)
+            if type(page) is not int or not 0 <= page <= MAX_REQUEST_PAGE:
+                raise BrokerRequestRejected("Invalid page")
             with self.lock, self.db:
                 self._expire()
                 scope = "" if approval else "WHERE uid=?"
-                rows = self.db.execute(f"SELECT id,uid,created,state,plan FROM requests {scope} ORDER BY {_REVIEW_ORDER} LIMIT 20",
-                                       () if approval else (uid,)).fetchall()
+                rows = self.db.execute(f"SELECT id,uid,created,state,plan FROM requests {scope} ORDER BY {_REVIEW_ORDER} LIMIT ? OFFSET ?",
+                                       (*(() if approval else (uid,)), REQUESTS_PER_PAGE + 1, page * REQUESTS_PER_PAGE)).fetchall()
                 records = []
-                for row in rows:
+                for row in rows[:REQUESTS_PER_PAGE]:
                     plan = json.loads(row["plan"])
                     target = (plan["parameters"]["action"] if plan["operation"] == "admin.run" else
                               plan["parameters"]["name"] if plan["operation"] == "software.install" else
-                              plan["parameters"]["unit"] if plan["operation"] == "service.restart" else "")
+                              plan["parameters"]["unit"] if plan["operation"] == "service.restart" else
+                              plan["parameters"]["interpreter"] if plan["operation"] == "script.run" else "")
                     records.append({"id": row["id"], "uid": row["uid"], "created": row["created"],
                                     "state": row["state"], "operation": plan["operation"], "target": target})
-                return {"requests": records}
+                running = self.db.execute("SELECT count(*) FROM requests WHERE state IN ('running','stopping')").fetchone()[0]
+                return {"requests": records, "page": page,
+                        "more": page < MAX_REQUEST_PAGE and len(rows) > REQUESTS_PER_PAGE, "running_jobs": running}
         if action == "status" and set(message) == {"action", "id"}:
             return self.status(message["id"], None if approval else uid)
         if not approval and action == "cancel" and set(message) == {"action", "id"}:
             return self.cancel(message["id"], uid)
+        if action == "stop" and set(message) == ({"action", "id", "actor"} if approval else {"action", "id"}):
+            if not approval and uid != self.policy_loader()["requester_uid"]:
+                raise PermissionError("Account is not authorized")
+            return self.stop(message["id"], message["actor"] if approval else f"uid:{uid}", None if approval else uid)
+        if action == "log" and set(message) == {"action", "id", "offset"}:
+            if not approval and uid != self.policy_loader()["requester_uid"]:
+                raise PermissionError("Account is not authorized")
+            return self.log(message["id"], message["offset"], None if approval else uid)
         if not approval and action == "request" and set(message) - {"review_seconds"} == {"action", "operation", "parameters", "reason"}:
             return self.request(uid, message["operation"], message["parameters"], message["reason"],
                                 review_seconds=message.get("review_seconds"))
@@ -669,6 +915,7 @@ def main() -> None:
         servers.append(server)
         threading.Thread(target=server.serve_forever, daemon=True).start()
     next_password_cleanup = time.monotonic() + 30
+    threading.Thread(target=broker.monitor_jobs, daemon=True).start()
     while True:
         if time.monotonic() >= next_password_cleanup:
             try:

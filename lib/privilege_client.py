@@ -14,8 +14,16 @@ from lib.privilege_policy import (
     REQUEST_SOCKET, canonical,
 )
 from lib.admin_status import FAILURE_LABELS, STAGE_LABELS, sanitize_admin_status
-from lib.privilege_execution import MAX_RUNTIME_SECONDS, validate_runtime
+from lib.atomic_io import read_regular_file
+from lib.privilege_execution import (
+    JOB_FAILURES, MAX_REQUEST_PAGE, MAX_RUNTIME_SECONDS, MAX_SCRIPT_BYTES, REQUESTS_PER_PAGE, SCRIPT_INTERPRETERS,
+    validate_runtime, validate_script,
+)
 from lib.tool_results import exception_issue, exit_status, failure, from_report, success, write_result
+
+# Requests in these states may still change without another decision.
+IN_PROGRESS_STATES = frozenset({"approved", "awaiting_controller", "saving", "ready", "executing", "running", "stopping"})
+FOLLOW_INTERVAL_SECONDS = 2
 
 
 class PrivilegeRequestRejected(ValueError):
@@ -44,8 +52,8 @@ def exchange(message: dict, path: str = REQUEST_SOCKET, *, timeout: float | None
         connection.sendall(data)
         with connection.makefile("rb") as stream:
             raw = stream.readline(MAX_MESSAGE + 1)
-    if not raw and message.get("action") == "status":
-        raise ConnectionResetError("The broker closed the status connection")
+    if not raw and message.get("action") in {"status", "log"}:
+        raise ConnectionResetError("The broker closed the connection")
     if len(raw) > MAX_MESSAGE or not raw.endswith(b"\n"):
         raise PrivilegeRequestUnconfirmed("Invalid broker response framing; request acceptance is unknown")
     try:
@@ -57,7 +65,7 @@ def exchange(message: dict, path: str = REQUEST_SOCKET, *, timeout: float | None
     if response.get("ok") is False:
         error = response.get("error")
         detail = error if isinstance(error, str) and error else "Broker returned an invalid error response"
-        if (message.get("action") == "request" and response.get("code") == "request_rejected"
+        if (message.get("action") in {"request", "stop", "log", "cancel"} and response.get("code") == "request_rejected"
                 and set(response) == {"ok", "code", "error"} and isinstance(error, str) and error):
             raise PrivilegeRequestRejected(error)
         raise PrivilegeRequestUnconfirmed("Broker did not confirm request acceptance: " + detail)
@@ -71,7 +79,7 @@ def exchange(message: dict, path: str = REQUEST_SOCKET, *, timeout: float | None
             raise PrivilegeRequestUnconfirmed(
                 "Broker response did not confirm a valid request ID; request acceptance is unknown"
             )
-    elif action in {"status", "cancel", "decide", "software-claim", "software-saved"}:
+    elif action in {"status", "cancel", "decide", "software-claim", "software-saved", "stop", "log"}:
         request_id = result.get("id")
         if (not isinstance(request_id, str) or not ID_PATTERN.fullmatch(request_id)
                 or request_id != message.get("id")):
@@ -87,9 +95,7 @@ def _wait_for_request(request_id: str, until: str, timeout: int) -> dict:
     if not 0 <= timeout <= MAX_REQUEST_TTL_SECONDS + MAX_RUNTIME_SECONDS:
         raise ValueError("Wait timeout must be between zero and seven days plus six hours")
     message = {"action": "status", "id": request_id}
-    waiting = {"pending"} if until == "decision" else {
-        "pending", "approved", "awaiting_controller", "saving", "ready", "executing",
-    }
+    waiting = {"pending"} if until == "decision" else {"pending", *IN_PROGRESS_STATES}
     if timeout == 0:
         result = exchange(message)
         if result["state"] not in waiting:
@@ -116,6 +122,79 @@ def _wait_for_request(request_id: str, until: str, timeout: int) -> dict:
             "error": "No further outcome was observed within the local wait budget"}
 
 
+def read_script(path: str) -> str:
+    """Read a script file, or standard input for "-", as validated UTF-8 text."""
+    if path == "-":
+        data = sys.stdin.buffer.read(MAX_SCRIPT_BYTES + 1)
+    else:
+        data = read_regular_file(path, max_bytes=MAX_SCRIPT_BYTES, label="Script")
+    if len(data) > MAX_SCRIPT_BYTES:
+        raise ValueError(f"Script exceeds {MAX_SCRIPT_BYTES} bytes")
+    try:
+        script = data.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ValueError("Script must be UTF-8 text") from exc
+    return validate_script(script)
+
+
+def _job_lines(result: dict) -> list[str]:
+    """Describe a job's outcome and latest status for terminal output."""
+    execution = result.get("execution")
+    job = execution.get("job") if isinstance(execution, dict) else None
+    if not isinstance(job, dict):
+        return []
+    lines = []
+    if execution.get("exit_code") is not None:
+        lines.append(f"Exit code: {execution['exit_code']}")
+    if execution.get("failure"):
+        lines.append("Result: " + JOB_FAILURES.get(execution["failure"], str(execution["failure"])))
+    if type(job.get("started")) in {int, float} and type(job.get("finished")) in {int, float}:
+        lines.append(f"Duration: {round(job['finished'] - job['started'])} seconds")
+    if job.get("output_private"):
+        lines.append("Output: visible only on approval pages")
+    elif job.get("summary"):
+        lines.append("Status: " + job["summary"].replace("\n", "\n        "))
+    return lines
+
+
+def _read_log(request_id: str, offset: int | None, *, follow: bool, timeout: int, json_output: bool) -> dict:
+    """Read job output to its current end; when following, keep reading until the job settles."""
+    deadline = time.monotonic() + timeout
+    chunk = exchange({"action": "log", "id": request_id, "offset": offset})
+    start, parts = chunk["offset"], []
+    idle = 0
+    while True:
+        if json_output:
+            parts.append(chunk["data"])
+        else:
+            sys.stdout.write(chunk["data"])
+            sys.stdout.flush()
+        caught_up = chunk["next_offset"] >= chunk["size"] or chunk["next_offset"] <= chunk["offset"]
+        settled = chunk["state"] not in {"pending", *IN_PROGRESS_STATES}
+        if caught_up and (not follow or settled and chunk["complete"]):
+            break
+        if follow and time.monotonic() >= deadline:
+            break
+        if caught_up:
+            # Poll quickly while output may arrive; back off while waiting for a decision.
+            idle = idle + 1 if chunk["state"] == "pending" else 0
+            time.sleep(min(FOLLOW_INTERVAL_SECONDS * 2 ** min(idle, 3), max(0.0, deadline - time.monotonic())))
+        try:
+            chunk = exchange({"action": "log", "id": request_id, "offset": chunk["next_offset"]})
+        except (ConnectionError, TimeoutError):
+            # A broker restart must not end the follow or repeat output already written.
+            if not follow or time.monotonic() >= deadline:
+                raise
+            time.sleep(min(FOLLOW_INTERVAL_SECONDS, max(0.0, deadline - time.monotonic())))
+            chunk = {**chunk, "offset": chunk["next_offset"], "data": ""}
+    result = {key: chunk[key] for key in ("id", "state", "size", "next_offset", "truncated", "incomplete",
+                                          "summary", "complete", "available")}
+    result["offset"] = start
+    if json_output:
+        result["data"] = "".join(parts)
+    return result
+
+
 def duration(value: str) -> int:
     match = re.fullmatch(r"([0-9]{1,8})([smhd]?)", value)
     if not match:
@@ -127,24 +206,38 @@ def add_privilege_parser(commands: argparse._SubParsersAction) -> None:
     parser = commands.add_parser("privilege", help="Request a privileged operation for browser approval")
     actions = parser.add_subparsers(dest="privilege_command", required=True)
     listing = actions.add_parser("list", help="Find your active and recent requests, including a lost request ID")
+    listing.add_argument("--page", type=int, default=0, help=f"Older requests, {REQUESTS_PER_PAGE} per page")
     listing.add_argument("--json", action="store_true")
     request = actions.add_parser("request")
-    request.add_argument("operation", choices=("command.run", "service.restart", "system.reboot"))
+    request.add_argument("operation", choices=("command.run", "script.run", "service.restart", "system.reboot"))
     request.add_argument("--unit", help="Exact administrator-registered service name")
+    request.add_argument("--script-file", help="Script for script.run; use - to read standard input")
+    request.add_argument("--interpreter", choices=SCRIPT_INTERPRETERS, help="Interpreter for script.run, default /bin/bash")
+    request.add_argument("--share-output", action="store_true",
+                         help="Let this account read the job's output and status; otherwise only approval pages show it")
     request.add_argument("--command", dest="privilege_argv", nargs=argparse.REMAINDER,
                          help="Exact command and arguments; place after --command")
     request.add_argument("--reason", required=True, help="Explain why the operation is needed")
     request.add_argument("--review-window", type=duration, help="Time available for approval, e.g. 2d")
-    request.add_argument("--runtime", type=duration, help="Execution budget for command.run, e.g. 30m")
+    request.add_argument("--runtime", type=duration, help="Execution budget for command.run or script.run, e.g. 30m")
     request.add_argument("--json", action="store_true")
-    for name in ("status", "wait", "cancel"):
-        sub = actions.add_parser(name)
+    for name in ("status", "wait", "cancel", "stop", "logs"):
+        sub = actions.add_parser(name, help={"stop": "Stop a running command or script job",
+                                             "logs": "Read a job's shared output"}.get(name))
         sub.add_argument("request_id")
         sub.add_argument("--json", action="store_true")
         if name == "wait":
             sub.add_argument("--timeout", type=duration, default=DEFAULT_REQUEST_TTL_SECONDS,
                              help="Local observation budget, default 24h. Use 0 for an immediate check.")
             sub.add_argument("--until", choices=("decision", "completion"), default="completion")
+        if name == "logs":
+            position = sub.add_mutually_exclusive_group()
+            position.add_argument("--offset", type=int, default=0, help="Byte offset to start from")
+            position.add_argument("--tail", action="store_true", help="Start from the latest output")
+            sub.add_argument("--follow", action="store_true",
+                             help="Keep reading until the job finishes; waits for approval first")
+            sub.add_argument("--timeout", type=duration, default=DEFAULT_REQUEST_TTL_SECONDS,
+                             help="Local budget for --follow, default 24h")
     password = actions.add_parser("password-hash", help="Create an approval password hash on the administrator's device")
     password.add_argument("--username", required=True)
     status = actions.add_parser("admin-status", help="Read owned maintenance requests and safe job diagnostics")
@@ -190,15 +283,40 @@ def run_privilege_command(args: argparse.Namespace) -> int:
     sent = False
     try:
         if args.privilege_command == "list":
-            records = exchange({"action": "owned-requests"})["requests"]
+            if not 0 <= args.page <= MAX_REQUEST_PAGE:
+                raise ValueError(f"Page must be between 0 and {MAX_REQUEST_PAGE}")
+            listing = exchange({"action": "owned-requests", **({"page": args.page} if args.page else {})})
+            records = listing["requests"]
             if args.json:
-                return write_result(success(requests=records))
+                return write_result(success(requests=records, page=args.page, more=listing.get("more") is True))
             else:
                 for row in records:
                     print(f'{row["id"]}  {row["state"]}  {row["operation"]} {row["target"]}'.rstrip())
                 if not records:
-                    print("No recent privilege requests.")
+                    print("No recent privilege requests." if not args.page else "No older privilege requests.")
+                if listing.get("more") is True:
+                    print(f"Older requests: basaltw agent privilege list --page {args.page + 1}")
             return 0
+        if args.privilege_command == "logs":
+            if not ID_PATTERN.fullmatch(args.request_id):
+                raise ValueError("Invalid request ID")
+            if not 0 <= args.offset < 10**10:
+                raise ValueError("Invalid log offset")
+            if args.follow and not 0 < args.timeout <= MAX_REQUEST_TTL_SECONDS + MAX_RUNTIME_SECONDS:
+                raise ValueError("Follow timeout must be between one second and seven days plus six hours")
+            result = _read_log(args.request_id, None if args.tail else args.offset, follow=args.follow,
+                               timeout=args.timeout, json_output=args.json)
+            ok = not args.follow or result["state"] == "succeeded" and result["complete"]
+            notes = (["Output exceeded the log limit; a marker shows where the middle was omitted."] if result["truncated"] else []) + (
+                ["Some output could not be written to the log."] if result["incomplete"] else []) + (
+                ["No output is stored for this request."] if not result["available"] else [])
+            result = from_report(result, ok=ok, issue="request_milestone_failed",
+                                 error=f"The job is {result['state']}. Inspect its status before acting again.")
+            if args.json:
+                return write_result(result)
+            for note in notes + ([f"{args.request_id}: {result['state']}"] if args.follow else []):
+                print(note, file=sys.stderr)
+            return exit_status(result)
         if args.privilege_command == "password-hash":
             from lib.privilege_auth import password_record
             import getpass
@@ -213,18 +331,29 @@ def run_privilege_command(args: argparse.Namespace) -> int:
                 raise ValueError("--unit is required only for service.restart")
             if (args.operation == "command.run") != bool(args.privilege_argv):
                 raise ValueError("--command is required only for command.run")
-            if args.operation != "command.run" and args.privilege_argv:
-                raise ValueError("--command is required only for command.run")
-            parameters = {"unit": args.unit} if args.unit else {"argv": args.privilege_argv} if args.privilege_argv else {}
+            if (args.operation == "script.run") != bool(args.script_file):
+                raise ValueError("--script-file is required only for script.run")
+            if args.interpreter and args.operation != "script.run":
+                raise ValueError("--interpreter is available for script.run")
+            job = args.operation in {"command.run", "script.run"}
+            if not job and (args.share_output or args.runtime is not None):
+                raise ValueError("--share-output and --runtime are available for command.run and script.run")
+            parameters = {}
+            if args.unit:
+                parameters["unit"] = args.unit
+            if args.privilege_argv:
+                parameters["argv"] = args.privilege_argv
+            if args.script_file:
+                parameters.update(script=read_script(args.script_file), interpreter=args.interpreter or "/bin/bash")
             message = {"action": "request", "operation": args.operation, "parameters": parameters, "reason": args.reason}
             if args.review_window is not None:
                 if not 30 <= args.review_window <= MAX_REQUEST_TTL_SECONDS:
                     raise ValueError("Review window must be between 30 seconds and 7 days")
                 message["review_seconds"] = args.review_window
             if args.runtime is not None:
-                if args.operation != "command.run":
-                    raise ValueError("--runtime is available for command.run")
                 parameters["runtime_seconds"] = validate_runtime(args.runtime)
+            if args.share_output:
+                parameters["output"] = "requester"
             sent = True
             result = exchange(message)
         elif args.privilege_command == "cancel":
@@ -232,6 +361,11 @@ def run_privilege_command(args: argparse.Namespace) -> int:
                 raise ValueError("Invalid request ID")
             sent = True
             result = exchange({"action": "cancel", "id": args.request_id})
+        elif args.privilege_command == "stop":
+            if not ID_PATTERN.fullmatch(args.request_id):
+                raise ValueError("Invalid request ID")
+            sent = True
+            result = exchange({"action": "stop", "id": args.request_id})
         elif args.privilege_command == "wait":
             result = _wait_for_request(args.request_id, args.until, args.timeout)
         else:
@@ -246,9 +380,10 @@ def run_privilege_command(args: argparse.Namespace) -> int:
             result = {**result, "cancellation": cancellation}
             if not ok:
                 result.update(stage="cancel", effect="none")
+        if action == "stop":
+            ok = state in {"stopping", "failed", "succeeded", "uncertain"}
         if action == "wait":
-            decision_states = {"approved", "awaiting_controller", "saving", "ready", "executing",
-                               "dispatched", "succeeded", "failed", "uncertain"}
+            decision_states = {*IN_PROGRESS_STATES, "dispatched", "succeeded", "failed", "uncertain"}
             ok = result.get("issue") != "wait_timeout" and state in (decision_states if args.until == "decision"
                                                                     else {"succeeded", "dispatched"})
         result = from_report(result, ok=ok, issue="request_milestone_failed",
@@ -257,6 +392,8 @@ def run_privilege_command(args: argparse.Namespace) -> int:
             return write_result(result)
         else:
             print(f"{result['id']}: {result['state']}")
+            for line in _job_lines(result):
+                print(line)
             if result.get("review_url"):
                 print("Review on your own device: " + result["review_url"])
         return exit_status(result)
@@ -265,10 +402,10 @@ def run_privilege_command(args: argparse.Namespace) -> int:
                  "request_unconfirmed" if isinstance(exc, PrivilegeRequestUnconfirmed) else
                  "request_rejected" if isinstance(exc, PrivilegeRequestRejected) else exception_issue(exc))
         fields = {}
-        if action in {"request", "cancel"}:
+        if action in {"request", "cancel", "stop"}:
             fields.update(stage=action, effect="none" if not sent or isinstance(
                 exc, (PrivilegeRequestRejected, PrivilegeBrokerUnavailable)) else "unknown")
-        if action in {"status", "wait", "cancel"} and ID_PATTERN.fullmatch(args.request_id):
+        if action in {"status", "wait", "cancel", "stop", "logs"} and ID_PATTERN.fullmatch(args.request_id):
             fields.update(id=args.request_id, state="unknown")
         result = failure(issue, str(exc), **fields)
         if getattr(args, "json", False):

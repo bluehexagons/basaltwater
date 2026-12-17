@@ -17,7 +17,9 @@ from lib.data_actions import DATA_ACTIONS, data_dispatch_argv, validate_data_act
 from lib.samba_accounts import ACCOUNT_ACTIONS, PASSWORD_ACTIONS, account_dispatch_argv, account_effect, validate_account_action
 from lib.samba_shares import share_dispatch_argv, share_label, share_name, validate_share_action
 from lib.storage_routines import routine_dispatch_argv, routine_effect, routine_label, validate_routine_action
-from lib.privilege_execution import COMMAND_TIMEOUT_SECONDS, validate_runtime
+from lib.privilege_execution import (
+    COMMAND_TIMEOUT_SECONDS, SCRIPT_INTERPRETERS, validate_output_mode, validate_runtime, validate_script,
+)
 
 CONFIG_DIR = "/etc/basaltwater/privilege-broker"
 POLICY_PATH = CONFIG_DIR + "/policy.json"
@@ -60,7 +62,7 @@ def protected_path(path: str, *, directory: bool = False) -> None:
 
 def validate_policy(value: object) -> dict:
     required = {"version", "machine", "origin", "requester_uid", "ttl_seconds", "services", "reboot"}
-    optional = {"commands", "max_review_seconds", "max_runtime_seconds", "software"}
+    optional = {"commands", "max_review_seconds", "max_runtime_seconds", "scripts", "software"}
     if not isinstance(value, dict) or not required <= value.keys() <= required | optional:
         raise ValueError("Invalid broker policy fields")
     if type(value["version"]) is not int or value["version"] != 1:
@@ -110,6 +112,8 @@ def validate_policy(value: object) -> dict:
         raise ValueError("Commands must require individual approval")
     if value.get("software", "approve") not in ("approve", "deny"):
         raise ValueError("Software installations may only be denied or individually approved")
+    if value.get("scripts", "approve") not in ("approve", "deny"):
+        raise ValueError("Scripts may only be denied or individually approved")
     return value
 
 
@@ -134,6 +138,22 @@ def validate_command_argv(argv: object) -> list[str]:
         and not COMMAND_NAME_PATTERN.fullmatch(executable))):
         raise ValueError("Command executable must be a path or simple program name, without sudo")
     return argv
+
+
+def _job_runtime(policy: dict, parameters: dict) -> int:
+    maximum = policy.get("max_runtime_seconds")
+    default_runtime = min(COMMAND_TIMEOUT_SECONDS, maximum) if maximum is not None else COMMAND_TIMEOUT_SECONDS
+    runtime = validate_runtime(parameters.get("runtime_seconds", default_runtime))
+    if maximum is not None and runtime > maximum:
+        raise ValueError("Requested runtime exceeds administrator policy")
+    return runtime
+
+
+def _job_effect(subject: str, runtime: int, parameters: dict) -> str:
+    shared = validate_output_mode(parameters.get("output", "private")) == "requester"
+    return (f"Run {subject} once as root with host filesystem, device and network access for up to {runtime} seconds, "
+            "supervised independently of the panel. Combined output is logged and "
+            + ("shared with the requesting account." if shared else "visible only on approval pages."))
 
 
 def operation_plan(policy: dict, uid: int, operation: str, parameters: object) -> dict:
@@ -216,15 +236,22 @@ def operation_plan(policy: dict, uid: int, operation: str, parameters: object) -
             raise ValueError("Requested runtime exceeds administrator policy")
         software, argv, effect = reviewed_install(parameters)
         mode = "approve"
-    elif operation == "command.run" and set(parameters) in ({"argv"}, {"argv", "runtime_seconds"}):
+    elif operation == "command.run" and {"argv"} <= set(parameters) <= {"argv", "runtime_seconds", "output"}:
         argv = validate_command_argv(parameters["argv"])
         mode = policy.get("commands", "approve")
-        maximum = policy.get("max_runtime_seconds")
-        default_runtime = min(COMMAND_TIMEOUT_SECONDS, maximum) if maximum is not None else COMMAND_TIMEOUT_SECONDS
-        runtime = validate_runtime(parameters.get("runtime_seconds", default_runtime))
-        if maximum is not None and runtime > maximum:
-            raise ValueError("Requested runtime exceeds administrator policy")
-        effect = f"Run this exact command once as root with host filesystem, device and network access for up to {runtime} seconds."
+        runtime = _job_runtime(policy, parameters)
+        effect = _job_effect("this exact command", runtime, parameters)
+    elif operation == "script.run" and {"script", "interpreter"} <= set(parameters) <= {
+            "script", "interpreter", "runtime_seconds", "output"}:
+        if policy.get("scripts", "approve") == "deny":
+            raise PermissionError("Scripts are disabled by administrator policy")
+        validate_script(parameters["script"])
+        if parameters["interpreter"] not in SCRIPT_INTERPRETERS:
+            raise ValueError("Script interpreter must be one of: " + ", ".join(SCRIPT_INTERPRETERS))
+        argv = [parameters["interpreter"]]
+        mode = "approve"
+        runtime = _job_runtime(policy, parameters)
+        effect = _job_effect(f"this exact {parameters['interpreter']} script", runtime, parameters)
     else:
         raise ValueError("Unknown operation or parameters")
     if mode == "deny":
@@ -234,7 +261,7 @@ def operation_plan(policy: dict, uid: int, operation: str, parameters: object) -
             "policy_digest": digest(policy), "mode": mode}
     if operation == "headscale.admin":
         plan["headscale_endpoint"] = endpoint
-    if operation == "command.run":
+    if operation in {"command.run", "script.run"}:
         plan["runtime_seconds"] = runtime
     if operation == "software.install":
         plan["software"] = software

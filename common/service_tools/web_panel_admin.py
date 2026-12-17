@@ -11,6 +11,7 @@ from common.service_tools.web_panel_templates import render_document, render_not
 from lib.admin_actions import ADMIN_ACTIONS, action_spec
 from lib.admin_status import FAILURE_LABELS, STAGE_LABELS, job_diagnostics
 from lib.privilege_client import exchange
+from lib.privilege_execution import JOB_ACTIVE_STATES, JOB_FAILURES, JOB_OPERATIONS
 from lib.privilege_policy import ID_PATTERN
 from lib.validation import validate_network_ip
 from lib.validators import validate_host
@@ -130,7 +131,7 @@ main a { color:var(--accent); }
 """
 
 
-_ACTIVE = {"pending", "approved", "awaiting_controller", "saving", "ready", "executing"}
+_ACTIVE = {"pending", "approved", "awaiting_controller", "saving", "ready", "executing", *JOB_ACTIVE_STATES}
 _PROBLEMS = {"failed", "uncertain", "interrupted"}
 
 
@@ -188,7 +189,8 @@ def _privilege_requests(snapshot: dict, csrf: str, approval_url: str | None) -> 
         return content + '<p class="empty">Broker request listing is unavailable. Use the approval portal; rerun setup to update an older broker.</p></section>'
     rows = []
     titles = {'service.restart': 'Service restart', 'system.reboot': 'Reboot',
-              'command.run': 'Privileged command', 'software.install': 'Install agent software', 'admin.run': 'Administration job'}
+              'command.run': 'Privileged command', 'script.run': 'Privileged script',
+              'software.install': 'Install agent software', 'admin.run': 'Administration job'}
     for record in records[:20]:
         operation = record.get('operation', '')
         target = str(record.get('target', ''))
@@ -199,14 +201,22 @@ def _privilege_requests(snapshot: dict, csrf: str, approval_url: str | None) -> 
         url = _review_url(record.get('review_url'))
         actions = f'<a class="refresh-link" href="{escape(url, quote=True)}" target="_blank" rel="noopener noreferrer">Review exact action ↗</a>' if url else ''
         identifier = record.get('id')
+        execution = record.get('execution')
         if approval_url == "/approvals" and isinstance(identifier, str) and ID_PATTERN.fullmatch(identifier):
             actions = f'<a class="refresh-link" href="/requests/{identifier}">Review exact action</a>'
+            if operation in JOB_OPERATIONS and isinstance(execution, dict) and execution.get("job"):
+                actions += f'<a class="refresh-link" href="/requests/{identifier}/log">View output</a>'
         if status in {'pending', 'approved', 'awaiting_controller'} and isinstance(identifier, str) and ID_PATTERN.fullmatch(identifier):
             actions += f'<form method="post" action="/actions/admin/cancel">{csrf}<input type="hidden" name="id" value="{identifier}"><button>Cancel request</button></form>'
         detail = ''
-        execution = record.get('execution')
-        if isinstance(execution, dict):
-            detail = '<p class="event-meta">Exit code: ' + escape(str(execution.get('exit_code', 'Unavailable'))) + ' · ' + escape(str(execution.get('failure') or 'Execution finished')) + '</p>'
+        if isinstance(execution, dict) and status not in _ACTIVE:
+            failure = execution.get('failure')
+            outcome = JOB_FAILURES.get(failure, str(failure)) if failure else 'Execution finished'
+            exit_code = execution.get('exit_code')
+            detail = '<p class="event-meta">' + escape(outcome)
+            if exit_code is not None:
+                detail += ' · Exit code ' + escape(str(exit_code))
+            detail += '</p>'
         rows.append((status, f'<li><div class="event-head"><strong>{escape(title)}</strong><span class="badge {tone}">{escape(status)}</span></div><p class="event-meta">Requested {_timestamp(record.get("created"))} · Approval expires {_timestamp(record.get("expires"))}</p>{detail}<div class="admin-request-actions">{actions}</div></li>'))
     if not rows:
         return content + '<p class="empty">No privilege requests for this panel account.</p></section>'

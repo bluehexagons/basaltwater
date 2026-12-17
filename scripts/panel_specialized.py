@@ -27,7 +27,7 @@ from common.service_tools import privilege_approval as approval
 from lib.atomic_io import read_json_file, write_json_atomic
 from lib.privilege_auth import password_record
 from scripts.panel_dev import RELOAD_SCRIPT, development_control, development_html
-from scripts.panel_approval_samples import admin_preview, admin_request
+from scripts.panel_approval_samples import admin_preview, admin_request, script_sample, simulate_script
 
 
 class SpecializedScenario:
@@ -50,6 +50,9 @@ class SpecializedScenario:
                     "plan": {"machine": "c" * 32, "uid": 1000, "operation": "development-only",
                              "argv": ["synthetic-no-executor"], "parameters": {}, "effect": "Record a sample decision only"},
                 }
+        if self.name == "full":
+            sample = script_sample()
+            records[sample["id"]] = sample
         self.data = read_json_file(str(self.path)) if self.path.exists() else {"records": records}
         self.save()
         stack.enter_context(patch.object(subprocess, "run", side_effect=self.command))
@@ -98,6 +101,10 @@ class SpecializedScenario:
             row = self.data["records"].get(message["id"])
             if row is None:
                 raise ValueError("Unknown synthetic request")
+            if row["plan"]["operation"] == "script.run":
+                result = simulate_script(row, message)
+                self.save()
+                return copy.deepcopy(result)
             if message["action"] == "decide":
                 if row["state"] != "pending" or message["digest"] != row["digest"]:
                     raise ValueError("Synthetic request expired or already decided")

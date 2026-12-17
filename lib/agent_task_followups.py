@@ -26,7 +26,7 @@ class ServiceApprovalUnavailable(RuntimeError):
 
 _CANCELLATION_NONRETRYABLE_STATES = frozenset({
     "cancelled", "expired", "denied", "invalidated",
-    "executing", "dispatched", "succeeded", "failed", "uncertain",
+    "executing", "running", "stopping", "dispatched", "succeeded", "failed", "uncertain",
 })
 
 

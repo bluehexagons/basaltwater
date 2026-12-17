@@ -39,7 +39,7 @@ from lib.maintenance_agent_config import DEFAULTS, validate_policy
 from lib.proxmox_panel import sanitize_cluster
 from lib.validation import validate_git_author_email, validate_git_author_name, validate_github_token, validate_runner_registration_token
 from scripts.panel_samples import finding_catalog_page, job_rows, shares_data_snapshot
-from scripts.panel_approval_samples import admin_preview, admin_request, privilege_request
+from scripts.panel_approval_samples import admin_preview, admin_request, privilege_request, script_sample, simulate_script
 from scripts.panel_storage_samples import storage_snapshot
 
 SCENARIOS = ("minimal", "full", "empty", "degraded", "proxmox")
@@ -119,7 +119,8 @@ class Scenario:
         self.lock = threading.RLock()
         self.data = read_json_file(str(self.path)) if self.path.exists() else {
             "name": "Development Operator", "email": "operator@example.test", "github_present": False,
-            "requests": [], "policy": {**DEFAULTS, "enabled": True}, "hold": False, "checked": False,
+            "requests": [script_sample()] if name == "full" else [],
+            "policy": {**DEFAULTS, "enabled": True}, "hold": False, "checked": False,
         }
         self.features = PanelFeatures(admin_page=name != "proxmox") if name in {"minimal", "proxmox"} else PanelFeatures(
             tools=frozenset({"codex", "git", "gh", "butler", "steamcmd"}), t3=True, maintenance=True, admin=True,
@@ -403,7 +404,7 @@ class Scenario:
                 privilege = [{"id": row["id"], "created": row["created"], "expires": row["created"] + 3600,
                     "state": row["state"], "operation": row.get("plan", {}).get("operation", "admin.run"),
                     "target": "" if row.get("plan", {}).get("operation") == "command.run" else row.get("plan", {}).get("parameters", {}).get("unit", row["action"]),
-                    "execution": None, "review_url": row.get("review_url", "/requests/" + row["id"])}
+                    "execution": row.get("execution"), "review_url": row.get("review_url", "/requests/" + row["id"])}
                     for row in records]
                 return {"blocked": {}, "requests": [row for row in records if row.get("plan", {}).get("operation", "admin.run") == "admin.run"],
                         "privilege_requests": privilege, "restartable_services": ["example.service"], "unit_state": "inactive"}
@@ -425,10 +426,14 @@ class Scenario:
                 self.data["requests"] = self.data["requests"][:20]
                 self.save()
                 return copy.deepcopy(request)
-            if message["action"] in {"status", "cancel", "decide"}:
+            if message["action"] in {"status", "cancel", "decide", "log", "stop"}:
                 request = next((item for item in self.data["requests"] if item["id"] == message["id"]), None)
                 if request is None:
                     raise ValueError("Synthetic request was not found")
+                if request["plan"]["operation"] == "script.run" and message["action"] in {"status", "decide", "log", "stop"}:
+                    result = simulate_script(request, message)
+                    self.save()
+                    return copy.deepcopy(result)
                 if message["action"] == "cancel" and request["state"] == "pending":
                     request["state"] = "cancelled"
                     self.save()

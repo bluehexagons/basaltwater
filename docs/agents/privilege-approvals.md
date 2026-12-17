@@ -184,15 +184,61 @@ does not prove setup success or that services loaded that revision. Preserve
 recovery evidence and diagnose before another approved refresh; this command
 never replays, approves, cancels or stops work.
 
-Approved commands run in a separate supervised root service with host
-filesystem, device and network access. The broker's own filesystem sandbox
-remains enabled. Review every argument and any referenced executable/configuration
-before approval. The default command budget is 15 minutes. The requested
-runtime can range from one second to six hours within policy. Its process
-group is stopped when the unit finishes. Status and the review page expose
-safe exit/failure metadata; privileged stdout and stderr remain discarded.
-The command unit has a 1 GiB memory limit and a 128-task limit; use the fixed
-administration workflow for long maintenance jobs.
+## Run and monitor an approved script
+
+Submit the script itself so the approver can read the exact text and match its
+SHA-256 hash. The interpreter defaults to `/bin/bash`. You can also select
+`/bin/sh` or `/usr/bin/python3`. Use `--script-file -` to read from standard
+input. The script must be UTF-8 with LF line endings. The script limit is
+12 KiB and the encoded review must also fit the broker's 16 KiB message limit.
+
+```bash
+basaltw agent privilege request script.run \
+  --script-file ./archive-check.sh --runtime 30m \
+  --reason 'Check the nightly archive and report its status' --json
+```
+
+Scripts and commands run once in a supervised root service with host filesystem,
+device and network access. Review referenced programs and files as well as the
+submitted text. The default runtime is 15 minutes, with a policy-controlled
+range from one second to six hours. The job starts from `/` with a fixed
+environment, closed standard input, a 1 GiB memory limit and a 128-task limit.
+Accepted jobs can run across broker and panel restarts.
+
+Both approval panels show job status, exit code and combined stdout and stderr.
+Open **View output** for the latest log or **Download log** for a text copy.
+The log streams its first 2 MiB while running and saves the final 256 KiB
+afterward if the output exceeded the live limit. The log and download render
+text with terminal control sequences removed. Job artifacts are kept for up to
+30 days, with up to 40 finished job directories retained. Request history and
+result metadata remain available after log cleanup.
+
+The script can overwrite the file named in `BASALTWATER_STATUS_FILE` with a
+short progress or result summary. For example:
+
+```bash
+printf '%s\n' 'Checked 24 archives. All checks passed.' > "$BASALTWATER_STATUS_FILE"
+```
+
+By default, only the approval pages show output and summaries. Add
+`--share-output` to the original request if the requester should see them.
+The approver sees this choice before deciding. Keep secrets out of script text,
+output and summaries.
+
+```bash
+basaltw agent privilege status REQUEST_ID --json
+basaltw agent privilege wait REQUEST_ID --until completion
+basaltw agent privilege logs REQUEST_ID --follow
+basaltw agent privilege stop REQUEST_ID --json
+```
+
+Use **Stop job** on either approval panel or `stop` from the owning account
+to request termination. Stopping can leave partial changes. Check for the
+final result before submitting another request. `wait` observes completion and
+exits unsuccessfully for a failed, stopped or uncertain job. Use
+`basaltw agent privilege list --page 1` for older requests.
+
+## Withdraw a request before execution
 
 When an action is no longer needed, withdraw your own request without an
 operator approval:

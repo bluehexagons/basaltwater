@@ -461,7 +461,8 @@ def _configure_privilege_broker(config, begin_changes) -> None:
     else:
         policy = {"version": 1, "machine": secrets.token_hex(16), "origin": approval_origin(config),
                   "requester_uid": account.pw_uid, "ttl_seconds": DEFAULT_REQUEST_TTL_SECONDS,
-                  "max_review_seconds": MAX_REQUEST_TTL_SECONDS, "services": {}, "reboot": "approve", "commands": "approve"}
+                  "max_review_seconds": MAX_REQUEST_TTL_SECONDS, "services": {}, "reboot": "approve",
+                  "commands": "approve", "scripts": "approve"}
     validate_policy(policy)
     if config.system_type in SOFTWARE_PROFILES:
         check_apt = ["/usr/bin/python3", "-I", "-c", "import apt, apt_pkg"]
