@@ -176,6 +176,13 @@ def _record_remote_access_output(line: str) -> None:
             _LAST_REMOTE_ACCESS_DETAILS[name] = url
         return
 
+    fingerprint_prefix = "Web panel CA SHA-256:"
+    if text.startswith(fingerprint_prefix):
+        fingerprint = text[len(fingerprint_prefix) :].strip()
+        if re.fullmatch(r"[0-9a-f]{64}", fingerprint):
+            _LAST_REMOTE_ACCESS_DETAILS["web-panel-ca-sha256"] = fingerprint
+        return
+
     device_id_prefix = "Syncthing device ID:"
     if text.startswith(device_id_prefix):
         device_id = text[len(device_id_prefix) :].strip()

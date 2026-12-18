@@ -33,7 +33,8 @@ from common.service_tools import web_panel_publishing_requests as publishing_req
 from common.service_tools import web_panel_data_requests as data_requests
 from common.service_tools import web_panel_agent_requests as agent_requests
 from common.service_tools.web_panel_dashboard import (
-    render_page, render_service_status, _render_audit_section, _render_certificate_trust, _render_notification_section,
+    render_page, render_public_trust, render_service_status, _render_audit_section, _render_certificate_trust,
+    _render_notification_section,
 )
 from common.service_tools.web_panel_styles import PAGE_STYLE as _PAGE_STYLE
 from common.service_tools.web_panel_host import _format_bytes, _format_uptime, _homebox_probe_port
@@ -60,6 +61,7 @@ from lib.disk_utils import filesystem_usage_percent
 from lib.storage_diagnostics import StorageDiagnostics
 from common.service_tools.web_panel_github_runner import parse_runner_query, render_runner_page
 from common.service_tools.web_panel_features import AGENT_TOOLS, PanelFeatures, discover_features, unit_installed
+from common.service_tools.web_panel_ca_install import PUBLIC_TRUST_PATH
 from common.service_tools.web_panel_ca_ui import SCRIPT_CSP as CA_SCRIPT_CSP
 from lib.github_runner_registration import (
     ENDPOINT as RUNNER_REGISTRATION_ENDPOINT, MAX_REQUEST_BYTES as RUNNER_REQUEST_LIMIT,
@@ -1005,6 +1007,10 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             else:
                 self.send_error(HTTPStatus.NOT_FOUND)
             return
+        if parsed.path == PUBLIC_TRUST_PATH:
+            # Headers only: _send omits the body for HEAD.
+            self._send(HTTPStatus.OK, render_public_trust(self.state), "text/html")
+            return
         self.send_error(HTTPStatus.NOT_IMPLEMENTED, "Unsupported method ('HEAD')")
 
     def _get(self) -> None:
@@ -1028,6 +1034,10 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             return
         if path == "/healthz":
             self._send(HTTPStatus.OK, "ok\n", "text/plain")
+            return
+        if path == PUBLIC_TRUST_PATH:
+            # Public: Nginx also returns this page as the body of each 401 response.
+            self._send(HTTPStatus.OK, render_public_trust(self.state), "text/html")
             return
         if not self._feature_available(path):
             self._send(HTTPStatus.NOT_FOUND, "Feature is not installed on this machine\n", "text/plain")

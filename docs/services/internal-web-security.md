@@ -13,9 +13,13 @@ command prints the file, download URL, and SHA-256 fingerprint:
 basaltwater-web ca
 ```
 
-Verify the printed fingerprint before installing the public CA. See
-[Client CA trust](client-ca-trust.md) for safe transfer, desktop, ChromeOS, and
-mobile enrollment, application-specific trust limitations, and removal.
+Verify the printed fingerprint before installing the public CA. A client with
+SSH access can instead run
+`ssh -n USER@VM basaltwater-web ca --install-script PLATFORM | sh`, which
+delivers and installs the CA through the authenticated SSH session. See
+[Client CA trust](client-ca-trust.md) for SSH installation, safe transfer,
+desktop, ChromeOS, and mobile enrollment, application-specific trust
+limitations, and removal.
 
 Keep TLS verification enabled. Use `site doctor` for a published snapshot and
 `forward doctor` for a named HTTPS listener, including supervised previews. For

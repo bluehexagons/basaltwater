@@ -14,7 +14,9 @@ from common.service_tools import web_panel_refresh as refresh_ui
 from common.service_tools.web_panel_diagnostics import SOURCES, load_errors_link
 from common.service_tools.web_panel_notification_details import render_security_findings
 from common.service_tools.web_panel_ca_ui import PRESET_BUTTONS, STYLE as CA_STYLE
-from common.service_tools.web_panel_ca_install import _certificate_scripts, certificate_ip_url
+from common.service_tools.web_panel_ca_install import (
+    PUBLIC_TRUST_PATH, _certificate_scripts, certificate_ip_url, ssh_target_host,
+)
 from common.service_tools.web_panel_host import FILESYSTEM_STYLE, render_filesystems
 from common.service_tools.web_panel_proxmox import STYLE as PROXMOX_STYLE, render_proxmox
 from common.service_tools.web_panel_proxmox_views import ProxmoxQuery
@@ -56,7 +58,13 @@ def _render_certificate_trust(
     trust: dict[str, str | bool],
     *,
     fallback_ip: object = None,
+    ssh_host: object = None,
+    ssh_username: str | None = None,
+    proxmox: bool = False,
+    public: bool = False,
+    share_url: str | None = None,
 ) -> str:
+    """Render enrollment help; public pages omit the account and host diagnostics."""
     host_command = str(trust.get("host_command", "basaltwater-web ca"))
     escaped_host_command = html.escape(host_command)
     if trust.get("publicly_trusted") is True:
@@ -65,6 +73,12 @@ def _render_certificate_trust(
 {render_heading("Certificate trust", "certificate", heading_id="trust-heading")}</div></div>
 <div class="trust-panel-public"><strong>No certificate installation required</strong>
 <p>The web certificate is issued by a publicly trusted authority.</p></div></section>'''
+    if trust.get("status") == "unknown" and public:
+        return f'''<section aria-labelledby="trust-heading">
+<div class="section-heading"><div>
+{render_heading("Certificate trust", "certificate", heading_id="trust-heading")}</div></div>
+<div class="trust-panel-public status failed"><strong>Certificate trust could not be verified</strong>
+<p>Installation instructions are unavailable until the machine's certificate checks pass. Sign in to the web panel for details, or ask its administrator to check <code>{escaped_host_command}</code> on the host.</p></div></section>'''
     if trust.get("status") == "unknown":
         reason = trust.get("reason")
         reason_html = (
@@ -94,22 +108,46 @@ basaltwater-web ca --json</code></pre>
         f'<a class="trust-download" href="{html.escape(ip_url)}">Download via server IP</a>' if ip_url else ""
     )
     fingerprint = str(trust["sha256"])
-    scripts = _certificate_scripts(fingerprint, download_url, fallback_ip=fallback_ip)
+    ssh_target = ssh_target_host(ssh_host)
+    scripts = _certificate_scripts(
+        fingerprint, download_url, fallback_ip=fallback_ip, ssh_host=ssh_target,
+        ssh_username=None if public else ssh_username, proxmox=proxmox,
+    )
     escaped_fingerprint = html.escape(fingerprint)
+    if ssh_target:
+        heading = "Install with one command"
+        intro = ("The SSH command fetches an installer with the certificate embedded and runs it on your device. "
+                 "Check that it names the machine you set up. Without SSH access, choose HTTP for first enrollment; "
+                 "that script downloads the public certificate and checks SHA-256 before installing. To copy the "
+                 "file yourself, it is <code>/srv/basaltwater/web/basaltwater-ca.crt</code> on this machine.")
+        verification = (f"Over SSH, your SSH login authenticates the machine. For other sources, confirm the fingerprint "
+                        f"with <code>{escaped_host_command}</code> over SSH or the host console.")
+    else:
+        heading = "Download, verify, and install with a script"
+        intro = ("For first enrollment, the script downloads the public certificate over HTTP and checks SHA-256 "
+                 "before installing. If the download fails, copy <code>/srv/basaltwater/web/basaltwater-ca.crt</code> "
+                 "through SSH and choose Local certificate file.")
+        verification = (f"Confirm the independently obtained fingerprint with <code>{escaped_host_command}</code> "
+                        f"over SSH or the host console.")
+    # Visitors reach the public page by name; it must not need a click to open.
+    disclosure = '<details class="trust-disclosure" open>' if public else '<details class="trust-disclosure">'
+    share = (f'<p class="trust-intro">Other devices can open these instructions without signing in at '
+             f'<a href="{html.escape(share_url, quote=True)}">{html.escape(share_url)}</a>.</p>' if share_url else "")
     return f'''<section aria-labelledby="trust-heading">
 <div class="section-heading"><div>
 {render_heading("Certificate trust", "certificate", heading_id="trust-heading")}</div>{PRESET_BUTTONS}</div>
-<details class="trust-disclosure"><summary><span><span class="trust-summary-label">Certificate trust</span>
+{disclosure}<summary><span><span class="trust-summary-label">Certificate trust</span>
 <span class="trust-summary-note">One-time setup for browsers and other devices</span></span></summary>
 <div class="trust-panel"><strong>Trust this machine on your device</strong>
-<p>Choose the operating system and shell on the computer where you will run the script. Install the public CA once for the panel, hosted sites, and managed HTTPS services.</p>
-<p>Confirm the independently obtained fingerprint with <code>{escaped_host_command}</code> over SSH or the host console. A fingerprint or script from a page opened past a certificate warning is not proof of authenticity.</p>
+<p>Choose the operating system on the computer where you will run the command. Install the public CA once for the panel, hosted sites, and managed HTTPS services.</p>
+<p>{verification} A fingerprint or script from a page opened past a certificate warning is not proof of authenticity.</p>
 <code class="fingerprint">SHA-256 {escaped_fingerprint}</code>
-<h3>Download, verify, and install with a script</h3>
-<p class="trust-intro">For first enrollment, the script downloads the public certificate over HTTP and checks SHA-256 before installing. If the download fails, copy <code>/srv/basaltwater/web/basaltwater-ca.crt</code> through SSH and choose Local certificate file.</p>
+<h3>{heading}</h3>
+<p class="trust-intro">{intro}</p>
 {scripts}
 <p class="trust-next"><strong>After installation:</strong> fully quit and reopen your browser or desktop client, then retry the server URL. If only one application still fails, check its separate certificate store.</p>
 <div class="trust-actions"><a class="trust-download" href="{trust_url}">Download VM CA certificate</a>{ip_download}</div>
+{share}
 <details><summary>Manual / GUI installation</summary>
 <ol class="trust-gui">
 <li>Get <code>basaltwater-ca.crt</code> using the HTTPS link on a device that already trusts the server, or copy it over SSH.</li>
@@ -127,6 +165,46 @@ basaltwater-web ca --json</code></pre>
 </ul></details>
 <p class="trust-intro">Transfer only the public certificate. Keep the CA private key on the VM.</p>
 </div></details></section>'''
+
+
+def _trust_options(manifest: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "fallback_ip": manifest.get("ca_fallback_ip", manifest.get("host")),
+        "ssh_host": manifest.get("ssh_host", manifest["host"]),
+        "proxmox": manifest["system_type"] == "server_proxmox",
+    }
+
+
+# Nginx serves this page without sign-in, including as the body of every 401.
+# It names only the host and public CA details, never the account or features.
+PUBLIC_TRUST_NAVIGATION = ((PUBLIC_TRUST_PATH, "Certificate trust", "trust"), ("/", "Sign in", None))
+
+
+def render_public_trust(state: WebPanelState) -> str:
+    """Render certificate enrollment for visitors who have not signed in."""
+    manifest = state.manifest
+    trust = state.certificate_trust()
+    if trust:
+        section = _render_certificate_trust(trust, **_trust_options(manifest), public=True)
+    else:
+        section = f'''<section aria-labelledby="trust-heading">
+<div class="section-heading"><div>
+{render_heading("Certificate trust", "certificate", heading_id="trust-heading")}</div></div>
+<div class="trust-panel-public"><strong>No enrollment details published</strong>
+<p>This machine does not publish a certificate for client installation. Ask its administrator how to trust its HTTPS certificate.</p></div></section>'''
+    host = html.escape(manifest["host"])
+    header = f'''<header class="dashboard-header"><div><p class="eyebrow">Basaltwater web panel</p><h1>Trust this machine</h1>
+<p>Install this machine's certificate once so browsers and tools trust the web panel and its sites without warnings. This page is public; the panel itself requires sign-in.</p>
+<dl class="meta"><div><dt>Host</dt><dd><code>{host}</code></dd></div></dl></div>
+<a class="refresh-link" href="/">Sign in</a></header>'''
+    return render_document(
+        title="Certificate trust",
+        style=PAGE_STYLE + CA_STYLE,
+        header=header,
+        content=section,
+        navigation=PUBLIC_TRUST_NAVIGATION,
+        footer='<footer><span>Certificate enrollment · no sign-in required</span><a href="/">Sign in to the web panel</a></footer>',
+    )
 
 
 def _render_event_history(rows: list[str]) -> str:
@@ -750,9 +828,11 @@ def render_page(state: WebPanelState, *, proxmox_query: ProxmoxQuery | None = No
 {render_heading("Proxmox overview", "dashboard", heading_id="proxmox-heading")}{inventory}</section>'''
     trust = state.certificate_trust()
     if trust:
-        trust_section = _render_certificate_trust(
-            trust, fallback_ip=manifest.get("ca_fallback_ip", manifest.get("host")),
-        )
+        panel_url = manifest.get("panel_url")
+        share_url = (panel_url.rstrip("/") + PUBLIC_TRUST_PATH
+                     if isinstance(panel_url, str) and urllib.parse.urlsplit(panel_url).scheme == "https" else None)
+        trust_section = _render_certificate_trust(trust, **_trust_options(manifest), ssh_username=manifest["username"],
+                                                  share_url=share_url)
     elif gateway_routes:
         trust_section = _render_certificate_trust({"status": "unknown"})
     else:

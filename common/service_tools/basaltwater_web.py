@@ -195,7 +195,17 @@ def _cached_parser(prog: str) -> argparse.ArgumentParser:
     doctor.add_argument("--json", action="store_true")
 
     ca = commands.add_parser("ca", help="Show the managed CA path and fingerprint")
-    ca.add_argument("--json", action="store_true")
+    ca_output = ca.add_mutually_exclusive_group()
+    ca_output.add_argument("--json", action="store_true")
+    # Match web_panel_ca_install without loading the panel renderer here.
+    ca_output.add_argument(
+        "--install-script", choices=("debian", "arch", "fedora", "macos", "windows"), metavar="PLATFORM",
+        help="Print an installer that embeds the CA, for: ssh -n HOST basaltwater-web ca --install-script PLATFORM | sh",
+    )
+    ca.add_argument(
+        "--browser", choices=("system", "chromium", "firefox"), default="system",
+        help="With --install-script on Linux, also enroll this browser's certificate store",
+    )
 
     forward = commands.add_parser("forward", help="Manage HTTPS loopback forwards")
     forward_commands = forward.add_subparsers(dest="forward_command", required=True)
@@ -1369,6 +1379,17 @@ def _diagnose_endpoint(
     else:
         print(f"{name}: VM HTTPS check returned {status} at {url}. Client device untested.")
     return 0 if not errors else 1
+
+
+def _print_ca_install_script(platform: str, browser: str) -> int:
+    """Write an installer for a client that reached this VM over SSH."""
+    from common.service_tools.web_panel_ca_install import read_certificate, ssh_install_script
+
+    ca_path = _load_policy().get("ca_certificate")
+    if not isinstance(ca_path, str):
+        raise RuntimeError("No VM-local CA is configured; this HTTPS endpoint needs no client certificate installation")
+    sys.stdout.write(ssh_install_script(read_certificate(ca_path), platform, browser))
+    return 0
 
 
 def _print_ca(as_json: bool) -> int:
@@ -2769,6 +2790,10 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "doctor":
             return _doctor(args.name, args.json)
         if args.command == "ca":
+            if args.install_script:
+                return _print_ca_install_script(args.install_script, args.browser)
+            if args.browser != "system":
+                raise ValueError("--browser applies only with --install-script")
             return _print_ca(args.json)
         if args.command == "forward":
             if args.forward_command == "add":

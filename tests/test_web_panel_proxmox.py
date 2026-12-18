@@ -88,6 +88,10 @@ class ProxmoxPanelSetupTest(unittest.TestCase):
             mocks["full_host"] = stack.enter_context(patch.object(tls, "configure_internal_web_host"))
             mocks["certificate"] = stack.enter_context(patch.object(tls, "configure_internal_web_tls",
                 return_value=("/etc/basaltwater/internal-web/server.crt", "/etc/basaltwater/internal-web/server.key", True, True)))
+            # Never read the CA published on the machine running the tests.
+            ca_directory = stack.enter_context(tempfile.TemporaryDirectory())
+            mocks["ca_download"] = os.path.join(ca_directory, "basaltwater-ca.crt")
+            stack.enter_context(patch.object(tls, "GODOT_WEB_CA_DOWNLOAD", mocks["ca_download"]))
             yield mocks
 
     def test_ssl_setup_uses_certificate_only_path_and_native_firewall(self) -> None:
@@ -106,6 +110,21 @@ class ProxmoxPanelSetupTest(unittest.TestCase):
         self.assertEqual(manifest["certificate_trust"], {
             "certificate": "/etc/basaltwater/internal-web/server.crt", "local_ca": True})
         self.assertEqual(manifest["panel_url"], "https://pve.example.test:9443/")
+
+    def test_ssl_setup_prints_the_published_ca_fingerprint_for_enrollment(self) -> None:
+        certificate = b"-----BEGIN CERTIFICATE-----\nZmljdGlvbmFs\n-----END CERTIFICATE-----\n"
+        for local_ca, published in ((True, True), (True, False), (False, True)):
+            with self.subTest(local_ca=local_ca, published=published), self.mock_configuration() as mocks:
+                mocks["certificate"].return_value = ("/etc/basaltwater/internal-web/server.crt",
+                                                     "/etc/basaltwater/internal-web/server.key", local_ca, False)
+                if published:
+                    with open(mocks["ca_download"], "wb") as handle:
+                        handle.write(certificate)
+                with redirect_stdout(io.StringIO()) as output:
+                    steps.configure_web_panel(config(web_panel_port=9443, enable_ssl=True))
+                line = f"  ✓ Web panel CA SHA-256: {hashlib.sha256(certificate).hexdigest()}\n"
+                self.assertEqual(line in output.getvalue(), local_ca and published)
+                self.assertEqual("Web panel CA SHA-256" in output.getvalue(), local_ca and published)
 
     def test_certificate_renewal_reloads_an_unchanged_validated_site(self) -> None:
         write_site = steps._write_nginx_site
@@ -379,7 +398,10 @@ class ProxmoxPanelTrustTest(unittest.TestCase):
         self.assertIn("listen 9443 ssl;", nginx)
         self.assertNotIn("listen 8443", nginx)
         self.assertEqual(nginx.count("location = /basaltwater-ca.crt"), 2)
-        self.assertEqual(nginx.count("limit_except GET { deny all; }"), 2)
+        # The two certificate routes plus the public trust page and its icon.
+        self.assertEqual(nginx.count("limit_except GET { deny all; }"), 4)
+        http_server = nginx[nginx.index("listen 8442;"):nginx.index("listen 9443 ssl;")]
+        self.assertNotIn("/trust", http_server)
         self.assertNotIn("/etc/pve", nginx)
 
 

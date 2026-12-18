@@ -184,10 +184,27 @@ certificate-only CA enrollment and download listener on port 8442. Port 8442
 serves the public CA certificate; it is not an ACME issuance listener on port
 80, and the panel does not use the shared web origin on port 8443. The panel
 shows the CA fingerprint, which can be checked on the host with
-`sudo sha256sum /srv/basaltwater/web/basaltwater-ca.crt`. The Proxmox TLS path
-sets up Nginx and OpenSSL and creates or reuses the panel certificate without
-installing the `basaltwater-web` publisher/control helper, its web policy, or
-NSS trust.
+`sudo sha256sum /srv/basaltwater/web/basaltwater-ca.crt`. Clients with root
+SSH access can enroll by running
+`python3 -I /opt/basaltwater/common/service_tools/web_panel_ca_install.py`
+over SSH, as [Install over SSH](client-ca-trust.md#install-over-ssh) shows.
+The Proxmox TLS path sets up Nginx and OpenSSL and creates or reuses the panel
+certificate without installing the `basaltwater-web` publisher/control helper,
+its web policy, or NSS trust.
+
+With panel TLS, `/trust` and `/favicon.svg` are the only paths served without
+sign-in. `/trust` is the [public certificate trust
+page](client-ca-trust.md#open-the-public-trust-page). For these paths Nginx:
+
+- accepts only GET and HEAD
+- applies the sign-in rate limit
+- drops query strings
+- clears the identity and `Authorization` headers before proxying
+
+Every Basic Auth `401` response carries the trust page as its body. The page
+shows the host name, the SSH address setup used and the CA fingerprint. It
+never shows account names or panel data. Port 8442 does not serve the page,
+and an HTTP panel keeps every path behind sign-in.
 
 For Proxmox, setup prepends native node-level TCP `ACCEPT` rules for the
 selected panel port and, with TLS, port 8442. Rules use the selected access

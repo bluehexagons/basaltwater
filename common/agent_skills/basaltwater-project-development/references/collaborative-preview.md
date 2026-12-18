@@ -99,8 +99,10 @@ An HTTP service check alone does not exercise Chrome.
 trust store. Client enrollment only helps a desktop-hosted browser. For a
 managed gateway URL, if the user wants client trust restored, run
 `basaltwater-web ca` and provide the public certificate URL and SHA-256
-fingerprint. Use a trusted transfer path if the untrusted URL cannot deliver
-its own certificate. Keep the CA private key on the gateway. Follow the
+fingerprint. If the user's device can SSH to the VM, offer
+`ssh -n USER@VM basaltwater-web ca --install-script PLATFORM | sh` for them to
+run there. Otherwise use a trusted transfer path if the untrusted URL cannot
+deliver its own certificate. Keep the CA private key on the gateway. Follow the
 [client CA guide](https://github.com/bluehexagons/basaltwater/blob/main/docs/services/client-ca-trust.md)
 for enrollment. For other origins, follow their trust procedure on the
 affected browser host. Keep TLS verification enabled and continue other checks

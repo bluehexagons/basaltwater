@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import grp
+import hashlib
 import os
 import pwd
 import re
@@ -12,7 +13,7 @@ import tempfile
 import time
 from typing import Any
 
-from common.service_tools.web_panel_ca_install import certificate_download_ip
+from common.service_tools.web_panel_ca_install import PUBLIC_TRUST_PATH, certificate_download_ip, ssh_target_host
 from common.service_tools.web_panel_features import AGENT_TOOLS as PANEL_AGENT_TOOLS
 from common.web_panel_events import (
     WEB_PANEL_AUDIT_DIR,
@@ -265,6 +266,9 @@ def build_web_panel_manifest(
             "guacamole": config.guacamole is True,
         },
     }
+    # Setup reached the machine at config.host, so prefer it for SSH enrollment.
+    if ssh_host := ssh_target_host(config.host, host):
+        manifest["ssh_host"] = ssh_host
     if config.web_panel_port is not None:
         scheme = "https" if config.enable_ssl else "http"
         manifest["panel_url"] = _http_url(host, config.web_panel_port, scheme)
@@ -311,8 +315,35 @@ def render_web_panel_nginx(
     server_names = " ".join(_url_host(identity) for identity in identities)
     ca_download = ""
     ca_tls_location = ""
+    public_trust = ""
     if ssl:
         from common.godot_web_steps import GODOT_WEB_CA_DOWNLOAD
+
+        # Certificate enrollment must work before sign-in, so each Basic-Auth
+        # 401 carries the public trust page as its body. Only these exact paths
+        # skip authentication; the rewrite drops query strings, and the empty
+        # identity headers keep the backend from treating them as signed in.
+        public_locations = "".join(f"""
+    location = {path} {{
+        auth_basic off;
+        limit_except GET {{ deny all; }}
+        limit_req zone=basaltwater_web_panel_auth burst=10 nodelay;
+        limit_req_status 429;
+        rewrite ^ {path}? break;
+        proxy_pass http://unix:{WEB_PANEL_SOCKET};
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Basaltwater-User "";
+        proxy_set_header Authorization "";
+        proxy_connect_timeout 5s;
+        proxy_read_timeout 10s;
+        proxy_send_timeout 10s;
+    }}
+""" for path in (PUBLIC_TRUST_PATH, "/favicon.svg"))
+        public_trust = f"""
+    error_page 401 {PUBLIC_TRUST_PATH};
+{public_locations}"""
 
         if ca_https_download:
             ca_tls_location = f"""
@@ -467,6 +498,7 @@ server {{
     auth_basic "basaltwater web panel";
     auth_basic_user_file {WEB_PANEL_AUTH_FILE};
     client_max_body_size 32k;
+{public_trust}
 {ingest_location}
 {desktop_location}
 {registration_location}
@@ -1344,11 +1376,12 @@ def configure_web_panel(config: SetupConfig) -> None:
     cert_path = None
     key_path = None
     tls_changed = False
+    local_ca = False
     if config.enable_ssl:
         if config.system_type == "server_proxmox":
-            cert_path, key_path, _local_ca, tls_changed = configure_internal_web_tls(identities)
+            cert_path, key_path, local_ca, tls_changed = configure_internal_web_tls(identities)
         else:
-            _base_url, _local_ca, cert_path, key_path, tls_changed = configure_internal_web_host(
+            _base_url, local_ca, cert_path, key_path, tls_changed = configure_internal_web_host(
                 identities,
                 [config.username],
                 config.effective_access_sources(),
@@ -1366,7 +1399,7 @@ def configure_web_panel(config: SetupConfig) -> None:
             _install_ingest_token(True, account.pw_gid)
         manifest = build_web_panel_manifest(config, identities)
         if config.system_type == "server_proxmox" and config.enable_ssl:
-            manifest["certificate_trust"] = {"certificate": cert_path, "local_ca": _local_ca}
+            manifest["certificate_trust"] = {"certificate": cert_path, "local_ca": local_ca}
         os.makedirs(WEB_PANEL_CONFIG_DIR, mode=0o750, exist_ok=True)
         write_json_atomic(WEB_PANEL_MANIFEST, manifest, mode=0o644, sort_keys=True)
         _configure_audit_exporter(account.pw_gid)
@@ -1433,6 +1466,15 @@ def configure_web_panel(config: SetupConfig) -> None:
         "  ✓ Web panel: "
         + _http_url(host, config.web_panel_port, scheme)
     )
+    if local_ca:
+        from common.godot_web_steps import GODOT_WEB_CA_DOWNLOAD
+
+        # Setup output is a trusted channel; the summary repeats this for enrollment.
+        try:
+            with open(GODOT_WEB_CA_DOWNLOAD, "rb") as file_obj:
+                print(f"  ✓ Web panel CA SHA-256: {hashlib.sha256(file_obj.read()).hexdigest()}")
+        except OSError:
+            pass
     if config.web_panel_notification_ingest is True:
         print(
             "  ✓ Notification ingest: "

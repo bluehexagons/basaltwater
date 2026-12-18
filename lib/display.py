@@ -92,6 +92,29 @@ def print_rdp_info(config: SetupConfig) -> None:
         print(f"  Client: Remmina, Microsoft Remote Desktop")
 
 
+def _certificate_trust_lines(
+    config: SetupConfig, panel_url: str, fingerprint: str,
+) -> list[tuple[str, str, str | None]]:
+    """Describe VM-local CA enrollment; setup output is already a trusted channel."""
+
+    from common.service_tools.web_panel_ca_install import (
+        PUBLIC_TRUST_PATH, local_install_platform, ssh_install_command, ssh_target_host,
+    )
+
+    lines: list[tuple[str, str, str | None]] = [
+        ("Certificate trust", panel_url.rstrip("/") + PUBLIC_TRUST_PATH, "install steps for any device; no sign-in"),
+        ("Web panel CA", f"SHA-256 {fingerprint}", "compare before trusting the certificate"),
+    ]
+    platform = local_install_platform()
+    host = ssh_target_host(config.host)
+    if platform and host:
+        proxmox = config.system_type == "server_proxmox"
+        command = ssh_install_command(host, platform, username=config.username, proxmox=proxmox)
+        note = "installs the CA on this computer over SSH" + (" (PowerShell)" if platform == "windows" else "")
+        lines.append(("Trust this computer", command, note))
+    return lines
+
+
 def print_service_access_summary(
     config: SetupConfig,
     *,
@@ -122,6 +145,9 @@ def print_service_access_summary(
                     "sign in with the setup username",
                 )
             )
+        fingerprint = access_details.get("web-panel-ca-sha256")
+        if panel_url and fingerprint:
+            lines.extend(_certificate_trust_lines(config, panel_url, fingerprint))
 
     if config.system_type == "server_web":
         lines.append(
@@ -291,6 +317,9 @@ def print_service_access_summary(
         "Privilege approvals",
         "Web server",
         "Web panel",
+        "Certificate trust",
+        "Web panel CA",
+        "Trust this computer",
         "Godot web exports",
         "Gogs web",
         "HomeBox",

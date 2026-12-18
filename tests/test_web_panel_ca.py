@@ -6,6 +6,7 @@ import os
 import base64
 import hashlib
 import json
+import re
 import shutil
 import ssl
 import subprocess
@@ -35,6 +36,7 @@ class ScriptTemplates(HTMLParser):
         self.scripts = {}
         self.browser_scripts = {}
         self.presets = []
+        self.dataset = {}
         self.current = None
         self.fallback_scripts = []
         self.fallback_depth = 0
@@ -51,6 +53,13 @@ class ScriptTemplates(HTMLParser):
         if tag == "code" and self.in_fallback_pre:
             self.in_fallback_code = True
             self.fallback_scripts.append("")
+        if "data-trust-installer" in attrs:
+            self.dataset = {
+                "".join(part if index == 0 else part.capitalize()
+                        for index, part in enumerate(name.removeprefix("data-").split("-"))): value
+                for name, value in attrs.items()
+                if name.startswith("data-trust-") and name != "data-trust-installer"
+            }
         if tag == "button" and "data-trust-preset" in attrs:
             self.presets.append(attrs["data-trust-preset"])
         if tag == "template":
@@ -75,6 +84,67 @@ class ScriptTemplates(HTMLParser):
             self.in_fallback_pre = False
         if tag == "template":
             self.current = None
+
+
+PICKER_HARNESS = r'''
+const assert = require('node:assert/strict');
+class HTMLElement {
+  hidden = true;
+  textContent = '';
+  listeners = {};
+  addEventListener(name, callback) { this.listeners[name] = callback; }
+}
+class HTMLSelectElement extends HTMLElement {
+  value = '';
+  get selectedOptions() { return [{textContent: this.value}]; }
+}
+class HTMLTextAreaElement extends HTMLElement {
+  value = '';
+  classes = new Set();
+  classList = {toggle: (name, on) => on ? this.classes.add(name) : this.classes.delete(name)};
+  focus() { this.focused = true; }
+  select() { this.selected = true; }
+}
+Object.assign(globalThis, {HTMLElement, HTMLSelectElement, HTMLTextAreaElement});
+const selectNames = ['platform', 'shell', 'browser', 'method'];
+const names = ['platform','shell','browser','method','output','status','title','method-note','copy','controls','selected','fallback'];
+const elements = Object.fromEntries(names.map(name => {
+  const Element = selectNames.includes(name) ? HTMLSelectElement : name === 'output' ? HTMLTextAreaElement : HTMLElement;
+  return ['[data-trust-' + name + ']', new Element()];
+}));
+const platform = elements['[data-trust-platform]']; platform.value = 'debian';
+const shell = elements['[data-trust-shell]']; shell.value = 'posix';
+const method = elements['[data-trust-method]']; method.value = INITIAL_METHOD;
+const browser = elements['[data-trust-browser]']; browser.value = 'system';
+const shellLabel = new HTMLElement(); shell.closest = () => shellLabel;
+const browserLabel = new HTMLElement(); browser.closest = () => browserLabel;
+const details = {open: false};
+const panel = Object.assign(new HTMLElement(), {
+  dataset: PANEL_DATASET, querySelector: name => elements[name],
+  querySelectorAll: () => TEMPLATES, closest: () => details
+});
+const presets = PRESETS.map(value => {
+  const button = new HTMLElement(); button.dataset = {trustPreset: value}; return button;
+});
+const presetGroup = new HTMLElement();
+globalThis.document = {querySelector: () => panel, querySelectorAll: name => name === '[data-trust-preset]' ? presets : [presetGroup]};
+const listeners = {};
+globalThis.window = {addEventListener: (name, callback) => listeners[name] = callback};
+globalThis.location = {hash: '#trust'};
+let clipboardText = '';
+Object.defineProperty(globalThis, 'navigator', {value: {platform: 'Linux', clipboard: {
+  writeText: async text => { clipboardText = text; }
+}}, configurable: true});
+UI_SCRIPT
+(async () => {
+  const output = elements['[data-trust-output]'];
+  const status = elements['[data-trust-status]'];
+  const copy = elements['[data-trust-copy]'];
+  const note = elements['[data-trust-method-note]'];
+TEST_BODY
+})().catch(error => { console.error(error); process.exitCode = 1; });
+'''
+PICKER_PLACEHOLDERS = re.compile(r"\b(TEMPLATES|PRESETS|PANEL_DATASET|INITIAL_METHOD|UI_SCRIPT|TEST_BODY)\b")
 
 
 class TestCertificateDownloadTrust(unittest.TestCase):
@@ -596,66 +666,24 @@ exit "$TRUST_TEST_INSTALL_EXIT"'''),
         self.assertIn("fish (CachyOS default)", rendered)
         self.assertNotIn("<summary>Download, verify", rendered)
 
+    def _run_picker(self, markup, body, *, method="http"):
+        """Run the picker script against a DOM stub built from rendered markup."""
+        parsed = ScriptTemplates(markup)
+        templates = [{"dataset": {"platform": key[0], "method": key[1], "shell": key[2], "browser": key[3]},
+                      "content": {"textContent": script}} for key, script in parsed.browser_scripts.items()]
+        values = {"TEMPLATES": json.dumps(templates), "PRESETS": json.dumps(ScriptTemplates(PRESET_BUTTONS).presets),
+                  "PANEL_DATASET": json.dumps(parsed.dataset), "INITIAL_METHOD": json.dumps(method),
+                  "UI_SCRIPT": SCRIPT, "TEST_BODY": body}
+        # One pass keeps substituted scripts from being read as placeholders.
+        harness = PICKER_PLACEHOLDERS.sub(lambda match: values[match.group(1)], PICKER_HARNESS)
+        result = subprocess.run(["node", "-"], input=harness, text=True, capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     @unittest.skipUnless(shutil.which("node"), "Node.js required for UI behavior checks")
     def test_picker_shell_switching_copy_and_clipboard_failure(self):
-        scripts = ScriptTemplates(_certificate_scripts(
+        self._run_picker(_certificate_scripts(
             "a" * 64, "https://example.test:8443/basaltwater-ca.crt", fallback_ip="192.0.2.8",
-        )).browser_scripts
-        templates = [{"dataset": {"platform": key[0], "method": key[1], "shell": key[2], "browser": key[3]},
-                      "content": {"textContent": script}} for key, script in scripts.items()]
-        harness = r'''
-const assert = require('node:assert/strict');
-class HTMLElement {
-  hidden = true;
-  textContent = '';
-  listeners = {};
-  addEventListener(name, callback) { this.listeners[name] = callback; }
-}
-class HTMLSelectElement extends HTMLElement {
-  value = '';
-  get selectedOptions() { return [{textContent: this.value}]; }
-}
-class HTMLTextAreaElement extends HTMLElement {
-  value = '';
-  focus() { this.focused = true; }
-  select() { this.selected = true; }
-}
-Object.assign(globalThis, {HTMLElement, HTMLSelectElement, HTMLTextAreaElement});
-const selectNames = ['platform', 'shell', 'browser', 'method'];
-const names = ['platform','shell','browser','method','output','status','title','method-note','copy','controls','selected','fallback'];
-const elements = Object.fromEntries(names.map(name => {
-  const Element = selectNames.includes(name) ? HTMLSelectElement : name === 'output' ? HTMLTextAreaElement : HTMLElement;
-  return ['[data-trust-' + name + ']', new Element()];
-}));
-const platform = elements['[data-trust-platform]']; platform.value = 'debian';
-const shell = elements['[data-trust-shell]']; shell.value = 'posix';
-const method = elements['[data-trust-method]']; method.value = 'http';
-const browser = elements['[data-trust-browser]']; browser.value = 'system';
-const shellLabel = new HTMLElement(); shell.closest = () => shellLabel;
-const browserLabel = new HTMLElement(); browser.closest = () => browserLabel;
-const details = {open: false};
-const panel = Object.assign(new HTMLElement(), {
-  dataset: {trustIpFallback: 'true'}, querySelector: name => elements[name],
-  querySelectorAll: () => TEMPLATES, closest: () => details
-});
-const presets = PRESETS.map(value => {
-  const button = new HTMLElement(); button.dataset = {trustPreset: value}; return button;
-});
-const presetGroup = new HTMLElement();
-globalThis.document = {querySelector: () => panel, querySelectorAll: name => name === '[data-trust-preset]' ? presets : [presetGroup]};
-const listeners = {};
-globalThis.window = {addEventListener: (name, callback) => listeners[name] = callback};
-globalThis.location = {hash: '#trust'};
-let clipboardText = '';
-Object.defineProperty(globalThis, 'navigator', {value: {platform: 'Linux', clipboard: {
-  writeText: async text => { clipboardText = text; }
-}}, configurable: true});
-UI_SCRIPT
-(async () => {
-  const output = elements['[data-trust-output]'];
-  const status = elements['[data-trust-status]'];
-  const copy = elements['[data-trust-copy]'];
-  const note = elements['[data-trust-method-note]'];
+        ), r'''
   assert.equal(details.open, true);
   assert.equal(elements['[data-trust-controls]'].hidden, false);
   assert.equal(elements['[data-trust-fallback]'].hidden, true);
@@ -700,8 +728,47 @@ UI_SCRIPT
   assert.ok(output.value.includes('shasum -a 256'));
   platform.value = 'debian'; platform.listeners.change();
   assert.equal(browserLabel.hidden, false);
-})().catch(error => { console.error(error); process.exitCode = 1; });
-'''
-        result = subprocess.run(["node", "-"], input=harness.replace("TEMPLATES", json.dumps(templates)).replace("PRESETS", json.dumps(ScriptTemplates(PRESET_BUTTONS).presets)).replace("UI_SCRIPT", SCRIPT),
-                                text=True, capture_output=True, timeout=10)
-        self.assertEqual(result.returncode, 0, result.stderr)
+''')
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js required for UI behavior checks")
+    def test_picker_ssh_command_hides_shell_and_names_the_placeholder(self):
+        self._run_picker(_certificate_scripts(
+            "a" * 64, "https://example.test:8443/basaltwater-ca.crt", fallback_ip="192.0.2.8",
+            ssh_host="vm.example.test",
+        ), r'''
+  assert.equal(output.value, 'ssh -n USER@vm.example.test basaltwater-web ca --install-script debian | sh');
+  assert.equal(shellLabel.hidden, true); assert.equal(browserLabel.hidden, false);
+  assert.ok(output.classes.has('trust-command'));
+  assert.equal(copy.textContent, 'Copy command');
+  assert.equal(elements['[data-trust-title]'].textContent, 'debian · system');
+  assert.match(note.textContent, /SSH login authenticates the machine/);
+  assert.match(note.textContent, /Replace USER with your SSH user name/);
+  assert.doesNotMatch(note.textContent, /retries using the server IP/);
+  await copy.listeners.click(); assert.equal(clipboardText, output.value);
+  assert.match(status.textContent, /^Command copied/);
+  platform.value = 'arch'; platform.listeners.change();
+  assert.equal(shell.value, 'fish'); assert.equal(shellLabel.hidden, true);
+  browser.value = 'firefox'; browser.listeners.change();
+  assert.match(output.value, /--install-script arch --browser firefox \| sh$/);
+  platform.value = 'windows'; platform.listeners.change();
+  assert.match(output.value, /--install-script windows \| Out-String \| Invoke-Expression$/);
+  assert.equal(browserLabel.hidden, true);
+  navigator.clipboard.writeText = async () => { throw Error('clipboard blocked'); };
+  await copy.listeners.click(); assert.match(status.textContent, /^Command selected/);
+  platform.value = 'debian'; platform.listeners.change();
+  method.value = 'http'; method.listeners.change();
+  assert.equal(shellLabel.hidden, false); assert.ok(!output.classes.has('trust-command'));
+  assert.equal(copy.textContent, 'Copy script');
+  assert.match(note.textContent, /retries using the server IP/);
+  assert.doesNotMatch(note.textContent, /Replace USER/);
+''', method="ssh")
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js required for UI behavior checks")
+    def test_picker_ssh_command_for_a_known_account_needs_no_placeholder_note(self):
+        self._run_picker(_certificate_scripts(
+            "a" * 64, "https://example.test:8443/basaltwater-ca.crt", ssh_host="vm.example.test",
+            ssh_username="dev",
+        ), r'''
+  assert.equal(output.value, 'ssh -n dev@vm.example.test basaltwater-web ca --install-script debian | sh');
+  assert.doesNotMatch(note.textContent, /Replace USER/);
+''', method="ssh")

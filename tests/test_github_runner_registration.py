@@ -219,6 +219,7 @@ class RegistrationUnitTests(unittest.TestCase):
                     stack.enter_context(patch.object(panel_setup, "is_dry_run", return_value=False))
                     stack.enter_context(patch("common.godot_web_steps.discover_local_web_identities", return_value=[]))
                     stack.enter_context(patch("common.godot_web_steps.configure_internal_web_host", return_value=("https://host", "/ca", "/cert", "/key", False)))
+                    stack.enter_context(patch("common.godot_web_steps.GODOT_WEB_CA_DOWNLOAD", os.path.join(temporary, "basaltwater-ca.crt")))
                     stack.enter_context(patch.object(panel_setup, "_install_auth_file", return_value=(False, None)))
                     stack.enter_context(patch.object(panel_setup, "_ensure_web_panel_service_account", return_value=account))
                     nginx = stack.enter_context(patch.object(panel_setup, "_write_nginx_site"))

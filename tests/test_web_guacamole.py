@@ -88,7 +88,9 @@ class ConfigurationTests(unittest.TestCase):
         self.assertIn("if=$basaltwater_web_panel_auth_failure", nginx)
         self.assertNotIn("access_log off", nginx)
         self.assertIn("/run/basaltwater-guacamole/http.sock", nginx)
-        self.assertNotIn("auth_basic off", nginx)
+        # Only the exact public trust page and its icon skip sign-in.
+        self.assertEqual(nginx.count("auth_basic off"), 2)
+        self.assertNotIn("auth_basic off", nginx[nginx.index("location ~ ^/(desktop|console)/"):])
         self.assertNotIn("/desktop/", render_web_panel_nginx(["desktop-vm"], 80))
         with self.assertRaises(ValueError):
             render_web_panel_nginx(["desktop-vm"], 80, guacamole=True)

@@ -92,14 +92,106 @@ intentionally private. Keep that directory private and never expose or copy
 before generating a replacement, because replacing the CA invalidates
 existing client enrollment.
 
+## Install over SSH
+
+If the client can already SSH to the VM, one command enrolls it. Run it in a
+terminal on the client. Replace `USER@VM` with your SSH login and `debian`
+with the client's platform: `debian`, `arch`, `fedora` or `macos`.
+
+```bash
+ssh -n USER@VM basaltwater-web ca --install-script debian | sh
+```
+
+In Windows PowerShell, run:
+
+```powershell
+ssh -n USER@VM basaltwater-web ca --install-script windows | Out-String | Invoke-Expression
+```
+
+On a Linux client, add `--browser chromium` or `--browser firefox` before the
+`|` to enroll that browser's store as well. The
+[browser notes](#install-with-a-web-panel-script) below apply. `--browser`
+is rejected without `--install-script`.
+
+SSH authenticates the VM with its host key, so you do not need to check a
+fingerprint yourself. Confirm that `USER@VM` names the machine you set up and
+that SSH reported no changed host key. The VM prints an installer that embeds
+its public CA and the file's SHA-256. The installer writes the file, checks
+the hash and installs it with the same commands as the web panel scripts.
+
+- Linux and macOS installers prompt for your `sudo` password.
+- On Windows, the installer adds the CA to the current user's **Trusted Root
+  Certification Authorities** store and Windows asks you to confirm.
+- The installer is a single block, so a connection that drops partway runs
+  nothing.
+- `-n` stops `ssh` reading the terminal, which leaves the terminal free for
+  the `sudo` prompt.
+- `| sh` also works in fish.
+
+To read the installer before running it, save it first:
+
+```bash
+ssh -n USER@VM basaltwater-web ca --install-script debian > basaltwater-ca-install.sh
+sh basaltwater-ca-install.sh
+```
+
+If the VM's HTTPS certificate is publicly trusted, the command says that no
+installation is needed and prints no script.
+
+A Proxmox host with the HTTPS panel has no `basaltwater-web` command. Run the
+installed module as `root` instead:
+
+```bash
+ssh -n root@PVE python3 -I /opt/basaltwater/common/service_tools/web_panel_ca_install.py --install-script debian | sh
+```
+
+When setup from a controller enables the HTTPS web panel with a VM-local CA,
+the access summary lists three entries:
+
+- **Certificate trust**: the public trust page.
+- **Web panel CA**: the CA file's SHA-256.
+- **Trust this computer**: the SSH command for the controller's platform.
+
+Setup output arrives over the setup SSH connection, so these values are
+already authenticated.
+
+## Open the public trust page
+
+An HTTPS web panel serves enrollment instructions at `/trust` on its own port,
+for example `https://VM/trust` or `https://VM:9443/trust`, without sign-in.
+A cancelled or failed sign-in returns the same page as the body of its `401`
+response. A device that cannot sign in yet still sees how to trust the
+machine. Under **Certificate trust**, the signed-in panel links to this page so
+you can open it on another device.
+
+The page shows:
+
+- the host name
+- the CA file's SHA-256
+- the SSH command, with `USER` in place of your SSH user name (`root` on
+  Proxmox)
+- the HTTP, HTTPS and local-file scripts
+
+It shows no account names or other panel data.
+
+On a device that does not trust the CA yet, you reach the page past a
+certificate warning, so its contents do not prove authenticity. Use the SSH
+command, or confirm the fingerprint over SSH or the host console before you
+run another script.
+
+When the host's certificate checks fail, the page shows no instructions and
+directs you to the administrator. Port 8442 continues to serve only the
+certificate file. An HTTP panel has no public trust page.
+
 ## Obtain and verify the public certificate
 
 On a device that already trusts the server, use the HTTPS URL from
 `basaltwater-web ca` or **Download VM CA certificate** in the panel. If the
 name does not resolve, use **Download via server IP** when it is available.
-For a new device, copy the certificate over your existing SSH connection.
-Run this on the client and replace `USER@VM` with the SSH login you already
-use. Use the VM's IP if the client cannot resolve its name.
+For a new device, [install over SSH](#install-over-ssh) or copy the
+certificate over your existing SSH connection. To copy it, run this on the
+client and replace `USER@VM` with the SSH login you already use. Use the VM's
+IP if the client cannot resolve its name.
 
 ```bash
 scp USER@VM:/srv/basaltwater/web/basaltwater-ca.crt .
@@ -129,14 +221,16 @@ certificate source you chose.
 
 | Certificate source | When to use it |
 | --- | --- |
+| Over SSH · recommended | The client can SSH to the machine. The panel shows the [SSH command](#install-over-ssh). It names the setup user when you are signed in and `USER` on the public page; on Proxmox both use `root`. |
 | First enrollment · HTTP + SHA-256 | The client can reach TCP port 8442 and you have independently confirmed the script's expected hash. |
 | Already trusted · HTTPS | The client's terminal already trusts the HTTPS endpoint, for example after installing system trust on a Linux client that still needs browser trust. |
 | Local certificate file | You already have the public file. Run the script in its folder or set `certificate_file` in Bash or `$CertificateFile` in PowerShell to its path. |
 
-Use **Copy script** and paste it into the selected shell. The fish examples
-invoke Bash. With JavaScript disabled, expand **First enrollment over HTTP**
-or **Install from a local certificate file** and select your platform. If
-you used the HTTPS link to get the file, use the local file script.
+Use **Copy command** or **Copy script** and paste it into the selected shell.
+The fish examples invoke Bash. With JavaScript disabled, **Install over SSH
+(recommended)** is open. You can also expand **First enrollment over HTTP** or
+**Install from a local certificate file** and select your platform. If you
+used the HTTPS link to get the file, use the local file script.
 
 **First enrollment · HTTP + SHA-256** downloads only the public CA through
 `http://VM:8442/basaltwater-ca.crt`. HTTPS panel setup installs this

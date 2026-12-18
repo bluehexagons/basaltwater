@@ -71,7 +71,7 @@ NAVIGATION_ICONS = {
     "Dashboard": "dashboard", "Agents": "agents", "Agent tools": "agent-tools",
     "Desktop": "web-services", "Console": "diagnostics",
     "Web services": "web-services", "System audit log": "security",
-    "Notifications": "notifications", "Access": "access", "Admin controls": "admin",
+    "Notifications": "notifications", "Access": "access", "Sign in": "access", "Admin controls": "admin",
     "Git & credentials": "access",
     "Shares & Data": "storage",
     "Publishing": "export",
@@ -97,6 +97,7 @@ PAGE_ICONS = {
     "headscale": "security",
     "desktop": "web-services", "console": "diagnostics",
     "maintenance-agent": "maintenance", "agent-inbox": "notifications",
+    "trust": "certificate",
 }
 
 # Small repeating tiles; no raster, external resource, filter or embedded data.

@@ -37,6 +37,18 @@ networks. With `--ssl`, the panel uses a suitable existing certificate or the
 managed VM CA. For a client that needs the VM CA, enroll it before the first
 HTTPS sign-in.
 
+On a computer that can SSH to the VM, run the **Trust this computer** command
+if the setup summary lists one. Otherwise, run [the SSH
+installer](client-ca-trust.md#install-over-ssh) for the client's platform:
+
+```bash
+ssh -n agent@192.168.1.50 basaltwater-web ca --install-script debian | sh
+```
+
+Other devices can open `/trust` on the panel's HTTPS port without signing in.
+That page shows the same choices; a failed sign-in shows it too. To enroll
+manually instead:
+
 1. On the server console or through an existing trusted SSH connection, run
    `sha256sum /srv/basaltwater/web/basaltwater-ca.crt`.
 2. Copy that public file to the client over SSH. Use the server's IP for SSH

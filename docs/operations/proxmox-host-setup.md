@@ -93,6 +93,19 @@ trust](../services/client-ca-trust.md). This Proxmox TLS path does not install
 or configure the `basaltwater-web` publisher/control helper, its web policy,
 or NSS trust.
 
+A client with root SSH access can [install the CA over
+SSH](../services/client-ca-trust.md#install-over-ssh) in one command:
+
+```bash
+ssh -n root@10.0.0.10 python3 -I /opt/basaltwater/common/service_tools/web_panel_ca_install.py --install-script debian | sh
+```
+
+For other clients, replace `debian` with `arch`, `fedora` or `macos`. In
+PowerShell, use `--install-script windows` and pipe the output to
+`Out-String | Invoke-Expression`. Setup's access summary prints this command
+for the controller. The panel also serves its enrollment instructions without
+sign-in at `/trust` on its HTTPS port.
+
 Setup prepends native Proxmox node-level `ACCEPT` rules for TCP traffic to the
 selected panel port and, with TLS, port 8442. The rules allow only those ports
 and the selected sources (`--access-source` or `--lan-access`); without a

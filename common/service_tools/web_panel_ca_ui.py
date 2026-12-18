@@ -27,12 +27,14 @@ STYLE = """
   padding: 14px; border: 1px solid var(--line); border-radius: 8px; resize: vertical;
   background: var(--bg); color: var(--text); font: .8rem/1.6 "DejaVu Sans Mono", monospace;
   white-space: pre; overflow: auto; }
+.trust-script-output.trust-command { height: 7rem; white-space: pre-wrap; overflow-wrap: anywhere; }
 .trust-copy-status { min-height: 1.5em; color: var(--muted); font-size: .85rem; margin: 0; }
 .trust-next { padding: 12px 14px; border-left: 3px solid var(--sea); background: var(--sea-soft); }
 [hidden] { display: none !important; }
 @media (max-width: 650px) { .trust-picker { grid-template-columns: 1fr; gap: 12px; }
   .trust-script-head { align-items: stretch; flex-direction: column; }
-  .trust-script-output { height: 22rem; } }
+  .trust-script-output { height: 22rem; }
+  .trust-script-output.trust-command { height: 9rem; } }
 """.strip()
 
 SCRIPT = script("certificates.js")
