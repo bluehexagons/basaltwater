@@ -47,6 +47,10 @@ _SUPPORTED_COMPONENT_TYPES = frozenset({"static", "service"})
 _SYSTEMD_PATH_META = frozenset("%$'\"\\{}")
 
 
+class RuntimeNotApprovedError(PermissionError):
+    """A service's runtime settings differ from its application grant."""
+
+
 def _record(value: object, fields: set[str], where: str) -> dict[str, Any]:
     if not isinstance(value, Mapping):
         raise ValueError(f"{where}: expected an object")
@@ -180,8 +184,8 @@ def parse_target_policy(value: object) -> dict[str, Any]:
     roots: list[tuple[str, str]] = []
     identity_fragments: dict[str, str] = {}
     routes: dict[tuple[str, str], tuple[str, str]] = {}
-    udp_owners: set[int] = set()
-    fixed_ports: set[int] = set()
+    udp_owners: dict[int, str] = {}
+    fixed_ports: dict[int, str] = {}
 
     for application in sorted(application_names):
         grant = _record(
@@ -255,15 +259,24 @@ def parse_target_policy(value: object) -> dict[str, Any]:
         for name in sorted(component_names):
             route = _route(components_value[name], f"Component {name!r}")
             runtime = route.get("runtime", {})
+            owner = f"{application}/{name}"
             for listener in runtime.get("public_udp", []):
-                if listener["port"] in udp_owners:
-                    raise ValueError("Target policy contains conflicting public UDP ports")
-                udp_owners.add(listener["port"])
+                udp_port = listener["port"]
+                if udp_port in udp_owners:
+                    raise ValueError(
+                        f"Target policy contains conflicting public UDP ports: {udp_port} is declared by "
+                        f"{udp_owners[udp_port]!r} and {owner!r}. Only one service on a host can own it; "
+                        "remove the listener from one manifest or deploy a revision without it."
+                    )
+                udp_owners[udp_port] = owner
             port = runtime.get("port", "auto")
             if port != "auto":
                 if port in fixed_ports:
-                    raise ValueError("Target policy contains conflicting fixed service ports")
-                fixed_ports.add(port)
+                    raise ValueError(
+                        f"Target policy contains conflicting fixed service ports: {port} is declared by "
+                        f"{fixed_ports[port]!r} and {owner!r}. Change one port or use \"auto\"."
+                    )
+                fixed_ports[port] = owner
             route_key = (route["domain"], route["path"])
             previous = routes.get(route_key)
             if previous is not None:
@@ -423,6 +436,18 @@ def parse_target_deployment(value: object, *, request: object) -> dict[str, Any]
     }
 
 
+def _runtime_difference(granted: dict[str, Any] | None, declared: dict[str, Any] | None) -> str:
+    """Name differing settings without exposing commands or environment values."""
+    if granted is None:
+        return "the grant has no runtime settings"
+    if declared is None:
+        return "the manifest no longer declares the granted runtime settings"
+    return "changed settings: " + ", ".join(
+        key for key in sorted(granted.keys() | declared.keys())
+        if key not in granted or key not in declared or granted[key] != declared[key]
+    )
+
+
 def authorize_target_deployment(
     policy: object,
     *,
@@ -467,7 +492,10 @@ def authorize_target_deployment(
                 f"Target component {item['name']!r} does not match its approved route"
             )
         if item.get("runtime") != route.get("runtime"):
-            raise PermissionError(f"Target component {item['name']!r} runtime is not approved")
+            raise RuntimeNotApprovedError(
+                f"Target component {item['name']!r} runtime is not approved for application "
+                f"{app_id!r} ({_runtime_difference(route.get('runtime'), item.get('runtime'))})"
+            )
 
     bindings = {
         "schema": POLICY_SCHEMA,
@@ -517,6 +545,7 @@ __all__ = [
     "MAX_PRINCIPALS",
     "MAX_PROJECTS",
     "POLICY_SCHEMA",
+    "RuntimeNotApprovedError",
     "authorize_target_deployment",
     "capabilities_for_principal",
     "parse_target_deployment",

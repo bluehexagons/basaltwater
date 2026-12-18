@@ -83,6 +83,13 @@ for setup. Credentials remain on the controller. See the contributor
 [selection contract](../agents/contributing/build-selection.md)
 for exact identity, permissions and trust requirements.
 
+If setup reports that a component's `runtime is not approved`, the manifest at
+the selected revision no longer matches the saved grant. The error names the
+destination and changed settings. Review the manifest change, then rerun with
+`--build-target-auto`. A `conflicting public UDP ports` error means two services
+on the target declare the same listener. Remove it from one manifest or select
+a branch or tag without it before updating the grants.
+
 If setup cannot open a verified SSH connection, use the endpoint and reason
 in the error to check the workspace host pin, network access or key enrollment.
 The managed connection checks the selected private key locally first. If the

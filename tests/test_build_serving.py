@@ -120,12 +120,12 @@ class ServingTests(unittest.TestCase):
                     self.assertEqual(env["SECURE_COOKIES"], "true")
 
     def test_runtime_requires_exact_grant_and_affects_binding_digest(self):
-        with self.assertRaises(PermissionError):
+        with self.assertRaisesRegex(PermissionError, "the grant has no runtime settings"):
             self.plan(service(), grant=False)
         _, plan, checked, configured = self.plan(service())
         changed = copy.deepcopy(plan.deployment)
         changed["components"][0]["runtime"]["backup_retention"] = 13
-        with self.assertRaises(PermissionError):
+        with self.assertRaisesRegex(PermissionError, r"'site' \(changed settings: backup_retention\)"):
             authorize_target_deployment(configured["policy"], principal="alice", application="site",
                                         request=plan.request, deployment=changed)
         configured["policy"]["applications"]["site"]["components"]["api"]["runtime"]["backup_retention"] = 13
@@ -135,6 +135,24 @@ class ServingTests(unittest.TestCase):
         self.assertNotIn("runtime", capabilities_for_principal(configured["policy"], principal="alice")["applications"]["site"]["components"][0])
         with self.assertRaises(PermissionError):
             _bindings_manifest(checked["bindings"], plan.request, "bob")
+
+    def test_changed_manifest_runtime_reports_destination_settings_and_update_flag(self):
+        _, plan, _, configured = self.plan(service(True, stun=0))
+        changed = service(True)
+        changed["runtime_env"]["ANTISTATIC_DATA_DIR"] = "{{data_dir}}/private-value"
+        with self.assertRaises(PermissionError) as caught:
+            prepare_delivery_plan(
+                parse_manifest({"version": 1, "components": [changed]}), destination="example.com",
+                source=plan.request["source"], source_path="/absent", request_id="a" * 32,
+                idempotency_key="b" * 32, target_enrollment=configured, target_principal="alice",
+                builder_capabilities=capabilities(), build_tools=("go",),
+            )
+        message = str(caught.exception)
+        self.assertTrue(message.startswith("example.com: Target component 'api' runtime is not approved"))
+        self.assertIn("changed settings: exec, public_udp, runtime_env)", message)
+        self.assertIn("--build-target-auto", message)
+        self.assertNotIn("private-value", message)
+        self.assertNotIn("-stun-port", message)
 
     def test_runtime_rejects_unsafe_commands_paths_expansion_and_secret_bindings(self):
         values = [{"exec": command} for command in (
@@ -158,7 +176,11 @@ class ServingTests(unittest.TestCase):
         grant["deployment_root"] = "/srv/apps/other"
         grant["components"]["api"]["domain"] = "other.example"
         configured["policy"]["applications"]["other"] = grant
-        with self.assertRaisesRegex(ValueError, "UDP"):
+        with self.assertRaisesRegex(ValueError, "UDP ports: 3478 is declared by 'other/api' and 'site/api'"):
+            parse_target_policy(configured["policy"])
+        for application in configured["policy"]["applications"].values():
+            application["components"]["api"]["runtime"].update(public_udp=[], port=8123)
+        with self.assertRaisesRegex(ValueError, "service ports: 8123 is declared by 'other/api' and 'site/api'"):
             parse_target_policy(configured["policy"])
         original.components[0].public_udp = []
         original.components[0].port = 8123

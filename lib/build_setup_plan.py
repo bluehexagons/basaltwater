@@ -17,7 +17,7 @@ from lib.build_protocol import DEFAULT_LIMITS, MAX_DESCRIPTOR_BYTES, encode_docu
 from lib.manifest_serving import (
     _normalize_binary_path, _exec_binary_path, _reject_interpreter, runtime_from_component,
 )
-from lib.build_target_policy import authorize_target_deployment
+from lib.build_target_policy import RuntimeNotApprovedError, authorize_target_deployment
 from lib.build_target_service import MAX_HEADER_LINE_BYTES, _parse_header
 from lib.nginx_validation import validate_nginx_path
 from lib.deploy_utils import parse_deploy_spec
@@ -166,10 +166,17 @@ def prepare_delivery_plan(
         "schema": 1, "application": application, "project": target["project"],
         "platform": dict(target["platform"]), "components": components,
     }
-    authorized = authorize_target_deployment(
-        enrollment["policy"], principal=target_principal, application=application,
-        request=request, deployment=deployment,
-    )
+    try:
+        authorized = authorize_target_deployment(
+            enrollment["policy"], principal=target_principal, application=application,
+            request=request, deployment=deployment,
+        )
+    except RuntimeNotApprovedError as exc:
+        raise RuntimeNotApprovedError(
+            f"{destination}: {exc}. The manifest at the selected revision differs from the target's "
+            "saved enrollment. Review that change, then rerun with --build-target-auto to update "
+            "generated grants, or update an explicit target policy."
+        ) from exc
     health_paths = {item["name"]: item["health"] for item in components
                     if item["type"] == "service"}
     if any(item["type"] == "service" and item["health"] != health_paths[item["name"]]

@@ -68,6 +68,8 @@ require a literal relative `binary` covered by the exports and may include a
 safe `health` URL path. Services may include a `runtime` mapping, also supported
 on the administrator's named service route. Its canonical value must match the
 grant exactly; an existing route without `runtime` grants no runtime overrides.
+Mismatches raise `RuntimeNotApprovedError` with the changed setting names, never
+their values.
 The wire `binary` remains the safe executable export, including for exec services.
 Top-level execution, environment, secret and identity override fields are rejected.
 
