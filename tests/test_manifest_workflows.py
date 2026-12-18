@@ -109,6 +109,25 @@ class WorkflowTests(unittest.TestCase):
             self.command("ci", code=2)
             run.assert_not_called()
 
+    def test_check_reports_listeners_that_limit_a_host_to_one_deployment(self):
+        component = {"name": "server", "type": "service", "domain": "{{domain}}", "port": "auto",
+                     "binary": "server", "build": "make server", "runtime_env": {"UDP_PORT": "3478"},
+                     "public_udp": [{"port": 3478}]}
+        self.manifest.write_text(json.dumps({"version": 1, "components": [component]}))
+        report = self.command("check")
+        self.assertEqual(report["components"][0]["public_udp"], [3478])
+        self.assertIn("Only one deployment of this project can run per host", str(report["guidance"]))
+        self.assertIn("{{udp_3478}}", str(report["guidance"]))
+
+        component["runtime_env"]["UDP_PORT"] = "{{udp_3478}}"
+        self.manifest.write_text(json.dumps({"version": 1, "components": [component]}))
+        report = self.command("check")
+        self.assertEqual(report["components"][0]["public_udp"], [3478])
+        self.assertNotIn("Only one deployment", str(report["guidance"]))
+        with redirect_stdout(StringIO()) as output:
+            run_project_manifest_command(self.parser.parse_args(["manifest", "check", str(self.root)]))
+        self.assertIn("public UDP 3478", output.getvalue())
+
     def test_check_distinguishes_local_programs_from_worker_runtimes(self):
         self.write_ci()
         (self.root / "requirements.txt").touch()

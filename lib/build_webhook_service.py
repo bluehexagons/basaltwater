@@ -21,6 +21,7 @@ import time
 
 from lib.atomic_io import read_json_file, remove_file_durable, rename_path_durable, write_json_atomic
 from lib.build_protocol import MAX_REQUEST_BYTES, decode_document
+from lib.diagnostic_redaction import redact_diagnostic_text
 from lib.webhook_builds import MAX_EVENT_BYTES, MAX_EVENTS, WEBHOOK_PATH, authenticate_event, project_name
 
 ACCOUNT = "basaltwater-webhook"
@@ -34,6 +35,7 @@ PORT = 8765
 ENTRY = "/opt/basaltwater/common/service_tools/build_webhooks.py"
 MAX_ENVELOPE = 2 * MAX_EVENT_BYTES
 MAX_RECEIPT = 2 * MAX_REQUEST_BYTES + 32768
+_MAX_REASON = 1000
 _NAME = re.compile(r"[0-9a-f]{32}\.json")
 # These exact core refusals happen before admission commits a new job. All
 # other failures require inspection, including partial input writes/sync loss.
@@ -156,6 +158,12 @@ class Handler(BaseHTTPRequestHandler):
         self.close_connection = True
 
 
+def _refusal_reason(error: BaseException) -> str:
+    """Describe a refusal in one bounded line without credential-shaped data."""
+    detail = redact_diagnostic_text(str(error)) or type(error).__name__
+    return " ".join("".join(char if char.isprintable() else " " for char in detail).split())[:_MAX_REASON]
+
+
 def admit_event(envelope: dict, settings: dict, *, host: dict,
                 receipts: str = RECEIPTS, preparing: str = PREPARING,
                 prepare=None, recover: bool = False) -> dict:
@@ -225,6 +233,7 @@ def admit_event(envelope: dict, settings: dict, *, host: dict,
         authorize_build_request(host["policy"], principal=settings["principal"], request=request,
                                 requested_runtimes=receipt["runtimes"])
         receipt["state"] = "admitting"
+        receipt.pop("reason", None)
         write_json_atomic(path, receipt, mode=0o600, indent=None)
         jobs = BuildJobStore(str(Path(host["roots"]["state"], "jobs.json")))
         inputs = BuildInputStore(host["roots"]["inputs"], max_records=host["max_records"],
@@ -243,11 +252,13 @@ def admit_event(envelope: dict, settings: dict, *, host: dict,
             if str(exc) not in _CAPACITY_REFUSALS:
                 raise
             receipt["state"] = "retry_pending"
+            receipt["reason"] = _refusal_reason(exc)
             write_json_atomic(path, receipt, mode=0o600, indent=None)
             return receipt
         receipt["state"] = "submitted"
     except BaseException as exc:
         receipt["state"] = "recovery_required"
+        receipt["reason"] = _refusal_reason(exc)
         try:
             write_json_atomic(path, receipt, mode=0o600, indent=None)
         except BaseException as journal_error:
@@ -303,12 +314,13 @@ def process_once() -> None:
                     receipt = admit_event(envelope, settings, host=host)
                 except SourceCleanupUncertain:
                     raise  # Leave the capacity marker and inbox entry retained.
-                except (OSError, ValueError, RuntimeError, KeyError):
+                except (OSError, ValueError, RuntimeError, KeyError) as exc:
                     receipt = read_json_file(str(Path(RECEIPTS, event["request_id"] + ".json")), max_bytes=MAX_RECEIPT)
                     if (not isinstance(receipt, dict) or receipt.get("body_sha256") != event["body_sha256"]
                             or receipt.get("principal") != settings["principal"]):
                         raise ValueError("Webhook refusal has no durable receipt")
-                    print("Webhook admission refused; inspect retained receipt and core job status", flush=True)
+                    print(f"Webhook admission refused for {event['request_id']}: {_refusal_reason(exc)}. "
+                          "Inspect the retained receipt and core job status", flush=True)
         except CoordinatorBusy:
             return
         except (OSError, ValueError, RuntimeError, KeyError):

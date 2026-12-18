@@ -29,6 +29,8 @@ working automation. Make only the changes needed for the requested outcome.
    A deployment needs its own build hooks even when explicit CI runs the same
    commands. Check output paths against actual build products. Avoid serving
    the repository root or exporting credentials, caches and source by accident.
+   If a service declares `public_udp`, pass the port as `{{udp_PORT}}` so
+   [several deployments can share a host](https://github.com/bluehexagons/basaltwater/blob/main/docs/services/deployments.md#several-deployments-of-one-server).
 3. Inspect `basaltw manifest ci --dry-run --json`. In a trusted checkout run
    `basaltw manifest ci --json`. It runs with your environment. Logs go to
    stderr. Inspect `step_results` for stage, step, status, elapsed time and

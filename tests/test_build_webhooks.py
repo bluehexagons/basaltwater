@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import base64
 import copy
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager, nullcontext, redirect_stdout
 import hashlib
 import hmac
 import http.client
 from http.server import HTTPServer
+from io import StringIO
 import json
 from pathlib import Path
 import tempfile
@@ -183,14 +184,25 @@ class WebhookTests(unittest.TestCase):
 
     def test_source_refusal_retains_push_and_receipt_for_inspection(self):
         service.retain_event(envelope(), SETTINGS, inbox=str(self.inbox))
-        self.prepare.side_effect = ValueError("confirmed source refusal")
+        self.prepare.side_effect = ValueError(
+            "confirmed source refusal\x1b\nAuthorization: Bearer fixture-credential\n" + "x" * 5000)
         admit = service.admit_event
-        self.process(nullcontext, lambda event, settings, **kwargs: admit(
+        callback = lambda event, settings, **kwargs: admit(
             event, settings, host=self.host, receipts=str(self.receipts),
-            preparing=str(self.preparing), prepare=self.prepare))
+            preparing=str(self.preparing), prepare=self.prepare)
+        with redirect_stdout(StringIO()) as output:
+            self.process(nullcontext, callback)
+            self.process(nullcontext, callback)
         self.assertEqual(len(list(self.inbox.iterdir())), 1)
-        receipt, = self.receipts.iterdir()
-        self.assertEqual(json.loads(receipt.read_text())["state"], "recovery_required")
+        path, = self.receipts.iterdir()
+        receipt = json.loads(path.read_text())
+        self.assertEqual(receipt["state"], "recovery_required")
+        self.assertTrue(receipt["reason"].startswith("confirmed source refusal Authorization: [redacted]"))
+        self.assertLessEqual(len(receipt["reason"]), 1000)
+        line, = output.getvalue().splitlines()
+        self.assertIn(receipt["request_id"], line)
+        self.assertIn(receipt["reason"], line)
+        self.assertNotIn("fixture-credential", line + path.read_text())
 
     def test_capacity_refusals_retry_exact_prepared_input_without_fetch(self):
         for refusal in ("input", "queue"):
@@ -205,11 +217,13 @@ class WebhookTests(unittest.TestCase):
                                BuildJobStore(*args, max_queue_length=1)):
                         first = self.admit(event)
                 self.assertEqual(first["state"], "retry_pending")
+                self.assertIn(first["reason"], service._CAPACITY_REFUSALS)
                 retained = Path(self.preparing, first["request_id"] + ".source").read_bytes()
                 # Moving policy/branch data cannot regenerate the prepared request.
                 self.manifest["ci"]["test"] = [{"argv": ["false"]}]
                 result = self.admit(event)
                 self.assertEqual(result["state"], "submitted")
+                self.assertNotIn("reason", result)
                 self.assertEqual(result["request"], first["request"])
                 self.assertEqual(Path(self.host["roots"]["inputs"], result["request_id"] + ".source").read_bytes(), retained)
         self.assertEqual(self.prepare.call_count, 2)
@@ -224,9 +238,12 @@ class WebhookTests(unittest.TestCase):
         with patch.object(BuildJobStore, "submit", lost_response), self.assertRaises(OSError):
             self.admit()
         for _ in range(2):
-            self.assertEqual(self.admit()["state"], "recovery_required")
+            retained = self.admit()
+            self.assertEqual(retained["state"], "recovery_required")
+            self.assertEqual(retained["reason"], "response lost after durable core submission")
         result = self.admit(recover=True)
         self.assertEqual(result["state"], "submitted")
+        self.assertNotIn("reason", result)
         ledger = json.loads(Path(self.host["roots"]["state"], "jobs.json").read_text())
         self.assertEqual(len(ledger["jobs"]), 1)
         self.prepare.assert_called_once()

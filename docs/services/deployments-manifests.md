@@ -225,7 +225,8 @@ There is no new artifact upload command or coordinated zero-downtime switch of
 files and Nginx configuration. Retain the previous approved artifact/commit for
 redeployment and consult the rollback limitations in `deployment-safety.md`.
 Webhook intake produces build/test artifacts through the managed worker;
-it does not activate target deployments. Publishing execution is unimplemented.
+it does not activate target deployments or upload releases. To upload an export
+to itch.io or Steam, use a [publishing VM](../workstations/game-publishing.md).
 
 ### Static site plus API service
 

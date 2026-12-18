@@ -189,7 +189,9 @@ basaltw manifest ci --stage test --timeout 600 --json
 counts, build runtimes inferred or declared, component build hooks and export
 paths. It checks the worker's combined explicit CI command limits and reports
 programs missing from the local PATH before installation. It skips lookup for
-explicit paths and steps with their own PATH. Confirm
+explicit paths and steps with their own PATH. It lists each service's public
+UDP ports and points out a literal port that would prevent
+[several deployments on one host](../services/deployments.md#several-deployments-of-one-server). Confirm
 worker capabilities, actual output paths, service settings and the pinned
 commit separately. `validate` remains the schema check for `basaltwater.json`.
 

@@ -12,7 +12,7 @@ import time
 
 from lib.build_manifest import CI_STAGES, manifest_components, required_tools
 from lib.build_protocol import parse_build_components
-from lib.project_manifest import Manifest, load_manifest
+from lib.project_manifest import Manifest, load_manifest, resolve_public_udp
 from lib.setup_directories import check_directory_path, directory_fd
 from lib.streamed_process import run_streamed
 from lib.tool_results import exception_issue, exit_status, failure, success, write_result
@@ -116,7 +116,14 @@ def _check(root: Path, manifest: Manifest | None, args: argparse.Namespace) -> d
         else:
             guidance.append("No explicit ci steps. Local CI does not execute deployment hooks.")
         for component in manifest.components:
-            components.append({"name": component.name, "type": component.type, "hooks": len(component.build)})
+            row = {"name": component.name, "type": component.type, "hooks": len(component.build)}
+            if component.public_udp:
+                row["public_udp"] = [listener.port for listener in component.public_udp]
+            components.append(row)
+        try:
+            resolve_public_udp(manifest, False)
+        except ValueError as exc:
+            guidance.append(f"Only one deployment of this project can run per host. {exc}.")
         if manifest.components or stages:
             try:
                 runtimes = required_tools(manifest, source_path=str(root))
@@ -154,7 +161,8 @@ def _print_report(result: dict) -> None:
             print("Build runtimes:", ", ".join(result["build_runtimes"]) or "none selected")
         for item in result["components"]:
             paths = ", ".join(item.get("artifacts", [])) or "review artifact selection"
-            print(f"{item['name']} ({item['type']}) · {item['hooks']} build hooks · {paths}")
+            listeners = "".join(f" · public UDP {port}" for port in item.get("public_udp", []))
+            print(f"{item['name']} ({item['type']}) · {item['hooks']} build hooks · {paths}{listeners}")
     for row in result.get("release_assets", []):
         mode = " (browser)" if row["browser"] else ""
         verified = " · SHA-256 verified" if row.get("checksum_verified") else ""
