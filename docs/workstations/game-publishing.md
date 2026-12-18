@@ -507,7 +507,7 @@ configuration.
 Preview a full-game plan with `basaltw manifest init-publishing --dry-run`.
 Supply itch.io pages and channels, a Steam AppID and depots, or both. Use
 `--testing-branch` for the existing Steam beta and `--version-branch` for
-the rollback rule. Before importing either plan version, run
+the version branch rule. Before importing either plan version, run
 `basaltw manifest check --tag v1.2.3 --assets-dir dist` in the repository.
 Use your own tag and archive directory. See the
 [local release checks](../agents/project-manifests.md#check-release-assets-locally)
@@ -519,7 +519,24 @@ Leave out a testing page or branch to configure only the live destination
 on that storefront. If a project uses testing, configure coverage for every
 build and Steam depot that will go live.
 
-### Keep Steam rollback branches
+### Keep the previous Steam release
+
+Every Steam Default track keeps the outgoing release on a branch named
+`previous`, so you and your players can go back if a new release has a
+problem. Create that branch in Steamworks once. No plan setting is needed.
+
+Before each Default switch, the release page asks you to set the build that
+is on Default now live on `previous`. It shows the BuildID when the panel
+recorded the last switch. Select **Verify previous** to check it through the
+Steamworks API, or enter the BuildID yourself. For the first release on an
+app, record that Default had no earlier build. The Default switch unlocks
+after this step. Repeating the release that is already on Default skips it.
+
+Change the name in the Default track settings or with `previous_branch` in
+the repository plan's Steam entry. An empty value turns the step off. The
+branch must differ from Testing, Default and the version branches.
+
+### Keep Steam version branches
 
 Both version fields in the example are optional. In Git or GitHub setup or the
 Default track settings, expand **Steam version branches**. Choose the branch
@@ -536,8 +553,8 @@ still go to Testing when configured. They cannot advance to Default.
    review the proposed changes to both the version branch and Default.
 3. Switch the version branch to the tested BuildID and verify it or enter
    the live ID. Then switch Default manually in Steamworks and verify it.
-   Each step has its own record. The project overview lists recorded
-   rollback BuildIDs. Older version branches stay on their builds.
+   Each step has its own record. The project overview lists the recorded
+   BuildIDs. Older version branches stay on their builds.
 4. To open the next line, change `stable_line` and reapply the plan, or
    edit the Default track. Start a fresh release review after changes.
    To disable the rule, turn it off and clear the line in track settings

@@ -32,7 +32,7 @@ def _holds(db):
             LEFT JOIN records r ON r.kind='runs' AND r.id=json_extract(m.value,'$.run')
             WHERE t.kind='rollouts'"""):
         if rollback:
-            holds[key].add("Rollback · " + rollback)
+            holds[key].add("Version branch · " + rollback)
         if state not in {"uploaded", "operator-confirmed"} or (steam and not switch):
             holds[key].add("Release review")
     for (key,) in db.execute("""SELECT json_extract(document,'$.restore_archive') FROM records

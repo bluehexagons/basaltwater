@@ -7,6 +7,7 @@ import re
 
 from common.service_tools.web_panel_credentials import GITHUB_SIGN_IN_LINK
 from common.service_tools.web_panel_publishing_branches import policy_label, version_fields
+from lib.publishing_branches import previous_branch
 from common.service_tools.web_panel_publishing_components import _catalog, _checkbox, _disclose, _escape, _hidden, _input, _panel, _select, _setup_steps
 from common.service_tools.web_panel_publishing_import import _button, _notice, _safe_address
 from common.service_tools.web_panel_publishing_layout import destination_row, rows
@@ -284,7 +285,9 @@ def action(state, group: dict, values: dict, form, document, render_plan) -> tup
             destinations.extend((f'Steam App {steam["app"]} · {steam["branch"]} · Depot {depot}', archive)
                                 for depot, archive in steam["depots"].items())
             if steam.get("version_branch"):
-                destinations.append(("Steam rollback before Default", policy_label(steam, tag)))
+                destinations.append(("Steam version branch", policy_label(steam, tag)))
+            if kept := previous_branch(steam):
+                destinations.append(("Steam previous release", kept))
         audience = "Testing" if track["name"].endswith("Testing") else "Default"
         audiences[audience] += "".join(destination_row(destination, archive, note=EDITIONS[track["edition"]])
                                        for destination, archive in destinations)

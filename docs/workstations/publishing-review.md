@@ -11,7 +11,7 @@ uploads. A changed selection sends you back to review the current files.
 For a Git build it checks the completed version on disk.
 
 Walk through Testing and Default. Check the audience for each itch.io
-channel and the order of any rollback and Default switches in Steamworks.
+channel and the order of the previous-release, version and Default switches in Steamworks.
 Scheduled writing is listed by destination, so check which posts apply
 to this release. Times are in UTC. A rehearsal never starts preparation,
 uploads, approves text or changes a storefront.
@@ -51,7 +51,7 @@ publisher validates it again, keeps upload receipts and queues file
 removal for the preparation worker. Offline storage is retried later.
 
 Protected builds show the reason, such as a pending text review, active
-upload, unresolved result, Steam release or rollback branch. Finish
+upload, unresolved result, Steam release or version branch. Finish
 pending work before planning cleanup again.
 
 ## Review translations

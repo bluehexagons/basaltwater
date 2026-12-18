@@ -8,7 +8,9 @@ import re
 
 from lib.publishing import Publishing, destination_revision, project_revision, provider, steam_depots, target
 from lib.publishing_archive import retained_archives
-from lib.publishing_branches import owns_version_branch, valid_branch, version_policy, version_target
+from lib.publishing_branches import (
+    owns_version_branch, previous_branch, previous_policy, valid_branch, version_policy, version_target,
+)
 from lib.publishing_build_status import BuildSource, project_build_sources
 from lib.publishing_github import ReleaseImportError, published_release_archives, release_asset_name
 from lib.publishing_itch import allow_retry_from_panel, queue_check, rollout_channel_status, status_build_id
@@ -236,7 +238,8 @@ def remove_group(manager: Publishing, group_id: str, expected: str) -> None:
 
 def save_track(manager: Publishing, group_id: str, name: str, steam: str, branch: str, itch: list[str],
                *, track_id: str = "", expected: str = "", edition: str = "", version_branch: str = "",
-               stable_line: str = "", db=None) -> dict:
+               stable_line: str = "", previous: str | None = None, db=None) -> dict:
+    """Save a release track. `previous` names the branch that keeps the last Default release, empty turns it off."""
     try:
         name = safe_text(name.strip(), limit=60)
     except ValueError:
@@ -249,7 +252,7 @@ def save_track(manager: Publishing, group_id: str, name: str, steam: str, branch
     policy = {}
     if version_branch or stable_line:
         if branch != "default":
-            raise RolloutError("Configure rollback branches on the Default Steam track only.")
+            raise RolloutError("Configure version branches on the Default Steam track only.")
         try:
             policy = version_policy(version_branch, stable_line)
         except ValueError as exc:
@@ -266,6 +269,17 @@ def save_track(manager: Publishing, group_id: str, name: str, steam: str, branch
         edition = edition or (track or {}).get("edition", "full")
         if edition not in EDITIONS:
             raise RolloutError("Choose Full game or Demo for this track.")
+        if branch == "default":
+            chosen = previous_branch(track or {"branch": branch}) if previous is None else previous.strip()
+            try:
+                policy.update(previous_policy(chosen))
+            except ValueError as exc:
+                raise RolloutError(str(exc)) from None
+            if owns_version_branch(policy, chosen):
+                raise RolloutError("Use separate Steam branches for the previous release and version lines.")
+        elif previous:
+            raise RolloutError("Keep the previous release on the Default Steam track only.")
+        kept = previous_branch({"branch": branch, **policy}).lower()
         members = ([steam] if steam else []) + sorted(itch)
         destinations = [_require(db, "projects", member, "destination") for member in members]
         if any(item.get("archived") for item in destinations):
@@ -292,7 +306,10 @@ def save_track(manager: Publishing, group_id: str, name: str, steam: str, branch
                 raise RolloutError("That Steam destination and branch already belong to another track.")
             if steam and other["steam"] == steam and (owns_version_branch(policy, other["branch"])
                                                       or owns_version_branch(other, branch)):
-                raise RolloutError("Use a separate Steam branch for Testing and version rollbacks.")
+                raise RolloutError("Use a separate Steam branch for Testing and version branches.")
+            if steam and other["steam"] == steam and (kept and other["branch"].lower() == kept
+                                                      or previous_branch(other).lower() == branch.lower()):
+                raise RolloutError("That Steam branch keeps the previous release. Choose another branch for this track.")
             if steam and other["steam"] == steam and other.get("edition", "full") != edition:
                 raise RolloutError("Use a separate Steam AppID for the demo.")
             for key in set(other["destinations"]) - set(members):
@@ -629,6 +646,8 @@ def start_rollout(manager: Publishing, track_id: str, expected: str, version: st
                    "version": version, "members": members, "created": now()}
         if rollback:
             rollout["version_branch"] = rollback
+        if track["steam"] and (kept := previous_branch(track)):
+            rollout["previous_branch"] = kept
         if selected:
             if not workspace:
                 rollout["picker_revision"] = digest([track, revisions])
@@ -732,8 +751,12 @@ def _details(manager, db, rollout_id: str) -> dict:
                  item["block"] == _BUSY_UPLOAD for item in members)
     version_release = _find(db, "releases", rollout["version_release"]) if rollout.get("version_release") else None
     steam_release = _find(db, "releases", rollout["release"]) if rollout.get("release") else None
-    return {"rollout": rollout, "members": members, "changed": current != track or any(item["revised"] for item in members),
-            "commit_mismatch": len(commits) > 1, "active": active, "release": steam_release, "version_release": version_release}
+    details = {"rollout": rollout, "members": members, "changed": current != track or any(item["revised"] for item in members),
+               "commit_mismatch": len(commits) > 1, "active": active, "release": steam_release, "version_release": version_release}
+    if rollout.get("previous_branch") and not rollout.get("previous") and not steam_release:
+        app = next(item["target"] for item in rollout["members"] if item["project"] == track["steam"])
+        details["on_default"] = PlaytestBuilds(db).branches.get((app, "default"))
+    return details
 
 
 def rollout_details(manager: Publishing, rollout_id: str, *, db=None) -> dict:
@@ -923,11 +946,57 @@ def replaced_uploads(details: list[dict]) -> bool:
         for item in details for member in item["members"])
 
 
+def pending_previous_branch(details: dict) -> str:
+    """Name the branch that still needs the build Default is about to lose."""
+    rollout = details["rollout"]
+    if not rollout.get("previous_branch") or rollout.get("previous") or details["release"]:
+        return ""
+    steam = next(item for item in details["members"] if item["member"]["project"] == rollout["track"]["steam"])
+    current = details.get("on_default")
+    # Repeating the release that is already on Default replaces nothing.
+    if current and steam["run"] and current.receipt == steam["run"].get("receipt"):
+        return ""
+    return rollout["previous_branch"]
+
+
 def pending_steam_branch(details: dict) -> str:
     rollout = details["rollout"]
     if rollout.get("version_branch") and not details.get("version_release"):
         return rollout["version_branch"]
     return rollout["track"]["branch"]
+
+
+def confirm_previous(manager: Publishing, rollout_id: str, build_id: str, principal: str, *, checked: bool = False,
+                     workspace: str = "", db=None) -> dict:
+    """Record which build the previous-release branch keeps. An empty BuildID records that Default had none."""
+    with (manager.store.transaction() if db is None else nullcontext(db)) as db:
+        details = _details(manager, db, rollout_id)
+        rollout = details["rollout"]
+        if rollout.get("workspace", "") != workspace:
+            raise RolloutError("Record the previous release from the project’s shared release review.")
+        if saved := rollout.get("previous"):
+            if saved["build_id"] != build_id:
+                raise RolloutError("This release already recorded a different build on its previous-release branch.")
+            return saved
+        branch = pending_previous_branch(details)
+        if not branch:
+            raise RolloutError("This release has no previous-release branch left to record.")
+        if not steam_ready(details):
+            raise RolloutError("Finish the rollout’s uploads before recording the previous release.")
+        if build_id:
+            try:
+                target(build_id, "steamcmd")
+            except ValueError:
+                raise RolloutError("Enter the numeric BuildID shown in Steamworks.") from None
+            steam = next(item for item in details["members"] if item["member"]["project"] == rollout["track"]["steam"])
+            if steam["run"]["receipt"] == build_id:
+                raise RolloutError(f"{branch} must keep the build from before this release, not the new BuildID {build_id}.")
+        known = details.get("on_default")
+        rollout["previous"] = {"branch": branch, "build_id": build_id, "at": now(), "by": safe_text(principal, limit=80),
+                               **({"version": known.version} if known and known.version and known.receipt == build_id else {}),
+                               **({"verified_with": "steamworks-api"} if checked else {})}
+        manager.store.put(db, "rollouts", rollout)
+        return rollout["previous"]
 
 
 def confirm_steam(manager: Publishing, rollout_id: str, build_id: str, principal: str, *, checked: bool = False,
@@ -940,7 +1009,7 @@ def confirm_steam(manager: Publishing, rollout_id: str, build_id: str, principal
         track = rollout["track"]
         field = "version_release" if version_branch else "release"
         if version_branch and version_branch != rollout.get("version_branch"):
-            raise RolloutError("The rollback branch does not match this release.")
+            raise RolloutError("The version branch does not match this release.")
         if details[field]:
             if details[field]["build_id"] != build_id:
                 raise RolloutError("Enter the exact BuildID shown for this rollout.")
@@ -949,6 +1018,8 @@ def confirm_steam(manager: Publishing, rollout_id: str, build_id: str, principal
             prior = details["version_release"]
             if not prior or prior["build_id"] != build_id:
                 raise RolloutError("Record this same Steam BuildID on the version branch before Default.")
+        if not version_branch and (kept := pending_previous_branch(details)):
+            raise RolloutError(f"Put the build that is on Default now onto {kept} and record it before the Default switch.")
         steam = next((item for item in details["members"] if item["member"]["project"] == track["steam"]), None)
         run = steam["run"] if steam else None
         if not steam_ready(details):

@@ -6,6 +6,7 @@ from common.service_tools.web_panel_publishing_activity import WORKFLOW_STATUS_P
 from common.service_tools.web_panel_publishing_branches import policy_label
 from common.service_tools.web_panel_publishing_components import _disclose, _escape, _hidden, _link, _panel, _status, _time
 from common.service_tools.web_panel_publishing_playtest import itch_page
+from lib.publishing_branches import previous_branch
 from lib.publishing_release_workflow import STAGES, _stage, workspace_route_available
 from lib.publishing_rollouts import EDITIONS, git_build_source
 
@@ -170,12 +171,17 @@ def stage_cards(tracks, projects, info, *, secure):
                             status += " · Browser setup pending"
                 body += ('<li>' + EDITIONS[track.get("edition", "full")] + " · " + link +
                          '<div class="publishing-muted">' + status + '</div></li>')
+                if provider == "steamcmd" and (kept := previous_branch(track)):
+                    held = info.get("previous", {}).get(track["id"])
+                    body += ('<li>Previous release · ' + _escape(kept) + '<div class="publishing-muted">' +
+                             (_escape(held.get("version", "Earlier build")) + " · BuildID " + _escape(held["build_id"])
+                              if held and held["branch"] == kept else "Recorded at the next Default switch") + '</div></li>')
                 if provider == "steamcmd" and track.get("version_branch"):
                     lines = info.get("version_lines", {}).get(track["id"], {})
                     history = "".join('<li>' + _escape(name) + ' · BuildID ' + _escape(build.receipt or "unknown") + '</li>'
                                       for name, build in lines.items())
                     settings = _link("Edit version branches", "track-settings", track=track["id"]) if secure else ""
-                    body += ('<li>Rollback · ' + _escape(policy_label(track)) + ' ' + settings +
+                    body += ('<li>Version branch · ' + _escape(policy_label(track)) + ' ' + settings +
                              _disclose("Recorded version branches", '<ul>' + history + '</ul>' if history else "") + '</li>')
         if body:
             cards += _panel(label, '<ul class="publishing-versions">' + body + '</ul>')

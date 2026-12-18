@@ -11,11 +11,11 @@ from lib.publishing import Publishing
 from lib.publishing_dashboard import dashboard
 from lib.publishing_plan import parse_plan, review_plan
 from lib.publishing_release_workflow import (
-    approve_stage, check_stage_channels, confirm_stage_steam, prepare_live, release_preview, stage_itch_uploads,
+    approve_stage, check_stage_channels, confirm_stage_previous, confirm_stage_steam, prepare_live, release_preview, stage_itch_uploads,
     start_release, workspace_details,
 )
-from lib.publishing_rollouts import RolloutError, approve_rollout, confirm_steam, import_github_group, review_token
-from lib.publishing_steam import verify_live_build
+from lib.publishing_rollouts import RolloutError, approve_rollout, confirm_steam, import_github_group, pending_previous_branch, review_token, save_track
+from lib.publishing_steam import PreviousBuildMismatch, previous_build, verify_live_build
 from lib.publishing_store import digest
 
 
@@ -68,7 +68,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
                     filename = "index.html" if project["provider"] == "butler" and "web" in project["target"] and web else "game.bin"
                     artifact = {"id": key, "created": request["created"], "project": project["id"], "build_id": self.release[0],
                                 "project_revision": request["project_revision"], "entries": [{"path": filename}],
-                                "public_text": [], "digest": digest([source["asset"], filename]),
+                                "public_text": [], "digest": digest([self.release[0], source["asset"], filename]),
                                 "github_provenance": {"commit": "a" * 40}, "source": source}
                     self.manager.store.put(db, "artifacts", artifact)
                     self.manager.store.put(db, "preparations", {**request, "state": "ready", "artifact": key})
@@ -76,14 +76,21 @@ class ReleaseWorkflowTests(unittest.TestCase):
     def approve(self, workspace):
         approve_stage(self.manager, self.group["id"], workspace["id"], self.read(workspace)["review"], "operator", self.tools)
 
-    def finish(self, workspace):
+    def upload(self):
         with self.manager.store.transaction() as db:
             for index, run in enumerate(reversed(self.manager.store.records(db, "runs")), 1):
                 if run["state"] == "queued":
                     self.manager.store.put(db, "runs", {**run, "state": "uploaded", "receipt": str(index),
                                                        "itch_observation": {"result": "current"}})
+
+    def finish(self, workspace, previous="900"):
+        self.upload()
         for rollout in self.read(workspace)["current"]:
             steam = next(item for item in rollout["members"] if item["project"]["provider"] == "steamcmd")
+            if pending_previous_branch(rollout) and not (
+                    rollout["rollout"].get("version_branch") and not rollout["version_release"]):
+                confirm_stage_previous(self.manager, self.group["id"], workspace["id"], rollout["rollout"]["id"],
+                                       previous, "operator")
             confirm_stage_steam(self.manager, self.group["id"], workspace["id"], rollout["rollout"]["id"],
                                 steam["run"]["receipt"], "operator")
 
@@ -166,6 +173,103 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertTrue(self.read(workspace)["complete"])
         self.assertEqual(self.read(workspace)["current"][0]["release"]["run"], tested["run"])
 
+    def publish_default(self, previous, *, repeat=""):
+        preview = self.preview("full")
+        workspace = start_release(self.manager, preview, preview["id"], self.tools, repeat=repeat)
+        self.prepare(workspace)
+        self.approve(workspace)
+        self.finish(workspace)
+        with patch("lib.publishing_release_workflow.release_catalog", return_value=[self.release]):
+            prepare_live(self.manager, self.group["id"], workspace["id"], "operator", self.tools)
+        self.prepare(workspace)
+        self.approve(workspace)
+        if previous is not None:
+            self.finish(workspace, previous)
+        return workspace
+
+    def test_default_keeps_the_outgoing_build_on_the_previous_branch(self):
+        workspace = self.publish_default(None)
+        self.upload()
+        self.assertTrue(all(track.get("previous_branch") is None for track in self.records("publishing_tracks")))
+        with self.assertRaisesRegex(RolloutError, "onto previous"):
+            rollout = self.read(workspace)["current"][0]
+            build = next(item["run"]["receipt"] for item in rollout["members"] if item["member"]["provider"] == "steamcmd")
+            args = self.manager, self.group["id"], workspace["id"], rollout["rollout"]["id"]
+            confirm_stage_steam(*args, build, "operator")
+        with self.assertRaisesRegex(RolloutError, "not the new BuildID"):
+            confirm_stage_previous(*args, build, "operator")
+        with self.assertRaisesRegex(RolloutError, "numeric BuildID"):
+            confirm_stage_previous(*args, "latest", "operator")
+        for _ in range(2):
+            confirm_stage_previous(*args, "900", "operator")
+        with self.assertRaisesRegex(RolloutError, "different build"):
+            confirm_stage_previous(*args, "901", "operator")
+        confirm_stage_steam(*args, build, "operator")
+        self.assertTrue(self.read(workspace)["complete"])
+        kept = next(iter(dashboard(self.manager)[self.group["id"]]["previous"].values()))
+        self.assertEqual((kept["branch"], kept["build_id"]), ("previous", "900"))
+
+    def test_next_default_release_names_the_build_to_keep(self):
+        self.publish_default("")
+        with self.manager.store.transaction() as db:
+            for run in self.manager.store.records(db, "runs"):
+                if run["project_config"]["provider"] == "steamcmd":
+                    self.manager.store.put(db, "runs", {**run, "receipt": "555"})
+            for switch in self.manager.store.records(db, "releases"):
+                self.manager.store.put(db, "releases", {**switch, "build_id": "555"})
+        self.release = release_fixture(tag="v1.2.4")
+        workspace = self.publish_default(None)
+        details = self.read(workspace)["current"][0]
+        self.assertEqual((details["on_default"].receipt, details["on_default"].version), ("555", "v1.2.3"))
+        self.finish(workspace, "555")
+        self.assertEqual(self.read(workspace)["current"][0]["rollout"]["previous"]["version"], "v1.2.3")
+
+    def test_previous_branch_can_be_renamed_or_turned_off_but_not_shared(self):
+        track = next(item for item in self.records("publishing_tracks")
+                     if item["branch"] == "default" and item.get("edition", "full") == "full")
+        itch = [key for key in track["destinations"] if key != track["steam"]]
+
+        def save(previous):
+            current = next(item for item in self.records("publishing_tracks") if item["id"] == track["id"])
+            return save_track(self.manager, self.group["id"], current["name"], current["steam"], "default", itch,
+                              track_id=current["id"], expected=digest(current), previous=previous)
+
+        self.assertEqual(save("last-release")["previous_branch"], "last-release")
+        self.assertEqual(save(None)["previous_branch"], "last-release")
+        for branch in ("testing", "default", "two words"):
+            with self.subTest(branch), self.assertRaises(RolloutError):
+                save(branch)
+        self.assertEqual(save("")["previous_branch"], "")
+        workspace = self.publish_default(None)
+        self.assertFalse(pending_previous_branch(self.read(workspace)["current"][0]))
+        self.assertNotIn("previous_branch", save("previous"))
+        self.plan["steam"]["full"]["testing_branch"] = "previous"
+        with self.assertRaisesRegex(RolloutError, "previous release"):
+            parse_plan(json.dumps(self.plan).encode())
+        self.plan["steam"]["full"]["previous_branch"] = ""
+        parse_plan(json.dumps(self.plan).encode())
+
+    def test_previous_branch_readback_requires_the_outgoing_default_build(self):
+        branches = {"public": {"buildid": "12"}, "previous": {"buildid": "11"}}
+        with patch("lib.publishing_steam.request", return_value={"betas": branches}):
+            for build, kept in (("0", "11"), ("12", "0"), ("12", "11"), ("13", "13"), ("13", "0")):
+                branches["public"]["buildid"], branches["previous"]["buildid"] = build, kept
+                with self.subTest(build=build, kept=kept):
+                    if build == "0":
+                        self.assertEqual(previous_build(self.manager, "100", "previous", "13"), "")
+                    else:
+                        with self.assertRaises(PreviousBuildMismatch):
+                            previous_build(self.manager, "100", "previous", "13")
+            branches["public"]["buildid"] = branches["previous"]["buildid"] = "12"
+            self.assertEqual(previous_build(self.manager, "100", "previous", "13"), "12")
+            branches["public"]["buildid"] = "13"
+            self.assertEqual(previous_build(self.manager, "100", "previous", "13"), "12")
+            self.assertTrue(verify_live_build(self.manager, "100", "default", "13", holding={"previous": "12"}))
+            self.assertFalse(verify_live_build(self.manager, "100", "default", "13", holding={"previous": "11"}))
+            del branches["previous"]
+            with self.assertRaisesRegex(PreviousBuildMismatch, "Default already has"):
+                previous_build(self.manager, "100", "previous", "13")
+
     def test_wrong_version_can_test_but_cannot_prepare_default(self):
         self.version_plan()
         self.release = release_fixture(tag="v1.20.4")
@@ -191,7 +295,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
             with self.assertRaises(RolloutError):
                 parse_plan(json.dumps(self.plan).encode())
         self.plan["steam"]["full"] = {k: v for k, v in steam.items() if k not in {"version_branch", "stable_line"}}
-        with self.assertRaisesRegex(RolloutError, "rollback branch rule"):
+        with self.assertRaisesRegex(RolloutError, "version branch rule"):
             review_plan(self.manager, self.group, parse_plan(json.dumps(self.plan).encode()), self.tools, steam_username="operator")
 
     def test_one_approval_per_stage_reuses_steam_builds_and_pins_the_tested_archives(self):

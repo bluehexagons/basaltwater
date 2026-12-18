@@ -43,9 +43,10 @@ FIELDS = {
     "group-save": {"group", "title"}, "group-remove": {"group", "revision", "confirmation"},
     "group-archive": {"group", "revision"}, "group-restore": {"group", "revision"},
     "track-testing": {"group", "revision", "lookup", "itch_full", "itch_demo", "beta_full", "beta_demo", "tag", "scope"},
-    "track-save": {"group", "track", "revision", "name", "steam", "branch", "itch", "edition", "version_branch", "stable_line"},
+    "track-save": {"group", "track", "revision", "name", "steam", "branch", "itch", "edition", "version_branch", "stable_line", "previous_branch"},
     "track-remove": {"track", "revision"}, "rollout-start": {"track", "revision", "version", "source_revision", "remember"},
     "rollout-retry": {"rollout", "destination"}, "rollout-approve": {"rollout", "revision", "confirmation"},
+    "rollout-previous": {"rollout", "build_id", "first"},
     "rollout-steam": {"rollout", "build_id", "version_branch"}, "rollout-itch-check": {"rollout", "destination"},
     "rollout-restore": {"rollout", "artifact"}, "rollout-itch-allow-retry": {"rollout", "run", "observed_at"},
 }
@@ -227,7 +228,9 @@ def _rollout_action(state, action: str, values: dict[str, str], principal: str) 
                                     values.get("itch", "").split(), track_id=values.get("track", ""),
                                     expected=values.get("revision", ""), edition=values.get("edition", ""),
                                     version_branch=values.get("version_branch", "").strip(),
-                                    stable_line=values.get("stable_line", "").strip())
+                                    stable_line=values.get("stable_line", "").strip(),
+                                    previous=(values.get("previous_branch")
+                                              if branch.strip().lower() in {"default", "public"} else None))
         return {"fragment": "publishing-track-" + track["id"]}
     if action == "track-remove":
         return {"fragment": "publishing-project-" + rollouts.remove_track(manager, values["track"], values["revision"])}
@@ -255,6 +258,10 @@ def _rollout_action(state, action: str, values: dict[str, str], principal: str) 
     elif action == "rollout-approve":
         rollouts.approve_rollout(manager, rollout_id, values["revision"], principal, tools)
         manager.start_worker()
+    elif action == "rollout-previous":
+        if (values.get("first") == "yes") == bool(values.get("build_id")):
+            raise rollouts.RolloutError("Enter the BuildID the branch keeps, or confirm that Default had no earlier build.")
+        rollouts.confirm_previous(manager, rollout_id, values.get("build_id", ""), principal)
     else:
         rollouts.confirm_steam(manager, rollout_id, values["build_id"], principal,
                                version_branch=values.get("version_branch", ""))
@@ -311,7 +318,7 @@ def publishing_action(state, action: str, values: dict[str, str]) -> dict | None
         manage_destination(manager, values["id"], values["revision"], action)
         return {"fragment": "project-" + values["id"] if action == "destination-restore" else "projects"}
     if action in {"group-save", "group-releases", "group-remove", "group-archive", "group-restore", "track-save", "track-testing", "track-remove",
-                  "rollout-start", "rollout-retry", "rollout-approve", "rollout-steam", "rollout-itch-check",
+                  "rollout-start", "rollout-retry", "rollout-approve", "rollout-steam", "rollout-previous", "rollout-itch-check",
                   "rollout-restore", "rollout-itch-allow-retry"}:
         return _rollout_action(state, action, values, principal)
     elif action == "steam-api":

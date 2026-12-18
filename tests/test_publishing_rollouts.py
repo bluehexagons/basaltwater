@@ -12,7 +12,7 @@ from lib.publishing_artifacts import complete_record
 from lib.publishing_auth import credential_paths
 from lib.publishing_preparation import queue_preparation, work_preparations
 from lib.publishing_rollouts import (
-    RolloutError, approve_rollout, confirm_steam, import_github_group, link_github_destination, project_organization,
+    RolloutError, approve_rollout, confirm_previous, confirm_steam, import_github_group, link_github_destination, project_organization,
     ready_to_approve, retry_rollout_preparation,
     review_token, rollout_details, save_group, save_track, start_rollout, steam_ready,
 )
@@ -173,6 +173,9 @@ class RolloutTests(unittest.TestCase):
         work_preparations(self.manager)
         approve_rollout(self.manager, second["id"], review_token(self.read(second)), "operator", self.tools)
         self.finish_uploads(second)
+        with self.assertRaisesRegex(RolloutError, "onto previous"):
+            confirm_steam(self.manager, second["id"], "42", "operator")
+        confirm_previous(self.manager, second["id"], "41", "operator")
         stable = confirm_steam(self.manager, second["id"], "42", "operator")
         self.assertEqual((stable["branch"], stable["run"]), ("default", beta["run"]))
         self.assertEqual(confirm_steam(self.manager, second["id"], "42", "operator")["id"], stable["id"])

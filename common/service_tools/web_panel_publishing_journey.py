@@ -9,9 +9,10 @@ from common.service_tools.web_panel_publishing_rollouts import rollout_href
 from common.service_tools.web_panel_storage_usage import _size
 from lib.publishing_archive import load_archive
 from lib.publishing_artifacts import load_completion
+from lib.publishing_branches import previous_branch
 from lib.publishing_itch import rollout_channel_status
 from lib.publishing_release_workflow import STAGES
-from lib.publishing_rollouts import EDITIONS, SUCCESS, UNCERTAIN, pending_steam_branch, steam_ready
+from lib.publishing_rollouts import EDITIONS, SUCCESS, UNCERTAIN, pending_previous_branch, pending_steam_branch, steam_ready
 from lib.publishing_store import digest, now
 
 
@@ -32,6 +33,8 @@ def _next_step(view):
                 if rollout_channel_status(run) in {"failed", "different-build", "unverified"}:
                     return f"Check the channel on itch.io for {target}."
         if steam_ready(details) and not details["release"]:
+            if (kept := pending_previous_branch(details)) and pending_steam_branch(details) == "default":
+                return f"Keep the current Default build on {kept}."
             return "Confirm the Steam switch on " + pending_steam_branch(details) + "."
     if view["complete"]:
         if view["stage"] == "testing":
@@ -83,6 +86,9 @@ def timeline(view):
                 observation = run.get("itch_observation", {})
                 if observation.get("at"):
                     event(observation["at"], "itch.io check · " + observation["result"].replace("-", " "), target, link)
+            if kept := rollout.get("previous"):
+                event(kept["at"], "Previous release kept" if kept["build_id"] else "No earlier Default build",
+                      name + " · " + kept["branch"] + (" · BuildID " + kept["build_id"] if kept["build_id"] else ""), history)
             for switch in (details.get("version_release"), details["release"]):
                 if switch:
                     event(switch.get("confirmed_at", switch["created"]),
@@ -151,6 +157,7 @@ def rehearsal(manager, proposal):
         except (OSError, ValueError, RuntimeError):
             issues.append("Could not verify the completed export. Check the completion record and source path.")
     content = ""
+    kept = {track["id"]: previous_branch(track) for track in proposal["tracks"]}
     for stage, entries in proposal["entries"].items():
         if not entries:
             continue
@@ -164,6 +171,8 @@ def rehearsal(manager, proposal):
                                 "May reach players immediately. Check page visibility on itch.io.")
                 else:
                     audience = "Manual Steamworks switch. Verify branch access and the live BuildID."
+                    if branch := kept.get(entry["track"]):
+                        audience = "Keep the current Default build on " + branch + " first. " + audience
                     if entry.get("version_branch"):
                         audience = "Record the same BuildID on " + entry["version_branch"] + " before Default. " + audience
                 size = " · " + _size(row["size"]) if row.get("size") else ""

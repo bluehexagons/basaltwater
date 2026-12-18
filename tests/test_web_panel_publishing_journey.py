@@ -22,6 +22,7 @@ class JourneyTests(unittest.TestCase):
     preview = releases.ReleaseWorkflowTests.preview
     prepare = releases.ReleaseWorkflowTests.prepare
     approve = releases.ReleaseWorkflowTests.approve
+    upload = releases.ReleaseWorkflowTests.upload
     finish = releases.ReleaseWorkflowTests.finish
     read = releases.ReleaseWorkflowTests.read
     records = releases.ReleaseWorkflowTests.records

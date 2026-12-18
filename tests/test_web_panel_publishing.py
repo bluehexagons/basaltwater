@@ -252,6 +252,12 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertNotIn("Verify Steam switch", html)
         live["v1.10.x"]["buildid"] = 456
         action("verify-version", rollout=rollout, version_branch="v1.10.x")
+        self.assertIn("Verify previous", flow.render_status(self.state, details()))
+        error, location = flow.action(self.state, "", {**context, "step": "verify-previous", "rollout": rollout})
+        self.assertFalse(location)
+        self.assertIn("previous does not exist yet. Set previous to 12 in Steamworks", error)
+        live["previous"] = {"buildid": 12}
+        action("verify-previous", rollout=rollout)
         self.assertIn("Verify Steam switch", flow.render_status(self.state, details()))
         live["v1.10.x"]["buildid"] = 999
         live["public"]["buildid"] = 456

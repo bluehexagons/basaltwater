@@ -87,6 +87,8 @@ def dashboard(manager, group_id: str = "", *, setups=None) -> dict:
             key = rollout["track"]["group"]
             project = results.setdefault(key, {"history": [], "recorded": {}})
             item = summarize(rollout["id"], rollout)
+            if (kept := rollout.get("previous")) and kept["build_id"]:
+                project.setdefault("previous", {}).setdefault(rollout["track"]["id"], kept)
             if not item["changed"]:
                 for target in item["targets"]:
                     if target["when"]:

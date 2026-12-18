@@ -11,7 +11,7 @@ from lib.publishing_playtest import PlaytestBuilds
 from lib.publishing_project_import import itch_game
 from lib.publishing_rollouts import (
     EDITIONS, SUCCESS, RolloutError, _find, _require, _source_revisions, _track_sources, approve_rollout, destination_matches_group, github_group,
-    confirm_steam, ready_to_approve, replaced_uploads, review_token, rollout_archive_fields, rollout_complete, rollout_details, save_track, start_rollout,
+    confirm_previous, confirm_steam, ready_to_approve, replaced_uploads, review_token, rollout_archive_fields, rollout_complete, rollout_details, save_track, start_rollout,
 )
 from lib.publishing_store import digest, now, safe_text
 from lib.release_management import validate_release_tag
@@ -411,14 +411,25 @@ def check_stage_channels(manager: Publishing, group_id: str, workspace_id: str, 
             queue_check(manager, run["id"], db=db)
 
 
+def _switch_view(manager: Publishing, db, group_id: str, workspace_id: str, rollout_id: str) -> None:
+    view = workspace_details(manager, group_id, workspace_id, db=db)
+    if view["blocked"] or view["replaced"] or not any(item["rollout"]["id"] == rollout_id for item in view["current"]):
+        raise RolloutError("Resolve the shared release review before recording a switch.")
+
+
 def confirm_stage_steam(manager: Publishing, group_id: str, workspace_id: str, rollout_id: str,
                         build_id: str, principal: str, *, checked: bool = False, version_branch: str = "") -> None:
     with manager.store.transaction() as db:
-        view = workspace_details(manager, group_id, workspace_id, db=db)
-        if view["blocked"] or view["replaced"] or not any(item["rollout"]["id"] == rollout_id for item in view["current"]):
-            raise RolloutError("Resolve the shared release review before recording a switch.")
+        _switch_view(manager, db, group_id, workspace_id, rollout_id)
         confirm_steam(manager, rollout_id, build_id, principal, checked=checked, workspace=workspace_id,
                       version_branch=version_branch, db=db)
+
+
+def confirm_stage_previous(manager: Publishing, group_id: str, workspace_id: str, rollout_id: str,
+                           build_id: str, principal: str, *, checked: bool = False) -> None:
+    with manager.store.transaction() as db:
+        _switch_view(manager, db, group_id, workspace_id, rollout_id)
+        confirm_previous(manager, rollout_id, build_id, principal, checked=checked, workspace=workspace_id, db=db)
 
 
 def approve_stage(manager: Publishing, group_id: str, workspace_id: str, expected: str,

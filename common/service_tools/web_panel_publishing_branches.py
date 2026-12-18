@@ -1,10 +1,10 @@
-"""Configure and inspect Steam rollback branches without switching live builds."""
+"""Configure and inspect Steam version and previous-release branches without switching live builds."""
 
 from __future__ import annotations
 
 from common.service_tools.web_panel_publishing_components import _disclose, _escape, _input, _panel, _select
 from common.service_tools.web_panel_publishing_layout import destination_row, rows
-from lib.publishing_branches import VERSION_BRANCHES, version_lines, version_target
+from lib.publishing_branches import VERSION_BRANCHES, previous_branch, version_lines, version_target
 from lib.publishing_steam import STEAM_ERRORS, app_branches
 
 
@@ -14,11 +14,44 @@ def version_fields(values: dict, suffix: str = "") -> str:
     choices = [(pattern, pattern.format(major=1, minor=2)) for pattern in VERSION_BRANCHES]
     content = ('<p>Keep one playable branch per major and minor version. Before Default, '
                'record the same BuildID on that line. Older lines stay untouched.</p>' +
-               _select(name, "Rollback branch for v1.2.3", choices, optional=True, selected=values.get(name, ""),
+               _select(name, "Version branch for v1.2.3", choices, optional=True, selected=values.get(name, ""),
                        empty_label="Off") +
                _input(stable, "Limit Default to one version line", values.get(stable, ""), required=False,
-                      hint="Optional. Enter 1.2 to allow only 1.2.x on Default. Clear this field when turning off rollback branches."))
+                      hint="Optional. Enter 1.2 to allow only 1.2.x on Default. Clear this field when turning off version branches."))
     return _disclose("Steam version branches · Default only", content, opened=bool(values.get(name) or values.get(stable)))
+
+
+def previous_field(track: dict) -> str:
+    return _input("previous_branch", "Branch for the previous release", previous_branch({"branch": "default", **track}),
+                  required=False, hint="Before each Default switch, the build it replaces goes here so players can go back. "
+                                       "Create the branch in Steamworks once. Clear this field to turn it off.")
+
+
+def previous_instructions(details: dict, branch: str) -> str:
+    """Say which build to keep. Only builds recorded by this panel have a known version."""
+    steam = next(item for item in details["members"] if item["member"]["project"] == details["rollout"]["track"]["steam"])
+    link = ('<a target="_blank" rel="noopener noreferrer" href="https://partner.steamgames.com/apps/builds/' +
+            _escape(steam["member"]["target"]) + '">Steamworks</a>')
+    current = details.get("on_default")
+    if current and current.receipt:
+        build = "BuildID <strong><code>" + _escape(current.receipt) + "</code></strong>" + (
+            " (" + _escape(current.version) + ")" if current.version else "")
+        which = build + ", the last recorded Default build,"
+    else:
+        which = "the BuildID that is on Default now"
+    return ("<p><strong>First, keep the release that Default has now.</strong> In " + link + ", set " + which + " live on <strong>" +
+            _escape(branch) + "</strong>. Players can return to it if the new release has a problem. Default doesn’t change yet.</p>")
+
+
+def previous_recorded(details: dict) -> str:
+    saved = details["rollout"].get("previous")
+    if not saved:
+        return ""
+    if not saved["build_id"]:
+        return "<p>No earlier Default build to keep on " + _escape(saved["branch"]) + ".</p>"
+    verified = "verified" if saved.get("verified_with") else "recorded"
+    return ("<p>Previous release " + verified + " · " + _escape(saved["branch"]) + " · BuildID <code>" +
+            _escape(saved["build_id"]) + "</code></p>")
 
 
 def policy_label(config: dict, tag: str = "") -> str:
@@ -50,7 +83,9 @@ def branch_inventory(manager, proposal: dict) -> str:
         if "testing" in stages:
             names[stages["testing"]["branch"]] = "Testing"
         if live.get("version_branch") and not proposal["default_error"]:
-            names[version_target(live, proposal["tag"])] = "Rollback for " + proposal["tag"]
+            names[version_target(live, proposal["tag"])] = "Version line for " + proposal["tag"]
+        if kept := previous_branch(live):
+            names[kept] = "Previous release"
         link = ('<a href="https://partner.steamgames.com/apps/builds/' + _escape(app) +
                 '" target="_blank" rel="noopener noreferrer">Manage branches in Steamworks</a>')
         try:

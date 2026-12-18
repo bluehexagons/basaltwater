@@ -5,7 +5,7 @@ from __future__ import annotations
 from urllib.parse import parse_qs, urlencode
 
 from common.service_tools.web_panel_credentials import GITHUB_SIGN_IN_LINK
-from common.service_tools.web_panel_publishing_branches import branch_inventory
+from common.service_tools.web_panel_publishing_branches import branch_inventory, previous_instructions, previous_recorded
 from common.service_tools.web_panel_publishing_components import (
     _checkbox, _destination, _disclose, _escape, _hidden, _input, _link, _panel, _publishing_form, _screen_intro, _select, _status, _time,
 )
@@ -21,15 +21,15 @@ from lib.publishing_dashboard import dashboard
 from lib.publishing_github import GitHubSignInRequired, ReleaseImportError
 from lib.publishing_itch import failed_check, rollout_channel_status, status_build_id
 from lib.publishing_release_workflow import (
-    SCOPES, STAGES, approve_stage, check_stage_channels, confirm_stage_steam, prepare_live, release_catalog,
+    SCOPES, STAGES, approve_stage, check_stage_channels, confirm_stage_previous, confirm_stage_steam, prepare_live, release_catalog,
     release_group, release_preview, release_scopes, stage_itch_uploads, start_release, workspace_details,
 )
 from lib.publishing_rollouts import (
     EDITIONS, SUCCESS, UNCERTAIN, RolloutError, allow_rollout_itch_retry, can_reprepare, check_rollout_channel,
-    git_build_source, pending_steam_branch, restore_rollout_archive, retry_rollout_preparation, steam_ready,
+    git_build_source, pending_previous_branch, pending_steam_branch, restore_rollout_archive, retry_rollout_preparation, steam_ready,
 )
 from lib.publishing_store import identifier
-from lib.publishing_steam import STEAM_ERRORS, api_key_saved, verify_live_build
+from lib.publishing_steam import STEAM_ERRORS, PreviousBuildMismatch, api_key_saved, previous_build, verify_live_build
 from lib.release_management import validate_release_tag
 
 PATH = "/publishing/release"
@@ -51,6 +51,9 @@ _ACTION_FIELDS = {
     "verify-steam": {"id", "rollout"},
     "steam-version": {"id", "rollout", "version_branch", "build_id"},
     "verify-version": {"id", "rollout", "version_branch"},
+    "previous": {"id", "rollout", "build_id"},
+    "first-default": {"id", "rollout"},
+    "verify-previous": {"id", "rollout"},
 }
 FIELDS = {"step", "group"}.union(*_ACTION_FIELDS.values())
 _STYLE = """
@@ -415,6 +418,22 @@ def _refresh_channels(state, view: dict, *, show_links: bool) -> str:
             _form(state, view["group"]["id"], "check-stage", fields, label) + '</div>')
 
 
+def _previous_step(state, group_id: str, context: str, details: dict, branch: str, can_verify: bool) -> str:
+    """Keep the outgoing Default build before the switch that replaces it."""
+    content = previous_instructions(details, branch)
+    manual = (_form(state, group_id, "previous", context + _input("build_id", "BuildID on " + branch), "Record " + branch) +
+              _form(state, group_id, "first-default", context, "Default had no earlier build"))
+    if not can_verify:
+        return content + manual
+    current = details.get("on_default")
+    if current and current.receipt:
+        content += _publishing_form(state, True)("beta-prepare", _hidden("run", current.run) + _hidden("branch", branch),
+                                                 "Review promotion to " + branch, fragment="releases")
+    return (content + _form(state, group_id, "verify-previous", context, "Verify " + branch, primary=True) +
+            '<details data-publishing-card="previous-' + _escape(details["rollout"]["id"]) +
+            '"><summary>Record it manually</summary>' + manual + '</details>')
+
+
 def _receipts(state, view, setups, *, show_links: bool, unverified: list[str]) -> str:
     current = view["current"]
     group_id = view["group"]["id"]
@@ -434,7 +453,9 @@ def _receipts(state, view, setups, *, show_links: bool, unverified: list[str]) -
         else:
             content += instructions
         if prior := details.get("version_release"):
-            content += '<p>Rollback recorded · ' + _escape(prior["branch"]) + ' · BuildID ' + _escape(prior["build_id"]) + '</p>'
+            content += '<p>Version branch recorded · ' + _escape(prior["branch"]) + ' · BuildID ' + _escape(prior["build_id"]) + '</p>'
+        content += previous_recorded(details)
+        kept = pending_previous_branch(details)
         if details["release"]:
             text = "Steam switch verified" if details["release"].get("verified_with") else "Steam switch recorded"
             content += '<p>' + text + ' · BuildID <code>' + _escape(details["release"]["build_id"]) + '</code></p>'
@@ -442,6 +463,9 @@ def _receipts(state, view, setups, *, show_links: bool, unverified: list[str]) -
             steam = next(item for item in details["members"] if item["member"]["project"] == track["steam"])
             build = steam["run"]["receipt"]
             branch = pending_steam_branch(details)
+            if kept and branch == track["branch"]:
+                content += _previous_step(state, group_id, context, details, kept, can_verify_steam) + '</section>'
+                continue
             rollback = branch != track["branch"]
             if rollback:
                 context += _hidden("version_branch", branch)
@@ -667,25 +691,41 @@ def action(state, style: str, values: dict[str, str]) -> tuple[str, str]:
                 raise RolloutError("Choose a destination from this stage of the release.")
             version = values.get("version_branch", "")
             if step in {"steam-version", "verify-version"} and (not version or version != details["rollout"].get("version_branch")):
-                raise RolloutError("Check the rollback branch for this release.")
-            if step in {"steam", "verify-steam", "steam-version", "verify-version"} and (view["blocked"] or view["replaced"]):
+                raise RolloutError("Check the version branch for this release.")
+            switches = {"steam", "verify-steam", "steam-version", "verify-version", "previous", "first-default", "verify-previous"}
+            if step in switches and (view["blocked"] or view["replaced"]):
                 raise RolloutError("Resolve the shared release review before recording a switch.")
-            if step in {"verify-steam", "verify-version"}:
+            if step in {"verify-steam", "verify-version", "verify-previous"}:
                 if not steam_ready(details):
                     raise RolloutError("Finish the release uploads before verifying the Steam switch.")
                 track = details["rollout"]["track"]
                 row = next(item for item in details["members"] if item["member"]["project"] == track["steam"])
                 build = row["run"]["receipt"]
+                app = row["project"]["target"]
+                holding = {}
+                if not version:
+                    if name := details["rollout"].get("version_branch"):
+                        holding[name] = build
+                    if (saved := details["rollout"].get("previous")) and saved["build_id"]:
+                        holding[saved["branch"]] = saved["build_id"]
                 try:
-                    app = row["project"]["target"]
-                    rollback = details["rollout"].get("version_branch", "") if not version else ""
-                    verified = verify_live_build(manager, app, version or track["branch"], build, rollback=rollback)
+                    if step == "verify-previous":
+                        kept = previous_build(manager, app, details["rollout"].get("previous_branch", ""), build)
+                        confirm_stage_previous(manager, group, workspace, rollout, kept, principal, checked=True)
+                        return "", href(group, workspace)
+                    verified = verify_live_build(manager, app, version or track["branch"], build, holding=holding)
+                except (PreviousBuildMismatch, RolloutError) as exc:
+                    raise RolloutError(str(exc)) from None
                 except STEAM_ERRORS:
                     raise RolloutError("Could not check Steamworks. Check the publisher key or record the switch manually.") from None
                 if not verified:
-                    names = "Default and " + rollback if rollback else version or track["branch"]
-                    raise RolloutError(f"Steamworks has not reported BuildID {build} live on {names}.")
+                    kept = "".join(f", with {name} on {held}" for name, held in holding.items())
+                    raise RolloutError(f"Steamworks has not reported BuildID {build} live on {version or track['branch']}{kept}.")
                 confirm_stage_steam(manager, group, workspace, rollout, build, principal, checked=True, version_branch=version)
+            elif step in {"previous", "first-default"}:
+                if step == "previous" and not values["build_id"]:
+                    raise RolloutError("Enter the BuildID the branch keeps now.")
+                confirm_stage_previous(manager, group, workspace, rollout, values.get("build_id", ""), principal)
             elif step in {"steam", "steam-version"}:
                 confirm_stage_steam(manager, group, workspace, rollout, values["build_id"], principal, version_branch=version)
             elif step == "retry":

@@ -9,7 +9,7 @@ import secrets
 
 from lib.atomic_io import read_regular_file
 from lib.manifest_assets import inspect_assets
-from lib.publishing_branches import version_target
+from lib.publishing_branches import previous_branch, version_target
 from lib.publishing_github import expand_asset_pattern, release_asset_name
 from lib.publishing_plan import PLAN_MAX_BYTES, parse_plan
 from lib.publishing_platforms import itch_browser_channel
@@ -137,7 +137,7 @@ def discover_plan(root: Path) -> dict:
         routes.append({"stage": _plan_stage(track) or "advanced", "edition": track["edition"],
                        "providers": providers, "depot_count": len(steam.get("depots", {})),
                        "channel_count": len(track["itch"]),
-                       **{key: steam[key] for key in ("version_branch", "stable_line") if key in steam}})
+                       **{key: steam[key] for key in ("version_branch", "stable_line", "previous_branch") if key in steam}})
     return {"status": "configured", "tracks": routes, "check_argv": check}
 
 
@@ -192,6 +192,8 @@ def check_publishing(root: Path, tag: str | None, assets_dir: str | None,
             except ValueError as exc:
                 issues.append(str(exc))
                 rollback = ""
+        if kept := previous_branch(steam):
+            guidance.append(f"Steam App {steam['app']} · Put the current Default build on {kept} before switching Default.")
         stage = _plan_stage(track)
         edition = track["edition"]
         if stage:

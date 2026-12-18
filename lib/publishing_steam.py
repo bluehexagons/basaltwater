@@ -19,6 +19,10 @@ BETA_REVIEW_SECONDS = 300
 STEAM_ERRORS = (OSError, RuntimeError, ValueError, http.client.HTTPException)
 
 
+class PreviousBuildMismatch(ValueError):
+    """The previous-release branch does not hold the build that Default is about to replace."""
+
+
 class BetaReviewExpired(ValueError):
     """The operator needs a fresh observation before approving the beta."""
 
@@ -162,19 +166,39 @@ def testing_branches(publishing: Publishing, app_id: str) -> list[tuple[str, str
             for name, details in sorted(choices.items()) if not details["default"]]
 
 
-def verify_live_build(publishing: Publishing, app_id: str, branch: str, build_id: str, *, rollback: str = "") -> bool:
-    """Check both branch assignments against the same read-only Steamworks response."""
+def verify_live_build(publishing: Publishing, app_id: str, branch: str, build_id: str, *,
+                      holding: dict[str, str] | None = None) -> bool:
+    """Check a switch, and the builds other branches must hold, against one read-only Steamworks response."""
     target(build_id, "steamcmd")
     name = "public" if branch == "default" else beta_branch(branch)
-    if rollback:
-        beta_branch(rollback)
+    holding = {beta_branch(other): target(held, "steamcmd") for other, held in (holding or {}).items()}
     observed = app_branches(publishing, app_id)
-    if rollback:
-        prior = observed.get(rollback)
-        if not prior or prior["default"] or prior["build_id"] != build_id:
+    for other, held in holding.items():
+        prior = observed.get(other)
+        if not prior or prior["default"] or prior["build_id"] != held:
             return False
     selected = observed.get(name)
     return bool(selected and selected["default"] == (branch == "default") and selected["build_id"] == build_id)
+
+
+def previous_build(publishing: Publishing, app_id: str, branch: str, build_id: str) -> str:
+    """Return the earlier Default build that `branch` already keeps, or nothing when Default has no build yet."""
+    target(build_id, "steamcmd")
+    beta_branch(branch)
+    observed = app_branches(publishing, app_id)
+    live = observed["public"]["build_id"]
+    kept = observed.get(branch, {}).get("build_id", "0")
+    if live == "0":
+        return ""
+    if live == build_id:
+        # Default was switched first. Any other build on the branch is the only earlier one Steam reports.
+        if kept in {"0", build_id}:
+            raise PreviousBuildMismatch(f"Default already has the new build, but {branch} does not hold an earlier one.")
+        return kept
+    if kept != live:
+        holds = f"holds BuildID {kept}" if kept != "0" else "has no build" if branch in observed else "does not exist yet"
+        raise PreviousBuildMismatch(f"Default holds BuildID {live}, but {branch} {holds}. Set {branch} to {live} in Steamworks, then check again.")
+    return kept
 
 
 def _steam_upload(db, publishing: Publishing, run_id: str) -> tuple[dict, dict]:
