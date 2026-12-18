@@ -876,8 +876,9 @@ class Publishing:
                 AND json_extract(document,'$.upload_after') IS NOT NULL) LIMIT 1
                 """, (tick_time, tick_time)).fetchone()
             pending_recovery = db.execute("""
-                SELECT 1 FROM records WHERE kind='runs'
-                AND json_extract(document,'$.state') IN ('queued', 'running') LIMIT 1
+                SELECT 1 FROM records WHERE (kind='runs'
+                AND json_extract(document,'$.state') IN ('queued', 'running')) OR (kind='rollouts'
+                AND json_extract(document,'$.switches') IS NOT NULL) LIMIT 1
                 """).fetchone()
             for run in self.store.records(db, "runs"):
                 if run["state"] == "queued" and run.get("job"):

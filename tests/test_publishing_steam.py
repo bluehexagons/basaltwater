@@ -314,6 +314,18 @@ class SteamPromotionTests(unittest.TestCase):
         response.read.assert_called_once_with(steam.MAX_RESPONSE + 1)
         connection.return_value.close.assert_called_once()
 
+    def test_a_refused_branch_change_says_what_to_do_next(self):
+        steam.set_api_key_from_panel(self.publisher, "a" * 32)
+        fields = {"appid": "123", "buildid": "456", "betakey": "test"}
+        for status, message in ((401, "refused this API key"), (403, "refused this API key"), (201, "Steam Mobile app")):
+            with self.subTest(status), patch.object(steam.http.client, "HTTPSConnection") as connection:
+                response = connection.return_value.getresponse.return_value = MagicMock(status=status)
+                response.read.return_value = b"private detail"
+                with self.assertRaisesRegex(steam.SteamRefused, message) as raised:
+                    self.native_request(self.publisher, "SetAppBuildLive", fields, mutate=True)
+                self.assertNotIn("private", str(raised.exception))
+                connection.return_value.close.assert_called_once()
+
     def test_native_branch_lookup_uses_header_and_rejects_provider_error(self):
         steam.set_api_key_from_panel(self.publisher, "a" * 32)
         response = MagicMock(status=200)

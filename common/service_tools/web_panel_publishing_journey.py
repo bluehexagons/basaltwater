@@ -13,6 +13,7 @@ from lib.publishing_branches import previous_branch
 from lib.publishing_itch import rollout_channel_status
 from lib.publishing_release_workflow import STAGES, prepare_issue
 from lib.publishing_rollouts import EDITIONS, SUCCESS, UNCERTAIN, pending_steam_branches, ready_uploads, steam_ready
+from lib.publishing_steam import api_key_saved
 from lib.publishing_store import now
 
 
@@ -33,7 +34,7 @@ def _next_step(view):
                 if rollout_channel_status(run) in {"failed", "different-build", "unverified"}:
                     return f"Check the channel on itch.io for {target}."
         if steam_ready(details) and (branches := pending_steam_branches(details)):
-            return "Confirm the Steam switch on " + " and ".join(branches) + "."
+            return "Set this build live on " + " and ".join(branches) + "."
     if view["complete"]:
         if view["next"] and not prepare_issue(view, view["next"]):
             return f"This step is done. {STAGES[view['next']]} is the suggested next step."
@@ -149,7 +150,8 @@ def rehearsal(manager, proposal):
         except (OSError, ValueError, RuntimeError):
             issues.append("Could not verify the completed export. Check the completion record and source path.")
     content = ""
-    kept = {track["id"]: previous_branch(track) for track in proposal["tracks"]}
+    tracks = {track["id"]: track for track in proposal["tracks"]}
+    automatic = api_key_saved(manager)
     for stage, entries in proposal["entries"].items():
         if not entries:
             continue
@@ -162,11 +164,17 @@ def rehearsal(manager, proposal):
                     audience = ("Hidden upload requested. Verify access on itch.io." if project.get("hidden") else
                                 "May reach players immediately. Check page visibility on itch.io.")
                 else:
-                    audience = "Manual Steamworks switch. Verify branch access and the live BuildID."
-                    if branch := kept.get(entry["track"]):
-                        audience = "The build it replaces can stay on " + branch + ". " + audience
-                    if entry.get("version_branch"):
-                        audience = "Record the same BuildID on " + entry["version_branch"] + " too. " + audience
+                    track = tracks[entry["track"]]
+                    others = [name for name in (track["branch"], entry.get("version_branch")) if name and name != "default"]
+                    replaced = previous_branch(track)
+                    audience = ""
+                    if others:
+                        audience += ("The panel sets " if automatic else "Set ") + " and ".join(others) + " live after the upload. "
+                    if replaced:
+                        audience += "The build it replaces " + ("goes" if automatic else "can go") + " on " + replaced + ". "
+                    if track["branch"] == "default":
+                        audience += "Set Default live in Steamworks. "
+                    audience += "Verify branch access."
                 size = " · " + _size(row["size"]) if row.get("size") else ""
                 items += destination_row(row["label"], row["name"] + size, note=audience,
                                          status=row["error"] or EDITIONS[entry["edition"]],

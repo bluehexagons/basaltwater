@@ -12,6 +12,7 @@ from lib import publishing_runners
 from lib.publishing_steam import check_unknown_beta, prepare_beta, queue_beta, refresh_branches, set_api_key_from_panel
 from lib.publishing_steam_preview import queue_steam_preview
 from lib.publishing_store import identifier
+from lib.publishing_switches import request_switch
 from lib.validators import validate_steam_account_name
 
 
@@ -33,7 +34,7 @@ FIELDS = {
     "reconcile": {"run", "outcome", "receipt"}, "itch-status": {"run"}, "itch-allow-retry": {"run", "observed_at"},
     "itch-preview": {"artifact"}, "steam-preview": {"artifact"},
     "itch-browser-play": {"run", "rollout", "confirmation"},
-    "release": {"run", "branch"}, "release-confirm": {"release", "build_id"},
+    "release-confirm": {"release", "build_id"},
     "schedule": {"project", "interval", "source"}, "job": {"job", "action"}, "job-edit": {"job", "interval"}, "writing-task": {"project", "language", "source", "instructions"},
     "draft": {"project", "language", "title", "body", "source", "replaces", "release", "publish_at", "late_minutes"},
     "review": {"draft", "hash", "decision"}, "export": {"draft"}, "handoff": {"draft"}, "post-confirm": {"draft", "url", "confirmation"},
@@ -47,7 +48,7 @@ FIELDS = {
     "track-save": {"group", "track", "revision", "name", "steam", "branch", "itch", "edition", "version_branch", "stable_line", "previous_branch"},
     "track-remove": {"track", "revision"}, "rollout-start": {"track", "revision", "version", "source_revision", "remember"},
     "rollout-retry": {"rollout", "destination"}, "rollout-approve": {"rollout", "revision"},
-    "rollout-previous": {"rollout", "build_id", "first"},
+    "rollout-previous": {"rollout", "build_id", "first"}, "rollout-switch": {"rollout", "branch"},
     "rollout-steam": {"rollout", "build_id", "version_branch"}, "rollout-itch-check": {"rollout", "destination"},
     "rollout-restore": {"rollout", "artifact"}, "rollout-itch-allow-retry": {"rollout", "run", "observed_at"},
 }
@@ -272,6 +273,9 @@ def _rollout_action(state, action: str, values: dict[str, str], principal: str) 
     elif action == "rollout-approve":
         rollouts.approve_rollout(manager, rollout_id, values["revision"], principal, tools)
         manager.start_worker()
+    elif action == "rollout-switch":
+        request_switch(manager, rollout_id, values["branch"], principal)
+        manager.start_worker()
     elif action == "rollout-previous":
         if (values.get("first") == "yes") == bool(values.get("build_id")):
             raise rollouts.RolloutError("Enter the BuildID the branch keeps, or confirm that Default had no earlier build.")
@@ -332,7 +336,7 @@ def publishing_action(state, action: str, values: dict[str, str]) -> dict | None
         manage_destination(manager, values["id"], values["revision"], action)
         return {"fragment": "project-" + values["id"] if action == "destination-restore" else "projects"}
     if action in {"group-save", "group-releases", "group-remove", "group-archive", "group-restore", "track-save", "track-testing", "track-itch", "track-remove",
-                  "rollout-start", "rollout-retry", "rollout-approve", "rollout-steam", "rollout-previous", "rollout-itch-check",
+                  "rollout-start", "rollout-retry", "rollout-approve", "rollout-steam", "rollout-previous", "rollout-switch", "rollout-itch-check",
                   "rollout-restore", "rollout-itch-allow-retry"}:
         return _rollout_action(state, action, values, principal)
     elif action == "steam-api":
@@ -454,9 +458,6 @@ def publishing_action(state, action: str, values: dict[str, str]) -> dict | None
     elif action == "itch-allow-retry":
         allow_retry_from_panel(manager, values["run"], values["observed_at"], principal)
         return {"run": values["run"]}
-    elif action == "release":
-        release = manager.create_release(values["run"], values["branch"])
-        return {"fragment": "release-" + release["id"]}
     elif action == "release-confirm":
         manager.confirm_release_from_panel(values["release"], values["build_id"], principal)
         return {"fragment": "release-" + values["release"]}

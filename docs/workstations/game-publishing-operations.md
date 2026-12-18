@@ -158,7 +158,7 @@ For a Steam app that ships multiple platforms, add the other DepotIDs in
 Use **Choose GitHub release** to select a different archive for each of up to
 eight depots from one published tag. The panel reviews one app build with
 all archive names and checksums. SteamCMD uploads the grouped build in one
-operation. Beta promotion stays a separate action.
+operation. In a project release, the configured beta switches follow that upload.
 The picker covers up to 15 recent releases and 20 eligible archives per release.
 For recurring releases, fill **Steam depot archive filenames** with one
 `DEPOT_ID=filename` entry per line. For example, use `1234=game-windows-{tag}.zip`
@@ -582,9 +582,10 @@ If the latest check reports processing failed for that exact BuildID, select
 **Record failed processing and allow retry**. The failed attempt and its BuildID
 stay in history. Open the retained build to upload it again.
 
-Steam beta promotion requires its own confirmation after upload. Imports and
-uploads use separate workers and survive a panel restart. If a worker
-itself stops, the panel recovers committed preparations and flags interrupted
+Standalone Steam beta promotion requires its own confirmation after upload.
+Project releases switch configured beta branches as part of the upload action
+when a publisher API key is saved. Imports and uploads use separate workers
+and survive a panel restart. If a worker stops, the panel recovers committed preparations and flags interrupted
 dispatches for reconciliation. Preparation schedules require the panel service.
 
 Each project can create one schedule at a time, including a paused schedule.
@@ -616,18 +617,22 @@ build from **Prepared builds**. The CLI command
 re-uploads the exact retained bytes. Channel names
 do not prove restricted visibility.
 
-For Steam, an uploaded numeric BuildID can create a **Steamworks release
-handoff**, including rollback to a previously uploaded build. A human releases
-that exact BuildID on the selected branch, then records it in the panel. Posts
-linked to the release remain held until its completion is recorded.
-
 Branch lookup and beta promotion use a Steamworks publisher API key from a group
 that contains the AppID and has General API permissions. Save it under
 **Accounts → Steamworks API**. The key stays in a private VM file. SteamCMD uses
 its own sign-in for uploads. See the [Steamworks publisher key setup](https://partner.steamgames.com/doc/webapi_overview/auth).
 
-The upload receipt shows beta branch names and their last observed BuildIDs if
-the panel checked the app's branches recently. Use **Load Steam beta branches**
+Project releases call `SetAppBuildLive` after they have a successful Steam
+upload or a reusable BuildID. The worker reads back each branch before logging
+the switch. The previous-release branch keeps the outgoing Default BuildID.
+If the worker stops after dispatch, it checks the saved BuildID without
+resending the request. For a missing branch or failed switch, open the release
+and retry that branch or use Steamworks. Default releases and rollbacks use
+Steamworks. Verify or record Default on the release page. See the
+[Steamworks API reference](https://partner.steamgames.com/doc/webapi/ISteamApps#SetAppBuildLive).
+
+For a standalone upload, the receipt shows beta branch names and their last
+observed BuildIDs if the panel checked the app's branches recently. Use **Load Steam beta branches**
 for the first lookup or **Refresh Steam beta branches** to check again. The picker
 labels branches Steam reports as password-protected. Check access in Steamworks
 before promoting a test release.
@@ -649,8 +654,8 @@ to prepare a fresh review.
 
 `public`, `default`, implicit targets, unknown schemas and default aliases fail
 closed. CLI equivalents are `beta-prepare RUN_ID BRANCH` and `beta-promote
-RELEASE_ID`. API schemas need live qualification; use the Steamworks handoff
-if unsupported. The API has no conditional branch-update guarantee, so avoid
+RELEASE_ID`. Use Steamworks if the API response is unsupported.
+The API has no conditional branch-update guarantee, so avoid
 concurrent external promotions during that operation.
 
 ## Write, translate, review and publish posts

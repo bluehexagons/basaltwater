@@ -192,7 +192,7 @@ with TemporaryDirectory() as directory:
                 print(render_publishing(state, _PAGE_STYLE, **publishing_save_feedback("project", fields, exc)))
             else:
                 print(render_publishing(state, _PAGE_STYLE, view="destination", destination_id=fields["id"]))
-        elif mode in {"steam-switches", "release-project", "release-promote", "release-activity", "release-replaced",
+        elif mode in {"steam-switches", "steam-switching", "steam-switch-failed", "release-project", "release-promote", "release-activity", "release-replaced",
                       "testing-only", "testing-replaced", "testing-restart", "testing-newer", "default-changed", "default-finished", "default-past",
                       "testing-checking", "testing-check-failed", "browser-project", "browser-review", "browser-confirmed", "browser-update"}:
             from common.service_tools import web_panel_publishing_workflow as workflow
@@ -217,7 +217,13 @@ with TemporaryDirectory() as directory:
                         fixture.manager.store.put(db, "runs", {**run, "state": "uploaded", "receipt": str(index),
                                                                "itch_observation": {"result": "current", "at": run["created"]}})
                 with patch.object(workflow, "api_key_saved", return_value=True):
-                    if mode not in {"steam-switches", "testing-replaced", "testing-restart"}:
+                    if mode in {"steam-switching", "steam-switch-failed"}:
+                        with fixture.manager.store.transaction() as db:
+                            for rollout in fixture.manager.store.records(db, "rollouts"):
+                                rollout.update({"switches": {"testing": {"by": "operator", "at": 1}}} if mode == "steam-switching" else
+                                               {"switch_errors": {"testing": "This app has no testing branch. Create it in Steamworks, then try again."}})
+                                fixture.manager.store.put(db, "rollouts", rollout)
+                    elif mode not in {"steam-switches", "testing-replaced", "testing-restart"}:
                         fixture.finish(workspace)
                     if mode in {"release-project", "release-promote", "release-activity", "browser-confirmed", "browser-update",
                                 "testing-checking", "testing-check-failed"}:
@@ -1538,7 +1544,8 @@ test('Steam switch refresh keeps a manual BuildID on its own edition', async ({p
   });
   await page.route(url, route => route.fulfill({headers, body: waiting}));
   await page.goto(url);
-  const manual = page.getByText('Record the switch manually', {exact: true});
+  await expect(page.getByRole('button', {name: 'Set testing live'})).toHaveCount(2);
+  const manual = page.getByText('Use Steamworks instead', {exact: true});
   await expect(manual).toHaveCount(2);
   await manual.first().click();
   const build = page.getByRole('textbox', {name: 'Live Steam BuildID'});
@@ -1551,6 +1558,39 @@ test('Steam switch refresh keeps a manual BuildID on its own edition', async ({p
   await expect(build).toHaveValue('123');
   await manual.last().click();
   await expect(build.last()).toHaveValue('');
+});
+
+test('a Steam branch switches on its own and offers one button when Steam did not take it', async ({page}, info) => {
+  await page.setViewportSize({width: 360, height: 800});
+  const headers = (await page.request.get(origin + '/')).headers();
+  const url = origin + '/publishing/release?group=example';
+  await page.route(url, route => route.fulfill({headers, body: publishingFragment('steam-switching')}));
+  let finish;
+  const ready = new Promise(resolve => { finish = resolve; });
+  await page.route(origin + '/publishing/release-status?*', async route => {
+    await ready;
+    await route.fulfill({headers, body: publishingFragment('steam-switch-failed')});
+  });
+  let posted;
+  await page.route(origin + '/actions/publishing/release', route => {
+    posted = new URLSearchParams(route.request().postData());
+    return route.fulfill({headers, body: publishingFragment('steam-switching')});
+  });
+  await page.goto(url);
+  await expect(page.getByText('Switching on Steam', {exact: true})).toHaveCount(2);
+  await expect(page.locator('[data-rollout-content]')).toHaveAttribute('data-active', 'true');
+  const button = page.getByRole('button', {name: 'Set testing live'});
+  await expect(button).toHaveCount(0);
+  await page.screenshot({path: info.outputPath('switching.png'), fullPage: true});
+  finish();
+  await expect(page.getByText('This app has no testing branch.').first()).toBeVisible();
+  await expect(button).toHaveCount(2);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({path: info.outputPath('switch-failed.png'), fullPage: true});
+  await button.first().click();
+  await expect(page.getByText('Switching on Steam', {exact: true})).toHaveCount(2);
+  expect(posted.get('step')).toBe('switch');
+  expect(posted.get('branch')).toBe('testing');
 });
 
 test('GitHub sign-in verifies the saved login after authorization without a page refresh', async ({page}, info) => {
@@ -2800,7 +2840,7 @@ test('replaced Testing uploads can be published again before the Steam switch', 
     return route.fulfill({headers, body: publishingFragment(picker ? 'testing-restart' : 'testing-replaced')});
   });
   await page.goto(origin + '/publishing/release?group=fixture');
-  await expect(page.getByRole('button', {name: 'Verify Steam switch'})).toHaveCount(2);
+  await expect(page.getByRole('button', {name: 'Set testing live'})).toHaveCount(2);
   await page.getByRole('link', {name: 'publish it again'}).click();
   await page.getByText('Publish this version again', {exact: true}).click();
   await expect(page.getByRole('button', {name: 'Publish again'})).toBeVisible();

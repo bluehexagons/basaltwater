@@ -12,6 +12,8 @@ from common.service_tools.web_panel_publishing_components import (
     _record_start, _run_href, _select, _source_details, _source_fact, _time,
 )
 from common.service_tools.web_panel_publishing_navigation import record_href
+from common.service_tools.web_panel_publishing_rollouts import rollout_href
+from common.service_tools.web_panel_publishing_workflow import href as release_href
 from lib.publishing import editor_link, project_revision
 from lib.publishing_itch import failed_check, status_build_id
 from lib.publishing_platforms import itch_browser_channel
@@ -115,7 +117,7 @@ def _run_detail(run: dict) -> str:
     return content
 
 
-def _steam_beta_controls(run: dict, form, *, steam_key: bool, saved: dict | None) -> str:
+def _steam_beta_controls(run: dict, form, *, steam_key: bool, saved: dict | None, configured: str) -> str:
     if not steam_key:
         return '<p>' + _link("Save a Steam publisher API key", "accounts", anchor="steamworks-api") + ' to choose a beta branch here.</p>'
     fields = _hidden("run", run["id"])
@@ -130,7 +132,7 @@ def _steam_beta_controls(run: dict, form, *, steam_key: bool, saved: dict | None
     if default_build != "0":
         content += '<p>Default branch · BuildID <code>' + _escape(default_build) + '</code></p>'
     if options:
-        content += form("beta-prepare", fields + _select("branch", "Beta branch", [("", "Choose a branch"), *options]),
+        content += form("beta-prepare", fields + _select("branch", "Beta branch", [("", "Choose a branch"), *options], selected=configured),
                         "Review beta promotion", fragment="releases", style="primary")
     else:
         content += '<p>No eligible beta branches. Create a branch in Steamworks Builds &amp; Betas and check again.</p>'
@@ -168,7 +170,7 @@ def _branch_lists(history: list[dict], rendered_at: float) -> dict:
     return branch_lists
 
 
-def render_history(records: RunHistory, form, tools, *, secure: bool, steam_key: bool) -> str:
+def render_history(records: RunHistory, form, tools, *, secure: bool, steam_key: bool, rollouts: dict, beta_branches: dict) -> str:
     projects = records.activity.projects
     artifact_ids = records.activity.artifact_ids
     history = records.runs
@@ -249,21 +251,23 @@ def render_history(records: RunHistory, form, tools, *, secure: bool, steam_key:
         if ("steamcmd" in tools and secure and config["provider"] == "steamcmd" and run["operation"] == "upload"
                 and run["state"] in {"uploaded", "operator-confirmed"} and run.get("receipt")):
             project = projects[run["project"]]
-            content += '<div class="publishing-block"><h4>Steam beta promotion</h4>'
+            rollout = rollouts.get(run["id"])
+            content += '<div class="publishing-block"><h4>' + ("Steam branches" if rollout else "Steam beta promotion") + '</h4>'
             review = steam_reviews.get(run["id"])
             if review:
                 labels = {"prepared-beta": "Open beta review", "promotion-queued": "View beta promotion status",
                           "unknown": "Reconcile beta promotion"}
                 content += '<p>' + _link(labels[review["state"]] + ' · ' + review["branch"], "releases",
                                         anchor="release-" + review["id"]) + '</p>'
-            if not project.get("revision") or project_revision(config, languages=project["languages"]) != project["revision"]:
+            if rollout:
+                url = release_href(rollout["group"], rollout["workspace"]) if rollout["workspace"] else rollout_href(rollout["id"])
+                content += ('<p>The release sets its configured branches live. <a href="' + _escape(url) + '">Open the release</a></p>')
+            elif not project.get("revision") or project_revision(config, languages=project["languages"]) != project["revision"]:
                 content += '<p>The destination settings changed after upload. Use Steamworks to manage this BuildID.</p>'
             else:
-                controls = _steam_beta_controls(run, form, steam_key=steam_key, saved=branch_lists.get(config["target"]))
+                controls = _steam_beta_controls(run, form, steam_key=steam_key, saved=branch_lists.get(config["target"]),
+                                                configured=beta_branches.get(run["project"], ""))
                 content += _disclose("Check another beta branch", controls) if review else controls
-                content += _disclose("Manual Steamworks handoff", form("release", _hidden("run", run["id"]) +
-                                     _input("branch", "Branch in Steamworks", "default"), "Create Steamworks handoff",
-                                     fragment="releases"))
             content += '</div>'
         content += '</div></details>'
     if len(history) > visible_runs:
@@ -280,7 +284,7 @@ def render_steam_releases(records: RunHistory, form, *, steam: bool, secure: boo
     unresolved_betas = {(run["project_config"]["target"], run["branch"].lower()): run
                         for run in promotions.values() if run["state"] in _RECONCILE}
     visible_release_ids = {release["id"] for release in snapshot["releases"]}
-    releases = '<section id="releases" class="publishing-section"><p>Approve beta promotions here. For Default or a rollback, switch branches in Steamworks, then record the live BuildID below.</p>'
+    releases = '<section id="releases" class="publishing-section"><p>A project release sets its own Steam branches live. Use this page for a Steam build uploaded outside a project release.</p>'
     if not snapshot["releases"]:
         releases += '<p class="empty">No Steam releases prepared. Start from a Steam upload in ' + _link("Publish history", "history") + '.</p>'
     for release in snapshot["releases"]:

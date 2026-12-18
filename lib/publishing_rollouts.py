@@ -17,6 +17,7 @@ from lib.publishing_itch import allow_retry_from_panel, queue_check, rollout_cha
 from lib.publishing_platforms import itch_browser_channel
 from lib.publishing_playtest import PlaytestBuilds, RecordedBuild
 from lib.publishing_preparation import _queue_preparation, queue_archive_restore, queue_rollout_preparation, remember_archive_selection
+from lib.publishing_steam import api_key_saved
 from lib.publishing_store import PublishingBusy, digest, identifier, now, safe_text
 from lib.release_management import validate_release_tag
 from lib.validation import validate_github_runner_repository
@@ -765,6 +766,9 @@ def _details(manager, db, rollout_id: str) -> dict:
             replaced = rollout.get("replaced_build")
             current = RecordedBuild(replaced["run"], replaced["build_id"], replaced["version"]) if replaced else None
         details["on_default"] = current
+    # A branch switch follows the upload, so the page keeps watching until Steam has answered.
+    details["switching"] = bool(rollout.get("switches")) and steam_ready(details)
+    details["active"] = active or details["switching"]
     return details
 
 
@@ -852,6 +856,8 @@ def approve_rollout(manager: Publishing, rollout_id: str, expected: str, princip
                 run = manager.queue_upload(db, item["artifact"], item["project"], principal)
             item["member"]["run"] = run["id"]
         rollout.update(approved_by=safe_text(principal, limit=80), approved_at=now())
+        if any(item["member"]["project"] == rollout["track"]["steam"] for item in chosen) and api_key_saved(manager):
+            wait_for_switches(rollout, switchable_branches(details), principal)
         return manager.store.put(db, "rollouts", rollout)
 
 
@@ -935,11 +941,15 @@ def _upload_finished(item: dict) -> bool:
     return True
 
 
+def steam_member(details: dict) -> dict | None:
+    steam = details["rollout"]["track"]["steam"]
+    return next((item for item in details["members"] if steam and item["member"]["project"] == steam), None)
+
+
 def steam_ready(details: dict) -> bool:
     """Steam branches only wait for the Steam upload, whatever the itch.io channels are doing."""
-    steam = details["rollout"]["track"]["steam"]
-    return bool(steam and not details["changed"] and not details["commit_mismatch"] and any(
-        item["member"]["project"] == steam and _upload_finished(item) for item in details["members"]))
+    steam = steam_member(details)
+    return bool(steam and not details["changed"] and not details["commit_mismatch"] and _upload_finished(steam))
 
 
 def rollout_complete(details: dict) -> bool:
@@ -961,7 +971,7 @@ def pending_previous_branch(details: dict) -> str:
     rollout = details["rollout"]
     if not rollout.get("previous_branch") or rollout.get("previous") or details.get("default_moved"):
         return ""
-    steam = next(item for item in details["members"] if item["member"]["project"] == rollout["track"]["steam"])
+    steam = steam_member(details)
     current = details.get("on_default")
     # Repeating the release that is already on Default replaces nothing.
     if current and steam["run"] and current.receipt == steam["run"].get("receipt"):
@@ -975,6 +985,28 @@ def pending_steam_branches(details: dict) -> list[str]:
     version = "" if details["version_release"] else rollout.get("version_branch", "")
     branch = "" if details["release"] else rollout["track"]["branch"]
     return [name for name in (version, branch) if name] if branch == "default" else [name for name in (branch, version) if name]
+
+
+def switchable_branches(details: dict) -> list[str]:
+    """Branches the panel can set live with the saved API key. Steam keeps Default for the operator."""
+    previous = pending_previous_branch(details)
+    return [*([previous] if previous else []), *(name for name in pending_steam_branches(details) if name != "default")]
+
+
+def wait_for_switches(rollout: dict, branches: list[str], principal: str) -> None:
+    for branch in branches:
+        settle_switch(rollout, branch)
+        rollout.setdefault("switches", {})[branch] = {"by": safe_text(principal, limit=80), "at": now()}
+
+
+def settle_switch(rollout: dict, branch: str, error: str = "") -> None:
+    """Stop waiting for a branch, and keep the reason when Steam did not take it."""
+    for field in ("switches", "switch_errors"):
+        rollout.get(field, {}).pop(branch, None)
+        if not rollout.get(field):
+            rollout.pop(field, None)
+    if error:
+        rollout.setdefault("switch_errors", {})[branch] = error
 
 
 def confirm_previous(manager: Publishing, rollout_id: str, build_id: str, principal: str, *, checked: bool = False,
@@ -999,13 +1031,14 @@ def confirm_previous(manager: Publishing, rollout_id: str, build_id: str, princi
                 target(build_id, "steamcmd")
             except ValueError:
                 raise RolloutError("Enter the numeric BuildID shown in Steamworks.") from None
-            steam = next(item for item in details["members"] if item["member"]["project"] == rollout["track"]["steam"])
+            steam = steam_member(details)
             if steam["run"]["receipt"] == build_id:
                 raise RolloutError(f"{branch} must keep the build from before this release, not the new BuildID {build_id}.")
         known = details.get("on_default")
         rollout["previous"] = {"branch": branch, "build_id": build_id, "at": now(), "by": safe_text(principal, limit=80),
                                **({"version": known.version} if known and known.version and known.receipt == build_id else {}),
                                **({"verified_with": "steamworks-api"} if checked else {})}
+        settle_switch(rollout, branch)
         manager.store.put(db, "rollouts", rollout)
         return rollout["previous"]
 
@@ -1025,7 +1058,7 @@ def confirm_steam(manager: Publishing, rollout_id: str, build_id: str, principal
             if details[field]["build_id"] != build_id:
                 raise RolloutError("Enter the exact BuildID shown for this rollout.")
             return details[field]
-        steam = next((item for item in details["members"] if item["member"]["project"] == track["steam"]), None)
+        steam = steam_member(details)
         run = steam["run"] if steam else None
         if not steam_ready(details):
             raise RolloutError("Finish the Steam upload before recording the switch.")
@@ -1040,8 +1073,24 @@ def confirm_steam(manager: Publishing, rollout_id: str, build_id: str, principal
             release["verified_with"] = "steamworks-api"
         manager.store.put(db, "releases", release)
         rollout[field] = release["id"]
+        settle_switch(rollout, version_branch or track["branch"])
         manager.store.put(db, "rollouts", rollout)
         return release
+
+
+def steam_upload_context(manager: Publishing) -> tuple[dict, dict]:
+    """Return the newest rollout that uses each upload and the beta branch configured for each Steam destination."""
+    with manager.store.transaction() as db:
+        rows = db.execute("""
+            SELECT json_extract(member.value, '$.run'), rollout.id, json_extract(rollout.document, '$.track.group'),
+                   json_extract(rollout.document, '$.workspace')
+            FROM records AS rollout, json_each(rollout.document, '$.members') AS member
+            WHERE rollout.kind='rollouts' AND json_extract(member.value, '$.run') IS NOT NULL
+            ORDER BY json_extract(rollout.document, '$.created'), rollout.rowid
+            """).fetchall()
+        branches = {track["steam"]: track["branch"] for track in manager.store.records(db, "publishing_tracks")
+                    if track["steam"] and track["branch"] != "default"}
+    return {run: {"id": key, "group": group, "workspace": workspace or ""} for run, key, group, workspace in rows}, branches
 
 
 def project_organization(manager: Publishing) -> tuple[list, list, list, dict]:

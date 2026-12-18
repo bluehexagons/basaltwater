@@ -59,7 +59,7 @@ class JourneyTests(unittest.TestCase):
         self.manager.draft("game", "en", "Unrelated", "Body", publish_at=1000)
         fields = dict(step="rehearse", tag=self.release[0], scope="all", revision=proposal["id"])
         report = self.post(**fields)
-        for label in ("Launch rehearsal", "game-windows.zip", "May reach players", "Manual Steamworks",
+        for label in ("Launch rehearsal", "game-windows.zip", "May reach players", "Set testing live after the upload.", "Set Default live in Steamworks.",
                       "Expired", "&lt;Launch&gt;", "<h2>Testing</h2>", "<h2>Default</h2>"):
             self.assertIn(label, report)
         for label in ("Unrelated", 'value="approve"', 'value="prepare"'):

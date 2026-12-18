@@ -109,8 +109,8 @@ def render_accounts(snapshot, sessions, form, tools, *, secure: bool, account_ac
     content += _account_cards(snapshot, sessions, form, tools, secure=secure, steam_key=steam_key, account_action=account_action)
     if "steamcmd" in tools and secure:
         content += _disclose("Steamworks API · " + ("Key saved" if steam_key else "Setup available"),
-                             '<div id="steamworks-api"><p>A publisher API key lets this VM look up branches and promote approved beta builds. SteamCMD sign-in handles uploads.</p>'
-                             '<p><a href="https://partner.steamgames.com/doc/webapi_overview/auth">Steamworks publisher key setup</a></p>' +
+                             '<div id="steamworks-api"><p>With a publisher API key, the panel sets each release live on its testing, version and previous-release branches after the upload. You still switch Default in Steamworks. SteamCMD sign-in handles uploads.</p>'
+                             '<p><a href="https://partner.steamgames.com/doc/webapi_overview/auth">Steamworks publisher key setup</a>. The key’s group needs access to the app.</p>' +
                              form("steam-api", _input("key", "Steam publisher API key", kind="password"), "Save API key", fragment="accounts") + '</div>',
                              opened=account_action == "steam-api")
     content += '</section>'

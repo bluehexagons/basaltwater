@@ -11,10 +11,10 @@ draft imports, side-by-side translations, exact human review and post receipts.
 Changes and login forms require HTTPS and a non-root panel account. Page loads
 read local observations without running providers or uploading anything.
 
-Steam default/public release and rollback remain human actions on Steamworks.
-Optional beta promotion uses a separate VM-local publisher key and fresh branch
-observations. Steam announcements and itch.io posts export reviewed plain text
-for human editor handoffs; a scheduled handoff is not automatic publication.
+Steam default/public release and rollback use Steamworks. With a VM-local
+publisher key, project releases set their configured Steam beta branches live
+after upload and verify each switch. For Steam announcements and itch.io posts,
+the panel exports reviewed plain text for publication in the storefront editor.
 Languages come from `basaltwater.json`, default to English, and initially have
 English/Spanish structural tests. Each public language revision requires human
 review. Provider sessions remain on the VM.

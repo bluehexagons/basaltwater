@@ -264,7 +264,7 @@ def render_destination(state, page_style: str, group: dict, service: str, values
         f'<option value="{_escape(name)}"></option>' for name in suggestions) + "</datalist>"
     default_branch = "default" if (fixed and fixed["name"].casefold() == "default") or not own_tracks else ""
     branch = (_input("branch", "Steam branch", values.get("branch", default_branch),
-                     hint="Enter default or the exact beta branch name. You’ll switch it live in Steamworks.")
+                     hint="Enter default or the exact beta branch name. You set Default live in Steamworks.")
               if service == "steamcmd" else "")
     title = "Add " + _STOREFRONTS[service] + " destination"
     repo = group["github_repository"]

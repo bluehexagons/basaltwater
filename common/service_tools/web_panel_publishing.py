@@ -31,7 +31,7 @@ from common.service_tools.web_panel_publishing_writing import render_writing
 from common.service_tools.web_panel_templates import render_notice
 from lib.publishing_dashboard import dashboard
 from lib.publishing_browser_play import browser_setups, browser_upload
-from lib.publishing_rollouts import destination_removable, project_organization, removal_review
+from lib.publishing_rollouts import destination_removable, project_organization, removal_review, steam_upload_context
 from lib.publishing_steam import api_key_saved
 
 
@@ -60,6 +60,7 @@ def render_publishing(state, page_style: str, *, error: str = "", account_action
     form = _publishing_form(state, secure)
     summaries = {}
     organization = ([], [], [], {})
+    rollouts, beta_branches = {}, {}
     try:
         if view == "storage" and not workflow_only:
             storage = render_storage(state.publishing, form, storage_selection) if secure else ""
@@ -76,6 +77,8 @@ def render_publishing(state, page_style: str, *, error: str = "", account_action
                                                artifact_id=artifact_id, preparation_id=preparation_id,
                                                all_destinations=not workflow_only and view in {
                                                    "projects", "project-settings", "track-settings", "destination", "destination-settings"})
+        if steam and (workflow_only or view == "history"):
+            rollouts, beta_branches = steam_upload_context(state.publishing)
         if (secure and (workflow_only or view in {"projects", "project", "destination", "history", "activity"})
                 and any(map(browser_upload, snapshot.get("runs", [])))):
             snapshot["browser_setups"] = browser_setups(state.publishing)
@@ -131,7 +134,8 @@ def render_publishing(state, page_style: str, *, error: str = "", account_action
                              preparation_id=preparation_id)
 
     def history(records: RunHistory) -> str:
-        return render_history(records, form, features.tools, secure=secure, steam_key=steam_key)
+        return render_history(records, form, features.tools, secure=secure, steam_key=steam_key,
+                              rollouts=rollouts, beta_branches=beta_branches)
 
     def releases(records: RunHistory) -> str:
         return render_steam_releases(records, form, steam=steam, secure=secure, steam_key=steam_key,

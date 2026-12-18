@@ -53,8 +53,11 @@ def _names(values) -> str:
     return ", ".join(items[:-1]) + " and " + items[-1] if len(items) > 1 else "".join(items)
 
 
-def effect(route: dict, stage: str) -> str:
-    """Describe what one step does, from the saved storefront settings."""
+def effect(route: dict, stage: str, *, automatic: bool = False) -> str:
+    """Describe what one step does, from the saved storefront settings.
+
+    `automatic` means a Steamworks API key is saved, so only Default still needs a manual switch.
+    """
     stops = route[stage]
     steam = [stop for stop in stops if stop["app"]]
     itch = any(stop["channels"] for stop in stops)
@@ -66,15 +69,22 @@ def effect(route: dict, stage: str) -> str:
     if stage == "testing":
         if steam:
             branches = _names(name for stop in steam for name in (stop["branch"], stop["version_branch"]))
-            text.append("You then set it live on " + branches + " in Steamworks. Players on Default see no change.")
+            text.append(("Then sets it live on " + branches + "." if automatic else
+                         "You then set it live on " + branches + " in Steamworks.") + " Players on Default see no change.")
         if itch:
             text.append("Uploads to your testing page on itch.io. Keep that page restricted.")
         return " ".join(text)
     if steam:
+        lines = _names(stop["version_branch"] for stop in steam)
+        kept = _names(stop["previous"] for stop in steam)
+        if automatic and lines:
+            text.append("Then sets it live on " + lines + ".")
+        if automatic and kept:
+            text.append("Puts the release it replaces on " + kept + ", so players can go back to it.")
         text.append("You then set it live on <strong>default</strong> in Steamworks, for everyone on Steam.")
-        if lines := _names(stop["version_branch"] for stop in steam):
+        if lines and not automatic:
             text.append("It can go on " + lines + " too.")
-        if kept := _names(stop["previous"] for stop in steam):
+        if kept and not automatic:
             text.append("The release it replaces can stay on " + kept + ", so players can go back to it.")
     if itch:
         text.append("Players on itch.io get it as soon as itch.io finishes processing it.")
@@ -90,7 +100,7 @@ def upload_label(route: dict, stage: str) -> str:
     return "Publish to " + STAGES[stage]
 
 
-def step_status(step: dict) -> tuple[str, str]:
+def step_status(step: dict, *, automatic: bool = False) -> tuple[str, str]:
     """Name the state of one started step from its own builds, with the tone to show it in."""
     members = [item for details in step["current"] for item in details["members"]]
     runs = {(item["run"] or {}).get("state") for item in members}
@@ -104,6 +114,8 @@ def step_status(step: dict) -> tuple[str, str]:
         return "Uploading", "active"
     if any((item["request"] or {}).get("state") in ACTIVE for item in members):
         return "Preparing", "active"
+    if any(details["switching"] for details in step["current"]):
+        return "Switching branches", "active"
     if any(details["active"] for details in step["current"]):
         return "In progress", "active"
     if step["waiting"]:
@@ -112,22 +124,35 @@ def step_status(step: dict) -> tuple[str, str]:
         return "Ready to upload", "neutral"
     if runs & UNCERTAIN or any(item.get("unresolved_upload") for item in members):
         return "Upload result unknown", "attention"
-    if any(steam_ready(details) and pending_steam_branches(details) for details in step["current"]):
-        return "Set live in Steamworks", "active"
+    ready = [details for details in step["current"] if steam_ready(details)]
+    if any(details["rollout"].get("switch_errors") for details in ready):
+        return "Branch switch failed", "attention"
+    if pending := [name for details in ready for name in pending_steam_branches(details)]:
+        return "Set live" if automatic and "default" not in pending else "Set live in Steamworks", "active"
     if any((item["request"] or {}).get("state") == "failed" for item in members):
         return "Preparation failed", "error"
     return "Needs attention", "attention"
 
 
-def _progress(view: dict) -> str:
+def _progress(view: dict, *, automatic: bool) -> str:
     """Say what is left in the open step. Before the upload that is everything the step does."""
     members = [item for details in view["current"] for item in details["members"]]
     if not any(details["rollout"].get("approved_by") for details in view["current"]):
-        return effect(view["route"], view["stage"])
-    branches = [name for details in view["current"] if steam_ready(details) for name in pending_steam_branches(details)]
-    if branches:
-        order = " in Steamworks, in any order." if len(set(branches)) > 1 else " in Steamworks."
-        return "The build is on Steam. Set it live on " + _names(branches) + order
+        return effect(view["route"], view["stage"], automatic=automatic)
+    ready = [details for details in view["current"] if steam_ready(details)]
+    switching = [name for details in ready for name in details["rollout"].get("switches", {})]
+    branches = [name for details in ready for name in pending_steam_branches(details) if name not in switching]
+    if switching or branches:
+        text = ["The build is on Steam."]
+        if switching:
+            text.append("Switching " + _names(switching) + " now.")
+        own = [name for name in branches if automatic and name != "default"]
+        if own:
+            text.append("Set it live on " + _names(own) + " below.")
+        if manual := [name for name in branches if name not in own]:
+            text.append("Set it live on " + _names(manual) + " in Steamworks" +
+                        (", in any order." if len(set(manual)) > 1 else "."))
+        return " ".join(text)
     if any((item["run"] or {}).get("state") not in SUCCESS for item in members):
         return "Some uploads are not finished yet."
     return "" if view["complete"] else "Uploaded."
@@ -163,21 +188,21 @@ def _files(entries: list[dict]) -> str:
     return '<ul class="release-files">' + items + "</ul>" if items else ""
 
 
-def planned_route(proposal: dict, steps: dict, actions: dict[str, str]) -> str:
+def planned_route(proposal: dict, steps: dict, actions: dict[str, str], *, automatic: bool) -> str:
     """Every step this version can take, with its files, its state and its own action."""
     route = proposal["route"]
     content = ""
     for stage in STAGES:
         if not route[stage]:
             continue
-        status = _status(*step_status(steps[stage])) if stage in steps else ""
+        status = _status(*step_status(steps[stage], automatic=automatic)) if stage in steps else ""
         done = ' data-state="done"' if stage in steps and steps[stage]["complete"] else ""
         content += (f'<li{done}><h3 class="release-step-name">' + STAGES[stage] + '<span class="release-route-who">' + _escape(_who(route, stage)) +
-                    "</span>" + status + "</h3><p>" + effect(route, stage) + "</p>" + _files(proposal["entries"][stage]) + actions[stage] + "</li>")
+                    "</span>" + status + "</h3><p>" + effect(route, stage, automatic=automatic) + "</p>" + _files(proposal["entries"][stage]) + actions[stage] + "</li>")
     return '<ol class="release-route">' + content + "</ol>"
 
 
-def current_route(view: dict, actions: dict[str, str], opened: str) -> str:
+def current_route(view: dict, actions: dict[str, str], opened: str, *, automatic: bool) -> str:
     """The same steps during a release. The open one holds its progress, and the others keep their own button."""
     route, steps = view["route"], view["steps"]
     content = ""
@@ -185,14 +210,14 @@ def current_route(view: dict, actions: dict[str, str], opened: str) -> str:
         if not route[stage]:
             continue
         current = stage == view["stage"]
-        status = _status(*step_status(steps[stage])) if stage in steps else '<span class="release-route-who">Not started</span>'
+        status = _status(*step_status(steps[stage], automatic=automatic)) if stage in steps else '<span class="release-route-who">Not started</span>'
         done = ' data-state="done"' if stage in steps and steps[stage]["complete"] else ""
         heading = ('<h2 class="release-step-name">' + STAGES[stage] + status + '</h2><p class="release-route-who">' +
                    _escape(_targets(route[stage])) + "</p>")
         if current:
-            progress = _progress(view)
+            progress = _progress(view, automatic=automatic)
             body = heading + ("<p>" + progress + "</p>" if progress else "") + opened
         else:
-            body = "<div>" + heading + ("" if stage in steps else "<p>" + effect(route, stage) + "</p>") + "</div>" + actions.get(stage, "")
+            body = "<div>" + heading + ("" if stage in steps else "<p>" + effect(route, stage, automatic=automatic) + "</p>") + "</div>" + actions.get(stage, "")
         content += f"<li{done}" + (' aria-current="step"' if current else "") + ">" + body + "</li>"
     return '<ol class="release-route release-route-status" aria-label="Release steps">' + content + "</ol>"

@@ -24,6 +24,7 @@ from lib.publishing_itch import assigned_build_id, follow_uploaded_build
 from lib.publishing_preparation import allow_separate_preparation_worker, work_preparations
 from lib.publishing_release_storage import RetainedArchiveError
 from lib.publishing_store import PublishingBusy, file_lock, now, private_directory
+from lib.publishing_switches import switch_waiting
 
 
 _STEAM_BUILD_RESULT = re.compile(
@@ -286,6 +287,8 @@ def _dispatch(publishing: Publishing) -> None:
             except (OSError, RuntimeError, ValueError):
                 continue
         while True:
+            # Each pass follows the uploads that just finished.
+            switch_waiting(publishing)
             with publishing.store.transaction() as db:
                 queued = [run for run in publishing.store.records(db, "runs") if run["state"] == "queued"]
             if not queued:

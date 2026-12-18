@@ -23,6 +23,10 @@ class PreviousBuildMismatch(ValueError):
     """The previous-release branch does not hold the build that Default is about to replace."""
 
 
+class SteamRefused(RuntimeError):
+    """Steam answered that it will not make this change. The message is fixed text for the operator."""
+
+
 class BetaReviewExpired(ValueError):
     """The operator needs a fresh observation before approving the beta."""
 
@@ -90,6 +94,10 @@ def request(publishing: Publishing, method: str, fields: dict, *, mutate: bool =
         response = connection.getresponse()
         payload = response.read(MAX_RESPONSE + 1)
         # No redirects, response reflection, URL logging, or default confirmation.
+        if mutate and response.status in {401, 403}:
+            raise SteamRefused("Steam refused this API key. Its group needs this app and permission to change its builds.")
+        if mutate and response.status == 201:
+            raise SteamRefused("Steam is waiting for approval in the Steam Mobile app. Approve it there, then try again.")
         if response.status != 200 or len(payload) > MAX_RESPONSE:
             raise RuntimeError("Steam response unavailable; inspect the operation before retrying")
         value = json.loads(payload)

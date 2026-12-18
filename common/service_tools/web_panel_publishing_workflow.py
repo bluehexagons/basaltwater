@@ -5,7 +5,9 @@ from __future__ import annotations
 from urllib.parse import parse_qs, urlencode
 
 from common.service_tools.web_panel_credentials import GITHUB_SIGN_IN_LINK
-from common.service_tools.web_panel_publishing_branches import branch_inventory, previous_instructions, previous_recorded
+from common.service_tools.web_panel_publishing_branches import (
+    automatic_switch, branch_inventory, key_notice, previous_effect, previous_instructions, previous_recorded,
+)
 from common.service_tools.web_panel_publishing_components import (
     _destination, _disclose, _escape, _fieldset, _hidden, _input, _link, _panel, _publishing_form, _screen_intro, _select, _status, _time,
 )
@@ -28,10 +30,11 @@ from lib.publishing_release_workflow import (
 )
 from lib.publishing_rollouts import (
     EDITIONS, MAX_ITCH_CHANNELS, SUCCESS, UNCERTAIN, RolloutError, allow_rollout_itch_retry, can_reprepare, check_rollout_channel, git_build_source,
-    pending_previous_branch, pending_steam_branches, ready_uploads, restore_rollout_archive, retry_rollout_preparation, steam_ready,
+    pending_previous_branch, pending_steam_branches, ready_uploads, restore_rollout_archive, retry_rollout_preparation, steam_member, steam_ready, switchable_branches,
 )
 from lib.publishing_store import identifier
 from lib.publishing_steam import STEAM_ERRORS, PreviousBuildMismatch, api_key_saved, previous_build, verify_live_build
+from lib.publishing_switches import request_switch
 from lib.release_management import validate_release_tag
 
 PATH = "/publishing/release"
@@ -53,6 +56,7 @@ _ACTION_FIELDS = {
     "check": {"id", "rollout", "destination"},
     "check-stage": {"id", "stage", "revision"},
     "allow-retry": {"id", "rollout", "run", "observed"},
+    "switch": {"id", "rollout", "branch"},
     "steam": {"id", "rollout", "build_id"},
     "verify-steam": {"id", "rollout"},
     "steam-version": {"id", "rollout", "version_branch", "build_id"},
@@ -244,7 +248,7 @@ def _optional_checks(state, group_id: str, proposal: dict, fields: str) -> str:
             items += ("<li><span>See which builds are on your Steam branches now.</span>" +
                       _form(state, group_id, "branches", fields, "Check live Steam branches") + "</li>")
         else:
-            items += ("<li><span>Check branch access in Steamworks, or save a Steam publisher API key to see live branches here.</span>" +
+            items += ("<li><span>Save a Steam publisher API key and the panel sets every branch except Default live for you. It can also show live branches here.</span>" +
                       _link("Add API key", "accounts", anchor="steamworks-api") + "</li>")
     return ('<section class="release-optional"><h3>Optional checks</h3><p class="publishing-muted">These only read information. '
             "Nothing is prepared or published.</p><ul>" + items + "</ul></section>")
@@ -349,7 +353,8 @@ def render_picker(state, style: str, group_id: str, *, tag: str = "", scope: str
                     _status(scopes[scope], "active") + (_status("Prerelease", "attention") if proposal["prerelease"] else "") +
                     '</div><p class="publishing-muted">Each button ' + preparing + ', then uploads. '
                     'Run the steps in any order, and only the ones you need.</p>' +
-                    planned_route(proposal, started["steps"] if started else {}, _planned_actions(state, group_id, proposal, fields, started)) +
+                    planned_route(proposal, started["steps"] if started else {}, _planned_actions(state, group_id, proposal, fields, started),
+                                  automatic=api_key_saved(manager)) +
                     _itch_notice(state, group, proposal["route"], tag=tag, scope=scope))
         projects = {row["project"]["id"]: row["project"] for entry in proposal["entries"]["live"] for row in entry["rows"]}
         setup = testing_setup(group, proposal["tracks"], projects, _publishing_form(state, True), tag=tag, scope=scope)
@@ -358,7 +363,7 @@ def render_picker(state, style: str, group_id: str, *, tag: str = "", scope: str
             stages = [(stage, STAGES[stage]) for stage in STAGES if proposal["route"][stage] and not proposal["errors"][stage]]
             repeat = fields + _hidden("id", existing["id"]) + _select("stage", "Start with", stages)
             content += _disclose("Publish this version again",
-                '<p>Uploads the same files to itch.io again. Steam reuses the BuildID and needs a new branch switch.</p>' +
+                '<p>Uploads the same files to itch.io again. Steam reuses the BuildID and sets its branches live again.</p>' +
                 _form(state, group_id, "repeat", repeat, "Publish again")) if stages else ""
         content += (readiness(manager, proposal, passed=not any(proposal["errors"].values())) + '</div>' +
                     _optional_checks(state, group_id, proposal, fields) + setup + "</section>")
@@ -472,47 +477,48 @@ def _refresh_channels(state, view: dict, *, show_links: bool) -> str:
             _form(state, view["group"]["id"], "check-stage", fields, label) + '</div>')
 
 
-def _previous_step(state, group_id: str, context: str, details: dict, branch: str, can_verify: bool) -> str:
+def _switch_button(state, group_id: str, context: str, branch: str, label: str) -> str:
+    return _form(state, group_id, "switch", context + _hidden("branch", branch), label, primary=True)
+
+
+def _previous_step(state, group_id: str, context: str, details: dict, branch: str, automatic: bool) -> str:
     """Keep the build that this release replaces on Default."""
-    content = '<section class="release-switch"><h3>Keep the last release on ' + _escape(branch) + "</h3>" + previous_instructions(details, branch)
+    content = '<section class="release-switch"><h3>Keep the last release on ' + _escape(branch) + "</h3>"
     manual = (_form(state, group_id, "previous", context + _input("build_id", "BuildID on " + branch), "Record " + branch) +
               _form(state, group_id, "first-default", context, "Default had no earlier build"))
-    if not can_verify:
-        return content + manual + "</section>"
-    current = details.get("on_default")
-    if current and current.receipt:
-        content += _publishing_form(state, True)("beta-prepare", _hidden("run", current.run) + _hidden("branch", branch),
-                                                 "Switch " + branch + " from here", fragment="releases")
-    return (content + _form(state, group_id, "verify-previous", context, "Verify " + branch) +
-            '<details data-publishing-card="previous-' + _escape(details["rollout"]["id"]) +
-            '"><summary>Record it manually</summary>' + manual + '</details></section>')
+    if not automatic:
+        return content + previous_instructions(details, branch) + manual + "</section>"
+    manual = previous_instructions(details, branch) + _form(state, group_id, "verify-previous", context, "Verify " + branch) + manual
+    button = _switch_button(state, group_id, context, branch, "Set " + branch + " live")
+    return content + previous_effect(details, branch) + automatic_switch(details, branch, button, manual) + "</section>"
 
 
 def _switch_step(state, group_id: str, context: str, details: dict, branch: str, can_verify: bool) -> str:
-    """Set the uploaded build live on one branch in Steamworks, then record or verify it here."""
+    """Set the uploaded build live on one branch. Only Default has to be switched in Steamworks."""
     rollout = details["rollout"]
-    steam = next(item for item in details["members"] if item["member"]["project"] == rollout["track"]["steam"])
+    steam = steam_member(details)
     version = branch != rollout["track"]["branch"]
+    button = _switch_button(state, group_id, context, branch, "Set " + branch + " live")
     if version:
         context += _hidden("version_branch", branch)
     who = ("Everyone on Steam gets this build." if branch == "default" else
            "Players who chose this version line get the build. Default stays unchanged." if version else
            "Testers on this branch get the build. Default stays unchanged.")
-    content = ('<section class="release-switch"><h3>Set ' + _escape(branch) + ' live</h3><p>' + who + '</p><p>In <a target="_blank" '
-               'rel="noopener noreferrer" href="https://partner.steamgames.com/apps/builds/' + _escape(steam["project"]["target"]) +
-               '">Steamworks</a>, set BuildID <strong><code>' + _escape(steam["run"]["receipt"]) + '</code></strong> live on <strong>' +
-               _escape(branch) + '</strong>. Then confirm it here.</p>')
+    content = '<section class="release-switch"><h3>Set ' + _escape(branch) + " live</h3><p>" + who + "</p>"
+    handoff = ('<p>In <a target="_blank" rel="noopener noreferrer" href="https://partner.steamgames.com/apps/builds/' +
+               _escape(steam["project"]["target"]) + '">Steamworks</a>, set BuildID <strong><code>' + _escape(steam["run"]["receipt"]) +
+               "</code></strong> live on <strong>" + _escape(branch) + "</strong>. Then confirm it here.</p>")
     manual = _form(state, group_id, "steam-version" if version else "steam", context + _input("build_id", "Live Steam BuildID"),
                    "Record " + branch if version else "Record Steam switch")
     if not can_verify:
-        return content + manual + '</section>'
+        return content + handoff + manual + "</section>"
+    verify = _form(state, group_id, "verify-version" if version else "verify-steam", context,
+                   "Verify " + branch if version else "Verify Steam switch", primary=branch == "default")
     if branch != "default":
-        content += _publishing_form(state, True)("beta-prepare", _hidden("run", steam["run"]["id"]) + _hidden("branch", branch),
-                                                 "Switch " + branch + " from here", fragment="releases")
-    content += _form(state, group_id, "verify-version" if version else "verify-steam", context,
-                     "Verify " + branch if version else "Verify Steam switch", primary=True)
-    return (content + '<details data-publishing-card="switch-' + _escape(rollout["id"]) + ("-version" if version else "") +
-            '"><summary>Record the switch manually</summary>' + manual + '</details></section>')
+        return content + automatic_switch(details, branch, button, handoff + verify + manual) + "</section>"
+    return (content + handoff + "<p>Steam can ask you to approve this one in its mobile app, so the panel leaves it to you.</p>" + verify +
+            '<details data-publishing-card="switch-' + _escape(rollout["id"]) +
+            '"><summary>Record the switch manually</summary>' + manual + "</details></section>")
 
 
 def _receipts(state, view, setups, *, show_links: bool, unverified: list[str]) -> str:
@@ -540,6 +546,7 @@ def _receipts(state, view, setups, *, show_links: bool, unverified: list[str]) -
             text = "Steam switch verified" if details["release"].get("verified_with") else "Steam switch recorded"
             content += '<p>' + text + ' · BuildID <code>' + _escape(details["release"]["build_id"]) + '</code></p>'
         if steam_ready(details) and not view["blocked"]:
+            content += "" if can_verify_steam else key_notice(switchable_branches(details))
             if kept := pending_previous_branch(details):
                 content += _previous_step(state, group_id, context, details, kept, can_verify_steam)
             content += "".join(_switch_step(state, group_id, context, details, branch, can_verify_steam)
@@ -647,7 +654,7 @@ def render_status(state, view: dict) -> str:
                f'data-watch-recovery="{str(recovering).lower()}"><section class="publishing-card">')
     if view["workspace"].get("repeat"):
         content += '<p class="status">You are publishing an earlier version again.</p>'
-    content += current_route(view, _step_actions(state, view), _opened_step(state, view, setups)) + '<div class="release-progress">'
+    content += current_route(view, _step_actions(state, view), _opened_step(state, view, setups), automatic=api_key_saved(state.publishing)) + '<div class="release-progress">'
     if view["complete"]:
         if pending:
             content += f'<a class="publishing-button primary" href="#browser-{_escape(pending[0])}">Finish browser setup</a>'
@@ -750,7 +757,10 @@ def action(state, style: str, values: dict[str, str]) -> tuple[str, str]:
             switches = {"steam", "verify-steam", "steam-version", "verify-version", "previous", "first-default", "verify-previous"}
             if step in switches and view["blocked"]:
                 raise RolloutError("This step’s settings or files changed. Check it before recording a switch.")
-            if step in {"verify-steam", "verify-version", "verify-previous"}:
+            if step == "switch":
+                request_switch(manager, rollout, values["branch"], principal, workspace=workspace)
+                manager.start_worker(queue="dispatch")
+            elif step in {"verify-steam", "verify-version", "verify-previous"}:
                 if not steam_ready(details):
                     raise RolloutError("Finish the Steam upload before verifying a switch.")
                 track = details["rollout"]["track"]

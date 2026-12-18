@@ -529,16 +529,16 @@ def stage_of(workspace: dict, rollout_id: str) -> str:
     return next((stage for stage, rollouts in workspace["rollouts"].items() if rollout_id in rollouts), "")
 
 
-def _switch_view(manager: Publishing, db, group_id: str, workspace_id: str, rollout_id: str) -> None:
+def check_switch(manager: Publishing, db, group_id: str, workspace_id: str, rollout_id: str) -> None:
     stage = stage_of(_require(db, "publishing_workspaces", workspace_id, "release"), rollout_id)
     if not stage or workspace_details(manager, group_id, workspace_id, stage, db=db)["blocked"]:
-        raise RolloutError("This step’s settings or files changed. Check it before recording a switch.")
+        raise RolloutError("This step’s settings or files changed. Check it before switching a branch.")
 
 
 def confirm_stage_steam(manager: Publishing, group_id: str, workspace_id: str, rollout_id: str,
                         build_id: str, principal: str, *, checked: bool = False, version_branch: str = "") -> None:
     with manager.store.transaction() as db:
-        _switch_view(manager, db, group_id, workspace_id, rollout_id)
+        check_switch(manager, db, group_id, workspace_id, rollout_id)
         confirm_steam(manager, rollout_id, build_id, principal, checked=checked, workspace=workspace_id,
                       version_branch=version_branch, db=db)
 
@@ -546,7 +546,7 @@ def confirm_stage_steam(manager: Publishing, group_id: str, workspace_id: str, r
 def confirm_stage_previous(manager: Publishing, group_id: str, workspace_id: str, rollout_id: str,
                            build_id: str, principal: str, *, checked: bool = False) -> None:
     with manager.store.transaction() as db:
-        _switch_view(manager, db, group_id, workspace_id, rollout_id)
+        check_switch(manager, db, group_id, workspace_id, rollout_id)
         confirm_previous(manager, rollout_id, build_id, principal, checked=checked, workspace=workspace_id, db=db)
 
 

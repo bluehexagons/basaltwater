@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from email.message import Message
 import hashlib
 import html
+from html import escape as html_escape
 from io import BytesIO
 import json
 import os
@@ -217,6 +218,7 @@ class PublishingPanelTests(unittest.TestCase):
         self.enterContext(patch("lib.publishing_github._response", side_effect=respond))
         self.enterContext(patch.object(self.state.publishing, "start_worker"))
         self.enterContext(patch.object(flow, "api_key_saved", return_value=True))
+        self.enterContext(patch("lib.publishing_switches.api_key_saved", return_value=True))
         live = {"public": {"buildid": 12}, "canary": {"buildid": 13}, "v1.10.x": {"buildid": 0}}
         self.enterContext(patch("lib.publishing_steam.request", return_value={"betas": live}))
         self.enterContext(patch("lib.publishing_worker.executable", return_value="/fixture/steamcmd"))
@@ -249,6 +251,19 @@ class PublishingPanelTests(unittest.TestCase):
                 html = flow.render_status(self.state, details(stage))
                 self.assertIn("Set canary live", html)
                 self.assertIn("Set v1.10.x live", html)
+                steam_run = details(stage)["current"][0]["members"][0]["run"]["id"]
+                history = view.render_publishing(self.state, panel._PAGE_STYLE, run_id=steam_run)
+                self.assertIn(html_escape(flow.href(project, record["id"])) + '">Open the release</a>', history)
+                self.assertNotIn("Beta branch", history)
+                self.state.publishing.start_worker.reset_mock()
+                action("switch", rollout=rollout, branch="canary")
+                self.state.publishing.start_worker.assert_called_once_with(queue="dispatch")
+                html = flow.render_status(self.state, details(stage))
+                self.assertIn("Switching on Steam", html)
+                self.assertNotIn(">Set canary live</button>", html)
+                error, location = flow.action(self.state, "", {**context, "step": "switch", "rollout": rollout, "branch": "default"})
+                self.assertFalse(location)
+                self.assertIn("cannot be switched", error)
                 self.assertIn("Upload for Default", html)
                 live["canary"]["buildid"] = 456
                 action("verify-steam", rollout=rollout)
@@ -302,6 +317,7 @@ class PublishingPanelTests(unittest.TestCase):
         flow = panel.publishing_workflow
         self.enterContext(patch.object(flow, "release_catalog", return_value=catalog))
         self.enterContext(patch.object(flow, "api_key_saved", return_value=True))
+        self.enterContext(patch("lib.publishing_switches.api_key_saved", return_value=True))
         observed = {"betas": {"public": {"buildid": 12}, "qa": {"buildid": 13, "reqpassword": True},
                               "v1.1.x": {"buildid": 11}, "other": {"buildid": 10}}}
         lookup = self.enterContext(patch("lib.publishing_steam.request", return_value=observed))
@@ -1742,12 +1758,22 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertNotIn('value="public"', picker)
         self.assertNotIn('value="primary"', picker)
         self.assertNotIn("a" * 32, page)
+        self.assertNotIn("handoff", page.partition('id="history"')[2].lower())
+        self.assertNotIn("selected", picker)
+        group = import_github_group(self.publisher, "Studio/Configured", 124, False)
+        with self.publisher.store.transaction() as db:
+            self.publisher.store.put(db, "publishing_tracks", {"id": "qa-track", "group": group["id"], "name": "QA", "revision": "1",
+                                                               "destinations": ["steam"], "steam": "steam", "branch": "qa"})
+        page = view.render_publishing(self.state, panel._PAGE_STYLE, run_id=upload["id"])
+        self.assertIn('<option value="qa" selected>', page)
+        with self.publisher.store.transaction() as db:
+            db.execute("DELETE FROM records WHERE kind='publishing_tracks' AND id='qa-track'")
 
         with self.publisher.store.transaction() as db:
             self.publisher.store.put(db, "runs", {**upload, "id": "next-upload", "state": "uploaded", "receipt": "457"})
         with patch("lib.publishing_steam.request", side_effect=AssertionError("GET network")):
             page = view.render_publishing(self.state, panel._PAGE_STYLE, run_id="next-upload")
-        next_upload = page.partition('id="run-next-upload"')[2].partition('Manual Steamworks handoff')[0]
+        next_upload = page.partition('id="run-next-upload"')[2].partition('id="run-' + upload["id"])[0]
         self.assertIn('name="run" value="next-upload"', next_upload)
         self.assertIn('<option value="qa">qa · BuildID 200 · Password required</option>', next_upload)
         self.assertNotIn('value="public"', next_upload)

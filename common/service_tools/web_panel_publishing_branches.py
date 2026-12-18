@@ -1,8 +1,8 @@
-"""Configure and inspect Steam version and previous-release branches without switching live builds."""
+"""Configure, inspect and describe the Steam branches a release can go to."""
 
 from __future__ import annotations
 
-from common.service_tools.web_panel_publishing_components import _disclose, _escape, _input, _panel, _select
+from common.service_tools.web_panel_publishing_components import _disclose, _escape, _input, _link, _panel, _select, _status
 from common.service_tools.web_panel_publishing_layout import destination_row, rows
 from lib.publishing_branches import VERSION_BRANCHES, previous_branch, version_lines, version_target
 from lib.publishing_steam import STEAM_ERRORS, app_branches
@@ -25,6 +25,36 @@ def previous_field(track: dict) -> str:
     return _input("previous_branch", "Branch for the previous release", previous_branch({"branch": "default", **track}),
                   required=False, hint="Keeps the build that a new Default release replaces, so players can go back. "
                                        "Create the branch in Steamworks once. Clear this field to turn it off.")
+
+
+def automatic_switch(details: dict, branch: str, button: str, manual: str) -> str:
+    """Show a branch the panel sets live itself, with the last problem and a manual way out."""
+    rollout = details["rollout"]
+    if branch in rollout.get("switches", {}):
+        content = "<p>" + _status("Switching on Steam", "active") + "</p>"
+    else:
+        error = rollout.get("switch_errors", {}).get(branch)
+        content = ('<p class="status failed">' + _escape(error) + "</p>" if error else "") + button
+    return (content + f'<details data-publishing-card="switch-{_escape(rollout["id"] + "-" + branch)}">'
+            "<summary>Use Steamworks instead</summary>" + manual + "</details>")
+
+
+def key_notice(branches: list[str]) -> str:
+    """Tell the operator how to stop switching these branches by hand."""
+    if not branches:
+        return ""
+    return ('<p class="status">With a Steamworks API key, the panel sets ' + _escape(" and ".join(dict.fromkeys(branches))) +
+            " live for you. " + _link("Add API key", "accounts", anchor="steamworks-api") + "</p>")
+
+
+def previous_effect(details: dict, branch: str) -> str:
+    """Say which build the panel keeps when it switches the branch itself."""
+    current = details.get("on_default")
+    if details["release"]:
+        which = "BuildID " + current.receipt + ", which this release replaced on Default," if current else "The build this release replaced"
+    else:
+        which = "The build that is on Default now"
+    return "<p>" + _escape(which) + " goes on <strong>" + _escape(branch) + "</strong>, so players can return to it.</p>"
 
 
 def previous_instructions(details: dict, branch: str) -> str:

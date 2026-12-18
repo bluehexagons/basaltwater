@@ -376,8 +376,10 @@ without registering runners.
    **Upload to Testing** or **Publish to itch.io**, fetches the files for that
    step and uploads them when all of them are ready. To change your mind
    while the files are being prepared, select **Stop before uploading**. The
-   files stay ready to upload later. Switch Steam branches in Steamworks,
-   then verify or record the new BuildID.
+   files stay ready to upload later. With a publisher API key saved under
+   **Accounts → Steamworks API**, the panel sets the configured beta and version
+   branches live after upload and verifies each BuildID. Set Default live in
+   Steamworks, then verify or record it on the release page.
 
 A release never needs a change log, store post or text review. Write one under
 [Tools](#write-translate-review-and-publish-posts) when you want one.
@@ -402,7 +404,10 @@ one upload. These checks never upload files or switch branches. Expand
 **Upload receipts and storefront checks** for individual channels, BuildIDs
 and history. If a check fails, the panel keeps the earlier observation in
 history. Check the channel manually or retry before relying on the result.
-For a shared release, record Steam switches on the release page.
+If a branch still needs switching, use its button on the release page, such
+as **Set testing live**. This also works with builds uploaded
+before you saved the API key. If Steam refuses the switch, the release shows
+the reason and offers a retry or **Use Steamworks instead**.
 
 You can work on several steps at once and in any order. When a step is done,
 the page suggests the next one. Nothing waits for a playtest or for another
@@ -556,11 +561,11 @@ Every Steam Default track keeps the outgoing release on a branch named
 `previous`, so you and your players can go back if a new release has a
 problem. Create that branch in Steamworks once. No plan setting is needed.
 
-For each Default release, the page names the build to set live on `previous`.
-It shows the BuildID when the panel recorded the last switch. You can do this
-before or after the Default switch, or skip it. Select **Verify previous** to
-check it through the Steamworks API, or enter the BuildID yourself. For the
-first release on an app, you can record that Default had no earlier build.
+With an API key saved, **Upload for Default** checks which build is live on
+Default and puts it on `previous`. Confirm that receipt before switching
+Default if you want a rollback build ready. You can also set `previous` later
+if the panel has a record of the outgoing BuildID, or set it in Steamworks and
+record it yourself. On the first release, there is no outgoing build to keep.
 
 Change the name in the Default track settings or with `previous_branch` in
 the repository plan's Steam entry. An empty value turns the step off. The
@@ -579,12 +584,12 @@ still go to Testing when configured. They cannot advance to Default.
 1. Open a release and select **Check live Steam branches** with a saved
    Steamworks publisher API key, or check Builds & Betas in Steamworks.
    Verify access to Testing. Create any missing branch in Steamworks.
-2. Upload once to Steam. Set the new BuildID live on the Testing, version
-   and Default branches in any order, then verify or record each switch. The
-   version branch is listed with Testing, or with Default if you have no
-   Testing branch. Players who chose it get the build when you switch it.
-   Each branch has its own record. The project overview lists the recorded
-   BuildIDs. Older version branches stay on their builds.
+2. Upload once to Steam. With an API key, the panel sets the Testing and
+   version branches live as part of the release. The version branch is listed
+   with Testing, or with Default if you have no Testing branch. Players who
+   opted into the version branch get the build when the switch succeeds.
+   Set Default live in Steamworks and verify it in the panel. The project
+   overview lists each recorded BuildID. Older version branches keep their builds.
 3. To open the next line, change `stable_line` and reapply the plan, or
    edit the Default track. Start the release again after changes.
    To disable the rule, turn it off and clear the line in track settings
@@ -597,7 +602,7 @@ Publishing, open the GitHub-linked project and choose **Project settings →
 Import repository publishing plan**. Load the plan using the VM’s GitHub
 account, review the storefront targets and archive patterns, and select
 **Apply publishing plan**. Then use **Choose GitHub release** on the track.
-Uploads and the Steamworks switch happen after build preparation.
+Uploads and configured branch switches happen after build preparation.
 
 ```json
 {
@@ -877,11 +882,11 @@ project for a second browser embed, as described in
    If checks end while itch.io still shows a pending build or a
    different current build, use **Check itch.io again** on the rollout. If the
    check confirms a processing failure, choose **Record failed processing and
-   allow retry**, then upload the remaining builds. When the Steamworks
-   switch is ready, use the exact BuildID shown
-   on the rollout to set the chosen Steam branch live in Steamworks, then record
-   the live BuildID in the panel. If the rollout asks you to verify an itch.io
-   channel, check its current build before switching Steam. If the same Steam
+   allow retry**, then upload the remaining builds. With a publisher API key,
+   the panel sets the configured non-default Steam branches live after their
+   upload. For Default or a manual switch, set the exact BuildID shown on the
+   rollout live in Steamworks, then record it in the panel. If the rollout asks
+   you to verify an itch.io channel, check its current build. If the same Steam
    build was already uploaded for testing, the default rollout can reuse its
    BuildID.
 4. After the testing rollout finishes, use **Continue to another track →
@@ -972,9 +977,9 @@ channel receipts, and Steam upload and branch BuildIDs for a tag.
    **Check this BuildID on itch.io** to check again. If an
    upload needs reconciliation, inspect the storefront before recording the
    outcome or uploading again.
-4. For Steam, save a publisher API key under **Accounts → Steamworks API**.
-   The upload receipt in **Publish history** shows the beta branch picker if the
-   panel checked the app's branches recently. Otherwise, select **Load Steam beta
+4. For a Steam upload outside a project release, save a publisher API key under
+   **Accounts → Steamworks API**. The receipt in **Publish history** shows the
+   beta branch picker if the panel checked the app's branches recently. Otherwise, select **Load Steam beta
    branches**. Choose a branch and select **Review beta promotion** to check the
    live and proposed BuildIDs, then approve the exact change under **Steam releases**.
    If the review expires or the branch changes before promotion, select **Check
