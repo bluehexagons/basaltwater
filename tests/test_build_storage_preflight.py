@@ -347,7 +347,8 @@ class StoragePreflightTests(unittest.TestCase):
         endpoint = SSHEndpoint("builder.example", "unused", "/private/key", "/private/pins", "deploy")
         paths = [StorageRequest("/var/lib/store")]
         physical = SimpleNamespace(stdout=json.dumps([self.row(paths[0].path)]).encode())
-        capacity = {"schema": 1, "inputs": {"byte_headroom": 969 * 1024**2, "slot_headroom": 113},
+        capacity = {"schema": 1, "inputs": {"byte_headroom": 969 * 1024**2, "slot_headroom": 113,
+                                            "slot_ceiling": 128},
                     "jobs": {"record_headroom": 4081, "draining": False}}
         with patch("lib.build_storage_preflight.subprocess.run", side_effect=[
             physical, SimpleNamespace(stdout=b"busy\n"), SimpleNamespace(stdout=json.dumps(capacity).encode()),
@@ -355,6 +356,40 @@ class StoragePreflightTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "needs 24.00 GB of logical admission headroom"):
                 probe(endpoint, paths, phase="builder admission", role="host", builder_admission=(24 * 1024**3, 6))
         self.assertIn("--inspect-capacity", run.call_args.args[0][-1])
+
+    def test_builder_record_shortfalls_report_the_supported_recovery(self):
+        endpoint = SSHEndpoint("builder.example", "unused", "/private/key", "/private/pins", "deploy")
+        path = "/var/lib/store"
+        physical = SimpleNamespace(stdout=json.dumps([self.row(path)]).encode())
+        cases = (
+            (128, 125, 3971, "3 available (125 of 128 retained)", "--build-max-records 131 --dry-run"),
+            (4096, 4093, 3971, "supported maximum of 4096", None),
+            (128, 125, 3, "needs 6 new job history records and has 3 available", None),
+            (131, 125, 3971, None, None),
+        )
+        for limit, retained, job_slots, refusal, patch_flag in cases:
+            capacity = {
+                "schema": 1,
+                "inputs": {"byte_headroom": 1000, "slot_ceiling": limit, "slot_headroom": limit - retained},
+                "jobs": {"record_headroom": job_slots, "draining": False},
+            }
+            with self.subTest(limit=limit, job_slots=job_slots), patch(
+                "lib.build_storage_preflight.subprocess.run",
+                side_effect=[physical, SimpleNamespace(stdout=b"ready\n"),
+                             SimpleNamespace(stdout=json.dumps(capacity).encode())],
+            ):
+                options = dict(phase="builder admission", role="host", builder_admission=(1000, 6))
+                if refusal is None:
+                    probe(endpoint, [StorageRequest(path)], **options)
+                    continue
+                with self.assertRaises(ValueError) as caught:
+                    probe(endpoint, [StorageRequest(path)], **options)
+                message = str(caught.exception)
+                self.assertIn(refusal, message)
+                if patch_flag:
+                    self.assertIn(f"basaltw patch builder.example SETUP_USER {patch_flag}", message)
+                else:
+                    self.assertNotIn("basaltw patch", message)
 
     def test_blocked_worker_refuses_preflight_even_with_physical_space(self):
         endpoint = SSHEndpoint("builder.example", "unused", "/private/key", "/private/pins", "deploy")

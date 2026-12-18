@@ -11,7 +11,7 @@ import subprocess
 import time
 
 from lib.build_artifacts import MAGIC
-from lib.build_inputs import BuildInputStore
+from lib.build_inputs import MAX_RECORDS as MAX_INPUT_RECORDS, BuildInputStore
 from lib.build_protocol import MAX_DESCRIPTOR_BYTES
 from lib.build_selection import SSHEndpoint
 from lib.build_target_artifacts import MAX_RECORDS, BuildTargetArtifactStore
@@ -437,17 +437,38 @@ def _check_builder_capacity(endpoint: SSHEndpoint, report: dict, required_bytes:
         inputs, jobs = report["inputs"], report["jobs"]
         available = inputs["byte_headroom"]
         input_slots, job_slots = inputs["slot_headroom"], jobs["record_headroom"]
+        input_limit = inputs["slot_ceiling"]
         draining = jobs["draining"]
         if (any(type(value) is not int or value < 0 for value in (available, input_slots, job_slots))
+                or type(input_limit) is not int or not max(1, input_slots) <= input_limit <= MAX_INPUT_RECORDS
                 or type(draining) is not bool):
             raise ValueError
     except (KeyError, TypeError, ValueError):
         raise ValueError(f"Invalid logical build admission report from {endpoint.host}.") from None
     if draining:
         raise ValueError(f"Builder {endpoint.host} is draining and cannot admit new builds.")
-    if min(input_slots, job_slots) < slots:
-        raise ValueError(f"Builder {endpoint.host} needs {slots} new input and job records, but has "
-                         f"{input_slots} input slots and {job_slots} job slots available.")
+    if job_slots < slots:
+        raise ValueError(
+            f"Builder {endpoint.host} needs {slots} new job history records and has {job_slots} available. "
+            "Payload cleanup preserves job history. Select an enrolled builder with enough job history slots."
+        )
+    if input_slots < slots:
+        retained = input_limit - input_slots
+        minimum = retained + slots
+        message = (
+            f"Builder {endpoint.host} needs {slots} new input records and has {input_slots} available "
+            f"({retained} of {input_limit} retained). Payload cleanup preserves input records. "
+        )
+        if minimum > MAX_INPUT_RECORDS:
+            raise ValueError(message + f"This deployment would require an input limit of {minimum}, above the "
+                             f"supported maximum of {MAX_INPUT_RECORDS}. Select a builder with more input slots.")
+        command = shlex.join(["basaltw", "patch", endpoint.host, "SETUP_USER", "--build-max-records",
+                              str(minimum), "--dry-run"])
+        raise ValueError(
+            message + f"Raise the builder's input limit to at least {minimum}. "
+            f"From its saved controller workspace, preview with `{command}`, substituting the builder's setup user. "
+            "Apply the reviewed builder patch, then rerun the target deployment dry run."
+        )
     if available < required_bytes:
         raise ValueError(
             f"Builder {endpoint.host} needs {format_bytes(required_bytes)} of logical admission headroom "

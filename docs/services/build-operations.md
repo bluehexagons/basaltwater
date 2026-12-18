@@ -372,7 +372,8 @@ quota or record capacity, and reclaiming logical charges does not erase history.
 | Reported limit | Where it lives | Appropriate action |
 | --- | --- | --- |
 | Builder logical bytes | Builder input reservations and retained payloads | The worker settles verified terminal reservations automatically. [Inspect logical capacity](build-systems.md#inspect-capacity-and-retain-evidence) if admission still refuses. Pruning and bundle release remove payloads. |
-| Builder input or job/history records | Builder stores | Settlement, pruning and bundle release retain these identities. No remote history retirement command exists. Plan larger supported enrollment limits before exhaustion; independent history bounds still apply. |
+| Builder input records | Builder enrollment | [Raise the saved builder input limit](#raise-the-builder-input-limit). Settlement, pruning and bundle release preserve input records. |
+| Builder job history records | Builder job ledger | Select an enrolled builder with enough job history slots. The job ledger has a separate fixed limit and retains replay identities after payload cleanup. |
 | Target retained bytes | Target staging store | Preview/apply [role-aware payload collection](../storage/host-maintenance.md#managed-build-payloads); current bundles and uncertain operations remain pinned. |
 | Target payload records | Target staging store | Completed bundle retirement frees payload slots. Setup attempts collection when a new deployment needs the slots. |
 | Target history records | Target staging, admission and release stores | The stores retain replay identities under independent limits. Reconcile exhausted history capacity administratively. |
@@ -387,6 +388,28 @@ records under a separate history limit. Other targets, failed attempts and
 independent history limits can reduce headroom. The controller separately
 permits 32 active attempts per target.
 See [policy ceilings and request limits](build-policy-drafts.md) when sizing jobs.
+
+### Raise the builder input limit
+
+Use [`--inspect-capacity`](build-systems.md#inspect-capacity-and-retain-evidence)
+on the builder. Add the number of applications in the deployment to
+`inputs.retained_slots` to get the minimum new input limit. Check that
+`jobs.record_headroom` also covers the deployment. The input limit can be
+raised to 4,096. Choose a supported value with room for upcoming builds.
+
+For example, if 125 of 128 input records are retained, a six-application
+deployment needs a limit of at least 131. In the controller workspace with
+the saved builder setup and pinned SSH keys, preview a patch during an idle
+maintenance window. Substitute the builder host and its existing setup user.
+
+```bash
+basaltw patch build.example.com deploy --build-max-records 256 --dry-run
+```
+
+Apply the reviewed builder patch by repeating it without `--dry-run`.
+The capacity flag preserves saved grants and retained records. Verify the
+new input headroom and rerun the original target command with `--dry-run`
+before applying the deployment.
 
 ## Archive completed controller attempts
 
