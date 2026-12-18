@@ -28,8 +28,8 @@ FIELDS = {
     "prepare": {"project", "tag", "asset", "latest", "archive", "revision", "remember", "track"},
     "prepare-depots": {"project", "tag", "revision", "remember"},
     "prepare-retry": {"preparation"},
-    "upload": {"artifact", "confirmation"}, "artifact-review": {"artifact", "path", "draft"},
-    "artifact-draft": {"artifact", "path"}, "artifact-restore": {"artifact"}, "artifact-remove": {"artifact"}, "cancel": {"run"},
+    "upload": {"artifact"},
+    "artifact-restore": {"artifact"}, "artifact-remove": {"artifact"}, "cancel": {"run"},
     "reconcile": {"run", "outcome", "receipt"}, "itch-status": {"run"}, "itch-allow-retry": {"run", "observed_at"},
     "itch-preview": {"artifact"}, "steam-preview": {"artifact"},
     "itch-browser-play": {"run", "rollout", "confirmation"},
@@ -46,7 +46,7 @@ FIELDS = {
     "track-itch": {"group", "revision", "itch", "tag", "scope"},
     "track-save": {"group", "track", "revision", "name", "steam", "branch", "itch", "edition", "version_branch", "stable_line", "previous_branch"},
     "track-remove": {"track", "revision"}, "rollout-start": {"track", "revision", "version", "source_revision", "remember"},
-    "rollout-retry": {"rollout", "destination"}, "rollout-approve": {"rollout", "revision", "confirmation"},
+    "rollout-retry": {"rollout", "destination"}, "rollout-approve": {"rollout", "revision"},
     "rollout-previous": {"rollout", "build_id", "first"},
     "rollout-steam": {"rollout", "build_id", "version_branch"}, "rollout-itch-check": {"rollout", "destination"},
     "rollout-restore": {"rollout", "artifact"}, "rollout-itch-allow-retry": {"rollout", "run", "observed_at"},
@@ -322,8 +322,8 @@ def publishing_action(state, action: str, values: dict[str, str]) -> dict | None
             raise publishing_runners.RunnerError("Install GitHub CLI on this publisher first.")
         publishing_runners.operate(manager, action, values, principal)
         return {"runners": values["group"]}
-    if action in {"upload", "beta-promote", "rollout-approve"} and values.get("confirmation") != "yes":
-        raise ValueError("Approve the exact build and destination before publishing")
+    if action == "beta-promote" and values.get("confirmation") != "yes":
+        raise ValueError("Confirm the build and branch before switching it")
     if action in {"destination-archive", "destination-restore", "destination-remove"}:
         from lib.publishing_rollouts import RolloutError, manage_destination
 
@@ -412,12 +412,6 @@ def publishing_action(state, action: str, values: dict[str, str]) -> dict | None
         if run["state"] == "queued":
             manager.start_worker()
         return {"run": run["id"]}
-    elif action == "artifact-review":
-        manager.authorize_artifact_text(values["artifact"], values["path"], values["draft"])
-        return {"fragment": "build-" + values["artifact"]}
-    elif action == "artifact-draft":
-        draft = manager.prepare_bundled_text(values["artifact"], values["path"])
-        return {"fragment": "draft-" + draft["id"]}
     elif action == "artifact-restore":
         from lib.publishing_preparation import queue_archive_restore
 

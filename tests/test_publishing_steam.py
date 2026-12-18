@@ -175,23 +175,6 @@ class SteamPromotionTests(unittest.TestCase):
             self.assertEqual(steam.queue_beta(self.publisher, release["id"])["id"], run["id"])
         self.assertEqual(sum(method == "SetAppBuildLive" for method, _ in self.calls), 1)
 
-    def test_review_revoked_during_observation_prevents_promotion(self):
-        uploaded, draft = self.notes_upload()
-        release = steam.prepare_beta(self.publisher, uploaded["id"], "test")
-        run = steam.queue_beta(self.publisher, release["id"])
-
-        def revoke_after_observation(publisher, method, fields, **kwargs):
-            response = self.api(publisher, method, fields, **kwargs)
-            if method == "GetAppBuilds":
-                self.publisher.review_from_panel(draft["id"], draft["hash"], "operator", approve=False)
-            return response
-
-        with patch.object(steam, "request", side_effect=revoke_after_observation), \
-                patch("lib.publishing_worker.os.geteuid", return_value=1000):
-            work(self.publisher)
-        self.assertEqual(self.get("runs", run)["state"], "preflight-failed")
-        self.assertFalse(any(method == "SetAppBuildLive" for method, _ in self.calls))
-
     def test_destination_changed_during_observation_prevents_promotion(self):
         release = steam.prepare_beta(self.publisher, self.upload["id"], "test")
         run = steam.queue_beta(self.publisher, release["id"])
@@ -234,45 +217,6 @@ class SteamPromotionTests(unittest.TestCase):
             work(self.publisher)
         self.assertEqual(self.get("runs", run)["state"], "preflight-failed")
         self.assertEqual(self.get("releases", release)["state"], "preflight-failed")
-        self.assertFalse(any(method == "SetAppBuildLive" for method, _ in self.calls))
-
-    def notes_upload(self, *, release=""):
-        text = "Reviewed release notes\n"
-        draft = self.publisher.draft("steam", "en", "Notes", text, release=release)
-        self.approve(draft)
-        (self.output / "patch-notes.txt").write_text(text)
-        self.complete()
-        uploaded = self.publisher.upload(self.publisher.prepare("steam")["id"])
-        self.next_build = "789"
-        with self.publisher.store.transaction() as db:
-            uploaded.update(state="uploaded", receipt=self.next_build)
-            self.publisher.store.put(db, "runs", uploaded)
-        return uploaded, draft
-
-    def test_private_upload_can_stage_gated_notes_but_beta_promotion_waits(self):
-        gate = self.publisher.create_release(self.upload["id"])
-        uploaded, _ = self.notes_upload(release=gate["id"])
-        prepared = steam.prepare_beta(self.publisher, uploaded["id"], "test")
-        run = steam.queue_beta(self.publisher, prepared["id"])
-        with patch("lib.publishing_worker.os.geteuid", return_value=1000):
-            work(self.publisher)
-        self.assertEqual(self.get("runs", run)["state"], "preflight-failed")
-        self.assertFalse(any(method == "SetAppBuildLive" for method, _ in self.calls))
-        self.publisher.confirm_release_from_panel(gate["id"], "456", "operator")
-        prepared = steam.prepare_beta(self.publisher, uploaded["id"], "test")
-        run = steam.queue_beta(self.publisher, prepared["id"])
-        with patch("lib.publishing_worker.os.geteuid", return_value=1000):
-            work(self.publisher)
-        self.assertEqual(self.get("runs", run)["state"], "promoted")
-
-    def test_beta_promotion_rechecks_notes_review_after_private_upload(self):
-        uploaded, draft = self.notes_upload()
-        prepared = steam.prepare_beta(self.publisher, uploaded["id"], "test")
-        run = steam.queue_beta(self.publisher, prepared["id"])
-        self.publisher.review_from_panel(draft["id"], draft["hash"], "operator", approve=False)
-        with patch("lib.publishing_worker.os.geteuid", return_value=1000):
-            work(self.publisher)
-        self.assertEqual(self.get("runs", run)["state"], "preflight-failed")
         self.assertFalse(any(method == "SetAppBuildLive" for method, _ in self.calls))
 
     def test_default_aliases_rejected_before_provider_requests(self):

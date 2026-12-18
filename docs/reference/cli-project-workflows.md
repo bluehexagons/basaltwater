@@ -96,7 +96,6 @@ basaltw publish job JOB_ID pause|resume|remove
 basaltw publish job JOB_ID edit --interval MINUTES
 basaltw publish draft PROJECT_ID JSON_FILE
 basaltw publish export DRAFT_ID [--handoff]
-basaltw publish artifact-text ARTIFACT_ID PATH DRAFT_ID
 basaltw publish remove-artifact ARTIFACT_ID
 basaltw publish promote-itch ARTIFACT_ID DESTINATION_PROJECT
 basaltw publish release RUN_ID [--branch BRANCH]
@@ -142,7 +141,7 @@ argument if the game has no local checkout. `prepare --latest` uses the
 configured track (stable by default). `prepare --tag TAG` imports a specific
 published release and uses the saved filename unless `--asset` is supplied.
 Both commands return a preparation ID. Check `status` for the artifact or
-failure. The import leaves the artifact awaiting approval.
+failure. The import uploads nothing.
 For a multi-depot Steam app, set the primary `--depot` and a comma-separated
 `--extra-depots` list. Repeat `--github-depot-asset DEPOT_ID=FILENAME` for every
 depot to enable scheduled preparation, `prepare --latest`, and `prepare --tag`.
@@ -150,10 +149,10 @@ Use the same `{tag}` and `{version}` placeholders as `--github-asset`.
 
 `auth` requires a human non-root terminal and accepts no secret arguments.
 Provider dialogue uses stderr, and the final JSON result uses stdout.
-The HTTPS panel provides guided login and the sole managed human approval
-action. `draft` cannot import approval fields. `export --handoff` respects the
+The HTTPS panel provides guided login and the only way to approve a post.
+`draft` cannot import approval fields. `export --handoff` respects the
 reviewed timing window and release gate; it never publishes remotely.
-`schedule` prepares builds for human approval and rejects another non-removed
+`schedule` prepares builds without uploading them and rejects another non-removed
 job for the same project. Use `--source github` for GitHub releases or
 `--source completed` for a local export or shared ZIP. The default is the
 configured source, or `completed` when both are available. GitHub schedules

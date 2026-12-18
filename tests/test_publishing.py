@@ -121,19 +121,6 @@ class PublishingTests(unittest.TestCase):
         self.assertIn(project_id, validated["prompt"])
         self.assertIn(language, validated["prompt"])
 
-    def test_bundled_writing_honors_reviewed_time_window(self):
-        text = "Timed release notes\n"
-        (self.output / "patch-notes.txt").write_text(text)
-        self.complete()
-        draft = self.publisher.draft("game", "en", "Notes", text, publish_at=100, late_minutes=1)
-        self.approve(draft)
-        artifact = self.publisher.prepare("game")
-        for instant in (90, 170):
-            with patch("lib.publishing.now", return_value=instant), self.assertRaises(ValueError):
-                self.publisher.upload(artifact["id"])
-        with patch("lib.publishing.now", return_value=120):
-            self.assertEqual(self.publisher.upload(artifact["id"])["state"], "queued")
-
     def test_post_handoff_and_expiry_not_automatic_success(self):
         draft = self.publisher.draft("game", "en", "News", "Hello", publish_at=100, late_minutes=1)
         self.approve(draft)
@@ -152,20 +139,14 @@ class PublishingTests(unittest.TestCase):
         stored = next(row for row in self.publisher.status()["drafts"] if row["id"] == late["id"])
         self.assertEqual(stored["state"], "window-expired")
 
-    def test_bundled_public_text_requires_exact_review(self):
-        text = "Reviewed patch notes\n"
-        (self.output / "patch-notes.txt").write_text(text)
+    def test_patch_notes_in_a_build_never_hold_its_upload(self):
+        (self.output / "patch-notes.txt").write_text("Patch notes\n")
         self.complete()
+        draft = self.publisher.draft("game", "en", "Patch notes", "Patch notes\n", publish_at=100)
         artifact = self.publisher.prepare("game")
-        with self.assertRaisesRegex(ValueError, "human review"):
-            self.publisher.upload(artifact["id"])
-        draft = self.publisher.draft("game", "en", "Patch notes", text)
-        self.approve(draft)
-        self.publisher.authorize_artifact_text(artifact["id"], "patch-notes.txt", draft["id"])
         self.assertEqual(self.publisher.upload(artifact["id"])["state"], "queued")
-        self.publisher.review_from_panel(draft["id"], draft["hash"], "operator", approve=False)
-        with self.assertRaises(ValueError):
-            self.publisher.upload(artifact["id"])
+        stored, = self.publisher.status()["drafts"]
+        self.assertEqual((stored["id"], stored["state"]), (draft["id"], draft["state"]))
 
     def test_unknown_reconciliation_controls_retry(self):
         artifact = self.publisher.prepare("game")
@@ -202,18 +183,11 @@ class PublishingTests(unittest.TestCase):
         self.assertEqual(receipt('{"type":"result","value":{"buildId":42}}', "butler"), "42")
         self.assertEqual(receipt("Successfully finished AppID 123 build (BuildID 456)", "steamcmd"), "456")
 
-    def test_schedule_prepares_builds_and_never_dispatches_or_approves(self):
-        text = "Reviewed notes\n"
-        (self.output / "patch-notes.txt").write_text(text)
-        draft = self.publisher.draft("game", "en", "Patch notes", text)
-        self.approve(draft)
-        self.complete()
+    def test_schedule_prepares_builds_and_never_uploads_them(self):
         job = self.publisher.schedule("game", 5)
         self.publisher.tick()
-        prepared = self.publisher.status()["artifacts"][0]
-        self.assertEqual(prepared["text_reviews"]["patch-notes.txt"], draft["id"])
         self.assertEqual(self.publisher.status()["runs"], [])
-        (self.output / "patch-notes.txt").write_text("New unreviewed notes")
+        (self.output / "patch-notes.txt").write_text("New notes")
         self.complete()
         with self.publisher.store.transaction() as db:
             job["next_at"] = 0
@@ -224,13 +198,10 @@ class PublishingTests(unittest.TestCase):
                 job = self.publisher.store.get(db, "jobs", job["id"])
                 job["next_at"] = 0
                 self.publisher.store.put(db, "jobs", job)
-        latest = self.publisher.status()["artifacts"][0]
         self.assertEqual(self.publisher.status()["jobs"][0]["state"], "enabled")
         self.assertEqual(self.publisher.status()["runs"], [])
         self.assertEqual(len(self.publisher.status()["artifacts"]), 2)
         self.assertEqual(len(list((self.publisher.store.root / "artifacts").iterdir())), 2)
-        with self.assertRaisesRegex(ValueError, "human review"):
-            self.publisher.upload(latest["id"])
 
 
 if __name__ == "__main__":

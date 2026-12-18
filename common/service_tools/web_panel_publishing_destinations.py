@@ -180,7 +180,7 @@ def _build_sources(project: dict, progress: str, form, can_edit: bool, archive: 
         sources.append(local)
     publish = progress
     if can_edit:
-        publish += '<p>Prepare files on this VM, then review the build before uploading to ' + _escape(_destination(project)) + '.</p>'
+        publish += '<p>Prepare files on this VM, then upload them to ' + _escape(_destination(project)) + '.</p>'
     publish += '<div class="publishing-grid">' + "".join("<div>" + source + "</div>" for source in sources) + '</div>'
     return _panel("Prepare a build" if can_edit else "Build sources", publish)
 
@@ -257,12 +257,12 @@ def render_destination(snapshot, projects, organization, progress, form, tools, 
         fields = _hidden("project", destination_id) + sources + _interval_input(60)
         schedule = _disclose("Schedule build preparation", form("schedule", fields, "Save preparation schedule"),
                              opened=draft is not None)
-        content += _panel("Automatic checks", "<p>Check for new builds on a schedule. Uploads still need approval.</p>" + schedule)
+        content += _panel("Automatic checks", "<p>Check for new builds on a schedule. You choose when to upload them.</p>" + schedule)
     return name, content + '</div>'
 
 
 def render_schedules(jobs: list[dict], projects: dict, artifact_ids: set[str], form, *, secure: bool) -> str:
-    content = '<section id="jobs" class="publishing-section"><p>Schedules prepare completed builds for manual approval.</p>'
+    content = '<section id="jobs" class="publishing-section"><p>Schedules prepare completed builds but never upload them.</p>'
     if not jobs:
         content += '<p class="empty">No preparation schedules yet. Open a <a href="/publishing">destination</a> to schedule a build check.</p>'
     for job in jobs:

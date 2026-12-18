@@ -161,7 +161,7 @@ def render_publishing(state, page_style: str, *, error: str = "", account_action
     if view == "activity":
         return screen("Project releases", intro + activity_list(organization[0], summaries, secure))
     if view == "builds":
-        return screen("Review build" if artifact_id or preparation_id else "Prepared builds", intro + builds())
+        return screen("Prepared build" if artifact_id or preparation_id else "Prepared builds", intro + builds())
     if view == "history":
         history_section = history(RunHistory(activity, run_id))
         recent = organization[2]

@@ -1,8 +1,8 @@
-"""One release review across the full game, demo and both audiences."""
+"""One release across the full game, demo and every audience."""
 
 from __future__ import annotations
 
-from lib.publishing import Publishing, destination_revision, target
+from lib.publishing import PROVIDERS, Publishing, destination_revision, target
 from lib.publishing_branches import previous_branch, version_target
 from lib.publishing_github import expand_asset_pattern, published_release_archives
 from lib.publishing_itch import failed_check, queue_check, status_build_id
@@ -10,7 +10,7 @@ from lib.publishing_platforms import itch_browser_channel, suggest_itch_archive
 from lib.publishing_playtest import PlaytestBuilds
 from lib.publishing_project_import import itch_game
 from lib.publishing_rollouts import (
-    EDITIONS, SUCCESS, RolloutError, _find, _require, _source_revisions, _track_sources, approve_rollout, destination_matches_group, github_group,
+    ACTIVE, BUSY_UPLOAD, EDITIONS, SUCCESS, RolloutError, _find, _require, _source_revisions, _track_sources, approve_rollout, destination_matches_group, github_group,
     confirm_previous, confirm_steam, ready_uploads, replaced_uploads, review_token, rollout_archive_fields, rollout_complete, rollout_details, save_track, start_rollout,
 )
 from lib.publishing_store import digest, now
@@ -295,7 +295,7 @@ def _workspace_route(db, workspace: dict, stages: dict, tracks: dict) -> dict[st
     return route
 
 
-def _queue_stage(manager: Publishing, db, workspace: dict, stage: str, tools: frozenset[str]) -> None:
+def _queue_stage(manager: Publishing, db, workspace: dict, stage: str, tools: frozenset[str], upload_as: str = "") -> None:
     if not workspace["plan"].get(stage):
         raise RolloutError(f"This release has no {STAGES.get(stage, 'such')} step.")
     workspace["rollouts"][stage] = [
@@ -304,6 +304,28 @@ def _queue_stage(manager: Publishing, db, workspace: dict, stage: str, tools: fr
                       version_branch=item.get("version_branch", ""), db=db)["id"]
         for item in workspace["plan"][stage]
     ]
+    if upload_as:
+        _upload_when_ready(workspace, stage, upload_as)
+
+
+def _upload_when_ready(workspace: dict, stage: str, principal: str, destination: str = "") -> None:
+    """Remember to upload this step once its builds are prepared. Naming a destination leaves the others alone."""
+    waiting = workspace.setdefault("upload_after", {})
+    if not destination:
+        waiting[stage] = {"by": principal}
+    elif stage not in waiting:
+        waiting[stage] = {"by": principal, "only": [destination]}
+    elif "only" in waiting[stage] and destination not in waiting[stage]["only"]:
+        waiting[stage]["only"].append(destination)
+
+
+def _stop_waiting(manager: Publishing, db, workspace_id: str, stage: str) -> None:
+    workspace = _require(db, "publishing_workspaces", workspace_id, "release")
+    waiting = workspace.get("upload_after", {})
+    if waiting.pop(stage, None) is not None:
+        if not waiting:
+            del workspace["upload_after"]
+        manager.store.put(db, "publishing_workspaces", workspace)
 
 
 def plan_changed(db, workspace: dict, tracks: dict, sources: dict, *, stage: str) -> bool:
@@ -348,11 +370,15 @@ def open_stage(steps: dict) -> str:
     return next((stage for stage in steps if not steps[stage]["complete"]), list(steps)[-1])
 
 
-def start_release(manager: Publishing, preview: dict, expected: str, tools: frozenset[str], *, stage: str = "", repeat: str = "") -> dict:
-    """Prepare one step of a release. The others can follow in any order, or never."""
+def start_release(manager: Publishing, preview: dict, expected: str, tools: frozenset[str], *, stage: str = "", repeat: str = "",
+                  upload_as: str = "") -> dict:
+    """Start one step of a release. The others can follow in any order, or never.
+
+    `upload_as` names who asked for the upload, which then follows as soon as the builds are prepared.
+    """
     stage = stage or first_stage(preview["plan"])
     if preview["id"] != expected or not preview["plan"].get(stage):
-        raise RolloutError("The proposed release changed. Review the current files again.")
+        raise RolloutError("This release changed since you opened the page. Check its files and try again.")
     if preview["errors"][stage]:
         raise RolloutError(preview["errors"][stage])
     with manager.store.transaction() as db:
@@ -372,9 +398,9 @@ def start_release(manager: Publishing, preview: dict, expected: str, tools: froz
                      for stage, tracks in current.items() if tracks}
         reviewed = {stage: [(item["revision"], item["sources"]) for item in tracks] for stage, tracks in preview["plan"].items() if tracks}
         if group != preview["group"] or revisions != reviewed:
-            raise RolloutError("The project’s storefronts changed. Review the current release before preparing it.")
+            raise RolloutError("The project’s storefronts changed since you opened the page. Check them and try again.")
         if record:
-            _queue_stage(manager, db, record, stage, tools)
+            _queue_stage(manager, db, record, stage, tools, upload_as)
             return manager.store.put(db, "publishing_workspaces", record)
         record = {key: preview[key] for key in ("id", "tag", "scope", "plan")}
         if repeat:
@@ -388,12 +414,12 @@ def start_release(manager: Publishing, preview: dict, expected: str, tools: froz
         included = {entry["edition"] for entries in record["plan"].values() for entry in entries}
         record["label"] = EDITIONS[next(iter(included))] if len(included) == 1 else SCOPES["all"]
         record.update(group=preview["group"]["id"], rollouts={}, created=now())
-        _queue_stage(manager, db, record, stage, tools)
+        _queue_stage(manager, db, record, stage, tools, upload_as)
         return manager.store.put(db, "publishing_workspaces", record)
 
 
 def _public_destinations(db, workspace, tracks, builds, stage):
-    """Use one snapshot for the comparison on screen and the approval revision."""
+    """Use one snapshot for the comparison on screen and the upload revision."""
     destinations = []
     for entry in workspace["plan"][stage]:
         track = tracks[entry["track"]]
@@ -459,6 +485,8 @@ def workspace_details(manager: Publishing, group_id: str, workspace_id: str, sta
     steps = {key: _step(key, stages, changed=key in changed, git=bool(group.get("git_source")),
                         original=workspace.get("original_digest", ""), builds=builds)
              for key in started_stages(workspace)}
+    for key, item in steps.items():
+        item["waiting"] = key in workspace.get("upload_after", {})
     if stage not in steps:
         stage = open_stage(steps)
     step = steps[stage]
@@ -468,7 +496,7 @@ def workspace_details(manager: Publishing, group_id: str, workspace_id: str, sta
     following = next_stage(workspace["plan"], stage)
     return {**step, "workspace": workspace, "group": group, "stages": stages, "steps": steps, "review": token,
             "web_missing": [item["member"]["target"] for details in step["current"] for item in details["members"] if item["web_entry"] == 0],
-            # A stage that was added or edited since this review needs a new one.
+            # A stage that was added or edited since then needs the current settings.
             "outdated": changed, "next": "" if following in steps else following,
             "route": _workspace_route(db, workspace, stages, tracks),
             "finished": release_finished(workspace["plan"], {key for key, item in steps.items() if item["complete"]}),
@@ -489,7 +517,7 @@ def check_stage_channels(manager: Publishing, group_id: str, workspace_id: str, 
         view = workspace_details(manager, group_id, workspace_id, stage, db=db)
         uploads, revision = stage_itch_uploads(view)
         if not uploads or expected != revision:
-            raise RolloutError("The uploads changed. Review this stage before checking itch.io again.")
+            raise RolloutError("The uploads changed since you opened the page. Check this step and try again.")
         if "butler" not in tools:
             raise RolloutError("Install Butler to check itch.io channels.")
         for run in uploads:
@@ -504,7 +532,7 @@ def stage_of(workspace: dict, rollout_id: str) -> str:
 def _switch_view(manager: Publishing, db, group_id: str, workspace_id: str, rollout_id: str) -> None:
     stage = stage_of(_require(db, "publishing_workspaces", workspace_id, "release"), rollout_id)
     if not stage or workspace_details(manager, group_id, workspace_id, stage, db=db)["blocked"]:
-        raise RolloutError("This step’s settings or files changed. Review it before recording a switch.")
+        raise RolloutError("This step’s settings or files changed. Check it before recording a switch.")
 
 
 def confirm_stage_steam(manager: Publishing, group_id: str, workspace_id: str, rollout_id: str,
@@ -522,30 +550,97 @@ def confirm_stage_previous(manager: Publishing, group_id: str, workspace_id: str
         confirm_previous(manager, rollout_id, build_id, principal, checked=checked, workspace=workspace_id, db=db)
 
 
-def approve_stage(manager: Publishing, group_id: str, workspace_id: str, stage: str, expected: str,
-                  principal: str, tools: frozenset[str], *, only: set[str] | None = None) -> None:
+def upload_stage(manager: Publishing, group_id: str, workspace_id: str, stage: str, expected: str,
+                 principal: str, tools: frozenset[str], *, only: set[str] | None = None) -> None:
     """Queue every ready upload in one stage, or only the named destinations."""
     with manager.store.transaction() as db:
         view = workspace_details(manager, group_id, workspace_id, stage, db=db)
         if view["stage"] != stage or not expected or expected != view["review"]:
-            raise RolloutError("The review changed. Check the current release before approving the uploads.")
-        chosen = {details["rollout"]["id"]: {item["member"]["project"] for item in ready_uploads(details)} for details in view["ready"]}
-        if only is not None:
-            if not only or only - set().union(*chosen.values()):
-                raise RolloutError("Choose at least one destination that is ready to upload.")
-            chosen = {key: ready & only for key, ready in chosen.items()}
-        for details in view["ready"]:
-            key = details["rollout"]["id"]
-            if chosen[key]:
-                approve_rollout(manager, key, review_token(details), principal, tools, only=chosen[key], workspace=workspace_id, db=db)
+            raise RolloutError("The files or destinations changed since you opened this page. Check them and upload again.")
+        _upload(manager, db, view, principal, tools, only)
+        _stop_waiting(manager, db, workspace_id, stage)
+
+
+def _upload(manager: Publishing, db, view: dict, principal: str, tools: frozenset[str], only: set[str] | None) -> None:
+    chosen = {details["rollout"]["id"]: {item["member"]["project"] for item in ready_uploads(details)} for details in view["ready"]}
+    if only is not None:
+        if not only or only - set().union(*chosen.values()):
+            raise RolloutError("Choose at least one destination that is ready to upload.")
+        chosen = {key: ready & only for key, ready in chosen.items()}
+    for details in view["ready"]:
+        key = details["rollout"]["id"]
+        if chosen[key]:
+            approve_rollout(manager, key, review_token(details), principal, tools, only=chosen[key],
+                            workspace=view["workspace"]["id"], db=db)
+
+
+def hold_stage(manager: Publishing, group_id: str, workspace_id: str, stage: str) -> None:
+    """Keep the prepared builds, but wait for the operator before uploading them."""
+    with manager.store.transaction() as db:
+        if _require(db, "publishing_workspaces", workspace_id, "release")["group"] != group_id:
+            raise RolloutError("Open this release from its publishing project.")
+        _stop_waiting(manager, db, workspace_id, stage)
+
+
+def resume_upload(manager: Publishing, workspace_id: str, stage: str, principal: str, destination: str) -> None:
+    """Carry on with the upload after the operator fixed a destination."""
+    with manager.store.transaction() as db:
+        workspace = _require(db, "publishing_workspaces", workspace_id, "release")
+        uploaded = any(_require(db, "rollouts", key, "rollout").get("approved_by") for key in workspace["rollouts"].get(stage, []))
+        _upload_when_ready(workspace, stage, principal, destination if uploaded else "")
+        manager.store.put(db, "publishing_workspaces", workspace)
+
+
+def _upload_settled(manager: Publishing, workspace_id: str, stage: str) -> tuple[bool, bool]:
+    """Upload one waiting step if every build is ready. Report whether it stopped waiting and whether it queued anything."""
+    with manager.store.transaction() as db:
+        workspace = _find(db, "publishing_workspaces", workspace_id)
+        waiting = (workspace or {}).get("upload_after", {}).get(stage)
+        if not waiting:
+            return True, False
+        view = workspace_details(manager, workspace["group"], workspace_id, stage, db=db)
+        members = [item for details in view["current"] for item in details["members"]
+                   if "only" not in waiting or item["member"]["project"] in waiting["only"]]
+        if any((item["request"] or {}).get("state") in ACTIVE or item.get("restore", {}).get("state") in ACTIVE
+               or item["block"] == BUSY_UPLOAD for item in members):
+            return False, False
+        ready = {item["member"]["project"] for details in view["ready"] for item in ready_uploads(details)}
+        chosen = {item["member"]["project"] for item in members
+                  if not (_approved(item) and item["run"]["state"] in ACTIVE | SUCCESS)}
+        # One destination with a problem keeps the whole step back, so players never get half a release.
+        queued = bool(chosen) and chosen <= ready
+        if queued:
+            _upload(manager, db, view, waiting["by"], frozenset(PROVIDERS), chosen)
+        _stop_waiting(manager, db, workspace_id, stage)
+        return True, queued
+
+
+def upload_prepared(manager: Publishing) -> bool:
+    """Upload every step whose operator already asked for it, once its builds have settled."""
+    with manager.store.transaction() as db:
+        waiting = [(record["id"], stage) for record in manager.store.records(db, "publishing_workspaces")
+                   for stage in record.get("upload_after", {})]
+    progress = uploads = False
+    for workspace, stage in waiting:
+        try:
+            settled, queued = _upload_settled(manager, workspace, stage)
+        except ValueError:
+            # The page explains what changed. Leave the upload to the operator.
+            with manager.store.transaction() as db:
+                _stop_waiting(manager, db, workspace, stage)
+            settled, queued = True, False
+        progress, uploads = progress or settled, uploads or queued
+    if uploads:
+        manager.start_worker(queue="dispatch")
+    return progress
 
 
 def prepare_issue(view: dict, stage: str) -> str:
-    """Say why this review cannot prepare a step. The state of the other steps is never a reason."""
+    """Say why this release cannot start a step. The state of the other steps is never a reason."""
     if not view["workspace"]["plan"].get(stage):
-        return "This release does not include that step. Review this version again to use the current settings."
+        return "This release was started without that step."
     if stage in view["outdated"]:
-        return f"The {STAGES[stage]} settings changed after this release was reviewed. Review this version again."
+        return f"The {STAGES[stage]} settings changed after this release was started."
     return view["default_error"] if stage == "live" else ""
 
 
@@ -554,8 +649,9 @@ def _check_prepare(view: dict, stage: str) -> None:
         raise RolloutError(issue)
 
 
-def prepare_stage(manager: Publishing, group_id: str, workspace_id: str, stage: str, tools: frozenset[str]) -> None:
-    """Prepare any step of this release with the files it already pinned. Other steps can be in any state."""
+def prepare_stage(manager: Publishing, group_id: str, workspace_id: str, stage: str, tools: frozenset[str], *,
+                  upload_as: str = "") -> None:
+    """Start any step of this release with the files it already pinned. Other steps can be in any state."""
     view = workspace_details(manager, group_id, workspace_id)
     if stage in view["steps"]:
         return
@@ -572,12 +668,12 @@ def prepare_stage(manager: Publishing, group_id: str, workspace_id: str, stage: 
         pins = {digest({**asset, "repository": repository}) + "|" + name
                 for name, asset in published[2].items() for repository in repositories}
         if any(set(entry["archives"].values()) - pins for entry in view["workspace"]["plan"][stage]):
-            raise RolloutError("A file in this release changed on GitHub. Review this version again before preparing it.")
+            raise RolloutError("A file in this release changed on GitHub. Open this version from the release list to use the current files.")
     with manager.store.transaction() as db:
         view = workspace_details(manager, group_id, workspace_id, db=db)
         if stage in view["steps"]:
             return
         _check_prepare(view, stage)
         # The pins travel with the plan. The preparation worker checks each one again.
-        _queue_stage(manager, db, view["workspace"], stage, tools)
+        _queue_stage(manager, db, view["workspace"], stage, tools, upload_as)
         manager.store.put(db, "publishing_workspaces", view["workspace"])

@@ -155,7 +155,7 @@ PUBLISHING_GUIDE = "https://github.com/bluehexagons/basaltwater/blob/main/docs/w
 PUBLISHING_INSTRUCTIONS = [
     "Never request, read or copy publishing credentials into prompts, repositories or the controller. Tool presence does not verify provider authentication.",
     "After a completed export, use basaltw publish complete REPOSITORY ARTIFACT_SUBDIRECTORY INTERNAL_BUILD_ID, then prepare PROJECT_ID and upload ARTIFACT_ID. Upload only under the user's explicit request or standing unattended/scheduled authority.",
-    "Agents may draft/translate and import unreviewed text with basaltw publish draft. Every public destination/language revision, including bundled release notes, requires human review. Do not alter approval records or click human review/confirmation controls.",
+    "Agents may draft/translate and import unreviewed text with basaltw publish draft. Posts are optional, and a build never waits for one. Every public post revision in each destination and language requires human review. Do not alter approval records or click human review/confirmation controls.",
     "Steam default/public release and rollback remain manual on Steamworks. Steam announcements and itch.io posts currently use reviewed exports and human editor handoffs; do not claim an export published a post.",
     "Butler/SteamCMD storefront uploads and HTTPS game previews are separate publishing workflows. Use the returned destination and receipt for the selected workflow.",
 ]

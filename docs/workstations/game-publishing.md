@@ -1,7 +1,7 @@
 # Publishing games from a VM
 
 Use **Publishing** in the Basaltwater HTTPS panel to sign in to itch.io and
-Steam, prepare builds, approve uploads, and track provider BuildIDs. If GitHub
+Steam, upload builds, and track provider BuildIDs. If GitHub
 Actions already packages your game, a single publishing VM can fetch the release
 archives. You can also develop and publish on one VM, use a separate builder,
 or give shared storage its own host.
@@ -34,7 +34,7 @@ builds to a GitHub Release. The VM needs outbound access to GitHub, Debian
 package mirrors, itch.io, and Steam. On networks with restricted egress, check
 the [Steam network requirements](https://help.steampowered.com/en/faqs/view/2EA8-4D75-DA21-31EB).
 GitHub Actions packages the build and the VM handles preparation, storefront
-sign-in, and human approval. Local build tools, a builder VM, and Gogs are
+sign-in, and uploads. Local build tools, a builder VM, and Gogs are
 optional.
 
 ```bash
@@ -187,8 +187,8 @@ In the panel, set **Shared ZIP directory** to
 `/srv/release-data/builds/example-game-web`. Follow the build under
 **Activity → Build jobs**. Choose **Schedule build preparation**
 once for automatic intake, or choose **Prepare latest shared ZIP** after the
-inbox service has filed the build. Review and approve the upload in the panel.
-Keep the versioned ZIP for approval and retries. Allow space on the publisher
+inbox service has filed the build. Upload it from the panel.
+Keep the versioned ZIP for the upload and retries. Allow space on the publisher
 HDD for both copies during handoff. Size the SSD for
 temporary copies of the ZIP and its extracted files during both preparation
 and upload, plus SteamCMD's working files. Preparation and upload can overlap.
@@ -337,8 +337,7 @@ Projects screen to find the import and creation options.
 
 For a private GitHub project, open **Publishing → Runners** to
 [register runners and distribute builds](publishing-runners.md).
-Use **Build requests** to check the exact run and open the release
-for review. Existing workflows can still supply completed archives
+Use **Build requests** to check the exact run and open the release. Existing workflows can still supply completed archives
 without registering runners.
 
 ### Start with GitHub
@@ -365,7 +364,7 @@ without registering runners.
    If GitHub becomes unavailable, **Retry release lookup** keeps the setup
    choices for that tag. **Use latest release** checks the choices against
    the current release instead. **Save and open releases** opens the tag
-   used for setup. Uploads need their own approval.
+   used for setup. Saving uploads nothing.
 3. For subsequent releases, choose **Open GitHub releases** on the project.
    Select a release in the list to see its steps. Each one names
    who gets the build, what changes on the storefront and which files it uses.
@@ -373,10 +372,15 @@ without registering runners.
    a single edition, change **Include**, then select **Show destinations**.
    Follow the links beside missing archives, account warnings or unfinished
    uploads. The steps are listed in a suggested order. Go from top to bottom
-   for a guided release, or prepare any step on its own. **Prepare** fetches
-   the files for that step and uploads nothing. You approve the uploads of
-   each step separately. Switch Steam branches in Steamworks, then verify or
-   record the new BuildID.
+   for a guided release, or run any step on its own. One button, such as
+   **Upload to Testing** or **Publish to itch.io**, fetches the files for that
+   step and uploads them when all of them are ready. To change your mind
+   while the files are being prepared, select **Stop before uploading**. The
+   files stay ready to upload later. Switch Steam branches in Steamworks,
+   then verify or record the new BuildID.
+
+A release never needs a change log, store post or text review. Write one under
+[Tools](#write-translate-review-and-publish-posts) when you want one.
 
 ### Follow and repeat a project release
 
@@ -398,43 +402,42 @@ one upload. These checks never upload files or switch branches. Expand
 **Upload receipts and storefront checks** for individual channels, BuildIDs
 and history. If a check fails, the panel keeps the earlier observation in
 history. Check the channel manually or retry before relying on the result.
-For a shared release, record Steam switches in the shared review.
+For a shared release, record Steam switches on the release page.
 
 You can work on several steps at once and in any order. When a step is done,
 the page suggests the next one. Nothing waits for a playtest or for another
-step to finish. To leave a destination for later, clear it under
-**Destinations** before you approve. It stays ready for another approval.
+step to finish. To leave a destination for later, select **Stop before
+uploading**, then clear it under **Upload only some destinations** before you
+upload. It stays ready for **Upload the rest**.
 
-Before you approve Default, the page compares the new version with the latest
-local receipt for each channel and Steam branch, including standalone uploads.
-If another build lands on one of those destinations while approval is open,
-review the updated comparison before approving again. After the release, check
+When the files are ready and waiting for you, expand **What this replaces** to
+compare the new version with the latest local receipt for each channel and
+Steam branch, including standalone uploads. After the release, check
 the Default pages and opt out of Steam betas before launching.
 
-If the settings of one step change during review, open **Review this version**
-to check its new destinations and files. The other steps stay available. If a
-different build reaches a channel or Steam branch later, the page reports it
-and links to the version picker, where you can publish the reviewed build
-again. Changes made outside Basaltwater may only be visible on the storefront.
+If the settings of a step change after you start it, the page links to the
+release list, where you can start that version again with the current settings.
+The other steps stay available. If a different build reaches a channel or Steam
+branch later, the page reports it and links to the release list, where you can
+publish the version again. Changes made outside Basaltwater may only be visible on the storefront.
 
 For updates, expand **Release notifications** on a GitHub project. Choose
 **Check now** for one lookup or **Turn on hourly checks** to keep checking
 while the project is active. The worker reads recent release metadata only.
-The panel links to unreviewed releases with build archives, including a newer
+The panel links to new releases with build archives, including a newer
 prerelease when available. Checks pause while archived. **Turn off checks**
 clears the saved notice. A preparation schedule is a separate feature.
 
 The current action appears at the top of the project. **Release history**
-groups earlier reviews by version. Open a review to
+groups earlier releases by version. Open one to
 resume an interrupted upload. Original receipts stay available after a
 newer build replaces a release.
 To publish a version again, select it in the release list and expand
-**Publish this version again**. Choose the step to start with, confirm the
-files and storefront settings, then select **Prepare again**. This requires
-the original sources to remain available. For local exports, restore the
-original completed build first. A new review preserves the previous receipts
-and needs its own approvals. itch.io needs another upload and Steam needs a
-new branch switch for the existing BuildID.
+**Publish this version again**. Choose the step to start with, then select
+**Publish again**. This requires the original sources to remain available. For
+local exports, restore the original completed build first. The previous
+receipts are kept. itch.io needs another upload and Steam needs a new branch
+switch for the existing BuildID.
 
 **Activity** collects project releases, prepared builds, upload history,
 Steam releases, build jobs and GitHub receipts. Use **Accounts** for sign-in
@@ -447,7 +450,7 @@ from Steam Default. You can then publish there at any point in a release. The
 suggested order starts with itch.io, so you can check the build there first.
 
 - **itch.io** uploads to your public page. Players there get the build as
-  soon as you approve, including when GitHub marks it as a prerelease.
+  soon as itch.io processes it, including when GitHub marks it as a prerelease.
 - **Testing** puts one Steam build on the testing branch and on the version
   branch, if you use one.
 - **Default** puts the same build on the Steam default branch. A build that
@@ -457,8 +460,8 @@ New projects work this way when you enter a Steam beta branch and leave
 the itch.io testing page blank. For an existing project, open a release or
 **Project settings**, expand **Give itch.io its own step** and select **Add
 the itch.io step**. Channels on Default move to the new step and Default
-keeps its Steam settings. Saving uploads nothing. Review a release you
-already started again after this change.
+keeps its Steam settings. Saving uploads nothing. Start a release you
+already had open again after this change.
 
 In a version 2 plan, set `testing_branch` and leave out `testing_game`.
 Reimporting such a plan moves its channels from Default to the itch.io step.
@@ -468,7 +471,7 @@ In a version 1 plan, name the track with the channels `itch.io`, or
 ### Add Testing to a Default-only project
 
 Open **Publishing → Projects**, choose the project and expand **Add Testing
-track**. You can also do this from **Project settings** or while reviewing
+track**. You can also do this from **Project settings** or while viewing
 a release, including a GitHub prerelease.
 
 - For itch.io, enter a separate game URL or `owner/game` for testers. Set
@@ -481,7 +484,7 @@ a release, including a GitHub prerelease.
 Select **Create Testing track**. If the project includes a full game and a
 demo, you can create both tracks together. Default stays unchanged. The
 panel saves the configuration without uploading anything. If you started
-from a release, the panel returns to the same tag and edition for review.
+from a release, the panel returns to the same tag and edition.
 
 ### Manage tracks and destinations
 
@@ -498,7 +501,7 @@ to prepare a build for one storefront or go to **Destination settings** to
 change its build source and archive options.
 To change a saved storefront target, unlink it from its tracks first or add
 the new target as a separate destination. Use **Open recent rollout** on a
-track to return to its latest review or upload.
+track to return to its latest upload.
 
 ### Keep publishing mappings in the repository
 
@@ -583,7 +586,7 @@ still go to Testing when configured. They cannot advance to Default.
    Each branch has its own record. The project overview lists the recorded
    BuildIDs. Older version branches stay on their builds.
 3. To open the next line, change `stable_line` and reapply the plan, or
-   edit the Default track. Start a fresh release review after changes.
+   edit the Default track. Start the release again after changes.
    To disable the rule, turn it off and clear the line in track settings
    before importing a plan without it.
 
@@ -594,7 +597,7 @@ Publishing, open the GitHub-linked project and choose **Project settings →
 Import repository publishing plan**. Load the plan using the VM’s GitHub
 account, review the storefront targets and archive patterns, and select
 **Apply publishing plan**. Then use **Choose GitHub release** on the track.
-Upload approval and the Steamworks switch happen after build preparation.
+Uploads and the Steamworks switch happen after build preparation.
 
 ```json
 {
@@ -647,12 +650,12 @@ name when reviewing the plan. Keep sign-in details on the VM.
 
 Include demo archives in the same GitHub release as the full game. Name files
 with both the edition and platform, such as `game-demo-web.zip`, or declare
-their role in the repository plan. The release review can send both editions
+their role in the repository plan. One release can send both editions
 together. For a demo uploaded under a dedicated GitHub tag, choose **Demo**
 under **Include**.
 
 - **itch.io downloads.** Give the demo its own channels, such as `demo-windows`
-  and `demo-linux`. After the first approved upload, mark each demo download
+  and `demo-linux`. After the first upload, mark each demo download
   in the itch.io **Edit game** screen. Use a separate itch.io project for a
   demo browser embed alongside the full game’s embed.
   [itch.io demo and upload settings](https://itch.io/docs/creators/getting-started#uploading-your-game)
@@ -740,7 +743,7 @@ also works for a game you uploaded before the checklist was available.
    **Confirm browser play**.
 
 The confirmation records the operator, time and version in Basaltwater.
-It does not edit itch.io or approve a release. Later uploads to the same
+It does not edit itch.io or upload a release. Later uploads to the same
 channel keep the setup record. Expand **Browser setup confirmed** to
 review the steps or record a newer playtest. Confirm a separate Testing
 page independently. Switching the browser embed to another channel on
@@ -788,7 +791,7 @@ Enter the public itch.io project and the channel that matches the build,
 or expand **Publish to Steam** and enter the app and depot. For Testing,
 add a separate restricted itch.io project or a Steam beta branch. Review
 the destinations and save. Choose the completed version and follow the
-same Testing and Default approvals as for GitHub. Keep the export available
+same Testing and Default steps as for GitHub. Keep the export available
 through both stages. If its contents change, give it a new version and
 repeat Testing.
 
@@ -827,10 +830,10 @@ from the project checkout.
 
 Set **Shared ZIP directory** to the mounted directory where the handoff will
 place `publishing-archive.json`. You can save this setting before the first
-handoff. Select **Prepare latest shared ZIP** once a build arrives. The review
-pins the archive name and checksum. When you approve, the VM verifies and unpacks
+handoff. Select **Prepare latest shared ZIP** once a build arrives. Preparation
+pins the archive name and checksum. When you upload, the VM verifies and unpacks
 that ZIP again, then clears its temporary working files after upload. Keep
-versioned ZIPs on the share for later approval and retries. See the
+versioned ZIPs on the share for later uploads and retries. See the
 [shared ZIP contract and handoff](game-publishing-operations.md#import-a-shared-build-zip).
 
 ### Import a GitHub release
@@ -860,21 +863,21 @@ project for a second browser embed, as described in
    use **Find a release by tag**. Select **Prepare** for the release you want.
    Any completed local or shared builds in the track must
    match that version.
-   Review the prepared builds and choose **Approve uploads** when ready. For a
-   browser channel such as `web-testing`, the review checks for lowercase
-   `index.html` at the build root before you approve.
+   Choose **Upload** when the builds are ready. For a browser channel such as
+   `web-testing`, the panel checks for lowercase `index.html` at the build
+   root first.
    If an earlier upload needs reconciliation, open it from the warning on its
    destination card. The rollout updates after you record the outcome.
-   If a retained archive is missing, choose **Restore reviewed archive from
-   GitHub** on the destination card and wait for the rollout to update. Review
-   and approve the remaining uploads once the archive is restored.
+   If a retained archive is missing, choose **Restore archive from GitHub** on
+   the destination card and wait for the rollout to update. Upload the
+   remaining builds once the archive is restored.
 3. Follow each upload from the rollout page. itch.io processes its channel builds
-   after upload. When a platform’s files are unchanged, approval still sends
+   after upload. When a platform’s files are unchanged, the upload still sends
    the new version to that itch.io channel so platforms stay in sync.
    If checks end while itch.io still shows a pending build or a
    different current build, use **Check itch.io again** on the rollout. If the
    check confirms a processing failure, choose **Record failed processing and
-   allow retry**, then approve the remaining uploads. When the Steamworks
+   allow retry**, then upload the remaining builds. When the Steamworks
    switch is ready, use the exact BuildID shown
    on the rollout to set the chosen Steam branch live in Steamworks, then record
    the live BuildID in the panel. If the rollout asks you to verify an itch.io
@@ -883,12 +886,12 @@ project for a second browser embed, as described in
    BuildID.
 4. After the testing rollout finishes, use **Continue to another track →
    Check Default archives** to bring the same tag to the Default track. Check
-   its archives and approve that rollout separately. If the tag already has a
+   its archives and upload that rollout separately. If the tag already has a
    rollout with the current Default track settings, the panel offers **Open
    Default rollout**. The release picker also links to existing rollouts.
    For a demo built from the same release, choose its track under **Continue
-   to another track** as soon as the full-game rollout opens. Each track still
-   has its own approval.
+   to another track** as soon as the full-game rollout opens. Each track
+   uploads separately.
 
 ### Ship one GitHub release to itch.io
 
@@ -900,17 +903,16 @@ project for a second browser embed, as described in
 2. Select the tag and verify the archive and the exact itch.io channel. For
    A Simple Snake Game, the repository is `bluehexagons/snake2d` and the browser
    build is `snake-web.zip`. On a picker with an archive selector, choose
-   **Prepare build for review**. To ship web, Windows, and Linux builds
+   **Prepare build**. To ship web, Windows, and Linux builds
    together, choose **Add an itch.io platform channel** and enter the additional
    names together, for example `windows-testing, linux-testing`. Keep the
    existing channel for its current format so the next upload
    updates the same itch.io file. Open **Choose GitHub release** on the track
    and either select each archive or use saved mappings.
-3. Wait for the review screen to show the prepared build. Confirm the version
-   and channel, check the approval box, and select **Publish to itch.io**.
-   If the track opened a rollout because its archive filename was already
-   saved, select **Prepare** for the chosen tag and use **Approve uploads**
-   on the rollout review.
+3. Wait for the page to show the prepared build, then select **Publish to
+   itch.io**. If the track opened a rollout because its archive filename was
+   already saved, select **Prepare** for the chosen tag and use **Upload** on
+   the rollout page.
    **Publish history** shows upload progress and itch.io processing status.
    After the first upload, follow
    [the browser and download setup](#set-up-browser-play-and-downloads-on-itchio)
@@ -948,8 +950,7 @@ channel receipts, and Steam upload and branch BuildIDs for a tag.
    check, prepared version, and any issue to resolve.
 2. Follow the link on the destination’s card in **Projects** to see the
    preparation in progress, review the prepared build, or return to its upload.
-   You can open any retained build from **Prepared builds**. Verify the version
-   and destination before approving it.
+   You can open any retained build from **Prepared builds**.
    Expand **Checksums and build details** to inspect the archive and checksums.
    For itch.io, **itch.io file comparison** shows added, changed, and removed
    files after you select **Compare with current itch.io build**.
@@ -957,22 +958,20 @@ channel receipts, and Steam upload and branch BuildIDs for a tag.
    current and pending BuildIDs for channels your Butler account can access.
    For Steam, expand **SteamPipe preview** to generate the manifests locally
    so you can check the build before uploading.
-   Attach any required release-note review, check the approval box,
-   then choose **Publish to itch.io** or **Upload to Steam**.
+   Choose **Publish to itch.io** or **Upload to Steam** when ready.
    If a GitHub preparation fails after the archive is pinned, use
    **Retry this archive selection** in **Recent preparations** when available.
    The retry checks the original archive identity and checksum again.
-3. Approval opens the run in **Publish history** with its status and provider BuildID.
+3. The upload opens its run in **Publish history** with its status and provider BuildID.
    Use **View upload status** when the same files and version already have an
-   upload for the itch.io channel. A different version requires fresh approval.
+   upload for the itch.io channel. A different version needs its own upload.
    Steam can reuse an upload of identical files across versions.
    If Butler stops before upload because it has no saved session, follow the
-   sign-in link in the run, then return to the same prepared build for a fresh
-   approval.
+   sign-in link in the run, then upload the same prepared build again.
    Basaltwater follows processing after a successful itch.io upload. Use
    **Check this BuildID on itch.io** to check again. If an
    upload needs reconciliation, inspect the storefront before recording the
-   outcome or approving another upload.
+   outcome or uploading again.
 4. For Steam, save a publisher API key under **Accounts → Steamworks API**.
    The upload receipt in **Publish history** shows the beta branch picker if the
    panel checked the app's branches recently. Otherwise, select **Load Steam beta
@@ -999,8 +998,8 @@ For a scheduled handoff, include a time zone, for example `2027-03-12T16:00:00Z`
 Leave the time blank for a manual handoff. If validation fails, correct the
 reopened form before leaving the page. Check for any redacted text. The
 panel only saves the draft after a successful submission, and it still
-requires human review. See [release writing and bundled
-notes](game-publishing-operations.md#write-translate-review-and-publish-posts).
+requires human review. Posts are optional and never hold up an upload. See
+[release writing](game-publishing-operations.md#write-translate-review-and-publish-posts).
 
 ## State, limits and recovery
 

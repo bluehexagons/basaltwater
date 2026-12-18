@@ -268,6 +268,24 @@ with TemporaryDirectory() as directory:
                         print(workflow.render_workspace(state, _PAGE_STYLE, fixture.group["id"], workspace["id"]))
             finally:
                 fixture.doCleanups()
+        elif mode.startswith("one-click-"):
+            from common.service_tools import web_panel_publishing_workflow as workflow
+            from tests.test_publishing_release_workflow import ReleaseWorkflowTests, upload_prepared
+            fixture = ReleaseWorkflowTests()
+            try:
+                fixture.setUp()
+                state.publishing = fixture.manager
+                if mode == "one-click-picker":
+                    with patch.object(workflow, "release_catalog", return_value=[fixture.release]):
+                        print(workflow.render_picker(state, _PAGE_STYLE, fixture.group["id"]))
+                else:
+                    workspace = fixture.one_click("testing")
+                    if mode == "one-click-uploading":
+                        fixture.prepare(workspace)
+                        upload_prepared(fixture.manager)
+                    print(workflow.render_workspace(state, _PAGE_STYLE, fixture.group["id"], workspace["id"]))
+            finally:
+                fixture.doCleanups()
         elif mode.startswith("combined-"):
             from common.service_tools import web_panel_publishing_workflow as workflow
             from common.service_tools import web_panel_publishing_quick_setup as setup
@@ -762,7 +780,7 @@ test.describe('publishing live updates', () => {
     expect(page.url()).toBe(url + '?view=history');
   });
 
-  test('approval opens the exact upload and its receipt arrives in place', async ({page}) => {
+  test('one click uploads the exact build and its receipt arrives in place', async ({page}) => {
     const url = origin + '/publishing?run=upload-fixture';
     const destination = url + '#run-upload-fixture';
     const pending = publishingFragment('upload-queued');
@@ -771,7 +789,7 @@ test.describe('publishing live updates', () => {
     await page.route(origin + '/actions/publishing/upload', route => {
       const fields = new URLSearchParams(route.request().postData());
       expect(fields.get('artifact')).toBe('build-fixture');
-      expect(fields.get('confirmation')).toBe('yes');
+      expect(fields.has('confirmation')).toBe(false);
       return route.fulfill({headers: response.headers(), body: pending});
     });
     await page.route(candidate => candidate.origin + candidate.pathname + candidate.search === url,
@@ -783,7 +801,6 @@ test.describe('publishing live updates', () => {
       await route.fulfill({contentType: 'text/html', body: uploaded});
     });
     await openPublishing(page, 'upload-ready', '?build=build-fixture');
-    await page.getByRole('checkbox', {name: 'Approve v2 for example/game:web'}).check();
     await page.getByRole('button', {name: 'Publish to itch.io'}).click();
     await expect(page).toHaveURL(origin + '/actions/publishing/upload#history');
     await page.goto(destination);
@@ -802,9 +819,7 @@ test.describe('publishing live updates', () => {
     await expect(build.getByRole('button', {name: 'Publish to itch.io'})).toHaveCount(0);
     await page.goto(origin + '/publishing?build=new-version');
     const version = page.locator('[data-publishing-card="build-new-version"]');
-    const approval = version.getByRole('checkbox', {name: 'Approve v3 for example/game:web'});
-    await expect(approval).toBeVisible();
-    await expect(approval).not.toBeChecked();
+    await expect(version.getByRole('button', {name: 'Publish to itch.io'})).toBeVisible();
     await expect(version.getByRole('link', {name: 'View upload status'})).toHaveCount(0);
     await page.goto(origin + '/publishing?build=repeated-build');
     const repeated = page.locator('[data-publishing-card="build-repeated-build"]');
@@ -814,7 +829,7 @@ test.describe('publishing live updates', () => {
     await expect(page).toHaveURL(destination);
   });
 
-  test('an upload sign-in failure opens the right account and returns to unchecked approval', async ({page}) => {
+  test('an upload sign-in failure opens the right account and returns to the upload', async ({page}) => {
     const headers = (await page.request.get(origin + '/')).headers();
     await page.route(origin + '/publishing?view=accounts', route =>
       route.fulfill({headers, body: publishingFragment('upload-accounts', '', 'view=accounts')}));
@@ -828,12 +843,10 @@ test.describe('publishing live updates', () => {
     await expect(page.locator('#account-butler').getByRole('button', {name: 'Verify and save key'})).toBeVisible();
     await page.goBack();
     await run.getByRole('link', {name: 'Return to the prepared build'}).click();
-    const approval = page.getByRole('checkbox', {name: 'Approve v2 for example/game:web'});
-    await expect(approval).toBeVisible();
-    await expect(approval).not.toBeChecked();
+    await expect(page.getByRole('button', {name: 'Publish to itch.io'})).toBeVisible();
   });
 
-  test('Butler file comparison updates while preserving the upload approval', async ({page}) => {
+  test('Butler file comparison updates while keeping focus on the upload', async ({page}) => {
     let finish;
     const pending = new Promise(resolve => { finish = resolve; });
     const done = publishingFragment('itch-preview-done');
@@ -844,13 +857,11 @@ test.describe('publishing live updates', () => {
     await openPublishing(page, 'itch-preview-start', '?build=build-fixture');
     const card = page.locator('[data-publishing-card="build-build-fixture"]');
     await expect(card.getByText('Butler comparison queued.')).toBeVisible();
-    const approval = card.getByRole('checkbox', {name: 'Approve v2 for example/game:web'});
-    await expect(approval).not.toBeChecked();
-    await approval.focus();
+    const upload = card.getByRole('button', {name: 'Publish to itch.io'});
+    await upload.focus();
     finish();
     await expect(card.getByText('Compared with channel BuildID 42')).toBeVisible();
-    await expect(approval).not.toBeChecked();
-    await expect(approval).toBeFocused();
+    await expect(upload).toBeFocused();
     await card.getByText('Largest changes', {exact: true}).click();
     await expect(card.getByText('game.exe', {exact: true})).toBeVisible();
   });
@@ -893,11 +904,10 @@ test.describe('publishing live updates', () => {
     await expect(link).toHaveAttribute('href', '/publishing?build=scheduled-build#build-scheduled-build');
     await link.click();
     const build = page.locator('[data-publishing-card="build-scheduled-build"]');
-    await expect(build.getByRole('checkbox', {name: 'Approve v2 for example/game:web'})).toBeVisible();
-    await expect(build.getByRole('checkbox')).not.toBeChecked();
+    await expect(build.getByRole('button', {name: 'Publish to itch.io'})).toBeVisible();
   });
 
-  test('SteamPipe preview updates in place while upload still needs approval', async ({page}) => {
+  test('SteamPipe preview updates in place while keeping focus on the upload', async ({page}) => {
     let finish;
     const pending = new Promise(resolve => { finish = resolve; });
     const done = publishingFragment('steam-preview-done');
@@ -908,12 +918,11 @@ test.describe('publishing live updates', () => {
     await openPublishing(page, 'steam-preview-start', '?build=build-fixture');
     const card = page.locator('[data-publishing-card="build-build-fixture"]');
     await expect(card.getByText('SteamPipe preview queued.')).toBeVisible();
-    const approval = card.getByRole('checkbox', {name: 'Approve v2 for 123 / depot 124'});
-    await approval.focus();
+    const upload = card.getByRole('button', {name: 'Upload to Steam'});
+    await upload.focus();
     finish();
     await expect(card.getByText(/SteamPipe preview passed/)).toBeVisible();
-    await expect(approval).not.toBeChecked();
-    await expect(approval).toBeFocused();
+    await expect(upload).toBeFocused();
     await expect(card.getByRole('button', {name: 'Run SteamPipe preview'})).toBeVisible();
   });
 
@@ -934,7 +943,7 @@ test.describe('publishing live updates', () => {
     await page.goBack();
     if (await overview.locator('details').getAttribute('open') === null) await overview.locator('summary').click();
     expect(await overview.evaluate(section => section.scrollWidth <= section.clientWidth)).toBe(true);
-    await overview.getByRole('link', {name: 'Awaiting approval · BuildID 456'}).click();
+    await overview.getByRole('link', {name: 'Ready to switch · BuildID 456'}).click();
     await expect(page.locator('[data-publishing-card="release-steam-promotion"]')).toHaveAttribute('open', '');
   });
 
@@ -1062,11 +1071,11 @@ test('GitHub release picker recovers from a lookup error and submits the selecte
   const picker = page.getByRole('combobox', {name: 'Archive for v2-rc1'});
   await expect(picker).toHaveValue(/^[a-f0-9]{64}\|game-v2-rc1\.zip$/);
   expect(await page.locator('html').evaluate(section => section.scrollWidth <= section.clientWidth)).toBe(true);
-  await page.getByRole('button', {name: 'Prepare build for review'}).click();
+  await page.getByRole('button', {name: 'Prepare build'}).click();
   await expect(page.getByText('Fixture preparation queued')).toBeVisible();
 });
 
-test('Steam depot picker submits the archives together without approving an upload', async ({page}) => {
+test('Steam depot picker submits the archives together without starting an upload', async ({page}) => {
   await page.setViewportSize({width: 360, height: 800});
   const response = await page.request.get(origin + '/');
   const headers = {...response.headers(), 'content-type': 'text/html; charset=utf-8'};
@@ -1278,7 +1287,7 @@ test('Steam destination keeps the GitHub repository and depot choices after a fa
 
 for (const scripts of [true, false]) test.describe('combined release picker with scripts ' + scripts, () => {
   test.use({javaScriptEnabled: scripts});
-  test('changing a tag or edition retires the previous preparation until review', async ({page}, info) => {
+  test('changing a tag or edition hides the upload until its destinations are shown', async ({page}, info) => {
     const headers = (await page.request.get(origin + '/')).headers();
     const url = origin + '/publishing/release';
     await page.route(url + '?**', route => {
@@ -1287,7 +1296,7 @@ for (const scripts of [true, false]) test.describe('combined release picker with
       return route.fulfill({headers, body: publishingFragment('combined-picker', fields.toString())});
     });
     await page.goto(url + '?group=fixture-project');
-    const prepare = page.getByRole('button', {name: /^Prepare v\S+ for Testing$/});
+    const prepare = page.getByRole('button', {name: 'Upload to Testing'});
     await expect(prepare).toBeVisible();
     await page.screenshot({path: info.outputPath('picker.png'), fullPage: true});
     const tag = page.getByRole('link', {name: /^v1\.2\.3 /});
@@ -1339,6 +1348,42 @@ test('GitHub quick setup keeps archive and storefront choices through review and
   await expect(page.locator('[name=include_demo-windows]')).not.toBeChecked();
 });
 
+test('one click sends a build to Testing without a review or change log', async ({page}, info) => {
+  const headers = (await page.request.get(origin + '/')).headers();
+  const waiting = publishingFragment('one-click-waiting');
+  const uploading = publishingFragment('one-click-uploading');
+  let finish;
+  const ready = new Promise(resolve => { finish = resolve; });
+  let fields;
+  await page.route(origin + '/publishing/release?**', route =>
+    route.fulfill({headers, body: publishingFragment('one-click-picker')}));
+  await page.route(origin + '/actions/publishing/release', route => {
+    fields = new URLSearchParams(route.request().postData());
+    return route.fulfill({headers, body: waiting});
+  });
+  await page.route(origin + '/publishing/release-status?*', async route => {
+    await ready;
+    return route.fulfill({contentType: 'text/html', body: uploading});
+  });
+  await page.goto(origin + '/publishing/release?group=fixture');
+  await page.screenshot({path: info.outputPath('picker.png'), fullPage: true});
+  await page.getByRole('button', {name: 'Upload to Testing'}).click();
+  await expect(page.getByText('Uploads on its own when every file is ready.')).toBeVisible();
+  expect(fields.get('stage')).toBe('testing');
+  await expect(page.getByRole('button', {name: 'Stop before uploading'})).toBeVisible();
+  await expect(page.getByRole('main').getByRole('checkbox')).toHaveCount(0);
+  await page.screenshot({path: info.outputPath('waiting.png'), fullPage: true});
+  await page.setViewportSize({width: 360, height: 800});
+  await page.screenshot({path: info.outputPath('waiting-mobile.png'), fullPage: true});
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+  finish();
+  const steps = page.getByRole('list', {name: 'Release steps'}).getByRole('listitem');
+  await expect(steps.filter({hasText: 'Testing'}).first()).toContainText('Uploading');
+  await expect(page.getByRole('button', {name: 'Stop before uploading'})).toHaveCount(0);
+  await expect(page.getByText(/change log|approve|review/i)).toHaveCount(0);
+  await page.screenshot({path: info.outputPath('uploading-mobile.png'), fullPage: true});
+});
+
 test('publishing project shows storefront observations and a suggested next step', async ({page}, info) => {
   await page.addInitScript(() => {
     Object.defineProperty(navigator, 'clipboard', {value: {writeText: async text => { window.copiedPage = text; }}});
@@ -1353,7 +1398,7 @@ test('publishing project shows storefront observations and a suggested next step
   await page.goto(origin + '/publishing');
   await expect(page.getByRole('heading', {name: 'Default', exact: true}).first()).toBeVisible();
   await expect(page.getByRole('link', {name: 'Continue to Default'})).toHaveCount(1);
-  await expect(page.getByRole('link', {name: 'Open review'})).toHaveCount(0);
+  await expect(page.getByRole('link', {name: 'Open release'})).toHaveCount(0);
   await expect(page.getByRole('link', {name: 'Open GitHub releases'})).toBeVisible();
   await page.screenshot({path: info.outputPath('project-release.png'), fullPage: true});
   await page.setViewportSize({width: 360, height: 800});
@@ -1361,15 +1406,15 @@ test('publishing project shows storefront observations and a suggested next step
   await page.getByRole('link', {name: 'Continue to Default'}).click();
   const next = page.locator('#next-step');
   await expect(next).toBeInViewport();
-  await expect(next.getByRole('button', {name: 'Prepare for Default'})).toBeVisible();
+  await expect(next.getByRole('button', {name: 'Publish to Default'})).toBeVisible();
   const launch = page.getByRole('region', {name: 'Test this release'});
   await expect(launch.getByRole('link', {name: /itch.io/})).toHaveAttribute('href', 'https://studio.itch.io/game-test');
   await expect(launch.getByRole('link', {name: 'Open demo in Steam'})).toHaveAttribute('href', 'steam://run/200');
   await launch.getByRole('button', {name: 'Copy page link'}).click();
   await expect(launch.getByRole('status')).toHaveText('Page link copied.');
   expect(await page.evaluate(() => window.copiedPage)).toBe('https://studio.itch.io/game-test');
-  await launch.getByRole('link', {name: 'Suggested next step: Default'}).click();
-  await expect(next).toBeInViewport();
+  await page.getByText('Details and history', {exact: true}).click();
+  await expect(page.getByText('Default is the suggested next step.')).toBeVisible();
   await page.screenshot({path: info.outputPath('next-step.png'), fullPage: true});
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
   await page.getByText('Upload receipts and storefront checks').click();
@@ -1384,8 +1429,8 @@ test('out-of-line releases can be playtested while Default explains its limit', 
   await expect(page.getByText(/Default is limited to 1\.2\.x/)).toBeVisible();
   await expect(page.getByRole('heading', {name: 'Test this release'})).toBeVisible();
   await expect(page.getByRole('link', {name: /Continue to Default/})).toHaveCount(0);
-  await expect(page.getByRole('button', {name: 'Prepare for Default'})).toHaveCount(0);
-  const steps = page.getByRole('list', {name: 'Release steps'}).getByRole('listitem');
+  await expect(page.getByRole('button', {name: 'Publish to Default'})).toHaveCount(0);
+  const steps = page.getByRole('list', {name: 'Release steps'}).locator(':scope > li');
   await expect(steps).toHaveText([/^Testing.*Done/, /^Default.*Not started/]);
 });
 
@@ -1413,7 +1458,7 @@ test('a combined itch.io check updates the playtest and opens receipts after a f
   await expect(page.getByRole('link', {name: 'Check itch.io sign-in'})).toHaveAttribute('href', /accounts#account-butler/);
   await expect(page.getByText('Sign in to itch.io in Accounts, then check again.')).toBeVisible();
   await expect(page.getByRole('button', {name: 'Check itch.io', exact: true})).toBeVisible();
-  await expect(page.getByRole('button', {name: 'Prepare for Default'})).toBeVisible();
+  await expect(page.getByRole('button', {name: 'Publish to Default'})).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
   await page.screenshot({path: info.outputPath('check-stage.png'), fullPage: true});
 });
@@ -1459,7 +1504,7 @@ test('a newer Testing upload is reported without holding up Default', async ({pa
   await page.goto(url);
   await expect(page.getByText(/A different build is on studio\/game-test:demo-web now/)).toBeVisible();
   await expect(page.getByRole('link', {name: 'publish it again'})).toHaveAttribute('href', /tag=v1\.2\.3/);
-  await expect(page.getByRole('button', {name: 'Prepare for Default'})).toBeVisible();
+  await expect(page.getByRole('button', {name: 'Publish to Default'})).toBeVisible();
   await expect(page.getByRole('button', {name: 'Copy page link'})).toHaveCount(0);
 });
 
@@ -1476,7 +1521,7 @@ test('an earlier browser playtest keeps the new unverified upload visible for re
   await expect(page.getByRole('link', {name: /Play on itch.io/})).toBeVisible();
   await page.getByRole('button', {name: 'Confirm this build'}).click();
   await expect(page.getByRole('checkbox', {name: /I played/})).toBeFocused();
-  await expect(page.getByRole('button', {name: 'Prepare for Default'})).toBeVisible();
+  await expect(page.getByRole('button', {name: 'Publish to Default'})).toBeVisible();
 });
 
 test('Steam switch refresh keeps a manual BuildID on its own edition', async ({page}) => {
@@ -1797,7 +1842,7 @@ test('publishing track chooses a GitHub release with matching archives', async (
   await expect(tag).toHaveValue('v1.2.3');
   await page.getByRole('button', {name: 'Prepare v1.2.3'}).click();
   await expect(page.getByText('Preparation queued')).toBeVisible();
-  await expect(page.getByRole('button', {name: 'Approve uploads'})).toHaveCount(0);
+  await expect(page.getByRole('button', {name: 'Upload', exact: true})).toHaveCount(0);
 });
 
 test('an itch.io track can ship a GitHub release without an archive pattern', async ({page}) => {
@@ -1829,7 +1874,7 @@ test('an itch.io track can ship a GitHub release without an archive pattern', as
   await page.route(origin + '/actions/publishing/upload', route => {
     uploads += 1;
     const fields = new URLSearchParams(route.request().postData());
-    expect(fields.get('confirmation')).toBe('yes');
+    expect(fields.has('confirmation')).toBe(false);
     expect(fields.get('artifact')).toBeTruthy();
     return route.fulfill({contentType: 'text/plain', body: 'Fixture itch.io upload queued'});
   });
@@ -1840,22 +1885,17 @@ test('an itch.io track can ship a GitHub release without an archive pattern', as
   await testing.getByRole('button', {name: 'Choose GitHub release'}).click();
   await expect(page.getByText('owner/snake:web-test', {exact: true})).toBeVisible();
   await expect(page.getByRole('combobox', {name: 'Archive for v1.2.3'})).toHaveValue(/snake-web-v1\.2\.3\.zip$/);
-  await page.getByRole('button', {name: 'Prepare build for review'}).click();
+  await page.getByRole('button', {name: 'Prepare build'}).click();
   // The fixture returns a document in place of the production redirect.
   // Let its deferred script finish before opening the preparation URL.
   await page.waitForURL(origin + '/actions/publishing/prepare', {waitUntil: 'load'});
   await page.goto(preparation);
-  await expect(page.getByText('Review and approve the upload here when preparation finishes.')).toBeVisible();
+  await expect(page.getByText('You can upload it here when preparation finishes.')).toBeVisible();
   expect(uploads).toBe(0);
   finish();
-  const approval = page.getByRole('checkbox', {name: 'Approve v1.2.3 for owner/snake:web-test'});
   const publish = page.getByRole('button', {name: 'Publish to itch.io'});
-  await expect(approval).toBeVisible();
+  await expect(publish).toBeVisible();
   expect(await page.locator('html').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
-  await publish.click();
-  await expect(approval).toBeFocused();
-  expect(uploads).toBe(0);
-  await approval.check();
   await publish.click();
   await expect(page.getByText('Fixture itch.io upload queued')).toBeVisible();
   expect(uploads).toBe(1);
@@ -1942,10 +1982,10 @@ test('publishing handoff from Testing carries the same tag and resumes an existi
   await expect(page).toHaveURL(origin + next);
   await expect(page.getByRole('heading', {name: 'Default rollout · v1.2.3'})).toBeVisible();
   await expect(page.getByText('Preparation queued')).toBeVisible();
-  await expect(page.getByRole('button', {name: 'Approve uploads'})).toHaveCount(0);
+  await expect(page.getByRole('button', {name: 'Upload', exact: true})).toHaveCount(0);
 });
 
-test('publishing track links channels and reviews a coordinated rollout', async ({page}) => {
+test('publishing track links channels and uploads a coordinated rollout', async ({page}) => {
   await page.setViewportSize({width: 390, height: 900});
   const root = await page.request.get(origin + '/');
   let statusMode = 'rollout-ready';
@@ -1961,7 +2001,7 @@ test('publishing track links channels and reviews a coordinated rollout', async 
     await page.route(origin + url, async route => {
       const posted = new URLSearchParams(route.request().postData());
       if (mode === 'rollout-uploading') {
-        expect(posted.get('confirmation')).toBe('yes');
+        expect(posted.get('revision')).toMatch(/^[a-f0-9]{64}$/);
         statusMode = 'rollout-processing';
       }
       if (mode === 'rollout-checking') {
@@ -1993,16 +2033,13 @@ test('publishing track links channels and reviews a coordinated rollout', async 
   await project.getByRole('button', {name: 'Prepare rollout'}).click();
   await expect(page.getByRole('heading', {name: 'Testing rollout · v1'})).toBeVisible();
   await expect(page.getByRole('link', {name: 'Back to release track'})).toHaveAttribute('href', /^\/publishing\?track=.*#publishing-track-/);
-  await expect(page.getByText('The builds are ready. Review the destinations and approve their uploads below.')).toBeVisible();
-  const approve = page.getByRole('button', {name: 'Approve uploads'});
-  await expect(approve).toBeVisible();
+  await expect(page.getByText('The builds are ready. Upload them below.')).toBeVisible();
+  const upload = page.getByRole('button', {name: 'Upload', exact: true});
+  await expect(upload).toBeVisible();
   const prepared = page.getByRole('link', {name: 'Inspect prepared build (new tab)'}).first();
   await expect(prepared).toHaveAttribute('href', /^\/publishing\?build=[a-z0-9]+#build-[a-z0-9]+$/);
   await expect(prepared).toHaveAttribute('target', '_blank');
-  await approve.click();
-  await expect(page.getByRole('checkbox', {name: 'I reviewed this version and these storefront destinations'})).toBeFocused();
-  await page.getByRole('checkbox', {name: 'I reviewed this version and these storefront destinations'}).check();
-  await approve.click();
+  await upload.click();
   await expect(page.getByText('itch.io processing is still pending at last check')).toBeVisible();
   await expect(page.getByRole('button', {name: 'Record Steam switch'})).toBeVisible();
   await page.getByRole('button', {name: 'Check itch.io again'}).click();
@@ -2015,7 +2052,7 @@ test('publishing track links channels and reviews a coordinated rollout', async 
   expect(await page.locator('html').evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
 });
 
-test('rollout refresh keeps a focused approval only for the same reviewed revision', async ({page}) => {
+test('rollout refresh keeps a focused upload only for the same revision', async ({page}) => {
   await page.clock.install();
   await page.clock.pauseAt(new Date(Date.now() + 1000));
   const headers = (await page.request.get(origin + '/')).headers();
@@ -2032,20 +2069,17 @@ test('rollout refresh keeps a focused approval only for the same reviewed revisi
   });
   await page.goto(url);
   const content = page.locator('[data-rollout-content]');
-  const approval = content.getByRole('checkbox', {name: 'I reviewed this version and these storefront destinations'});
-  await approval.check();
-  await approval.focus();
+  const upload = content.getByRole('button', {name: 'Upload', exact: true});
+  await upload.focus();
   await page.clock.runFor(501);
   await expect(content).toHaveAttribute('data-refreshed', '');
-  await expect(approval).toBeChecked();
-  await expect(approval).toBeFocused();
+  await expect(upload).toBeFocused();
   await page.clock.runFor(2501);
-  await expect(content.locator('form:has([name=confirmation]) [name=revision]')).toHaveValue(revision);
-  await expect(approval).not.toBeChecked();
+  await expect(content.locator('form[action$="/rollout-approve"] [name=revision]')).toHaveValue(revision);
   await expect(content).toBeFocused();
 });
 
-test('publishing rollout resumes review after an earlier upload is reconciled', async ({page}) => {
+test('publishing rollout resumes after an earlier upload is reconciled', async ({page}) => {
   const headers = (await page.request.get(origin + '/')).headers();
   const url = origin + '/publishing/rollout?id=fixture-recovery';
   let reconciled = false;
@@ -2064,7 +2098,7 @@ test('publishing rollout resumes review after an earlier upload is reconciled', 
   await expect(page).toHaveURL(url);
 });
 
-test('publishing rollout restores a missing archive and offers review on the same page', async ({page}) => {
+test('publishing rollout restores a missing archive and offers the upload on the same page', async ({page}) => {
   await page.setViewportSize({width: 390, height: 900});
   const headers = (await page.request.get(origin + '/')).headers();
   const url = origin + '/publishing/rollout?id=fixture-archive';
@@ -2081,16 +2115,16 @@ test('publishing rollout restores a missing archive and offers review on the sam
   });
   await page.goto(url);
   await expect(page.getByText('Uploads to Steam App 123.', {exact: true})).toBeVisible();
-  await page.getByRole('button', {name: 'Restore reviewed archive from GitHub'}).click();
+  await page.getByRole('button', {name: 'Restore archive from GitHub'}).click();
   await expect(page.getByText('Archive restore queued', {exact: true})).toBeVisible();
   await expect(page.getByText('Uploads to Steam App 123.', {exact: true})).toBeVisible();
   mode = 'rollout-ready';
   await expect(page.getByText('Uploads to Steam App 123, owner/game:test.', {exact: true})).toBeVisible();
-  await expect(page.getByRole('checkbox', {name: 'I reviewed this version and these storefront destinations'})).not.toBeChecked();
+  await expect(page.getByRole('button', {name: 'Upload', exact: true})).toBeVisible();
   await expect(page).toHaveURL(origin + '/actions/publishing/rollout-restore');
 });
 
-test('publishing rollout clears itch.io processing failure for a fresh approval', async ({page}) => {
+test('publishing rollout clears itch.io processing failure for another upload', async ({page}) => {
   const headers = (await page.request.get(origin + '/')).headers();
   const url = origin + '/publishing/rollout?id=fixture-itch-retry';
   await page.route(url, route => route.fulfill({headers, body: publishingFragment('rollout-itch-failed')}));
@@ -2102,10 +2136,10 @@ test('publishing rollout clears itch.io processing failure for a fresh approval'
   });
   await page.goto(url);
   await expect(page.getByText('itch.io processing failed', {exact: true})).toBeVisible();
-  await expect(page.getByRole('button', {name: 'Approve uploads'})).toHaveCount(0);
+  await expect(page.getByRole('button', {name: 'Upload', exact: true})).toHaveCount(0);
   await page.getByRole('button', {name: 'Record failed processing and allow retry'}).click();
-  await expect(page.getByText('Review and approve the remaining uploads below.')).toBeVisible();
-  await expect(page.getByRole('checkbox', {name: 'I reviewed this version and these storefront destinations'})).not.toBeChecked();
+  await expect(page.getByText('Upload the remaining builds below.')).toBeVisible();
+  await expect(page.getByRole('button', {name: 'Upload', exact: true})).toBeVisible();
   await expect(page.getByText('Uploads to owner/game:test.', {exact: true})).toBeVisible();
   await expect(page.getByRole('button', {name: 'Record Steam switch'})).toBeVisible();
 });
@@ -2746,19 +2780,14 @@ test('release notification refresh links to the discovered version without losin
   expect(requests).toBe(1);
 });
 
-test('republishing a replaced release requires an explicit new review', async ({page}) => {
+test('republishing a replaced release takes one click', async ({page}) => {
   const headers = (await page.request.get(origin + '/')).headers();
   const url = origin + '/publishing/release?group=fixture';
   await page.route(url, route => route.fulfill({headers, body: publishingFragment('release-replaced')}));
   await page.goto(url);
   await page.getByText('Publish this version again', {exact: true}).click();
-  const prepare = page.getByRole('button', {name: 'Prepare again'});
-  const confirmation = page.getByRole('checkbox', {name: 'Start a fresh review of v1.2.3'});
-  await expect(confirmation).not.toBeChecked();
-  await prepare.click();
-  await expect(confirmation).toBeFocused();
-  await confirmation.check();
-  const form = page.locator('form').filter({has: prepare});
+  const repeat = page.getByRole('button', {name: 'Publish again'});
+  const form = page.locator('form').filter({has: repeat});
   await expect(form.locator('[name=step]')).toHaveValue('repeat');
   await expect(form.locator('[name=tag]')).toHaveValue('v1.2.3');
   await expect(page.getByRole('button', {name: 'Publish to Default'})).toHaveCount(0);
@@ -2774,19 +2803,18 @@ test('replaced Testing uploads can be published again before the Steam switch', 
   await expect(page.getByRole('button', {name: 'Verify Steam switch'})).toHaveCount(2);
   await page.getByRole('link', {name: 'publish it again'}).click();
   await page.getByText('Publish this version again', {exact: true}).click();
-  await expect(page.getByRole('checkbox', {name: 'Start a fresh review of v1.2.3'})).not.toBeChecked();
-  await expect(page.getByRole('button', {name: 'Prepare again'})).toBeVisible();
+  await expect(page.getByRole('button', {name: 'Publish again'})).toBeVisible();
 });
 
-test('a changed Default mapping needs a new review without holding up Testing', async ({page}) => {
+test('a changed Default mapping needs a fresh start without holding up Testing', async ({page}) => {
   const headers = (await page.request.get(origin + '/')).headers();
   const url = origin + '/publishing/release?group=fixture';
   await page.route(url, route => route.fulfill({headers, body: publishingFragment('default-changed')}));
   await page.goto(url);
-  await expect(page.getByText(/The Default settings changed after this release was reviewed/)).toBeVisible();
-  await expect(page.getByRole('button', {name: 'Prepare for Default'})).toHaveCount(0);
+  await expect(page.getByText(/The Default settings changed after this release was started/)).toBeVisible();
+  await expect(page.getByRole('button', {name: 'Publish to Default'})).toHaveCount(0);
   await expect(page.getByRole('region', {name: 'Test this release'})).toBeVisible();
-  await expect(page.getByRole('link', {name: 'Review this version'})).toHaveAttribute('href', /tag=v1\.2\.3/);
+  await expect(page.getByRole('link', {name: /Start v1\.2\.3 again/})).toHaveAttribute('href', /tag=v1\.2\.3/);
   await page.getByText('Upload receipts and storefront checks', {exact: true}).click();
   await expect(page.getByRole('button', {name: 'Check itch.io again'})).toHaveCount(2);
 });
@@ -2826,5 +2854,5 @@ test('browser setup distinguishes uploads from a confirmed itch.io playtest', as
   expect(fields.get('run')).toBeTruthy();
   expect(fields.get('rollout')).toBeTruthy();
   await expect(setup).toHaveCount(0);
-  await expect(page.getByRole('button', {name: 'Prepare for Default'})).toBeVisible();
+  await expect(page.getByRole('button', {name: 'Publish to Default'})).toBeVisible();
 });

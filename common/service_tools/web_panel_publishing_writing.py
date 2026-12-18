@@ -79,7 +79,7 @@ def _group(source, project, states, previous):
     content = ('<div class="publishing-heading"><h2>' + _escape(destination) + '</h2>' +
                _status("Source " + identity) + '</div>')
     languages = (project.get("languages") or {}).get("supported", [])
-    if not source.get("bundled_path") and source["state"] not in _OLD:
+    if source["state"] not in _OLD:
         links = []
         for language in languages:
             if language == source["language"]:
@@ -102,7 +102,6 @@ def render_writing(snapshot: dict, projects: dict, form, *, secure: bool, prompt
     drafts = {item["id"]: item for item in snapshot["drafts"]}
     project_options = [(item["id"], item.get("title", item["id"]) + " → " + item["target"])
                        for item in snapshot["projects"] if not item.get("archived")]
-    linked_reviews = {draft_id for artifact in snapshot["artifacts"] for draft_id in artifact.get("text_reviews", {}).values()}
     source_options = [(item["id"], " · ".join((item["title"], item["destination"], item["language"], item["id"][:8])))
                       for item in snapshot["drafts"] if not item["source"] and item["state"] not in _OLD]
     release_options = [(item["id"], item["build_id"] + " · " + item["branch"]) for item in snapshot["releases"]]
@@ -147,7 +146,7 @@ def render_writing(snapshot: dict, projects: dict, form, *, secure: bool, prompt
         by_source[source_id].append((key, language, status))
     groups = {}
     for index, draft in enumerate(snapshot["drafts"]):
-        if index >= 40 and draft["id"] not in linked_reviews and draft["id"] != draft_id:
+        if index >= 40 and draft["id"] != draft_id:
             continue
         key = draft["source"] or draft["id"]
         group = groups.setdefault(key, [drafts[key]])
@@ -180,10 +179,7 @@ def _reviews(group, drafts, projects, release_ids, form, draft_id):
         content += '<div><h2>Final text (' + _escape(draft["language"]) + ')</h2><pre>' + _escape(draft["title"] + "\n\n" + draft["body"]) + '</pre></div></div>'
         timing = _time(draft["publish_at"]) if draft["publish_at"] else "Manual handoff"
         content += '<dl class="publishing-facts">' + _fact("Revision ID", '<code>' + _escape(draft["id"]) + '</code>')
-        if draft.get("bundled_path"):
-            content += _fact("Bundled file", '<code>' + _escape(draft["bundled_path"]) + '</code>')
-        else:
-            content += _fact("Handoff", timing)
+        content += _fact("Handoff", timing)
         if draft["publish_at"]:
             content += _fact("Allowed lateness", str(draft["late_minutes"]) + " minutes")
         if draft["release"] in release_ids:
@@ -200,7 +196,7 @@ def _reviews(group, drafts, projects, release_ids, form, draft_id):
                           "Record human review", fragment=fragment, style="primary")
             content += _disclose("Change the review decision", review) if draft["review"] else review
         if draft["review"]:
-            if draft["state"] == "approved" and not draft.get("bundled_path"):
+            if draft["state"] == "approved":
                 content += form("handoff", _hidden("draft", draft["id"]), "Begin storefront editor handoff", fragment=fragment, style="primary")
             content += form("export", _hidden("draft", draft["id"]), "Export reviewed text")
         if draft["state"] == "awaiting-editor":

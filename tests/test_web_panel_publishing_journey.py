@@ -78,9 +78,8 @@ class JourneyTests(unittest.TestCase):
             run = self.manager.store.records(db, "runs")[0]
             self.manager.store.put(db, "runs", {**run, "state": "unknown"})
         html = flow.render_status(self.state, self.read(workspace))
-        self.assertLess(html.index("Preparation requested"), html.index("Build prepared"))
-        for label in ("Release timeline · v1.2.3", "Preparation requested", "Build prepared", "Uploads approved",
-                      "Reconcile the upload for", "Reconciliation needed", "run=" + run["id"]):
+        self.assertLess(html.index("Step started"), html.index("Build prepared"))
+        for label in ("Details and history", "Step started", "Build prepared", "Uploads started", "Record how the upload to", "Reconciliation needed", "run=" + run["id"]):
             self.assertIn(label, html)
         with self.manager.store.transaction() as db:
             self.manager.store.put(db, "runs", run)
@@ -103,51 +102,71 @@ class JourneyTests(unittest.TestCase):
         def menu(body):
             steps = re.search(r'aria-label="Release steps">(.*?)</ol>', body, re.S)[1]
             return [(name, "data-state" in attributes, "aria-current" in attributes, status) for attributes, name, status in
-                    re.findall(r'<li([^>]*)><h3>([^<]+)<span class="release-route-who">([^<·]+?) ·', steps)]
+                    re.findall(r'<li([^>]*)>(?:<div>)?<h2 class="release-step-name">([^<]+)<span[^>]*>([^<]+)</span>', steps)]
 
         body = page()
-        self.assertEqual(menu(body), [("Testing", False, True, "Ready to approve"), ("Default", False, False, "Not started")])
-        self.assertIn("Prepare for Default", body)
+        self.assertEqual(menu(body), [("Testing", False, True, "Ready to upload"), ("Default", False, False, "Not started")])
+        self.assertIn("Publish to Default", body)
         self.assertNotIn("Suggested next", body)
         self.approve(workspace)
         self.assertIn("uploads are not finished", page())
         self.upload()
-        self.assertIn("in Steamworks. Then confirm it below.", page())
+        self.assertIn("in Steamworks.", page())
         self.post(step="prepare-step", id=workspace["id"], stage="live")
         self.prepare(workspace, "live")
-        self.assertEqual(menu(page("live")), [("Testing", False, False, "Switch Steam branches"), ("Default", False, True, "Ready to approve")])
+        self.assertEqual(menu(page("live")), [("Testing", False, False, "Set live in Steamworks"), ("Default", False, True, "Waiting to upload")])
         self.finish(workspace, "testing")
         body = page("testing")
-        self.assertEqual(menu(body), [("Testing", True, True, "Done"), ("Default", False, False, "Ready to approve")])
-        self.assertIn("Open Default", body)
+        self.assertEqual(menu(body), [("Testing", True, True, "Done"), ("Default", False, False, "Waiting to upload")])
+        self.assertIn("View Default step", body)
 
-    def test_one_approval_can_leave_a_destination_for_later(self):
+    def test_one_upload_can_leave_a_destination_for_later(self):
         workspace = self.start(stage="live")
         self.prepare(workspace, "live")
         view = self.read(workspace, "live")
         html = flow.render_status(self.state, view)
-        checks = re.search('name="checks" value="([a-f0-9]+)"', html)[1]
         uploads = dict(re.findall(r'name="(upload\d)" value="([^"]+)" checked', html))
         self.assertEqual(len(uploads), 2)
-        fields = dict(step="approve", confirmation="yes", id=workspace["id"], stage="live", revision=view["review"], checks=checks)
+        fields = dict(step="upload", id=workspace["id"], stage="live", revision=view["review"])
         self.post(**fields)
         self.assertEqual(self.records("runs"), [])
         self.post(**fields, upload1=uploads["upload1"])
         self.assertEqual([run["project"] for run in self.records("runs")], [uploads["upload1"]])
         self.upload()
         html = flow.render_status(self.state, self.read(workspace, "live"))
-        self.assertIn("Approve remaining uploads", html)
+        self.assertIn("Upload the rest", html)
         self.assertEqual(re.findall(r'name="upload\d" value="([^"]+)"', html), [uploads["upload2"]])
 
-    def test_approval_rechecks_writing_windows(self):
-        workspace = self.start()
+    def test_one_button_prepares_and_uploads_without_asking_about_posts(self):
+        proposal = self.preview()
+        project = proposal["entries"]["testing"][0]["rows"][0]["project"]
+        self.manager.draft(project["id"], "en", "Launch", "Details", publish_at=100)
+        request = self.handler(flow.href(self.group["id"]))
+        request.do_GET()
+        page = request._send.call_args.args[1]
+        self.assertIn("Upload to Testing", page)
+        self.assertNotRegex(page, "(?i)approve|confirmation")
+        self.post(step="prepare", tag=self.release[0], scope="all", revision=proposal["id"], stage="testing")
+        workspace = self.records("publishing_workspaces")[0]
+        html = flow.render_status(self.state, self.read(workspace))
+        for label in ("Uploads on its own when every file is ready", "Stop before uploading", 'data-active="true"'):
+            self.assertIn(label, html)
         self.prepare(workspace)
-        view = self.read(workspace)
-        html = flow.render_status(self.state, view)
-        checks = re.search('name="checks" value="([a-f0-9]+)"', html)[1]
-        self.manager.draft(view["current"][0]["members"][0]["project"]["id"], "en", "Launch", "Details", publish_at=100)
-        response = self.post(step="approve", stage="testing", confirmation="yes", id=workspace["id"], revision=view["review"],
-                             checks=checks, upload1=view["current"][0]["members"][0]["project"]["id"])
-        self.assertIn("Launch checks changed", response)
-        self.worker.assert_not_called()
+        flow.upload_prepared(self.manager)
+        self.assertEqual({run["state"] for run in self.records("runs")}, {"queued"})
+        self.worker.assert_called_with(queue="dispatch")
+        html = flow.render_status(self.state, self.read(workspace))
+        self.assertNotRegex(html, "(?i)approv|review")
+        self.assertNotIn("Stop before uploading", html)
+
+    def test_stopping_before_the_upload_leaves_an_upload_button(self):
+        proposal = self.preview()
+        self.post(step="prepare", tag=self.release[0], scope="all", revision=proposal["id"], stage="testing")
+        workspace = self.records("publishing_workspaces")[0]
+        self.post(step="hold", id=workspace["id"], stage="testing")
+        self.prepare(workspace)
+        flow.upload_prepared(self.manager)
         self.assertFalse(self.records("runs"))
+        html = flow.render_status(self.state, self.read(workspace))
+        self.assertIn("Ready to upload", html)
+        self.assertIn('value="upload"', html)

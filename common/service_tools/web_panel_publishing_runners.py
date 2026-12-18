@@ -45,7 +45,7 @@ def _receipt(group, job, form, identity, ready, position=None):
                           form("runner-release", fields + _checkbox("confirmation", "I checked Actions and no build is pending or running.",
                                                                    required=True), "Release reservation", style="danger"))
     elif state == "passed":
-        controls += (f'<a href="{_escape(review(group["id"], tag=version))}">Review release</a>' if ready else
+        controls += (f'<a href="{_escape(review(group["id"], tag=version))}">Open release</a>' if ready else
                      _link("Open project", "project", group=group["id"]))
     elif state == "rejected":
         note = '<p>Check Actions write access, rate limits and the workflow’s dispatch inputs.</p>'
@@ -120,7 +120,7 @@ def render_runners(manager, group_id, form, tools, draft):
                     capacity + '</div>' + build +
                     '<p class="publishing-muted">Runs on <strong>' + _escape(pool["branch"]) +
                     '</strong>. If no matching runner is free, the build waits and starts automatically when one is available. '
-                    'Storefront uploads require separate approval.</p></section>')
+                    'Nothing uploads to a storefront until you choose to.</p></section>')
     content += '<div class="runner-columns">'
     rows = ""
     for route in pool["routes"]:

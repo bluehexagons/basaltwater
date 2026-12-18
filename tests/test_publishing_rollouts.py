@@ -151,7 +151,7 @@ class RolloutTests(unittest.TestCase):
         work_preparations(self.manager)
         details = self.read(rollout)
         self.assertEqual({item["member"]["project"] for item in ready_uploads(details)}, {"steam", "test"})
-        with self.assertRaisesRegex(RolloutError, "blocked destination"):
+        with self.assertRaisesRegex(RolloutError, "destinations changed"):
             approve_rollout(self.manager, rollout["id"], review_token(details), "operator", self.tools, only={"steam", "linux"})
         self.assertEqual(self.manager.status(include_tools=False)["runs"], [])
         self.prepare("linux", "v1")

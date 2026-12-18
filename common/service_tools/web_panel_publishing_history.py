@@ -33,7 +33,7 @@ _ITCH_RESULTS = {"current": "This is the current processed build on the channel.
                  "channel-missing": "itch.io did not return this channel."}
 _ITCH_HISTORY = {"current": "Processed at last itch.io check", "queued": "Processing queued at last check",
                  "processing": "Processing at last check", "failed": "Processing failed at last check"}
-_RELEASE_STATES = {"awaiting-steamworks": "Awaiting Steamworks", "prepared-beta": "Awaiting approval",
+_RELEASE_STATES = {"awaiting-steamworks": "Awaiting Steamworks", "prepared-beta": "Ready to switch",
                    "promotion-queued": "Promotion queued", "verified": "Beta verified", "unknown": "Needs reconciliation"}
 
 
@@ -192,7 +192,7 @@ def render_history(records: RunHistory, form, tools, *, secure: bool, steam_key:
             content += '<p>' + _escape(run["message"]) + '</p>'
         if run["operation"] == "upload" and run.get("needs_login") and secure and config["provider"] in tools:
             service = config["provider"]
-            handoff = (" After signing in, reopen the prepared build and approve a new upload."
+            handoff = (" After signing in, reopen the prepared build and upload it again."
                        if run["state"] == "preflight-failed" and run.get("artifact") in artifact_ids else "")
             content += '<p>' + _link(f"Check {_PROVIDERS[service]} sign-in", "accounts", anchor="account-" + service) + '.' + handoff + '</p>'
         if run["operation"] == "upload" and run.get("artifact") in artifact_ids:
@@ -207,7 +207,7 @@ def render_history(records: RunHistory, form, tools, *, secure: bool, steam_key:
             content += _fact("Source", _source_fact(run["source"]))
             content += _source_details(run)
         if run.get("approved_by"):
-            content += _fact("Approved by", _escape(run["approved_by"]))
+            content += _fact("Started by", _escape(run["approved_by"]))
         content += '</dl>'
         if config["provider"] == "steamcmd":
             content += '<p><a href="https://partner.steamgames.com/apps/builds/' + _escape(config["target"]) + '">Steamworks Builds &amp; Betas</a></p>'
@@ -228,9 +228,9 @@ def render_history(records: RunHistory, form, tools, *, secure: bool, steam_key:
             if run.get("retry_authorized_by"):
                 content += '<p>Retry allowed by ' + _escape(run["retry_authorized_by"]) + '.</p>'
                 if run.get("artifact") in artifact_ids:
-                    content += '<p>' + _link("Review the retained build for a new upload", "builds", build=run["artifact"]) + '</p>'
+                    content += '<p>' + _link("Open the retained build to upload it again", "builds", build=run["artifact"]) + '</p>'
         if run["state"] in _IN_PROGRESS and not run.get("cancel_requested"):
-            warning = ('<p>After dispatch, check the storefront for changes before approving another attempt.</p>'
+            warning = ('<p>After dispatch, check the storefront for changes before trying again.</p>'
                        if run["state"] == "running" else "")
             content += _disclose("Run controls", warning + form("cancel", _hidden("run", run["id"]),
                                  "Cancel beta promotion" if run["operation"] == "promote-beta" else "Cancel upload",

@@ -238,9 +238,10 @@ class PublishingPanelTests(unittest.TestCase):
             work_preparations(self.publisher)
             current = details(stage)
             self.assertEqual(current["stage"], stage)
-            self.assertTrue(current["review"], current["current"][0]["members"][0]["request"])
-            action("approve", stage=stage, confirmation="yes", revision=current["review"],
-                   upload1=current["current"][0]["members"][0]["project"]["id"])
+            if stage == "testing":
+                self.assertTrue(current["review"], current["current"][0]["members"][0]["request"])
+                action("upload", stage=stage, revision=current["review"],
+                       upload1=current["current"][0]["members"][0]["project"]["id"])
             work(self.publisher)
             rollout = rollouts[stage] = current["current"][0]["rollout"]["id"]
             upload.assert_called_once()
@@ -248,7 +249,7 @@ class PublishingPanelTests(unittest.TestCase):
                 html = flow.render_status(self.state, details(stage))
                 self.assertIn("Set canary live", html)
                 self.assertIn("Set v1.10.x live", html)
-                self.assertIn("Prepare for Default", html)
+                self.assertIn("Upload for Default", html)
                 live["canary"]["buildid"] = 456
                 action("verify-steam", rollout=rollout)
                 html = flow.render_status(self.state, details(stage))
@@ -315,7 +316,7 @@ class PublishingPanelTests(unittest.TestCase):
         request.do_POST()
         html = request._send.call_args.args[1]
         lookup.assert_called_once_with(self.state.publishing, "GetAppBetas", {"appid": "100"})
-        for label in ("Testing · qa", "Password required", "BuildID 13", "v1.1.x", "v1.2.x", "Missing", "Back to release review"):
+        for label in ("Testing · qa", "Password required", "BuildID 13", "v1.1.x", "v1.2.x", "Missing", "Back to release"):
             self.assertIn(label, html)
         self.assertNotIn("BuildID 10", html)
         self.assertEqual(self.publisher.status(include_tools=False)["runs"], [])
@@ -344,7 +345,7 @@ class PublishingPanelTests(unittest.TestCase):
             page = self.handler(location)
             page.do_GET()
             html = page._send.call_args.args[1]
-            self.assertIn(f"Prepare {catalog[0][0]} for Testing", html)
+            self.assertIn("Upload to Testing", html)
             self.assertIn("game-demo-web.zip", html)
             review_key = re.search(r'name="revision" value="([^"]+)"', html)[1]
             with patch.object(self.state.publishing, "start_worker") as worker:
@@ -414,7 +415,7 @@ class PublishingPanelTests(unittest.TestCase):
         page.do_GET()
         body = page._send.call_args.args[1]
         self.assertIn("Add Testing tracks", body)
-        self.assertIn(f"Prepare {tag} for Default</button>", body)
+        self.assertIn("Publish to Default</button>", body)
         self.assertIn("GitHub marks this as a prerelease.", body)
         fields = self._testing_fields(body)
         options = {"itch_full": "https://studio.itch.io/qa", "itch_demo": "studio/game", "beta_full": "qa"}
@@ -445,7 +446,7 @@ class PublishingPanelTests(unittest.TestCase):
         page = self.handler(location)
         page.do_GET()
         body = page._send.call_args.args[1]
-        self.assertIn(f"Prepare {tag} for Testing", body)
+        self.assertIn("Upload to Testing", body)
         self.assertNotIn("Add Testing track", body)
 
     def test_itch_first_form_adds_the_step_before_steam(self):
@@ -492,11 +493,10 @@ class PublishingPanelTests(unittest.TestCase):
                 self.assertEqual(tracks, {"itch.io": [itch], "Testing": [steam], "Default": [steam]})
                 body, fields = setup()
                 self.assertEqual(fields, {})
-                self.assertIn(f"Prepare {release[0]} for itch.io", body)
-                steps = re.findall(r"<li><h3>([^<]+)", body)
+                steps = re.findall(r'<h3 class="release-step-name">([^<]+)', body)
                 self.assertEqual(steps, ["itch.io", "Testing", "Default"])
-                for step in steps:
-                    self.assertIn(f"Prepare {release[0]} for {step}</button>", body)
+                for button in ("Publish to itch.io", "Upload to Testing", "Upload for Default"):
+                    self.assertIn(button + "</button>", body)
 
     def test_testing_track_rechecks_default_and_rejects_live_branches(self):
         group = save_group(self.publisher, "Game")
@@ -615,13 +615,9 @@ class PublishingPanelTests(unittest.TestCase):
                                                      "stage": "testing", "scope": "all", "revision": revision})
         workspace = workflow.parse_query(urllib.parse.urlsplit(url).query)[1]
         work_preparations(self.publisher)
-        context = {"group": group, "id": workspace, "confirmation": "yes"}
-        view = workflow.workspace_details(self.publisher, group, workspace)
-        self.assertTrue(view["review"])
-        uploads = {f"upload{index}": item["project"]["id"] for index, item in enumerate(view["current"][0]["members"], 1)}
-        workflow.action(self.state, "", {**context, "step": "approve", "stage": "testing", "revision": view["review"], **uploads})
         with self.publisher.store.transaction() as db:
             run, = self.publisher.store.records(db, "runs")
+            self.assertEqual((run["state"], run["approved_by"]), ("queued", self.state.manifest["username"]))
             self.publisher.store.put(db, "runs", {**run, "state": "uploaded", "receipt": "123",
                                                    "itch_observation": {"result": "current"}})
         (self.output / "game.bin").write_bytes(b"replacement")
@@ -633,6 +629,7 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertTrue(changed["mismatch"])
         self.assertFalse(changed["review"])
         self.assertIn("build contents differ", workflow.render_status(self.state, changed))
+        self.assertEqual(len(self.publisher.status(include_tools=False)["runs"]), 1)
 
     def test_remote_git_import_requires_clean_url_and_shared_build_folder(self):
         self.enterContext(patch.object(self.state.publishing_build_status, "request"))
@@ -1044,7 +1041,7 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertEqual(status, panel.HTTPStatus.OK)
         self.assertIn("Testing rollout · v1", page)
         self.assertIn("owner/game:beta-linux", page)
-        self.assertNotIn("Approve uploads", page)
+        self.assertNotIn('action="/actions/publishing/rollout-approve"', page)
 
         self.publisher.save_project("steam", str(self.repo), "steamcmd", "123", depot="124", username="publisher")
         with_steam = save_track(self.publisher, group["id"], "Testing", "steam", "beta", track["destinations"],
@@ -1167,7 +1164,7 @@ class PublishingPanelTests(unittest.TestCase):
             self.assertIn("<code>linux-v2.0.tar.gz</code> · Archive unavailable", page)
             self.assertIn("Prepare v1.0", page)
             self.assertNotIn("Prepare v2.0", page)
-            self.assertNotIn("Approve uploads", page)
+            self.assertNotIn('action="/actions/publishing/rollout-approve"', page)
 
             metadata.reset_mock()
             metadata.return_value = ready
@@ -1642,12 +1639,12 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertIn(f'href="/publishing?run={previous["id"]}#run-{previous["id"]}"', page)
         self.assertIn("Open upload to reconcile", page)
         self.assertIn('data-watch-recovery="true"', page)
-        self.assertNotIn("Approve uploads", page)
+        self.assertNotIn('action="/actions/publishing/rollout-approve"', page)
         self.publisher.reconcile_from_panel(previous["id"], "not-submitted", "Checked itch.io", "operator")
         handler.do_GET()
         page = handler._send.call_args.args[1]
         self.assertIn('data-watch-recovery="false"', page)
-        self.assertIn("Approve uploads", page)
+        self.assertIn('action="/actions/publishing/rollout-approve"', page)
 
     def test_rollout_clears_failed_itch_processing_then_approves_only_the_retry(self):
         group = save_group(self.publisher, "Example game")
@@ -1672,7 +1669,7 @@ class PublishingPanelTests(unittest.TestCase):
         page = self.handler(url)
         page.do_GET()
         self.assertIn("Record failed processing and allow retry", page._send.call_args.args[1])
-        self.assertNotIn("Approve uploads", page._send.call_args.args[1])
+        self.assertNotIn('action="/actions/publishing/rollout-approve"', page._send.call_args.args[1])
         self.assertIn("Record Steam switch", page._send.call_args.args[1])
         fields = {"csrf": self.state.csrf_token, "rollout": rollout["id"], "run": itch,
                   "observed_at": str(failed["itch_observation"]["at"])}
@@ -1696,9 +1693,9 @@ class PublishingPanelTests(unittest.TestCase):
             self.assertEqual({run["id"]: run["state"] for run in self.publisher.status()["runs"]},
                              {steam: "uploaded", itch: "processing-failed"})
             page.do_GET()
-            self.assertIn("Review and approve the remaining uploads", page._send.call_args.args[1])
+            self.assertIn("Upload the remaining builds below.", page._send.call_args.args[1])
             path = "/actions/publishing/rollout-approve"
-            fields = {"csrf": self.state.csrf_token, "rollout": rollout["id"], "confirmation": "yes"}
+            fields = {"csrf": self.state.csrf_token, "rollout": rollout["id"]}
             stale = self.handler(path, {**fields, "revision": previous_review})
             stale.do_POST()
             self.assertEqual(stale._send.call_args.args[0], panel.HTTPStatus.UNPROCESSABLE_ENTITY)
@@ -1969,8 +1966,8 @@ class PublishingPanelTests(unittest.TestCase):
                 self.assertNotIn("entries", prepared)
                 self.assertIn(f'id="build-{artifact}"', fragment)
                 self.assertNotIn(f'id="preparation-{request["id"]}"', fragment)
-                self.assertIn(f'href="/publishing?build={artifact}#build-{artifact}">Review prepared build internal-1', fragment)
-                self.assertIn("Approve upload", fragment)
+                self.assertIn(f'href="/publishing?build={artifact}#build-{artifact}">Open prepared build internal-1', fragment)
+                self.assertIn('action="/actions/publishing/upload', fragment)
 
     def test_shared_zip_can_be_configured_prepared_and_reviewed_in_panel(self):
         share = self.home / "build-share"
@@ -1991,17 +1988,12 @@ class PublishingPanelTests(unittest.TestCase):
         work_preparations(self.publisher)
         status = self.publisher.status()
         page = view.render_publishing(self.state, panel._PAGE_STYLE, artifact_id=status["artifacts"][0]["id"])
-        for label in ("game-v1.zip", "ZIP SHA-256", record["sha256"], "Approve v1 for owner/game:web"):
+        for label in ("game-v1.zip", "ZIP SHA-256", record["sha256"], "<strong>v1</strong>", "owner/game:web", 'action="/actions/publishing/upload'):
             self.assertIn(label, page)
         destination = view.render_publishing(self.state, panel._PAGE_STYLE, view="destination", destination_id="shared")
         self.assertIn("Prepare latest shared ZIP", destination)
         self.assertIn("Schedule build preparation", destination)
         self.assertEqual(status["runs"], [])
-        handler = self.handler("/actions/publishing/upload", {"csrf": self.state.csrf_token,
-            "artifact": status["artifacts"][0]["id"]})
-        handler.do_POST()
-        self.assertEqual(handler._send.call_args.args[0], panel.HTTPStatus.UNPROCESSABLE_ENTITY)
-        self.assertEqual(self.publisher.status()["runs"], [])
 
     def test_preparation_retry_keeps_the_resolved_archive_when_latest_changes(self):
         payload = archive_bytes("Fixture game")
@@ -2066,33 +2058,6 @@ class PublishingPanelTests(unittest.TestCase):
         retry = self.handler("/actions/publishing/prepare-retry", fields)
         retry.do_POST()
         self.assertEqual(retry._send.call_args.args[0], panel.HTTPStatus.UNPROCESSABLE_ENTITY)
-
-    def test_shared_zip_notes_can_be_reviewed_after_repreparing_an_older_build(self):
-        share = self.home / "build-share"
-        share.mkdir()
-        notes = "Exact notes from the builder\n"
-        with ZipFile(share / "game.zip", "w") as archive:
-            archive.writestr("index.html", "Web game")
-            archive.writestr("patch-notes.txt", notes)
-        complete_archive(str(share), "game.zip", "v1")
-        self.publisher.save_project("shared", "", "butler", "owner/game:web", archive_root=str(share))
-        artifact = self.publisher.prepare("shared")
-        self.assertEqual(artifact["bundled_text"], {"patch-notes.txt": notes})
-        with self.publisher.store.transaction() as db:
-            artifact.pop("bundled_text")
-            self.publisher.store.put(db, "artifacts", artifact)
-        self.assertEqual(self.publisher.prepare("shared")["id"], artifact["id"])
-        self.assertFalse((self.publisher.store.root / "archive-work/preparation").exists())
-        handler = self.handler("/actions/publishing/artifact-draft", {"csrf": self.state.csrf_token,
-            "artifact": artifact["id"], "path": "patch-notes.txt"})
-        handler.do_POST()
-        handler.send_response.assert_called_once_with(panel.HTTPStatus.SEE_OTHER)
-        draft, = self.publisher.status()["drafts"]
-        self.assertEqual(draft["body"], notes)
-        with self.assertRaisesRegex(ValueError, "Human review is required"):
-            self.publisher.upload(artifact["id"])
-        self.approve(draft)
-        self.assertEqual(self.publisher.upload(artifact["id"])["state"], "queued")
 
     def test_review_exact_hash_and_translation_text_is_escaped(self):
         en = self.publisher.draft("game", "en", "Update <one>", "Hello <script>alert(1)</script>")
@@ -2412,22 +2377,17 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertIn("Save interval", page)
         self.assertNotIn("Schedule build preparation", page)
 
-    def test_panel_publish_requires_confirmation_and_retains_version_after_cleanup(self):
+    def test_panel_publish_checks_its_operator_and_retains_version_after_cleanup(self):
         artifact = self.publisher.prepare("game")
         params = {"csrf": self.state.csrf_token, "artifact": artifact["id"]}
         with patch.object(self.state.publishing, "start_worker") as start:
             handler = self.handler("/actions/publishing/upload", params)
-            handler.do_POST()
-            self.assertEqual(handler._send.call_args.args[0].value, 422)
-            self.assertEqual(self.publisher.status()["runs"], [])
-            start.assert_not_called()
-            handler = self.handler("/actions/publishing/upload", {**params, "confirmation": "yes"})
             handler.headers.replace_header("X-Basaltwater-User", "another-user")
             handler.do_POST()
             self.assertEqual(handler._send.call_args.args[0], panel.HTTPStatus.FORBIDDEN)
             self.assertEqual(self.publisher.status()["runs"], [])
             start.assert_not_called()
-            handler = self.handler("/actions/publishing/upload", {**params, "confirmation": "yes"})
+            handler = self.handler("/actions/publishing/upload", params)
             handler.do_POST()
             self.assertEqual(handler.send_response.call_args.args[0].value, 303)
             start.assert_called_once_with()
@@ -2450,7 +2410,7 @@ class PublishingPanelTests(unittest.TestCase):
                                                        "created": run["created"] + index + 1})
         self.assertNotIn(run["id"], [item["id"] for item in self.publisher.status()["runs"]])
         handler = self.handler("/actions/publishing/upload", {"csrf": self.state.csrf_token,
-            "artifact": artifact["id"], "confirmation": "yes"})
+            "artifact": artifact["id"]})
         with patch.object(self.state.publishing, "start_worker") as start:
             handler.do_POST()
         start.assert_not_called()
@@ -2884,7 +2844,9 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertEqual([item["source"]["asset"] for item in builds], ["game-1.3.0-web.zip", "game-1.2.0-web.zip"])
         self.assertEqual(self.publisher.status()["runs"], [])
         page = view.render_publishing(self.state, panel._PAGE_STYLE, artifact_id=builds[0]["id"])
-        self.assertIn("Approve v1.3.0 for owner/game:web", page)
+        self.assertIn('action="/actions/publishing/upload', page)
+        self.assertIn("<strong>v1.3.0</strong>", page)
+        self.assertIn("owner/game:web", page)
 
     def test_publishing_only_panel_saves_github_schedule_and_archive_options(self):
         csrf = self.state.csrf_token
@@ -2939,57 +2901,6 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertEqual(projects["web"]["github_storage"], mount)
         for destination in ("existing", "ssd", "local"):
             self.assertNotIn("github_storage", projects[destination])
-
-    def test_github_bundle_notes_are_reviewed_from_the_artifact_without_retyping(self):
-        self.publisher.save_project("web", "", "butler", "owner/game:web", github_repository="example/game", github_asset="game.zip")
-        body = "# Changes\r\n<exact text>\r\n"
-        output = BytesIO()
-        with ZipFile(output, "w") as archive:
-            archive.writestr("index.html", "Game")
-            archive.writestr("changelog.md", body)
-        payload = output.getvalue()
-        response = {"tag_name": "v1", "draft": False, "prerelease": False, "assets": [
-            {"name": "game.zip", "state": "uploaded", "id": 1, "size": len(payload),
-             "digest": "sha256:" + hashlib.sha256(payload).hexdigest()}]}
-        request = self.handler("/actions/publishing/prepare", {"csrf": self.state.csrf_token, "project": "web", "latest": "yes"})
-        with patch.object(self.state.publishing, "start_worker"):
-            request.do_POST()
-        @contextmanager
-        def fetch(path, accept, token, *, download=False):
-            yield BytesIO(payload if download else json.dumps(response).encode())
-
-        with patch("lib.publishing_github._response", side_effect=fetch):
-            work_preparations(self.publisher)
-        artifact, = self.publisher.status()["artifacts"]
-        page = view.render_publishing(self.state, panel._PAGE_STYLE, artifact_id=artifact["id"])
-        self.assertIn("Prepare bundled text for review", page)
-        self.assertNotIn('action="/actions/publishing/upload', page)
-        for _ in range(2):
-            handler = self.handler("/actions/publishing/artifact-draft", {"csrf": self.state.csrf_token,
-                "artifact": artifact["id"], "path": "changelog.md"})
-            handler.do_POST()
-            self.assertEqual(handler.send_response.call_args.args[0], panel.HTTPStatus.SEE_OTHER)
-        draft, = self.publisher.status()["drafts"]
-        self.assertEqual(draft["body"], body)
-        # The attached review must remain reachable after the recent draft
-        # list and the status query have both advanced past it.
-        with self.publisher.store.transaction() as db:
-            for index in range(200):
-                self.publisher.store.put(db, "drafts", {**draft, "id": f"another-{index}", "project": "game"})
-        page = view.render_publishing(self.state, panel._PAGE_STYLE, artifact_id=artifact["id"])
-        self.assertIn(f'href="/publishing?view=writing#draft-{draft["id"]}">Review the bundled text', page)
-        writing = view.render_publishing(self.state, panel._PAGE_STYLE, view="writing")
-        self.assertIn(f'id="draft-{draft["id"]}"', writing)
-        self.assertNotIn('action="/actions/publishing/upload', view.render_publishing(self.state, panel._PAGE_STYLE, artifact_id=artifact["id"]))
-        handler = self.handler("/actions/publishing/review", {"csrf": self.state.csrf_token, "draft": draft["id"],
-            "hash": draft["hash"], "decision": "approve"})
-        handler.do_POST()
-        self.assertEqual(handler.send_response.call_args.args[0], panel.HTTPStatus.SEE_OTHER)
-        page = view.render_publishing(self.state, panel._PAGE_STYLE, artifact_id=artifact["id"])
-        self.assertIn("&lt;exact text&gt;", writing)
-        self.assertIn('action="/actions/publishing/upload', page)
-        self.assertNotIn("Begin storefront editor handoff", page)
-        self.assertEqual(self.publisher.status()["runs"], [])
 
     def test_missing_github_archive_can_be_restored_through_the_panel(self):
         mount = self.home / "mount"
@@ -3086,8 +2997,8 @@ class PublishingPanelTests(unittest.TestCase):
             url = panel.publishing_rollouts.rollout_href(rollout["id"])
             page = self.handler(url)
             page.do_GET()
-            self.assertIn("Restore reviewed archive from GitHub", page._send.call_args.args[1])
-            self.assertNotIn("Approve uploads", page._send.call_args.args[1])
+            self.assertIn("Restore archive from GitHub", page._send.call_args.args[1])
+            self.assertNotIn('action="/actions/publishing/rollout-approve"', page._send.call_args.args[1])
             path = "/actions/publishing/rollout-restore"
             fields = {"csrf": self.state.csrf_token, "rollout": rollout["id"], "artifact": artifact["id"]}
             unrelated = self.handler(path, {**fields, "artifact": self.publisher.prepare("game")["id"]})
@@ -3102,17 +3013,17 @@ class PublishingPanelTests(unittest.TestCase):
                 page.do_GET()
                 self.assertIn("Archive restore queued", page._send.call_args.args[1])
                 self.assertIn('data-active="true"', page._send.call_args.args[1])
-                self.assertNotIn("Approve uploads", page._send.call_args.args[1])
+                self.assertNotIn('action="/actions/publishing/rollout-approve"', page._send.call_args.args[1])
                 work_preparations(self.publisher)
                 page.do_GET()
                 if not downloads_available:
                     self.assertIn("Could not prepare the build", page._send.call_args.args[1])
-                    self.assertIn("Restore reviewed archive from GitHub", page._send.call_args.args[1])
-                    self.assertNotIn("Approve uploads", page._send.call_args.args[1])
+                    self.assertIn("Restore archive from GitHub", page._send.call_args.args[1])
+                    self.assertNotIn('action="/actions/publishing/rollout-approve"', page._send.call_args.args[1])
             self.assertEqual(worker.call_count, 2)
             self.assertTrue(all(call.kwargs == {"queue": "preparation"} for call in worker.call_args_list))
         self.assertEqual(archive.read_bytes(), payload)
-        self.assertIn("Approve uploads", page._send.call_args.args[1])
+        self.assertIn('action="/actions/publishing/rollout-approve"', page._send.call_args.args[1])
         details = rollout_details(self.publisher, rollout["id"])
         self.assertEqual(details["members"][0]["artifact"]["id"], artifact["id"])
         self.assertEqual([run["state"] for run in self.publisher.status()["runs"]], ["preflight-failed"])
@@ -3250,7 +3161,7 @@ class PublishingPanelTests(unittest.TestCase):
         pending = workflow.render_status(self.state, fixture.read(release))
         self.assertIn('data-active="true"', pending)
         self.assertNotIn("Check all itch.io uploads", pending)
-        self.assertIn("Prepare for Default", pending)
+        self.assertIn("Publish to Default", pending)
         self.assertNotIn("Suggested next", pending)
         with patch("lib.publishing_itch._observe", side_effect=[
             {"state": "failed", "message": "Check <account>."},
@@ -3300,7 +3211,7 @@ class PublishingPanelTests(unittest.TestCase):
             reviewed = workflow.render_status(self.state, fixture.read(release, stage))
             self.assertIn("Browser setup confirmed", reviewed)
             self.assertNotIn("Finish browser setup", reviewed)
-            self.assertIn("Release complete" if stage == "live" else "Prepare for Default", reviewed)
+            self.assertIn("Release complete" if stage == "live" else "Publish to Default", reviewed)
         self.assertEqual(len(fixture.records("browser_play")), 2)
 
     def test_history_checks_exact_itch_receipt_and_shows_pending_and_observed_status(self):
@@ -3373,10 +3284,10 @@ class PublishingPanelTests(unittest.TestCase):
             accounts = view.render_publishing(self.state, panel._PAGE_STYLE, view="accounts")
         self.assertIn('href="/publishing?view=accounts#account-butler">Check itch.io sign-in', page)
         self.assertIn(f'href="/publishing?build={artifact["id"]}">Return to the prepared build', page)
-        self.assertIn("approve a new upload", page)
+        self.assertIn("upload it again", page)
         self.assertIn('id="account-butler"', accounts)
         build = view.render_publishing(self.state, panel._PAGE_STYLE, artifact_id=artifact["id"])
-        self.assertIn('type="checkbox" name="confirmation" value="yes" required >', build)
+        self.assertIn('action="/actions/publishing/upload', build)
 
     def test_itch_upload_matches_legacy_history_by_version_even_after_artifact_cleanup(self):
         first = self.publisher.prepare("game")
@@ -3410,14 +3321,14 @@ class PublishingPanelTests(unittest.TestCase):
         next_build = self.publisher.prepare("game")
         self.assertEqual(next_build["digest"], first["digest"])
         page = view.render_publishing(self.state, panel._PAGE_STYLE, artifact_id=next_build["id"])
-        self.assertIn("Approve internal-2 for owner/game:linux", page)
+        self.assertIn('action="/actions/publishing/upload', page)
+        self.assertIn("<strong>internal-2</strong>", page)
+        self.assertIn("owner/game:linux", page)
         self.assertNotIn(f'href="{link}">View upload status', page)
         with patch.object(self.state.publishing, "start_worker") as start:
             fields = {"csrf": self.state.csrf_token, "artifact": next_build["id"]}
-            self.handler("/actions/publishing/upload", fields).do_POST()
-            start.assert_not_called()
             for _ in range(2):
-                handler = self.handler("/actions/publishing/upload", {**fields, "confirmation": "yes"})
+                handler = self.handler("/actions/publishing/upload", fields)
                 handler.do_POST()
                 handler.send_response.assert_called_once_with(panel.HTTPStatus.SEE_OTHER)
             updated = self.publisher.status()["runs"][0]
@@ -3429,22 +3340,10 @@ class PublishingPanelTests(unittest.TestCase):
         self.publisher.save_project("new-channel", str(self.repo), "butler", "owner/game:web")
         channel_build = self.publisher.prepare("new-channel")
         page = view.render_publishing(self.state, panel._PAGE_STYLE, artifact_id=channel_build["id"])
-        self.assertIn("Approve internal-2 for owner/game:web", page)
-        self.assertNotIn("Approve internal-2 for owner/game:linux", page)
-
-    def test_build_with_revoked_notes_review_points_back_to_writing(self):
-        body = "Fixture notes"
-        (self.output / "release-notes.txt").write_text(body)
-        self.complete()
-        draft = self.publisher.draft("game", "en", "Notes", body)
-        self.approve(draft)
-        artifact = self.publisher.prepare("game")
-        self.assertIn("Approve upload", view.render_publishing(self.state, panel._PAGE_STYLE, artifact_id=artifact["id"]))
-        self.publisher.review_from_panel(draft["id"], draft["hash"], "operator", approve=False)
-        page = view.render_publishing(self.state, panel._PAGE_STYLE, artifact_id=artifact["id"])
-        self.assertIn("Release notes need review", page)
-        self.assertIn('href="/publishing?view=writing">Review the exact release text', page)
-        self.assertNotIn('action="/actions/publishing/upload', page)
+        self.assertIn('action="/actions/publishing/upload', page)
+        self.assertIn("<strong>internal-2</strong>", page)
+        self.assertIn("owner/game:web", page)
+        self.assertNotIn("game · owner/game:linux", page)
 
     def test_interrupted_itch_upload_can_be_checked_and_still_requires_reconciliation(self):
         run = self.publisher.upload(self.publisher.prepare("game")["id"], principal="operator")
@@ -3509,13 +3408,9 @@ class PublishingPanelTests(unittest.TestCase):
             failed, = self.publisher.status()["runs"]
             self.assertEqual((failed["state"], failed["receipt"], failed["retry_authorized_by"]), ("processing-failed", "42", "operator"))
             page = view.render_publishing(self.state, panel._PAGE_STYLE, run_id=run["id"])
-            self.assertIn("Review the retained build for a new upload", page)
+            self.assertIn("Open the retained build to upload it again", page)
             upload_form = {"csrf": self.state.csrf_token, "artifact": artifact["id"]}
-            unapproved = self.handler("/actions/publishing/upload", upload_form)
-            unapproved.do_POST()
-            self.assertEqual(unapproved._send.call_args.args[0].value, 422)
-            start.assert_not_called()
-            approved = self.handler("/actions/publishing/upload", {**upload_form, "confirmation": "yes"})
+            approved = self.handler("/actions/publishing/upload", upload_form)
             approved.do_POST()
             self.assertEqual(approved.send_response.call_args.args[0].value, 303)
             start.assert_called_once_with()

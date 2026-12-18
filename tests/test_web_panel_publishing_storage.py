@@ -87,12 +87,11 @@ class StorageTests(unittest.TestCase):
             self.store.put(db, "preparations", {"id": "prep", "artifact": self.keys[0]})
             self.store.put(db, "rollouts", {"id": "release", "members": [{"preparation": "prep"}],
                                              "version_branch": "v1.0.x"})
-            self.store.put(db, "artifacts", {**self.second, "public_text": ["notes"]})
             for index in range(210):
                 self.store.put(db, "preparations", {"id": f"later-{index}"})
             holds = {item["id"]: item["holds"] for item in inventory(db)}
             self.assertIn("Release review", holds[self.keys[0]])
             self.assertIn("Version branch · v1.0.x", holds[self.keys[0]])
-            self.assertIn("Pending text review", holds[self.keys[1]])
+            self.assertEqual(holds[self.keys[1]], [])
             with self.assertRaises(StoragePlanError):
                 plan(db, self.keys)

@@ -13,18 +13,18 @@ from lib.publishing_branches import previous_branch
 from lib.publishing_itch import rollout_channel_status
 from lib.publishing_release_workflow import STAGES, prepare_issue
 from lib.publishing_rollouts import EDITIONS, SUCCESS, UNCERTAIN, pending_steam_branches, ready_uploads, steam_ready
-from lib.publishing_store import digest, now
+from lib.publishing_store import now
 
 
 def _next_step(view):
     if view["blocked"] or view["web_missing"]:
-        return "Review changed settings or files before continuing."
+        return "Start again with the current files and settings."
     for details in view["current"]:
         for item in details["members"]:
             target = item["member"]["target"]
             run = item["run"] or {}
             if item.get("unresolved_upload") or run.get("state") in UNCERTAIN:
-                return f"Reconcile the upload for {target}."
+                return f"Record how the upload to {target} ended."
             if item["block"]:
                 return target + " · " + item["block"]
             if (item["request"] or {}).get("state") == "failed":
@@ -37,14 +37,14 @@ def _next_step(view):
     if view["complete"]:
         if view["next"] and not prepare_issue(view, view["next"]):
             return f"This step is done. {STAGES[view['next']]} is the suggested next step."
-        return "Review the recorded storefront results."
+        return "Nothing left to do for this step."
     if view["ready"]:
-        return "Review the remaining destinations and approve their uploads."
-    return "Follow the destination status below for progress or recovery."
+        return "Upload the builds that are ready."
+    return "Follow the status of each destination in the open step."
 
 
 def timeline(view):
-    """Only show saved evidence for this review, across all of its steps."""
+    """Only show saved evidence for this release, across all of its steps."""
     workspace = view["workspace"]
     events = []
 
@@ -57,11 +57,11 @@ def timeline(view):
         for details in details_list:
             rollout = details["rollout"]
             name = STAGES[stage] + " · " + EDITIONS[rollout["track"].get("edition", "full")]
-            history = f'<a href="{_escape(rollout_href(rollout["id"]))}">Rollout</a>'
+            history = f'<a href="{_escape(rollout_href(rollout["id"]))}">Build and upload history</a>'
             requested = [item["request"]["created"] for item in details["members"] if item["request"]]
-            event(min([rollout["created"], *requested]), "Preparation requested", name, history)
+            event(min([rollout["created"], *requested]), "Step started", name, history)
             if rollout.get("approved_at"):
-                event(rollout["approved_at"], "Uploads approved", name + " · " + rollout["approved_by"], history)
+                event(rollout["approved_at"], "Uploads started", name + " · " + rollout["approved_by"], history)
             for item in details["members"]:
                 request, build, run = item["request"] or {}, item["artifact"], item["run"]
                 target = name + " · " + item["member"]["target"]
@@ -94,7 +94,7 @@ def timeline(view):
                           name + " · " + switch["branch"] + " · BuildID " + switch["build_id"], history)
     events.sort(key=lambda entry: entry[0])
     return ('<details class="publishing-card release-receipts" data-publishing-card="timeline">'
-            '<summary>Release timeline · ' + _escape(workspace["tag"]) + '</summary>'
+            '<summary>Details and history</summary>'
             '<p><strong>Next step</strong> · ' + _escape(_next_step(view)) + '</p>'
             '<ol class="release-events">' + "".join(row for _, row in events) + '</ol></details>')
 
@@ -128,19 +128,17 @@ def _writing(manager, projects):
             '<ul class="release-events">' + items + '</ul>')
 
 
-def approval_checks(manager, view):
-    """Recheck the prepared stage. Download space is only needed before preparation."""
+def upload_warnings(manager, view):
+    """Recheck accounts and unfinished uploads. Download space is only needed before preparation."""
     projects = {item["project"]["id"]: item["project"] for details in view["ready"] for item in ready_uploads(details)}
     entries = [{"rows": [{"project": project} for project in projects.values()]}]
-    warnings = readiness(manager, {"entries": {view["stage"]: entries}}, passed=False)
-    writing = _writing(manager, projects)
-    return warnings, writing, digest([warnings, writing])
+    return readiness(manager, {"entries": {view["stage"]: entries}}, passed=False)
 
 
 def rehearsal(manager, proposal):
     group, tag = proposal["group"], proposal["tag"]
     projects = {}
-    issues = [STAGES[stage] + " can’t be prepared yet. " + error for stage, error in proposal["errors"].items() if error]
+    issues = [STAGES[stage] + " can’t start yet. " + error for stage, error in proposal["errors"].items() if error]
     issues += proposal["notes"]
     if group.get("git_source"):
         try:
@@ -179,5 +177,5 @@ def rehearsal(manager, proposal):
     warnings = "".join('<p class="status">' + _escape(issue) + '</p>' for issue in issues)
     return (_panel("Rehearsal · " + tag, '<p>Read-only preview. No files prepared, uploads queued or posts sent.</p>' +
                    warnings + readiness(manager, proposal) +
-                   '<p>Archive contents and actual storefront access remain unverified. Review them before launch.</p>') +
+                   '<p>Archive contents and actual storefront access remain unverified.</p>') +
             content + _panel("Scheduled writing", _writing(manager, projects)))

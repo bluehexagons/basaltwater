@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from common.service_tools.web_panel_publishing_components import _escape, _link
+from common.service_tools.web_panel_publishing_components import _escape, _link, _status
 from common.service_tools.web_panel_storage_usage import _size
 from lib.publishing_release_workflow import STAGES
-from lib.publishing_rollouts import EDITIONS, SUCCESS, pending_steam_branches, steam_ready
+from lib.publishing_rollouts import ACTIVE, EDITIONS, SUCCESS, UNCERTAIN, pending_steam_branches, steam_ready
 
 STYLE = """
 .release-route { list-style:none; margin:0; padding:0; counter-reset:route; }
@@ -15,17 +15,18 @@ STYLE = """
   display:grid; place-items:center; border-radius:50%; background:var(--accent-soft); color:var(--accent); font-weight:700; }
 .release-route > li:not(:last-child)::after { content:""; position:absolute; inset:34px auto 4px 14px; width:2px;
   background:var(--divider); }
-.release-route h3 { display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px; margin:0; min-height:30px; font-size:1.05rem; }
+.release-route .release-step-name { display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px; margin:0; min-height:30px; font-size:1.12rem; }
 .release-route p { margin:2px 0 0; max-width:68ch; }
 .release-route-who { color:var(--muted); font-size:.875rem; font-weight:400; }
 .release-route [data-state=done]::before { content:"✓"; background:transparent; color:var(--ok); border:2px solid currentColor; box-sizing:border-box; }
 .release-route > [aria-current]::before { background:var(--accent); color:var(--panel); border-color:var(--accent); }
 .release-route .publishing-form { margin:8px 0 0; }
-.release-route .release-step-actions { display:flex; flex-wrap:wrap; align-items:center; gap:4px 14px; margin-top:8px; }
-.release-route .release-step-actions .publishing-form { margin:0; }
-.release-route-status > li { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:4px 18px; padding-bottom:14px; }
-.release-route-status > li > p { flex-basis:100%; }
-.release-route-status .release-step-actions { margin-top:0; }
+.release-step-actions { display:flex; flex-wrap:wrap; align-items:center; gap:4px 14px; margin-top:10px; }
+.release-step-actions .publishing-form { margin:0; }
+.release-route-status > li { padding-bottom:26px; }
+.release-route-status > li:not([aria-current]) { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:4px 24px; }
+.release-route-status > li:not([aria-current]) > .release-step-actions { margin:0; }
+.release-route-status > li > .release-step-issue { grid-column:1/-1; }
 .release-files { list-style:none; margin:8px 0 0; padding:0; font-size:.9rem; }
 .release-files li { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.4fr); gap:2px 18px; padding:6px 0;
   border-top:1px solid var(--divider); overflow-wrap:anywhere; }
@@ -33,7 +34,7 @@ STYLE = """
 .release-files .status { grid-column:1/-1; margin:2px 0; }
 @media(max-width:38rem) {
   .release-route > li { padding-inline-start:40px; }
-  .release-files li { grid-template-columns:minmax(0,1fr); }
+  .release-files li, .release-route-status > li:not([aria-current]) { grid-template-columns:minmax(0,1fr); }
 }
 """
 _WHO = {"itch": "Public on itch.io", "testing": "Testers only", "live": "Public"}
@@ -59,58 +60,77 @@ def effect(route: dict, stage: str) -> str:
     itch = any(stop["channels"] for stop in stops)
     text = []
     if stage == "itch":
-        return "Players on itch.io get this build as soon as you approve the upload."
+        return "Players on itch.io get this build as soon as itch.io finishes processing it."
     if steam:
         text.append("Puts the build on Steam. A build that is already there is used again.")
     if stage == "testing":
         if steam:
             branches = _names(name for stop in steam for name in (stop["branch"], stop["version_branch"]))
-            text.append("You set it live on " + branches + " in Steamworks. Players on Default see no change.")
+            text.append("You then set it live on " + branches + " in Steamworks. Players on Default see no change.")
         if itch:
             text.append("Uploads to your testing page on itch.io. Keep that page restricted.")
         return " ".join(text)
     if steam:
-        text.append("You set it live on <strong>default</strong> in Steamworks, for everyone on Steam.")
+        text.append("You then set it live on <strong>default</strong> in Steamworks, for everyone on Steam.")
         if lines := _names(stop["version_branch"] for stop in steam):
             text.append("It can go on " + lines + " too.")
         if kept := _names(stop["previous"] for stop in steam):
             text.append("The release it replaces can stay on " + kept + ", so players can go back to it.")
     if itch:
-        text.append("Players on itch.io get it as soon as you approve the upload.")
+        text.append("Players on itch.io get it as soon as itch.io finishes processing it.")
     return " ".join(text)
 
 
-def step_status(step: dict) -> str:
-    """Name the state of one started step from its own builds."""
+def upload_label(route: dict, stage: str) -> str:
+    """Name a step's button after what it does. A Steam upload alone never reaches players."""
+    if stage == "testing":
+        return "Upload to Testing"
+    if stage == "live" and not any(stop["channels"] for stop in route[stage]):
+        return "Upload for Default"
+    return "Publish to " + STAGES[stage]
+
+
+def step_status(step: dict) -> tuple[str, str]:
+    """Name the state of one started step from its own builds, with the tone to show it in."""
     members = [item for details in step["current"] for item in details["members"]]
+    runs = {(item["run"] or {}).get("state") for item in members}
     if step["complete"]:
-        return "Done"
+        return "Done", "success"
     if step["changed"]:
-        return "Settings changed"
+        return "Settings changed", "attention"
     if step["blocked"]:
-        return "Needs a new review"
+        return "Files changed", "attention"
+    if runs & ACTIVE:
+        return "Uploading", "active"
+    if any((item["request"] or {}).get("state") in ACTIVE for item in members):
+        return "Preparing", "active"
     if any(details["active"] for details in step["current"]):
-        uploading = any((item["run"] or {}).get("state") in {"queued", "running"} for item in members)
-        return "Uploading" if uploading else "In progress"
+        return "In progress", "active"
+    if step["waiting"]:
+        return "Waiting to upload", "active"
     if step["ready"]:
-        return "Ready to approve"
+        return "Ready to upload", "neutral"
+    if runs & UNCERTAIN or any(item.get("unresolved_upload") for item in members):
+        return "Upload result unknown", "attention"
     if any(steam_ready(details) and pending_steam_branches(details) for details in step["current"]):
-        return "Switch Steam branches"
-    return "Needs attention"
+        return "Set live in Steamworks", "active"
+    if any((item["request"] or {}).get("state") == "failed" for item in members):
+        return "Preparation failed", "error"
+    return "Needs attention", "attention"
 
 
 def _progress(view: dict) -> str:
-    """Say what is left in the open step. Before approval that is everything the step does."""
+    """Say what is left in the open step. Before the upload that is everything the step does."""
     members = [item for details in view["current"] for item in details["members"]]
     if not any(details["rollout"].get("approved_by") for details in view["current"]):
         return effect(view["route"], view["stage"])
     branches = [name for details in view["current"] if steam_ready(details) for name in pending_steam_branches(details)]
     if branches:
-        record = ", in any order, and record each switch below." if len(set(branches)) > 1 else ". Then confirm it below."
-        return "The build is on Steam. Set it live on " + _names(branches) + " in Steamworks" + record
+        order = " in Steamworks, in any order." if len(set(branches)) > 1 else " in Steamworks."
+        return "The build is on Steam. Set it live on " + _names(branches) + order
     if any((item["run"] or {}).get("state") not in SUCCESS for item in members):
-        return "Some uploads are not finished yet. Their status is below."
-    return "Uploaded. The status of each destination is below."
+        return "Some uploads are not finished yet."
+    return "" if view["complete"] else "Uploaded."
 
 
 def _targets(stops: list[dict]) -> str:
@@ -150,24 +170,29 @@ def planned_route(proposal: dict, steps: dict, actions: dict[str, str]) -> str:
     for stage in STAGES:
         if not route[stage]:
             continue
-        state = " · " + step_status(steps[stage]) if stage in steps else ""
+        status = _status(*step_status(steps[stage])) if stage in steps else ""
         done = ' data-state="done"' if stage in steps and steps[stage]["complete"] else ""
-        content += (f"<li{done}><h3>" + STAGES[stage] + '<span class="release-route-who">' + _escape(_who(route, stage) + state) +
-                    "</span></h3><p>" + effect(route, stage) + "</p>" + _files(proposal["entries"][stage]) + actions[stage] + "</li>")
+        content += (f'<li{done}><h3 class="release-step-name">' + STAGES[stage] + '<span class="release-route-who">' + _escape(_who(route, stage)) +
+                    "</span>" + status + "</h3><p>" + effect(route, stage) + "</p>" + _files(proposal["entries"][stage]) + actions[stage] + "</li>")
     return '<ol class="release-route">' + content + "</ol>"
 
 
-def current_route(view: dict, actions: dict[str, str]) -> str:
-    """The same menu during a release. The open step is marked, and the others stay one click away."""
+def current_route(view: dict, actions: dict[str, str], opened: str) -> str:
+    """The same steps during a release. The open one holds its progress, and the others keep their own button."""
     route, steps = view["route"], view["steps"]
     content = ""
     for stage in STAGES:
         if not route[stage]:
             continue
-        opened = stage == view["stage"]
-        status = step_status(steps[stage]) if stage in steps else "Not started"
+        current = stage == view["stage"]
+        status = _status(*step_status(steps[stage])) if stage in steps else '<span class="release-route-who">Not started</span>'
         done = ' data-state="done"' if stage in steps and steps[stage]["complete"] else ""
-        content += (f"<li{done}" + (' aria-current="step"' if opened else "") + "><h3>" + STAGES[stage] +
-                    '<span class="release-route-who">' + " · ".join(filter(None, (status, _escape(_targets(route[stage]))))) + "</span></h3>" +
-                    ("<p>" + _progress(view) + "</p>" if opened else actions.get(stage, "")) + "</li>")
+        heading = ('<h2 class="release-step-name">' + STAGES[stage] + status + '</h2><p class="release-route-who">' +
+                   _escape(_targets(route[stage])) + "</p>")
+        if current:
+            progress = _progress(view)
+            body = heading + ("<p>" + progress + "</p>" if progress else "") + opened
+        else:
+            body = "<div>" + heading + ("" if stage in steps else "<p>" + effect(route, stage) + "</p>") + "</div>" + actions.get(stage, "")
+        content += f"<li{done}" + (' aria-current="step"' if current else "") + ">" + body + "</li>"
     return '<ol class="release-route release-route-status" aria-label="Release steps">' + content + "</ol>"

@@ -111,7 +111,7 @@ def project_progress(activity: PublishingActivity) -> dict[str, str]:
         elif upload and upload["state"] in _IN_PROGRESS:
             label, href = "View upload progress", _run_href(upload["id"])
         elif preparation and preparation["state"] == "failed":
-            label, href = "Review preparation failure", record_href("preparation-" + preparation["id"])
+            label, href = "Open failed preparation", record_href("preparation-" + preparation["id"])
         elif setup and not setup["confirmed"] and (not build or build["id"] == upload.get("artifact")):
             label = "Finish browser setup"
             href = screen_href("history", run=upload["id"], anchor="browser-" + upload["id"])
@@ -125,7 +125,7 @@ def project_progress(activity: PublishingActivity) -> dict[str, str]:
                 label, href = "View upload status", _run_href(previous["id"])
             elif build:
                 label = ("Inspect prepared build " if build.get("invalid_snapshot") or build.get("archive_needs_restore")
-                         else "Review prepared build ") + build["build_id"]
+                         else "Open prepared build ") + build["build_id"]
                 href = record_href("build-" + build["id"])
             elif upload:
                 label, href = "View latest upload", _run_href(upload["id"])

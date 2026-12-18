@@ -16,7 +16,7 @@ def _action(group, item, primary=False):
     from common.service_tools.web_panel_publishing_workflow import href
 
     url = href(group, item["workspace"], stage=item["stage"]) if item["workspace"] else rollout_href(item["id"])
-    label = "Open review" if item["complete"] or item["changed"] else "Resume release"
+    label = "Open release" if item["complete"] or item["changed"] else "Resume release"
     if item.get("browser") and item["complete"] and not item["changed"]:
         label = "Finish browser setup"
         url += "#browser-" + item["browser"]
@@ -201,7 +201,7 @@ def history_row(group, item, *, title="", secure=True):
     if secure and item["workspace"] and (
             item["complete"] and not item["promote"]) and not title:
         url = href(group, tag=item["tag"], scope=item["scope"])
-        actions += '<a href="' + _escape(url) + '">Review this version</a>'
+        actions += '<a href="' + _escape(url) + '">Open this version</a>'
     return ('<article class="publishing-list-row"><div><h3>' + name + _escape(item["tag"]) + '</h3><p>' +
             _escape(item["label"]) + ' · ' + stage + ' · ' + _time(item["created"]) + '</p>' +
             _status("Settings changed" if item["changed"] else item["status"],

@@ -44,8 +44,6 @@ def _holds(db):
 def inventory(db):
     """Use recorded file sizes so unavailable mounts cannot block the planner."""
     holds = _holds(db)
-    reviews = {row[0] for row in db.execute("""SELECT d.id FROM records d JOIN reviews r ON r.revision=d.id
-        WHERE d.kind='drafts' AND r.hash=json_extract(d.document,'$.hash')""")}
     builds = []
     for raw, size, target in db.execute("""
             SELECT json_remove(a.document,'$.entries','$.bundled_text'),
@@ -57,8 +55,6 @@ def inventory(db):
         key = item["id"]
         if any(item.get(field, {}).get("state") in {"queued", "running"} for field in ("itch_preview", "steam_preview")):
             holds[key].add("Build comparison")
-        if any(item.get("text_reviews", {}).get(path) not in reviews for path in item.get("public_text", [])):
-            holds[key].add("Pending text review")
         source = item.get("source") or {}
         files = {}
         if storage := item.get("archive_storage"):

@@ -109,7 +109,7 @@ def allow_retry_from_panel(publishing: Publishing, run_id: str, observed_at: str
         if db.execute("DELETE FROM dispatches WHERE identity=? AND run=?", (run["identity"], run_id)).rowcount != 1:
             raise ValueError("This upload no longer owns the retry reservation")
         run.update(state="processing-failed", retry_authorized_by=safe_text(principal, limit=80),
-                   retry_authorized_at=now(), message="An operator recorded the processing failure and allowed a new approval.")
+                   retry_authorized_at=now(), message="An operator recorded the processing failure and allowed another upload.")
         publishing.store.put(db, "runs", run)
 
 

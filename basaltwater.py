@@ -293,7 +293,7 @@ def _build_basaltwater_epilog() -> str:
     credentials                 Manage workspace credentials
     manifest init|check|ci      Prepare project builds, run local CI and check release mappings
     node status|env|exec|install Select a project-specific Node runtime
-    publish status|prepare|upload Manage VM publishing and reviewed release writing
+    publish status|prepare|upload Manage VM publishing and optional release writing
     headscale add|list|show|rename|remove|onboarding Manage saved Headscale references
     headscale-admin ...          Root local native Headscale administration
     headscale-client ...         Root local native client enrollment and recovery
@@ -996,7 +996,7 @@ def create_basaltwater_parser(*, _command: str | None = None) -> Tuple[argparse.
     subparsers.add_parser("scrub", help="Inspect and remediate persistent file integrity findings", _loader="add_scrub_subparser")
     subparsers.add_parser("manifest", help="Prepare a project, run local CI and check publishing mappings", _loader="add_project_manifest_subparser")
     subparsers.add_parser("node", help="Select and run project-specific Node runtimes", _loader="add_node_subparser")
-    subparsers.add_parser("publish", help="Manage VM game uploads and reviewed release writing", _loader="add_publishing_subparser")
+    subparsers.add_parser("publish", help="Manage VM game uploads and optional release writing", _loader="add_publishing_subparser")
     subparsers.add_parser("headscale", help="Manage saved Headscale server references", _loader="add_headscale_parser")
     subparsers.add_parser("headscale-admin", help="Root local Headscale recovery", _loader="add_headscale_admin_parser")
     subparsers.add_parser("headscale-client", help="Root local Headscale client lifecycle", _loader="add_headscale_client_parser")

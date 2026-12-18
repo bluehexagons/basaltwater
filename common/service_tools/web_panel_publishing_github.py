@@ -180,7 +180,7 @@ def render_plan(state, page_style: str, group: dict, *, tracks: list[dict] | Non
     if review:
         account = ('<p>Steam build account for new apps <strong>' + _escape(username) + '</strong></p>') if username else ''
         content += _panel("Apply this configuration", '<p>Save the reviewed mappings and add any new tracks or destinations. '
-                          'Uploads still require a separate approval.</p>' + account + _form(state, _hidden("plan_review", review) +
+                          'Nothing uploads until you choose to.</p>' + account + _form(state, _hidden("plan_review", review) +
                           _hidden("username", username) + setup_field +
                           _button("Save publishing plan" if setup else "Apply publishing plan", "plan-apply", primary=True),
                           group=group["id"]))

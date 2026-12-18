@@ -161,7 +161,7 @@ def execute(publishing: Publishing, run: dict, command: list[str], *, timeout: f
                                  pass_fds=() if lease_fd is None else (lease_fd,))
     except OSError:
         return {"state": "preflight-failed", "finished": now(),
-                "message": "The upload tool could not start. Check its installation and approve this build again."}
+                "message": "The upload tool could not start. Check its installation and upload this build again."}
     with child as process:
         try:
             assert process.stdout is not None
@@ -345,7 +345,7 @@ def _dispatch(publishing: Publishing) -> None:
                                 publishing._cancel_queued(db, run)
                                 progress = True
                                 continue
-                            failure = "Check authentication, tool installation, configuration and artifact reviews"
+                            failure = "Check authentication, tool installation and configuration"
                             try:
                                 if run["operation"] == "promote-beta":
                                     from lib.publishing_steam import beta_branch
@@ -354,7 +354,7 @@ def _dispatch(publishing: Publishing) -> None:
                                     command = []
                                 else:
                                     if publishing.has_unresolved_upload(db, run["project_config"]):
-                                        failure = "Reconcile the destination's earlier upload, then approve this build again"
+                                        failure = "Reconcile the destination's earlier upload, then upload this build again"
                                         raise ValueError(failure)
                                     artifact = publishing.store.get(db, "artifacts", run["artifact"])
                                     if not snapshot_ok:

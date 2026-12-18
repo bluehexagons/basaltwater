@@ -293,7 +293,7 @@ def action(state, group: dict, values: dict, form, document, render_plan) -> tup
                                        for destination, archive in destinations)
     saved = _draft(values)
     summary = ('<p>Based on <strong>' + _escape(tag) + '</strong>. Saving connects these destinations. '
-               'You’ll approve uploads separately.</p><div class="publishing-setup-review">') + ''.join(
+               'Nothing uploads until you choose to.</p><div class="publishing-setup-review">') + ''.join(
         '<div><h3>' + audience + '</h3>' + rows(items) + '</div>' for audience, items in audiences.items() if items) + '</div>'
     if not audiences["Testing"]:
         summary += '<p class="status">Default only. Edit selections and add a restricted page or beta branch to test first.</p>'

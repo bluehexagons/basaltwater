@@ -7,7 +7,6 @@ approval flags. Steam default releases and provider post editors are handoffs.
 from __future__ import annotations
 
 from contextlib import ExitStack, nullcontext
-import hashlib
 import json
 from pathlib import Path
 import re
@@ -310,7 +309,7 @@ class Publishing:
                 with unpack_archive(source, root / "archive-work" / "preparation") as payload:
                     entries = scan(payload)
                     artifact.update(entries=entries, digest=digest(entries), created=now())
-                    return self._save_prepared(project, artifact, job=job, payload=payload)
+                    return self._save_prepared(project, artifact, job=job)
         root = project.get("build_root") or project["repository"]
         if not root:
             raise ValueError("Configure a completed-build directory before preparing")
@@ -356,35 +355,12 @@ class Publishing:
                 return existing
         return None
 
-    def _save_prepared(self, project: dict, artifact: dict, *, job: dict | None = None, payload: Path | None = None) -> dict:
+    def _save_prepared(self, project: dict, artifact: dict, *, job: dict | None = None) -> dict:
         project_id = project["id"]
         revision = artifact["project_revision"]
         directory = artifact.get("snapshot")
-        # Common public release-note files require a separately reviewed exact
-        # revision. Other in-game writing remains the project's responsibility.
-        artifact["public_text"] = [entry["path"] for entry in artifact["entries"]
-                                   if Path(entry["path"]).name.lower().startswith(("changelog", "release-notes", "patch-notes"))]
         kept = False
         try:
-            if payload is not None and artifact["public_text"]:
-                # Stage a bounded copy for the panel. A mounted archive may be
-                # offline by the time a reviewer opens the build.
-                remaining = MAX_DRAFT_BYTES
-                public_text = set(artifact["public_text"])
-                for entry in artifact["entries"]:
-                    if entry["path"] not in public_text or not 0 < entry["size"] <= remaining:
-                        continue
-                    with (payload / entry["path"]).open("rb") as stream:
-                        raw = stream.read(entry["size"] + 1)
-                    if hashlib.sha256(raw).hexdigest() != entry["sha256"]:
-                        raise ValueError("Bundled release text changed during preparation")
-                    try:
-                        body = raw.decode("utf-8")
-                    except UnicodeDecodeError:
-                        continue
-                    if body.strip() and "\x00" not in body:
-                        artifact.setdefault("bundled_text", {})[entry["path"]] = body
-                        remaining -= len(raw)
             with self.store.transaction() as db:
                 if project_revision(self.store.get(db, "projects", project_id)) != revision:
                     raise ValueError("Project changed during preparation; prepare again")
@@ -392,8 +368,6 @@ class Publishing:
                 if artifact.get("promoted_from"):
                     source = self.store.get(db, "artifacts", artifact["promoted_from"])
                     self._valid_artifact(db, source)
-                    if source["public_text"]:
-                        raise ValueError("Prepare destination-bound reviews for public text before channel promotion")
                 if job is not None:
                     current = self.store.get(db, "jobs", job["id"])
                     if (current["state"] != "enabled" or current.get("revision", 0) != job.get("revision", 0)
@@ -401,29 +375,9 @@ class Publishing:
                         raise ValueError("Preparation schedule changed or stopped")
                 duplicate = self._matching_prepared(db, artifact)
                 if duplicate:
-                    # Older shared ZIP preparations kept only file hashes.
-                    # Re-preparing the same bytes can recover text for review.
-                    text = artifact.get("bundled_text", {})
-                    saved_text = duplicate.get("bundled_text", {})
-                    if text.keys() - saved_text.keys():
-                        duplicate["bundled_text"] = text | saved_text
-                        self.store.put(db, "artifacts", duplicate)
                     return duplicate
                 if db.execute("SELECT COUNT(*) FROM records WHERE kind='artifacts'").fetchone()[0] >= 100:
                     raise ValueError("Remove unused prepared builds before preparing more (limit: 100)")
-                # Reuse only an existing exact human-reviewed body for this
-                # destination. A build schedule never approves new writing.
-                for draft in self.store.records(db, "drafts"):
-                    if draft["project"] != project_id:
-                        continue
-                    try:
-                        self._approved(db, draft)
-                    except ValueError:
-                        continue
-                    body_hash = hashlib.sha256(draft["body"].encode()).hexdigest()
-                    for entry in artifact["entries"]:
-                        if entry["path"] in artifact["public_text"] and entry["sha256"] == body_hash:
-                            artifact.setdefault("text_reviews", {})[entry["path"]] = draft["id"]
                 self.store.put(db, "artifacts", artifact)
             kept = True
         finally:
@@ -471,14 +425,12 @@ class Publishing:
                                       publish_at=publish_at, late_minutes=late_minutes)
 
     def _draft_record(self, db, project: dict, language: str, title: str, body: str, *, source: str = "",
-                      release: str = "", publish_at: float = 0, late_minutes: int = 60, bundled_path: str = "",
+                      release: str = "", publish_at: float = 0, late_minutes: int = 60,
                       replaces: str = "") -> dict:
         record = {"id": self.store.new_id(), "project": project["id"], "project_revision": project_revision(project),
                   "language": language, "title": title, "body": body, "source": source, "release": release,
                   "publish_at": publish_at, "late_minutes": late_minutes, "created": now(),
                   "destination": project["target"], "provider": project["provider"], "format": "plain-text", "state": "needs-review"}
-        if bundled_path:
-            record["bundled_path"] = bundled_path
         if replaces:
             record["replaces"] = replaces
         record["hash"] = digest(record)
@@ -538,8 +490,6 @@ class Publishing:
             draft = self.store.get(db, "drafts", draft_id)
             project = self._approved(db, draft)
             if dispatch:
-                if draft.get("bundled_path"):
-                    raise ValueError("This review applies to the bundled text. Create a post draft for the storefront editor.")
                 if draft["state"] not in {"approved", "awaiting-editor"}:
                     raise ValueError("This revision has already been published or is held")
                 self._dispatch_ready(db, draft)
@@ -550,7 +500,7 @@ class Publishing:
                     "delivery": POST_CAPABILITIES[project["provider"]], "published": False}
 
     def _dispatch_ready(self, db, draft: dict) -> None:
-        """Apply reviewed timing and release gates to posts and bundled writing."""
+        """Apply reviewed timing and release gates to posts."""
         current = now()
         if draft["publish_at"] and not draft["publish_at"] <= current <= draft["publish_at"] + draft["late_minutes"] * 60:
             raise ValueError("Publication is outside its reviewed time window")
@@ -571,39 +521,6 @@ class Publishing:
                 raise ValueError("Post must await handoff and match the configured game/provider")
             draft.update(state="operator-confirmed", url=url, confirmed_by=safe_text(principal, limit=80), confirmed_at=now())
             return self.store.put(db, "drafts", draft)
-
-    def authorize_artifact_text(self, artifact_id: str, path: str, draft_id: str) -> None:
-        with self.store.transaction() as db:
-            artifact = self.store.get(db, "artifacts", artifact_id)
-            draft = self.store.get(db, "drafts", draft_id)
-            self._approved(db, draft)
-            entry = next((item for item in artifact["entries"] if item["path"] == path), None)
-            if draft["project"] != artifact["project"] or not entry or entry["sha256"] != hashlib.sha256(draft["body"].encode()).hexdigest():
-                raise ValueError("Reviewed body must exactly match the bundled public text file")
-            artifact.setdefault("text_reviews", {})[path] = draft_id
-            if path not in artifact["public_text"]:
-                artifact["public_text"].append(path)
-            self.store.put(db, "artifacts", artifact)
-
-    def prepare_bundled_text(self, artifact_id: str, path: str) -> dict:
-        with self.store.transaction() as db:
-            artifact = self.store.get(db, "artifacts", artifact_id)
-            project = self.store.get(db, "projects", artifact["project"])
-            if artifact.get("invalid_snapshot") or artifact["project_revision"] != project_revision(project):
-                raise ValueError("Prepare this build again before reviewing the bundled text")
-            if path not in artifact["public_text"] or path not in artifact.get("bundled_text", {}):
-                raise ValueError("No verified text for this file is available for review")
-            reviews = artifact.setdefault("text_reviews", {})
-            if path in reviews:
-                existing = self.store.get(db, "drafts", reviews[path])
-                if existing["state"] not in {"superseded", "stale", "withdrawn"}:
-                    return existing
-            draft = self._draft_record(db, project, project_languages(project)["source"],
-                                       "Bundled release notes for " + artifact["build_id"], artifact["bundled_text"][path],
-                                       bundled_path=path)
-            reviews[path] = draft["id"]
-            self.store.put(db, "artifacts", artifact)
-            return draft
 
     def remove_artifact(self, artifact_id: str, *, db=None) -> None:
         # For a batch, defer file removal until every record has committed.
@@ -693,8 +610,6 @@ class Publishing:
             self._valid_artifact(db, artifact)
             if destination["target"] == source_project["target"]:
                 raise ValueError("Choose a different itch.io channel")
-            if artifact["public_text"]:
-                raise ValueError("Prepare destination-bound reviews for public text before channel promotion")
             _require_github_attestations(destination, artifact)
             retained = {**artifact, "id": self.store.new_id(), "project": destination_project,
                         "project_revision": project_revision(destination), "created": now(), "promoted_from": artifact_id}
@@ -724,7 +639,7 @@ class Publishing:
         if digest(scan(checked_directory(str(expected)))) != artifact["digest"]:
             raise ValueError("Snapshot changed; prepare again")
 
-    def _valid_artifact(self, db, artifact: dict, *, public: bool = False) -> dict:
+    def _valid_artifact(self, db, artifact: dict) -> dict:
         project = self.store.get(db, "projects", artifact["project"])
         if project_revision(project) != artifact["project_revision"]:
             raise ValueError("Project changed after preparation; prepare again")
@@ -735,14 +650,6 @@ class Publishing:
                                              or set(source["depots"]) != set(steam_depots(project))):
             raise ValueError("Prepare all configured Steam depot archives together.")
         _require_github_attestations(project, artifact)
-        for path in artifact["public_text"]:
-            review = artifact.get("text_reviews", {}).get(path)
-            if not review:
-                raise ValueError("Bundled release notes require human review")
-            draft = self.store.get(db, "drafts", review)
-            self._approved(db, draft)
-            if public or project["provider"] == "butler":
-                self._dispatch_ready(db, draft)
         if project["provider"] == "butler" and len(artifact["entries"]) == 1:
             filename = artifact["entries"][0]["path"]
             if "/" not in filename and filename.lower().endswith(".zip"):
@@ -965,7 +872,8 @@ class Publishing:
                          AND COALESCE(json_extract(document,'$.itch_check.next_at'),0)<=?))) OR (kind='artifacts'
                 AND (json_extract(document,'$.itch_preview.state') IN ('queued','running')
                      OR json_extract(document,'$.steam_preview.state') IN ('queued','running'))) OR (kind='archive_cleanup'
-                AND json_extract(document,'$.retry_at')<=?) LIMIT 1
+                AND json_extract(document,'$.retry_at')<=?) OR (kind='publishing_workspaces'
+                AND json_extract(document,'$.upload_after') IS NOT NULL) LIMIT 1
                 """, (tick_time, tick_time)).fetchone()
             pending_recovery = db.execute("""
                 SELECT 1 FROM records WHERE kind='runs'

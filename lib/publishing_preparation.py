@@ -260,7 +260,7 @@ def _finish(publishing: Publishing, db, request: dict, *, unchanged: bool = Fals
     if storage and request.get("artifact") != storage["id"]:
         exists = db.execute("SELECT 1 FROM records WHERE kind='artifacts' AND id=?", (storage["id"],)).fetchone()
         if exists:
-            request.update(state="prepared", artifact=storage["id"], message="Ready for build review.")
+            request.update(state="prepared", artifact=storage["id"], message="Ready to upload.")
         else:
             queue_archive_cleanup(publishing.store, db, storage)
     if "job" in request:
@@ -319,7 +319,7 @@ def recover_preparations(publishing: Publishing) -> None:
             if exists and request["source"]["kind"] in {"github", "github-depots"}:
                 request["source"] = publishing.store.get(db, "artifacts", request["id"])["source"]
         if exists:
-            request.update(state="prepared", artifact=request["id"], message="Ready for build review.")
+            request.update(state="prepared", artifact=request["id"], message="Ready to upload.")
         else:
             if destination.exists():
                 shutil.rmtree(destination)
@@ -336,6 +336,7 @@ def allow_separate_preparation_worker(publishing: Publishing) -> None:
 
 
 def work_preparations(publishing: Publishing) -> None:
+    from lib.publishing_release_workflow import upload_prepared
     from lib.publishing_steam_preview import work_steam_preview
 
     root = private_directory(publishing.store.root)
@@ -348,7 +349,8 @@ def work_preparations(publishing: Publishing) -> None:
             allow_separate_preparation_worker(publishing)
     with file_lock(root / "preparation-worker.lock"):
         recover_preparations(publishing)
-        while work_check(publishing) or work_preparation(publishing) or work_preview(publishing) or work_steam_preview(publishing):
+        while (upload_prepared(publishing) or work_check(publishing) or work_preparation(publishing) or work_preview(publishing)
+               or work_steam_preview(publishing)):
             pass
         clean_release_archives(publishing.store)
 
@@ -418,7 +420,7 @@ def _import_github(publishing: Publishing, project: dict, request: dict, job: di
             shutil.rmtree(destination)
             raise
         artifact.update(snapshot=str(destination), entries=entries, digest=digest(entries))
-        return publishing._save_prepared(project, artifact, job=job, payload=destination)
+        return publishing._save_prepared(project, artifact, job=job)
     finally:
         shutil.rmtree(staging)
 
@@ -489,7 +491,7 @@ def _prepare_depots(publishing: Publishing, project: dict, request: dict, artifa
             artifact["depot_archives"] = request["depot_archives"]
         else:
             artifact["snapshot"] = str(payload)
-        saved = publishing._save_prepared(project, artifact, payload=payload, job=job)
+        saved = publishing._save_prepared(project, artifact, job=job)
         kept = saved["id"] == artifact["id"]
         return saved
     finally:
@@ -517,7 +519,7 @@ def _retain_github(publishing: Publishing, project: dict, request: dict, artifac
     with unpack_retained_release(storage, metadata, publishing.store.root / "archive-work/github") as payload:
         entries = scan(payload)
         artifact.update(archive_storage=storage, entries=entries, digest=digest(entries))
-        return publishing._save_prepared(project, artifact, job=job, payload=payload)
+        return publishing._save_prepared(project, artifact, job=job)
 
 
 def _restore_archive(publishing: Publishing, project: dict, request: dict) -> dict:
@@ -605,7 +607,7 @@ def work_preparation(publishing: Publishing) -> bool:
             artifact = publishing.prepare(request["project"], request=request)
         unchanged = artifact is None
         if artifact is not None:
-            message = "The reviewed archive was restored." if "restore_archive" in request else "Ready for build review."
+            message = "The archive was restored." if "restore_archive" in request else "Ready to upload."
             request.update(state="prepared", artifact=artifact["id"], message=message)
     except ReleaseImportError as exc:
         retry = exc if isinstance(exc, GitHubRetry) else None

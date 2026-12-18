@@ -182,7 +182,7 @@ def _review(state, values: dict[str, str], suggested_id: str) -> str:
         fields += _hidden("suggested_id", suggested_id)
     return ('<section class="publishing-card"><h2>Review ' + _escape(values.get("title") or values["game"]) +
             '</h2><dl class="publishing-facts">' + facts + '</dl>' +
-            '<p>You can prepare a build after saving. Uploads require separate approval.</p>' +
+            '<p>You can prepare a build after saving. Nothing uploads until you choose to.</p>' +
             _form(state, fields + _button("Save destination", "save", primary=True) +
                   _button("Edit settings", "edit")) + '</section>')
 

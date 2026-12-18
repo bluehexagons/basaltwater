@@ -17,7 +17,7 @@ def _observation(db, member, run, switch, builds):
         preparation = _find(db, "preparations", member["preparation"]) or {}
         if preparation.get("state") in ACTIVE:
             return "Preparing", 0
-        return ("Review files" if preparation.get("artifact") else "Needs attention"), 0
+        return ("Ready to upload" if preparation.get("artifact") else "Needs attention"), 0
     if run["state"] in ACTIVE:
         return "Uploading", 0
     if run["state"] not in SUCCESS:
@@ -54,7 +54,7 @@ def _summary(db, rollout, tracks, setups, builds):
         observations.append(dict(target=member["target"], provider=member["provider"], status=status, when=when, checked=checked,
                                  browser=setup if setup and setup["run"] == member.get("run") else None))
     states = {item["status"] for item in observations}
-    status = next((key for key in ("Needs attention", "Preparing", "Uploading", "Processing", "Review files",
+    status = next((key for key in ("Needs attention", "Preparing", "Uploading", "Processing", "Ready to upload",
                                    "Switch Steam branch", "Replaced on itch.io", "Past release", "Recorded", "Verified")
                    if key in states), "Needs attention")
     pending = next((item["browser"]["run"] for item in observations if item["browser"] and not item["browser"]["confirmed"]), "")

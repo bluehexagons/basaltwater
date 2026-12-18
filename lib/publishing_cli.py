@@ -23,7 +23,7 @@ from lib.validators import validate_steam_account_name
 
 
 def add_publishing_subparser(subparsers: argparse._SubParsersAction) -> None:
-    parser = subparsers.add_parser("publish", help="Manage VM game uploads and reviewed release writing", allow_abbrev=False)
+    parser = subparsers.add_parser("publish", help="Manage VM game uploads and optional release writing", allow_abbrev=False)
     parser.add_argument("--json", action="store_true", help="Emit JSON (also accepted after the subcommand)")
     commands = parser.add_subparsers(dest="publish_command", required=True)
     for name in ("status", "projects", "jobs"):
@@ -117,10 +117,6 @@ def add_publishing_subparser(subparsers: argparse._SubParsersAction) -> None:
     command = commands.add_parser("export", help="Export exact human-reviewed text")
     command.add_argument("draft")
     command.add_argument("--handoff", action="store_true")
-    command = commands.add_parser("artifact-text", help="Declare and attach an exact reviewed public text file")
-    command.add_argument("artifact")
-    command.add_argument("path")
-    command.add_argument("draft")
     command = commands.add_parser("remove-artifact")
     command.add_argument("artifact")
     command = commands.add_parser("promote-itch", help="Re-upload retained bytes to another configured channel")
@@ -264,8 +260,6 @@ def run_publishing_command(args: argparse.Namespace) -> int:
             result = publisher.draft(args.project, **value)
         elif name == "export":
             result = publisher.export(args.draft, dispatch=args.handoff)
-        elif name == "artifact-text":
-            publisher.authorize_artifact_text(args.artifact, args.path, args.draft)
         elif name == "remove-artifact":
             publisher.remove_artifact(args.artifact)
         elif name == "promote-itch":
@@ -333,7 +327,7 @@ def run_publishing_command(args: argparse.Namespace) -> int:
             fields["job"] = admitted
         if preparation:
             fields["preparation"] = preparation
-        message = "Publishing action failed. Inspect the project, artifact, review requirements and VM-local operation history"
+        message = "Publishing action failed. Inspect the project, artifact and VM-local operation history"
         if isinstance(exc, ReleaseImportError):
             message = str(exc)
         elif name == "archive-transfer":

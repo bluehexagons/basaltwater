@@ -88,7 +88,7 @@ class ProjectImportTests(unittest.TestCase):
             page = self.submit("review", asset_choice="web.zip", **settings)._send.call_args.args[1]
             self.assertIn("Review Example &amp; Friends", page)
             self.assertIn("owner/example:web", page)
-            self.assertIn("uploads require separate approval", page.lower())
+            self.assertIn("nothing uploads until you choose to", page.lower())
             self.assertEqual(len(self.publisher.status()["projects"]), 1)
             saved = self.submit("save", github_asset="web.zip", **settings)
             self.assertEqual(saved._send.call_args.args[0], 303)

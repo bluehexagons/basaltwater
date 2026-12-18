@@ -13,8 +13,8 @@ from lib.publishing_dashboard import dashboard
 from lib.publishing_itch_first import create_itch_tracks, itch_first_options, itch_first_revision
 from lib.publishing_plan import parse_plan, review_plan
 from lib.publishing_release_workflow import (
-    STAGES, approve_stage, check_stage_channels, confirm_stage_previous, confirm_stage_steam, prepare_stage, release_preview,
-    stage_itch_uploads, start_release, workspace_details,
+    STAGES, check_stage_channels, confirm_stage_previous, confirm_stage_steam, hold_stage, prepare_stage, release_preview, resume_upload,
+    stage_itch_uploads, start_release, upload_prepared, upload_stage, workspace_details,
 )
 from lib.publishing_rollouts import (
     RolloutError, approve_rollout, confirm_steam, import_github_group, pending_previous_branch, pending_steam_branches, ready_uploads,
@@ -68,6 +68,20 @@ class ReleaseWorkflowTests(unittest.TestCase):
         with patch("lib.publishing_release_workflow.release_catalog", return_value=[release or self.release]):
             prepare_stage(self.manager, self.group["id"], workspace["id"], stage, self.tools)
 
+    def one_click(self, stage="testing", *, scope="all", repeat=""):
+        """Start a step the way its button does: prepare the files, then upload them."""
+        preview = self.preview(scope)
+        return start_release(self.manager, preview, preview["id"], self.tools, stage=stage, repeat=repeat, upload_as="operator")
+
+    def settle(self):
+        """Run what the preparation worker does after each finished build."""
+        with patch.object(self.manager, "start_worker") as worker:
+            upload_prepared(self.manager)
+        return worker.called
+
+    def queued(self):
+        return [run for run in self.records("runs") if run["state"] == "queued"]
+
     def prepare(self, workspace, stage="", *, skip="", web=True):
         details = self.read(workspace, stage)
         with self.manager.store.transaction() as db:
@@ -81,14 +95,14 @@ class ReleaseWorkflowTests(unittest.TestCase):
                     filename = "index.html" if project["provider"] == "butler" and "web" in project["target"] and web else "game.bin"
                     artifact = {"id": key, "created": request["created"], "project": project["id"], "build_id": self.release[0],
                                 "project_revision": request["project_revision"], "entries": [{"path": filename}],
-                                "public_text": [], "digest": digest([self.release[0], source["asset"], filename]),
+                                "digest": digest([self.release[0], source["asset"], filename]),
                                 "github_provenance": {"commit": "a" * 40}, "source": source}
                     self.manager.store.put(db, "artifacts", artifact)
                     self.manager.store.put(db, "preparations", {**request, "state": "ready", "artifact": key})
 
     def approve(self, workspace, stage="", *, only=None):
         view = self.read(workspace, stage)
-        approve_stage(self.manager, self.group["id"], workspace["id"], view["stage"], view["review"], "operator", self.tools, only=only)
+        upload_stage(self.manager, self.group["id"], workspace["id"], view["stage"], view["review"], "operator", self.tools, only=only)
 
     def upload(self):
         with self.manager.store.transaction() as db:
@@ -119,6 +133,89 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.approve(workspace, stage)
         self.finish(workspace, stage, previous)
 
+    def test_one_request_prepares_and_uploads_a_step_when_every_build_is_ready(self):
+        workspace = self.one_click()
+        self.assertFalse(self.settle())
+        self.prepare(workspace, skip="demo")
+        self.assertFalse(self.settle())
+        self.assertEqual(self.records("runs"), [])
+        self.assertTrue(self.read(workspace)["waiting"])
+        self.prepare(workspace)
+        self.assertTrue(self.settle())
+        self.assertEqual(len(self.queued()), 4)
+        self.assertEqual({run["approved_by"] for run in self.queued()}, {"operator"})
+        self.assertFalse(self.read(workspace)["waiting"])
+        # Looking again never uploads twice.
+        self.assertFalse(self.settle())
+        self.assertEqual(len(self.records("runs")), 4)
+
+    def test_one_failed_build_keeps_the_whole_step_back_until_it_is_fixed(self):
+        workspace = self.one_click()
+        self.prepare(workspace)
+        with self.manager.store.transaction() as db:
+            request = self.manager.store.records(db, "preparations")[0]
+            failed = {key: value for key, value in request.items() if key != "artifact"}
+            self.manager.store.put(db, "preparations", {**failed, "state": "failed", "message": "Download stopped"})
+        self.assertFalse(self.settle())
+        self.assertEqual(self.records("runs"), [])
+        self.assertFalse(self.read(workspace)["waiting"])
+        with self.manager.store.transaction() as db:
+            self.manager.store.put(db, "preparations", request)
+        resume_upload(self.manager, workspace["id"], "testing", "operator", request["project"])
+        self.assertTrue(self.settle())
+        self.assertEqual(len(self.queued()), 4)
+
+    def test_a_held_step_keeps_its_builds_and_uploads_only_on_request(self):
+        workspace = self.one_click()
+        hold_stage(self.manager, self.group["id"], workspace["id"], "testing")
+        self.prepare(workspace)
+        self.assertFalse(self.settle())
+        self.assertEqual(self.records("runs"), [])
+        self.approve(workspace)
+        self.assertEqual(len(self.queued()), 4)
+
+    def test_default_reuses_the_steam_builds_from_testing_in_one_request(self):
+        workspace = self.one_click()
+        self.prepare(workspace)
+        self.settle()
+        self.finish(workspace)
+        with patch("lib.publishing_release_workflow.release_catalog", return_value=[self.release]):
+            prepare_stage(self.manager, self.group["id"], workspace["id"], "live", self.tools, upload_as="operator")
+        self.prepare(workspace, "live")
+        self.assertTrue(self.settle())
+        self.assertEqual({run["project_config"]["provider"] for run in self.queued()}, {"butler"})
+        self.finish(workspace, "live")
+        self.assertTrue(self.read(workspace, "live")["complete"])
+
+    def test_changed_settings_stop_a_waiting_upload(self):
+        workspace = self.one_click()
+        self.prepare(workspace)
+        with self.manager.store.transaction() as db:
+            track = next(item for item in self.manager.store.records(db, "publishing_tracks") if item["branch"] == "testing")
+            self.manager.store.put(db, "publishing_tracks", {**track, "branch": "staging"})
+        self.assertFalse(self.settle())
+        self.assertEqual(self.records("runs"), [])
+        self.assertFalse(self.read(workspace)["waiting"])
+
+    def test_fixing_one_destination_leaves_the_ones_set_aside_alone(self):
+        workspace = self.start(stage="live")
+        self.prepare(workspace, "live")
+        members = [item["member"]["project"] for details in self.read(workspace, "live")["current"] for item in details["members"]]
+        self.approve(workspace, "live", only={members[0]})
+        self.upload()
+        resume_upload(self.manager, workspace["id"], "live", "operator", members[1])
+        self.assertTrue(self.settle())
+        self.assertEqual([run["project"] for run in self.queued()], [members[1]])
+
+    def test_a_build_prepared_before_notes_became_optional_still_uploads(self):
+        workspace = self.start()
+        self.prepare(workspace)
+        with self.manager.store.transaction() as db:
+            for artifact in self.manager.store.records(db, "artifacts"):
+                self.manager.store.put(db, "artifacts", {**artifact, "public_text": ["patch-notes.txt"]})
+        self.approve(workspace)
+        self.assertEqual(len(self.queued()), 4)
+
     def test_adding_testing_leaves_an_open_default_approval_alone(self):
         testing = [track for track in self.records("publishing_tracks") if track["branch"] == "testing"]
         with self.manager.store.transaction() as db:
@@ -136,7 +233,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertEqual(after["review"], before["review"])
         self.approve(workspace)
         self.assertTrue(self.records("runs"))
-        with self.assertRaisesRegex(RolloutError, "does not include that step"):
+        with self.assertRaisesRegex(RolloutError, "started without that step"):
             self.open(workspace, "testing")
         self.assertEqual(self.read(self.start())["stage"], "testing")
 
@@ -458,7 +555,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertEqual(self.records("runs"), [])
         self.prepare(workspace)
         details = self.read(workspace)["current"][0]
-        with self.assertRaisesRegex(RolloutError, "shared release"):
+        with self.assertRaisesRegex(RolloutError, "project’s release page"):
             approve_rollout(self.manager, details["rollout"]["id"], review_token(details), "operator", self.tools)
         self.approve(workspace)
         self.assertEqual(len(self.records("runs")), 4)
@@ -634,8 +731,8 @@ class ReleaseWorkflowTests(unittest.TestCase):
                                                "project_config": {**upload["project_config"], "target": "studio/game:windows"}})
         current = self.read(workspace)
         self.assertCountEqual([row["before"].receipt for row in current["destinations"]], ["555", "987"])
-        with self.assertRaisesRegex(RolloutError, "review changed"):
-            approve_stage(self.manager, group, workspace["id"], "live", changed["review"], "operator", self.tools)
+        with self.assertRaisesRegex(RolloutError, "changed since you opened this page"):
+            upload_stage(self.manager, group, workspace["id"], "live", changed["review"], "operator", self.tools)
         self.assertFalse(any(run["state"] == "queued" for run in self.records("runs")))
         self.approve(workspace)
         self.assertEqual(sum(run["state"] == "queued" for run in self.records("runs")), 1)
@@ -703,7 +800,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
             run = self.manager.store.get(db, "runs", prior)
             self.manager.store.put(db, "runs", {**run, "state": "unknown", "id": "unresolved"})
         with self.assertRaises(RolloutError):
-            approve_stage(self.manager, self.group["id"], again["id"], view["stage"], view["review"], "operator", self.tools)
+            upload_stage(self.manager, self.group["id"], again["id"], view["stage"], view["review"], "operator", self.tools)
         self.assertFalse(any(item["state"] == "queued" for item in self.records("runs")))
 
     def test_dashboard_keeps_recorded_versions_separate_from_the_latest_attempt(self):

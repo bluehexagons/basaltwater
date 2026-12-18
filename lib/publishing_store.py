@@ -177,7 +177,7 @@ class PublishingStore:
                     if kind == "runs":
                         state += " OR json_extract(document,'$.itch_check.state') IN ('queued', 'running')"
                     priority = "CASE WHEN " + state + " THEN 0 ELSE 1 END,"
-                document = ("json_set(json_remove(document, '$.entries'), '$.file_count', json_array_length(document, '$.entries'))"
+                document = ("json_set(json_remove(document, '$.entries', '$.bundled_text'), '$.file_count', json_array_length(document, '$.entries'))"
                             if kind == "artifacts" else "document")
                 selected = {"runs": run_id, "artifacts": artifact_id, "preparations": preparation_id, "drafts": draft_id}.get(kind, "")
                 rows = db.execute(f"SELECT {document} FROM records WHERE kind=? ORDER BY " + priority + " rowid DESC LIMIT 200",
@@ -197,17 +197,10 @@ class PublishingStore:
                 for row in rows:
                     value = json.loads(row[0])
                     if kind == "artifacts":
-                        if "bundled_text" in value:
-                            value["bundled_text"] = list(value["bundled_text"])
                         if value["id"] == selected and web_entry is not None:
                             value["web_entry"] = bool(web_entry)
                     records.append(value)
                 result[kind] = records
-            # Retained builds still need their attached reviews after those
-            # drafts fall out of the recent history.
-            linked = {draft_id for artifact in result["artifacts"] for draft_id in artifact.get("text_reviews", {}).values()}
-            linked -= {draft["id"] for draft in result["drafts"]}
-            result["drafts"].extend(self.get(db, "drafts", draft_id) for draft_id in sorted(linked))
             # A bounded history must still include the exact source text and
             # project needed to interpret each selected revision or operation.
             sources = {draft["source"] for draft in result["drafts"] if draft["source"]} - {draft["id"] for draft in result["drafts"]}
@@ -216,7 +209,6 @@ class PublishingStore:
                 # Keep review bodies bounded. Fetch only status and links for
                 # sibling translations outside the recent history.
                 visible = {item["id"] for item in result["drafts"][:40]} | {draft_id}
-                visible.update(key for a in result["artifacts"] for key in a.get("text_reviews", {}).values())
                 families = {d["source"] or d["id"] for d in result["drafts"] if d["id"] in visible}
                 result["previous_sources"] = {
                     d["id"]: self.get(db, "drafts", d["replaces"]) for d in result["drafts"]

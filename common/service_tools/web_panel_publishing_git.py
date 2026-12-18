@@ -42,7 +42,7 @@ def render(state, style: str, values: dict | None = None, *, plan: dict | None =
                 if stage == ("Testing" if plan["beta"] else "Default") and plan.get("version_branch"):
                     detail += '<p>Version branch · ' + _escape(policy_label(plan)) + '</p>'
             fields += _panel(stage, detail or '<p>No Testing stage. Edit selections to add a restricted page or beta branch.</p>')
-        fields += ('<p>Saving connects these destinations. You’ll review the build before uploading.</p>'
+        fields += ('<p>Saving connects these destinations. Nothing uploads until you choose to.</p>'
                    '<div class="publishing-flow-actions">' + _button("Save and open releases", "save", primary=True) +
                    _button("Edit selections", "edit") + '</div>')
     else:

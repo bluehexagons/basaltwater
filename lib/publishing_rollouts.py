@@ -27,7 +27,7 @@ EDITIONS = {"full": "Full game", "demo": "Demo"}
 SUCCESS = {"uploaded", "operator-confirmed"}
 ACTIVE = {"queued", "running"}
 UNCERTAIN = {"unknown", "uploaded-unverified"}
-_BUSY_UPLOAD = "Wait for this destination’s other upload to finish."
+BUSY_UPLOAD = "Wait for this destination’s other upload to finish."
 
 
 class RolloutError(ValueError):
@@ -721,11 +721,11 @@ def _details(manager, db, rollout_id: str) -> dict:
                 item["restore"] = {"state": restore[0], "message": restore[1]}
         if run and run["state"] in ACTIVE | SUCCESS:
             if project["provider"] == "steamcmd" and run["state"] in ACTIVE and run.get("build_id") != rollout["version"]:
-                item["block"] = _BUSY_UPLOAD
+                item["block"] = BUSY_UPLOAD
             elif project["provider"] == "butler" and run["project_config"].get("hidden", False) != project.get("hidden", False):
                 item["block"] = "The existing upload used different channel visibility settings. Check this channel on itch.io."
         elif unresolved := manager.unresolved_upload_id(db, project):
-            item["block"] = "Reconcile the destination’s earlier upload before approving."
+            item["block"] = "Check how the earlier upload to this destination ended first."
             item["unresolved_upload"] = unresolved
         elif db.execute("""
             SELECT 1 FROM records WHERE kind='runs'
@@ -735,21 +735,23 @@ def _details(manager, db, rollout_id: str) -> dict:
             AND json_extract(document,'$.project_config.provider')=?
             AND json_extract(document,'$.project_config.target')=? LIMIT 1
             """, (project["provider"], project["target"])).fetchone():
-            item["block"] = _BUSY_UPLOAD
+            item["block"] = BUSY_UPLOAD
         if item["block"]:
             continue
         if artifact.get("archive_needs_restore"):
-            item["block"] = "Restore the retained archive before approving."
+            item["block"] = "Restore the stored archive before uploading."
             continue
         try:
             manager._valid_artifact(db, artifact)
-        except ValueError:
-            item["block"] = "Open the prepared build to resolve its reviews or prepare it again."
+        except ValueError as exc:
+            # These messages are fixed text, so the page can name the exact problem.
+            item["block"] = str(exc).rstrip(".") + "."
+            item["invalid"] = True
     active = any((item["request"] or {}).get("state") in ACTIVE or
                  (item["run"] or {}).get("state") in ACTIVE or
                  (item["run"] or {}).get("itch_check", {}).get("state") in ACTIVE or
                  item.get("restore", {}).get("state") in ACTIVE or
-                 item["block"] == _BUSY_UPLOAD for item in members)
+                 item["block"] == BUSY_UPLOAD for item in members)
     version_release = _find(db, "releases", rollout["version_release"]) if rollout.get("version_release") else None
     steam_release = _find(db, "releases", rollout["release"]) if rollout.get("release") else None
     details = {"rollout": rollout, "members": members, "changed": current != track or any(item["revised"] for item in members),
@@ -812,7 +814,7 @@ def review_token(details: dict) -> str:
 
 
 def ready_uploads(details: dict) -> list[dict]:
-    """List the destinations that can be approved now. Each one stands on its own."""
+    """List the destinations that can be uploaded now. Each one stands on its own."""
     if details["changed"] or details["commit_mismatch"]:
         return []
     shared = bool(details["rollout"].get("workspace"))
@@ -828,16 +830,16 @@ def ready_uploads(details: dict) -> list[dict]:
 
 def approve_rollout(manager: Publishing, rollout_id: str, expected: str, principal: str,
                     tools: frozenset[str], *, only: set[str] | None = None, workspace: str = "", db=None) -> dict:
-    """Queue the reviewed uploads, or only the named destinations."""
+    """Queue the ready uploads, or only the named destinations."""
     with (manager.store.transaction() if db is None else nullcontext(db)) as db:
         details = _details(manager, db, rollout_id)
         rollout = details["rollout"]
         if rollout.get("workspace", "") != workspace:
-            raise RolloutError("Approve these uploads from the project’s shared release review.")
+            raise RolloutError("Start these uploads from the project’s release page.")
         ready = ready_uploads(details)
         chosen = [item for item in ready if only is None or item["member"]["project"] in only]
         if review_token(details) != expected or not chosen or only is not None and len(chosen) != len(only):
-            raise RolloutError("The reviewed rollout changed or has a blocked destination. Review it again before approving.")
+            raise RolloutError("The files or destinations changed since you opened this page. Check them and try again.")
         _available([item["project"] for item in chosen], tools)
         for item in chosen:
             run = item["run"]
@@ -846,7 +848,7 @@ def approve_rollout(manager: Publishing, rollout_id: str, expected: str, princip
                     # Only supersede the exact successful reservation from the
                     # review. The old run and its receipts remain in history.
                     if db.execute("DELETE FROM dispatches WHERE run=?", (previous,)).rowcount != 1:
-                        raise RolloutError("The previous upload changed. Review this release again.")
+                        raise RolloutError("The previous upload changed. Check this release and try again.")
                 run = manager.queue_upload(db, item["artifact"], item["project"], principal)
             item["member"]["run"] = run["id"]
         rollout.update(approved_by=safe_text(principal, limit=80), approved_at=now())
@@ -855,7 +857,7 @@ def approve_rollout(manager: Publishing, rollout_id: str, expected: str, princip
 
 def can_reprepare(details: dict, item: dict) -> bool:
     return (not details["changed"] and
-            (not item["same_build"] or (item["artifact"] or {}).get("invalid_snapshot")) and
+            (not item["same_build"] or item.get("invalid") or (item["artifact"] or {}).get("invalid_snapshot")) and
             (item["request"] or {}).get("state") not in ACTIVE and
             (item["run"] or {}).get("state") not in ACTIVE | SUCCESS | UNCERTAIN)
 
@@ -982,7 +984,7 @@ def confirm_previous(manager: Publishing, rollout_id: str, build_id: str, princi
         details = _details(manager, db, rollout_id)
         rollout = details["rollout"]
         if rollout.get("workspace", "") != workspace:
-            raise RolloutError("Record the previous release from the project’s shared release review.")
+            raise RolloutError("Record the previous release from the project’s release page.")
         if saved := rollout.get("previous"):
             if saved["build_id"] != build_id:
                 raise RolloutError("This release already recorded a different build on its previous-release branch.")

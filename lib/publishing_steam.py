@@ -321,7 +321,7 @@ def execute_beta(publishing: Publishing, run: dict) -> dict:
                 # to current local authority after those requests, rather than
                 # carrying an earlier approval/configuration through them.
                 artifact = publishing.store.get(db, "artifacts", uploaded["artifact"])
-                current = publishing._valid_artifact(db, artifact, public=True)
+                current = publishing._valid_artifact(db, artifact)
                 if (release["project_revision"] != project_revision(current)
                         or project_build_config(current) != project_build_config(project)
                         or now() - release["observed_at"] > BETA_REVIEW_SECONDS):

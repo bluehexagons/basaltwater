@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from common.service_tools.web_panel_publishing_activity import PublishingActivity, _IN_PROGRESS, _RECONCILE
 from common.service_tools.web_panel_publishing_components import (
-    _PROVIDERS, _checkbox, _destination, _disclose, _escape, _fact, _hidden, _link, _record, _run_href,
-    _select, _source_details, _source_fact, _status, _time, _web_build_check, draft_options,
+    _PROVIDERS, _destination, _disclose, _escape, _fact, _hidden, _link, _record, _run_href,
+    _select, _source_details, _source_fact, _status, _time, _web_build_check,
 )
 
 
@@ -70,12 +70,12 @@ def _preparations(activity: PublishingActivity, preparations: list[dict], form, 
                     '</strong>' + _status(label, tone) + '</div>')
         content += '<p class="publishing-muted">' + _source_fact(request.get("resolved_source") or request["source"]) + '</p>'
         if preparation_id and request["state"] in _IN_PROGRESS and not request.get("restore_archive"):
-            content += '<p>Review and approve the upload here when preparation finishes.</p>'
+            content += '<p>You can upload it here when preparation finishes.</p>'
         if preparation_id and request["state"] in _IN_PROGRESS:
             content += '<noscript>' + _link("Refresh preparation status", "builds", preparation=preparation_id) + '</noscript>'
         if request.get("restore_archive"):
-            content += '<p>' + ("Restoring the reviewed archive from GitHub." if request["state"] in _IN_PROGRESS
-                               else "The reviewed archive was restored." if request["state"] == "prepared" else "Archive restore failed.") + '</p>'
+            content += '<p>' + ("Restoring the archive from GitHub." if request["state"] in _IN_PROGRESS
+                               else "The archive was restored." if request["state"] == "prepared" else "Archive restore failed.") + '</p>'
         if request["state"] == "failed":
             if request.get("message"):
                 content += '<p>' + _escape(request["message"]) + '</p>'
@@ -91,7 +91,7 @@ def _preparations(activity: PublishingActivity, preparations: list[dict], form, 
                     and request["source"]["kind"] in {"github", "github-depots"}):
                 content += form("browse-releases", _hidden("project", project["id"]), "Choose another GitHub release")
         if request.get("artifact") in activity.artifact_ids:
-            content += _link("Review prepared build", "builds", build=request["artifact"], anchor="build-" + request["artifact"])
+            content += _link("Open prepared build", "builds", build=request["artifact"], anchor="build-" + request["artifact"])
         content += '</li>'
     content += '</ul>'
     if len(preparations) > visible_preparations:
@@ -99,33 +99,7 @@ def _preparations(activity: PublishingActivity, preparations: list[dict], form, 
     return content
 
 
-def _bundled_notes(artifact: dict, project: dict, drafts: dict, missing_notes: set[str], form, fragment: str) -> str:
-    reviews = artifact.get("text_reviews", {})
-    reviewed_options = draft_options(
-        item for item in drafts.values() if item["project"] == project["id"] and item["review"]
-        and item["project_revision"] == project.get("revision")
-    )
-    content = '<div class="publishing-block"><h3>Bundled release notes</h3>'
-    for path in artifact["public_text"]:
-        attached = drafts.get(reviews.get(path), {})
-        content += '<p><code>' + _escape(path) + '</code> · ' + ("Needs an exact text review" if path in missing_notes else "Review attached") + '</p>'
-        if path in missing_notes:
-            if attached and attached["state"] not in {"stale", "superseded", "withdrawn"}:
-                content += '<p>' + _link("Review the bundled text", "writing", anchor="draft-" + attached["id"]) + '</p>'
-            elif path in artifact.get("bundled_text", []):
-                content += form("artifact-draft", _hidden("artifact", artifact["id"]) + _hidden("path", path),
-                                "Prepare bundled text for review", fragment="writing")
-        if reviewed_options:
-            content += form("artifact-review", _hidden("artifact", artifact["id"]) + _hidden("path", path) +
-                            _select("draft", "Reviewed text revision", [("", "Choose a revision"), *reviewed_options]),
-                            "Attach reviewed release notes", fragment=fragment)
-    if missing_notes.difference(artifact.get("bundled_text", [])) and not reviewed_options:
-        content += '<p>' + _link("Review the exact release text", "writing") + ' to attach it to this build.</p>'
-    content += '</div>'
-    return content
-
-
-def _artifact(activity: PublishingActivity, artifact: dict, drafts: dict, form, tools, *, secure: bool, focused: bool) -> str:
+def _artifact(activity: PublishingActivity, artifact: dict, form, tools, *, secure: bool, focused: bool) -> str:
     projects = activity.projects
     project = projects[artifact["project"]]
     service = project["provider"]
@@ -133,11 +107,6 @@ def _artifact(activity: PublishingActivity, artifact: dict, drafts: dict, form, 
     stale = project.get("revision") != artifact["project_revision"]
     damaged = artifact.get("invalid_snapshot")
     needs_restore = artifact.get("archive_needs_restore")
-    reviews = artifact.get("text_reviews", {})
-    missing_notes = {
-        path for path in artifact["public_text"]
-        if path not in reviews or not drafts.get(reviews[path], {}).get("review")
-    }
     unresolved = activity.unresolved_uploads.get((service, project["target"]))
     upload = activity.snapshot.get("artifact_uploads", {}).get(artifact["id"])
     if upload and upload["state"] in _RECONCILE:
@@ -153,8 +122,6 @@ def _artifact(activity: PublishingActivity, artifact: dict, drafts: dict, form, 
         label, tone = "Prepare again", "error"
     elif needs_restore:
         label, tone = "Archive needs restoration", "attention"
-    elif missing_notes:
-        label, tone = "Release notes need review", "attention"
     else:
         label, tone = "Prepared", "neutral"
     name = project.get("title", project["id"])
@@ -162,7 +129,7 @@ def _artifact(activity: PublishingActivity, artifact: dict, drafts: dict, form, 
     fragment = "build-" + artifact["id"]
     if not focused:
         return (f'<article class="publishing-list-row" id="{_escape(fragment)}">' + summary +
-                _link("Review build", "builds", build=artifact["id"], style="secondary") + '</article>')
+                _link("Open build", "builds", build=artifact["id"], style="secondary") + '</article>')
     source = artifact.get("source") or {}
     content = _focused_build(fragment, summary) + '<dl class="publishing-facts">'
     content += _fact("Source", _source_fact(source)) + _fact("Files", str(artifact["file_count"]))
@@ -191,7 +158,7 @@ def _artifact(activity: PublishingActivity, artifact: dict, drafts: dict, form, 
             content += '<p><a href="' + _escape(link) + '">Reconcile the previous upload</a> before publishing to this destination.</p>'
         else:
             if upload["build_id"] and upload["build_id"] != artifact["build_id"]:
-                content += '<p>The same files were approved as <strong>' + _escape(upload["build_id"]) + '</strong>.</p>'
+                content += '<p>The same files were uploaded as <strong>' + _escape(upload["build_id"]) + '</strong>.</p>'
             content += '<p><a href="' + _escape(link) + '">View upload status</a></p>'
     elif stale or damaged:
         reason = "The destination configuration changed or is unavailable." if stale else "The retained snapshot changed or is unavailable."
@@ -203,18 +170,15 @@ def _artifact(activity: PublishingActivity, artifact: dict, drafts: dict, form, 
         if service == "steamcmd" and not needs_restore and ("steamcmd" in tools and secure or artifact.get("steam_preview")):
             previews = _disclose("SteamPipe preview", _steam_preview(artifact, form, fragment),
                                  opened=bool(artifact.get("steam_preview")))
-        if artifact["public_text"]:
-            content += _bundled_notes(artifact, project, drafts, missing_notes, form, fragment)
-        if not (upload_blocked or missing_notes or needs_restore) and service in tools and secure:
+        if not (upload_blocked or needs_restore) and service in tools and secure:
             if service == "steamcmd":
                 visibility = "Steam uploads stage the build for a separate release step."
             elif project.get("hidden"):
                 visibility = "Butler will create this channel as hidden. Clear the hidden option in Projects before uploading to an existing channel."
             else:
                 visibility = "This upload can become available to players once itch.io processes it."
-            content += '<div class="publishing-approval"><h3>Approve upload</h3><p>' + visibility + '</p>'
-            content += form("upload", _hidden("artifact", artifact["id"]) +
-                            _checkbox("confirmation", f'Approve {artifact["build_id"]} for {destination}', required=True),
+            content += '<div class="publishing-approval"><h3>Upload</h3><p>' + visibility + '</p>'
+            content += form("upload", _hidden("artifact", artifact["id"]),
                             "Publish to itch.io" if service == "butler" else "Upload to Steam", fragment="history", style="primary") + '</div>'
         elif not upload_blocked and service not in tools:
             content += '<p>' + _link("Check the publishing tool", "accounts") + ' for this destination.</p>'
@@ -227,12 +191,12 @@ def _artifact(activity: PublishingActivity, artifact: dict, drafts: dict, form, 
     if (artifact.get("archive_storage") or artifact.get("depot_archives")) and not stale:
         archives = "archives" if artifact.get("depot_archives") else "archive"
         restore_form = form("artifact-restore", _hidden("artifact", artifact["id"]),
-                            "Restore reviewed " + archives + " from GitHub", fragment="build-preparations")
+                            "Restore " + archives + " from GitHub", fragment="build-preparations")
         if needs_restore and not upload_blocked:
-            content += '<p>Restore the exact archive from GitHub or from your backup before approving again.</p>' + restore_form
+            content += '<p>Restore the exact archive from GitHub or from your backup before uploading again.</p>' + restore_form
         else:
             other_actions += restore_form
-    if sibling_channels and not (stale or damaged or artifact["public_text"]):
+    if sibling_channels and not (stale or damaged):
         other_actions += form("promote-itch", _hidden("artifact", artifact["id"]) + _select("destination", "Destination channel", sibling_channels),
                               "Prepare for another channel", fragment="builds")
     other_actions += form("artifact-remove", _hidden("artifact", artifact["id"]), "Preview removal")
@@ -273,7 +237,6 @@ def render_builds(activity: PublishingActivity, form, tools, *, secure: bool, ar
             content += '<p class="empty">No publishing destinations yet. ' + _link("Add a destination", "new-destination") + ' to configure a build source.</p>'
         else:
             content += '<p class="empty">No prepared builds.</p>'
-    drafts = {item["id"]: item for item in snapshot["drafts"]}
     for artifact in visible_artifacts:
-        content += _artifact(activity, artifact, drafts, form, tools, secure=secure, focused=focused)
+        content += _artifact(activity, artifact, form, tools, secure=secure, focused=focused)
     return content + '</section>'

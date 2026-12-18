@@ -365,7 +365,7 @@ def render_track_releases(state, page_style: str, track_id: str, *, tag: str = "
     if repository:
         releases_url = "https://github.com/" + repository + "/releases"
         content += ('<p>Choose a release from <a href="' + _escape(releases_url) + '" target="_blank" rel="noopener noreferrer">' +
-                    _escape(repository) + ' (new tab)</a>. You’ll review the rollout before uploading.</p>')
+                    _escape(repository) + ' (new tab)</a>. You can check the files before uploading.</p>')
         if any(not rollout_source(item) for item in github):
             from common.service_tools.web_panel_publishing_github import plan_href
 
@@ -466,7 +466,7 @@ def itch_setup(group: dict, tracks: list[dict], projects: dict, form, *, tag: st
              'Saving this uploads nothing.</p>')
     if moves:
         intro += ('<p>These channels leave Default, which keeps its Steam settings. '
-                  'A release you already started needs a new review.</p>')
+                  'Start a release you already began again to use the new step.</p>')
     return _disclose("Give itch.io its own step", intro + form("track-itch", fields, "Add the itch.io step", style="primary"), opened=opened)
 
 
@@ -719,7 +719,7 @@ def _project_index(groups: list, tracks: list, projects: dict, owners: dict, too
                 ("Connect", "Import a repository or add a finished export."),
                 ("Build", "Use a runner or choose an existing build."),
                 ("Testing", "Try the build on your testing channels."),
-                ("Default", "Review and approve the release for players.")) + '</div>')
+                ("Default", "Release the build to players.")) + '</div>')
         else:
             content += '<p class="empty">No publishing projects or destinations yet.</p>'
     elif not groups and not standalone:
@@ -857,7 +857,7 @@ def _member_card(item: dict, details: dict, form, *, can_check_itch: bool) -> st
     elif request and request["state"] in ACTIVE:
         content += '<p><strong>' + ("Preparing build" if request["state"] == "running" else "Preparation queued") + '</strong></p>'
     elif item["same_build"] and not item["block"]:
-        content += '<p><strong>Ready for review</strong></p>'
+        content += '<p><strong>Ready to upload</strong></p>'
     elif artifact and not item["same_build"]:
         content += '<p class="status failed">Found version ' + _escape(artifact["build_id"]) + '. Make the intended build available, then prepare again.</p>'
     elif not artifact:
@@ -872,14 +872,14 @@ def _member_card(item: dict, details: dict, form, *, can_check_itch: bool) -> st
         if item.get("web_entry") is not None and item["same_build"] and not item["revised"]:
             content += _web_build_check(item["web_entry"], _link("destination settings", "destination-settings", destination=member["project"]))
         if restore.get("state") in ACTIVE:
-            label = "Archive restore queued" if restore["state"] == "queued" else "Restoring the reviewed archive from GitHub"
+            label = "Archive restore queued" if restore["state"] == "queued" else "Restoring the archive from GitHub"
             content += '<p><strong>' + label + '</strong></p>'
         elif artifact.get("archive_needs_restore") and item["same_build"] and not details["changed"]:
             if restore.get("state") == "failed" and restore.get("message"):
                 content += '<p class="status failed">' + _escape(restore["message"]) + '</p>'
             fields = _hidden("rollout", details["rollout"]["id"]) + _hidden("artifact", artifact["id"])
             archives = "archives" if artifact.get("depot_archives") else "archive"
-            content += form("rollout-restore", fields, "Restore reviewed " + archives + " from GitHub")
+            content += form("rollout-restore", fields, "Restore " + archives + " from GitHub")
         elif restore.get("state") == "prepared":
             content += '<p><strong>Archive restored</strong></p>'
         build_url = record_href("build-" + artifact["id"])
@@ -900,10 +900,10 @@ def _rollout_stage(details: dict, *, can_approve: bool, can_switch: bool) -> str
         return ""
     if can_approve:
         if details["rollout"].get("approved_by"):
-            return "Review and approve the remaining uploads below."
+            return "Upload the remaining builds below."
         if len(ready_uploads(details)) < len(details["members"]):
-            return "Some builds are ready. You can approve them now and the others later."
-        return "The builds are ready. Review the destinations and approve their uploads below."
+            return "Some builds are ready. You can upload them now and the others later."
+        return "The builds are ready. Upload them below."
     if details["active"]:
         return "Work is in progress. This page updates as each destination finishes."
     if any(item["member"]["provider"] == "butler" and (run := item["run"]) and run["state"] in SUCCESS
@@ -993,7 +993,7 @@ def render_status(state, details: dict, *, secure: bool) -> str:
     if rollout.get("workspace"):
         from common.service_tools.web_panel_publishing_workflow import href as release_href
 
-        content += '<p><a href="' + _escape(release_href(track["group"], rollout["workspace"])) + '">Open shared release review</a></p>'
+        content += '<p><a href="' + _escape(release_href(track["group"], rollout["workspace"])) + '">Open release</a></p>'
     elif secure:
         content += _next_track_actions(state, details, form)
     can_check_itch = secure and "butler" in state.features().tools
@@ -1001,7 +1001,7 @@ def render_status(state, details: dict, *, secure: bool) -> str:
         _member_card(item, details, form, can_check_itch=can_check_itch) for item in details["members"]
     ) + '</div>')
     if rollout.get("approved_by"):
-        content += '<p>Uploads approved by ' + _escape(rollout["approved_by"]) + '.</p>'
+        content += '<p>Uploads started by ' + _escape(rollout["approved_by"]) + '.</p>'
         if secure:
             content += itch_first_upload_guidance(details, browser_setups(state.publishing), form)
     if can_approve:
@@ -1010,13 +1010,11 @@ def render_status(state, details: dict, *, secure: bool) -> str:
                    if any(item["project"] == track["steam"] for item in ready) else "")
         upload_message = ("Queue the remaining uploads. In-progress and completed uploads are kept."
                           if rollout.get("approved_by") else "Queue the uploads that are ready.")
-        content += ('<section class="publishing-approval"><h2>Approve rollout</h2>'
+        content += ('<section class="publishing-approval"><h2>Upload</h2>'
                     '<p>' + upload_message + handoff + '</p><p>Uploads to ' +
                     _escape(", ".join(("Steam App " if item["provider"] == "steamcmd" else "") + item["target"] for item in ready)) + '.</p>' +
-                    form("rollout-approve", _hidden("rollout", rollout["id"]) + _hidden("revision", review_token(details)) +
-                         '<label class="publishing-checkbox"><input name="confirmation" value="yes" type="checkbox" required>'
-                         '<span>I reviewed this version and these storefront destinations</span></label>',
-                         "Approve uploads", style="primary") + '</section>')
+                    form("rollout-approve", _hidden("rollout", rollout["id"]) + _hidden("revision", review_token(details)),
+                         "Upload", style="primary") + '</section>')
     if track["steam"]:
         steam = next(item for item in details["members"] if item["member"]["project"] == track["steam"])
         content += '<section class="publishing-approval"><h2>Steamworks switch</h2>'
@@ -1031,7 +1029,7 @@ def render_status(state, details: dict, *, secure: bool) -> str:
         elif details["commit_mismatch"]:
             content += '<p>Prepare all destinations from the same GitHub commit before switching the branch.</p>'
         elif rollout.get("workspace"):
-            content += '<p>Use the shared release review to check all destinations and record the Steam switch.</p>'
+            content += '<p>Use the release page to check all destinations and record the Steam switch.</p>'
         elif can_switch:
             content += _steam_switches(details, steam, form)
         else:

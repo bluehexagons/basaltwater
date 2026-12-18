@@ -66,7 +66,7 @@ def render_releases(state, page_style: str, project_id: str, *, tag: str = "", t
     content += _panel("Upload destination", '<p><strong>' + _escape(context) + '</strong></p>'
                       '<p>' + ('Choose a different archive for each depot from one release in ' if depots else 'Choose an archive from ') +
                       '<a href="https://github.com/' + _escape(repository) + '/releases">' + _escape(repository) +
-                      '</a>. You’ll review the prepared build before approving the upload.</p>')
+                      '</a>. You can check the prepared build before uploading it.</p>')
     if track_id:
         from common.service_tools.web_panel_publishing_github import project_href
 
@@ -137,12 +137,12 @@ def render_releases(state, page_style: str, project_id: str, *, tag: str = "", t
                 "Reuse this selection for future releases",
                 _select("remember", "Future releases", remember_options, optional=True, empty_label="Use this selection once")
                 + ('<p>Suggested filename patterns include <code>' + _escape(patterns[0]) + '</code>.</p>' if patterns else '')
-                + '<p class="publishing-muted">Saving a new filename or pattern requires fresh reviews for this destination. '
+                + '<p class="publishing-muted">Saving a new filename or pattern requires the build to be prepared again. '
                   'Resume any preparation schedule to use the new settings.</p>')
             content += ('<section class="publishing-card publishing-screen-card"><div class="publishing-heading"><h2><a href="' +
                         _escape(url) + '">' + _escape(tag) + '</a></h2><span class="publishing-muted">' + release_type + '</span></div>' +
                         form("prepare-depots" if depots else "prepare", fields,
-                             "Prepare all selected depots" if depots else "Prepare build for review", style="primary"))
+                             "Prepare all selected depots" if depots else "Prepare build", style="primary"))
             if release["more_archives"]:
                 content += form("browse-releases", project_field + _hidden("tag", tag), "Show all archives for " + tag)
             content += '</section>'

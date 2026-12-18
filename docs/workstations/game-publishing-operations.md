@@ -158,7 +158,7 @@ For a Steam app that ships multiple platforms, add the other DepotIDs in
 Use **Choose GitHub release** to select a different archive for each of up to
 eight depots from one published tag. The panel reviews one app build with
 all archive names and checksums. SteamCMD uploads the grouped build in one
-operation, followed by the usual separately approved beta promotion.
+operation. Beta promotion stays a separate action.
 The picker covers up to 15 recent releases and 20 eligible archives per release.
 For recurring releases, fill **Steam depot archive filenames** with one
 `DEPOT_ID=filename` entry per line. For example, use `1234=game-windows-{tag}.zip`
@@ -243,7 +243,7 @@ gzip-compressed GNU/ustar archives with regular files and directories. The limit
 is 2 GiB compressed, with the normal [unpacked artifact limits](#state-limits-and-recovery).
 Preserve executable bits when packaging Linux builds. Put the game files at the
 distribution root or enable **Remove the outer archive folder** if the entire
-game is inside one directory. Review and approve the result under **Prepared builds**.
+game is inside one directory. Upload the result from **Prepared builds**.
 
 #### Retain GitHub archives on an HDD or Samba share
 
@@ -264,10 +264,10 @@ During upload the worker copies the compressed archive to its private SSD
 workspace, verifies its size and SHA-256, then checks the unpacked file manifest
 against the reviewed build. It can upload those bytes even if the GitHub asset
 has been replaced or removed. For a missing or changed archive, choose
-**Restore reviewed archive from GitHub** on the prepared build. Basaltwater
+**Restore archive from GitHub** on the prepared build. Basaltwater
 fetches the original asset ID and checks its size and SHA-256 before replacing
 the retained archive. If GitHub no longer has those bytes, restore them from
-backup or import the replacement as a new build. Approve a new upload after
+backup or import the replacement as a new build. Upload it again after
 restoring. When the archive disk is unmounted, scheduled GitHub imports keep
 checking at the configured interval. Bring the mount back before retrying a
 manual import or restore. If the archive directory on a managed disk is missing,
@@ -368,11 +368,11 @@ basaltw publish project example-web butler owner/game:web \
 basaltw publish prepare example-web
 ```
 
-Preparation checks the ZIP and saves its inventory for review. When you approve
-an upload, the worker fetches that exact ZIP and verifies it again before
+Preparation checks the ZIP and saves its inventory. When you upload the
+build, the worker fetches that exact ZIP and verifies it again before
 invoking Butler or SteamCMD. The local working files are deleted once the
 operation finishes. If the ZIP is missing or has changed, restore the exact ZIP
-and approve again, or prepare the new version separately.
+and upload again, or prepare the new version separately.
 
 <a id="package-a-build-for-handoff"></a>
 <a id="hand-off-a-build-between-the-two-shares"></a>
@@ -399,8 +399,8 @@ configured source. A build with no heartbeat for two minutes appears as stale.
 If a submitted build has no receipt after five minutes, check the inbox
 service log on the storage host.
 Use **Schedule build preparation** to have new builds
-show up for review automatically. Each poll prepares the latest received
-version. Storefront uploads still require approval.
+show up automatically. Each poll prepares the latest received version.
+A schedule never uploads to a storefront.
 
 If submission fails before reaching the share, restore the SMB mount and use
 `basaltw publish submit exports/web /mnt/build-exports example-game-web v1.2.3`
@@ -408,7 +408,7 @@ to send an already completed export. Packaging uses temporary space alongside
 the export.
 Accepted submissions are removed from the inbox. A repeated version can
 reuse the same bytes, and a version collision requires a fresh version name.
-Keep retained ZIPs for approval and retries.
+Keep retained ZIPs for uploads and retries.
 
 For a submission that does not appear, check `journalctl -u
 basaltwater-publishing-inbox.service` on the storage host using the submission
@@ -483,16 +483,16 @@ without `SetLive`; Steam default release/rollback always happen on Steamworks.
 An interrupted dispatch is held for reconciliation rather than repeated.
 
 For itch.io, retries reuse the existing upload when the files, channel and
-version match. A new version needs fresh approval even if the files are
+version match. A new version needs its own upload even if the files are
 unchanged. Steam can reuse identical files for the same app and depots across
 versions. These checks survive restarts. The panel opens the exact run after
-upload or beta approval. Use the run’s link to return to its prepared build.
+an upload or beta promotion starts. Use the run’s link to return to its prepared build.
 
 Cancellation after dispatch can leave remote effects. An interrupted upload stays active
 until the storefront tool exits, then it needs reconciliation. Inspect the
 storefront before recording an outcome. **Not submitted** permits retry only
 after a human establishes that result. If the tool could not start, the run
-reports a preflight failure and you can approve again after fixing the setup.
+reports a preflight failure and you can upload again after fixing the setup.
 A zero exit status without an identified receipt is uploaded-unverified.
 Steam upload receipts must identify the requested AppID and a nonzero BuildID;
 a success line for another app does not verify this upload.
@@ -533,9 +533,9 @@ one full interval later. Existing schedules now prepare only. Queued uploads
 from earlier schedules are cancelled on upgrade. In-flight uploads retain
 their history and can be cancelled from **Publish history**.
 
-In **Prepared builds**, open a build and check its version, checksum and
-destination. Check the approval box before uploading it. Upload history keeps
-the build version, destination, approval, and provider BuildID after snapshot
+In **Prepared builds**, open a build to see its version, checksum and
+destination, then upload it. Upload history keeps the build version,
+destination, who started the upload, and provider BuildID after snapshot
 cleanup. A changed destination configuration requires a fresh preparation.
 Open **Publish history** to reconcile an uncertain upload or follow its provider
 link directly from the run.
@@ -563,11 +563,11 @@ external upload if you need a fresh comparison. It makes no storefront changes
 and requires Butler 15.32.0 or newer.
 
 **Run SteamPipe preview** in **Prepared builds** uses the VM's SteamCMD
-session and generates manifests for the exact reviewed files. This is
+session and generates manifests for the exact prepared files. This is
 SteamPipe's local preview mode and it creates no Steam BuildID. The panel
 keeps the result and clears the temporary manifests after the check.
 Keep enough local disk space to unpack any retained depot archives.
-Use the separate upload approval when ready to submit the build.
+Select **Upload to Steam** when ready to submit the build.
 Steam uploads also clear their temporary SteamPipe output, including the chunk
 cache. This saves disk space at the cost of rebuilding the local cache on the
 next upload.
@@ -580,10 +580,10 @@ before another upload can proceed to that destination.
 
 If the latest check reports processing failed for that exact BuildID, select
 **Record failed processing and allow retry**. The failed attempt and its BuildID
-stay in history. Open the retained build and approve a new upload explicitly.
+stay in history. Open the retained build to upload it again.
 
-Steam beta promotion requires its own approval after upload. Manual imports and
-approved uploads use separate workers and survive a panel restart. If a worker
+Steam beta promotion requires its own confirmation after upload. Imports and
+uploads use separate workers and survive a panel restart. If a worker
 itself stops, the panel recovers committed preparations and flags interrupted
 dispatches for reconciliation. Preparation schedules require the panel service.
 
@@ -610,12 +610,11 @@ scheduled uploads. If you have duplicate schedules from an older version, use
 the panel to pause or remove the extras.
 
 For itch.io promotion, configure another channel of the same game and choose
-**Prepare for another channel** under **Other build actions**. Approve the new
-build in **Prepared builds**. The CLI command
+**Prepare for another channel** under **Other build actions**. Upload the new
+build from **Prepared builds**. The CLI command
 `publish promote-itch ARTIFACT_ID DESTINATION_PROJECT` explicitly
 re-uploads the exact retained bytes. Channel names
-do not prove restricted visibility. Artifacts containing declared public writing
-need destination-bound preparation/review instead of this shortcut.
+do not prove restricted visibility.
 
 For Steam, an uploaded numeric BuildID can create a **Steamworks release
 handoff**, including rollback to a previously uploaded build. A human releases
@@ -631,7 +630,7 @@ The upload receipt shows beta branch names and their last observed BuildIDs if
 the panel checked the app's branches recently. Use **Load Steam beta branches**
 for the first lookup or **Refresh Steam beta branches** to check again. The picker
 labels branches Steam reports as password-protected. Check access in Steamworks
-before approving a test release.
+before promoting a test release.
 **Review beta promotion** rechecks app build history and the selected branch,
 records the previous BuildID, and creates a review that expires after five minutes.
 **Promote to Steam beta** rechecks those observations, then validates current
@@ -700,24 +699,10 @@ directions; other valid tags remain configurable without linguistic or provider
 rendering claims. There is no automatic post submission, remote scheduling,
 external edit detection, rich-asset support or Steam CSV conversion yet.
 
-Files named `changelog*`, `release-notes*`, or `patch-notes*` in an artifact require
-an approved body matching their bytes exactly. Preparation can reuse an existing
-matching review for the same project/destination; schedules cannot approve new
-text. Public itch.io uploads and automatic Steam beta promotions also respect
-that review's timing window and release gate. Steam uploads may stage approved
-notes before their public release; beta promotion rechecks approval immediately
-before dispatch, and the final default release review stays manual on Steamworks.
-Use **Attach reviewed release notes** to attach a review to a listed file.
-In **Prepared builds**, **Prepare bundled text for review** opens the verified
-text in **Writing & translations** and attaches it to the build. You can then
-record a human review there. This shortcut supports UTF-8 files totaling up to
-64 KiB per build. If an older shared ZIP preparation lacks the shortcut,
-prepare the same ZIP again while it is available. The upload still requires
-its own approval.
-To declare another public text file and attach its review, use
-`publish artifact-text ARTIFACT_ID PATH DRAFT_ID`.
-Projects still own human review of other player-facing game content; filename
-detection cannot prove a binary or image contains no writing.
+Posts are optional. Builds upload without one, and files in a build such as
+`CHANGELOG.md` are sent as they are. Earlier versions asked for an approved text
+for each of those files. Builds prepared back then no longer need it. Check any
+player-facing text inside the game in the project itself.
 
 ## State, limits and recovery
 
