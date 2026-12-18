@@ -262,6 +262,8 @@ test('certificate shortcuts open details, select browser scripts and focus outpu
   await page.getByRole('button', { name: 'CachyOS · Chrome', exact: true }).click();
   await expect(disclosure).toHaveAttribute('open', '');
   await expect(output).toBeFocused();
+  await expect(output).toHaveValue(/^ssh -n \S+ basaltwater-web ca --install-script arch --browser chromium \| sh$/);
+  await page.locator('[data-trust-method]').selectOption('http');
   await expect(output).toHaveValue(/certutil -A/);
   await expect(output).toHaveValue(/^bash -c /);
   await page.locator('[data-trust-method]').selectOption('file');
@@ -615,6 +617,13 @@ test.describe('development gallery', () => {
 test.describe('admin controls', () => {
   test.use({ developmentSurface: 'panel', javaScriptEnabled: false });
 
+  // The development panel starts with one sample script approval.
+  const expectOnlySampleRequest = async page => {
+    const requests = page.getByRole('region', { name: 'Privilege approvals', exact: true }).locator('li');
+    await expect(requests).toHaveCount(1);
+    await expect(requests).toContainText('Privileged script: /bin/sh');
+  };
+
   test('whole tasks open focused reviews, cancellation creates no request, and timing fits enlarged text', async ({ page, developmentServer: dev }, info) => {
     const adminPosts = [];
     page.on('request', request => {
@@ -633,7 +642,7 @@ test.describe('admin controls', () => {
     await page.getByRole('link', { name: 'Cancel', exact: true }).click();
     await expect(page).toHaveURL(dev.url + '/admin');
     await page.getByRole('navigation', { name: 'Administration views' }).getByRole('link', { name: 'Requests', exact: true }).click();
-    await expect(page.getByText('No privilege requests for this panel account.', { exact: true })).toBeVisible();
+    await expectOnlySampleRequest(page);
     await page.getByRole('link', { name: 'Refresh status', exact: true }).click();
     await expect(page).toHaveURL(dev.url + '/admin?view=requests');
     expect(adminPosts).toEqual([]);
@@ -672,11 +681,12 @@ test.describe('admin controls', () => {
     await expect(page.locator('.approval-state')).toHaveText('Status: dispatched');
     await expect(page.getByRole('button', { name: /^Approve/ })).toHaveCount(0);
     await page.getByRole('link', { name: 'All requests', exact: true }).click();
-    await page.locator('a.approval-task').click();
+    const task = page.locator('a.approval-task').filter({ hasText: 'Check web configuration' });
+    await task.click();
     await expect(page).toHaveURL(requestUrl);
     await page.goto(dev.url + '/admin?view=requests');
     const requests = page.getByRole('region', { name: 'Privilege approvals', exact: true });
-    const request = requests.locator('li').first();
+    const request = requests.locator('li').filter({ hasText: 'Check web configuration' });
     await expect(request).toContainText('Administration job: Check web configuration');
     await expect(request.locator('.badge')).toHaveText('dispatched');
     await expect(request.getByRole('link', { name: /Review exact action/ }))
@@ -685,7 +695,7 @@ test.describe('admin controls', () => {
     diagnostics.allowed.add(review);
     expect((await postForm(page, review, { ticket, variant: 'check-web', decision: 'approve' })).status).toBe(409);
     await page.getByRole('link', { name: 'All requests', exact: true }).click();
-    await expect(page.locator('a.approval-task')).toHaveCount(1);
+    await expect(task).toHaveCount(1);
   });
 
   for (const variant of ['reboot', 'reboot-warning']) test(`restart timing ${variant} is preserved in the approved plan`, async ({ page, developmentServer: dev }) => {
@@ -704,8 +714,7 @@ test.describe('admin controls', () => {
     diagnostics.allowed.add(review);
     expect((await postForm(page, review, { ticket, variant: 'shutdown', decision: 'approve' })).status).toBe(409);
     await page.goto(dev.url + '/admin?view=requests');
-    await expect(page.getByText('No privilege requests for this panel account.', { exact: true })).toBeVisible();
-    await expect(page.getByRole('region', { name: 'Privilege approvals', exact: true }).locator('li')).toHaveCount(0);
+    await expectOnlySampleRequest(page);
   });
 });
 

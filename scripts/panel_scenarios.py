@@ -107,6 +107,14 @@ def proxmox_snapshot() -> dict:
     }
 
 
+def _request_target(row: dict) -> str:
+    """Name the subject of a request as the broker's listings do."""
+    plan = row.get("plan", {"operation": "admin.run", "parameters": {"action": row["action"]}})
+    key = {"admin.run": "action", "script.run": "interpreter", "service.restart": "unit",
+           "software.install": "name"}.get(plan["operation"], "")
+    return plan["parameters"].get(key, "")
+
+
 class Scenario:
     """Replace host boundaries while keeping form parsing and local stores real."""
 
@@ -359,7 +367,7 @@ class Scenario:
                 return copy.deepcopy(request)
             if message["action"] == "list":
                 return {"requests": [{"id": row["id"], "uid": 1000, "operation": row.get("plan", {}).get("operation", "admin.run"),
-                                       "target": row.get("plan", {}).get("parameters", {}).get("action", ""),
+                                       "target": _request_target(row),
                                        "state": row["state"]} for row in self.data["requests"][:20]]}
             if message["action"] == "samba-stage-password":
                 # Never retain even a fixture password in scenario state.
@@ -403,7 +411,7 @@ class Scenario:
                 records = copy.deepcopy(self.data["requests"])
                 privilege = [{"id": row["id"], "created": row["created"], "expires": row["created"] + 3600,
                     "state": row["state"], "operation": row.get("plan", {}).get("operation", "admin.run"),
-                    "target": "" if row.get("plan", {}).get("operation") == "command.run" else row.get("plan", {}).get("parameters", {}).get("unit", row["action"]),
+                    "target": _request_target(row),
                     "execution": row.get("execution"), "review_url": row.get("review_url", "/requests/" + row["id"])}
                     for row in records]
                 return {"blocked": {}, "requests": [row for row in records if row.get("plan", {}).get("operation", "admin.run") == "admin.run"],
