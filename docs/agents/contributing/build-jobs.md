@@ -75,7 +75,7 @@ records refuse before replay stream reads.
 Version-4 release tombstones use this path even when the original source is
 still present. Pending release refuses replay. Bundle release changes no job
 record: historical success, artifact identity, owner and receipt remain exact,
-and input slots and job-history capacity are retained. Missing released payloads
+and input slots and live job capacity are retained until rotation. Missing released payloads
 are reported unavailable by the service without changing the job schema.
 See [terminal retention](build-retention.md) for bounded tombstones and recovery.
 
@@ -125,19 +125,20 @@ values within the module's validated bounds. Expired queued jobs become
 terminal during status, cancellation, admission, drain, or claim operations;
 claim always checks expiry again before writing `running`.
 
-The store retains at most 4096 request IDs and 16 MiB of encoded state. Both
+The live ledger retains at most 4096 request IDs and 16 MiB of encoded state. Both
 limits fail closed. Before accepting a new request, admission reserves encoded
 space for every queued/running job's eventual lease, timestamps, fixed reason
 and complete bounded artifact identity, plus future ledger-clock growth. The
 size projection deliberately combines maximum fields and is never persisted.
 An acknowledged job can therefore progress, cancel, expire or recover without
-exhausting the ledger byte ceiling. Terminal history costs its exact retained
-encoding; no identities are removed. This check applies to new admissions and
+exhausting the ledger byte ceiling. Terminal history in the live ledger costs
+its exact retained encoding. This check applies to new admissions and
 does not repair jobs accepted by older code without growth allowance. Capacity
 inspection's metadata headroom remains raw unused bytes, not an admission
 decision or an allowance after future lifecycle growth.
-The store does not prune replay IDs, reset state, or provide a
-repair path. Corrupt, unsupported, unsafe, or unreadable state is an error and
+After the retention window, [rotation](build-retention.md#automatic-history-rotation)
+moves verified terminal receipts and replay identities into a private indexed
+archive and reuses their live slots. Corrupt, unsupported, unsafe, or unreadable state is an error and
 is never treated as an empty store. State updates use a private same-directory
 atomic replacement and filesystem sync before acknowledgement. Stable state
 and worker lock files are separate: status and admission hold the state lock
@@ -147,6 +148,8 @@ The stable state lock also holds a durable initialization witness. After that
 witness is written, a missing ledger is an error requiring restoration, never
 a fresh queue. Preserve the ledger and its stable locks together; removing both
 destroys the local replay evidence and is not a supported reset operation.
+Preserve the archive together with the ledger and locks. Admission and replay
+refuse an archive that is missing or predates the ledger's latest checkpoint.
 
 The monotonically increasing submission sequence defines FIFO order even when
 wall-clock timestamps repeat or move backward. Persisted timestamps are

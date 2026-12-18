@@ -1,12 +1,15 @@
-"""Root-local terminal settlement, explicit pruning and successful bundle release."""
+"""Root-local terminal settlement, payload pruning and history rotation."""
 
 from __future__ import annotations
 
+from bisect import bisect_right
 from contextlib import ExitStack
 import copy
+from functools import partial
 import hashlib
 import os
 import re
+import time
 from typing import Any, BinaryIO
 
 from lib.build_artifacts import MAGIC
@@ -17,6 +20,7 @@ from lib.build_inputs import (
     BuildInputStore,
     _check_regular,
     _identifier,
+    _intent_digest,
     _private_root,
     _prune_revision,
     _READ,
@@ -33,6 +37,7 @@ from lib.build_protocol import (
 
 
 MAX_PLAN_BYTES = 16 * 1024
+HISTORY_RETENTION_SECONDS = 7 * 24 * 60 * 60
 FILE_CHARGE_FLOOR = 4096
 _CHUNK = 64 * 1024
 _TERMINAL = frozenset({"succeeded", "failed", "cancelled", "expired"})
@@ -177,6 +182,54 @@ class BuildRetentionStore:
     def settle_finished(self, request_id: str) -> dict[str, Any]:
         """Verify and settle one terminal reservation for the trusted worker."""
         return self._operate(request_id, expected_revision=None, automatic=True)
+
+    def rotate_expired(self, *, after: str = "") -> str:
+        """Reclaim old certain-terminal payloads and slots in a bounded idle pass."""
+        cutoff = time.time() - HISTORY_RETENTION_SECONDS
+        with self.jobs.worker() as lease, ExitStack() as stack:
+            state = self.jobs.rotation_snapshot(lease=lease)
+            pending = state.get("rotation")
+            if pending is not None:
+                directories = {key: stack.enter_context(_private_root(path))
+                               for key, path in self.roots.items()}
+                with self.inputs._locked(directories["inputs"]):
+                    stack.enter_context(payload_lease(self.jobs, pending["request_id"], exclusive=True))
+                    self._finish_rotation(pending, directories, lease)
+        eligible = sorted(identifier for identifier, job in state["jobs"].items()
+                          if job["state"] in _TERMINAL and job["finished_at"] <= cutoff)
+        start = bisect_right(eligible, after)
+        for identifier in (eligible[start:] + eligible[:start])[:4]:
+            after = identifier
+            try:
+                # Settlement, at most three pruning operations, then archive.
+                for _ in range(5):
+                    if self._operate(identifier, expected_revision=None, rotate_before=cutoff).get("rotated"):
+                        break
+            except (OSError, RuntimeError, ValueError):
+                # Keep evidence for retry and allow another old job to rotate.
+                continue
+        return after
+
+    def _finish_rotation(self, rotation: dict[str, str], directories: dict[str, int], lease: WorkerLease) -> None:
+        identifier = rotation["request_id"]
+        root_fd = directories["inputs"]
+        _absent(root_fd, identifier + ".part")
+        _absent(root_fd, identifier + ".settlement.tmp")
+        _absent(directories["scratch"], identifier)
+        for root, suffix in _PATHS.values():
+            _absent(directories[root], identifier + suffix)
+        name = identifier + ".upload.json"
+        try:
+            os.stat(name, dir_fd=root_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            pass
+        else:
+            record, _size = self.inputs._read_intent(root_fd, identifier)
+            if _intent_digest(record) != rotation["intent_sha256"]:
+                raise ValueError("Build history rotation input identity changed")
+            os.unlink(name, dir_fd=root_fd)
+        os.fsync(root_fd)
+        self.jobs.finish_rotation(rotation, lease=lease)
 
     def prune_terminal(self, request_id: str, *, expected_revision: str,
                        kinds: tuple[str, ...] = ("source", "log")) -> dict[str, Any]:
@@ -339,12 +392,9 @@ class BuildRetentionStore:
         ):
             raise ValueError("Build retention exceeds the retained metadata bound")
 
-    def _save(self, root_fd: int, record: dict[str, Any], *, metadata_bytes: int, encoded_size: int) -> None:
-        self._check_save(record, metadata_bytes=metadata_bytes, encoded_size=encoded_size)
-        self.inputs._save_settlement(root_fd, record)
-
     def _operate(self, request_id: str, *, expected_revision: str | None,
-                 prune_kinds: list[str] | None = None, automatic: bool = False) -> dict[str, Any]:
+                 prune_kinds: list[str] | None = None, automatic: bool = False,
+                 rotate_before: float | None = None) -> dict[str, Any]:
         _require_root()
         request_id = _identifier(request_id, "Request ID")
         with self.jobs.worker() as lease, ExitStack() as stack:
@@ -368,6 +418,31 @@ class BuildRetentionStore:
                 plan = self._plan(request_id, record, job, directories, set(intents))
                 self._recheck(request_id, plan, job, directories, lease)
                 view = self._view(plan, record)
+                if rotate_before is not None:
+                    if job["finished_at"] > rotate_before:
+                        raise ValueError("Build history is within its retention window")
+                    if job["state"] != "succeeded" and plan["payloads"]["bundle"] is not None:
+                        raise ValueError("Unexpected bundle requires root reconciliation")
+                    if plan["settled"]:
+                        pending = next((op for op in view["pruning"] if op["state"] == "pending"), None)
+                        kinds = [kind for kind in ("source", "log") if plan["payloads"][kind] is not None]
+                        if not kinds and plan["payloads"]["bundle"] is not None:
+                            kinds = ["bundle"]
+                        if pending is not None or kinds:
+                            self._prune(
+                                request_id, record, plan, view, job, directories, lease,
+                                expected_revision=pending["expected_revision"] if pending else view["revision"],
+                                kinds=pending["kinds"] if pending else kinds, metadata_bytes=metadata_bytes,
+                                encoded_size=encoded_size, automatic=True,
+                            )
+                            return view
+                        rotation = self.jobs.archive_terminal(
+                            job, source_size=record["source_size"], intent_sha256=_intent_digest(record),
+                            lease=lease,
+                        )
+                        self._finish_rotation(rotation, directories, lease)
+                        return {"rotated": True}
+                    automatic = True
                 if prune_kinds is not None:
                     return self._prune(request_id, record, plan, view, job, directories, lease,
                                        expected_revision=expected_revision, kinds=prune_kinds,
@@ -396,7 +471,7 @@ class BuildRetentionStore:
     def _prune(self, request_id: str, record: dict[str, Any], plan: dict[str, Any],
                view: dict[str, Any], job: dict[str, Any], directories: dict[str, int],
                lease: WorkerLease, *, expected_revision: str | None, kinds: list[str],
-               metadata_bytes: int, encoded_size: int) -> dict[str, Any]:
+               metadata_bytes: int, encoded_size: int, automatic: bool = False) -> dict[str, Any]:
         if not plan["settled"]:
             raise ValueError("Build retention requires settlement before pruning")
         release = kinds == ["bundle"]
@@ -444,9 +519,12 @@ class BuildRetentionStore:
         self._view(plan, updated)
         self._view(plan, completed)
         self._discard_staged(directories["inputs"], updated)
+        save = self.inputs._save_settlement
+        if automatic:
+            save = partial(save, automatic=True)
         if existing is None:
             # Bounded intent and prior charge are durable BEFORE the first unlink.
-            self._save(directories["inputs"], updated, metadata_bytes=metadata_bytes, encoded_size=encoded_size)
+            save(directories["inputs"], updated)
         for kind in kinds:
             root, suffix = _PATHS[kind]
             item = plan["payloads"][kind]
@@ -463,7 +541,7 @@ class BuildRetentionStore:
         self._recheck(request_id, verified, job, directories, lease)
         operation["state"] = "completed"
         updated["charge_bytes"] = operation["charge_bytes"]
-        self._save(directories["inputs"], updated, metadata_bytes=metadata_bytes, encoded_size=encoded_size)
+        save(directories["inputs"], updated)
         return self._view(verified, updated)
 
     def _discard_staged(self, directory: int, pending: dict[str, Any]) -> None:

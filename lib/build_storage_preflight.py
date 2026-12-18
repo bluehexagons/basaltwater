@@ -449,15 +449,15 @@ def _check_builder_capacity(endpoint: SSHEndpoint, report: dict, required_bytes:
         raise ValueError(f"Builder {endpoint.host} is draining and cannot admit new builds.")
     if job_slots < slots:
         raise ValueError(
-            f"Builder {endpoint.host} needs {slots} new job history records and has {job_slots} available. "
-            "Payload cleanup preserves job history. Select an enrolled builder with enough job history slots."
+            f"Builder {endpoint.host} needs {slots} new live job records and has {job_slots} available. "
+            "Check the builder's rotation and retention window, or select a builder with enough live job slots."
         )
     if input_slots < slots:
         retained = input_limit - input_slots
         minimum = retained + slots
         message = (
             f"Builder {endpoint.host} needs {slots} new input records and has {input_slots} available "
-            f"({retained} of {input_limit} retained). Payload cleanup preserves input records. "
+            f"({retained} of {input_limit} retained). Payload pruning alone preserves input records. "
         )
         if minimum > MAX_INPUT_RECORDS:
             raise ValueError(message + f"This deployment would require an input limit of {minimum}, above the "

@@ -13,6 +13,7 @@ from lib.build_inputs import (
     MAX_PRUNING_INTENT_BYTES,
     MAX_RETAINED_METADATA_BYTES,
     BuildInputStore,
+    _intent_digest,
     _private_root,
 )
 from lib.build_jobs import MAX_OPERATIONS, MAX_STORE_BYTES, BuildJobStore
@@ -114,6 +115,11 @@ def _inspect(config: Mapping[str, Any], request_id: str | None) -> dict[str, Any
         with snapshot as (intents, charged, metadata_bytes):
             state, job_bytes = jobs.capacity_snapshot()
             records = state["jobs"]
+            rotation = state.get("rotation")
+            if rotation is not None and not jobs.archived_request(
+                rotation["request_id"], intent_sha256=rotation["intent_sha256"],
+            ):
+                raise ValueError("Build input retirement lacks archived replay evidence")
             if set(records) - set(intents):
                 raise ValueError("Build jobs lack retained input evidence")
             counts = {"unsettled": 0, "settled": 0, "pruned": 0, "pending_pruning": 0,
@@ -133,6 +139,9 @@ def _inspect(config: Mapping[str, Any], request_id: str | None) -> dict[str, Any
                     counts["incomplete_inputs"] += 1
                 job = records.get(identifier)
                 if job is None:
+                    if (rotation is not None and identifier == rotation["request_id"] and source is None
+                            and partial is None and _intent_digest(record) == rotation["intent_sha256"]):
+                        continue
                     if schema != 1:
                         raise ValueError("Settled inputs lack established job evidence")
                     counts["inputs_without_jobs"] += 1
@@ -167,7 +176,8 @@ def _inspect(config: Mapping[str, Any], request_id: str | None) -> dict[str, Any
                     "metadata_byte_headroom": metadata_ceiling - metadata_bytes, **counts,
                 },
                 "jobs": {
-                    "replay_records": len(records), "record_ceiling": MAX_OPERATIONS,
+                    "replay_records": len(records), "archived_records": state["last_sequence"] - len(records),
+                    "record_ceiling": MAX_OPERATIONS,
                     "record_headroom": MAX_OPERATIONS - len(records),
                     "metadata_bytes": job_bytes, "metadata_byte_ceiling": MAX_STORE_BYTES,
                     "metadata_byte_headroom": MAX_STORE_BYTES - job_bytes,
@@ -183,8 +193,9 @@ def _inspect(config: Mapping[str, Any], request_id: str | None) -> dict[str, Any
                 ],
             }
             if request_id is not None:
-                report["request"] = {"request_id": request_id, "input_retained": request_id in intents,
-                                     "job_retained": request_id in records}
+                archived = request_id not in records and jobs.archived_request(request_id)
+                report["request"] = {"request_id": request_id, "input_retained": request_id in intents or archived,
+                                     "job_retained": request_id in records or archived}
             # Re-open protected paths to detect replacement of any configured
             # root, including those independently opened by the store readers.
             for name in _ROOTS:

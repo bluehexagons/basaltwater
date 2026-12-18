@@ -372,8 +372,8 @@ quota or record capacity, and reclaiming logical charges does not erase history.
 | Reported limit | Where it lives | Appropriate action |
 | --- | --- | --- |
 | Builder logical bytes | Builder input reservations and retained payloads | The worker settles verified terminal reservations automatically. [Inspect logical capacity](build-systems.md#inspect-capacity-and-retain-evidence) if admission still refuses. Pruning and bundle release remove payloads. |
-| Builder input records | Builder enrollment | [Raise the saved builder input limit](#raise-the-builder-input-limit). Settlement, pruning and bundle release preserve input records. |
-| Builder job history records | Builder job ledger | Select an enrolled builder with enough job history slots. The job ledger has a separate fixed limit and retains replay identities after payload cleanup. |
+| Builder input records | Builder enrollment | Check worker rotation and the retention window. [Raise the saved builder input limit](#raise-the-builder-input-limit) if builds within that window need more slots. |
+| Builder live job records | Builder job ledger | Check worker rotation. If the live ledger is still full, select an enrolled builder with enough record headroom. |
 | Target retained bytes | Target staging store | Preview/apply [role-aware payload collection](../storage/host-maintenance.md#managed-build-payloads); current bundles and uncertain operations remain pinned. |
 | Target payload records | Target staging store | Completed bundle retirement frees payload slots. Setup attempts collection when a new deployment needs the slots. |
 | Target history records | Target staging, admission and release stores | The stores retain replay identities under independent limits. Reconcile exhausted history capacity administratively. |
@@ -381,13 +381,23 @@ quota or record capacity, and reclaiming logical charges does not erase history.
 | Physical bytes or inodes | Each host's filesystem | Inspect that filesystem and retain required evidence. Logical settlement and controller archival do not promise physical reclamation. |
 
 The policy draft defaults are 128 builder input records and 128 target artifact
-payload slots. A six-application deployment uses six of each. An otherwise
-empty builder has input slots for at most 21 such deployments under the default
-limit. Targets reuse payload slots after retirement and retain compact replay
+payload slots. A six-application deployment uses six of each. The builder's
+idle worker rotates verified terminal jobs after seven days, removes their
+source, logs and bundles, and retains their receipts in a private archive.
+The 128-slot limit covers jobs inside that window and records held for
+reconciliation. Targets reuse payload slots after retirement and retain compact replay
 records under a separate history limit. Other targets, failed attempts and
 independent history limits can reduce headroom. The controller separately
 permits 32 active attempts per target.
 See [policy ceilings and request limits](build-policy-drafts.md) when sizing jobs.
+
+Upgrade the builder through its [managed setup](#upgrade-and-restart-a-build-host-safely)
+to enable rotation. Update controllers alongside it so they accept submission
+sequence numbers above 4,096. Use `--inspect-capacity` to observe live slot
+headroom and `jobs.archived_records`. Preserve the job archive alongside the
+live ledger in builder backups. Archived receipts remain queryable, while
+downloading an old builder bundle or log requires that it still be retained.
+Target copies already staged remain available through their own retention rules.
 
 ### Raise the builder input limit
 

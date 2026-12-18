@@ -246,6 +246,7 @@ def run_worker(config: dict, *, config_path: str, once: bool = False) -> None:
     nested = NestedRequests(config)
     next_settlement = 0.0
     settlement_cursor = ""
+    rotation_cursor = ""
 
     def settle(request_id: str) -> None:
         try:
@@ -294,6 +295,11 @@ def run_worker(config: dict, *, config_path: str, once: bool = False) -> None:
                         for request_id in (pending[start:] + pending[:start])[:4]:
                             settle(request_id)
                             settlement_cursor = request_id
+                        try:
+                            rotation_cursor = _retention_store(config, jobs=store).rotate_expired(after=rotation_cursor)
+                        except (OSError, RuntimeError, ValueError):
+                            # Retry an interrupted rotation on the next idle pass.
+                            pass
         except CoordinatorBusy:
             pass
         if once:

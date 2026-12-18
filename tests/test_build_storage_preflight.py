@@ -364,7 +364,7 @@ class StoragePreflightTests(unittest.TestCase):
         cases = (
             (128, 125, 3971, "3 available (125 of 128 retained)", "--build-max-records 131 --dry-run"),
             (4096, 4093, 3971, "supported maximum of 4096", None),
-            (128, 125, 3, "needs 6 new job history records and has 3 available", None),
+            (128, 125, 3, "needs 6 new live job records and has 3 available", None),
             (131, 125, 3971, None, None),
         )
         for limit, retained, job_slots, refusal, patch_flag in cases:

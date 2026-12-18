@@ -182,12 +182,14 @@ in that case.
 
 On builders, old certain-terminal requests use the existing verified settlement
 and source/log pruning operations. Pruning stops when the budget and free-space
-targets are met. Successful bundles stay downloadable by
-default. `--release-builder-bundles` explicitly ends retrieval of eligible old
+targets are met. The daily timer does not select successful builder bundles.
+`--release-builder-bundles` explicitly ends retrieval of eligible old
 successful artifacts; review all consumers' retention needs before enabling it.
 Queued/running/uncertain work, readers, scratch and ambiguous publication evidence
 remain protected. Pending pruning requires the existing exact-request retention
-recovery procedure; a scheduled pass never guesses completion.
+recovery procedure. Separately, the idle builder worker
+[rotates verified terminal jobs after seven days](../agents/contributing/build-retention.md#automatic-history-rotation),
+reclaiming live input and job slots and ending retrieval of their builder payloads.
 
 On targets, the daily job retires proven completed bundles superseded by a
 newer installed release once their admission reaches the configured grace
@@ -211,9 +213,9 @@ sudo python3 -B -m lib.build_storage_maintenance \
 
 The retry repeats current-release/reference checks. It cannot override a pinned
 or uncertain operation. Corrupt or incomplete markers require reconciliation.
-Both roles report finite record runway and warn at 80% usage. Builder input
-and job records, along with target admission and artifact history records,
-retain their replay identities and count against their separate limits.
+Both roles report record headroom and warn at 80% usage. Archived builder
+receipts use disk space outside the live admission quota. Target admission and
+artifact history records count against their own limits.
 
 Controller workspaces are owned by their controller account and are not swept
 by a root host timer. Use the explicit completed-attempt collector in the

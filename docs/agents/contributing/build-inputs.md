@@ -108,13 +108,12 @@ bytes, covered by settlement's existing 4096-byte intent allowance; the original
 reservation formula retains its immutable 1024-byte overhead. Aggregate metadata
 is capped at `min(4 MiB, max_records * 4096)`. Each intent uses at most
 one fixed `.part` path, covered by its source-size reservation. Default input
-capacity remains 128 retained intents; the independently bounded job store
-retains at most 4096 jobs. Neither ceiling is relaxed by settlement or pruning.
-Full capacity rejects new input; only explicit root-local pruning can delete
-selected terminal source/log files. A separate root-local exact-revision release
-can delete a settled successful bundle and its embedded descriptor. Unsuccessful
-orphan bundles and all replay evidence remain retained, with no automatic
-garbage collection. Downloads never release a hold; no slots/history are freed.
+capacity remains 128 retained intents; the independently bounded live job store
+retains at most 4096 jobs. After the retention window the worker can
+[archive a certain-terminal receipt and remove the live intent](build-retention.md#automatic-history-rotation)
+once verified payload cleanup is complete. Archive lookups preserve exact
+replay before allocating a new input slot or reading upload bytes. Incomplete
+uploads and unsuccessful orphan bundles remain charged for reconciliation.
 
 Settlement atomically replaces the bounded intent under the stable input lock.
 A failed replacement leaves the previous charge intact. If replacement succeeds

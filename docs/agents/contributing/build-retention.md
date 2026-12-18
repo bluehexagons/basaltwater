@@ -1,4 +1,4 @@
-# Terminal builder settlement, pruning and bundle release
+# Terminal builder settlement, pruning and rotation
 
 `lib.build_retention.BuildRetentionStore` replaces a terminal input's unused
 worst-case reservation charge with its verified conservative retained charge.
@@ -7,16 +7,41 @@ can delete selected source and log payloads. A separate `release_bundle()`
 action relinquishes builder retrieval of an exact successful bundle and removes
 its bytes, including its embedded descriptor. Unsuccessful orphan bundles remain
 charged. Input intents, authenticated owners, replay identities and terminal job
-results remain retained. These actions never run during admission. There is no
-age policy, recursive sweep, target/controller traversal, history compaction or
-remote action. Downloads never release a bundle hold.
+results remain retained during explicit payload maintenance. Downloads leave
+retention decisions to the worker or administrator.
 
 The trusted builder worker calls `settle_finished()` after ordinary and nested
 builds. An idle pass every minute checks up to four older terminal reservations,
 rotating past blocked requests. It uses the same verification and atomic charge
 update as explicit settlement. A shared payload lease allows concurrent log and
 artifact downloads. Busy accounting and uncertain records retain their original
-charges. Workers never invoke pruning or bundle release.
+charges.
+
+## Automatic history rotation
+
+On the same idle cadence, the worker tries up to four certain-terminal jobs
+whose finish time is at least seven days old. It verifies and prunes source,
+logs and successful bundles using the same locks and durable deletion intent
+as explicit maintenance. Interrupted pruning can be resumed from the persisted
+revision and selected kinds. An active payload reader, scratch evidence,
+an incomplete upload, an uncertain outcome or an unexpected bundle defers
+rotation. The worker advances past deferred jobs on subsequent passes.
+
+Once all the job's payloads are durably absent, the worker commits its public
+receipt and replay identity to the SQLite archive. It then replaces the live
+job with a pending input-removal marker and archives the submission sequence
+without resetting the high-water mark. Only after both writes are durable does
+it unlink the matching input intent and sync its directory. The marker persists
+across restart until that removal is durable. A retry verifies the exact
+archived intent digest and absent payloads before finishing. Saved job state
+checks that the archive contains the last committed rotation. The archive and
+ledger must be backed up and restored together.
+
+Archived request IDs remain owned by the authenticated principal and bound to
+the same request digest and source size. Status, cancel and exact submit replay
+return the original terminal receipt. Archived logs and bundles are unavailable
+from the builder. Rotation frees live input and job slots; the compact receipt
+index continues to use physical disk space.
 
 ## Trusted API and local CLI
 
@@ -205,15 +230,15 @@ The same rule covers the first release from version 2 or completed version 3:
 an exact release retry revalidates revision, evidence and limits before discarding
 its matching complete canonical version-4 pending/completed transition. It syncs
 the discard and repeats the ordinary transition; it never adopts a temporary's
-lower charge. Only explicit release with the original revision can resume a
-pending bundle operation. Inspect, settlement, source/log pruning and admission
-cannot resume it. Unsafe, partial, stale or unrelated temporaries are preserved.
+lower charge. Explicit release or age-eligible rotation can resume a pending
+bundle operation with the original revision. Unsafe, partial, stale or unrelated
+explicit temporaries are preserved for reconciliation.
 
-Automatic settlement uses one separate private temporary for the whole input
+Automatic settlement and rotation use one separate private temporary for the whole input
 store. Admission and capacity inspection verify its type, owner, mode and
 bound, then use the saved intent without reading temporary contents. A later
-worker settlement discards any leftover automatic temporary under the stable
-input lock and publishes a newly verified charge. Explicit destructive
+worker replacement discards any leftover automatic temporary under the stable
+input lock and publishes a newly verified transition. Explicit destructive
 transitions keep their request-specific temporaries and recovery rules.
 
 After completed pruning or release, input replay compares owner, request digest,
@@ -226,17 +251,17 @@ jobs refuse before replay stream reads; pruned payloads are never recreated. A
 supplied stream still undergoes bounded exact size, EOF and SHA-256 checks;
 source-less exact replay also returns the existing receipt. This exact job replay
 also applies when source is still present after bundle release. Pending
-pruning/release refuses submit replay until explicit completion. A pruned terminal log returns
+pruning/release refuses submit replay until completion. A pruned terminal log returns
 the service's fixed `unavailable`, never `waiting`. A released bundle returns
 fixed `unavailable` with zero payload bytes; status retains historical success
 and artifact identity without any protocol or job schema change.
 
-The default 128 input-intent ceiling and independent 4096-job/16-MiB history
-ceilings still fail closed. Pruning cannot free slots or provide indefinite
-history. Settlement frees unused logical allowances; pruning additionally removes
+The default 128 input-intent ceiling and independent 4096-job/16-MiB live ledger
+ceilings still fail closed. Settlement frees unused logical allowances; pruning removes
 selected physical files, subject to filesystem semantics. Bundle release frees
-exactly `max(bundle size, 4096)` once; it never frees input slots or job history.
-Unsuccessful or uncertain bundles and replay metadata remain pinned. Tests use
+exactly `max(bundle size, 4096)` once. Rotation frees slots once all payloads
+are pruned and the archive receipt is durable. Unsuccessful orphan bundles and
+uncertain jobs remain pinned. Tests use
 small temporary payloads and mocked failures; native crash/durability
 qualification belongs to the integration boundary. A
 malicious process sharing root's effective UID is outside this local boundary.

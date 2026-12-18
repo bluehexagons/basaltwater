@@ -22,6 +22,7 @@ import threading
 import time
 from typing import Any
 
+from lib.build_job_archive import check_archive_file, open_archive
 from lib.build_protocol import (
     MAX_ARTIFACT_BYTES,
     MAX_DESCRIPTOR_BYTES,
@@ -35,6 +36,7 @@ from lib.validation import validate_filesystem_path, validate_no_control_charact
 
 
 MAX_OPERATIONS = 4096
+MAX_SEQUENCE = 2**63 - 1
 MAX_STORE_BYTES = 16 * 1024 * 1024
 DEFAULT_QUEUE_TTL_SECONDS = 900
 DEFAULT_MAX_QUEUE_LENGTH = 8
@@ -62,6 +64,10 @@ _ARTIFACT_IDENTITY_FIELDS = frozenset({
 })
 _ARTIFACT_SIZE_LIMIT = MAX_ARTIFACT_BYTES + MAX_DESCRIPTOR_BYTES + 1024
 _INITIALIZED = b"basaltwater-build-jobs-v1\n"
+_CERTAIN_TERMINAL = frozenset({"succeeded", "failed", "cancelled", "expired"})
+_ARCHIVE_RECEIPT_BYTES = 16 * 1024
+_ARCHIVE_ROW = ("SELECT owner, request_digest, source_size, intent_digest, receipt "
+                "FROM receipts WHERE request_id = ?")
 
 
 def _identifier(value: object, label: str, pattern: re.Pattern[str] = _ID) -> str:
@@ -171,7 +177,7 @@ def _validate_record(key: object, value: object) -> dict[str, Any]:
     record["request_sha256"] = _identifier(record["request_sha256"], "Request digest", _SHA256)
     if record["request_sha256"] != computed_digest:
         raise ValueError("Build job request digest does not match its request")
-    record["sequence"] = _integer(record["sequence"], 1, MAX_OPERATIONS, "Submission sequence")
+    record["sequence"] = _integer(record["sequence"], 1, MAX_SEQUENCE, "Submission sequence")
     record["created_at"] = _timestamp(record["created_at"], "Build creation time")
     record["expires_at"] = _timestamp(record["expires_at"], "Build expiry")
     if record["expires_at"] <= record["created_at"]:
@@ -232,24 +238,36 @@ def _validate_record(key: object, value: object) -> dict[str, Any]:
 
 
 def _validate_state(value: object) -> dict[str, Any]:
+    fields = {"schema", "draining", "last_sequence", "last_time", "jobs"}
     if (not isinstance(value, dict)
-            or set(value) != {"schema", "draining", "last_sequence", "last_time", "jobs"}
-            or type(value["schema"]) is not int or value["schema"] != 1):
+            or type(value.get("schema")) is not int or value["schema"] not in {1, 2}
+            or set(value) != (fields if value["schema"] == 1 else fields | {"archive_checkpoint", "rotation"})):
         raise ValueError("Build store has an unsupported or invalid schema")
     if type(value["draining"]) is not bool:
         raise ValueError("Build store draining state is invalid")
-    last_sequence = _integer(value["last_sequence"], 0, MAX_OPERATIONS, "Last submission sequence")
+    last_sequence = _integer(value["last_sequence"], 0, MAX_SEQUENCE, "Last submission sequence")
     last_time = _timestamp(value["last_time"], "Build store clock")
     jobs = value["jobs"]
     if not isinstance(jobs, dict) or len(jobs) > MAX_OPERATIONS:
         raise ValueError("Build store exceeds its operation limit")
     records = {key: _validate_record(key, record) for key, record in jobs.items()}
     sequences = {record["sequence"] for record in records.values()}
-    if (len(sequences) != len(records) or len(sequences) != last_sequence
-            or (last_sequence and max(sequences) != last_sequence)):
+    if len(sequences) != len(records) or max(sequences, default=0) > last_sequence:
         raise ValueError("Build store submission sequence is incomplete or duplicated")
-    if last_sequence != len(records):
+    if value["schema"] == 1 and len(records) != last_sequence:
         raise ValueError("Build store sequence does not match retained operations")
+    rotation = value.get("rotation")
+    if value["schema"] == 2:
+        checkpoint = _identifier(value["archive_checkpoint"], "Last archived request ID")
+        if last_sequence <= len(records) or checkpoint in records:
+            raise ValueError("Build store rotation lacks archived sequence history")
+    if rotation is not None:
+        if not isinstance(rotation, dict) or set(rotation) != {"request_id", "intent_sha256"}:
+            raise ValueError("Invalid pending build history rotation")
+        identifier = _identifier(rotation["request_id"], "Rotating request ID")
+        _identifier(rotation["intent_sha256"], "Rotating input digest", _SHA256)
+        if identifier != checkpoint:
+            raise ValueError("Rotating build job differs from the archive checkpoint")
     if any(record["created_at"] > last_time for record in records.values()):
         raise ValueError("Build store creation time is ahead of its durable clock")
     if any(record["expires_at"] <= last_time for record in records.values() if record["state"] == "queued"):
@@ -265,13 +283,7 @@ def _validate_state(value: object) -> dict[str, Any]:
         raise ValueError("Build store finish time is ahead of its durable clock")
     if sum(record["state"] == "running" for record in records.values()) > 1:
         raise ValueError("Build store contains multiple active worker claims")
-    return {
-        "schema": 1,
-        "draining": value["draining"],
-        "last_sequence": last_sequence,
-        "last_time": last_time,
-        "jobs": records,
-    }
+    return {**value, "last_time": last_time, "jobs": records}
 
 
 def _check_lifecycle_capacity(state: dict[str, Any]) -> None:
@@ -283,6 +295,8 @@ def _check_lifecycle_capacity(state: dict[str, Any]) -> None:
     a 32-character string (including its extra quotes) bounds future clocks.
     Terminal records and immutable request fields retain their exact encoding.
     """
+    # Starting a rotation removes a full terminal job in the same ledger
+    # write that adds its smaller pending input marker.
     future = {**state, "last_time": "0" * 32, "draining": False, "jobs": {}}
     for identifier, record in state["jobs"].items():
         projected = record
@@ -335,6 +349,8 @@ class BuildJobStore:
             raise ValueError("Build state path must name a file")
         self.lock_name = self.name + ".lock"
         self.worker_lock_name = self.name + ".worker.lock"
+        self.archive_name = self.name + ".archive.sqlite3"
+        self.rotation_temp_name = self.name + ".rotation.tmp"
         if clock is not None and not callable(clock):
             raise ValueError("Build store clock must be callable")
         if type(queue_ttl_seconds) is not int or not 1 <= queue_ttl_seconds <= MAX_QUEUE_TTL_SECONDS:
@@ -443,7 +459,10 @@ class BuildJobStore:
                 os.close(descriptor)
         if len(raw) > MAX_STORE_BYTES:
             raise ValueError("Build store exceeds its 16 MiB byte limit")
-        return _validate_state(decode_document(raw, maximum=MAX_STORE_BYTES))
+        state = _validate_state(decode_document(raw, maximum=MAX_STORE_BYTES))
+        if state["schema"] == 2:
+            check_archive_file(parent_fd, self.archive_name, required=True)
+        return state
 
     def capacity_snapshot(self) -> tuple[dict[str, Any], int]:
         """Copy private validated state and encoded byte count without mutation.
@@ -470,14 +489,21 @@ class BuildJobStore:
                         or opened.st_size != len(_INITIALIZED)
                         or os.pread(descriptor, len(_INITIALIZED) + 1, 0) != _INITIALIZED):
                     raise ValueError("Build store initialization witness is invalid")
-                # Only the ledger and its two documented locks belong here.
+                names = {self.name, self.lock_name, self.worker_lock_name,
+                         self.archive_name, self.archive_name + "-journal", self.rotation_temp_name}
                 with os.scandir(parent_fd) as entries:
                     for index, entry in enumerate(entries):
-                        if index >= 3 or entry.name not in {self.name, self.lock_name, self.worker_lock_name}:
+                        if index >= len(names) or entry.name not in names:
                             raise ValueError("Build store contains ambiguous accounting evidence")
                 self._check_named_file(parent_fd, self.worker_lock_name, "worker lock", required=False)
+                self._check_named_file(parent_fd, self.rotation_temp_name, "rotation temporary", required=False)
+                check_archive_file(parent_fd, self.archive_name, required=False)
+                check_archive_file(parent_fd, self.archive_name + "-journal", required=False)
                 before = self._check_named_file(parent_fd, self.name, "state", required=True)
                 state = self._load(parent_fd, required=True)
+                if state["schema"] == 2:
+                    with open_archive(parent_fd, self.archive_name, readonly=True) as database:
+                        self._check_archive_checkpoint(database, state)
                 after = self._check_named_file(parent_fd, self.name, "state", required=True)
                 identity = lambda info: (info.st_dev, info.st_ino, info.st_size,
                                          info.st_mtime_ns, info.st_ctime_ns)
@@ -488,8 +514,8 @@ class BuildJobStore:
                 os.close(descriptor)
 
     @contextmanager
-    def _readonly_state(self) -> Iterator[dict[str, Any]]:
-        """Read established job evidence under a nonblocking lock, without repair."""
+    def _readonly_state(self, *, wait: bool = False) -> Iterator[dict[str, Any]]:
+        """Read established job evidence without ledger initialization or repair."""
         # Import at use time: input admission itself depends on this job store.
         from lib.build_inputs import _private_root
 
@@ -509,7 +535,7 @@ class BuildJobStore:
             try:
                 opened = self._check_private_file(descriptor, "state lock")
                 try:
-                    fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    fcntl.flock(descriptor, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except BlockingIOError:
                     raise RuntimeError("Build job state is busy") from None
                 current = self._check_named_file(parent_fd, self.lock_name, "state lock", required=True)
@@ -528,10 +554,19 @@ class BuildJobStore:
             finally:
                 os.close(descriptor)
 
-    def _save(self, parent_fd: int, state: dict[str, Any]) -> None:
+    def _save(self, parent_fd: int, state: dict[str, Any], *, rotation: bool = False) -> None:
         _validate_state(state)
         encoded = encode_document(state, maximum=MAX_STORE_BYTES - 1) + b"\n"
-        temporary = f".{self.name}.{secrets.token_hex(16)}.tmp"
+        if rotation:
+            temporary = self.rotation_temp_name
+            old = self._check_named_file(parent_fd, temporary, "rotation temporary", required=False)
+            if old is not None:
+                # The installed ledger is authoritative across a partial write.
+                if old.st_size > MAX_STORE_BYTES:
+                    raise ValueError("Build rotation temporary is oversized")
+                os.unlink(temporary, dir_fd=parent_fd)
+        else:
+            temporary = f".{self.name}.{secrets.token_hex(16)}.tmp"
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
         descriptor = os.open(temporary, flags, 0o600, dir_fd=parent_fd)
         try:
@@ -609,6 +644,108 @@ class BuildJobStore:
             raise PermissionError("Build job is not owned by this principal")
         return record
 
+    def _read_archived(self, parent_fd: int, state: dict[str, Any], request_id: str,
+                       *, readonly: bool = False) -> tuple | None:
+        if state["schema"] == 1:
+            return None
+        with open_archive(parent_fd, self.archive_name, readonly=readonly) as database:
+            self._check_archive_checkpoint(database, state)
+            return database.execute(_ARCHIVE_ROW, (bytes.fromhex(request_id),)).fetchone()
+
+    @staticmethod
+    def _check_archive_checkpoint(database, state: dict[str, Any]) -> None:
+        if state["schema"] == 2 and database.execute(
+            "SELECT 1 FROM receipts WHERE request_id = ?", (bytes.fromhex(state["archive_checkpoint"]),),
+        ).fetchone() is None:
+            raise ValueError("Build job archive predates the live ledger; restore matching state")
+
+    @staticmethod
+    def _archived_receipt(row: tuple, request_id: str, owner: str, *,
+                          digest: str | None = None, source_size: int | None = None) -> dict[str, Any]:
+        if row[0] != owner:
+            raise PermissionError("Build job is not owned by this principal")
+        if (digest is not None and row[1] != bytes.fromhex(digest)
+                or source_size is not None and row[2] != source_size):
+            raise ValueError("Build request ID is already bound to different inputs")
+        receipt = decode_document(row[4], maximum=_ARCHIVE_RECEIPT_BYTES)
+        if (not isinstance(receipt, dict) or receipt.get("request_id") != request_id
+                or receipt.get("state") not in _CERTAIN_TERMINAL):
+            raise ValueError("Invalid archived build receipt")
+        return receipt
+
+    def _lookup_archived(self, request_id: str, *, admission: bool = False) -> tuple | None:
+        """Observe archive evidence while the caller holds the input lock."""
+        with directory_fd(self.parent) as parent_fd:
+            self._check_parent_fd(parent_fd)
+            if (self._check_named_file(parent_fd, self.name, "state", required=False) is None
+                    and self._check_named_file(parent_fd, self.lock_name, "state lock", required=False) is None):
+                return None
+            with self._readonly_state(wait=admission) as state:
+                return self._read_archived(parent_fd, state, request_id, readonly=not admission)
+
+    def archived_request(self, request_id: str, *, intent_sha256: str | None = None) -> bool:
+        row = self._lookup_archived(_identifier(request_id, "Request ID"))
+        return row is not None and (intent_sha256 is None or row[3] == bytes.fromhex(intent_sha256))
+
+    def replay_archived(self, request_id: str, *, owner: str, digest: str,
+                        source_size: int) -> dict[str, Any] | None:
+        request_id = _identifier(request_id, "Request ID")
+        row = self._lookup_archived(request_id, admission=True)
+        if row is not None:
+            return self._archived_receipt(row, request_id, _owner(owner),
+                                          digest=_identifier(digest, "Request digest", _SHA256),
+                                          source_size=source_size)
+        return None
+
+    def archive_terminal(self, job: dict[str, Any], *, source_size: int, intent_sha256: str,
+                         lease: WorkerLease) -> dict[str, str]:
+        """Persist replay evidence and record an input removal pending fsync."""
+        identifier = job["request_id"]
+        rotation = {"request_id": identifier, "intent_sha256": intent_sha256}
+        with self._lease_guard(lease), self._locked() as (state, parent_fd):
+            if state.get("rotation") is not None or any(row["state"] == "running" for row in state["jobs"].values()):
+                raise ValueError("Build history rotation requires a settled worker")
+            if self._record(state, identifier) != job or job["state"] not in _CERTAIN_TERMINAL:
+                raise ValueError("Build history rotation requires an exact terminal job")
+            row = (job["owner"], bytes.fromhex(job["request_sha256"]), source_size, bytes.fromhex(intent_sha256),
+                   encode_document(self._public(job), maximum=_ARCHIVE_RECEIPT_BYTES))
+            with open_archive(parent_fd, self.archive_name, initialize=state["schema"] == 1) as database:
+                with database:
+                    self._check_archive_checkpoint(database, state)
+                    key = bytes.fromhex(identifier)
+                    database.execute("INSERT OR IGNORE INTO receipts VALUES (?, ?, ?, ?, ?, ?)", (key, *row))
+                    existing = database.execute(_ARCHIVE_ROW, (key,)).fetchone()
+                    if existing != row:
+                        raise ValueError("Build job archive identity changed")
+                os.fsync(parent_fd)
+            state.update(schema=2, archive_checkpoint=identifier, rotation=rotation)
+            del state["jobs"][identifier]
+            self._save(parent_fd, state, rotation=True)
+        return rotation
+
+    def rotation_snapshot(self, *, lease: WorkerLease) -> dict[str, Any]:
+        """Reconcile the archive journal and verify any pending input removal."""
+        with self._lease_guard(lease), self._locked() as (state, parent_fd):
+            rotation = state.get("rotation")
+            if state["schema"] == 2:
+                # Read-write open can recover SQLite's rollback journal after
+                # a process death. Read-only capacity inspection cannot do so.
+                with open_archive(parent_fd, self.archive_name) as database:
+                    self._check_archive_checkpoint(database, state)
+                    if rotation is not None:
+                        row = database.execute(_ARCHIVE_ROW, (bytes.fromhex(rotation["request_id"]),)).fetchone()
+                        if row is None or row[3] != bytes.fromhex(rotation["intent_sha256"]):
+                            raise ValueError("Build history rotation lacks exact archive evidence")
+                        os.fsync(parent_fd)
+            return state
+
+    def finish_rotation(self, rotation: dict[str, str], *, lease: WorkerLease) -> None:
+        with self._lease_guard(lease), self._locked() as (state, parent_fd):
+            if state.get("rotation") != rotation:
+                raise ValueError("Build history rotation changed before completion")
+            state["rotation"] = None
+            self._save(parent_fd, state, rotation=True)
+
     def submit(self, request: object, *, owner: str) -> dict[str, Any]:
         """Durably admit a validated request or return its exact replay."""
         principal = _owner(owner)
@@ -626,6 +763,9 @@ class BuildJobStore:
                     self._save(parent_fd, state)
                 return self._public(existing)
 
+            archived = self._read_archived(parent_fd, state, job["request_id"])
+            if archived is not None:
+                return self._archived_receipt(archived, job["request_id"], principal, digest=digest)
             now = self._now(state)
             expired = self._expire_queued(state, now)
             if expired:
@@ -680,6 +820,10 @@ class BuildJobStore:
         request_id = _identifier(request_id, "Request ID")
         principal = _owner(owner)
         with self._locked() as (state, parent_fd):
+            if request_id not in state["jobs"]:
+                archived = self._read_archived(parent_fd, state, request_id)
+                if archived is not None:
+                    return self._archived_receipt(archived, request_id, principal)
             record = self._owned_record(state, request_id, principal)
             now = self._now(state)
             if self._expire_queued(state, now):
@@ -723,6 +867,10 @@ class BuildJobStore:
         request_id = _identifier(request_id, "Request ID")
         principal = _owner(owner)
         with self._locked() as (state, parent_fd):
+            if request_id not in state["jobs"]:
+                archived = self._read_archived(parent_fd, state, request_id)
+                if archived is not None:
+                    return self._archived_receipt(archived, request_id, principal)
             record = self._owned_record(state, request_id, principal)
             now = self._now(state)
             changed = self._expire_queued(state, now)

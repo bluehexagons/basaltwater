@@ -65,10 +65,10 @@ and release publishing are later scope.
 | Network changes | Extend verified address handoff to reviewed Proxmox firewall changes, with saved artifacts, timed rollback and connectivity confirmation. |
 | Deployment secrets | Target-owned runtime binding IDs are implemented with shared ordinary/prebuilt validation. Qualify real systemd delivery, rotation/rollback and reboot before broader value providers or consumer inventory; see the [secret-reference plan](deploy-secrets.md). |
 
-Retention currently reclaims bytes through explicit local actions while keeping
-input slots and replay history. Automatic bundle collection or history retirement
-must define changed availability/replay guarantees before implementation. These
-policies do not block the shared-host work.
+Builder rotation reclaims eligible terminal payloads and live slots after
+seven days, with archived receipts for exact replays. Qualify native restart
+and power-loss boundaries for builder rotation. Target replay history and
+controller attempts have separate retention rules.
 
 ## Later scope
 

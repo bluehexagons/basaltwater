@@ -86,8 +86,10 @@ retrieval and deletes only an exact settled successful bundle. It accepts no
 principal, `--once` or `--prune-kind`, and uses the same launcher, code, platform,
 account, configuration and root checks. Forced-command markers reject it before project
 imports or configuration reads. Downloads never release holds. Failed,
-cancelled, expired and uncertain orphan bundles remain charged. Job results and
-replay identities remain retained.
+cancelled, expired and uncertain orphan bundles remain charged.
+[Automatic rotation](build-retention.md#automatic-history-rotation) prunes
+verified payloads from eligible jobs after seven days and moves their public
+receipts and replay identities out of the live stores.
 
 ## Read-only local capacity inspection
 
@@ -103,7 +105,8 @@ A forced-command `SSH_ORIGINAL_COMMAND` marker rejects it before project imports
 or file access. Ordinary administrator `SSH_CONNECTION` and `SSH_CLIENT` markers
 are accepted. It accepts no principal, `--once`, revision or prune kinds and adds
 no typed SSH action.
-Add `--request-id ID` to check the presence of an exact input and job. Lock
+Add `--request-id ID` to check whether an exact request still has live or
+archived input and job evidence. Lock
 contention returns exit status 75 so the controller can repeat the read.
 
 Capacity inspection disables Python bytecode cache writes before the first
@@ -128,7 +131,7 @@ byte ceiling/headroom, retained slots and their ceiling/headroom, encoded intent
 metadata bytes and their ceiling/headroom. It counts unsettled, settled, pruned
 and pending-pruning intents separately. Every intent, including a tombstone or
 incomplete upload, still occupies one of the heavyweight input admission slots.
-`jobs` reports all replay records, the independent 4096-record ceiling and
+`jobs` reports live replay records, archived records, the independent 4096-record ceiling and
 headroom, actual encoded ledger bytes against its 16 MiB ceiling, draining and
 persisted state counts. Neither settlement nor pruning frees a retained slot or
 job replay record. Headroom in one dimension does not bypass another ceiling.
@@ -137,7 +140,8 @@ An input without a job can be an interrupted upload or publication before
 submission: it remains fully charged and is counted under `inputs_without_jobs`
 and, when applicable, `incomplete_inputs`. Existing jobs must match retained
 input identities and reservations. Settled/pruned inputs require existing
-certain-terminal jobs; version-3/4 pruning also requires the exact retained job
+certain-terminal jobs or the exact pending rotation marker and archived receipt.
+Version-3/4 pruning also requires the exact retained job
 digest, and version-4 release requires success. Release uses the existing pruned
 and pending-pruning categories. Pending pruning/release keeps its previous
 charge, completed operations keep their persisted charge, and uncertain jobs

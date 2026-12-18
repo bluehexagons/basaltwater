@@ -25,7 +25,7 @@ from lib.build_host_service import (
     MAX_RESPONSE_LINE_BYTES,
 )
 from lib.build_inputs import _rename_noreplace
-from lib.build_jobs import MAX_OPERATIONS
+from lib.build_jobs import MAX_SEQUENCE
 from lib.build_protocol import (
     DEFAULT_LIMITS,
     MAX_ARTIFACT_BYTES,
@@ -372,7 +372,7 @@ def _validate_job_record(value: object, request_id: str,
     if _request_id(value["request_id"]) != request_id:
         raise ValueError("Build host returned a different request ID")
     sequence = value["sequence"]
-    if type(sequence) is not int or not 1 <= sequence <= MAX_OPERATIONS:
+    if type(sequence) is not int or not 1 <= sequence <= MAX_SEQUENCE:
         raise ValueError("Invalid build submission sequence")
     project = value["project"]
     if not isinstance(project, str) or _PROJECT.fullmatch(project) is None:

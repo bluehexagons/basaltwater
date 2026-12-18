@@ -80,6 +80,10 @@ def _prune_revision(revision: str, kinds: list[str]) -> str:
     return hashlib.sha256(encode_document({"previous_revision": revision, "pruned": kinds})).hexdigest()
 
 
+def _intent_digest(record: dict[str, Any]) -> str:
+    return hashlib.sha256(encode_document(record, maximum=MAX_PRUNING_INTENT_BYTES)).hexdigest()
+
+
 def _validate_pruning(value: object, record: dict[str, Any]) -> dict[str, Any]:
     """Validate bounded disjoint payload operations, without reading payloads."""
     if not isinstance(value, dict) or set(value) != {"payloads", "operations", "job_sha256"}:
@@ -488,7 +492,8 @@ class BuildInputStore:
                         raise ValueError("Build input root exceeds its entry bound")
         if _AUTOMATIC_SETTLEMENT_TEMP in names:
             _check_regular(_stat_named(root_fd, _AUTOMATIC_SETTLEMENT_TEMP, "automatic settlement temporary"),
-                           "automatic settlement temporary", modes=frozenset({0o600}), max_size=MAX_INTENT_BYTES)
+                           "automatic settlement temporary", modes=frozenset({0o600}),
+                           max_size=MAX_PRUNING_INTENT_BYTES)
         allowed = {_LOCK_NAME, _INITIALIZED_NAME, _AUTOMATIC_SETTLEMENT_TEMP}
         intent_ids: set[str] = set()
         source_ids: set[str] = set()
@@ -631,18 +636,18 @@ class BuildInputStore:
         name = request_id + ".upload.json"
         temporary = request_id + ".settlement.tmp"
         if automatic:
-            if record["schema"] != 2:
-                raise ValueError("Automatic settlement can only record a terminal charge")
+            if record["schema"] == 1:
+                raise ValueError("Automatic retention requires settled accounting")
             temporary = _AUTOMATIC_SETTLEMENT_TEMP
             try:
                 prior = os.stat(temporary, dir_fd=root_fd, follow_symlinks=False)
             except FileNotFoundError:
                 pass
             else:
-                # This file never describes a payload deletion. The original
-                # ledger remains authoritative even if a previous write stopped.
+                # The persisted intent remains authoritative. A staged pending
+                # deletion cannot authorize unlink until it has replaced it.
                 _check_regular(prior, "automatic settlement temporary", modes=frozenset({0o600}),
-                               max_size=MAX_INTENT_BYTES)
+                               max_size=MAX_PRUNING_INTENT_BYTES)
                 os.unlink(temporary, dir_fd=root_fd)
         descriptor = os.open(
             temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
@@ -825,6 +830,11 @@ class BuildInputStore:
 
         with _private_root(self.root) as root_fd:
             with self._locked(root_fd):
+                archived = jobs.replay_archived(request_id, owner=principal, digest=digest, source_size=source_size)
+                if archived is not None:
+                    if source is not None:
+                        self._consume_stream(source, source_size, expected_source_sha256)
+                    return archived
                 intents, reserved, metadata_bytes = self._scan_intents(root_fd)
                 existing = intents.get(request_id)
                 if existing is not None:
