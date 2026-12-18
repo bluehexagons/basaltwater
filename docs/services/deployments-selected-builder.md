@@ -116,6 +116,13 @@ Git configuration for checkout, redirects, LFS, submodules or inferred
 manifests. Cloning tries anonymous access first, then the controller's configured
 noninteractive global Git credential helper. Credentials are scoped to that
 repository, used only during clone, and never sent to the builder or target.
+
+A preparation failure starts with the destination it belongs to. A branch or tag
+that no longer exists is named with the repository's newest ones. Correct that
+`--deploy` source, or remove the destination if it is retired. Any other Git
+failure reports the step, its exit status or signal and Git's redacted reason.
+Clone failures omit Git's output because cloning can use private credentials.
+
 There are 1–16 application destinations per setup. Each manifest's
 complete component/route map must match exactly one application granted to the
 selected target principal, and the builder must grant its project, platform and

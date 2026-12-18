@@ -62,8 +62,12 @@ class SetupGit:
         if "show-ref" in command:
             selected = command[-1]
             if selected not in self.refs:
-                raise ValueError("Requested ref does not exist")
+                raise sources.GitCommandFailed("show-ref", 128, f"fatal: '{selected}' - not a valid ref")
             return (self.refs[selected] + "\n").encode("ascii")
+        if "for-each-ref" in command and self.repositories.get(str(repository)) is None:
+            prefix = command[-1] + "/"
+            return "".join(ref.removeprefix(prefix) + "\n" for ref in self.refs
+                           if ref.startswith(prefix)).encode()
         if "checkout" in command:
             revision = command[command.index("--force") + 1]
             entries = [("public/index.html", "100644", "blob", b"hello\n")]
@@ -466,14 +470,59 @@ class BuildSetupSourcesTests(unittest.TestCase):
                 self.git.refs[shadow] = "e" * 40
                 with patch.object(sources, "create_source_snapshot",
                                   wraps=sources.create_source_snapshot) as snapshot:
-                    with self.assertRaises(ValueError):
+                    with self.assertRaisesRegex(ValueError, f"example.com: {kind} 'release' was not found"):
                         self.prepare([["example.com", URL + f"#{kind}=release"]])
                     snapshot.assert_not_called()
                 self.assertFalse(any("checkout" in command for command, _ in self.git.calls))
                 self.assertFalse(any("rev-parse" in command for command, _ in self.git.calls))
-                lookup = self.git.calls[-1][0]
+                lookup = next(command for command, _ in self.git.calls if "show-ref" in command)
                 self.assertEqual(lookup[lookup.index("show-ref"):],
                                  ["show-ref", "--verify", "--hash", exact])
+
+    def test_missing_ref_names_its_own_destination_and_the_available_refs(self):
+        with self.assertRaises(ValueError) as raised:
+            self.prepare([["one.example", URL], ["two.example", URL + "#branch=retired"]])
+        self.assertEqual(str(raised.exception),
+                         f"two.example: branch 'retired' was not found in {URL}; "
+                         "its newest branches: release/v1, HEAD")
+
+    def test_missing_ref_lists_a_bounded_number_of_refs_or_none(self):
+        self.git.refs = {"HEAD": "a" * 40, **{f"refs/heads/b{n}": "b" * 40 for n in range(9)}}
+        with self.assertRaisesRegex(ValueError, r"newest branches: b0, .*b7, …$"):
+            self.prepare([["example.com", URL + "#branch=retired"]])
+        self.destination = self.root / "tags"
+        self.destination.mkdir(mode=0o700)
+        with self.assertRaisesRegex(ValueError, "tag 'v9' was not found in .*, which has no tags$"):
+            self.prepare([["example.com", URL + "#tag=v9"]])
+
+    def test_other_git_failures_keep_their_step_and_reason(self):
+        for step, detail, expected in (
+            ("show-ref", "fatal: not a git repository",
+             "example.com: Git show-ref failed with exit status 128: fatal: not a git repository"),
+            ("checkout", "fatal: unable to write new index file",
+             "example.com: Git checkout failed with exit status 128: fatal: unable to write new index file"),
+        ):
+            with self.subTest(step=step):
+                self.destination = self.root / step
+                self.destination.mkdir(mode=0o700)
+
+                def runner(command, **kwargs):
+                    if step in command:
+                        raise sources.GitCommandFailed(step, 128, detail)
+                    return self.git(command, **kwargs)
+
+                with self.assertRaises(ValueError) as raised:
+                    self.prepare([["example.com", URL + "#branch=release/v1"]], runner=runner)
+                self.assertEqual(str(raised.exception), expected)
+
+    def test_empty_default_branch_asks_for_a_selection(self):
+        def runner(command, **kwargs):
+            if "rev-parse" in command:
+                raise sources.GitCommandFailed("rev-parse", 128, "fatal: Needed a single revision")
+            return self.git(command, **kwargs)
+
+        with self.assertRaisesRegex(ValueError, "example.com: .* has no commit on its default branch"):
+            self.prepare(runner=runner)
 
     def test_annotated_tag_is_peeled_from_its_exact_object_id(self):
         tag_object = "d" * 40
@@ -696,12 +745,14 @@ class BuildSetupSourcesTests(unittest.TestCase):
                 "Discarded stdout must not be inspected"
             )
             result = sources._run(
-                ["git", "update-ref", "--stdin"], cwd=str(self.destination), env={},
+                ["git", "clone"], cwd=str(self.destination), env={},
                 input_data=b"start\nprepare\ncommit\n", timeout=1, max_output_bytes=0,
                 file_size_limit=100, storage=storage,
             )
         self.assertEqual(result, b"")
         self.assertEqual(popen.call_args.kwargs["stdout"], subprocess.DEVNULL)
+        # Clone can use private credentials, so its error output is discarded too.
+        self.assertEqual(popen.call_args.kwargs["stderr"], subprocess.DEVNULL)
         spool.assert_not_called()
         self.assertEqual(process.communicate.call_count, 2)
         launch = popen.call_args.args[0]
@@ -744,10 +795,43 @@ class BuildSetupSourcesTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "output exceeds"):
                 sources._run(["git"], cwd=str(self.destination), env={}, input_data=None,
                              timeout=1, max_output_bytes=10, file_size_limit=100, storage=storage)
-        self.assertEqual(popen.call_args.kwargs["stderr"], subprocess.DEVNULL)
         self.assertTrue(popen.call_args.kwargs["start_new_session"])
         self.assertEqual(popen.call_args.kwargs["umask"], 0o077)
         self.assertNotIn("preexec_fn", popen.call_args.kwargs)
+
+    def fail_git(self, returncode, errors, command=("git", "-C", "/private", "-c", "gc.auto=0", "checkout")):
+        storage = sources._Storage(str(self.destination), SourceLimits())
+        process = Mock(pid=123, returncode=returncode)
+
+        def spawn(*args, **kwargs):
+            if kwargs["stderr"] != subprocess.DEVNULL:
+                kwargs["stderr"].write(errors)
+            return process
+
+        with patch.object(sources.subprocess, "Popen", side_effect=spawn), \
+                patch.object(sources.os, "killpg", side_effect=stopped_group), \
+                self.assertRaises(sources.GitCommandFailed) as raised:
+            sources._run(command, cwd=str(self.destination), env={}, input_data=None,
+                         timeout=1, max_output_bytes=10, file_size_limit=100, storage=storage)
+        self.assertEqual(list(self.destination.iterdir()), [])
+        return str(raised.exception)
+
+    def test_native_failure_reports_step_status_and_bounded_redacted_reason(self):
+        self.assertEqual(self.fail_git(128, b"error: unable to write file app\nfatal: \x1b[31mFile too large\n"),
+                         "Git checkout failed with exit status 128: "
+                         "error: unable to write file app fatal: [31mFile too large")
+        message = self.fail_git(1, b"token=early-secret " * 400 + b"\nAuthorization: Basic c2VjcmV0\n"
+                                + b"warning: noise\n" * 100 + b"fatal: last reason\n")
+        self.assertNotIn("secret", message)
+        self.assertLess(len(message), 450)
+        self.assertTrue(message.endswith("fatal: last reason"))
+        self.assertNotIn("c2VjcmV0", self.fail_git(1, b"Authorization: Basic c2VjcmV0\n"))
+
+    def test_native_failure_distinguishes_signals_and_never_reports_clone_output(self):
+        self.assertEqual(self.fail_git(-signal.SIGKILL, b""),
+                         "Git checkout was stopped by SIGKILL; check the controller for memory exhaustion")
+        self.assertEqual(self.fail_git(128, b"fatal: private", command=("git", "clone", "--", URL)),
+                         "Git clone failed with exit status 128")
 
     def test_unconfirmed_source_process_cleanup_requires_recovery(self):
         process = Mock(pid=123)

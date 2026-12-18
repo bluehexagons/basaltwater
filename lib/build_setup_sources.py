@@ -16,7 +16,7 @@ import sys
 import tempfile
 import threading
 import time
-from typing import Iterator, Mapping, Sequence
+from typing import BinaryIO, Iterator, Mapping, Sequence
 from urllib.parse import urlsplit
 
 from lib.atomic_io import parse_json
@@ -31,6 +31,7 @@ from lib.deploy_utils import parse_deploy_spec, parse_repository_source, public_
 from lib.project_manifest import MANIFEST_FILENAME, Manifest, parse_manifest, resolve_public_udp
 from lib.build_manifest import required_tools
 from lib.build_source_credentials import controller_https_credentials
+from lib.diagnostic_redaction import redact_diagnostic_text
 from lib.setup_directories import directory_fd
 from lib.validation import validate_deploy_specs, validate_filesystem_path
 from lib.validators import validate_host
@@ -38,6 +39,9 @@ from lib.validators import validate_host
 
 MAX_PLANS = 16
 _POLL_SECONDS = 0.1
+_MAX_ERROR_BYTES = 4096
+_MAX_ERROR_TEXT = 400
+_MAX_LISTED_REFS = 8
 _REVISION = re.compile(rb"(?:[0-9a-f]{40}|[0-9a-f]{64})\n\Z")
 _LIMIT_EXEC = """\
 import os, resource, sys
@@ -63,6 +67,35 @@ class PreparedSource:
 
 class SourceCleanupUncertain(RuntimeError):
     """Source subprocesses may remain; retain the host lease for inspection."""
+
+
+class GitCommandFailed(ValueError):
+    """One Git step failed; ``detail`` is its bounded, redacted error output."""
+
+    def __init__(self, step: str, returncode: int, detail: str = "") -> None:
+        self.returncode = returncode
+        self.detail = detail
+        if returncode < 0:
+            try:
+                outcome = f"was stopped by {signal.Signals(-returncode).name}"
+            except ValueError:
+                outcome = f"was stopped by signal {-returncode}"
+            if returncode == -signal.SIGKILL:
+                outcome += "; check the controller for memory exhaustion"
+        else:
+            outcome = f"failed with exit status {returncode}"
+        super().__init__(f"Git {step} {outcome}" + (f": {detail}" if detail else ""))
+
+
+@contextmanager
+def _naming(destination: str) -> Iterator[None]:
+    """Say which of several deployments a preparation failure belongs to."""
+    try:
+        yield
+    except TimeoutError as exc:
+        raise TimeoutError(f"{destination}: {exc}") from exc
+    except ValueError as exc:
+        raise ValueError(f"{destination}: {exc}") from exc
 
 
 def _plans(deploy_specs: list[list[str]]) -> list[tuple[str, str, str | None, bool]]:
@@ -210,6 +243,30 @@ def _stop(process: subprocess.Popen[bytes]) -> None:
     raise SourceCleanupUncertain("Source process group cleanup requires inspection")
 
 
+def _git_step(command: Sequence[str]) -> str:
+    """Return the Git subcommand after its global options."""
+    arguments = iter(command[1:])
+    for argument in arguments:
+        if argument in {"-c", "-C"}:
+            next(arguments, None)
+        elif not argument.startswith("-"):
+            return argument
+    return "command"
+
+
+def _error_detail(errors: BinaryIO) -> str:
+    """Describe the end of Git's error output in one line without credentials."""
+    size = errors.seek(0, os.SEEK_END)
+    errors.seek(max(0, size - _MAX_ERROR_BYTES))
+    raw = errors.read(_MAX_ERROR_BYTES)
+    if size > _MAX_ERROR_BYTES:
+        # Redaction needs whole lines; the first one may have lost its start.
+        raw = raw.partition(b"\n")[2]
+    text = redact_diagnostic_text(raw.decode("utf-8", errors="replace"))
+    text = " ".join("".join(char if char.isprintable() else " " for char in text).split())
+    return text if len(text) <= _MAX_ERROR_TEXT else "…" + text[1 - _MAX_ERROR_TEXT:]
+
+
 def _run(
     command: Sequence[str], *, cwd: str, env: Mapping[str, str],
     input_data: bytes | None, timeout: float, max_output_bytes: int,
@@ -226,12 +283,15 @@ def _run(
     # A zero output bound follows CommandRunner's discard-stdout contract.
     output_context = (tempfile.NamedTemporaryFile(prefix=".git-output-", dir=storage.root)
                       if max_output_bytes > 0 else nullcontext(None))
-    with output_context as output:
+    # Clone can use private credentials, so its diagnostics are never retained.
+    error_context = (nullcontext(None) if "clone" in command
+                     else tempfile.NamedTemporaryFile(prefix=".git-errors-", dir=storage.root))
+    with output_context as output, error_context as errors:
         process = subprocess.Popen(
             launch, cwd=cwd, env=dict(env),
             stdin=subprocess.PIPE if input_data is not None else subprocess.DEVNULL,
             stdout=output if output is not None else subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            stderr=errors if errors is not None else subprocess.DEVNULL,
             start_new_session=True, umask=0o077,
         )
         deadline = time.monotonic() + timeout
@@ -243,7 +303,7 @@ def _run(
                     raise ValueError("Git setup source output exceeds its limit")
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
-                    raise TimeoutError("Git setup source command timed out")
+                    raise TimeoutError(f"Git {_git_step(command)} timed out")
                 try:
                     process.communicate(input=input_data if first else None,
                                         timeout=min(_POLL_SECONDS, remaining))
@@ -251,7 +311,8 @@ def _run(
                 except subprocess.TimeoutExpired:
                     first = False
             if process.returncode != 0:
-                raise ValueError("Git setup source command failed or exceeded its file limit")
+                raise GitCommandFailed(_git_step(command), process.returncode,
+                                       _error_detail(errors) if errors is not None else "")
             if output is None:
                 return b""
             output.seek(0)
@@ -375,6 +436,86 @@ def prepare_setup_sources(
                               timeout=limits.command_timeout_seconds,
                               max_output_bytes=maximum)
 
+    def clone_repository(url: str, repository: str) -> None:
+        nonlocal clone_credentials
+        # Bare clone retains exact refs/heads and refs/tags, including
+        # a literal branch named HEAD; no ambiguous remote alias lookup.
+        clone = ["clone", "--bare", "--no-checkout", "--no-recurse-submodules",
+                 f"--template={template}", "--", url, os.path.join(repository, ".git")]
+        try:
+            git(repository, clone, 0)
+        except ValueError:
+            try:
+                if runner is not None and credential_runner is None:
+                    raise ValueError("Mocked clone has no credential runner")
+                storage.check(limits.max_history_bytes + limits.max_source_bytes)
+                remaining = command_timeout(min(limits.command_timeout_seconds,
+                                                deadline - time.monotonic()))
+                with controller_https_credentials(
+                    url, home, timeout=remaining, runner=credential_runner,
+                ) as credential_file:
+                    # A failed clone can leave a partial destination.
+                    partial = os.path.join(repository, ".git")
+                    if os.path.exists(partial):
+                        shutil.rmtree(partial)
+                    clone_credentials = credential_file
+                    try:
+                        git(repository, clone, 0)
+                    finally:
+                        clone_credentials = None
+            except SourceCleanupUncertain:
+                raise
+            except Exception:
+                raise ValueError(
+                    "HTTPS clone failed; configure a noninteractive controller global Git "
+                    "credential helper with access to this repository. Credentials remain "
+                    "on the controller; SSH, URL-embedded credentials and redirects are unsupported."
+                ) from None
+        git(repository, ["config", "--local", "core.bare", "false"])
+
+    def missing_ref(url: str, repository: str, ref: str) -> str:
+        namespace, name = ref.removeprefix("refs/").split("/", 1)
+        kind, plural = ("branch", "branches") if namespace == "heads" else ("tag", "tags")
+        message = f"{kind} {name!r} was not found in {url}"
+        try:
+            raw = git(repository, ["for-each-ref", f"--count={_MAX_LISTED_REFS + 1}",
+                                   "--sort=-creatordate", "--format=%(refname:strip=2)",
+                                   f"refs/{namespace}"], 65536)
+        except GitCommandFailed:
+            return message
+        names = ["".join(char if char.isprintable() else "?" for char in line)
+                 for line in raw.decode("utf-8", errors="replace").split("\n") if line]
+        if not names:
+            return f"{message}, which has no {plural}"
+        listed = ", ".join(names[:_MAX_LISTED_REFS])
+        return f"{message}; its newest {plural}: {listed}" + (
+            ", …" if len(names) > _MAX_LISTED_REFS else "")
+
+    def pin(url: str, repository: str, ref: str | None) -> str:
+        revision_spec = "HEAD"
+        if ref is not None:
+            # Even refs/... names undergo rev-parse's DWIM fallback.
+            # Verify the exact namespace, then peel only its object ID.
+            try:
+                object_raw = git(repository, ["show-ref", "--verify", "--hash", ref], 80)
+            except GitCommandFailed as exc:
+                if "not a valid ref" not in exc.detail:
+                    raise
+                raise ValueError(missing_ref(url, repository, ref)) from exc
+            if _REVISION.fullmatch(object_raw) is None:
+                raise ValueError("Git did not return a full explicit ref object ID")
+            revision_spec = object_raw[:-1].decode("ascii")
+        try:
+            raw = git(repository, ["rev-parse", "--verify", revision_spec + "^{commit}"], 80)
+        except GitCommandFailed as exc:
+            if ref is not None or "Needed a single revision" not in exc.detail:
+                raise
+            raise ValueError(f"{url} has no commit on its default branch; "
+                             "select one with #branch=NAME or #tag=NAME") from exc
+        if _REVISION.fullmatch(raw) is None:
+            raise ValueError("Git did not return a full pinned commit")
+        return raw[:-1].decode("ascii")
+
     repositories: dict[str, str] = {}
     selections: dict[tuple[str, str | None], str] = {}
     snapshots: dict[tuple[str, str], tuple[Manifest, dict[str, str], str, tuple[str, ...], str | None]] = {}
@@ -382,90 +523,44 @@ def prepare_setup_sources(
     with storage.monitor():
         for target, url, ref, public_udp in plans:
             if url not in repositories:
-                storage.check(limits.max_history_bytes + limits.max_source_bytes)
                 repository = os.path.join(root, f"repository-{len(repositories)}")
-                os.mkdir(repository, 0o700)
-                # Bare clone retains exact refs/heads and refs/tags, including
-                # a literal branch named HEAD; no ambiguous remote alias lookup.
-                clone = ["clone", "--bare", "--no-checkout", "--no-recurse-submodules",
-                         f"--template={template}", "--", url, os.path.join(repository, ".git")]
-                try:
-                    git(repository, clone, 0)
-                except ValueError:
-                    try:
-                        if runner is not None and credential_runner is None:
-                            raise ValueError("Mocked clone has no credential runner")
-                        storage.check(limits.max_history_bytes + limits.max_source_bytes)
-                        remaining = command_timeout(min(limits.command_timeout_seconds,
-                                                        deadline - time.monotonic()))
-                        with controller_https_credentials(
-                            url, home, timeout=remaining, runner=credential_runner,
-                        ) as credential_file:
-                            # A failed clone can leave a partial destination.
-                            partial = os.path.join(repository, ".git")
-                            if os.path.exists(partial):
-                                shutil.rmtree(partial)
-                            clone_credentials = credential_file
-                            try:
-                                git(repository, clone, 0)
-                            finally:
-                                clone_credentials = None
-                    except SourceCleanupUncertain:
-                        raise
-                    except Exception:
-                        raise ValueError(
-                            "HTTPS clone failed; configure a noninteractive controller global Git "
-                            "credential helper with access to this repository. Credentials remain "
-                            "on the controller; SSH, URL-embedded credentials and redirects are unsupported."
-                        ) from None
-                git(repository, ["config", "--local", "core.bare", "false"])
+                with _naming(target):
+                    storage.check(limits.max_history_bytes + limits.max_source_bytes)
+                    os.mkdir(repository, 0o700)
+                    clone_repository(url, repository)
                 repositories[url] = repository
                 # Freeze every selection before any detached checkout changes HEAD.
-                for selected_ref in dict.fromkeys(item[2] for item in plans if item[1] == url):
-                    revision_spec = "HEAD"
-                    if selected_ref is not None:
-                        # Even refs/... names undergo rev-parse's DWIM fallback.
-                        # Verify the exact namespace, then peel only its object ID.
-                        object_raw = git(repository, ["show-ref", "--verify", "--hash",
-                                                      selected_ref], 80)
-                        if _REVISION.fullmatch(object_raw) is None:
-                            raise ValueError("Git did not return a full explicit ref object ID")
-                        revision_spec = object_raw[:-1].decode("ascii")
-                    raw = git(repository, ["rev-parse", "--verify",
-                                           revision_spec + "^{commit}"], 80)
-                    if _REVISION.fullmatch(raw) is None:
-                        raise ValueError("Git did not return a full pinned commit")
-                    selections[url, selected_ref] = raw[:-1].decode("ascii")
+                for selecting, selected_url, selected_ref, _udp in plans:
+                    if selected_url == url and (url, selected_ref) not in selections:
+                        with _naming(selecting):
+                            selections[url, selected_ref] = pin(url, repository, selected_ref)
             repository = repositories[url]
-            selection = (url, ref)
-            revision = selections[selection]
-            if expected_revision is not None:
-                # The signed event chooses an exact commit already present in this
-                # repository's fetched history, even if the branch has advanced.
-                actual = git(repository, ["rev-parse", "--verify", expected_revision + "^{commit}"], 80)
-                if actual != (expected_revision + "\n").encode("ascii"):
-                    raise ValueError("Signed event commit is unavailable in fetched history")
-                revision = expected_revision
-            key = (url, revision)
-            if key not in snapshots:
-                storage.check(limits.max_source_bytes)
-                git(repository, ["checkout", "--no-recurse-submodules", "--detach", "--force",
-                                 revision])
-                manifest, manifest_digest = _manifest(repository)
-                tools = tuple(required_tools(manifest, source_path=repository))
-                storage.check(limits.max_snapshot_bytes + limits.max_history_bytes)
-                path = os.path.join(root, f"source-{len(snapshots)}.snapshot")
-                source = create_source_snapshot(repository, path, limits=limits, runner=bounded_runner)
-                if (source["revision"] != revision
-                        or source["manifest_sha256"] != manifest_digest):
-                    raise ValueError("Pinned snapshot and parsed manifest identity differ")
-                minimum_go = root_go_minimum(repository) if "go" in tools else None
-                snapshots[key] = manifest, source, path, tools, minimum_go
-            manifest, source, path, tools, minimum_go = snapshots[key]
-            # Consumers can render a manifest without mutating another destination's input.
-            try:
+            revision = selections[url, ref]
+            with _naming(target):
+                if expected_revision is not None:
+                    # The signed event chooses an exact commit already present in this
+                    # repository's fetched history, even if the branch has advanced.
+                    actual = git(repository, ["rev-parse", "--verify", expected_revision + "^{commit}"], 80)
+                    if actual != (expected_revision + "\n").encode("ascii"):
+                        raise ValueError("Signed event commit is unavailable in fetched history")
+                    revision = expected_revision
+                key = (url, revision)
+                if key not in snapshots:
+                    storage.check(limits.max_source_bytes)
+                    git(repository, ["checkout", "--no-recurse-submodules", "--detach", "--force",
+                                     revision])
+                    manifest, manifest_digest = _manifest(repository)
+                    tools = tuple(required_tools(manifest, source_path=repository))
+                    storage.check(limits.max_snapshot_bytes + limits.max_history_bytes)
+                    path = os.path.join(root, f"source-{len(snapshots)}.snapshot")
+                    source = create_source_snapshot(repository, path, limits=limits, runner=bounded_runner)
+                    if (source["revision"] != revision
+                            or source["manifest_sha256"] != manifest_digest):
+                        raise ValueError("Pinned snapshot and parsed manifest identity differ")
+                    minimum_go = root_go_minimum(repository) if "go" in tools else None
+                    snapshots[key] = manifest, source, path, tools, minimum_go
+                manifest, source, path, tools, minimum_go = snapshots[key]
+                # Consumers can render a manifest without mutating another destination's input.
                 selected = resolve_public_udp(deepcopy(manifest), public_udp)
-            except ValueError as exc:
-                raise ValueError(f"{target}: {exc}") from exc
             prepared.append(PreparedSource(target, selected, dict(source), path, tools, minimum_go))
     return prepared
