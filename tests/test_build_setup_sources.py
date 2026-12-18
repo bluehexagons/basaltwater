@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import base64
+import json
 import os
 from pathlib import Path
 import signal
@@ -15,7 +16,13 @@ from unittest.mock import Mock, patch
 
 from lib import build_setup_sources as sources
 from lib import build_source_credentials as credentials
+from lib.build_enrollment import generate_enrollments
+from lib.build_setup_plan import prepare_delivery_plan
 from lib.build_source import SourceLimits, unpack_source_snapshot
+from lib.manifest_serving import runtime_from_component
+from lib.project_manifest import parse_manifest
+from tests.test_build_policy_drafts import KEY
+from tests.test_build_setup_plan import capabilities
 from tests.test_build_source import FakeGit
 
 
@@ -149,6 +156,50 @@ class BuildSetupSourcesTests(unittest.TestCase):
             self.assertIn("--detach", command)
             self.assertIn("--no-recurse-submodules", command)
             self.assertRegex(command[-1], r"^[a-f0-9]{40}$")
+
+    def test_one_branch_serves_two_destinations_with_one_udp_owner(self):
+        def manifest(port, listeners):
+            return {"version": 1, "components": [{
+                "name": "server", "type": "service", "domain": "{{domain}}", "port": "auto",
+                "exec": "{{release_dir}}/bin/server -stun-port " + port, "public_udp": listeners,
+            }]}
+
+        listeners = [{"port": 3478, "hostname": "stun.example.com"}]
+        self.git.manifest = json.dumps(manifest("{{udp_3478}}", listeners)).encode()
+        owner, beta = items = self.prepare([
+            ["game.example", URL + "#branch=release/v1"],
+            ["beta.example", URL + "#branch=release/v1&public-udp=off"],
+        ])
+        self.assertEqual(owner.source, beta.source)
+        self.assertEqual(owner.source_path, beta.source_path)
+        self.assertEqual(owner.source["manifest_sha256"], hashlib.sha256(self.git.manifest).hexdigest())
+        # Resolved settings equal the literal manifests that older grants were saved from.
+        for item, literal in ((owner, manifest("3478", listeners)), (beta, manifest("0", []))):
+            self.assertEqual(runtime_from_component(item.manifest.components[0]),
+                             runtime_from_component(parse_manifest(literal).components[0]))
+        _, target = generate_enrollments(items, builder_key=KEY, target_key=KEY)
+        for item in items:
+            with self.subTest(destination=item.destination):
+                ready = capabilities()
+                project = next(app["project"] for app in target["policy"]["applications"].values()
+                               if app["components"]["server"]["domain"] == item.destination)
+                ready["projects"][project] = next(iter(ready["projects"].values()))
+                plan = prepare_delivery_plan(
+                    item.manifest, destination=item.destination, source=item.source,
+                    source_path=item.source_path, request_id="a" * 32, idempotency_key="b" * 32,
+                    target_enrollment=target, target_principal="deploy", builder_capabilities=ready,
+                    build_tools=item.build_tools,
+                )
+                runtime = plan.deployment["components"][0]["runtime"]
+                self.assertEqual(bool(runtime["public_udp"]), item is owner)
+
+    def test_udp_opt_out_names_the_destination_with_a_literal_listener(self):
+        self.git.manifest = json.dumps({"version": 1, "components": [{
+            "name": "server", "type": "service", "domain": "{{domain}}", "port": "auto",
+            "exec": "{{release_dir}}/bin/server -stun-port 3478", "public_udp": [{"port": 3478}],
+        }]}).encode()
+        with self.assertRaisesRegex(ValueError, r"^beta\.example: .*cannot disable UDP port 3478"):
+            self.prepare([["beta.example", URL + "#public-udp=off"]])
 
     def test_anonymous_success_never_looks_up_credentials(self):
         helper = Mock(side_effect=AssertionError("No credential lookup expected"))

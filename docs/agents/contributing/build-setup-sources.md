@@ -42,6 +42,11 @@ route and repository-selector validators run before preparation writes or Git
 commands. Filesystem deployment destinations are unsupported. Selectors follow
 `parse_repository_source`: absent means the clone's default HEAD; explicit
 selectors are `#branch=NAME` or `#tag=NAME`. Revision expressions are unsupported.
+A trailing `&public-udp=off` (or `#public-udp=off` alone) is read by
+`public_udp_enabled`. `resolve_public_udp` then settles `{{udp_PORT}}` templates and
+listeners in each destination's parsed manifest. Destinations still share one
+snapshot, and `manifest_sha256` covers the committed file. Grants, plans and
+targets only see literal values.
 
 The destination must already exist, be empty, caller-owned, and exactly mode
 `0700`. Its components must contain no symlinks. Private clones, controller Git

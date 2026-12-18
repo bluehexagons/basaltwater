@@ -238,7 +238,7 @@ class BuildEnrollmentCLITests(unittest.TestCase):
         stack.enter_context(patch("lib.system_utils.get_local_timezone", return_value="UTC"))
         self.fetch = stack.enter_context(patch.object(
             build_enrollment_cli, "prepare_setup_sources", side_effect=lambda specs, _root:
-            [prepared(destination) for destination, _url, _ref in _plans(specs)],
+            [prepared(destination) for destination, *_source in _plans(specs)],
         ))
         for name in ("subprocess.Popen", "subprocess.run", "socket.socket", "socket.getaddrinfo"):
             stack.enter_context(patch(name, side_effect=AssertionError("Unexpected system action: " + name)))
@@ -412,7 +412,7 @@ class BuildEnrollmentCLITests(unittest.TestCase):
             self.apply(config, build_target_auto=True)
         self.assertTrue(config.disable_build_target)
         self.assertIsNone(config.build_target_enrollment)
-        self.fetch.side_effect = lambda specs, _root: [prepared(destination) for destination, _url, _ref in _plans(specs)]
+        self.fetch.side_effect = lambda specs, _root: [prepared(destination) for destination, *_source in _plans(specs)]
         self.apply(config, build_target_auto=True)
         self.assertFalse(config.disable_build_target)
         self.assertIsNotNone(config.build_target_enrollment)

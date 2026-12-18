@@ -100,7 +100,7 @@ class WebhookSetupTests(unittest.TestCase):
              patch("web.ssl_steps.setup_certificate_renewal"), \
              patch("deploy.deploy_steps.deploy_repository", return_value=[dict(
                  domain="app.example.com", path="/", needs_proxy=True, backend_port=3000)]), \
-             patch("lib.project_manifest.load_manifest"), \
+             patch("lib.project_manifest.load_manifest", return_value=None), \
              patch("lib.project_manifest.collect_public_udp", return_value=[]):
             for cloudflare in (False, True):
                 with self.subTest(cloudflare=cloudflare):

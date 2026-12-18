@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import os
 import sys
+import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -52,6 +54,23 @@ class TestDeployUserDefaults(unittest.TestCase):
             deploy_group=DEPLOY_GROUP,
         )
         self.assertEqual(result, [{'dest_path': '/var/www/example_com'}])
+
+    @patch('deploy.deploy_steps.DeploymentOrchestrator')
+    @patch('deploy.deploy_steps.ensure_deploy_user')
+    def test_source_selection_settles_udp_listener_before_deployment(self, _user, orchestrator):
+        url = 'https://git.example.com/server.git#branch=main'
+        with tempfile.TemporaryDirectory() as source:
+            with open(os.path.join(source, 'basaltwater.json'), 'w', encoding='utf-8') as handle:
+                json.dump({'version': 1, 'components': [{
+                    'name': 'server', 'type': 'service', 'domain': '{{domain}}', 'port': 'auto',
+                    'exec': '/bin/server -stun-port {{udp_3478}}', 'public_udp': [{'port': 3478}],
+                }]}, handle)
+            for suffix, port, count in (('', '3478', 1), ('&public-udp=off', '0', 0)):
+                with self.subTest(suffix=suffix):
+                    deploy_repository(source_path=source, deploy_spec='example.com', git_url=url + suffix)
+                    component = orchestrator.return_value.deploy_manifest.call_args.kwargs['manifest'].components[0]
+                    self.assertEqual(component.exec, '/bin/server -stun-port ' + port)
+                    self.assertEqual(len(component.public_udp), count)
 
 
 if __name__ == '__main__':

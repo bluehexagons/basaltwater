@@ -120,6 +120,37 @@ class SetupSafetyTests(unittest.TestCase):
             self.assertEqual(events[0][1][0].port, 3478)
             tunnel.assert_called_once_with(config, allow_create=True, deployed_hostnames=[])
 
+    def test_one_deployment_of_a_branch_can_opt_out_of_its_udp_listener(self) -> None:
+        manifest = {"version": 1, "components": [{
+            "name": "server", "type": "service", "domain": "{{domain}}", "port": "auto",
+            "exec": "/bin/server -stun-port {{udp_3478}}", "public_udp": [{"port": 3478}],
+        }]}
+        url = "https://example.com/server.git#branch=main"
+        for suffix, accepted in (("&public-udp=off", True), ("", False)):
+            config = SetupConfig(host="host", username="person", system_type="server_web",
+                                 deploy_specs=[["game.example", url], ["beta.example", url + suffix]])
+            with self.subTest(accepted=accepted), tempfile.TemporaryDirectory() as source, \
+                    tempfile.TemporaryDirectory() as staging, patch(
+                        "lib.setup_common.clone_repository", return_value=(source, None)
+                    ), patch("deploy.deploy_steps.deploy_repository", return_value=[]) as deploy, patch(
+                        "deploy.network_steps.configure_public_udp") as udp:
+                with open(os.path.join(source, "basaltwater.json"), "w") as handle:
+                    json.dump(manifest, handle)
+                steps = dict(build_post_setup_steps(config, lambda *_args: (source, "commit")))
+                if not accepted:
+                    with self.assertRaisesRegex(ValueError, "game.example/server and beta.example/server"):
+                        prepare_deployments(config, staging)
+                    with self.assertRaisesRegex(ValueError, "declared by both"):
+                        steps["Deploying uploaded repositories"](config)
+                    deploy.assert_not_called()
+                    continue
+                prepare_deployments(config, staging)
+                steps["Deploying uploaded repositories"](config)
+                steps["Configuring manifest public UDP access, if any"](config)
+                self.assertEqual([item.kwargs["deploy_spec"] for item in deploy.call_args_list],
+                                 ["beta.example", "game.example"])
+                self.assertEqual([item.port for item in udp.call_args.args[0]], [3478])
+
     def test_runtime_staging_does_not_follow_controller_symlink(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             project = os.path.join(directory, "project")

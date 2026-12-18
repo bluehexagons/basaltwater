@@ -27,8 +27,11 @@ URLs) receive distinct upload paths based on their complete URLs. Deployment
 source trees must not contain symlinks or special files; the controller checks
 this before reading the manifest or uploading the source.
 Git URLs must not contain embedded HTTP credentials or query strings. An optional
-`#branch=NAME` or `#tag=NAME` selects an explicit branch or tag; all other fragments
-are rejected. Quote URLs with selectors:
+`#branch=NAME` or `#tag=NAME` selects an explicit branch or tag. Add
+`&public-udp=off` to run a deployment without its
+[public UDP listeners](#several-deployments-of-one-server), or use
+`#public-udp=off` alone with the default branch. All other fragments are
+rejected. Quote URLs with selectors:
 
 ```bash
 basaltw setup server_web web.example.com deploy \
@@ -55,6 +58,29 @@ key for private repositories. Selected-builder deployments use HTTPS and the
 controller's configured global Git credential helper, as described below.
 Displayed commands also replace sensitive URLs from older saved configurations
 with a placeholder that must be filled in before replay.
+
+### Several deployments of one server
+
+Branches of one repository usually carry the same manifest, so each copy claims
+the same [public UDP port](deployments-manifests.md#public-udp-listeners), and only
+one service on a host can own it. Turn the listener off for the other copies:
+
+```bash
+basaltw patch web.example.com \
+  --deploy game.example.com 'https://github.com/example/server.git#branch=main' \
+  --deploy beta.example.com 'https://github.com/example/server.git#branch=beta&public-udp=off'
+```
+
+The manifest must pass the port as `{{udp_PORT}}` so setup can replace it with
+`0`. Setup refuses the option when the port is written literally.
+
+The choice is saved with that destination. To undo it, deploy the destination
+again without `public-udp=off`. To move a listener, change both destinations in
+one command; setup deploys the one releasing the port first. A destination left
+out of the command keeps its running service, and on builder-backed targets its
+saved grant, so it still owns its listener. On builder-backed targets, add
+`--build-target-auto` when the choice changes, because saved grants cover the
+listener.
 
 ## Choose a topic
 

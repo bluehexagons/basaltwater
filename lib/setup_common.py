@@ -682,10 +682,11 @@ def prepare_deployments(config: SetupConfig, target_dir: str) -> None:
             with open(commit_file, 'w') as f:
                 f.write(commit_hash)
 
-    from lib.project_manifest import collect_public_udp
+    from lib.deploy_utils import public_udp_enabled
+    from lib.project_manifest import collect_public_udp, resolve_public_udp
 
     collect_public_udp([
-        (destination.strip(), manifests[git_url])
+        (destination.strip(), resolve_public_udp(manifests[git_url], public_udp_enabled(git_url)))
         for specs, git_url in config.deploy_specs
         for destination in specs.split(",") if destination.strip()
     ])

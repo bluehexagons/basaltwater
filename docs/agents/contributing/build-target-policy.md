@@ -91,8 +91,11 @@ file paths and exact release-root/component scope; see
 not load that registry; target admission and activation revalidate it locally.
 Each runtime mapping is bounded to 64 KiB. Duplicate UDP listeners and fixed
 service ports are rejected across policy applications, and activation checks
-retained applications before changing releases. Runtime values enter canonical
-binding digests but never build requests or capability responses.
+retained applications before changing releases. Delivery plans without UDP listeners
+run first, so one deployment can release a port before another claims it.
+`{{udp_PORT}}` templates must be resolved before a runtime reaches a policy.
+Runtime values enter canonical binding digests but never build requests or
+capability responses.
 
 The projection contains no build commands or build environment. The service
 binary is checked for safe relative syntax, templates, systemd expansion and

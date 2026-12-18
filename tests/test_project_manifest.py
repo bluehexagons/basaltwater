@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import sys
@@ -22,6 +23,7 @@ from lib.project_manifest import (
     parse_manifest,
     render_template,
     collect_public_udp,
+    resolve_public_udp,
 )
 
 
@@ -77,8 +79,38 @@ class TestValidParse(unittest.TestCase):
 
     def test_udp_ownership_conflict_is_rejected_across_deployment_instances(self):
         manifest = parse_manifest(_manifest(_service(public_udp=[{"port": 3478}])))
-        with self.assertRaisesRegex(ValueError, "declared by both"):
+        with self.assertRaisesRegex(ValueError, "declared by both.*public-udp=off"):
             collect_public_udp([("one.example.com", manifest), ("two.example.com", manifest)])
+
+    def test_udp_templates_resolve_per_deployment_without_changing_the_source(self):
+        manifest = parse_manifest(_manifest(_static(), _service(
+            binary=None, exec="{{release_dir}}/bin/api -port {{port}} -stun-port {{ udp_3478 }}",
+            runtime_env={"STUN": "{{udp_3478}}", "DATA": "{{data_dir}}"},
+            public_udp=[{"port": 3478, "hostname": "stun.example.com"}],
+        )))
+        original = copy.deepcopy(manifest)
+        enabled = resolve_public_udp(manifest, True)
+        disabled = resolve_public_udp(manifest, False)
+        for resolved, port, listeners in ((enabled, "3478", [3478]), (disabled, "0", [])):
+            with self.subTest(port=port):
+                site, api = resolved.components
+                self.assertEqual(site, original.components[0])
+                self.assertEqual(api.exec, "{{release_dir}}/bin/api -port {{port}} -stun-port " + port)
+                self.assertEqual(api.runtime_env, {"STUN": port, "DATA": "{{data_dir}}"})
+                self.assertEqual([item.port for item in api.public_udp], listeners)
+        self.assertEqual(manifest, original)
+        self.assertEqual(len(collect_public_udp([("one.example", enabled), ("two.example", disabled)])), 1)
+
+    def test_udp_opt_out_refuses_a_listener_the_manifest_cannot_turn_off(self):
+        literal = parse_manifest(_manifest(_service(
+            runtime_env={"STUN": "3478"}, public_udp=[{"port": 3478}],
+        )))
+        self.assertEqual(resolve_public_udp(literal, True), literal)
+        with self.assertRaisesRegex(ValueError, r"cannot disable UDP port 3478.*\{\{udp_3478\}\}"):
+            resolve_public_udp(literal, False)
+        plain = parse_manifest(_manifest(_static(), _service()))
+        self.assertEqual(resolve_public_udp(plain, False), plain)
+        self.assertIsNone(resolve_public_udp(None, False))
 
     def test_no_listeners_do_not_install_or_change_firewall(self):
         from deploy.network_steps import configure_public_udp
@@ -186,6 +218,15 @@ class TestRejects(unittest.TestCase):
             with self.subTest(value=value):
                 self._assert_rejected(_manifest(_service(public_udp=value)))
         self._assert_rejected(_manifest(_static(public_udp=[{"port": 3478}])), "unknown field")
+
+    def test_udp_template_requires_a_declared_listener_and_supported_field(self):
+        listener = {"public_udp": [{"port": 3478}]}
+        for overrides in ({"runtime_env": {"STUN": "{{udp_3478}}"}},
+                          {"runtime_env": {"STUN": "{{udp_3479}}"}, **listener},
+                          {"working_dir": "/srv/{{udp_3478}}", **listener},
+                          {"env_file": "/srv/{{udp_3478}}", **listener}):
+            with self.subTest(overrides=overrides):
+                self._assert_rejected(_manifest(_service(**overrides)), "unknown template variable")
 
     def _assert_rejected(self, data: object, needle: str = "") -> None:
         with self.assertRaises(ValueError) as ctx:

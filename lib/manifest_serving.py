@@ -140,6 +140,8 @@ def parse_runtime(value: object) -> dict:
     for text in [command or "", *component.runtime_env.values()]:
         if any(name in {"binary", "env_file"} for name in re.findall(r"\{\{\s*(\w+)\s*\}\}", text)):
             raise ValueError("Runtime cannot reference optional binary or secret file bindings")
+        if re.search(r"\{\{\s*udp_", text):
+            raise ValueError("Runtime must contain the literal UDP port (or 0), not a {{udp_PORT}} template")
     if command is not None:
         _reject_interpreter(_exec_binary_path(command))
         if "$" in command or "%" in command:

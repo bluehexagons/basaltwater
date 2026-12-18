@@ -51,10 +51,12 @@ Each domain receives its own service account, persistent data, and automatic
 HTTP port. The built-in `--antistatic-server` option installs one latest-release
 service and does not select a maintenance branch.
 
-Only one process should enable `-stun-port 3478`; the other processes can share
-that responder with `-stun-port 0`. Declare its host firewall allowance with
-`"public_udp": [{"port": 3478, "hostname": "stun.example.com"}]` in the owning
-service component. Setup opens the UFW rule automatically. Also allow 3478/udp
+Only one process can serve STUN on port 3478; the others share that responder
+with `-stun-port 0`. In the manifest, pass `-stun-port {{udp_3478}}` and declare
+`"public_udp": [{"port": 3478, "hostname": "stun.example.com"}]`. Then add
+`&public-udp=off` to the source of every deployment except the STUN owner; see
+[several deployments of one server](../../services/deployments.md#several-deployments-of-one-server).
+Setup opens the UFW rule automatically. Also allow 3478/udp
 in the provider firewall and point the DNS-only STUN hostname at the server's
 public IP. Cloudflare tunnels carry the HTTP services separately.
 

@@ -105,6 +105,20 @@ class BuildSetupTests(unittest.TestCase):
             generation=1, artifact_sha256="e" * 64, artifact_size=128,
         ),), "/retained/delivery/receipt.json")
 
+    def test_deployments_without_udp_listeners_are_delivered_first(self):
+        def plan(_manifest, *, destination, **_kwargs):
+            runtime = {"runtime": {"public_udp": [{"port": 3478}]}} if destination == "owner.example" else {}
+            return SimpleNamespace(deployment={"application": destination, "components": [runtime]})
+
+        items = [SimpleNamespace(destination=name, manifest=None, source={}, source_path="", build_tools=(),
+                                 minimum_go=None) for name in ("owner.example", "old.example", "site.example")]
+        self.source.side_effect = None
+        self.source.return_value = items
+        with patch.object(build_setup, "prepare_delivery_plan", side_effect=plan):
+            plans = build_setup._plans(self.config, "/unused", {}, "deploy")
+        self.assertEqual([item.deployment["application"] for item in plans],
+                         ["old.example", "site.example", "owner.example"])
+
     def test_bootstrap_delivery_and_profile_preserve_controller_selection(self):
         before = copy.deepcopy(self.config)
         self.assertEqual(build_setup.run_build_setup(self.config, apply_setup=self.apply), 0)

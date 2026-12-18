@@ -23,6 +23,7 @@ from lib.deploy_utils import (
     should_redeploy,
     extract_repo_name,
     parse_repository_source,
+    public_udp_enabled,
     repository_stage_name,
 )
 from lib.command_display import redacted_git_url
@@ -44,10 +45,27 @@ class TestRepositorySelection(unittest.TestCase):
                 self.assertEqual(extract_repo_name(source), "server")
                 self.assertEqual(redacted_git_url(source), source)
 
+    def test_public_udp_opt_out_keeps_the_ref_and_is_a_distinct_source(self):
+        for plain, opted_out, ref in (
+            (self.url, self.url + "#public-udp=off", None),
+            (self.url + "#branch=main", self.url + "#branch=main&public-udp=off", "refs/heads/main"),
+            (self.url + "#tag=v1", self.url + "#tag=v1&public-udp=off", "refs/tags/v1"),
+        ):
+            with self.subTest(source=opted_out):
+                validate_deploy_git_url(opted_out)
+                self.assertEqual(parse_repository_source(opted_out), (self.url, ref))
+                self.assertEqual(redacted_git_url(opted_out), opted_out)
+                self.assertTrue(public_udp_enabled(plain))
+                self.assertFalse(public_udp_enabled(opted_out))
+                self.assertNotEqual(repository_stage_name(plain), repository_stage_name(opted_out))
+
     def test_unsafe_selectors_and_credentials_are_rejected(self):
         for suffix in ("#token=secret", "#branch=", "#branch=-option", "#branch=../main",
                        "#branch=main:other", "#branch=a//b", "#tag=a.lock/b", "#tag=a/.hidden",
-                       "#branch=main?secret", "#branch=a\\b", "#tag=v1#token=secret", "?token=secret#branch=main"):
+                       "#branch=main?secret", "#branch=a\\b", "#tag=v1#token=secret", "?token=secret#branch=main",
+                       "#public-udp=on", "#branch=main&public-udp=on", "#public-udp=off&branch=main",
+                       "#&public-udp=off", "#branch=main&token=secret",
+                       "#branch=main&public-udp=off&public-udp=off"):
             with self.subTest(suffix=suffix), self.assertRaises(ValueError):
                 validate_deploy_git_url(self.url + suffix)
         credential_url = "https://token@github.com/example/server.git#branch=main"

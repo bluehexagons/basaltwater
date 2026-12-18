@@ -62,7 +62,8 @@ def build_post_setup_steps(
 
         def deploy_repositories(_config: SetupConfig) -> None:
             from deploy.deploy_steps import deploy_repository
-            from lib.project_manifest import collect_public_udp, load_manifest
+            from lib.deploy_utils import public_udp_enabled
+            from lib.project_manifest import collect_public_udp, load_manifest, resolve_public_udp
 
             prepared = []
             declared = []
@@ -70,15 +71,18 @@ def build_post_setup_steps(
                 source_path, commit_hash = repository_source(
                     git_url, _config.deployment_mode, _config.dry_run,
                 )
-                manifest = load_manifest(source_path)
+                manifest = resolve_public_udp(load_manifest(source_path), public_udp_enabled(git_url))
+                owns_udp = manifest is not None and any(item.public_udp for item in manifest.components)
                 for deploy_spec in deploy_specs_str.split(","):
                     deploy_spec = deploy_spec.strip()
                     if not deploy_spec:
                         continue
                     declared.append((deploy_spec, manifest))
-                    prepared.append((source_path, deploy_spec, git_url, commit_hash))
+                    prepared.append((owns_udp, source_path, deploy_spec, git_url, commit_hash))
             public_udp[:] = collect_public_udp(declared)
-            for source_path, deploy_spec, git_url, commit_hash in prepared:
+            # Deploy listener owners last so a previous owner releases its port first.
+            prepared.sort(key=lambda item: item[0])
+            for _owns_udp, source_path, deploy_spec, git_url, commit_hash in prepared:
                 infos = deploy_repository(
                     source_path=source_path,
                     deploy_spec=deploy_spec,

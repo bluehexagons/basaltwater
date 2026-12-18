@@ -368,7 +368,11 @@ def _plans(config: SetupConfig, destination: str, capabilities: object,
     ) for item in sources]
     if len({item.deployment["application"] for item in plans}) != len(plans):
         raise ValueError("Build-on setup selects the same target application more than once")
-    return plans
+    # The target rejects two live owners of one UDP port. Activate applications
+    # without listeners first so one can release a port before another claims it.
+    return sorted(plans, key=lambda plan: any(
+        component.get("runtime", {}).get("public_udp") for component in plan.deployment["components"]
+    ))
 
 
 def _bootstrap_config(config: SetupConfig) -> SetupConfig:

@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 import os
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Optional
 
 from lib.types import StrDict, StrList
@@ -34,6 +34,10 @@ MANIFEST_FILENAME = "basaltwater.json"
 SUPPORTED_VERSION = 1
 MIN_PORT = 1024
 MAX_PORT = 65535
+PUBLIC_UDP_REMEDY = (
+    "Only one service on a host can own it. Add public-udp=off to the other deployment's "
+    "--deploy source, for example 'URL#branch=NAME&public-udp=off'"
+)
 
 _NAME_PATTERN = re.compile(r"^[a-z0-9-]+$")
 _PLACEHOLDER_RE = re.compile(r"\{\{\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*\}\}")
@@ -79,13 +83,16 @@ def render_template(text: str, context: dict[str, str]) -> str:
     return _PLACEHOLDER_RE.sub(replace, text)
 
 
-def _validate_placeholders(text: str, field: str, where: str) -> None:
-    """Reject any ``{{name}}`` referencing a variable not in TEMPLATE_VARS."""
+def _validate_placeholders(
+    text: str, field: str, where: str, extra: frozenset[str] = frozenset(),
+) -> None:
+    """Reject any ``{{name}}`` not in TEMPLATE_VARS or the caller's extra names."""
+    known = TEMPLATE_VARS | extra
     for match in _PLACEHOLDER_RE.finditer(text):
-        if match.group(1) not in TEMPLATE_VARS:
+        if match.group(1) not in known:
             raise ValueError(
                 f"{where}: {field} references unknown template variable "
-                f"{{{{{match.group(1)}}}}}; known: {', '.join(sorted(TEMPLATE_VARS))}"
+                f"{{{{{match.group(1)}}}}}; known: {', '.join(sorted(known))}"
             )
     unmatched = _PLACEHOLDER_RE.sub("", text)
     if "{{" in unmatched or "}}" in unmatched:
@@ -257,10 +264,48 @@ def collect_public_udp(deployments: list[tuple[str, Optional[Manifest]]]) -> lis
             for listener in component.public_udp:
                 owner = f"{destination}/{component.name}"
                 if listener.port in owners:
-                    raise ValueError(f"Public UDP port {listener.port} is declared by both {owners[listener.port]} and {owner}")
+                    raise ValueError(
+                        f"Public UDP port {listener.port} is declared by both "
+                        f"{owners[listener.port]} and {owner}. {PUBLIC_UDP_REMEDY}"
+                    )
                 owners[listener.port] = owner
                 listeners.append(listener)
     return listeners
+
+
+def resolve_public_udp(manifest: Optional[Manifest], enabled: bool) -> Optional[Manifest]:
+    """Return a copy with ``{{udp_PORT}}`` settled for one deployment.
+
+    An enabled listener renders its port. A disabled one renders ``0`` and loses
+    its declaration, so later policy, firewall and unit code sees only literals.
+    """
+    if manifest is None:
+        return None
+    components = []
+    for component in manifest.components:
+        texts = [component.exec or "", *component.runtime_env.values()]
+        used = {match.group(1) for text in texts for match in _PLACEHOLDER_RE.finditer(text)}
+        values = {}
+        for listener in component.public_udp:
+            name = f"udp_{listener.port}"
+            if not enabled and name not in used:
+                raise ValueError(
+                    f"component {component.name!r}: public-udp=off cannot disable UDP port {listener.port} "
+                    f"because exec and runtime_env do not use {{{{{name}}}}}. Replace the literal port in "
+                    "the manifest with that template and make the service treat 0 as disabled"
+                )
+            values[name] = str(listener.port) if enabled else "0"
+
+        def settle(text: str, values: dict[str, str] = values) -> str:
+            return _PLACEHOLDER_RE.sub(lambda match: values.get(match.group(1), match.group(0)), text)
+
+        components.append(replace(
+            component,
+            exec=None if component.exec is None else settle(component.exec),
+            runtime_env={key: settle(value) for key, value in component.runtime_env.items()},
+            public_udp=list(component.public_udp) if enabled else [],
+        ))
+    return replace(manifest, components=components)
 
 
 def infer_manifest(repo_path: str) -> Optional[Manifest]:
@@ -456,6 +501,8 @@ def _parse_component(entry: object, index: int) -> Component:
 
 
 def _parse_service(entry: dict, where: str, common: dict) -> Component:
+    public_udp = _parse_public_udp(entry.get("public_udp", []), where)
+    udp_names = frozenset(f"udp_{listener.port}" for listener in public_udp)
     binary = entry.get("binary")
     exec_cmd = entry.get("exec")
     if (binary is None) == (exec_cmd is None):
@@ -468,7 +515,7 @@ def _parse_service(entry: dict, where: str, common: dict) -> Component:
         if not isinstance(exec_cmd, str) or not exec_cmd:
             raise ValueError(f"{where}: exec must be a non-empty string")
         validate_systemd_exec_command(exec_cmd, f"{where} exec")
-        _validate_placeholders(exec_cmd, "exec", where)
+        _validate_placeholders(exec_cmd, "exec", where, udp_names)
 
     raw_port = entry.get("port")
     if raw_port == "auto":
@@ -502,7 +549,8 @@ def _parse_service(entry: dict, where: str, common: dict) -> Component:
             raise ValueError(f"{where}: runtime_binding and env_file are mutually exclusive")
 
     runtime_env = _parse_env(
-        entry.get("runtime_env"), where, field="runtime_env", validate_templates=True
+        entry.get("runtime_env"), where, field="runtime_env", validate_templates=True,
+        extra_templates=udp_names,
     )
 
     reverse_proxy = entry.get("reverse_proxy", True)
@@ -554,7 +602,7 @@ def _parse_service(entry: dict, where: str, common: dict) -> Component:
         working_dir=working_dir,
         sqlite_backup=sqlite_backup,
         backup_retention=backup_retention,
-        public_udp=_parse_public_udp(entry.get("public_udp", []), where),
+        public_udp=public_udp,
         **common,
     )
 
@@ -604,6 +652,7 @@ def _parse_env(
     *,
     field: str = "env",
     validate_templates: bool = False,
+    extra_templates: frozenset[str] = frozenset(),
 ) -> StrDict:
     if value is None:
         return {}
@@ -616,7 +665,7 @@ def _parse_env(
             raise ValueError(f"{where}: {field} value for {key!r} must be a string")
         if validate_templates:
             validate_no_control_characters(val, f"{where} {field} value for {key!r}")
-            _validate_placeholders(val, field, where)
+            _validate_placeholders(val, field, where, extra_templates)
         env[key] = val
     return env
 

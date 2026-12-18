@@ -13,17 +13,34 @@ from lib.state_read import StateReadError, read_state_object
 from lib.validation import validate_filesystem_path, validate_git_ref_name
 
 
+PUBLIC_UDP_OFF = "public-udp=off"
+
+
 def parse_repository_source(source: str) -> tuple[str, Optional[str]]:
-    """Split an optional #branch=NAME or #tag=NAME into an explicit Git ref."""
+    """Return the repository URL and explicit Git ref of a deploy source.
+
+    The fragment is ``#branch=NAME`` or ``#tag=NAME``, optionally followed by
+    ``&public-udp=off``, or ``#public-udp=off`` alone for the default branch.
+    """
     repository_url, separator, selector = source.partition("#")
-    if not separator:
+    if not separator or selector == PUBLIC_UDP_OFF:
         return repository_url, None
-    kind, equals, name = selector.partition("=")
+    # Ref names cannot contain '&', so this suffix is never part of a ref.
+    kind, equals, name = selector.removesuffix("&" + PUBLIC_UDP_OFF).partition("=")
     if not equals or kind not in {"branch", "tag"}:
-        raise ValueError("Deploy Git selectors must use #branch=NAME or #tag=NAME")
+        raise ValueError(
+            "Deploy Git selectors must use #branch=NAME or #tag=NAME, optionally followed by "
+            f"&{PUBLIC_UDP_OFF}, or #{PUBLIC_UDP_OFF} alone"
+        )
     validate_git_ref_name(name)
     namespace = "heads" if kind == "branch" else "tags"
     return repository_url, f"refs/{namespace}/{name}"
+
+
+def public_udp_enabled(source: str) -> bool:
+    """Whether a deploy source keeps its manifest's public UDP listeners."""
+    parse_repository_source(source)
+    return not source.partition("#")[2].endswith(PUBLIC_UDP_OFF)
 
 
 def extract_repo_name(git_url: str) -> str:

@@ -18,7 +18,8 @@ python3 scripts/prepare_build_policies.py \
 ```
 
 Repeat `--deploy DOMAIN[/PATH] HTTPS_URL` for up to sixteen destinations. Explicit
-`#branch=NAME` or `#tag=NAME` selectors use the existing source preparation rules;
+`#branch=NAME` or `#tag=NAME` selectors, and the `public-udp=off` option, use the
+existing source preparation rules;
 each selection is pinned to its exact commit before planning. Sources must be
 HTTPS repositories with a tracked `basaltwater.json` manifest. Fetching
 uses the shared bounded source preparation flow in a temporary

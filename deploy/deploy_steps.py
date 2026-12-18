@@ -45,15 +45,15 @@ def deploy_repository(source_path: str, deploy_spec: str, git_url: str,
     (e.g. a static site plus a reverse-proxied API). Without a manifest the
     ready-to-serve static detection path runs and yields one descriptor.
     """
-    from lib.deploy_utils import detect_project_type, is_ruby_project, parse_deploy_spec
-    from lib.project_manifest import infer_manifest, load_manifest
+    from lib.deploy_utils import detect_project_type, is_ruby_project, parse_deploy_spec, public_udp_enabled
+    from lib.project_manifest import infer_manifest, load_manifest, resolve_public_udp
 
     if is_ruby_project(source_path):
         raise RuntimeError(
             "Ruby/Rails deployments are no longer supported by Basaltwater."
         )
 
-    manifest = load_manifest(source_path)
+    manifest = resolve_public_udp(load_manifest(source_path), public_udp_enabled(git_url))
     if manifest is not None and not manifest.components:
         raise ValueError("This basaltwater.json declares CI workflows only; add deployment components before deploying")
     if manifest is None and detect_project_type(source_path) == "node":

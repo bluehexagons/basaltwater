@@ -54,20 +54,34 @@ Basaltwater's deployment workflows.
 
 ## Manifest shape
 
+### Public UDP listeners
+
 Service components may declare explicitly public UDP listeners:
 
 ```json
+"exec": "{{release_dir}}/bin/server -port {{port}} -stun-port {{udp_3478}}",
 "public_udp": [{"port": 3478, "hostname": "stun.example.com"}]
 ```
 
 Setup adds the host UFW allowances after successful repository deployments,
 including when Cloudflare Tunnel is enabled. The application must bind these
-ports itself; the manifest does not change its arguments. Ports must be literal
-integers from 1024 through 65535, with at most 32 listeners per component. Only
-one deployed service may own each public UDP port. `hostname` is optional and
-describes a DNS-only A/AAAA record for the VM's public IP; it does not create an
-HTTP route, tunnel ingress, or DNS record. Allow the same UDP port in a provider
+ports itself. Ports must be literal integers from 1024 through 65535, with at
+most 32 listeners per component. Only one deployed service may own each public
+UDP port.
+
+Use `{{udp_PORT}}` in `exec` or `runtime_env` to pass a port declared by the same
+component. It becomes the port number, or `0` when the deployment source has
+[`public-udp=off`](deployments.md#several-deployments-of-one-server). Setup then
+adds no UFW allowance for it, but does not remove one added earlier. The
+application must treat `0` as disabled.
+Update Basaltwater on the controller and any selected builder before using this
+template; older versions reject it.
+
+`hostname` is optional and describes a DNS-only A/AAAA record for the VM's
+public IP; it does not create an HTTP route, tunnel ingress, or DNS record. Allow the same UDP port in a provider
 firewall when one is enabled. Existing unrelated UFW rules are preserved.
+
+### Components and fields
 
 The top-level object must contain `version: 1` and a `components` array.
 Deployment requires at least one component; a CI-only package may use an empty

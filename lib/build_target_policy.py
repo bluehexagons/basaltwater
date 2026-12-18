@@ -27,6 +27,7 @@ from lib.nginx_validation import validate_nginx_path
 from lib.validation import validate_filesystem_path, validate_no_control_characters
 from lib.validators import validate_host
 from lib.manifest_serving import parse_runtime, _exec_binary_path
+from lib.project_manifest import PUBLIC_UDP_REMEDY
 
 
 POLICY_SCHEMA = 1
@@ -265,8 +266,7 @@ def parse_target_policy(value: object) -> dict[str, Any]:
                 if udp_port in udp_owners:
                     raise ValueError(
                         f"Target policy contains conflicting public UDP ports: {udp_port} is declared by "
-                        f"{udp_owners[udp_port]!r} and {owner!r}. Only one service on a host can own it; "
-                        "remove the listener from one manifest or deploy a revision without it."
+                        f"{udp_owners[udp_port]!r} and {owner!r}. {PUBLIC_UDP_REMEDY}"
                     )
                 udp_owners[udp_port] = owner
             port = runtime.get("port", "auto")

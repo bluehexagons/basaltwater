@@ -27,8 +27,8 @@ from lib.build_source import (
 )
 from lib.build_commands import command_timeout
 from lib.nginx_validation import validate_nginx_path
-from lib.deploy_utils import parse_deploy_spec, parse_repository_source
-from lib.project_manifest import MANIFEST_FILENAME, Manifest, parse_manifest
+from lib.deploy_utils import parse_deploy_spec, parse_repository_source, public_udp_enabled
+from lib.project_manifest import MANIFEST_FILENAME, Manifest, parse_manifest, resolve_public_udp
 from lib.build_manifest import required_tools
 from lib.build_source_credentials import controller_https_credentials
 from lib.setup_directories import directory_fd
@@ -65,7 +65,7 @@ class SourceCleanupUncertain(RuntimeError):
     """Source subprocesses may remain; retain the host lease for inspection."""
 
 
-def _plans(deploy_specs: list[list[str]]) -> list[tuple[str, str, str | None]]:
+def _plans(deploy_specs: list[list[str]]) -> list[tuple[str, str, str | None, bool]]:
     if (not isinstance(deploy_specs, list) or not 1 <= len(deploy_specs) <= MAX_PLANS
             or any(not isinstance(item, list) or len(item) != 2
                    or any(not isinstance(value, str) for value in item)
@@ -93,7 +93,7 @@ def _plans(deploy_specs: list[list[str]]) -> list[tuple[str, str, str | None]]:
             if len(destination) > 4350 or domain is None or not validate_host(domain):
                 raise ValueError("Build source destination requires a literal DOMAIN[/PATH]")
             validate_nginx_path(path)
-            plans.append((destination, url, ref))
+            plans.append((destination, url, ref, public_udp_enabled(source)))
             if len(plans) > MAX_PLANS:
                 raise ValueError("Source preparation supports at most 16 expanded destinations")
     return plans
@@ -380,7 +380,7 @@ def prepare_setup_sources(
     snapshots: dict[tuple[str, str], tuple[Manifest, dict[str, str], str, tuple[str, ...], str | None]] = {}
     prepared = []
     with storage.monitor():
-        for target, url, ref in plans:
+        for target, url, ref, public_udp in plans:
             if url not in repositories:
                 storage.check(limits.max_history_bytes + limits.max_source_bytes)
                 repository = os.path.join(root, f"repository-{len(repositories)}")
@@ -463,5 +463,9 @@ def prepare_setup_sources(
                 snapshots[key] = manifest, source, path, tools, minimum_go
             manifest, source, path, tools, minimum_go = snapshots[key]
             # Consumers can render a manifest without mutating another destination's input.
-            prepared.append(PreparedSource(target, deepcopy(manifest), dict(source), path, tools, minimum_go))
+            try:
+                selected = resolve_public_udp(deepcopy(manifest), public_udp)
+            except ValueError as exc:
+                raise ValueError(f"{target}: {exc}") from exc
+            prepared.append(PreparedSource(target, selected, dict(source), path, tools, minimum_go))
     return prepared

@@ -96,7 +96,7 @@ class SavedBuilderPatchTransportTests(unittest.TestCase):
         # Simulated pinned source results at the Git boundary; retain the real
         # destination/source parser and delivery planner on either side.
         prepared = []
-        for index, (target, _url, ref) in enumerate(_plans(specs)):
+        for index, (target, _url, ref, _public_udp) in enumerate(_plans(specs)):
             path = Path(destination) / f"{index}.snapshot"
             path.write_bytes(b"fixture snapshot")
             path.chmod(0o600)

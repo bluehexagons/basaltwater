@@ -163,7 +163,8 @@ class ServingTests(unittest.TestCase):
             "/etc", "{{release_dir}}/../other", "{{data_dir}}/{{path}}", "{{release_dir}}//bin",
         )] + [{"env_file": "/etc/secret"}, {"secret": "name"}, {"port": True},
               {"sqlite_backup": "/tmp/app.db"}, {"runtime_env": {"VALUE": "{{env_file}}"}},
-              {"runtime_env": {"VALUE": "%n"}}]
+              {"runtime_env": {"VALUE": "%n"}},
+              {"runtime_env": {"STUN": "{{udp_3478}}"}, "public_udp": [{"port": 3478}]}]
         for value in values:
             with self.subTest(value=value), self.assertRaises(ValueError):
                 parse_runtime(value)
@@ -176,7 +177,7 @@ class ServingTests(unittest.TestCase):
         grant["deployment_root"] = "/srv/apps/other"
         grant["components"]["api"]["domain"] = "other.example"
         configured["policy"]["applications"]["other"] = grant
-        with self.assertRaisesRegex(ValueError, "UDP ports: 3478 is declared by 'other/api' and 'site/api'"):
+        with self.assertRaisesRegex(ValueError, "UDP ports: 3478 is declared by 'other/api' and 'site/api'.*public-udp=off"):
             parse_target_policy(configured["policy"])
         for application in configured["policy"]["applications"].values():
             application["components"]["api"]["runtime"].update(public_udp=[], port=8123)
@@ -211,3 +212,21 @@ class ServingTests(unittest.TestCase):
         fixture.deploy.assert_not_called()
         fixture.publish.assert_not_called()
         self.assertEqual(fixture.evidence(), before)
+
+    def test_udp_listener_moves_once_its_previous_owner_releases_it(self):
+        fixture = activation_tests.TargetReleaseActivationTests()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        # Replacing a running service deploys inside the paused-Nginx callback.
+        fixture.publish.side_effect = lambda *_args, while_paused=None, **_kwargs: while_paused and while_paused()
+        listener = parse_runtime({"public_udp": [{"port": 3478}]})
+        old, request = fixture.inputs(service=True)
+        old["components"][0]["runtime"] = listener
+        fixture.activate(old, request)
+        new, job = fixture.inputs("other", service=True, domain="other.example")
+        new["components"][0]["runtime"] = copy.deepcopy(listener)
+        released = copy.deepcopy(old)
+        released["components"][0]["runtime"] = parse_runtime({})
+        fixture.activate(released, request, generation=2)
+        fixture.activate(new, job, generation=3)
+        self.assertEqual([item.port for item in fixture.udp.call_args.args[0]], [3478])

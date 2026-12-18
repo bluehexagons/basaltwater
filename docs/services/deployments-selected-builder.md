@@ -87,8 +87,9 @@ If setup reports that a component's `runtime is not approved`, the manifest at
 the selected revision no longer matches the saved grant. The error names the
 destination and changed settings. Review the manifest change, then rerun with
 `--build-target-auto`. A `conflicting public UDP ports` error means two services
-on the target declare the same listener. Remove it from one manifest or select
-a branch or tag without it before updating the grants.
+on the target declare the same listener. Add `&public-udp=off` to the source of
+every deployment except the owner, then rerun with `--build-target-auto`. See
+[several deployments of one server](deployments.md#several-deployments-of-one-server).
 
 If setup cannot open a verified SSH connection, use the endpoint and reason
 in the error to check the workspace host pin, network access or key enrollment.
@@ -104,8 +105,8 @@ disconnects, check the SSH server log around the attempt with
 
 Source must be an HTTPS repository with an explicit, committed
 `basaltwater.json`. Default HEAD, `#branch=NAME` and `#tag=NAME` are pinned to
-complete commit IDs. The controller clones with history and tags in a private
-workspace and verifies snapshot and manifest identity; it does not use ambient
+complete commit IDs; each accepts the `public-udp=off` option. The controller
+clones with history and tags in a private workspace and verifies snapshot and manifest identity; it does not use ambient
 Git configuration for checkout, redirects, LFS, submodules or inferred
 manifests. Cloning tries anonymous access first, then the controller's configured
 noninteractive global Git credential helper. Credentials are scoped to that
