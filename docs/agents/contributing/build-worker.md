@@ -72,7 +72,9 @@ traversal through broker-owned parents; `run_systemd_build()` bind-mounts the
 scratch filesystem at its fixed `/run/basaltwater-build-work` path.
 
 The worker creates a new exclusive `0600` log named `<request-id>.log` and a
-bundle named `<request-id>.bundle` beneath the private artifacts root. Caller
+bundle named `<request-id>.bundle` beneath the private artifacts root. If the
+builder refuses the committed manifest, no command runs and the log holds the
+refusal reason. Caller
 policy owns log, input, artifact, and backing-storage retention limits. The
 bundle is packaged only after `run_systemd_build()` confirms that the entire
 service cgroup has stopped. The worker verifies the published bundle's file

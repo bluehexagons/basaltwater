@@ -86,6 +86,21 @@ class DiagnosticRedactionTests(unittest.TestCase):
         )
         self.assertEqual(redact_diagnostic_text("file:///tmp/setup.log"), "file:///tmp/setup.log")
 
+    def test_deploy_selectors_stay_readable(self):
+        for selector in ("branch=release/app-1.2", "tag=v1.2.3&public-udp=off", "public-udp=off"):
+            source = f"https://example.test/app.git#{selector}"
+            with self.subTest(selector=selector):
+                self.assertEqual(redact_diagnostic_text(f"Deploy: {source}"), f"Deploy: {source}")
+                self.assertEqual(
+                    redact_diagnostic_text(f"https://operator:fixture-password@example.test/app.git#{selector}"),
+                    source,
+                )
+        for fragment in ("branch=main&access_token=fixture", "branch=", "public-udp=fixture", "fixture"):
+            with self.subTest(fragment=fragment):
+                self.assertEqual(redact_diagnostic_text(f"https://example.test/app.git#{fragment}"),
+                                 "https://example.test/app.git#[redacted]")
+        self.assertNotIn("a" * 36, redact_diagnostic_text(f"https://example.test/app.git#branch=ghp_{'a' * 36}"))
+
     def test_command_masks_an_equals_option_quoted_as_a_single_argument(self):
         command = ["setup", "--git-auth-token=fixture token with spaces", "--label", "working"]
         stderr = b"> Cookie: first=fixture-first; second=fixture-second\npermission denied"

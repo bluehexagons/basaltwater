@@ -46,6 +46,8 @@ _BARE_CREDENTIAL = re.compile(
 _AUTH_SCHEME = re.compile(r"(?i)(\bBearer[ \t]+)[A-Za-z0-9._~+/-]+={0,2}")
 _URL_USERINFO = re.compile(r"(\b[a-z][a-z0-9+.-]*://)[^\s/?#@<>]+@", re.IGNORECASE)
 _URL = re.compile(r'''\b[a-z][a-z0-9+.-]*://[^\s<>()"']+''', re.IGNORECASE)
+# Deploy sources select a branch or tag here, which is needed to read a setup log.
+_DEPLOY_SELECTOR = re.compile(r"(?:(?:branch|tag)=[A-Za-z0-9][A-Za-z0-9._/+-]*(?:&public-udp=off)?|public-udp=off)")
 _SECRET_QUERY_PARAMETERS = {
     "access_token", "api_key", "apikey", "authorization", "client_secret",
     "credential", "key", "password", "refresh_token", "secret", "sig", "signature",
@@ -123,13 +125,16 @@ def _redact_url(match: re.Match[str]) -> str:
         elif url.hostname in {"discord.com", "discordapp.com"} and path.startswith("/api/webhooks/"):
             path = "/api/webhooks/[redacted]"
         port = url.port
-        if url.username is None and not url.fragment and parameters == safe_parameters and path == url.path:
+        fragment = url.fragment
+        if fragment and not _DEPLOY_SELECTOR.fullmatch(fragment):
+            fragment = "[redacted]"
+        if url.username is None and fragment == url.fragment and parameters == safe_parameters and path == url.path:
             return match[0]
         host = f"[{url.hostname}]" if ":" in url.hostname else url.hostname
         if port is not None:
             host += f":{port}"
         query = urllib.parse.urlencode(safe_parameters, safe="[]")
-        return urllib.parse.urlunsplit((url.scheme, host, path, query, "[redacted]" if url.fragment else ""))
+        return urllib.parse.urlunsplit((url.scheme, host, path, query, fragment))
     except ValueError:
         return "[invalid URL redacted]"
 

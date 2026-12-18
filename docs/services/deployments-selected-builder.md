@@ -91,6 +91,11 @@ on the target declare the same listener. Add `&public-udp=off` to the source of
 every deployment except the owner, then rerun with `--build-target-auto`. See
 [several deployments of one server](deployments.md#several-deployments-of-one-server).
 
+The builder parses the manifest again before building. An older Basaltwater on
+the builder can refuse a field or template that the controller accepts. The
+request then fails as `build_failed`, and its log gives the reason or, on older
+builders, is missing. Update Basaltwater on the builder, then retry.
+
 If setup cannot open a verified SSH connection, use the endpoint and reason
 in the error to check the workspace host pin, network access or key enrollment.
 The managed connection checks the selected private key locally first. If the

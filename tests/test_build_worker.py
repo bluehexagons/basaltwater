@@ -331,6 +331,31 @@ class BuildWorkerTests(unittest.TestCase):
         self.assertEqual(status["state"], "failed")
         self.assertNotIn("run", self.events)
 
+    def test_unsupported_manifest_leaves_an_actionable_log(self) -> None:
+        newer = manifest_data()
+        newer["components"][0]["future_field"] = True
+        request_id = "b" * 32
+        self.assertEqual(self._run()["state"], "succeeded")
+        self.request_id = request_id
+        self.request, self.snapshot = self.make_request_and_snapshot(
+            stored_manifest=json.dumps(newer).encode(), request_id=request_id,
+        )
+        self.stage_source(request_id, self.snapshot)
+        self.store.submit(self.request, owner=OWNER)
+        status = self._run(execute=lambda *_args, **_kwargs: self.fail("unsupported manifest launched"))
+        self.assertEqual((status["state"], status["reason"]), ("failed", "build_failed"))
+        log = self.logs / f"{request_id}.log"
+        self.assertEqual(log.stat().st_mode & 0o777, 0o600)
+        self.assertIn("unknown field(s): future_field", log.read_text())
+        self.assertIn("update Basaltwater on the builder", log.read_text())
+
+    def test_unwritable_refusal_log_keeps_the_confirmed_failure(self) -> None:
+        with patch.object(build_worker, "_check_request_policy", side_effect=ValueError("refused")), \
+             patch.object(build_worker, "_create_log", side_effect=OSError("full")):
+            status = self._run()
+        self.assertEqual(status["state"], "failed")
+        self.assertEqual(self.handle.release_calls, 1)
+
     def test_private_input_mode_platform_and_component_policy_fail_before_execution(self) -> None:
         self.stage_source(self.request_id, self.snapshot).chmod(0o644)
         status = self._run(execute=lambda *_args, **_kwargs: self.fail("unsafe input launched"))

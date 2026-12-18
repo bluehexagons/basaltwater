@@ -762,4 +762,7 @@ def run_build_setup(config: SetupConfig, *, apply_setup: Callable[..., int],
                     else:
                         print(f"  On the builder ({selected.config.host}), inspect the log with")
                         print(f"    sudo tail -n 12 /var/lib/basaltwater/build-host/logs/{build_failure.request_id}.log")
+                        print("  If that log is missing, the builder stopped before running the build. An older "
+                              "Basaltwater on the builder can refuse a manifest this controller accepts; "
+                              "update it, then retry.")
                 raise BuildSetupRecoveryRequired(journal, phase=phase, failure=failure) from None

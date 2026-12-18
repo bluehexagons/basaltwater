@@ -49,6 +49,7 @@ _HISTORY_NAME = os.path.basename(HISTORY_PATH)
 _HOME_NAME = os.path.relpath(BUILD_HOME, WORK_ROOT)
 _REQUEST_NAME = os.path.relpath(INPUT_PATH, WORK_ROOT)
 _HOME_TMP_NAME = "tmp"
+_MAX_REFUSAL_DETAIL = 2000
 
 
 class _KnownFailure(Exception):
@@ -371,6 +372,21 @@ def _create_log(root_fd: int, root_path: str, request_id: str) -> str:
     return os.path.join(root_path, name)
 
 
+def _log_manifest_refusal(root_fd: int, root_path: str, request_id: str, error: ValueError,
+                          limit: int) -> None:
+    """Explain a refused manifest, which stops before any build command can log."""
+    detail = " ".join("".join(char if char.isprintable() else " " for char in str(error)).split())
+    message = ("The builder refused the committed basaltwater.json before building.\n"
+               f"{detail[:_MAX_REFUSAL_DETAIL]}\n"
+               "If the controller accepted this manifest, update Basaltwater on the builder and retry.\n")
+    try:
+        with open(_create_log(root_fd, root_path, request_id), "ab") as stream:
+            stream.write(message.encode("utf-8", "replace")[:limit])
+    except OSError:
+        # The refusal is already a confirmed failure. Do not make it uncertain.
+        pass
+
+
 def _verify_artifact(root_fd: int, request_id: str, value: object, limit: int) -> dict[str, Any]:
     if not isinstance(value, dict) or set(value) != {"sha256", "size", "descriptor"}:
         raise RuntimeError("Build artifact publication returned an invalid identity")
@@ -531,7 +547,8 @@ def run_next(
                         manifest = _read_committed_manifest(checkout, job["source"]["manifest_sha256"])
                         validated = validate_manifest_request(manifest, job)
                         _check_request_policy(validated, manifest)
-                    except ValueError:
+                    except ValueError as error:
+                        _log_manifest_refusal(log_fd, log_root, request_id, error, job["limits"]["log_bytes"])
                         raise _KnownFailure from None
                     _ready_toolchains(manifest, first_observation, source_path=checkout)
                     if _cancel_requested(store, request_id, owner, cancelled):
