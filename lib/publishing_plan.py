@@ -135,7 +135,7 @@ def _project_tracks(plan: dict) -> list[dict]:
                     raise RolloutError("Use a Steam beta branch for Testing.")
                 result["Testing", edition]["steam"] = {**steam_config, "branch": item["testing_branch"]}
                 if not result["Testing", edition]["itch"]:
-                    # Without a restricted page, itch.io goes first and is checked before Steam Testing.
+                    # Without a restricted page, the public itch.io page gets its own step.
                     result["itch.io", edition]["itch"], result["Default", edition]["itch"] = result["Default", edition]["itch"], []
     return [track for track in result.values() if track["itch"] or track.get("steam")]
 
@@ -307,7 +307,7 @@ def review_plan(manager: Publishing, group: dict, tracks: list[dict], tools: fro
         if expected and expected != review:
             raise RolloutError("The repository plan or VM settings changed. Review the current plan before applying it.")
 
-        # Channels can move from Default to the track that publishes itch.io first.
+        # Channels can move from Default to the track for the itch.io step.
         itch_first = {existing["butler", channel["target"]]["id"] for track in tracks if not track["steam"]
                       for channel in track["itch"] if ("butler", channel["target"]) in existing}
         if not expected:

@@ -15,14 +15,14 @@ def _action(group, item, primary=False):
     from common.service_tools.web_panel_publishing_rollouts import rollout_href
     from common.service_tools.web_panel_publishing_workflow import href
 
-    url = href(group, item["workspace"]) if item["workspace"] else rollout_href(item["id"])
-    label = "Open review" if item["complete"] or item["changed"] or item.get("replaced") else "Resume release"
+    url = href(group, item["workspace"], stage=item["stage"]) if item["workspace"] else rollout_href(item["id"])
+    label = "Open review" if item["complete"] or item["changed"] else "Resume release"
     if item.get("browser") and item["complete"] and not item["changed"]:
         label = "Finish browser setup"
         url += "#browser-" + item["browser"]
     elif item["promote"] and primary:
         label = "Continue to " + STAGES[item["next"]]
-        url += "#promote"
+        url += "#next-step"
     style = "primary" if primary else "secondary"
     return f'<a class="publishing-button {style}" href="{_escape(url)}">{label}</a>'
 
@@ -175,7 +175,7 @@ def stage_cards(tracks, projects, info, *, secure):
                     held = info.get("previous", {}).get(track["id"])
                     body += ('<li>Previous release · ' + _escape(kept) + '<div class="publishing-muted">' +
                              (_escape(held.get("version", "Earlier build")) + " · BuildID " + _escape(held["build_id"])
-                              if held and held["branch"] == kept else "Recorded at the next Default switch") + '</div></li>')
+                              if held and held["branch"] == kept else "No build recorded") + '</div></li>')
                 if provider == "steamcmd" and track.get("version_branch"):
                     lines = info.get("version_lines", {}).get(track["id"], {})
                     history = "".join('<li>' + _escape(name) + ' · BuildID ' + _escape(build.receipt or "unknown") + '</li>'
@@ -199,7 +199,7 @@ def history_row(group, item, *, title="", secure=True):
     stage = STAGES.get(item["stage"], "Track")
     actions = _action(group, item, primary=bool(title and item["promote"])) if secure or not item["workspace"] else ""
     if secure and item["workspace"] and (
-            item.get("replaced") or item["complete"] and item["stage"] != "testing" and not item["promote"]) and not title:
+            item["complete"] and not item["promote"]) and not title:
         url = href(group, tag=item["tag"], scope=item["scope"])
         actions += '<a href="' + _escape(url) + '">Review this version</a>'
     return ('<article class="publishing-list-row"><div><h3>' + name + _escape(item["tag"]) + '</h3><p>' +

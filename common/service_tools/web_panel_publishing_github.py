@@ -256,7 +256,7 @@ def render_destination(state, page_style: str, group: dict, service: str, values
                                       *(("itch.io", "Demo itch.io") if service == "butler" else ())]))
     track = (_hidden("track_id", track_id) + _hidden("revision", digest(fixed)) if fixed else
              _input("track", "Release track", track_name, suggestions="publishing-track-names",
-                    hint="Use itch.io to publish there before Steam. Use Default to publish to both together." if before_steam else
+                    hint="Use itch.io to give it its own step. Use Default to publish it together with Steam." if before_steam else
                          "Choose an existing track or enter a new name.") +
              _select("edition", "Edition", list(EDITIONS.items()), optional=True,
                      empty_label="Use the track’s edition (Full game for new tracks)", selected=values.get("edition", "")))

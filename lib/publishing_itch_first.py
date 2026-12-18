@@ -1,4 +1,4 @@
-"""Add an itch.io stage ahead of Steam to a project that already publishes there."""
+"""Give itch.io its own step in a project that already publishes there."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ def _has_channels(track: dict) -> bool:
 
 
 def itch_first_options(group: dict, tracks: list[dict], projects: dict[str, dict], scope: str = "all") -> dict[str, dict]:
-    """Find, for each edition, the itch.io channels that could be published and checked before Steam.
+    """Find, for each edition, the itch.io channels that could have their own step, apart from Steam.
 
     `track` is the saved track that holds the channels now. Without one, the
     channels are destinations that no release uses yet and the operator picks them.

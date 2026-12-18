@@ -72,8 +72,9 @@ Use the project's intended Steam branch names and confirm who can see
 Testing. Use `--unwrap` only if each archive has one outer directory.
 Review the normalized destinations and repeat without `--dry-run` to create
 the plan. Combine both storefronts in one command. With `--testing-branch`
-and no `--testing-itch`, each release goes to the public itch.io page first,
-then Steam Testing, then Default. Repeat `--channel` for desktop downloads. For demos, edit the
+and no `--testing-itch`, the public itch.io page gets its own release step.
+The panel lists itch.io, Testing and Default as a suggested order, and each
+step can run on its own. Repeat `--channel` for desktop downloads. For demos, edit the
 [version 2 plan](https://github.com/bluehexagons/basaltwater/blob/main/docs/workstations/game-publishing.md#keep-publishing-mappings-in-the-repository).
 The root manifest's `publishing.languages` configures public communications
 only. A GitHub publishing plan can stand alone.
@@ -86,8 +87,8 @@ Use the project's tag and repository-relative output directory. Add
 `--checksums SHA256SUMS` if that directory contains a trusted SHA-256 list.
 Check `ok` and the resolved `release_assets` for each stage and depot. For
 future lines outside `stable_line`, rehearse with `--testing-only`. Repeat
-without it before promotion. Record the version branch together with
-Testing and keep the tested Steam BuildID for Default. Verify the branch exists in Steamworks.
+without it before promotion. The version branch, Testing and Default share
+one Steam BuildID and are recorded separately. Verify the branch exists in Steamworks.
 Inspect the packaged output and confirm
 browser exports have a lowercase `index.html` at the prepared root. Check
 relative asset paths and test browser play. For other Git hosts follow the

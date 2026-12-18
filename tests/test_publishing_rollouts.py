@@ -13,8 +13,8 @@ from lib.publishing_auth import credential_paths
 from lib.publishing_preparation import queue_preparation, work_preparations
 from lib.publishing_rollouts import (
     RolloutError, approve_rollout, confirm_previous, confirm_steam, import_github_group, link_github_destination, project_organization,
-    ready_to_approve, retry_rollout_preparation,
-    review_token, rollout_details, save_group, save_track, start_rollout, steam_ready,
+    ready_uploads, retry_rollout_preparation,
+    review_token, rollout_complete, rollout_details, save_group, save_track, start_rollout, steam_ready,
 )
 from lib.publishing_store import digest
 from lib.publishing_worker import work
@@ -150,15 +150,15 @@ class RolloutTests(unittest.TestCase):
         self.assertEqual(self.start()["id"], rollout["id"])
         work_preparations(self.manager)
         details = self.read(rollout)
-        self.assertFalse(ready_to_approve(details))
+        self.assertEqual({item["member"]["project"] for item in ready_uploads(details)}, {"steam", "test"})
         with self.assertRaisesRegex(RolloutError, "blocked destination"):
-            approve_rollout(self.manager, rollout["id"], review_token(details), "operator", self.tools)
+            approve_rollout(self.manager, rollout["id"], review_token(details), "operator", self.tools, only={"steam", "linux"})
         self.assertEqual(self.manager.status(include_tools=False)["runs"], [])
         self.prepare("linux", "v1")
         retry_rollout_preparation(self.manager, rollout["id"], "linux", self.tools)
         work_preparations(self.manager)
         details = self.read(rollout)
-        self.assertTrue(ready_to_approve(details))
+        self.assertEqual(len(ready_uploads(details)), 3)
         approve_rollout(self.manager, rollout["id"], review_token(details), "operator", self.tools)
         self.assertFalse(steam_ready(self.read(rollout)))
         self.finish_uploads(rollout)
@@ -173,10 +173,8 @@ class RolloutTests(unittest.TestCase):
         work_preparations(self.manager)
         approve_rollout(self.manager, second["id"], review_token(self.read(second)), "operator", self.tools)
         self.finish_uploads(second)
-        with self.assertRaisesRegex(RolloutError, "onto previous"):
-            confirm_steam(self.manager, second["id"], "42", "operator")
-        confirm_previous(self.manager, second["id"], "41", "operator")
         stable = confirm_steam(self.manager, second["id"], "42", "operator")
+        self.assertEqual(confirm_previous(self.manager, second["id"], "41", "operator")["branch"], "previous")
         self.assertEqual((stable["branch"], stable["run"]), ("default", beta["run"]))
         self.assertEqual(confirm_steam(self.manager, second["id"], "42", "operator")["id"], stable["id"])
         runs = self.manager.status(include_tools=False)["runs"]
@@ -204,17 +202,18 @@ class RolloutTests(unittest.TestCase):
             self.prepare(key, "v2")
         second = self.start(version="v2")
         work_preparations(self.manager)
-        self.assertFalse(ready_to_approve(self.read(second)))
+        self.assertEqual(ready_uploads(self.read(second)), [])
         self.finish_uploads(first)
         details = self.read(second)
-        self.assertTrue(ready_to_approve(details))
+        self.assertEqual(len(ready_uploads(details)), 3)
         self.assertEqual({run["build_id"] for run in self.manager.status(include_tools=False)["runs"]}, {"v1"})
         approved = approve_rollout(self.manager, second["id"], review_token(details), "operator", self.tools)
         second_runs = {item["project"]: item["run"] for item in approved["members"]}
         self.assertEqual(second_runs["steam"], first_runs["steam"])
         self.assertNotEqual(second_runs["test"], first_runs["test"])
         self.assertNotEqual(second_runs["linux"], first_runs["linux"])
-        self.assertFalse(steam_ready(self.read(second)))
+        self.assertTrue(steam_ready(self.read(second)))
+        self.assertFalse(rollout_complete(self.read(second)))
 
         identity = credential_paths("butler", self.home)
         identity.write_text("disposable test credential")
@@ -230,13 +229,14 @@ class RolloutTests(unittest.TestCase):
         self.assertTrue(all(call.args[2][-2:] == ["--userversion", "v2"] for call in execute.call_args_list))
         self.assertTrue(all("--if-changed" not in call.args[2] for call in execute.call_args_list))
 
-    def test_pending_and_failed_itch_processing_hold_the_steam_switch(self):
+    def test_itch_processing_holds_up_the_rollout_but_not_the_steam_switch(self):
         for key in ("steam", "test", "linux"):
             self.prepare(key, "v1")
         rollout = self.start()
         work_preparations(self.manager)
         approved = approve_rollout(self.manager, rollout["id"], review_token(self.read(rollout)), "operator", self.tools)
         self.finish_uploads(rollout)
+        confirm_steam(self.manager, rollout["id"], "42", "operator")
         test_run = next(item["run"] for item in approved["members"] if item["project"] == "test")
         for check, observation, head in (
             ("queued", "current", "43"), ("observed", "failed", "40"),
@@ -249,12 +249,9 @@ class RolloutTests(unittest.TestCase):
                     run.update(itch_check={"state": check, "automatic_ended": check != "queued"},
                                itch_observation={"result": observation, "head_build_id": head})
                     self.manager.store.put(db, "runs", run)
-                ready = check == "observed" and (observation == "current" or not head)
-                self.assertEqual(steam_ready(self.read(rollout)), ready)
-                if not ready:
-                    with self.assertRaisesRegex(RolloutError, "itch.io processing checks"):
-                        confirm_steam(self.manager, rollout["id"], "42", "operator")
-        self.assertTrue(steam_ready(self.read(rollout)))
+                details = self.read(rollout)
+                self.assertTrue(steam_ready(details))
+                self.assertEqual(rollout_complete(details), check == "observed" and observation in {"current", "not-reported"})
         save_track(self.manager, self.group["id"], "Testing", "steam", "preview", ["test", "linux"],
                    track_id=self.track["id"], expected=digest(self.track))
         self.assertFalse(steam_ready(self.read(rollout)))

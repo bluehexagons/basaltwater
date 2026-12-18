@@ -12,8 +12,8 @@ def version_fields(values: dict, suffix: str = "") -> str:
     name = "version_branch" + suffix
     stable = "stable_line" + suffix
     choices = [(pattern, pattern.format(major=1, minor=2)) for pattern in VERSION_BRANCHES]
-    content = ('<p>Keep one playable branch per major and minor version. With Testing set up, each new build goes to this '
-               'branch and Testing together. Without Testing, it goes here before Default. Older lines stay untouched.</p>' +
+    content = ('<p>Keep one playable branch per major and minor version. With Testing set up, this branch is '
+               'listed beside Testing. Without Testing, it is listed beside Default. Older lines stay untouched.</p>' +
                _select(name, "Version branch for v1.2.3", choices, optional=True, selected=values.get(name, ""),
                        empty_label="Off") +
                _input(stable, "Limit Default to one version line", values.get(stable, ""), required=False,
@@ -23,7 +23,7 @@ def version_fields(values: dict, suffix: str = "") -> str:
 
 def previous_field(track: dict) -> str:
     return _input("previous_branch", "Branch for the previous release", previous_branch({"branch": "default", **track}),
-                  required=False, hint="Before each Default switch, the build it replaces goes here so players can go back. "
+                  required=False, hint="Keeps the build that a new Default release replaces, so players can go back. "
                                        "Create the branch in Steamworks once. Clear this field to turn it off.")
 
 
@@ -33,14 +33,16 @@ def previous_instructions(details: dict, branch: str) -> str:
     link = ('<a target="_blank" rel="noopener noreferrer" href="https://partner.steamgames.com/apps/builds/' +
             _escape(steam["member"]["target"]) + '">Steamworks</a>')
     current = details.get("on_default")
+    switched = bool(details["release"])
     if current and current.receipt:
-        build = "BuildID <strong><code>" + _escape(current.receipt) + "</code></strong>" + (
+        which = "BuildID <strong><code>" + _escape(current.receipt) + "</code></strong>" + (
             " (" + _escape(current.version) + ")" if current.version else "")
-        which = build + ", the last recorded Default build,"
+        which += ", which this release replaced on Default," if switched else ", the last recorded Default build,"
     else:
-        which = "the BuildID that is on Default now"
-    return ("<p><strong>First, keep the release that Default has now.</strong> In " + link + ", set " + which + " live on <strong>" +
-            _escape(branch) + "</strong>. Players can return to it if the new release has a problem. Default doesn’t change yet.</p>")
+        which = "the BuildID that was on Default before this release" if switched else "the BuildID that is on Default now"
+    return ("<p>In " + link + ", set " + which + " live on <strong>" + _escape(branch) +
+            "</strong>. Players can return to it if the new release has a problem." +
+            ("" if switched else " Default doesn’t change.") + "</p>")
 
 
 def previous_recorded(details: dict) -> str:
@@ -82,8 +84,11 @@ def branch_inventory(manager, proposal: dict) -> str:
         names = {"public": "Default"}
         if "testing" in stages:
             names[stages["testing"]["branch"]] = "Testing"
-        if live.get("version_branch") and not proposal["default_error"]:
-            names[version_target(live, proposal["tag"])] = "Version line for " + proposal["tag"]
+        if live.get("version_branch"):
+            try:
+                names[version_target(live, proposal["tag"])] = "Version line for " + proposal["tag"]
+            except ValueError:
+                pass  # The project keeps this version off Default, so it has no line of its own here.
         if kept := previous_branch(live):
             names[kept] = "Previous release"
         link = ('<a href="https://partner.steamgames.com/apps/builds/' + _escape(app) +

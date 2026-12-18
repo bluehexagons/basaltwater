@@ -52,7 +52,7 @@ def _source(location: str, folder: str) -> dict:
 def git_project_stages(targets: list[str], app: str, beta: str) -> list[tuple[str, str, str]]:
     """List each track with its itch.io target and Steam branch.
 
-    Without a restricted page, itch.io goes first and is checked before Steam Testing.
+    Without a restricted page, the public itch.io page gets its own step.
     """
     testing, live = targets
     first = live if beta and not testing else ""

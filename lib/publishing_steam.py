@@ -166,23 +166,19 @@ def testing_branches(publishing: Publishing, app_id: str) -> list[tuple[str, str
             for name, details in sorted(choices.items()) if not details["default"]]
 
 
-def verify_live_build(publishing: Publishing, app_id: str, branch: str, build_id: str, *,
-                      holding: dict[str, str] | None = None) -> bool:
-    """Check a switch, and the builds other branches must hold, against one read-only Steamworks response."""
+def verify_live_build(publishing: Publishing, app_id: str, branch: str, build_id: str) -> bool:
+    """Check a switch against one read-only Steamworks response."""
     target(build_id, "steamcmd")
     name = "public" if branch == "default" else beta_branch(branch)
-    holding = {beta_branch(other): target(held, "steamcmd") for other, held in (holding or {}).items()}
-    observed = app_branches(publishing, app_id)
-    for other, held in holding.items():
-        prior = observed.get(other)
-        if not prior or prior["default"] or prior["build_id"] != held:
-            return False
-    selected = observed.get(name)
+    selected = app_branches(publishing, app_id).get(name)
     return bool(selected and selected["default"] == (branch == "default") and selected["build_id"] == build_id)
 
 
-def previous_build(publishing: Publishing, app_id: str, branch: str, build_id: str) -> str:
-    """Return the earlier Default build that `branch` already keeps, or nothing when Default has no build yet."""
+def previous_build(publishing: Publishing, app_id: str, branch: str, build_id: str, replaced: str = "") -> str:
+    """Return the earlier Default build that `branch` already keeps, or nothing when Default has no build yet.
+
+    `replaced` names the build that was on Default, when the switch to `build_id` is already recorded.
+    """
     target(build_id, "steamcmd")
     beta_branch(branch)
     observed = app_branches(publishing, app_id)
@@ -190,14 +186,16 @@ def previous_build(publishing: Publishing, app_id: str, branch: str, build_id: s
     kept = observed.get(branch, {}).get("build_id", "0")
     if live == "0":
         return ""
-    if live == build_id:
+    if live == build_id and not replaced:
         # Default was switched first. Any other build on the branch is the only earlier one Steam reports.
         if kept in {"0", build_id}:
             raise PreviousBuildMismatch(f"Default already has the new build, but {branch} does not hold an earlier one.")
         return kept
-    if kept != live:
+    wanted = replaced or live
+    if kept != wanted:
         holds = f"holds BuildID {kept}" if kept != "0" else "has no build" if branch in observed else "does not exist yet"
-        raise PreviousBuildMismatch(f"Default holds BuildID {live}, but {branch} {holds}. Set {branch} to {live} in Steamworks, then check again.")
+        default = f"This release replaced BuildID {wanted} on Default" if replaced else f"Default holds BuildID {wanted}"
+        raise PreviousBuildMismatch(f"{default}, but {branch} {holds}. Set {branch} to {wanted} in Steamworks, then check again.")
     return kept
 
 

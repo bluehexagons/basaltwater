@@ -108,7 +108,7 @@ def initialize_publishing(repository: str, *, itch: str | None, testing_itch: st
         options = " and ".join(flag for flag, enabled in (("--testing-itch", itch), ("--testing-branch", steam_app)) if enabled)
         guidance.insert(0, f"Default only. Supply {options} to add Testing.")
     elif itch is not None and testing_itch is None:
-        guidance.insert(0, "Releases go to itch.io first, then Steam Testing, then Default. Supply --testing-itch to test on a restricted page instead.")
+        guidance.insert(0, "Releases have separate itch.io, Steam Testing and Default steps, which you can run in any order. Supply --testing-itch to test on a restricted page instead.")
     return {"status": "preview" if dry_run else "created", "path": str(destination),
             "publishing_plan": plan, "guidance": guidance}
 
@@ -192,12 +192,12 @@ def check_publishing(root: Path, tag: str | None, assets_dir: str | None,
             try:
                 rollback = version_target(steam, tag) if tag else rollback
                 guidance.append(f"Steam App {steam['app']} · Record the same BuildID on {rollback} " +
-                                ("together with Testing." if steam["app"] in tested_apps else "before Default."))
+                                ("beside Testing." if steam["app"] in tested_apps else "beside Default."))
             except ValueError as exc:
                 issues.append(str(exc))
                 rollback = ""
         if kept := previous_branch(steam):
-            guidance.append(f"Steam App {steam['app']} · Put the current Default build on {kept} before switching Default.")
+            guidance.append(f"Steam App {steam['app']} · The build that Default has now can stay on {kept}.")
         stage = _plan_stage(track)
         edition = track["edition"]
         if stage:

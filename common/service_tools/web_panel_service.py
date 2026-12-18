@@ -1179,7 +1179,7 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             if not self._require_https_operator() or not self._secure_publishing_discovery():
                 return
             try:
-                group, workspace, tag, scope = publishing_workflow.parse_query(parsed.query)
+                group, workspace, tag, scope, stage = publishing_workflow.parse_query(parsed.query)
                 if path == publishing_workflow.STATUS_PATH and not workspace:
                     raise ValueError("Choose a prepared release")
             except ValueError:
@@ -1188,7 +1188,7 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             if not self.state.status.requests.acquire(blocking=False):
                 raise status_model.StatusBusy
             try:
-                body = publishing_workflow.render_request(self.state, _PAGE_STYLE, group, workspace, tag, scope,
+                body = publishing_workflow.render_request(self.state, _PAGE_STYLE, group, workspace, tag, scope, stage,
                                                            fragment=path == publishing_workflow.STATUS_PATH)
             except (OSError, RuntimeError, ValueError):
                 self._send(HTTPStatus.UNPROCESSABLE_ENTITY, "Open the release from its publishing project and try again.\n", "text/plain")

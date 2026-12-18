@@ -15,7 +15,7 @@ from lib.publishing_build_status import BuildSource, project_build_sources
 from lib.publishing_github import ReleaseImportError, published_release_archives, release_asset_name
 from lib.publishing_itch import allow_retry_from_panel, queue_check, rollout_channel_status, status_build_id
 from lib.publishing_platforms import itch_browser_channel
-from lib.publishing_playtest import PlaytestBuilds
+from lib.publishing_playtest import PlaytestBuilds, RecordedBuild
 from lib.publishing_preparation import _queue_preparation, queue_archive_restore, queue_rollout_preparation, remember_archive_selection
 from lib.publishing_store import PublishingBusy, digest, identifier, now, safe_text
 from lib.release_management import validate_release_tag
@@ -754,9 +754,15 @@ def _details(manager, db, rollout_id: str) -> dict:
     steam_release = _find(db, "releases", rollout["release"]) if rollout.get("release") else None
     details = {"rollout": rollout, "members": members, "changed": current != track or any(item["revised"] for item in members),
                "commit_mismatch": len(commits) > 1, "active": active, "release": steam_release, "version_release": version_release}
-    if rollout.get("previous_branch") and not rollout.get("previous") and not steam_release:
+    if rollout.get("previous_branch") and not rollout.get("previous"):
         app = next(item["target"] for item in rollout["members"] if item["project"] == track["steam"])
-        details["on_default"] = PlaytestBuilds(db).branches.get((app, "default"))
+        current = PlaytestBuilds(db).branches.get((app, "default"))
+        if steam_release:
+            # The branch follows the latest Default release, so an older one no longer sets it.
+            details["default_moved"] = bool(current and current.receipt != steam_release["build_id"])
+            replaced = rollout.get("replaced_build")
+            current = RecordedBuild(replaced["run"], replaced["build_id"], replaced["version"]) if replaced else None
+        details["on_default"] = current
     return details
 
 
@@ -771,7 +777,6 @@ def next_release_tracks(manager: Publishing, details: dict, tools: frozenset[str
     track = rollout["track"]
     if details["changed"] or details["commit_mismatch"]:
         return []
-    complete = not details["active"] and (not track["steam"] or details["release"]) and _uploads_ready(details)
     repositories = {item["project"]["github_repository"].lower() for item in details["members"]
                     if item["member"]["mode"] == "github"}
     if not repositories:
@@ -783,8 +788,6 @@ def next_release_tracks(manager: Publishing, details: dict, tools: frozenset[str
                 continue
             edition = candidate.get("edition", "full")
             other_edition = edition != track.get("edition", "full")
-            if not complete and not other_edition:
-                continue
             try:
                 _, projects, modes = _track_sources(db, candidate, tools, choose_archives=True)
                 sources = {item["github_repository"].lower() for item in projects if modes[item["id"]] == "github"}
@@ -799,7 +802,8 @@ def next_release_tracks(manager: Publishing, details: dict, tools: frozenset[str
 
 
 def review_token(details: dict) -> str:
-    reviewed = []
+    # A destination that stops being ready needs another look, even if the others are unchanged.
+    reviewed = [[item["member"]["project"] for item in ready_uploads(details)]]
     for item in details["members"]:
         artifact, run = item["artifact"], item["run"] or {}
         reviewed.append((artifact["id"], artifact["digest"], run.get("id"), run.get("state") in ACTIVE | SUCCESS, item.get("replace_run"))
@@ -807,25 +811,35 @@ def review_token(details: dict) -> str:
     return digest(reviewed)
 
 
-def ready_to_approve(details: dict) -> bool:
-    return (not (details["changed"] or details["commit_mismatch"])
-            and all(item["same_build"] and not item["block"] and (item["run"] or {}).get("state") not in UNCERTAIN
-                    for item in details["members"])
-            and (not details["rollout"].get("approved_by") or any(not item["run"] or
-                 item["run"]["state"] not in ACTIVE | SUCCESS for item in details["members"])))
+def ready_uploads(details: dict) -> list[dict]:
+    """List the destinations that can be approved now. Each one stands on its own."""
+    if details["changed"] or details["commit_mismatch"]:
+        return []
+    shared = bool(details["rollout"].get("workspace"))
+    ready = []
+    for item in details["members"]:
+        run = item["run"]
+        approved = run and item["member"].get("run") == run["id"] and run["state"] in ACTIVE | SUCCESS
+        if (item["same_build"] and not item["block"] and not approved and not (shared and item["web_entry"] == 0)
+                and (run or {}).get("state") not in UNCERTAIN):
+            ready.append(item)
+    return ready
 
 
 def approve_rollout(manager: Publishing, rollout_id: str, expected: str, principal: str,
-                    tools: frozenset[str], *, workspace: str = "", db=None) -> dict:
+                    tools: frozenset[str], *, only: set[str] | None = None, workspace: str = "", db=None) -> dict:
+    """Queue the reviewed uploads, or only the named destinations."""
     with (manager.store.transaction() if db is None else nullcontext(db)) as db:
         details = _details(manager, db, rollout_id)
         rollout = details["rollout"]
         if rollout.get("workspace", "") != workspace:
             raise RolloutError("Approve these uploads from the project’s shared release review.")
-        _available([item["project"] for item in details["members"]], tools)
-        if review_token(details) != expected or not ready_to_approve(details):
+        ready = ready_uploads(details)
+        chosen = [item for item in ready if only is None or item["member"]["project"] in only]
+        if review_token(details) != expected or not chosen or only is not None and len(chosen) != len(only):
             raise RolloutError("The reviewed rollout changed or has a blocked destination. Review it again before approving.")
-        for item in details["members"]:
+        _available([item["project"] for item in chosen], tools)
+        for item in chosen:
             run = item["run"]
             if not run or run["state"] not in ACTIVE | SUCCESS:
                 if previous := item.get("replace_run"):
@@ -905,53 +919,45 @@ def allow_rollout_itch_retry(manager: Publishing, rollout_id: str, run_id: str, 
             raise RolloutError(str(exc)) from None
 
 
-def _uploads_ready(details: dict, *, for_republication: bool = False) -> bool:
-    if details["changed"] or not details["rollout"].get("approved_by"):
+def _upload_finished(item: dict) -> bool:
+    """A later upload may have replaced this one. That does not undo it."""
+    run = item["run"]
+    if not run or run["id"] != item["member"].get("run") or run["state"] not in SUCCESS:
         return False
-    accepted = {"current", "unverified"}
-    if for_republication:
-        # A later release may already have replaced the old Butler upload.
-        # This exception only permits preparing a new review, never promotion.
-        accepted.add("different-build")
-    for item in details["members"]:
-        run = item["run"]
-        if not run or run["id"] != item["member"].get("run") or run["state"] not in SUCCESS:
-            return False
-        if item.get("superseded") and not for_republication:
-            return False
-        if item["member"]["provider"] == "butler" and rollout_channel_status(run) not in accepted:
-            return False
-        if item["member"]["provider"] == "steamcmd":
-            try:
-                target(run.get("receipt"), "steamcmd")
-            except ValueError:
-                return False
+    if item["member"]["provider"] == "butler":
+        return rollout_channel_status(run) in {"current", "unverified", "different-build"}
+    try:
+        target(run.get("receipt"), "steamcmd")
+    except ValueError:
+        return False
     return True
 
 
 def steam_ready(details: dict) -> bool:
-    return bool(details["rollout"]["track"]["steam"] and not details["commit_mismatch"] and _uploads_ready(details))
+    """Steam branches only wait for the Steam upload, whatever the itch.io channels are doing."""
+    steam = details["rollout"]["track"]["steam"]
+    return bool(steam and not details["changed"] and not details["commit_mismatch"] and any(
+        item["member"]["project"] == steam and _upload_finished(item) for item in details["members"]))
 
 
 def rollout_complete(details: dict) -> bool:
-    return (not details["active"] and not details["commit_mismatch"] and _uploads_ready(details)
+    return (not details["active"] and not details["changed"] and not details["commit_mismatch"]
+            and all(_upload_finished(item) for item in details["members"])
             and (not details["rollout"]["track"]["steam"] or bool(details["release"]))
             and (not details["rollout"].get("version_branch") or bool(details["version_release"])))
 
 
-def replaced_uploads(details: list[dict]) -> bool:
-    """A replaced channel can prevent the Steam switch that would finish this stage."""
-    return all(not item["active"] and not item["commit_mismatch"] and _uploads_ready(item, for_republication=True)
-               for item in details) and any(
-        member.get("superseded") or
-        member["member"]["provider"] == "butler" and rollout_channel_status(member["run"]) == "different-build"
-        for item in details for member in item["members"])
+def replaced_uploads(details: list[dict]) -> list[str]:
+    """Name the destinations that now have a different build than the one this rollout put there."""
+    return [item["member"]["target"] for rollout in details for item in rollout["members"] if _upload_finished(item) and (
+        item.get("superseded") or
+        item["member"]["provider"] == "butler" and rollout_channel_status(item["run"]) == "different-build")]
 
 
 def pending_previous_branch(details: dict) -> str:
-    """Name the branch that still needs the build Default is about to lose."""
+    """Name the branch that can still keep the build this release replaces on Default."""
     rollout = details["rollout"]
-    if not rollout.get("previous_branch") or rollout.get("previous") or details["release"]:
+    if not rollout.get("previous_branch") or rollout.get("previous") or details.get("default_moved"):
         return ""
     steam = next(item for item in details["members"] if item["member"]["project"] == rollout["track"]["steam"])
     current = details.get("on_default")
@@ -962,13 +968,11 @@ def pending_previous_branch(details: dict) -> str:
 
 
 def pending_steam_branches(details: dict) -> list[str]:
-    """Branches to set live now. Testing and its version line go together; Default waits for its version line."""
+    """Branches that can still be set live with this build, in any order."""
     rollout = details["rollout"]
-    version = "" if details.get("version_release") else rollout.get("version_branch", "")
+    version = "" if details["version_release"] else rollout.get("version_branch", "")
     branch = "" if details["release"] else rollout["track"]["branch"]
-    if branch == "default" and version:
-        return [version]
-    return [name for name in (branch, version) if name]
+    return [name for name in (version, branch) if name] if branch == "default" else [name for name in (branch, version) if name]
 
 
 def confirm_previous(manager: Publishing, rollout_id: str, build_id: str, principal: str, *, checked: bool = False,
@@ -987,7 +991,7 @@ def confirm_previous(manager: Publishing, rollout_id: str, build_id: str, princi
         if not branch:
             raise RolloutError("This release has no previous-release branch left to record.")
         if not steam_ready(details):
-            raise RolloutError("Finish the rollout’s uploads before recording the previous release.")
+            raise RolloutError("Finish the Steam upload before recording the previous release.")
         if build_id:
             try:
                 target(build_id, "steamcmd")
@@ -1019,23 +1023,15 @@ def confirm_steam(manager: Publishing, rollout_id: str, build_id: str, principal
             if details[field]["build_id"] != build_id:
                 raise RolloutError("Enter the exact BuildID shown for this rollout.")
             return details[field]
-        if not version_branch and rollout.get("version_branch") and track["branch"] == "default":
-            prior = details["version_release"]
-            if not prior or prior["build_id"] != build_id:
-                raise RolloutError("Record this same Steam BuildID on the version branch before Default.")
-        if not version_branch and (kept := pending_previous_branch(details)):
-            raise RolloutError(f"Put the build that is on Default now onto {kept} and record it before the Default switch.")
         steam = next((item for item in details["members"] if item["member"]["project"] == track["steam"]), None)
         run = steam["run"] if steam else None
         if not steam_ready(details):
-            raise RolloutError("Finish the rollout’s uploads and itch.io processing checks before recording the Steam switch.")
+            raise RolloutError("Finish the Steam upload before recording the switch.")
         if not run or run.get("receipt") != build_id:
             raise RolloutError("Check the live branch in Steamworks and enter the exact BuildID uploaded for this rollout.")
-        if details["changed"]:
-            raise RolloutError("Track settings changed. Review the release again.")
-        if not version_branch and rollout.get("version_branch") and track["branch"] == "default":
-            if PlaytestBuilds(db).changed(steam["member"], run, details["version_release"]):
-                raise RolloutError("A different build is now recorded on the version branch. Review it before Default.")
+        if not version_branch and rollout.get("previous_branch") and (before := details.get("on_default")):
+            # Keep this for the previous-release branch, which can be set after Default.
+            rollout["replaced_build"] = {"run": before.run, "build_id": before.receipt, "version": before.version}
         release = manager.steamworks_handoff(db, run, version_branch or track["branch"], project=steam["project"])
         release.update(state="operator-confirmed", confirmed_at=now(), confirmed_by=safe_text(principal, limit=80))
         if checked:

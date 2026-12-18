@@ -8,7 +8,7 @@ from lib.publishing_branches import version_lines
 from lib.publishing_browser_play import browser_setups
 from lib.publishing_itch import rollout_channel_status
 from lib.publishing_playtest import PlaytestBuilds
-from lib.publishing_release_workflow import _stage, changed_stages, current_stage, next_stage
+from lib.publishing_release_workflow import STAGES, _stage, changed_stages, default_issue, next_stage, open_stage, release_finished, started_stages
 from lib.publishing_rollouts import ACTIVE, SUCCESS, _find
 
 
@@ -48,8 +48,6 @@ def _summary(db, rollout, tracks, setups, builds):
     for member in rollout["members"]:
         run = _find(db, "runs", member["run"]) if member.get("run") else None
         status, when = _observation(db, member, run, switch, builds if rollout.get("workspace") else None)
-        if status == "Past release" and stage == "testing":
-            status = "Testing build changed"
         setup = setups.get(member["target"]) if when else None
         # Rechecking an old receipt must not move it ahead of a newer upload.
         checked = run.get("itch_observation", {}).get("at") if status == "Verified" and member["provider"] == "butler" else None
@@ -57,12 +55,12 @@ def _summary(db, rollout, tracks, setups, builds):
                                  browser=setup if setup and setup["run"] == member.get("run") else None))
     states = {item["status"] for item in observations}
     status = next((key for key in ("Needs attention", "Preparing", "Uploading", "Processing", "Review files",
-                                   "Switch Steam branch", "Replaced on itch.io", "Testing build changed", "Past release", "Recorded", "Verified")
+                                   "Switch Steam branch", "Replaced on itch.io", "Past release", "Recorded", "Verified")
                    if key in states), "Needs attention")
     pending = next((item["browser"]["run"] for item in observations if item["browser"] and not item["browser"]["confirmed"]), "")
     return dict(id=rollout["id"], track=track, stage=stage, tag=rollout["version"], created=rollout["created"], browser=pending,
                 changed=tracks.get(track["id"]) != track, status=status, targets=observations,
-                complete=status in {"Recorded", "Verified", "Past release"}, workspace=rollout.get("workspace"))
+                complete=status in {"Recorded", "Verified", "Past release", "Replaced on itch.io"}, workspace=rollout.get("workspace"))
 
 
 def dashboard(manager, group_id: str = "", *, setups=None) -> dict:
@@ -98,44 +96,38 @@ def dashboard(manager, group_id: str = "", *, setups=None) -> dict:
                         if target["when"] > project["recorded"].get(slot, {}).get("when", 0):
                             project["recorded"][slot] = {**target, "tag": item["tag"]}
             if not item["workspace"]:
-                project["history"].append(dict(item, label=item["track"]["name"], tracks=[item], promote=False))
+                project["history"].append(dict(item, label=item["track"]["name"], tracks=[item], promote=False, active=item["created"]))
                 continue
             if item["workspace"] in project.setdefault("reviews", {}):
                 continue
             workspace = _find(db, "publishing_workspaces", item["workspace"])
             if not workspace:
                 continue
-            stage = current_stage(workspace)
+            steps = {}
+            for stage in started_stages(workspace):
+                entries = [summarize(rid) for rid in workspace["rollouts"][stage]]
+                steps[stage] = {"tracks": entries, "complete": all(entry["complete"] for entry in entries)}
+            stage = open_stage(steps)
+            current, complete = steps[stage]["tracks"], steps[stage]["complete"]
+            outdated = changed_stages(db, workspace, tracks, sources)
             following = next_stage(workspace["plan"], stage)
-            current = [summarize(rid) for rid in workspace["rollouts"][stage]]
-            if stage == "itch" and following:
-                # A newer upload replaced the build that still has to be checked here.
-                current = [dict(entry, status="Replaced on itch.io", complete=False,
-                                targets=[dict(target, status="Replaced on itch.io") if target["status"] == "Past release" else target
-                                         for target in entry["targets"]])
-                           if any(target["status"] == "Past release" for target in entry["targets"]) else entry for entry in current]
-            complete = all(entry["complete"] for entry in current)
-            statuses = {target["status"] for entry in current for target in entry["targets"]}
-            replacements = {"Replaced on itch.io", "Testing build changed"}
-            replaced = bool(statuses & replacements) and statuses <= replacements | {
-                "Recorded", "Verified", "Past release", "Switch Steam branch"}
-            changed = bool(changed_stages(db, workspace, tracks, sources))
-            promote = (complete and not changed and bool(following)
-                       and not (following == "live" and workspace.get("default_error")))
-            historical = complete and "Past release" in statuses
-            browser = "" if historical else next((entry["browser"] for entry in current if entry["browser"]), "")
-            if promote:
-                status = "Ready to playtest" if stage == "testing" else "Check itch.io"
-            elif complete and not historical and stage == "testing":
-                status = "Testing only"
-            elif complete:
-                status = "Past release" if historical else "Complete"
-            elif replaced:
-                status = "Testing build changed" if "Testing build changed" in statuses else "Replaced on itch.io"
-            else:
+            if following in steps or following in outdated or following == "live" and default_issue(workspace, tracks):
+                following = ""
+            replaced = complete and any(target["status"] in {"Past release", "Replaced on itch.io"}
+                                        for entry in current for target in entry["targets"])
+            browser = "" if replaced else next((entry["browser"] for entry in current if entry["browser"]), "")
+            if not complete:
                 status = next(entry["status"] for entry in current if not entry["complete"])
+            elif replaced:
+                status = "Past release"
+            elif release_finished(workspace["plan"], {key for key, step in steps.items() if step["complete"]}):
+                status = "Complete"
+            else:
+                status = STAGES[stage] + " done"
             review = dict(workspace, workspace=workspace["id"], stage=stage, next=following, tracks=current,
-                          promote=promote, changed=changed, complete=complete, replaced=replaced, browser=browser, status=status)
+                          promote=complete and not replaced and stage not in outdated and bool(following),
+                          changed=stage in outdated, complete=complete, replaced=replaced, browser=browser, status=status,
+                          active=max(entry["created"] for step in steps.values() for entry in step["tracks"]))
             project["reviews"][workspace["id"]] = review
             project["history"].append(review)
         for track in tracks.values():
@@ -152,7 +144,7 @@ def dashboard(manager, group_id: str = "", *, setups=None) -> dict:
             for item in project["history"]:
                 if item["complete"] and item["browser"]:
                     item["status"] = "Browser setup pending"
-            project["history"].sort(key=lambda item: item.get("tested_at", item["created"]), reverse=True)
+            project["history"].sort(key=lambda item: item["active"], reverse=True)
         for watch in manager.store.records(db, "publishing_watches"):
             if not group_id or group_id == watch["id"]:
                 results.setdefault(watch["id"], {})["watch"] = watch

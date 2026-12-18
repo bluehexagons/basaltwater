@@ -106,7 +106,7 @@ def _storefront_fields(values: dict, tools: frozenset[str], *, games=(), apps=()
         if games:
             itch += '<span role="status" class="publishing-muted">Type in a project field to see your itch.io projects.</span>'
         itch += '</div>'
-        html += _panel("itch.io", '<p>Uploads to your public page reach players right away. Without a testing project, releases go to itch.io first, so you can check them there before Steam. To test privately, add a second page and restrict it on itch.io.</p><div class="publishing-form publishing-setup-fields">' + itch + "</div>")
+        html += _panel("itch.io", '<p>Uploads to your public page reach players right away. Without a testing project, itch.io gets its own step, listed before Steam. To test privately, add a second page and restrict it on itch.io.</p><div class="publishing-form publishing-setup-fields">' + itch + "</div>")
     if "steamcmd" in tools:
         fields = ""
         for edition, label in EDITIONS.items():
@@ -278,7 +278,7 @@ def action(state, group: dict, values: dict, form, document, render_plan) -> tup
         return page(render_manual(state, group, values, form, error=str(exc)))
     if step == "quick-save":
         return "", href(group["id"], tag=tag)
-    audiences = {"itch.io first": "", "Testing": "", "Default": ""}
+    audiences = {"itch.io": "", "Testing": "", "Default": ""}
     for track in tracks:
         destinations = [(item["target"], item["archive"]) for item in track["itch"]]
         if steam := track["steam"]:
@@ -288,7 +288,7 @@ def action(state, group: dict, values: dict, form, document, render_plan) -> tup
                 destinations.append(("Steam version branch", policy_label(steam, tag)))
             if kept := previous_branch(steam):
                 destinations.append(("Steam previous release", kept))
-        audience = next((name for name, suffix in (("itch.io first", "itch.io"), ("Testing", "Testing")) if track["name"].endswith(suffix)), "Default")
+        audience = next((name for name, suffix in (("itch.io", "itch.io"), ("Testing", "Testing")) if track["name"].endswith(suffix)), "Default")
         audiences[audience] += "".join(destination_row(destination, archive, note=EDITIONS[track["edition"]])
                                        for destination, archive in destinations)
     saved = _draft(values)

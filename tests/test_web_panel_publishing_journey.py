@@ -10,7 +10,6 @@ from unittest.mock import patch
 from common.service_tools import web_panel_publishing_workflow as flow
 from common.service_tools.web_panel_service import WebPanelHandler
 from lib.publishing_plan import parse_plan, review_plan
-from lib.publishing_release_workflow import advance_release
 from lib.publishing_rollouts import import_github_group
 from tests import test_publishing_release_workflow as releases
 from tests import test_web_panel_publishing as panel
@@ -24,6 +23,10 @@ class JourneyTests(unittest.TestCase):
     approve = releases.ReleaseWorkflowTests.approve
     upload = releases.ReleaseWorkflowTests.upload
     finish = releases.ReleaseWorkflowTests.finish
+    open = releases.ReleaseWorkflowTests.open
+    build = releases.ReleaseWorkflowTests.build
+    publish = releases.ReleaseWorkflowTests.publish
+    start = releases.ReleaseWorkflowTests.start
     read = releases.ReleaseWorkflowTests.read
     records = releases.ReleaseWorkflowTests.records
 
@@ -41,16 +44,13 @@ class JourneyTests(unittest.TestCase):
         token = review_plan(self.manager, self.group, tracks, self.tools, steam_username="operator")
         review_plan(self.manager, self.group, tracks, self.tools, steam_username="operator", expected=token)
         self.enterContext(patch.object(flow, "release_catalog", return_value=[self.release]))
+        self.enterContext(patch("lib.publishing_release_workflow.release_catalog", return_value=[self.release]))
         self.worker = self.enterContext(patch.object(self.manager, "start_worker"))
 
     def post(self, **fields):
         handler = self.handler(flow.ACTION, {"csrf": self.state.csrf_token, "group": self.group["id"], **fields})
         handler.do_POST()
         return handler._send.call_args.args[1]
-
-    def start(self):
-        proposal = self.preview()
-        return flow.start_release(self.manager, proposal, proposal["id"], self.tools)
 
     def test_rehearsal_has_no_side_effects_and_rejects_stale_selection(self):
         proposal = self.preview()
@@ -60,7 +60,7 @@ class JourneyTests(unittest.TestCase):
         fields = dict(step="rehearse", tag=self.release[0], scope="all", revision=proposal["id"])
         report = self.post(**fields)
         for label in ("Launch rehearsal", "game-windows.zip", "May reach players", "Manual Steamworks",
-                      "Expired", "&lt;Launch&gt;", "Testing · Approve", "Default · Approve"):
+                      "Expired", "&lt;Launch&gt;", "<h2>Testing</h2>", "<h2>Default</h2>"):
             self.assertIn(label, report)
         for label in ("Unrelated", 'value="approve"', 'value="prepare"'):
             self.assertNotIn(label, report)
@@ -70,7 +70,7 @@ class JourneyTests(unittest.TestCase):
         for kind in ("preparations", "runs", "publishing_workspaces"):
             self.assertFalse(self.records(kind))
 
-    def test_timeline_shows_partial_upload_and_playtest_across_stages(self):
+    def test_timeline_shows_partial_uploads_and_switches_across_stages(self):
         workspace = self.start()
         self.prepare(workspace)
         self.approve(workspace)
@@ -85,29 +85,59 @@ class JourneyTests(unittest.TestCase):
         with self.manager.store.transaction() as db:
             self.manager.store.put(db, "runs", run)
         self.finish(workspace)
-        with patch("lib.publishing_release_workflow.release_catalog", return_value=[self.release]):
-            advance_release(self.manager, self.group["id"], workspace["id"], "testing", "operator", self.tools)
+        self.publish(workspace, "live")
         html = flow.render_status(self.state, self.read(workspace))
-        self.assertLess(html.index("Steam switch recorded"), html.index("Playtest confirmed"))
-        self.assertIn("Default · Full game", html)
+        self.assertIn("Testing · Full game · testing · BuildID", html)
+        self.assertIn("Default · Full game · default · BuildID", html)
+        self.assertIn("Previous release kept", html)
 
-    def test_status_names_the_current_step_and_what_is_left(self):
+    def test_menu_marks_the_open_step_and_keeps_the_others_available(self):
         workspace = self.start()
         self.prepare(workspace)
 
-        def steps():
-            page = self.handler(flow.href(self.group["id"], workspace["id"]))
-            page.do_GET()
-            body = page._send.call_args.args[1]
-            return re.findall(r'<li data-state="(\w+)"[^>]*><h3>([^<]+)', body), body
+        def page(stage=""):
+            request = self.handler(flow.href(self.group["id"], workspace["id"], stage=stage))
+            request.do_GET()
+            return request._send.call_args.args[1]
 
-        self.assertEqual(steps()[0], [("now", "Testing"), ("later", "Your playtest"), ("later", "Default")])
+        def menu(body):
+            steps = re.search(r'aria-label="Release steps">(.*?)</ol>', body, re.S)[1]
+            return [(name, "data-state" in attributes, "aria-current" in attributes, status) for attributes, name, status in
+                    re.findall(r'<li([^>]*)><h3>([^<]+)<span class="release-route-who">([^<·]+?) ·', steps)]
+
+        body = page()
+        self.assertEqual(menu(body), [("Testing", False, True, "Ready to approve"), ("Default", False, False, "Not started")])
+        self.assertIn("Prepare for Default", body)
+        self.assertNotIn("Suggested next", body)
         self.approve(workspace)
-        self.assertIn("approved uploads are not finished", steps()[1])
+        self.assertIn("uploads are not finished", page())
         self.upload()
-        self.assertIn("record each switch below", steps()[1])
-        self.finish(workspace)
-        self.assertEqual(steps()[0], [("done", "Testing"), ("now", "Your playtest"), ("later", "Default")])
+        self.assertIn("in Steamworks. Then confirm it below.", page())
+        self.post(step="prepare-step", id=workspace["id"], stage="live")
+        self.prepare(workspace, "live")
+        self.assertEqual(menu(page("live")), [("Testing", False, False, "Switch Steam branches"), ("Default", False, True, "Ready to approve")])
+        self.finish(workspace, "testing")
+        body = page("testing")
+        self.assertEqual(menu(body), [("Testing", True, True, "Done"), ("Default", False, False, "Ready to approve")])
+        self.assertIn("Open Default", body)
+
+    def test_one_approval_can_leave_a_destination_for_later(self):
+        workspace = self.start(stage="live")
+        self.prepare(workspace, "live")
+        view = self.read(workspace, "live")
+        html = flow.render_status(self.state, view)
+        checks = re.search('name="checks" value="([a-f0-9]+)"', html)[1]
+        uploads = dict(re.findall(r'name="(upload\d)" value="([^"]+)" checked', html))
+        self.assertEqual(len(uploads), 2)
+        fields = dict(step="approve", confirmation="yes", id=workspace["id"], stage="live", revision=view["review"], checks=checks)
+        self.post(**fields)
+        self.assertEqual(self.records("runs"), [])
+        self.post(**fields, upload1=uploads["upload1"])
+        self.assertEqual([run["project"] for run in self.records("runs")], [uploads["upload1"]])
+        self.upload()
+        html = flow.render_status(self.state, self.read(workspace, "live"))
+        self.assertIn("Approve remaining uploads", html)
+        self.assertEqual(re.findall(r'name="upload\d" value="([^"]+)"', html), [uploads["upload2"]])
 
     def test_approval_rechecks_writing_windows(self):
         workspace = self.start()
@@ -116,7 +146,8 @@ class JourneyTests(unittest.TestCase):
         html = flow.render_status(self.state, view)
         checks = re.search('name="checks" value="([a-f0-9]+)"', html)[1]
         self.manager.draft(view["current"][0]["members"][0]["project"]["id"], "en", "Launch", "Details", publish_at=100)
-        response = self.post(step="approve", confirmation="yes", id=workspace["id"], revision=view["review"], checks=checks)
+        response = self.post(step="approve", stage="testing", confirmation="yes", id=workspace["id"], revision=view["review"],
+                             checks=checks, upload1=view["current"][0]["members"][0]["project"]["id"])
         self.assertIn("Launch checks changed", response)
         self.worker.assert_not_called()
         self.assertFalse(self.records("runs"))

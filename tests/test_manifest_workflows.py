@@ -308,16 +308,16 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(plan["steam"]["full"]["depots"], {"1001": "linux"})
         self.assertEqual(len(self.command("check")["release_assets"]), 6)
 
-    def test_itch_first_plan_resolves_itch_before_steam_testing(self):
+    def test_plan_without_a_testing_page_gives_itch_its_own_step(self):
         result = self.command("init-publishing", "--itch", "studio/fable", "--channel", "windows=win-{tag}.zip",
                               "--steam-app", "1000", "--depot", "1001=win-{tag}.zip", "--testing-branch", "beta",
                               "--version-branch", "v{major}.{minor}.x")
         self.assertNotIn("testing_game", result["publishing_plan"]["itch"])
-        self.assertIn("itch.io first", " ".join(result["guidance"]))
+        self.assertIn("run in any order", " ".join(result["guidance"]))
         result = self.command("check", "--tag", "v1.2.3")
         self.assertEqual({(row["stage"], row["provider"]) for row in result["release_assets"]},
                          {("itch", "itch"), ("testing", "steam"), ("live", "steam")})
-        self.assertIn("v1.2.x together with Testing", " ".join(result["guidance"]))
+        self.assertIn("v1.2.x beside Testing", " ".join(result["guidance"]))
 
     def test_tar_and_checksum_failures_without_extraction(self):
         self.command("init-publishing", "--itch", "studio/game", "--channel", "web=game.tar.gz", "--unwrap")

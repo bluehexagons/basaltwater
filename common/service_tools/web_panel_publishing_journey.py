@@ -11,13 +11,13 @@ from lib.publishing_archive import load_archive
 from lib.publishing_artifacts import load_completion
 from lib.publishing_branches import previous_branch
 from lib.publishing_itch import rollout_channel_status
-from lib.publishing_release_workflow import STAGES
-from lib.publishing_rollouts import EDITIONS, SUCCESS, UNCERTAIN, pending_previous_branch, pending_steam_branches, steam_ready
+from lib.publishing_release_workflow import STAGES, prepare_issue
+from lib.publishing_rollouts import EDITIONS, SUCCESS, UNCERTAIN, pending_steam_branches, ready_uploads, steam_ready
 from lib.publishing_store import digest, now
 
 
 def _next_step(view):
-    if view["blocked"] or view["replaced"] or view["web_missing"]:
+    if view["blocked"] or view["web_missing"]:
         return "Review changed settings or files before continuing."
     for details in view["current"]:
         for item in details["members"]:
@@ -33,14 +33,10 @@ def _next_step(view):
                 if rollout_channel_status(run) in {"failed", "different-build", "unverified"}:
                     return f"Check the channel on itch.io for {target}."
         if steam_ready(details) and (branches := pending_steam_branches(details)):
-            if (kept := pending_previous_branch(details)) and branches == ["default"]:
-                return f"Keep the current Default build on {kept}."
             return "Confirm the Steam switch on " + " and ".join(branches) + "."
     if view["complete"]:
-        if view["stage"] == "testing":
-            return "Playtest these builds before moving to Default."
-        if view["next"]:
-            return f"Check this version on itch.io, then continue to {STAGES[view['next']]}."
+        if view["next"] and not prepare_issue(view, view["next"]):
+            return f"This step is done. {STAGES[view['next']]} is the suggested next step."
         return "Review the recorded storefront results."
     if view["ready"]:
         return "Review the remaining destinations and approve their uploads."
@@ -48,7 +44,7 @@ def _next_step(view):
 
 
 def timeline(view):
-    """Only show saved evidence for this review, including its earlier stages."""
+    """Only show saved evidence for this review, across all of its steps."""
     workspace = view["workspace"]
     events = []
 
@@ -96,11 +92,6 @@ def timeline(view):
                     event(switch.get("confirmed_at", switch["created"]),
                           "Steam switch verified" if switch.get("verified_with") else "Steam switch recorded",
                           name + " · " + switch["branch"] + " · BuildID " + switch["build_id"], history)
-    if checked := workspace.get("itch_checked"):
-        event(checked["at"], "itch.io check confirmed", checked["by"], '<a href="#release-results">Destinations</a>')
-    if workspace.get("tested_at"):
-        event(workspace["tested_at"], "Playtest confirmed", workspace["tested_by"],
-              '<a href="#release-results">Destinations</a>')
     events.sort(key=lambda entry: entry[0])
     return ('<details class="publishing-card release-receipts" data-publishing-card="timeline">'
             '<summary>Release timeline · ' + _escape(workspace["tag"]) + '</summary>'
@@ -139,9 +130,9 @@ def _writing(manager, projects):
 
 def approval_checks(manager, view):
     """Recheck the prepared stage. Download space is only needed before preparation."""
-    projects = {item["project"]["id"]: item["project"] for details in view["ready"] for item in details["members"]}
+    projects = {item["project"]["id"]: item["project"] for details in view["ready"] for item in ready_uploads(details)}
     entries = [{"rows": [{"project": project} for project in projects.values()]}]
-    warnings = readiness(manager, {"entries": {view["stage"]: entries}, "blocked": True})
+    warnings = readiness(manager, {"entries": {view["stage"]: entries}}, passed=False)
     writing = _writing(manager, projects)
     return warnings, writing, digest([warnings, writing])
 
@@ -149,9 +140,8 @@ def approval_checks(manager, view):
 def rehearsal(manager, proposal):
     group, tag = proposal["group"], proposal["tag"]
     projects = {}
-    issues = [proposal["plan_error"], proposal["default_error"]]
-    if proposal["prerelease"]:
-        issues.append("A prerelease can only go to Testing. Mark it as a full release on GitHub before publishing it.")
+    issues = [STAGES[stage] + " can’t be prepared yet. " + error for stage, error in proposal["errors"].items() if error]
+    issues += proposal["notes"]
     if group.get("git_source"):
         try:
             current = (load_archive(group["archive_root"])[0] if group["archive_root"] else
@@ -176,21 +166,17 @@ def rehearsal(manager, proposal):
                 else:
                     audience = "Manual Steamworks switch. Verify branch access and the live BuildID."
                     if branch := kept.get(entry["track"]):
-                        audience = "Keep the current Default build on " + branch + " first. " + audience
+                        audience = "The build it replaces can stay on " + branch + ". " + audience
                     if entry.get("version_branch"):
-                        audience = "Record the same BuildID on " + entry["version_branch"] + (
-                            " too. " if stage == "testing" else " before Default. ") + audience
+                        audience = "Record the same BuildID on " + entry["version_branch"] + " too. " + audience
                 size = " · " + _size(row["size"]) if row.get("size") else ""
                 items += destination_row(row["label"], row["name"] + size, note=audience,
                                          status=row["error"] or EDITIONS[entry["edition"]],
                                          tone="attention" if row["error"] else "neutral")
-        content += _panel(STAGES[stage] + " · " + {
-            "itch": "Approve and check", "testing": "Approve and playtest", "live": "Approve and verify"}[stage],
-                          rows(items))
+        content += _panel(STAGES[stage], rows(items))
     if not proposal["plan"]["testing"]:
-        issues.append("No Testing stage is configured. " + (
-            "Only itch.io is checked before Default." if proposal["plan"].get("itch") else "The first approval targets Default."))
-    warnings = "".join('<p class="status">' + _escape(issue) + '</p>' for issue in issues if issue)
+        issues.append("This project has no Testing step.")
+    warnings = "".join('<p class="status">' + _escape(issue) + '</p>' for issue in issues)
     return (_panel("Rehearsal · " + tag, '<p>Read-only preview. No files prepared, uploads queued or posts sent.</p>' +
                    warnings + readiness(manager, proposal) +
                    '<p>Archive contents and actual storefront access remain unverified. Review them before launch.</p>') +

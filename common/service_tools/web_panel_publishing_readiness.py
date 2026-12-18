@@ -8,7 +8,8 @@ from common.service_tools.web_panel_publishing_components import _escape, _link,
 from lib.publishing_release_storage import archive_mount_directory
 
 
-def readiness(manager, proposal):
+def readiness(manager, proposal, *, passed: bool = True):
+    """List what needs attention. `passed` confirms an empty list, which suits a release that can start."""
     rows = [row for entries in proposal["entries"].values() for entry in entries for row in entry["rows"]]
     projects = {row["project"]["id"]: row["project"] for row in rows}
     providers = {item["provider"] for item in projects.values()}
@@ -56,6 +57,6 @@ def readiness(manager, proposal):
     if checks:
         return ('<div class="release-checks">' + _status("Before publishing", "attention") +
                 '<ul>' + ''.join('<li>' + text + '</li>' for text in dict.fromkeys(checks)) + '</ul></div>')
-    if proposal["blocked"]:
+    if not passed:
         return ""
     return '<p class="publishing-muted">Local checks passed' + storage + '. Accounts are verified at upload.</p>'

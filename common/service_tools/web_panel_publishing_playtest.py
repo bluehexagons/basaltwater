@@ -27,8 +27,9 @@ def storefronts(current: list[dict], stage: str) -> str:
                 branch = _escape(track["branch"])
                 hint = (f'Select <strong>{branch}</strong> under Properties → Betas before launching.'
                         if stage == "testing" else 'Opt out of betas before launching.')
+                build = (details["release"] or {}).get("build_id", "")
                 steam.append(f'<li><a href="steam://run/{_escape(target)}">Open {edition.lower()} in Steam</a>'
-                             f'<div>App {_escape(target)} · BuildID {_escape(details["release"]["build_id"])}</div>'
+                             f'<div>App {_escape(target)} {" · BuildID " + _escape(build) if build else ""}</div>'
                              f'<p class="publishing-muted">{hint}</p></li>')
     links = []
     for game, editions in pages.items():

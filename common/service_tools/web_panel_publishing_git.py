@@ -63,7 +63,7 @@ def render(state, style: str, values: dict | None = None, *, plan: dict | None =
         if "butler" in tools:
             fields += _panel("itch.io", '<div class="publishing-form">' +
                              field("itch_live", "Public project", "Game URL or owner/game for Default") +
-                             field("itch_test", "Restricted testing project", "Separate page for testers. Leave blank to publish itch.io before Steam.") +
+                             field("itch_test", "Restricted testing project", "Separate page for testers. Leave blank to give your public itch.io page its own step.") +
                              field("channel", "Channel", "Use the same channel on both pages.", "windows") +
                              _catalog("git-games", [(item["game"], item["title"]) for item in games]) +
                              _button("Find my itch.io projects", "games") + '</div>' +

@@ -238,8 +238,8 @@ basaltw manifest init-publishing --steam-app 1000 --testing-branch canary \
 
 You can combine the two storefronts in one command. Match archive patterns
 to share a build across storefronts. With `--testing-branch` and no
-`--testing-itch`, releases go to itch.io first, then Steam Testing, then
-Default. Omit both for Default only. Use `--unwrap` only when **every** archive has a
+`--testing-itch`, itch.io gets its own release step, listed before Steam.
+Steps can run in any order. Omit both for Default only. Use `--unwrap` only when **every** archive has a
 single outer directory. Review the JSON and repeat without `--dry-run` to
 create `.basaltwater/publishing.json`. Existing plans are preserved. Edit the
 [version 2 plan](../workstations/game-publishing.md) for demos or different

@@ -27,7 +27,7 @@ from lib.publishing_platforms import suggest_itch_archive
 from lib.publishing_release_workflow import STAGES, _stage, testing_defaults, testing_revision, workspace_route_available
 from lib.publishing_rollouts import (
     ACTIVE, EDITIONS, MAX_ITCH_CHANNELS, SUCCESS, UNCERTAIN, RolloutError, can_reprepare, destination_matches_group,
-    find_track_rollouts, next_release_tracks, ready_to_approve, review_token, rollout_archive_fields, rollout_source, rollout_sources,
+    find_track_rollouts, next_release_tracks, ready_uploads, review_token, rollout_archive_fields, rollout_source, rollout_sources,
     pending_previous_branch, pending_steam_branches, steam_ready, track_release_context,
 )
 from lib.publishing_store import digest
@@ -445,7 +445,7 @@ def testing_setup(group: dict, tracks: list[dict], projects: dict, form, *, draf
 
 
 def itch_setup(group: dict, tracks: list[dict], projects: dict, form, *, tag: str = "", scope: str = "all", opened: bool = False) -> str:
-    """Offer to publish saved itch.io channels as their own step before Steam. `tracks` covers every project."""
+    """Offer to publish saved itch.io channels as their own step. `tracks` covers every project."""
     options = itch_first_options(group, tracks, projects, scope)
     if not options:
         return ""
@@ -462,12 +462,12 @@ def itch_setup(group: dict, tracks: list[dict], projects: dict, form, *, tag: st
                 f'<label class="publishing-checkbox"><input type="checkbox" name="itch" value="{_escape(project["id"])}" checked>'
                 f'<span>{_escape(project["target"])}</span></label>' for project in item["channels"])
         fields += _fieldset(EDITIONS[edition], content)
-    intro = ('<p>Each release then starts on itch.io. You check it there and continue to Steam with the same files. '
+    intro = ('<p>itch.io gets its own step in each release. You can run it before or after Steam, with the same files. '
              'Saving this uploads nothing.</p>')
     if moves:
         intro += ('<p>These channels leave Default, which keeps its Steam settings. '
                   'A release you already started needs a new review.</p>')
-    return _disclose("Publish itch.io first", intro + form("track-itch", fields, "Add the itch.io step", style="primary"), opened=opened)
+    return _disclose("Give itch.io its own step", intro + form("track-itch", fields, "Add the itch.io step", style="primary"), opened=opened)
 
 
 def _track_order(track: dict) -> tuple[bool, int, str]:
@@ -806,10 +806,9 @@ def _member_card(item: dict, details: dict, form, *, can_check_itch: bool) -> st
     if steam:
         content += '<p>Branch · ' + _escape(_steam_label(details["rollout"]["track"]["branch"])) + '</p>'
         if versioned := details["rollout"].get("version_branch"):
-            when = "Before Default" if details["rollout"]["track"]["branch"] == "default" else "Together with Testing"
-            content += '<p>' + when + ' · Record the same BuildID on ' + _escape(versioned) + '</p>'
+            content += '<p>Version branch · Takes the same BuildID on ' + _escape(versioned) + '</p>'
         if kept := pending_previous_branch(details):
-            content += '<p>Before Default · Keep the current Default build on ' + _escape(kept) + '</p>'
+            content += '<p>Previous release · Can stay on ' + _escape(kept) + '</p>'
         if depots := member.get("depots"):
             content += '<p>Steam depots · ' + _escape(", ".join(depots)) + '</p>'
     if item["revised"]:
@@ -900,8 +899,11 @@ def _rollout_stage(details: dict, *, can_approve: bool, can_switch: bool) -> str
     if details["changed"] or details["commit_mismatch"]:
         return ""
     if can_approve:
-        return ("Review and approve the remaining uploads below." if details["rollout"].get("approved_by") else
-                "The builds are ready. Review the destinations and approve their uploads below.")
+        if details["rollout"].get("approved_by"):
+            return "Review and approve the remaining uploads below."
+        if len(ready_uploads(details)) < len(details["members"]):
+            return "Some builds are ready. You can approve them now and the others later."
+        return "The builds are ready. Review the destinations and approve their uploads below."
     if details["active"]:
         return "Work is in progress. This page updates as each destination finishes."
     if any(item["member"]["provider"] == "butler" and (run := item["run"]) and run["state"] in SUCCESS
@@ -949,11 +951,33 @@ def itch_first_upload_guidance(details, setups, form) -> str:
     return content
 
 
+def _steam_switches(details: dict, steam: dict, form) -> str:
+    """Offer every branch this build can still go to. Each one is recorded on its own, in any order."""
+    rollout = details["rollout"]
+    identity = _hidden("rollout", rollout["id"])
+    content = ""
+    if kept := pending_previous_branch(details):
+        content += (previous_instructions(details, kept) +
+                    form("rollout-previous", identity + _input("build_id", "BuildID on " + kept), "Record " + kept) +
+                    form("rollout-previous", identity + _hidden("first", "yes"), "Default had no earlier build"))
+    for branch in pending_steam_branches(details):
+        version = branch != rollout["track"]["branch"]
+        name = "the default branch" if branch == "default" else "beta branch <code>" + _escape(branch) + "</code>"
+        content += ('<p>In <a href="https://partner.steamgames.com/apps/builds/' + _escape(steam["member"]["target"]) +
+                    '" target="_blank" rel="noopener noreferrer">Steamworks Builds &amp; Betas</a>, set BuildID <strong><code>' +
+                    _escape(steam["run"]["receipt"]) + "</code></strong> live on " + name +
+                    ". After checking the live branch, record the BuildID here.</p>" +
+                    form("rollout-steam", identity + (_hidden("version_branch", branch) if version else "") +
+                         _input("build_id", "Live Steam BuildID"),
+                         "Record " + branch if version else "Record Steam switch", style="primary"))
+    return content
+
+
 def render_status(state, details: dict, *, secure: bool) -> str:
     rollout = details["rollout"]
     track = rollout["track"]
     form = _publishing_form(state, secure)
-    can_approve = secure and not rollout.get("workspace") and ready_to_approve(details)
+    can_approve = secure and not rollout.get("workspace") and bool(ready_uploads(details))
     can_switch = secure and not rollout.get("workspace") and steam_ready(details)
     watch_recovery = not details["changed"] and any(
         item.get("unresolved_upload") or (item["run"] or {}).get("state") in UNCERTAIN for item in details["members"]
@@ -981,11 +1005,14 @@ def render_status(state, details: dict, *, secure: bool) -> str:
         if secure:
             content += itch_first_upload_guidance(details, browser_setups(state.publishing), form)
     if can_approve:
-        handoff = " Any Steam branch change happens in Steamworks after upload." if track["steam"] else ""
+        ready = [item["member"] for item in ready_uploads(details)]
+        handoff = (" Any Steam branch change happens in Steamworks after upload."
+                   if any(item["project"] == track["steam"] for item in ready) else "")
         upload_message = ("Queue the remaining uploads. In-progress and completed uploads are kept."
-                          if rollout.get("approved_by") else "Queue uploads for the selected destinations.")
+                          if rollout.get("approved_by") else "Queue the uploads that are ready.")
         content += ('<section class="publishing-approval"><h2>Approve rollout</h2>'
-                    '<p>' + upload_message + handoff + '</p>' +
+                    '<p>' + upload_message + handoff + '</p><p>Uploads to ' +
+                    _escape(", ".join(("Steam App " if item["provider"] == "steamcmd" else "") + item["target"] for item in ready)) + '.</p>' +
                     form("rollout-approve", _hidden("rollout", rollout["id"]) + _hidden("revision", review_token(details)) +
                          '<label class="publishing-checkbox"><input name="confirmation" value="yes" type="checkbox" required>'
                          '<span>I reviewed this version and these storefront destinations</span></label>',
@@ -999,38 +1026,16 @@ def render_status(state, details: dict, *, secure: bool) -> str:
         if release := details["release"]:
             content += ('<p><strong>Switch recorded</strong> · ' + _escape(_steam_label(track["branch"])) +
                         ' · BuildID <code>' + _escape(release["build_id"]) + '</code></p>')
-        elif details["changed"]:
+        if details["changed"]:
             content += '<p>Prepare a rollout with the current track settings before switching the branch.</p>'
         elif details["commit_mismatch"]:
             content += '<p>Prepare all destinations from the same GitHub commit before switching the branch.</p>'
         elif rollout.get("workspace"):
             content += '<p>Use the shared release review to check all destinations and record the Steam switch.</p>'
         elif can_switch:
-            build_id = steam["run"]["receipt"]
-            pending = pending_steam_branches(details)[0]
-            versioned = _hidden("version_branch", pending) if pending != track["branch"] else ""
-            kept = "" if versioned else pending_previous_branch(details)
-            branch = ("the default branch" if pending == "default" else
-                      'beta branch <code>' + _escape(pending) + '</code>')
-            if any(item["member"]["provider"] == "butler" and
-                   rollout_channel_status(item["run"]) == "unverified" for item in details["members"]):
-                content += '<p class="status">Verify the current build on any unconfirmed itch.io channels before switching Steam.</p>'
-            if kept:
-                content += (previous_instructions(details, kept) +
-                            form("rollout-previous", _hidden("rollout", rollout["id"]) + _input("build_id", "BuildID on " + kept),
-                                 "Record " + kept, style="primary") +
-                            form("rollout-previous", _hidden("rollout", rollout["id"]) + _hidden("first", "yes"),
-                                 "Default had no earlier build") + '</section>')
-                return content + '</div>'
-            content += ('<p>In <a href="https://partner.steamgames.com/apps/builds/' + _escape(steam["member"]["target"]) +
-                        '" target="_blank" rel="noopener noreferrer">Steamworks Builds &amp; Betas</a>, set BuildID <strong><code>' +
-                        _escape(build_id) + '</code></strong> live on ' + branch +
-                        '. After checking the live branch, record the BuildID here.</p>' +
-                        form("rollout-steam", _hidden("rollout", rollout["id"]) + versioned + _input("build_id", "Live Steam BuildID"),
-                             "Record " + pending if versioned else "Record Steam switch", style="primary"))
+            content += _steam_switches(details, steam, form)
         else:
-            content += ('<p>Wait for the uploads and itch.io processing checks before switching the Steam branch.</p>'
-                        if len(details["members"]) > 1 else '<p>Wait for the Steam upload before switching the branch.</p>')
+            content += '<p>Wait for the Steam upload before switching the branch.</p>'
         content += '</section>'
     return content + '</div>'
 

@@ -1,4 +1,4 @@
-"""The publishing operator's project release and promotion screen."""
+"""The publishing operator's release screens: a menu of steps that each run on their own."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from urllib.parse import parse_qs, urlencode
 from common.service_tools.web_panel_credentials import GITHUB_SIGN_IN_LINK
 from common.service_tools.web_panel_publishing_branches import branch_inventory, previous_instructions, previous_recorded
 from common.service_tools.web_panel_publishing_components import (
-    _checkbox, _destination, _disclose, _escape, _hidden, _input, _link, _panel, _publishing_form, _screen_intro, _select, _status, _time,
+    _checkbox, _destination, _disclose, _escape, _fieldset, _hidden, _input, _link, _panel, _publishing_form, _screen_intro, _select, _status, _time,
 )
 from common.service_tools.web_panel_publishing_layout import STYLE as FLOW_STYLE, destination_row, render_screen, rows
 from common.service_tools.web_panel_publishing_playtest import itch_page, storefronts
@@ -16,19 +16,18 @@ from common.service_tools.web_panel_publishing_route import STYLE as ROUTE_STYLE
 from common.service_tools.web_panel_publishing_dashboard import comparison
 from common.service_tools.web_panel_publishing_readiness import readiness
 from common.service_tools.web_panel_publishing_journey import approval_checks, rehearsal, timeline
-from common.service_tools.web_panel_storage_usage import _size
 from lib.publishing_platforms import archive_role
 from lib.publishing_browser_play import browser_setups, setup_for
 from lib.publishing_dashboard import dashboard
 from lib.publishing_github import GitHubSignInRequired, ReleaseImportError
 from lib.publishing_itch import failed_check, rollout_channel_status, status_build_id
 from lib.publishing_release_workflow import (
-    SCOPES, STAGES, advance_release, approve_stage, check_stage_channels, confirm_stage_previous, confirm_stage_steam, first_stage, release_catalog,
-    release_group, release_preview, release_scopes, stage_itch_uploads, start_release, workspace_details,
+    SCOPES, STAGES, approve_stage, check_stage_channels, confirm_stage_previous, confirm_stage_steam, prepare_issue, prepare_stage,
+    release_catalog, release_group, release_preview, release_scopes, stage_itch_uploads, stage_of, start_release, workspace_details,
 )
 from lib.publishing_rollouts import (
-    EDITIONS, SUCCESS, UNCERTAIN, RolloutError, allow_rollout_itch_retry, can_reprepare, check_rollout_channel,
-    git_build_source, pending_previous_branch, pending_steam_branches, restore_rollout_archive, retry_rollout_preparation, steam_ready,
+    EDITIONS, MAX_ITCH_CHANNELS, SUCCESS, UNCERTAIN, RolloutError, allow_rollout_itch_retry, can_reprepare, check_rollout_channel, git_build_source,
+    pending_previous_branch, pending_steam_branches, ready_uploads, restore_rollout_archive, retry_rollout_preparation, steam_ready,
 )
 from lib.publishing_store import identifier
 from lib.publishing_steam import STEAM_ERRORS, PreviousBuildMismatch, api_key_saved, previous_build, verify_live_build
@@ -37,17 +36,20 @@ from lib.release_management import validate_release_tag
 PATH = "/publishing/release"
 STATUS_PATH = "/publishing/release-status"
 ACTION = "/actions/publishing/release"
+# One field for each destination a step can have. Every edition adds its itch.io channels and a Steam app.
+_UPLOADS = tuple(f"upload{number}" for number in range(1, len(EDITIONS) * (MAX_ITCH_CHANNELS + 1) + 1))
+_OPTIONAL_FIELDS = {"confirmation", "checks", *_UPLOADS}
 _ACTION_FIELDS = {
-    "prepare": {"tag", "scope", "revision"},
+    "prepare": {"tag", "scope", "revision", "stage"},
     "rehearse": {"tag", "scope", "revision"},
     "branches": {"tag", "scope", "revision"},
-    "repeat": {"tag", "scope", "revision", "id", "confirmation"},
-    "approve": {"id", "revision", "confirmation", "checks"},
-    "promote": {"id", "stage", "confirmation"},
+    "repeat": {"tag", "scope", "revision", "stage", "id", "confirmation"},
+    "prepare-step": {"id", "stage"},
+    "approve": {"id", "stage", "revision", "confirmation", "checks", *_UPLOADS},
     "retry": {"id", "rollout", "destination"},
     "restore": {"id", "rollout", "artifact"},
     "check": {"id", "rollout", "destination"},
-    "check-stage": {"id", "revision"},
+    "check-stage": {"id", "stage", "revision"},
     "allow-retry": {"id", "rollout", "run", "observed"},
     "steam": {"id", "rollout", "build_id"},
     "verify-steam": {"id", "rollout"},
@@ -80,7 +82,7 @@ _STYLE = """
 .release-preview .publishing-form { margin-bottom:0; }
 .release-preview > .release-route { margin-block:18px; }
 .release-start { border-top:1px solid var(--divider); padding-top:14px; }
-.release-start .publishing-form { margin-block:10px; }
+.release-start:empty { display:none; }
 .release-aside { background:var(--bg); border-radius:8px; padding:10px 14px; margin-block:14px; }
 .release-aside p { margin:0; }
 .release-optional { border-top:1px solid var(--divider); margin-top:14px; padding-top:12px; }
@@ -122,10 +124,12 @@ ol.release-events li { border-inline-start:3px solid var(--accent-soft); padding
 """
 
 
-def href(group: str, workspace: str = "", *, tag: str = "", scope: str = "all") -> str:
+def href(group: str, workspace: str = "", *, tag: str = "", scope: str = "all", stage: str = "") -> str:
     query = {"group": group}
     if workspace:
         query["id"] = workspace
+        if stage:
+            query["stage"] = stage
     else:
         if tag:
             query["tag"] = tag
@@ -134,20 +138,22 @@ def href(group: str, workspace: str = "", *, tag: str = "", scope: str = "all") 
     return PATH + "?" + urlencode(query)
 
 
-def parse_query(raw: str) -> tuple[str, str, str, str]:
+def parse_query(raw: str) -> tuple[str, str, str, str, str]:
     query = parse_qs(raw, strict_parsing=True, max_num_fields=3)
-    if "group" not in query or query.keys() - {"group", "id", "tag", "scope"} or any(len(v) != 1 for v in query.values()):
+    if "group" not in query or query.keys() - {"group", "id", "tag", "scope", "stage"} or any(len(v) != 1 for v in query.values()):
         raise ValueError("Invalid release selection")
     values = {key: value[0] for key, value in query.items()}
     group = identifier(values["group"])
     if "id" in values:
-        if set(values) != {"group", "id"}:
+        if values.keys() - {"group", "id", "stage"} or values.get("stage", "itch") not in STAGES:
             raise ValueError("Invalid release selection")
-        return group, identifier(values["id"]), "", "all"
+        return group, identifier(values["id"]), "", "all", values.get("stage", "")
+    if "stage" in values:
+        raise ValueError("Invalid release selection")
     scope = values.get("scope", "all")
     if scope not in SCOPES:
         raise ValueError("Choose which editions to include.")
-    return group, "", validate_release_tag(values["tag"]) if "tag" in values else "", scope
+    return group, "", validate_release_tag(values["tag"]) if "tag" in values else "", scope, ""
 
 
 def _button(label: str, *, primary: bool = False) -> str:
@@ -171,8 +177,8 @@ def _notice(error: str) -> str:
     return '<p class="status failed" role="alert" tabindex="-1" autofocus>' + _escape(error) + "</p>" if error else ""
 
 
-def _itch_notice(state, group: dict, route: dict | None, *, tag: str, scope: str, opened: bool = False) -> str:
-    """Say where itch.io fits in this release, and offer to publish it before Steam."""
+def _itch_notice(state, group: dict, route: dict | None, *, tag: str, scope: str) -> str:
+    """Say where itch.io fits in this release, and offer to give it its own step."""
     from common.service_tools.web_panel_publishing_github import project_href
 
     stops = [stop for stage in route.values() for stop in stage] if route else []
@@ -182,29 +188,47 @@ def _itch_notice(state, group: dict, route: dict | None, *, tag: str, scope: str
     with manager.store.transaction() as db:
         tracks = manager.store.records(db, "publishing_tracks")
         projects = {item["id"]: item for item in manager.store.records(db, "projects")}
-    setup = itch_setup(group, tracks, projects, _publishing_form(state, True), tag=tag, scope=scope, opened=opened)
+    setup = itch_setup(group, tracks, projects, _publishing_form(state, True), tag=tag, scope=scope)
     if route and any(stop["channels"] for stop in stops):
-        text = "<strong>itch.io is published together with Default.</strong> You can publish and check it before Steam instead."
+        text = "<strong>itch.io is published together with Default.</strong> You can give it its own step instead."
     elif setup:
-        text = "<strong>itch.io isn’t part of this release yet.</strong> Your saved channels can be published first, before Steam."
+        text = "<strong>itch.io isn’t part of this release yet.</strong> Your saved channels can have their own step."
     elif route:
         tools = state.features().tools
         link = (f'<a href="{_escape(project_href(group["id"], "butler"))}">Add itch.io channels</a>'
                 if group.get("github_repository") and "butler" in tools else _link("Project settings", "project-settings", group=group["id"]))
-        text = "<strong>itch.io isn’t part of this release.</strong> To publish there first, connect your channels. " + link
+        text = "<strong>itch.io isn’t part of this release.</strong> To publish there too, connect your channels. " + link
     else:
         return ""
     return '<div class="release-aside"><p>' + text + "</p>" + setup + "</div>"
 
 
-def _download(proposal: dict, stage: str) -> str:
-    """Say what preparing the first stage does on this VM."""
-    if proposal["group"].get("git_source"):
-        return "Checks the completed build on this VM for " + STAGES[stage] + "."
-    files = {row["asset_id"]: row["size"] for entry in proposal["entries"][stage] for row in entry["rows"] if row["asset_id"] is not None}
-    count = "1 file" if len(files) == 1 else f"{len(files)} files"
-    return "Downloads " + count + (f" ({_size(sum(files.values()))})" if any(files.values()) else "") + " to this VM and checks " + (
-        "it." if len(files) == 1 else "them.")
+def _open_step(group_id: str, workspace: str, stage: str) -> str:
+    return ('<a class="publishing-button secondary" href="' + _escape(href(group_id, workspace, stage=stage)) + '">Open ' +
+            STAGES[stage] + '</a>')
+
+
+def _prepare_step(state, group_id: str, workspace: str, stage: str, label: str, *, primary: bool) -> str:
+    return _form(state, group_id, "prepare-step", _hidden("id", workspace) + _hidden("stage", stage), label, primary=primary)
+
+
+def _planned_actions(state, group_id: str, proposal: dict, fields: str, existing: dict | None) -> dict[str, str]:
+    """Give every step its own button. Only a problem in that step's files or settings holds it back."""
+    actions, primary = {}, True
+    for stage in STAGES:
+        if not proposal["route"][stage]:
+            continue
+        label = f"Prepare {proposal['tag']} for {STAGES[stage]}"
+        if existing and stage in existing["steps"]:
+            actions[stage] = '<div class="release-step-actions">' + _open_step(group_id, existing["workspace"]["id"], stage) + "</div>"
+            continue
+        if proposal["errors"][stage]:
+            actions[stage] = '<p class="status failed">' + _escape(proposal["errors"][stage]) + "</p>"
+            continue
+        actions[stage] = (_prepare_step(state, group_id, existing["workspace"]["id"], stage, label, primary=primary) if existing else
+                          _form(state, group_id, "prepare", fields + _hidden("stage", stage), label, primary=primary))
+        primary = False
+    return actions
 
 
 def _optional_checks(state, group_id: str, proposal: dict, fields: str) -> str:
@@ -230,7 +254,7 @@ def _catalog(group, releases, scope, selected, previous):
         if platforms:
             notes.append(", ".join(platforms))
         if prior := next((item for item in previous if item["tag"] == key), None):
-            notes.append(STAGES[prior["stage"]] + " · " + prior["status"])
+            notes.append(prior["status"] if prior["complete"] else STAGES[prior["stage"]] + " · " + prior["status"])
         published = getattr(assets, "published_at", None)
         date = _time(published) if published else ""
         current = ' aria-current="true"' if key == selected else ""
@@ -281,7 +305,7 @@ def render_picker(state, style: str, group_id: str, *, tag: str = "", scope: str
         error = error or str(exc)
         sign_in = isinstance(exc, GitHubSignInRequired)
     content = _notice(error)
-    existing = None
+    existing = started = None
     if error and not proposal and not git:
         links = GITHUB_SIGN_IN_LINK if sign_in else ""
         retry = _escape(href(group_id, tag=tag, scope=scope))
@@ -309,45 +333,33 @@ def render_picker(state, style: str, group_id: str, *, tag: str = "", scope: str
         content += '<p class="empty">No published releases found. Publish a GitHub release with your game archives to get started.</p>'
     if proposal:
         tag = proposal["tag"]
-        first = first_stage(proposal["plan"])
+        fields = _hidden("tag", tag) + _hidden("scope", scope) + _hidden("revision", proposal["id"])
+        existing = next((item for item in previous if item.get("original", item["id"]) == proposal["id"]), None)
+        started = workspace_details(manager, group_id, existing["id"]) if existing else None
+        preparing = "checks the completed build" if git else "downloads and checks its files"
         content += ('<p class="status release-change" role="status">Selection changed. Choose <strong>Show destinations</strong> '
                     'to review the new files and storefronts.</p>'
                     '<section class="publishing-card publishing-screen-card release-preview" aria-label="Selected release">'
-                    '<div class="release-selection"><h2>What happens with ' + _escape(tag) + '</h2>' +
+                    '<div class="release-selection"><h2>Publish ' + _escape(tag) + '</h2>' +
                     _status(scopes[scope], "active") + (_status("Prerelease", "attention") if proposal["prerelease"] else "") +
-                    '</div><p class="publishing-muted">These steps run in order. You approve each one before anything is uploaded.</p>' +
-                    planned_route(proposal) + _itch_notice(state, group, proposal["route"], tag=tag, scope=scope, opened=bool(proposal["blocked"])))
-        fields = _hidden("tag", tag) + _hidden("scope", scope) + _hidden("revision", proposal["id"])
-        if proposal["default_error"] and proposal["plan"]["testing"]:
-            content += _notice("Testing only. " + proposal["default_error"])
+                    '</div><p class="publishing-muted">Go from top to bottom for a guided release, or run any step on its own, in any order.</p>'
+                    '<p class="publishing-muted">Preparing a step ' + preparing + ' on this VM. <strong>Nothing is uploaded</strong> '
+                    'until you approve it on the next page.</p>' +
+                    planned_route(proposal, started["steps"] if started else {}, _planned_actions(state, group_id, proposal, fields, started)) +
+                    _itch_notice(state, group, proposal["route"], tag=tag, scope=scope))
         projects = {row["project"]["id"]: row["project"] for entry in proposal["entries"]["live"] for row in entry["rows"]}
         setup = testing_setup(group, proposal["tracks"], projects, _publishing_form(state, True), tag=tag, scope=scope)
-        content += '<div class="release-start">'
-        if proposal["blocked"]:
-            content += _notice(proposal["plan_error"])
-        elif proposal["prerelease"] and first != "testing":
-            content += _notice("GitHub marks this as a prerelease, and the first step here is public. " + (
-                "Mark it as a full release on GitHub to publish it." if proposal["plan"]["testing"] else
-                "Set up Testing to use a GitHub prerelease."))
-        else:
-            existing = next((item for item in previous if item.get("original", item["id"]) == proposal["id"]), None)
-            if existing:
-                content += ('<p>You already started this release · ' + _escape(existing["status"]) + '</p><p class="publishing-flow-actions">'
-                            '<a class="publishing-button primary" href="' + _escape(href(group_id, existing["id"])) + '">Open release review</a></p>')
-                if existing["replaced"] or existing["complete"] and existing["stage"] != "testing" and not existing["promote"]:
-                    repeat = fields + _hidden("id", existing["id"]) + _checkbox(
-                        "confirmation", "Start a fresh review of " + tag, required=True)
-                    content += _disclose("Restart Testing" if existing["stage"] == "testing" else "Republish this version",
-                        '<p>Prepare these files again. Each stage needs fresh approval. itch.io channels will be uploaded again. '
-                        'Steam reuses the BuildID and needs a new branch switch.</p>' +
-                        _form(state, group_id, "repeat", repeat, "Prepare again"))
-            else:
-                if first == "live":
-                    content += '<p class="status">There is no testing step. Approving Default is the only check before players get this build.</p>'
-                content += ('<p>' + _download(proposal, first) + ' <strong>Nothing is uploaded yet.</strong> '
-                            'You approve the upload on the next page.</p>')
-                content += _form(state, group_id, "prepare", fields, f"Prepare {tag} for {STAGES[first]}", primary=True)
-        content += readiness(manager, proposal) + '</div>' + _optional_checks(state, group_id, proposal, fields) + setup + "</section>"
+        content += '<div class="release-start">' + "".join('<p class="status">' + _escape(note) + "</p>" for note in proposal["notes"])
+        if started and any(step["complete"] or step["replaced"] for step in started["steps"].values()):
+            stages = [(stage, STAGES[stage]) for stage in STAGES if proposal["route"][stage] and not proposal["errors"][stage]]
+            repeat = (fields + _hidden("id", existing["id"]) + _select("stage", "Start with", stages) +
+                      _checkbox("confirmation", "Start a fresh review of " + tag, required=True))
+            content += _disclose("Publish this version again",
+                '<p>Starts a new review with the same files. Each step needs its own approval again. itch.io channels are uploaded again. '
+                'Steam reuses the BuildID and needs a new branch switch.</p>' +
+                _form(state, group_id, "repeat", repeat, "Prepare again")) if stages else ""
+        content += (readiness(manager, proposal, passed=not any(proposal["errors"].values())) + '</div>' +
+                    _optional_checks(state, group_id, proposal, fields) + setup + "</section>")
     elif error:
         content += _itch_notice(state, group, None, tag=tag, scope=scope)
     if not git:
@@ -404,7 +416,7 @@ def _row(state, group_id: str, context: str, details: dict, item: dict) -> str:
     if item.get("replace_run") and not item["block"]:
         status = "Upload again on approval"
     if item.get("superseded"):
-        status, tone = "A newer build was recorded for Testing", "attention"
+        status, tone = "A newer build is on this " + ("channel" if project["provider"] == "butler" else "branch") + " now", "attention"
     controls = note = ""
     if can_reprepare(details, item):
         controls += _form(state, group_id, "retry", context + _hidden("destination", project["id"]), "Retry preparation")
@@ -453,25 +465,25 @@ def _refresh_channels(state, view: dict, *, show_links: bool) -> str:
         label, summary = "Check all itch.io uploads", f"{verified} of {len(uploads)} itch.io uploads verified"
     if verified == len(uploads) and (oldest := min(run["itch_observation"].get("at", 0) for run in uploads)):
         summary += " · " + ("Oldest check " if len(uploads) > 1 else "Checked ") + _time(oldest)
-    fields = _hidden("id", view["workspace"]["id"]) + _hidden("revision", revision)
+    fields = _hidden("id", view["workspace"]["id"]) + _hidden("stage", view["stage"]) + _hidden("revision", revision)
     return ('<div class="publishing-flow-actions release-refresh"><span>' + summary + '</span>' +
             _form(state, view["group"]["id"], "check-stage", fields, label) + '</div>')
 
 
 def _previous_step(state, group_id: str, context: str, details: dict, branch: str, can_verify: bool) -> str:
-    """Keep the outgoing Default build before the switch that replaces it."""
-    content = previous_instructions(details, branch)
+    """Keep the build that this release replaces on Default."""
+    content = '<section class="release-switch"><h3>Keep the last release on ' + _escape(branch) + "</h3>" + previous_instructions(details, branch)
     manual = (_form(state, group_id, "previous", context + _input("build_id", "BuildID on " + branch), "Record " + branch) +
               _form(state, group_id, "first-default", context, "Default had no earlier build"))
     if not can_verify:
-        return content + manual
+        return content + manual + "</section>"
     current = details.get("on_default")
     if current and current.receipt:
         content += _publishing_form(state, True)("beta-prepare", _hidden("run", current.run) + _hidden("branch", branch),
                                                  "Review promotion to " + branch, fragment="releases")
-    return (content + _form(state, group_id, "verify-previous", context, "Verify " + branch, primary=True) +
+    return (content + _form(state, group_id, "verify-previous", context, "Verify " + branch) +
             '<details data-publishing-card="previous-' + _escape(details["rollout"]["id"]) +
-            '"><summary>Record it manually</summary>' + manual + '</details>')
+            '"><summary>Record it manually</summary>' + manual + '</details></section>')
 
 
 def _switch_step(state, group_id: str, context: str, details: dict, branch: str, can_verify: bool) -> str:
@@ -505,8 +517,7 @@ def _receipts(state, view, setups, *, show_links: bool, unverified: list[str]) -
     current = view["current"]
     group_id = view["group"]["id"]
     fields = _hidden("id", view["workspace"]["id"])
-    can_verify_steam = any(
-        item["rollout"]["track"]["steam"] and pending_steam_branches(item) for item in current) and api_key_saved(state.publishing)
+    can_verify_steam = any(item["rollout"]["track"]["steam"] for item in current) and api_key_saved(state.publishing)
     content = ""
     guidance = ""
     for details in current:
@@ -527,23 +538,20 @@ def _receipts(state, view, setups, *, show_links: bool, unverified: list[str]) -
         if details["release"]:
             text = "Steam switch verified" if details["release"].get("verified_with") else "Steam switch recorded"
             content += '<p>' + text + ' · BuildID <code>' + _escape(details["release"]["build_id"]) + '</code></p>'
-        pending = pending_steam_branches(details) if track["steam"] and steam_ready(details) else []
-        if pending and not view["blocked"] and not view["replaced"]:
-            if any(item["member"]["target"] in unverified for item in details["members"]):
-                content += '<p>Confirm the current builds on itch.io before switching Steam.</p>'
-            if kept and pending == ["default"]:
+        if steam_ready(details) and not view["blocked"]:
+            if kept:
                 content += _previous_step(state, group_id, context, details, kept, can_verify_steam)
-            else:
-                content += "".join(_switch_step(state, group_id, context, details, branch, can_verify_steam) for branch in pending)
+            content += "".join(_switch_step(state, group_id, context, details, branch, can_verify_steam)
+                               for branch in pending_steam_branches(details))
         links = '<a href="' + _escape(rollout_href(rollout["id"])) + '">Build and upload history</a>'
         steam = next((item for item in details["members"] if item["member"]["project"] == track["steam"]), None)
-        if details["release"] and steam and not show_links and not view["replaced"] and not view["historical"]:
+        if details["release"] and steam and not show_links:
             links += (f'<a href="steam://run/{_escape(steam["project"]["target"])}">Open in Steam</a>')
             if view["stage"] == "testing":
                 content += '<p>Select <strong>' + _escape(track["branch"]) + '</strong> under Properties → Betas in Steam before launching.</p>'
         content += '<div class="publishing-flow-actions">' + links + '</div></section>'
     if show_links:
-        opened = " open" if unverified else ""
+        opened = " open" if unverified or any(steam_ready(item) and pending_previous_branch(item) for item in current) else ""
         return (guidance + f'<details class="release-receipts" data-publishing-card="receipts"{opened}>'
                 '<summary>Upload receipts and storefront checks</summary>' + content + '</details>')
     return content
@@ -552,7 +560,7 @@ def _receipts(state, view, setups, *, show_links: bool, unverified: list[str]) -
 def _approval(view: dict) -> tuple[str, str, str]:
     """Name an approval by its effect: what is uploaded, and who sees it."""
     stage, tag = view["stage"], "<strong>" + _escape(view["workspace"]["tag"]) + "</strong>"
-    uploads = [item for details in view["ready"] for item in details["members"]
+    uploads = [item for details in view["ready"] for item in ready_uploads(details)
                if item.get("replace_run") or (item["run"] or {}).get("state") not in SUCCESS]
     channels = sum(item["member"]["provider"] == "butler" for item in uploads)
     steam = len(uploads) > channels
@@ -563,7 +571,7 @@ def _approval(view: dict) -> tuple[str, str, str]:
                                                      "Players get it as soon as itch.io finishes processing."))
     if steam:
         text.append("Uploads a new Steam build. Nobody gets it until you set it live on a branch in Steamworks.")
-    elif any(stop["app"] for stop in view["route"][stage]):
+    elif any(item["member"]["provider"] == "steamcmd" for details in view["ready"] for item in ready_uploads(details)):
         text.append("Steam already has this build, so nothing is uploaded there. Players see no change until you switch the branch in Steamworks.")
     if stage == "live":
         heading = label = "Publish to Default" if channels else "Approve for Default"
@@ -572,6 +580,37 @@ def _approval(view: dict) -> tuple[str, str, str]:
     if any(details["rollout"].get("approved_by") for details in view["current"]):
         label = "Approve remaining uploads"
     return heading, label, " ".join(text)
+
+
+def _approval_choices(view: dict) -> str:
+    """Let one approval cover some of the destinations. The rest stay ready for later."""
+    ready = [item["project"] for details in view["ready"] for item in ready_uploads(details)]
+    if len(ready) == 1:
+        return _hidden(_UPLOADS[0], ready[0]["id"])
+    choices = "".join(f'<label class="publishing-checkbox"><input type="checkbox" name="{name}" value="{_escape(project["id"])}" checked>'
+                      f"<span>{_destination(project)}</span></label>" for name, project in zip(_UPLOADS, ready, strict=False))
+    return _fieldset("Destinations", choices + "<small>Clear any destination you want to leave for later.</small>")
+
+
+def _step_actions(state, view: dict) -> dict[str, str]:
+    """Keep every other step within reach. The suggested one is only more prominent."""
+    release, group_id = view["workspace"], view["group"]["id"]
+    actions = {}
+    for stage in STAGES:
+        if not view["route"][stage] or stage == view["stage"]:
+            continue
+        if stage in view["steps"]:
+            actions[stage] = '<div class="release-step-actions">' + _open_step(group_id, release["id"], stage) + "</div>"
+        elif issue := prepare_issue(view, stage):
+            picker = _escape(href(group_id, tag=release["tag"], scope=release["scope"]))
+            actions[stage] = '<p class="status">' + _escape(issue) + f' <a href="{picker}">Review this version</a></p>'
+        else:
+            suggested = view["complete"] and stage == view["next"]
+            button = _prepare_step(state, group_id, release["id"], stage, "Prepare for " + STAGES[stage], primary=suggested)
+            actions[stage] = ('<div class="release-step-actions">' + button + "</div>" if not suggested else
+                              '<div class="release-step-actions" id="next-step">' + button + "</div><p>Suggested next. " +
+                              effect(view["route"], stage) + " Nothing is uploaded until you approve it.</p>")
+    return actions
 
 
 def render_status(state, view: dict) -> str:
@@ -588,117 +627,85 @@ def render_status(state, view: dict) -> str:
                      for item in current if not item["changed"] for member in item["members"])
     content = (f'<div tabindex="-1" class="publishing-flow release-cards" data-rollout-content data-active="{str(watching).lower()}" '
                f'data-watch-recovery="{str(recovering).lower()}">')
-    following = view["next"]
-    can_continue = bool(following) and not (following == "live" and view.get("default_error"))
-    promote = view["complete"] and can_continue
-    content += '<section class="publishing-card">' + current_route(view) + '<div class="release-progress">'
+    actions = _step_actions(state, view)
+    suggested = bool(view["complete"] and view["next"] and not prepare_issue(view, view["next"]))
+    content += '<section class="publishing-card">' + current_route(view, actions) + '<div class="release-progress">'
     if view["complete"]:
-        if view["historical"]:
-            content += _status("Past release", "neutral")
-            content += _link("View current destinations", "project", group=group_id)
-        elif pending:
+        if pending:
             content += _status("Uploads complete", "success")
             content += f'<a class="publishing-button primary" href="#browser-{_escape(pending[0])}">Finish browser setup</a>'
-        elif view["finished"]:
+        elif view["finished"] and all(key in view["steps"] for key in ("itch", "live") if view["route"][key]):
             content += _status("Release complete", "success")
             content += f'<a href="{_escape(href(group_id))}">Start another release</a>'
-        elif not can_continue:
-            content += _status("Testing uploads complete", "success")
     elif watching:
         content += _status("Updating automatically", "active")
     content += '</div></section>'
     if release.get("repeat"):
         content += '<p class="status">Republishing a previous version. Check every channel and branch before approving.</p>'
-    if view.get("mismatch"):
+    picker = _escape(href(group_id, tag=release["tag"], scope=release["scope"]))
+    if view["mismatch"]:
         content += _notice("The build contents differ. Mark the new build complete with a new version and test it before publishing.")
-    elif view["blocked"] or view["replaced"]:
-        if "itch" in view["changed"]:
-            reason = "itch.io settings changed after this review started."
-        elif "testing" in view["changed"]:
-            reason = ("Testing settings changed after this review started." if release["plan"]["testing"] else
-                      "Testing was added after this review started. Review this version to send it to Testing first.")
-        elif view["default_changed"]:
-            reason = "Default settings changed after this review started."
-        elif view["blocked"]:
-            reason = "Builds or settings changed. Prepare a new review."
-        elif any(item.get("superseded") for details in current for item in details["members"]):
-            reason = "A newer build was recorded for Testing. Restart Testing to play this version again."
-        else:
-            reason = "A different build is on itch.io. Start a fresh review to upload this version again."
-        picker = _escape(href(group_id, tag=release["tag"], scope=release["scope"]))
+    elif view["blocked"]:
+        reason = (STAGES[stage] + " settings changed after this step was prepared." if view["changed"] else
+                  "Builds or settings changed. Prepare a new review.")
         content += _notice(reason) + f'<p><a href="{picker}">Review this version</a></p>'
+    elif view["replaced"]:
+        content += ('<p class="status">A different build is on ' + _escape(", ".join(view["replaced"])) +
+                    f' now. To put this version back, <a href="{picker}">publish it again</a>.</p>')
     if view["web_missing"]:
         content += _notice("A browser build is missing index.html at the archive root.")
-    if view["historical"]:
-        content += ('<p class="status">A newer Default build was recorded for ' + _escape(", ".join(view["historical"])) +
-                    '. Storefront links may open a different version.</p>')
-    show_links = view["complete"] and not view["historical"]
+    show_links = view["complete"] and not view["replaced"]
     unverified = [item["member"]["target"] for details in current for item in details["members"]
                   if item["member"]["provider"] == "butler" and item["run"]
                   and rollout_channel_status(item["run"]) == "unverified"]
-    if view.get("default_error"):
-        content += '<p class="status">Testing only. ' + _escape(view["default_error"]) + '</p>'
     if show_links:
         heading = {"itch": "Check this release on itch.io", "testing": "Test this release", "live": "Check the Default release"}[stage]
-        anchor = ' id="promote"' if promote else ""
-        content += (f'<section{anchor} class="publishing-card" aria-labelledby="launch-title">'
+        content += ('<section class="publishing-card" aria-labelledby="launch-title">'
                     f'<h2 id="launch-title">{heading}</h2>' + storefronts(current, stage))
         if unverified:
             content += ('<p class="status">Check the version on itch.io. The panel could not verify '
                         + _escape(", ".join(unverified)) + '.</p>')
-        if promote:
-            content += '<a href="#default-review">Continue to ' + STAGES[following] + ' ↓</a>'
+        if suggested:
+            content += '<p><a href="#next-step">Suggested next step: ' + STAGES[view["next"]] + '</a></p>'
         content += '</section>'
-    if not view["blocked"] and not view["historical"] and not view["replaced"]:
+    if not view["blocked"]:
         content += _refresh_channels(state, view, show_links=show_links)
     content += '<div id="release-results" class="publishing-flow">' + _receipts(
         state, view, setups, show_links=show_links, unverified=unverified) + '</div>'
-    selection = '<p class="release-confirm"><strong>' + _escape(release["tag"]) + '</strong> · ' + _escape(release["label"]) + '</p>'
-    changes = ""
-    if view["destinations"]:
-        changes = comparison(release["tag"], view["destinations"], following if promote else stage)
-    if promote:
-        done = ("I tested these builds and want to use them for Default" if stage == "testing" else "I checked this version on itch.io")
-        content += '<section id="default-review" class="publishing-approval"><h2>Continue to ' + STAGES[following] + '</h2>'
-        content += (selection + '<p>' + effect(view["route"], following) + '</p>' + changes + '<p>This button prepares the same files for ' +
-                    STAGES[following] + '. <strong>Nothing is uploaded or switched yet.</strong></p>')
-        content += _form(state, group_id, "promote", fields + _hidden("stage", stage) + _checkbox("confirmation", done, required=True),
-                         "Prepare for " + STAGES[following], primary=True) + "</section>"
-    elif view["review"]:
+    if view["review"]:
         heading, label, outcome = _approval(view)
         warnings, writing, checks = approval_checks(state.publishing, view)
         content += '<section class="publishing-approval"><h2>' + heading + '</h2>'
-        content += selection + '<p>' + outcome + '</p>' + changes + warnings + _disclose("Scheduled writing", writing)
-        content += _form(state, group_id, "approve", fields + _hidden("revision", view["review"]) + _hidden("checks", checks) +
+        content += '<p class="release-confirm"><strong>' + _escape(release["tag"]) + '</strong> · ' + _escape(release["label"]) + '</p>'
+        changes = comparison(release["tag"], view["destinations"], stage) if view["destinations"] else ""
+        content += '<p>' + outcome + '</p>' + changes + warnings + _disclose("Scheduled writing", writing)
+        content += _form(state, group_id, "approve", fields + _hidden("stage", stage) + _hidden("revision", view["review"]) +
+                         _hidden("checks", checks) + _approval_choices(view) +
                          _checkbox("confirmation", "I reviewed these files and storefronts", required=True), label, primary=True) + '</section>'
-    if release.get("tested_by"):
-        links = " · ".join('<a href="' + _escape(rollout_href(item["rollout"]["id"])) + '">' +
-                           _escape(EDITIONS[item["rollout"]["track"].get("edition", "full")]) + '</a>'
-                           for item in view["stages"]["testing"])
-        content += '<p>Tested by ' + _escape(release["tested_by"]) + ' · ' + links + '</p>'
     return content + timeline(view) + '</div>'
 
 
-def render_workspace(state, style: str, group: str, workspace: str, *, error: str = "", reconnect: bool = False) -> str:
-    view = workspace_details(state.publishing, group, workspace)
+def render_workspace(state, style: str, group: str, workspace: str, stage: str = "", *, error: str = "", reconnect: bool = False) -> str:
+    view = workspace_details(state.publishing, group, workspace, stage)
     release = view["workspace"]
-    url = STATUS_PATH + "?" + urlencode({"group": group, "id": workspace})
+    url = STATUS_PATH + "?" + urlencode({"group": group, "id": workspace, "stage": view["stage"]})
     content = _notice(error)
     if reconnect:
         content += '<p>' + GITHUB_SIGN_IN_LINK + ', then retry preparation here.</p>'
     content += f'<div data-rollout-status="{_escape(url)}">' + render_status(state, view)
-    content += '<p data-rollout-status-error role="status"></p></div><p><a href="' + _escape(href(group, workspace)) + '">Refresh release</a></p>'
+    content += '<p data-rollout-status-error role="status"></p></div><p><a href="' + _escape(href(group, workspace, stage=view["stage"])) + '">Refresh release</a></p>'
     back = _escape(href(group, tag=release["tag"], scope=release["scope"]))
     back_label = "Back to completed builds" if view["group"].get("git_source") else "Back to GitHub releases"
     return _page(state, style, view["group"], release["tag"] + " · " + release["label"], content,
                  actions=[f'<a href="{back}">{back_label}</a>'])
 
 
-def render_request(state, style: str, group: str, workspace: str, tag: str, scope: str, *, fragment: bool = False) -> str:
+def render_request(state, style: str, group: str, workspace: str, tag: str, scope: str, stage: str = "", *,
+                   fragment: bool = False) -> str:
     if fragment:
-        return render_status(state, workspace_details(state.publishing, group, workspace))
+        return render_status(state, workspace_details(state.publishing, group, workspace, stage))
     if workspace:
-        return render_workspace(state, style, group, workspace)
+        return render_workspace(state, style, group, workspace, stage)
     return render_picker(state, style, group, tag=tag, scope=scope)
 
 
@@ -708,8 +715,11 @@ def action(state, style: str, values: dict[str, str]) -> tuple[str, str]:
     tools = state.features().tools
     expected = _ACTION_FIELDS.get(step)
     supplied = set(values) - {"step", "group"}
-    if expected is None or supplied - expected or expected - (supplied | {"confirmation", "checks"}) or any(
+    if expected is None or supplied - expected or expected - (supplied | _OPTIONAL_FIELDS) or any(
             len(value) > 160 for value in values.values()):
+        raise ValueError("Invalid release action")
+    stage = values.get("stage", "")
+    if "stage" in expected and stage not in STAGES:
         raise ValueError("Invalid release action")
     if step in {"prepare", "repeat", "branches", "rehearse"}:
         tag, scope = validate_release_tag(values["tag"]), values["scope"]
@@ -728,68 +738,64 @@ def action(state, style: str, values: dict[str, str]) -> tuple[str, str]:
                 return _page(state, style, project, "Steam branches", branch_inventory(manager, preview), actions=[back]), ""
             if step == "repeat" and values.get("confirmation") != "yes":
                 raise RolloutError("Confirm that you want to prepare this version again.")
-            record = start_release(manager, preview, values["revision"], tools, repeat=identifier(values["id"]) if step == "repeat" else "")
+            record = start_release(manager, preview, values["revision"], tools, stage=stage,
+                                   repeat=identifier(values["id"]) if step == "repeat" else "")
         except (ReleaseImportError, RolloutError) as exc:
             return render_picker(state, style, group, tag=tag, scope=scope, error=str(exc)), ""
         manager.start_worker(queue="preparation")
-        return "", href(group, record["id"])
+        return "", href(group, record["id"], stage=stage)
     workspace = identifier(values["id"])
     try:
-        if step in {"approve", "promote"} and values.get("confirmation") != "yes":
+        if step == "approve" and values.get("confirmation") != "yes":
             raise RolloutError("Confirm that you reviewed the selected builds.")
         principal = state.manifest["username"]
         if step == "approve":
-            _, _, checks = approval_checks(manager, workspace_details(manager, group, workspace))
+            _, _, checks = approval_checks(manager, workspace_details(manager, group, workspace, stage))
             if "checks" in values and checks != values["checks"]:
                 raise RolloutError("Launch checks changed. Review the current warnings and writing windows before approving.")
-            approve_stage(manager, group, workspace, values["revision"], principal, tools)
+            approve_stage(manager, group, workspace, stage, values["revision"], principal, tools,
+                          only={identifier(values[name]) for name in _UPLOADS if name in values})
             manager.start_worker(queue="dispatch")
-        elif step == "promote":
-            if values["stage"] not in STAGES:
-                raise ValueError("Invalid release action")
-            advance_release(manager, group, workspace, values["stage"], principal, tools)
+        elif step == "prepare-step":
+            prepare_stage(manager, group, workspace, stage, tools)
             manager.start_worker(queue="preparation")
         elif step == "check-stage":
-            check_stage_channels(manager, group, workspace, values["revision"], tools)
+            check_stage_channels(manager, group, workspace, stage, values["revision"], tools)
             manager.start_worker(queue="preparation")
         else:
             rollout = identifier(values["rollout"])
-            view = workspace_details(manager, group, workspace)
+            stage = stage_of(workspace_details(manager, group, workspace)["workspace"], rollout)
+            view = workspace_details(manager, group, workspace, stage)
             details = next((item for item in view["current"] if item["rollout"]["id"] == rollout), None)
             if details is None:
-                raise RolloutError("Choose a destination from this stage of the release.")
+                raise RolloutError("Choose a destination from this release.")
             version = values.get("version_branch", "")
             if step in {"steam-version", "verify-version"} and (not version or version != details["rollout"].get("version_branch")):
                 raise RolloutError("Check the version branch for this release.")
             switches = {"steam", "verify-steam", "steam-version", "verify-version", "previous", "first-default", "verify-previous"}
-            if step in switches and (view["blocked"] or view["replaced"]):
-                raise RolloutError("Resolve the shared release review before recording a switch.")
+            if step in switches and view["blocked"]:
+                raise RolloutError("This step’s settings or files changed. Review it before recording a switch.")
             if step in {"verify-steam", "verify-version", "verify-previous"}:
                 if not steam_ready(details):
-                    raise RolloutError("Finish the release uploads before verifying the Steam switch.")
+                    raise RolloutError("Finish the Steam upload before verifying a switch.")
                 track = details["rollout"]["track"]
                 row = next(item for item in details["members"] if item["member"]["project"] == track["steam"])
                 build = row["run"]["receipt"]
                 app = row["project"]["target"]
-                holding = {}
-                if not version:
-                    if track["branch"] == "default" and (name := details["rollout"].get("version_branch")):
-                        holding[name] = build
-                    if (saved := details["rollout"].get("previous")) and saved["build_id"]:
-                        holding[saved["branch"]] = saved["build_id"]
                 try:
                     if step == "verify-previous":
-                        kept = previous_build(manager, app, details["rollout"].get("previous_branch", ""), build)
+                        replaced = details.get("on_default") if details["release"] else None
+                        kept = previous_build(manager, app, details["rollout"].get("previous_branch", ""), build,
+                                              replaced.receipt if replaced else "")
                         confirm_stage_previous(manager, group, workspace, rollout, kept, principal, checked=True)
-                        return "", href(group, workspace)
-                    verified = verify_live_build(manager, app, version or track["branch"], build, holding=holding)
+                        return "", href(group, workspace, stage=stage)
+                    verified = verify_live_build(manager, app, version or track["branch"], build)
                 except (PreviousBuildMismatch, RolloutError) as exc:
                     raise RolloutError(str(exc)) from None
                 except STEAM_ERRORS:
                     raise RolloutError("Could not check Steamworks. Check the publisher key or record the switch manually.") from None
                 if not verified:
-                    kept = "".join(f", with {name} on {held}" for name, held in holding.items())
-                    raise RolloutError(f"Steamworks has not reported BuildID {build} live on {version or track['branch']}{kept}.")
+                    raise RolloutError(f"Steamworks has not reported BuildID {build} live on {version or track['branch']}.")
                 confirm_stage_steam(manager, group, workspace, rollout, build, principal, checked=True, version_branch=version)
             elif step in {"previous", "first-default"}:
                 if step == "previous" and not values["build_id"]:
@@ -811,7 +817,7 @@ def action(state, style: str, values: dict[str, str]) -> tuple[str, str]:
             else:
                 raise ValueError("Invalid release action")
     except GitHubSignInRequired as exc:
-        return render_workspace(state, style, group, workspace, error=str(exc), reconnect=True), ""
+        return render_workspace(state, style, group, workspace, stage, error=str(exc), reconnect=True), ""
     except (RolloutError, ReleaseImportError) as exc:
-        return render_workspace(state, style, group, workspace, error=str(exc)), ""
-    return "", href(group, workspace)
+        return render_workspace(state, style, group, workspace, stage, error=str(exc)), ""
+    return "", href(group, workspace, stage=stage)
