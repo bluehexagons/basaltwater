@@ -21,13 +21,14 @@ from lib.publishing import destination_revision
 from lib.publishing_branches import previous_branch
 from lib.publishing_browser_play import browser_setups
 from lib.publishing_github import BROWSE_ASSETS_PER_RELEASE, ReleaseImportError, expand_asset_pattern, published_release_archives
+from lib.publishing_itch_first import itch_first_options, itch_first_revision
 from lib.publishing_itch import failed_check, rollout_channel_status, status_build_id
 from lib.publishing_platforms import suggest_itch_archive
 from lib.publishing_release_workflow import STAGES, _stage, testing_defaults, testing_revision, workspace_route_available
 from lib.publishing_rollouts import (
     ACTIVE, EDITIONS, MAX_ITCH_CHANNELS, SUCCESS, UNCERTAIN, RolloutError, can_reprepare, destination_matches_group,
     find_track_rollouts, next_release_tracks, ready_to_approve, review_token, rollout_archive_fields, rollout_source, rollout_sources,
-    pending_previous_branch, pending_steam_branch, steam_ready, track_release_context,
+    pending_previous_branch, pending_steam_branches, steam_ready, track_release_context,
 )
 from lib.publishing_store import digest
 from lib.release_management import validate_release_tag
@@ -443,9 +444,35 @@ def testing_setup(group: dict, tracks: list[dict], projects: dict, form, *, draf
     return _disclose(label, intro + form("track-testing", fields, submit, style="primary"), opened=retry)
 
 
-def _track_order(track: dict) -> tuple[bool, bool, str]:
+def itch_setup(group: dict, tracks: list[dict], projects: dict, form, *, tag: str = "", scope: str = "all", opened: bool = False) -> str:
+    """Offer to publish saved itch.io channels as their own step before Steam. `tracks` covers every project."""
+    options = itch_first_options(group, tracks, projects, scope)
+    if not options:
+        return ""
+    fields = _hidden("group", group["id"]) + _hidden("revision", itch_first_revision(group, options))
+    if tag:
+        fields += _hidden("tag", tag) + _hidden("scope", scope)
+    moves = False
+    for edition, item in options.items():
+        if item["track"]:
+            moves = moves or bool(item["track"]["steam"])
+            content = '<ul>' + "".join('<li>' + _escape(project["target"]) + '</li>' for project in item["channels"]) + '</ul>'
+        else:
+            content = "".join(
+                f'<label class="publishing-checkbox"><input type="checkbox" name="itch" value="{_escape(project["id"])}" checked>'
+                f'<span>{_escape(project["target"])}</span></label>' for project in item["channels"])
+        fields += _fieldset(EDITIONS[edition], content)
+    intro = ('<p>Each release then starts on itch.io. You check it there and continue to Steam with the same files. '
+             'Saving this uploads nothing.</p>')
+    if moves:
+        intro += ('<p>These channels leave Default, which keeps its Steam settings. '
+                  'A release you already started needs a new review.</p>')
+    return _disclose("Publish itch.io first", intro + form("track-itch", fields, "Add the itch.io step", style="primary"), opened=opened)
+
+
+def _track_order(track: dict) -> tuple[bool, int, str]:
     name = track["name"].casefold()
-    return track.get("edition") == "demo", name not in {"testing", "demo testing"}, name
+    return track.get("edition") == "demo", list(STAGES).index(_stage(track)) if _stage(track) else len(STAGES), name
 
 
 def render_projects(organization: tuple[list, list, list, dict], projects: dict, progress: dict[str, str],
@@ -479,7 +506,10 @@ def render_projects(organization: tuple[list, list, list, dict], projects: dict,
     archived = group.get("archived")
     restore = form("group-restore", identity, "Restore project") if secure and archived else ""
     git = group.get("git_source", "")
-    testing = testing_setup(group, own_tracks, projects, form, draft=draft) if secure and view != "track-settings" else ""
+    testing = ""
+    if secure and view != "track-settings":
+        testing = itch_setup(group, tracks, projects, form, opened=draft.get("action") == "track-itch") + testing_setup(
+            group, own_tracks, projects, form, draft=draft)
     if view == "project":
         info = summaries.get(group_id, {})
         pending = next_action(info) if secure else None
@@ -776,7 +806,8 @@ def _member_card(item: dict, details: dict, form, *, can_check_itch: bool) -> st
     if steam:
         content += '<p>Branch · ' + _escape(_steam_label(details["rollout"]["track"]["branch"])) + '</p>'
         if versioned := details["rollout"].get("version_branch"):
-            content += '<p>Before Default · Record the same BuildID on ' + _escape(versioned) + '</p>'
+            when = "Before Default" if details["rollout"]["track"]["branch"] == "default" else "Together with Testing"
+            content += '<p>' + when + ' · Record the same BuildID on ' + _escape(versioned) + '</p>'
         if kept := pending_previous_branch(details):
             content += '<p>Before Default · Keep the current Default build on ' + _escape(kept) + '</p>'
         if depots := member.get("depots"):
@@ -976,7 +1007,7 @@ def render_status(state, details: dict, *, secure: bool) -> str:
             content += '<p>Use the shared release review to check all destinations and record the Steam switch.</p>'
         elif can_switch:
             build_id = steam["run"]["receipt"]
-            pending = pending_steam_branch(details)
+            pending = pending_steam_branches(details)[0]
             versioned = _hidden("version_branch", pending) if pending != track["branch"] else ""
             kept = "" if versioned else pending_previous_branch(details)
             branch = ("the default branch" if pending == "default" else

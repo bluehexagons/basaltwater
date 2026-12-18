@@ -60,7 +60,7 @@ basaltw manifest init-publishing --itch studio/fable --testing-itch studio/fable
   --channel 'web=fable-web-{version}.zip' --dry-run --json
 ```
 
-For a Steam project with two wrapped archives and a rollback policy, preview
+For a Steam project with two wrapped archives and version branches, preview
 
 ```bash
 basaltw manifest init-publishing --steam-app 1000 --testing-branch canary \
@@ -71,7 +71,9 @@ basaltw manifest init-publishing --steam-app 1000 --testing-branch canary \
 Use the project's intended Steam branch names and confirm who can see
 Testing. Use `--unwrap` only if each archive has one outer directory.
 Review the normalized destinations and repeat without `--dry-run` to create
-the plan. Repeat `--channel` for desktop downloads. For demos, edit the
+the plan. Combine both storefronts in one command. With `--testing-branch`
+and no `--testing-itch`, each release goes to the public itch.io page first,
+then Steam Testing, then Default. Repeat `--channel` for desktop downloads. For demos, edit the
 [version 2 plan](https://github.com/bluehexagons/basaltwater/blob/main/docs/workstations/game-publishing.md#keep-publishing-mappings-in-the-repository).
 The root manifest's `publishing.languages` configures public communications
 only. A GitHub publishing plan can stand alone.
@@ -84,8 +86,8 @@ Use the project's tag and repository-relative output directory. Add
 `--checksums SHA256SUMS` if that directory contains a trusted SHA-256 list.
 Check `ok` and the resolved `release_assets` for each stage and depot. For
 future lines outside `stable_line`, rehearse with `--testing-only`. Repeat
-without it before promotion. Keep the tested Steam BuildID when recording
-the version branch before Default. Verify the branch exists in Steamworks.
+without it before promotion. Record the version branch together with
+Testing and keep the tested Steam BuildID for Default. Verify the branch exists in Steamworks.
 Inspect the packaged output and confirm
 browser exports have a lowercase `index.html` at the prepared root. Check
 relative asset paths and test browser play. For other Git hosts follow the

@@ -245,7 +245,8 @@ with TemporaryDirectory() as directory:
                             fixture.manager.store.put(db, "projects", {**destination, "github_asset": "another.zip"})
                     if mode in {"release-replaced", "default-finished", "default-past"}:
                         with patch("lib.publishing_release_workflow.release_catalog", return_value=[fixture.release]):
-                            workflow.prepare_live(fixture.manager, fixture.group["id"], workspace["id"], "operator", fixture.tools)
+                            workflow.advance_release(
+                                fixture.manager, fixture.group["id"], workspace["id"], "testing", "operator", fixture.tools)
                         fixture.prepare(workspace)
                         fixture.approve(workspace)
                         fixture.finish(workspace)
@@ -1291,7 +1292,7 @@ for (const scripts of [true, false]) test.describe('combined release picker with
       return route.fulfill({headers, body: publishingFragment('combined-picker', fields.toString())});
     });
     await page.goto(url + '?group=fixture-project');
-    const prepare = page.getByRole('button', {name: 'Prepare for testing'});
+    const prepare = page.getByRole('button', {name: /^Prepare v\S+ for Testing$/});
     await expect(prepare).toBeVisible();
     await page.screenshot({path: info.outputPath('picker.png'), fullPage: true});
     const tag = page.getByRole('link', {name: /^v1\.2\.3 /});
@@ -1356,13 +1357,13 @@ test('publishing project shows storefront observations and a direct promotion re
     route.fulfill({headers, body: publishingFragment('release-project')}));
   await page.goto(origin + '/publishing');
   await expect(page.getByRole('heading', {name: 'Default', exact: true}).first()).toBeVisible();
-  await expect(page.getByRole('link', {name: 'Review promotion'})).toHaveCount(1);
+  await expect(page.getByRole('link', {name: 'Continue to Default'})).toHaveCount(1);
   await expect(page.getByRole('link', {name: 'Open review'})).toHaveCount(0);
   await expect(page.getByRole('link', {name: 'Open GitHub releases'})).toBeVisible();
   await page.screenshot({path: info.outputPath('project-release.png'), fullPage: true});
   await page.setViewportSize({width: 360, height: 800});
   await page.getByRole('link', {name: 'Activity', exact: true}).click();
-  await page.getByRole('link', {name: 'Review promotion'}).click();
+  await page.getByRole('link', {name: 'Continue to Default'}).click();
   await expect(page.locator('#promote')).toBeInViewport();
   const launch = page.locator('#promote');
   await expect(launch.getByRole('link', {name: /itch.io/})).toHaveAttribute('href', 'https://studio.itch.io/game-test');
@@ -1370,7 +1371,7 @@ test('publishing project shows storefront observations and a direct promotion re
   await launch.getByRole('button', {name: 'Copy page link'}).click();
   await expect(launch.getByRole('status')).toHaveText('Page link copied.');
   expect(await page.evaluate(() => window.copiedPage)).toBe('https://studio.itch.io/game-test');
-  await launch.getByRole('link', {name: /Review changes/}).click();
+  await launch.getByRole('link', {name: /Continue to Default/}).click();
   await expect(page.locator('#default-review')).toBeInViewport();
   await expect(page.locator('#default-review')).toContainText('Changes on Default');
   await expect(page.locator('#default-review input[type=checkbox]')).not.toBeChecked();
@@ -1387,9 +1388,10 @@ test('out-of-line releases can be playtested without a dead Default link', async
   await page.goto(origin + '/publishing');
   await expect(page.getByText(/Testing only.*limited to 1\.2\.x/)).toBeVisible();
   await expect(page.getByRole('heading', {name: 'Test this release'})).toBeVisible();
-  await expect(page.getByRole('link', {name: /Review changes on Default/})).toHaveCount(0);
+  await expect(page.getByRole('link', {name: /Continue to Default/})).toHaveCount(0);
   await expect(page.getByRole('button', {name: 'Prepare for Default'})).toHaveCount(0);
-  await expect(page.getByRole('list', {name: 'Release stages'}).getByRole('listitem')).toHaveText(['Testing', 'Playtest']);
+  const steps = page.getByRole('list', {name: 'Release steps'}).getByRole('listitem');
+  await expect(steps).toHaveText([/^Testing.*Done/, /^Your playtest.*Now/]);
 });
 
 test('a combined itch.io check updates the playtest and opens receipts after a failed refresh', async ({page}, info) => {

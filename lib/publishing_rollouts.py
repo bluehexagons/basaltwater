@@ -579,7 +579,8 @@ def _verify_remembered_archives(manager: Publishing, context: dict, version: str
 
 def start_rollout(manager: Publishing, track_id: str, expected: str, version: str, tools: frozenset[str], *,
                   source_revision: str | None = None, archives: dict[str, str] | None = None,
-                  remember: bool = False, workspace: str = "", db=None) -> dict:
+                  remember: bool = False, workspace: str = "", version_branch: str | None = None, db=None) -> dict:
+    """Queue one track. A shared release decides which of its stages carries the version branch."""
     try:
         version = safe_text(version.strip(), limit=160)
     except ValueError:
@@ -596,7 +597,7 @@ def start_rollout(manager: Publishing, track_id: str, expected: str, version: st
         if digest(track) != expected:
             raise RolloutError("This track changed. Reopen the project and try again.")
         try:
-            rollback = version_target(track, version)
+            rollback = version_target(track, version) if version_branch is None else version_branch
         except ValueError as exc:
             raise RolloutError(str(exc)) from None
         group, projects, modes = _track_sources(db, track, tools, choose_archives=source_revision is not None)
@@ -934,7 +935,8 @@ def steam_ready(details: dict) -> bool:
 
 def rollout_complete(details: dict) -> bool:
     return (not details["active"] and not details["commit_mismatch"] and _uploads_ready(details)
-            and (not details["rollout"]["track"]["steam"] or bool(details["release"])))
+            and (not details["rollout"]["track"]["steam"] or bool(details["release"]))
+            and (not details["rollout"].get("version_branch") or bool(details["version_release"])))
 
 
 def replaced_uploads(details: list[dict]) -> bool:
@@ -959,11 +961,14 @@ def pending_previous_branch(details: dict) -> str:
     return rollout["previous_branch"]
 
 
-def pending_steam_branch(details: dict) -> str:
+def pending_steam_branches(details: dict) -> list[str]:
+    """Branches to set live now. Testing and its version line go together; Default waits for its version line."""
     rollout = details["rollout"]
-    if rollout.get("version_branch") and not details.get("version_release"):
-        return rollout["version_branch"]
-    return rollout["track"]["branch"]
+    version = "" if details.get("version_release") else rollout.get("version_branch", "")
+    branch = "" if details["release"] else rollout["track"]["branch"]
+    if branch == "default" and version:
+        return [version]
+    return [name for name in (branch, version) if name]
 
 
 def confirm_previous(manager: Publishing, rollout_id: str, build_id: str, principal: str, *, checked: bool = False,
@@ -1014,7 +1019,7 @@ def confirm_steam(manager: Publishing, rollout_id: str, build_id: str, principal
             if details[field]["build_id"] != build_id:
                 raise RolloutError("Enter the exact BuildID shown for this rollout.")
             return details[field]
-        if not version_branch and rollout.get("version_branch"):
+        if not version_branch and rollout.get("version_branch") and track["branch"] == "default":
             prior = details["version_release"]
             if not prior or prior["build_id"] != build_id:
                 raise RolloutError("Record this same Steam BuildID on the version branch before Default.")
@@ -1028,7 +1033,7 @@ def confirm_steam(manager: Publishing, rollout_id: str, build_id: str, principal
             raise RolloutError("Check the live branch in Steamworks and enter the exact BuildID uploaded for this rollout.")
         if details["changed"]:
             raise RolloutError("Track settings changed. Review the release again.")
-        if not version_branch and rollout.get("version_branch"):
+        if not version_branch and rollout.get("version_branch") and track["branch"] == "default":
             if PlaytestBuilds(db).changed(steam["member"], run, details["version_release"]):
                 raise RolloutError("A different build is now recorded on the version branch. Review it before Default.")
         release = manager.steamworks_handoff(db, run, version_branch or track["branch"], project=steam["project"])

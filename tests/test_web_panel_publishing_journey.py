@@ -10,7 +10,7 @@ from unittest.mock import patch
 from common.service_tools import web_panel_publishing_workflow as flow
 from common.service_tools.web_panel_service import WebPanelHandler
 from lib.publishing_plan import parse_plan, review_plan
-from lib.publishing_release_workflow import prepare_live
+from lib.publishing_release_workflow import advance_release
 from lib.publishing_rollouts import import_github_group
 from tests import test_publishing_release_workflow as releases
 from tests import test_web_panel_publishing as panel
@@ -86,10 +86,28 @@ class JourneyTests(unittest.TestCase):
             self.manager.store.put(db, "runs", run)
         self.finish(workspace)
         with patch("lib.publishing_release_workflow.release_catalog", return_value=[self.release]):
-            prepare_live(self.manager, self.group["id"], workspace["id"], "operator", self.tools)
+            advance_release(self.manager, self.group["id"], workspace["id"], "testing", "operator", self.tools)
         html = flow.render_status(self.state, self.read(workspace))
         self.assertLess(html.index("Steam switch recorded"), html.index("Playtest confirmed"))
         self.assertIn("Default · Full game", html)
+
+    def test_status_names_the_current_step_and_what_is_left(self):
+        workspace = self.start()
+        self.prepare(workspace)
+
+        def steps():
+            page = self.handler(flow.href(self.group["id"], workspace["id"]))
+            page.do_GET()
+            body = page._send.call_args.args[1]
+            return re.findall(r'<li data-state="(\w+)"[^>]*><h3>([^<]+)', body), body
+
+        self.assertEqual(steps()[0], [("now", "Testing"), ("later", "Your playtest"), ("later", "Default")])
+        self.approve(workspace)
+        self.assertIn("approved uploads are not finished", steps()[1])
+        self.upload()
+        self.assertIn("record each switch below", steps()[1])
+        self.finish(workspace)
+        self.assertEqual(steps()[0], [("done", "Testing"), ("now", "Your playtest"), ("later", "Default")])
 
     def test_approval_rechecks_writing_windows(self):
         workspace = self.start()

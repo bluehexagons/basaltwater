@@ -10,8 +10,8 @@ checks its archive mappings, storage, local account state and unresolved
 uploads. A changed selection sends you back to review the current files.
 For a Git build it checks the completed version on disk.
 
-Walk through Testing and Default. Check the audience for each itch.io
-channel and the order of the previous-release, version and Default switches in Steamworks.
+Walk through each step, from itch.io or Testing to Default. Check the audience
+for each itch.io channel and the order of the Steam branch switches.
 Scheduled writing is listed by destination, so check which posts apply
 to this release. Times are in UTC. A rehearsal never starts preparation,
 uploads, approves text or changes a storefront.

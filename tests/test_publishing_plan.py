@@ -93,6 +93,31 @@ class PublishingPlanTests(unittest.TestCase):
         self.assertEqual(self.rows("projects"), before)
         self.assertEqual(len(self.rows("publishing_tracks")), 1)
 
+    def test_itch_goes_first_without_a_testing_page_and_leaves_a_saved_default(self):
+        plan = {"version": 2, "builds": {"windows": {"archive": "win.zip"}},
+                "itch": {"game": "studio/game", "channels": {"windows": "windows"}},
+                "steam": {"full": {"app": "100", "depots": {"101": "windows"}}}}
+
+        def apply():
+            tracks = parse_plan(json.dumps(plan).encode())
+            review = review_plan(self.publisher, self.group, tracks, self.tools, steam_username="gamebuilder")
+            review_plan(self.publisher, self.group, tracks, self.tools, steam_username="gamebuilder", expected=review)
+            return {track["name"]: track for track in self.rows("publishing_tracks")}
+
+        before = apply()
+        self.assertEqual(set(before), {"Default"})
+        steam = before["Default"]["steam"]
+        channel, = set(before["Default"]["destinations"]) - {steam}
+        plan["steam"]["full"]["testing_branch"] = "testing"
+        after = apply()
+        self.assertEqual({name: track["destinations"] for name, track in after.items()},
+                         {"itch.io": [channel], "Testing": [steam], "Default": [steam]})
+        self.assertEqual(after["Default"]["id"], before["Default"]["id"])
+        plan["itch"]["testing_game"] = "studio/playtest"
+        tracks = {track["name"]: track for track in parse_plan(json.dumps(plan).encode())}
+        self.assertEqual(set(tracks), {"Testing", "Default"})
+        self.assertEqual(tracks["Default"]["itch"][0]["target"], "studio/game:windows")
+
     def test_shared_steam_mappings_require_reviewing_every_affected_branch(self):
         self.publisher.save_project("steam", "", "steamcmd", "100", depot="101", username="gamebuilder",
                                     extra_depots="102", github_repository="Studio/Game", github_private=True,

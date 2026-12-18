@@ -243,15 +243,23 @@ class PublishingPanelTests(unittest.TestCase):
             rollout = current["current"][0]["rollout"]["id"]
             upload.assert_called_once()
             if stage == "testing":
+                html = flow.render_status(self.state, details())
+                self.assertIn("Set canary live", html)
+                self.assertIn("Set v1.10.x live", html)
                 live["canary"]["buildid"] = 456
                 action("verify-steam", rollout=rollout)
-                self.assertIn("v1.10.x", flow.render_status(self.state, details()))
-                action("promote", confirmation="yes")
+                html = flow.render_status(self.state, details())
+                self.assertNotIn("Set canary live", html)
+                self.assertNotIn("Continue to Default", html)
+                live["v1.10.x"]["buildid"] = 456
+                action("verify-version", rollout=rollout, version_branch="v1.10.x")
+                self.assertIn("Continue to Default", flow.render_status(self.state, details()))
+                with self.assertRaisesRegex(ValueError, "Invalid release action"):
+                    flow.action(self.state, "", {**context, "step": "promote", "stage": "later", "confirmation": "yes"})
+                action("promote", stage="testing", confirmation="yes")
         html = flow.render_status(self.state, details())
-        self.assertIn("Verify v1.10.x", html)
+        self.assertNotIn("Verify v1.10.x", html)
         self.assertNotIn("Verify Steam switch", html)
-        live["v1.10.x"]["buildid"] = 456
-        action("verify-version", rollout=rollout, version_branch="v1.10.x")
         self.assertIn("Verify previous", flow.render_status(self.state, details()))
         error, location = flow.action(self.state, "", {**context, "step": "verify-previous", "rollout": rollout})
         self.assertFalse(location)
@@ -259,13 +267,11 @@ class PublishingPanelTests(unittest.TestCase):
         live["previous"] = {"buildid": 12}
         action("verify-previous", rollout=rollout)
         self.assertIn("Verify Steam switch", flow.render_status(self.state, details()))
-        live["v1.10.x"]["buildid"] = 999
-        live["public"]["buildid"] = 456
         error, location = flow.action(self.state, "", {**context, "step": "verify-steam", "rollout": rollout})
         self.assertFalse(location)
         self.assertIn("has not reported", error)
         self.assertFalse(details()["complete"])
-        live["v1.10.x"]["buildid"] = 456
+        live["public"]["buildid"] = 456
         action("verify-steam", rollout=rollout)
         self.assertTrue(details()["complete"])
         page = self.handler(github_projects.project_href(project))
@@ -298,7 +304,7 @@ class PublishingPanelTests(unittest.TestCase):
         page = self.handler(saved._send.call_args.kwargs["headers"]["Location"])
         page.do_GET()
         html = page._send.call_args.args[1]
-        self.assertIn("Steam rollback · v1.2.x", html)
+        self.assertIn("<strong>qa</strong> and <strong>v1.2.x</strong>", html)
         self.assertIn("Check live Steam branches", html)
         lookup.assert_not_called()
         revision = re.search(r'name="revision" value="([^"]+)"', html)[1]
@@ -335,7 +341,7 @@ class PublishingPanelTests(unittest.TestCase):
             page = self.handler(location)
             page.do_GET()
             html = page._send.call_args.args[1]
-            self.assertIn("Prepare for testing", html)
+            self.assertIn(f"Prepare {catalog[0][0]} for Testing", html)
             self.assertIn("game-demo-web.zip", html)
             review_key = re.search(r'name="revision" value="([^"]+)"', html)[1]
             with patch.object(self.state.publishing, "start_worker") as worker:
@@ -373,6 +379,9 @@ class PublishingPanelTests(unittest.TestCase):
                   "role_windows": "game-windows.zip"}
         with self.assertRaisesRegex(ValueError, "beta branch"):
             github_projects.quick_setup._tracks(fields, "v1.2.3", release_fixture()[2])
+        fields.update(itch_test="", beta_full="testing")
+        tracks = github_projects.quick_setup._tracks(fields, "v1.2.3", release_fixture()[2])
+        self.assertEqual({track["name"] for track in tracks}, {"itch.io", "Testing", "Default"})
 
     def _testing_fields(self, page):
         form = re.search(r'action="/actions/publishing/track-testing">(.*?)</form>', page, re.DOTALL)[1]
@@ -402,7 +411,7 @@ class PublishingPanelTests(unittest.TestCase):
         page.do_GET()
         body = page._send.call_args.args[1]
         self.assertIn("Add Testing tracks", body)
-        self.assertNotIn("Prepare for Default", body)
+        self.assertNotIn("for Default</button>", body)
         fields = self._testing_fields(body)
         options = {"itch_full": "https://studio.itch.io/qa", "itch_demo": "studio/game", "beta_full": "qa"}
         failed = self.add_testing(fields, **options)
@@ -432,8 +441,56 @@ class PublishingPanelTests(unittest.TestCase):
         page = self.handler(location)
         page.do_GET()
         body = page._send.call_args.args[1]
-        self.assertIn("Prepare for testing", body)
+        self.assertIn(f"Prepare {tag} for Testing", body)
         self.assertNotIn("Add Testing track", body)
+
+    def test_itch_first_form_adds_the_step_before_steam(self):
+        self.enterContext(patch.object(panel.WebPanelHandler, "_trusted_panel_proxy", return_value=True))
+        release = release_fixture()
+        workflow = panel.publishing_workflow
+        self.enterContext(patch.object(workflow, "release_catalog", return_value=[release]))
+        for held in (True, False):
+            with self.subTest(held_by_default=held):
+                name = "held" if held else "spare"
+                group = import_github_group(self.publisher, "Studio/" + name, 123 + held, True)
+                steam, itch = name + "-steam", name + "-windows"
+                self.publisher.save_project(steam, "", "steamcmd", "100" if held else "200", depot="101", username="publisher",
+                                            github_repository="Studio/" + name, github_asset="game-windows.zip")
+                channel = {"github_repository": "Studio/" + name, "github_asset": "game-windows.zip"}
+                self.publisher.save_project(itch, "", "butler", f"studio/{name}:windows", **channel)
+                save_track(self.publisher, group["id"], "Default", steam, "default", [itch] if held else [])
+                save_track(self.publisher, group["id"], "Testing", steam, "testing", [])
+
+                def setup():
+                    page = self.handler(workflow.href(group["id"], tag=release[0]))
+                    page.do_GET()
+                    body = page._send.call_args.args[1]
+                    found = re.search(r'action="/actions/publishing/track-itch">(.*?)</form>', body, re.DOTALL)
+                    fields = re.findall(r'type="hidden" name="(\w+)" value="([^"]*)"', found[1]) if found else []
+                    return body, {key: html.unescape(value) for key, value in fields}
+
+                def post(fields):
+                    handler = self.handler("/actions/publishing/track-itch", {**fields, **({} if held else {"itch": [itch]})})
+                    handler.do_POST()
+                    return handler
+
+                body, stale = setup()
+                self.assertIn("Publish itch.io first", body)
+                self.publisher.save_project(itch, "", "butler", f"studio/{name}:windows", title="Renamed", hidden=True, **channel)
+                refused = post(stale)._send.call_args.args
+                self.assertEqual(refused[0], 422)
+                self.assertIn("project changed", refused[1])
+                post(setup()[1]).send_header.assert_any_call("Location", workflow.href(group["id"], tag=release[0]))
+                with self.publisher.store.transaction() as db:
+                    tracks = {track["name"]: track["destinations"] for track in self.publisher.store.records(db, "publishing_tracks")
+                              if track["group"] == group["id"]}
+                    self.assertEqual(self.publisher.store.records(db, "runs"), [])
+                self.assertEqual(tracks, {"itch.io": [itch], "Testing": [steam], "Default": [steam]})
+                body, fields = setup()
+                self.assertEqual(fields, {})
+                self.assertIn(f"Prepare {release[0]} for itch.io", body)
+                steps = re.findall(r"<li><h3>([^<]+)", body)
+                self.assertEqual(steps, ["itch.io", "Testing", "Your playtest", "Default"])
 
     def test_testing_track_rechecks_default_and_rejects_live_branches(self):
         group = save_group(self.publisher, "Game")
@@ -465,7 +522,7 @@ class PublishingPanelTests(unittest.TestCase):
         tools = frozenset({"steamcmd"})
         plan = review_git_project(self.publisher, data, tools)
         review = git_projects.render(self.state, "", data, plan=plan)
-        self.assertIn("Rollback before Default · 1.10.x", review)
+        self.assertIn("Version branch · 1.10.x", review.split("<h2>Testing</h2>")[1].split("<h2>Default</h2>")[0])
         with self.assertRaisesRegex(ValueError, "setup changed"):
             review_git_project(self.publisher, {**data, "stable_line": "1.11"}, tools, expected=plan["revision"])
         review_git_project(self.publisher, data, tools, expected=plan["revision"])
@@ -473,6 +530,23 @@ class PublishingPanelTests(unittest.TestCase):
             tracks = {item["name"]: item for item in self.publisher.store.records(db, "publishing_tracks")}
         self.assertEqual(tracks["Default"]["stable_line"], "1.10")
         self.assertNotIn("version_branch", tracks["Testing"])
+
+    def test_git_project_publishes_itch_first_without_a_testing_page(self):
+        (self.repo / ".git").mkdir()
+        tools = frozenset({"butler", "steamcmd"})
+        data = {"location": str(self.repo), "itch_live": "studio/game", "channel": "windows",
+                "app": "100", "depot": "101", "username": "operator"}
+        with self.assertRaisesRegex(ValueError, "beta branch"):
+            review_git_project(self.publisher, {**data, "itch_test": "studio/qa"}, tools)
+        data["beta"] = "qa"
+        plan = review_git_project(self.publisher, data, tools)
+        review = git_projects.render(self.state, "", data, plan=plan)
+        self.assertIn("studio/game:windows", review.split("<h2>itch.io</h2>")[1].split("<h2>Testing</h2>")[0])
+        review_git_project(self.publisher, data, tools, expected=plan["revision"])
+        with self.publisher.store.transaction() as db:
+            tracks = {track["name"]: track for track in self.publisher.store.records(db, "publishing_tracks")}
+        self.assertEqual({name: (bool(track["steam"]), len(track["destinations"])) for name, track in tracks.items()},
+                         {"itch.io": (False, 1), "Testing": (True, 1), "Default": (True, 1)})
 
     def test_add_testing_from_git_project_uses_all_default_channels(self):
         (self.repo / ".git").mkdir()
@@ -529,7 +603,7 @@ class PublishingPanelTests(unittest.TestCase):
             picker = self.handler(workflow.href(group, tag="internal-1"))
             picker.do_GET()
             html = picker._send.call_args.args[1]
-            self.assertIn("Default destinations", html)
+            self.assertIn("What happens with internal-1", html)
             revision = re.search(r'name="revision" value="([^"]+)"', html)[1]
             _, url = workflow.action(self.state, "", {"step": "prepare", "group": group, "tag": "internal-1",
                                                      "scope": "all", "revision": revision})
@@ -545,7 +619,7 @@ class PublishingPanelTests(unittest.TestCase):
                                                    "itch_observation": {"result": "current"}})
         (self.output / "game.bin").write_bytes(b"replacement")
         self.complete()
-        workflow.action(self.state, "", {**context, "step": "promote"})
+        workflow.action(self.state, "", {**context, "step": "promote", "stage": "testing"})
         work_preparations(self.publisher)
         changed = workflow.workspace_details(self.publisher, group, workspace)
         self.assertEqual(changed["stage"], "live")
@@ -3205,7 +3279,7 @@ class PublishingPanelTests(unittest.TestCase):
         for stage in ("testing", "live"):
             if stage == "live":
                 with patch("lib.publishing_release_workflow.release_catalog", return_value=[fixture.release]):
-                    workflow.prepare_live(fixture.manager, group, release["id"], "operator", fixture.tools)
+                    workflow.advance_release(fixture.manager, group, release["id"], "testing", "operator", fixture.tools)
             fixture.prepare(release)
             fixture.approve(release)
             fixture.finish(release)

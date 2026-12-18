@@ -358,23 +358,24 @@ without registering runners.
    restricted itch.io playtest page and Steam beta in the same form.
    With a saved Steamworks API key you can look up the apps and their
    non-default branches. You can also enter the IDs and branch names directly.
-   When using both stores, configure Testing for both or leave both
-   testing fields blank for a Default-only release. Set the testing page
-   to Restricted on itch.io before sending files to it.
+   A Steam beta without an itch.io testing page gives you an
+   [itch.io first release](#publish-on-itchio-first). An itch.io testing page
+   also needs the Steam beta. Leave both blank for a Default-only release.
+   Set the testing page to Restricted on itch.io before sending files to it.
    If GitHub becomes unavailable, **Retry release lookup** keeps the setup
    choices for that tag. **Use latest release** checks the choices against
    the current release instead. **Save and open releases** opens the tag
    used for setup. Uploads need their own approval.
 3. For subsequent releases, choose **Open GitHub releases** on the project.
-   Select a release in the list to see its destinations. By default, the
-   release includes both editions where configured. To update a single
-   edition, change **Include**, then select **Show destinations**.
-   Check the tag, archives and storefronts. Follow the links beside missing
-   archives, account warnings or unfinished uploads. Prepare the selected
-   version, then approve its testing uploads together. After playing the builds,
-   use **Prepare for Default** and review the tested archive selections.
-   **Publish to Default** authorizes the uploads. Switch the branch in
-   Steamworks when prompted and verify or record the new BuildID.
+   Select a release in the list to see its steps in order. Each step names
+   who gets the build, what changes on the storefront and which files it uses.
+   By default, the release includes both editions where configured. To update
+   a single edition, change **Include**, then select **Show destinations**.
+   Follow the links beside missing archives, account warnings or unfinished
+   uploads. **Prepare** fetches the files for the first step and uploads
+   nothing. You approve the uploads of each step separately. After a step
+   finishes, use **Continue to** to open the next one. Switch Steam branches
+   in Steamworks when prompted and verify or record the new BuildID.
 
 ### Follow and repeat a project release
 
@@ -386,7 +387,8 @@ at the last check. Open the storefront to confirm what players see now.
 For a Steam playtest, select the testing branch under **Properties → Betas**
 before launching.
 
-Use **Review promotion** after Testing finishes. **Test this release** groups
+The numbered steps at the top of a release show what is done, what to do now
+and what comes next. After Testing finishes, **Test this release** groups
 each itch.io page with its channels and lists the Steam apps, branches and
 BuildIDs to try. **Copy page link** copies the itch.io URL. Anyone opening
 a restricted page still needs access. Use **Check all itch.io uploads** to
@@ -397,7 +399,7 @@ and history. If a check fails, the panel keeps the earlier observation in
 history. Check the channel manually or retry before relying on the result.
 For a shared release, record Steam switches in the shared review.
 
-After playtesting, choose **Review changes on Default** to compare versions.
+After playtesting, choose **Continue to Default** to compare versions.
 The comparison uses the latest local receipt for each channel and Steam
 branch, including standalone uploads. If another build lands on one of those
 destinations while approval is open, review the updated comparison before
@@ -437,6 +439,32 @@ the existing BuildID.
 **Activity** collects project releases, prepared builds, upload history,
 Steam releases, build jobs and GitHub receipts. Use **Accounts** for sign-in
 and **Tools** for schedules and writing.
+
+### Publish on itch.io first
+
+You can release on itch.io, check the build there and then send the same
+files to Steam. Use this if you have no restricted itch.io page for testing.
+The release runs in this order.
+
+1. **itch.io.** Uploads to your public page. Players there get the build as
+   soon as you approve, so GitHub prereleases cannot start here.
+2. **Testing.** Uploads one Steam build. Set it live on the testing branch
+   and on the version branch, if you use one.
+3. **Your playtest.** Play the Testing build before you continue.
+4. **Default.** Keeps the outgoing release on `previous`, then switches
+   Default to the build you tested. Nothing is uploaded to Steam again.
+
+New projects use this order when you enter a Steam beta branch and leave
+the itch.io testing page blank. For an existing project, open a release or
+**Project settings**, expand **Publish itch.io first** and select **Add the
+itch.io step**. Channels on Default move to the new step and Default keeps
+its Steam settings. Saving uploads nothing. Review a release you already
+started again after this change.
+
+In a version 2 plan, set `testing_branch` and leave out `testing_game`.
+Reimporting such a plan moves its channels from Default to the itch.io step.
+In a version 1 plan, name the track with the channels `itch.io`, or
+`Demo itch.io` for the demo.
 
 ### Add Testing to a Default-only project
 
@@ -515,9 +543,10 @@ for a complete example. The check works without credentials or VM access.
 
 Set `itch.demo_game` and `itch.demo_testing_game` to use separate pages for
 the demo. A `steam.demo` entry uses the demo’s own AppID and desktop build.
-Leave out a testing page or branch to configure only the live destination
-on that storefront. If a project uses testing, configure coverage for every
-build and Steam depot that will go live.
+With a Steam testing branch and no itch.io testing page, releases
+[start on itch.io](#publish-on-itchio-first). Leave out both for a
+Default-only release. If a project uses testing, configure coverage for every
+Steam depot that will go live.
 
 ### Keep the previous Steam release
 
@@ -549,10 +578,12 @@ still go to Testing when configured. They cannot advance to Default.
 1. Open a release and select **Check live Steam branches** with a saved
    Steamworks publisher API key, or check Builds & Betas in Steamworks.
    Verify access to Testing. Create any missing branch in Steamworks.
-2. Upload once to Steam and verify the Testing branch. After playtesting,
-   review the proposed changes to both the version branch and Default.
-3. Switch the version branch to the tested BuildID and verify it or enter
-   the live ID. Then switch Default manually in Steamworks and verify it.
+2. Upload once to Steam. Set the new BuildID live on the Testing and version
+   branches in either order, then verify or record each switch. Players who
+   chose the version branch get the build at this point.
+3. After playtesting, continue to Default. Put the outgoing build on
+   `previous`, then switch Default manually in Steamworks and verify it.
+   Without a Testing branch, switch the version branch before Default.
    Each step has its own record. The project overview lists the recorded
    BuildIDs. Older version branches stay on their builds.
 4. To open the next line, change `stable_line` and reapply the plan, or

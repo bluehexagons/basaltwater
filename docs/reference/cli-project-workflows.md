@@ -25,7 +25,7 @@ in the assets directory. Use `--testing-only` with a tag to skip Default
 eligibility during rehearsal. Run the full check before promotion.
 `manifest init-publishing` requires `--itch` with repeated `--channel` mappings,
 `--steam-app` with repeated `--depot` mappings, or both. Set `--testing-branch`
-for Steam Testing and `--version-branch` for rollback branches. Preview with
+for Steam Testing and `--version-branch` for version branches. Preview with
 `--dry-run`. See the
 [project workflow](../agents/project-manifests.md#check-release-assets-locally).
 

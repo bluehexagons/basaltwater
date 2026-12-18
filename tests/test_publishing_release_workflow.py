@@ -9,12 +9,16 @@ from unittest.mock import patch
 
 from lib.publishing import Publishing
 from lib.publishing_dashboard import dashboard
+from lib.publishing_itch_first import create_itch_tracks, itch_first_options, itch_first_revision
 from lib.publishing_plan import parse_plan, review_plan
 from lib.publishing_release_workflow import (
-    approve_stage, check_stage_channels, confirm_stage_previous, confirm_stage_steam, prepare_live, release_preview, stage_itch_uploads,
-    start_release, workspace_details,
+    STAGES, advance_release, approve_stage, check_stage_channels, confirm_stage_previous, confirm_stage_steam, release_preview,
+    stage_itch_uploads, start_release, workspace_details,
 )
-from lib.publishing_rollouts import RolloutError, approve_rollout, confirm_steam, import_github_group, pending_previous_branch, review_token, save_track
+from lib.publishing_rollouts import (
+    RolloutError, approve_rollout, confirm_steam, import_github_group, pending_previous_branch, pending_steam_branches, review_token,
+    save_track,
+)
 from lib.publishing_steam import PreviousBuildMismatch, previous_build, verify_live_build
 from lib.publishing_store import digest
 
@@ -108,7 +112,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
         with self.manager.store.transaction() as db:
             for track in testing:
                 self.manager.store.put(db, "publishing_tracks", track)
-        self.assertTrue(self.read(workspace)["testing_changed"])
+        self.assertIn("testing", self.read(workspace)["changed"])
         self.assertFalse(self.read(workspace)["review"])
         with self.assertRaisesRegex(RolloutError, "review changed"):
             approve_stage(self.manager, self.group["id"], workspace["id"], before["review"], "operator", self.tools)
@@ -140,38 +144,136 @@ class ReleaseWorkflowTests(unittest.TestCase):
         token = review_plan(self.manager, self.group, tracks, self.tools, steam_username="operator")
         review_plan(self.manager, self.group, tracks, self.tools, steam_username="operator", expected=token)
 
-    def test_version_switch_is_separate_idempotent_and_bound_to_the_tested_build(self):
+    def test_testing_and_version_branches_switch_together_before_default(self):
         self.version_plan()
         preview = self.preview("full")
-        self.assertNotIn("version_branch", preview["plan"]["testing"][0])
+        self.assertEqual(preview["plan"]["testing"][0]["version_branch"], "v1.2.x")
+        self.assertNotIn("version_branch", preview["plan"]["live"][0])
+        workspace = start_release(self.manager, preview, preview["id"], self.tools)
+        self.prepare(workspace)
+        self.approve(workspace)
+        self.upload()
+        details = self.read(workspace)["current"][0]
+        self.assertEqual(pending_steam_branches(details), ["testing", "v1.2.x"])
+        args = self.manager, self.group["id"], workspace["id"], details["rollout"]["id"]
+        build = next(item["run"]["receipt"] for item in details["members"] if item["project"]["provider"] == "steamcmd")
+        with self.assertRaises(RolloutError):
+            confirm_stage_steam(*args, build, "operator", version_branch="v1.1.x")
+        with self.assertRaises(RolloutError):
+            confirm_stage_steam(*args, "999", "operator", version_branch="v1.2.x")
+        confirm_stage_steam(*args, build, "operator")
+        self.assertFalse(self.read(workspace)["complete"])
+        with patch("lib.publishing_release_workflow.release_catalog", return_value=[self.release]), self.assertRaises(RolloutError):
+            advance_release(self.manager, self.group["id"], workspace["id"], "testing", "operator", self.tools)
+        for _ in range(2):
+            confirm_stage_steam(*args, build, "operator", version_branch="v1.2.x")
+        self.assertTrue(self.read(workspace)["complete"])
+        self.assertEqual(len(self.records("releases")), 2)
+        tested = self.read(workspace)["current"][0]["release"]
+        with patch("lib.publishing_release_workflow.release_catalog", return_value=[self.release]):
+            advance_release(self.manager, self.group["id"], workspace["id"], "testing", "operator", self.tools)
+        self.prepare(workspace)
+        self.approve(workspace)
+        self.assertEqual(pending_steam_branches(self.read(workspace)["current"][0]), ["default"])
+        self.finish(workspace)
+        self.assertTrue(self.read(workspace)["finished"])
+        self.assertEqual(self.read(workspace)["current"][0]["release"]["run"], tested["run"])
+
+    def test_default_waits_for_the_version_branch_without_testing(self):
+        self.plan["itch"].pop("testing_game")
+        for edition in self.plan["steam"].values():
+            edition.pop("testing_branch")
+        with self.manager.store.transaction() as db:
+            for track in self.manager.store.records(db, "publishing_tracks"):
+                db.execute("DELETE FROM records WHERE kind='publishing_tracks' AND id=?", (track["id"],))
+        self.version_plan()
+        preview = self.preview("full")
         self.assertEqual(preview["plan"]["live"][0]["version_branch"], "v1.2.x")
         workspace = start_release(self.manager, preview, preview["id"], self.tools)
         self.prepare(workspace)
         self.approve(workspace)
+        self.upload()
+        details = self.read(workspace)["current"][0]
+        self.assertEqual(pending_steam_branches(details), ["v1.2.x"])
+        build = next(item["run"]["receipt"] for item in details["members"] if item["project"]["provider"] == "steamcmd")
+        args = self.manager, self.group["id"], workspace["id"], details["rollout"]["id"]
+        with self.assertRaisesRegex(RolloutError, "version branch before Default"):
+            confirm_stage_steam(*args, build, "operator")
+        confirm_stage_steam(*args, build, "operator", version_branch="v1.2.x")
         self.finish(workspace)
-        tested = self.read(workspace)["current"][0]["release"]
+        self.assertTrue(self.read(workspace)["finished"])
+
+    def itch_first(self, *, testing_pages=False):
+        """Move the public channels into their own stage, as the panel does."""
+        if not testing_pages:
+            with self.manager.store.transaction() as db:
+                for track in self.manager.store.records(db, "publishing_tracks"):
+                    if track["branch"] == "testing":
+                        self.manager.store.put(db, "publishing_tracks", {**track, "destinations": [track["steam"]]})
+        with self.manager.store.transaction() as db:
+            tracks = self.manager.store.records(db, "publishing_tracks")
+            projects = {item["id"]: item for item in self.manager.store.records(db, "projects")}
+        options = itch_first_options(self.group, tracks, projects)
+        return options, itch_first_revision(self.group, options)
+
+    def test_itch_first_then_steam_testing_then_default(self):
+        self.version_plan()
+        options, revision = self.itch_first()
+        self.assertEqual(set(options), {"full", "demo"})
+        channels = {edition: {item["id"] for item in option["channels"]} for edition, option in options.items()}
+        create_itch_tracks(self.manager, self.group["id"], revision, set())
+        with self.assertRaisesRegex(RolloutError, "project changed"):
+            create_itch_tracks(self.manager, self.group["id"], revision, set())
+        tracks = {track["name"]: track for track in self.records("publishing_tracks")}
+        self.assertEqual(set(tracks["itch.io"]["destinations"]), channels["full"])
+        self.assertEqual(set(tracks["Demo itch.io"]["destinations"]), channels["demo"])
+        self.assertEqual(tracks["Default"]["destinations"], [tracks["Default"]["steam"]])
+        self.assertEqual(tracks["Default"]["version_branch"], "v{major}.{minor}.x")
+        preview = self.preview("full")
+        self.assertEqual([stage for stage in STAGES if preview["route"][stage]], ["itch", "testing", "live"])
+        workspace = start_release(self.manager, preview, preview["id"], self.tools)
+        self.prepare(workspace)
+        self.assertEqual(self.read(workspace)["stage"], "itch")
+        self.approve(workspace)
+        self.assertEqual({run["project_config"]["provider"] for run in self.records("runs")}, {"butler"})
+        self.upload()
+        view = self.read(workspace)
+        self.assertTrue(view["complete"])
+        self.assertFalse(view["finished"])
+        self.assertEqual(view["next"], "testing")
         with patch("lib.publishing_release_workflow.release_catalog", return_value=[self.release]):
-            prepare_live(self.manager, self.group["id"], workspace["id"], "operator", self.tools)
+            for _ in range(2):
+                self.assertEqual(advance_release(
+                    self.manager, self.group["id"], workspace["id"], "itch", "operator", self.tools), "testing")
+        uploaded = len(self.records("runs"))
         self.prepare(workspace)
         self.approve(workspace)
-        with self.assertRaisesRegex(RolloutError, "version branch before Default"):
-            self.finish(workspace)
-        rollout = self.read(workspace)["current"][0]["rollout"]
-        args = self.manager, self.group["id"], workspace["id"], rollout["id"]
-        with self.assertRaises(RolloutError):
-            confirm_stage_steam(*args, tested["build_id"], "operator", version_branch="v1.1.x")
-        with self.assertRaises(RolloutError):
-            confirm_stage_steam(*args, "999", "operator", version_branch="v1.2.x")
-        for _ in range(2):
-            confirm_stage_steam(*args, tested["build_id"], "operator", version_branch="v1.2.x")
+        self.assertEqual(len(self.records("runs")), uploaded + 1)
+        self.upload()
         details = self.read(workspace)["current"][0]
-        self.assertEqual(details["version_release"]["run"], tested["run"])
-        self.assertFalse(details["release"])
-        self.assertFalse(self.read(workspace)["complete"])
-        self.assertEqual(len(self.records("releases")), 2)
+        self.assertEqual(pending_steam_branches(details), ["testing", "v1.2.x"])
+        build = details["members"][0]["run"]["receipt"]
+        for branch in ("", "v1.2.x"):
+            confirm_stage_steam(self.manager, self.group["id"], workspace["id"], details["rollout"]["id"], build,
+                                "operator", version_branch=branch)
+        with patch("lib.publishing_release_workflow.release_catalog", return_value=[self.release]):
+            advance_release(self.manager, self.group["id"], workspace["id"], "testing", "operator", self.tools)
+        self.prepare(workspace)
+        self.approve(workspace)
         self.finish(workspace)
-        self.assertTrue(self.read(workspace)["complete"])
-        self.assertEqual(self.read(workspace)["current"][0]["release"]["run"], tested["run"])
+        self.assertTrue(self.read(workspace)["finished"])
+        self.assertEqual(len(self.records("runs")), uploaded + 1)
+
+    def test_itch_first_is_not_offered_when_a_testing_page_is_set_up(self):
+        self.assertEqual(self.itch_first(testing_pages=True)[0], {})
+
+    def test_prerelease_cannot_start_on_the_public_itch_page(self):
+        _, revision = self.itch_first()
+        create_itch_tracks(self.manager, self.group["id"], revision, set())
+        self.release = (self.release[0], True, self.release[2])
+        preview = self.preview("full")
+        with self.assertRaises(RolloutError):
+            start_release(self.manager, preview, preview["id"], self.tools)
 
     def publish_default(self, previous, *, repeat=""):
         preview = self.preview("full")
@@ -180,7 +282,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.approve(workspace)
         self.finish(workspace)
         with patch("lib.publishing_release_workflow.release_catalog", return_value=[self.release]):
-            prepare_live(self.manager, self.group["id"], workspace["id"], "operator", self.tools)
+            advance_release(self.manager, self.group["id"], workspace["id"], "testing", "operator", self.tools)
         self.prepare(workspace)
         self.approve(workspace)
         if previous is not None:
@@ -284,7 +386,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertEqual(review["status"], "Testing only")
         self.assertFalse(review["promote"])
         with self.assertRaisesRegex(RolloutError, "limited to 1.2.x"):
-            prepare_live(self.manager, self.group["id"], workspace["id"], "operator", self.tools)
+            advance_release(self.manager, self.group["id"], workspace["id"], "testing", "operator", self.tools)
 
     def test_version_policy_cannot_be_lost_or_reuse_a_testing_branch(self):
         self.version_plan()
@@ -316,7 +418,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertTrue(self.read(workspace)["complete"])
         _, testing_revision = stage_itch_uploads(self.read(workspace))
         with patch("lib.publishing_release_workflow.release_catalog", return_value=[self.release]):
-            prepare_live(self.manager, self.group["id"], workspace["id"], "operator", self.tools)
+            advance_release(self.manager, self.group["id"], workspace["id"], "testing", "operator", self.tools)
         self.prepare(workspace)
         self.approve(workspace)
         self.assertEqual(self.read(workspace)["workspace"]["tested_by"], "operator")
@@ -341,7 +443,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.approve(original)
         self.finish(original)
         with patch("lib.publishing_release_workflow.release_catalog", return_value=[self.release]):
-            prepare_live(self.manager, self.group["id"], original["id"], "operator", self.tools)
+            advance_release(self.manager, self.group["id"], original["id"], "testing", "operator", self.tools)
         self.prepare(original)
         self.approve(original)
         self.finish(original)
@@ -355,7 +457,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
         for stage in ("testing", "live"):
             if stage == "live":
                 with patch("lib.publishing_release_workflow.release_catalog", return_value=[self.release]):
-                    prepare_live(self.manager, self.group["id"], review["id"], "operator", self.tools)
+                    advance_release(self.manager, self.group["id"], review["id"], "testing", "operator", self.tools)
             self.prepare(review)
             self.assertFalse(self.read(review)["complete"])
             self.assertEqual(len(self.records("runs")), 6 if stage == "testing" else 8)
@@ -390,10 +492,10 @@ class ReleaseWorkflowTests(unittest.TestCase):
 
         replace_head("not-reported")
         with self.assertRaises(RolloutError):
-            prepare_live(self.manager, group, original["id"], "operator", self.tools)
+            advance_release(self.manager, group, original["id"], "testing", "operator", self.tools)
         replace_head("current")
         with patch("lib.publishing_release_workflow.release_catalog", return_value=[self.release]):
-            prepare_live(self.manager, group, original["id"], "operator", self.tools)
+            advance_release(self.manager, group, original["id"], "testing", "operator", self.tools)
         self.prepare(original)
         self.approve(original)
         self.finish(original)
@@ -425,7 +527,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertFalse(summary["promote"])
         self.assertTrue(summary["replaced"])
         with self.assertRaises(RolloutError):
-            prepare_live(self.manager, group, original["id"], "operator", self.tools)
+            advance_release(self.manager, group, original["id"], "testing", "operator", self.tools)
         review = start_release(self.manager, preview, preview["id"], self.tools, repeat=original["id"])
         self.prepare(review)
         self.assertEqual(len(self.records("runs")), 4)
@@ -454,7 +556,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
 
         with patch("lib.publishing_release_workflow.release_catalog", side_effect=upload):
             with self.assertRaises(RolloutError):
-                prepare_live(self.manager, group, workspace["id"], "operator", self.tools)
+                advance_release(self.manager, group, workspace["id"], "testing", "operator", self.tools)
         self.assertEqual(self.read(workspace)["stage"], "testing")
         self.assertTrue(self.read(workspace)["replaced"])
         summary = dashboard(self.manager)[group]["history"][0]
@@ -462,7 +564,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertTrue(summary["replaced"])
         with patch("lib.publishing_release_workflow.release_catalog") as lookup:
             with self.assertRaisesRegex(RolloutError, "Restart Testing"):
-                prepare_live(self.manager, group, workspace["id"], "operator", self.tools)
+                advance_release(self.manager, group, workspace["id"], "testing", "operator", self.tools)
             lookup.assert_not_called()
         restarted = start_release(self.manager, preview, preview["id"], self.tools, repeat=workspace["id"])
         self.assertNotEqual(restarted["id"], workspace["id"])
@@ -492,7 +594,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.finish(workspace)
         group = self.group["id"]
         with patch("lib.publishing_release_workflow.release_catalog", return_value=[self.release]):
-            prepare_live(self.manager, group, workspace["id"], "operator", self.tools)
+            advance_release(self.manager, group, workspace["id"], "testing", "operator", self.tools)
         self.prepare(workspace)
         before = self.read(workspace)
         self.assertTrue(before["review"])
@@ -534,7 +636,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertTrue(self.read(workspace)["default_changed"])
         with patch("lib.publishing_release_workflow.release_catalog") as lookup:
             with self.assertRaisesRegex(RolloutError, "Default storefronts changed"):
-                prepare_live(self.manager, group, workspace["id"], "operator", self.tools)
+                advance_release(self.manager, group, workspace["id"], "testing", "operator", self.tools)
             lookup.assert_not_called()
         self.assertEqual(self.read(workspace)["stage"], "testing")
 
@@ -567,7 +669,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.approve(workspace)
         self.finish(workspace)
         with patch("lib.publishing_release_workflow.release_catalog", return_value=[self.release]):
-            prepare_live(self.manager, self.group["id"], workspace["id"], "operator", self.tools)
+            advance_release(self.manager, self.group["id"], workspace["id"], "testing", "operator", self.tools)
         self.prepare(workspace)
         self.approve(workspace)
         self.finish(workspace)
@@ -617,7 +719,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
         replaced = {**assets, "game-windows.zip": {**assets["game-windows.zip"], "asset_id": 999}}
         with patch("lib.publishing_release_workflow.release_catalog", return_value=[(tag, pre, replaced)]):
             with self.assertRaisesRegex(RolloutError, "tested file changed"):
-                prepare_live(self.manager, self.group["id"], workspace["id"], "operator", self.tools)
+                advance_release(self.manager, self.group["id"], workspace["id"], "testing", "operator", self.tools)
         self.assertEqual(self.read(workspace)["stage"], "testing")
 
     def test_plan_keeps_both_browser_editions_from_sharing_one_embed(self):

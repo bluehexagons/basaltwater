@@ -132,10 +132,11 @@ def handle_publishing_action(handler: WebPanelHandler, path: str, values: dict[s
         except ValueError:
             handler._send(HTTPStatus.BAD_REQUEST, "Invalid build selection\n", "text/plain")
             return
-    if action == "track-save" and "itch" in values:
+    if action in {"track-save", "track-itch"} and "itch" in values:
         channels = values["itch"]
         try:
-            if len(channels) > MAX_ITCH_CHANNELS:
+            # The itch.io setup form covers the full game and the demo together.
+            if len(channels) > MAX_ITCH_CHANNELS * (2 if action == "track-itch" else 1):
                 raise ValueError("Too many channels")
             itch = " ".join(identifier(channel) for channel in channels)
         except ValueError:
@@ -205,7 +206,7 @@ def handle_publishing_action(handler: WebPanelHandler, path: str, values: dict[s
             draft = {key: redact_diagnostic_text(values[key][0][:128]) for key in ("version", "workflow", "choice") if key in values}
             feedback = {"view": "runners", "group_id": values.get("group", [""])[0], "error": message,
                         "settings_draft": {**draft, "action": action}}
-        elif action in {"group-save", "track-save", "track-testing", "draft", "writing-task"} or (
+        elif action in {"group-save", "track-save", "track-testing", "track-itch", "draft", "writing-task"} or (
                 action == "project" and values.get("provider", [""])[0] in {"steamcmd", "butler"}):
             fields = {key: entry[0] for key, entry in values.items() if key != "csrf"}
             feedback = publishing_save_feedback(action, fields, exc)

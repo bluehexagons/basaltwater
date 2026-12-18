@@ -8,7 +8,7 @@ from lib.publishing_branches import version_lines
 from lib.publishing_browser_play import browser_setups
 from lib.publishing_itch import rollout_channel_status
 from lib.publishing_playtest import PlaytestBuilds
-from lib.publishing_release_workflow import STAGES, _stage, plan_changed
+from lib.publishing_release_workflow import _stage, changed_stages, current_stage, next_stage
 from lib.publishing_rollouts import ACTIVE, SUCCESS, _find
 
 
@@ -42,6 +42,8 @@ def _summary(db, rollout, tracks, setups, builds):
     track = rollout["track"]
     stage = _stage(track)
     switch = _find(db, "releases", rollout["release"]) if rollout.get("release") else None
+    if rollout.get("version_branch") and not rollout.get("version_release"):
+        switch = None
     observations = []
     for member in rollout["members"]:
         run = _find(db, "runs", member["run"]) if member.get("run") else None
@@ -103,21 +105,28 @@ def dashboard(manager, group_id: str = "", *, setups=None) -> dict:
             workspace = _find(db, "publishing_workspaces", item["workspace"])
             if not workspace:
                 continue
-            stage = "live" if workspace["rollouts"].get("live") else "testing"
+            stage = current_stage(workspace)
+            following = next_stage(workspace["plan"], stage)
             current = [summarize(rid) for rid in workspace["rollouts"][stage]]
+            if stage == "itch" and following:
+                # A newer upload replaced the build that still has to be checked here.
+                current = [dict(entry, status="Replaced on itch.io", complete=False,
+                                targets=[dict(target, status="Replaced on itch.io") if target["status"] == "Past release" else target
+                                         for target in entry["targets"]])
+                           if any(target["status"] == "Past release" for target in entry["targets"]) else entry for entry in current]
             complete = all(entry["complete"] for entry in current)
             statuses = {target["status"] for entry in current for target in entry["targets"]}
             replacements = {"Replaced on itch.io", "Testing build changed"}
             replaced = bool(statuses & replacements) and statuses <= replacements | {
                 "Recorded", "Verified", "Past release", "Switch Steam branch"}
-            changed = any(plan_changed(db, workspace, tracks, sources, stage=audience) for audience in STAGES)
-            promote = (complete and not changed and stage == "testing" and bool(workspace["plan"]["live"])
-                       and not workspace.get("default_error"))
+            changed = bool(changed_stages(db, workspace, tracks, sources))
+            promote = (complete and not changed and bool(following)
+                       and not (following == "live" and workspace.get("default_error")))
             historical = complete and "Past release" in statuses
             browser = "" if historical else next((entry["browser"] for entry in current if entry["browser"]), "")
             if promote:
-                status = "Ready to playtest"
-            elif complete and not historical and stage == "testing" and workspace.get("default_error"):
+                status = "Ready to playtest" if stage == "testing" else "Check itch.io"
+            elif complete and not historical and stage == "testing":
                 status = "Testing only"
             elif complete:
                 status = "Past release" if historical else "Complete"
@@ -125,7 +134,7 @@ def dashboard(manager, group_id: str = "", *, setups=None) -> dict:
                 status = "Testing build changed" if "Testing build changed" in statuses else "Replaced on itch.io"
             else:
                 status = next(entry["status"] for entry in current if not entry["complete"])
-            review = dict(workspace, workspace=workspace["id"], stage=stage, tracks=current,
+            review = dict(workspace, workspace=workspace["id"], stage=stage, next=following, tracks=current,
                           promote=promote, changed=changed, complete=complete, replaced=replaced, browser=browser, status=status)
             project["reviews"][workspace["id"]] = review
             project["history"].append(review)

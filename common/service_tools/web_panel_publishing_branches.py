@@ -12,13 +12,13 @@ def version_fields(values: dict, suffix: str = "") -> str:
     name = "version_branch" + suffix
     stable = "stable_line" + suffix
     choices = [(pattern, pattern.format(major=1, minor=2)) for pattern in VERSION_BRANCHES]
-    content = ('<p>Keep one playable branch per major and minor version. Before Default, '
-               'record the same BuildID on that line. Older lines stay untouched.</p>' +
+    content = ('<p>Keep one playable branch per major and minor version. With Testing set up, each new build goes to this '
+               'branch and Testing together. Without Testing, it goes here before Default. Older lines stay untouched.</p>' +
                _select(name, "Version branch for v1.2.3", choices, optional=True, selected=values.get(name, ""),
                        empty_label="Off") +
                _input(stable, "Limit Default to one version line", values.get(stable, ""), required=False,
                       hint="Optional. Enter 1.2 to allow only 1.2.x on Default. Clear this field when turning off version branches."))
-    return _disclose("Steam version branches · Default only", content, opened=bool(values.get(name) or values.get(stable)))
+    return _disclose("Steam version branches", content, opened=bool(values.get(name) or values.get(stable)))
 
 
 def previous_field(track: dict) -> str:

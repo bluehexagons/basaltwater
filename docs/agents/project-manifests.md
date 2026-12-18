@@ -228,7 +228,7 @@ basaltw manifest init-publishing --itch studio/fable --testing-itch studio/fable
 
 For Steam, map a different archive to each depot. This example removes one
 outer folder from both archives, rehearses on an existing beta branch, and
-reserves Default for the 1.2 line. The rollback branch for v1.2.3 is v1.2.x.
+reserves Default for the 1.2 line. The version branch for v1.2.3 is v1.2.x.
 
 ```bash
 basaltw manifest init-publishing --steam-app 1000 --testing-branch canary \
@@ -237,8 +237,9 @@ basaltw manifest init-publishing --steam-app 1000 --testing-branch canary \
 ```
 
 You can combine the two storefronts in one command. Match archive patterns
-to share a build across storefronts. Configure both Testing destinations or
-omit both for Default only. Use `--unwrap` only when **every** archive has a
+to share a build across storefronts. With `--testing-branch` and no
+`--testing-itch`, releases go to itch.io first, then Steam Testing, then
+Default. Omit both for Default only. Use `--unwrap` only when **every** archive has a
 single outer directory. Review the JSON and repeat without `--dry-run` to
 create `.basaltwater/publishing.json`. Existing plans are preserved. Edit the
 [version 2 plan](../workstations/game-publishing.md) for demos or different
@@ -263,7 +264,7 @@ The optional SHA-256 list lives in the archive directory. Use `sha256sum`
 format with plain filenames and one digest per mapped file. Compare against
 a trusted list. The check never extracts or runs project files and does
 not test gameplay or decompress ZIP payloads. In JSON, `release_assets`
-identifies the provider, stage (`testing`, `live` for Default, or `advanced`),
+identifies the provider, stage (`itch`, `testing`, `live` for Default, or `advanced`),
 edition, destination and resolved file. Steam rows include app, depot and
 branch. File checks add sizes and file counts. Digest checks add `sha256` and
 `checksum_verified`.

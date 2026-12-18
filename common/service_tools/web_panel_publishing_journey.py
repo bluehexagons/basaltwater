@@ -12,7 +12,7 @@ from lib.publishing_artifacts import load_completion
 from lib.publishing_branches import previous_branch
 from lib.publishing_itch import rollout_channel_status
 from lib.publishing_release_workflow import STAGES
-from lib.publishing_rollouts import EDITIONS, SUCCESS, UNCERTAIN, pending_previous_branch, pending_steam_branch, steam_ready
+from lib.publishing_rollouts import EDITIONS, SUCCESS, UNCERTAIN, pending_previous_branch, pending_steam_branches, steam_ready
 from lib.publishing_store import digest, now
 
 
@@ -32,13 +32,15 @@ def _next_step(view):
             if run.get("state") in SUCCESS and item["member"]["provider"] == "butler":
                 if rollout_channel_status(run) in {"failed", "different-build", "unverified"}:
                     return f"Check the channel on itch.io for {target}."
-        if steam_ready(details) and not details["release"]:
-            if (kept := pending_previous_branch(details)) and pending_steam_branch(details) == "default":
+        if steam_ready(details) and (branches := pending_steam_branches(details)):
+            if (kept := pending_previous_branch(details)) and branches == ["default"]:
                 return f"Keep the current Default build on {kept}."
-            return "Confirm the Steam switch on " + pending_steam_branch(details) + "."
+            return "Confirm the Steam switch on " + " and ".join(branches) + "."
     if view["complete"]:
         if view["stage"] == "testing":
             return "Playtest these builds before moving to Default."
+        if view["next"]:
+            return f"Check this version on itch.io, then continue to {STAGES[view['next']]}."
         return "Review the recorded storefront results."
     if view["ready"]:
         return "Review the remaining destinations and approve their uploads."
@@ -46,7 +48,7 @@ def _next_step(view):
 
 
 def timeline(view):
-    """Only show saved evidence for this review, including its earlier Testing stage."""
+    """Only show saved evidence for this review, including its earlier stages."""
     workspace = view["workspace"]
     events = []
 
@@ -94,6 +96,8 @@ def timeline(view):
                     event(switch.get("confirmed_at", switch["created"]),
                           "Steam switch verified" if switch.get("verified_with") else "Steam switch recorded",
                           name + " · " + switch["branch"] + " · BuildID " + switch["build_id"], history)
+    if checked := workspace.get("itch_checked"):
+        event(checked["at"], "itch.io check confirmed", checked["by"], '<a href="#release-results">Destinations</a>')
     if workspace.get("tested_at"):
         event(workspace["tested_at"], "Playtest confirmed", workspace["tested_by"],
               '<a href="#release-results">Destinations</a>')
@@ -147,7 +151,7 @@ def rehearsal(manager, proposal):
     projects = {}
     issues = [proposal["plan_error"], proposal["default_error"]]
     if proposal["prerelease"]:
-        issues.append("A prerelease can only go to Testing. Publish the GitHub release before Default.")
+        issues.append("A prerelease can only go to Testing. Mark it as a full release on GitHub before publishing it.")
     if group.get("git_source"):
         try:
             current = (load_archive(group["archive_root"])[0] if group["archive_root"] else
@@ -174,15 +178,18 @@ def rehearsal(manager, proposal):
                     if branch := kept.get(entry["track"]):
                         audience = "Keep the current Default build on " + branch + " first. " + audience
                     if entry.get("version_branch"):
-                        audience = "Record the same BuildID on " + entry["version_branch"] + " before Default. " + audience
+                        audience = "Record the same BuildID on " + entry["version_branch"] + (
+                            " too. " if stage == "testing" else " before Default. ") + audience
                 size = " · " + _size(row["size"]) if row.get("size") else ""
                 items += destination_row(row["label"], row["name"] + size, note=audience,
                                          status=row["error"] or EDITIONS[entry["edition"]],
                                          tone="attention" if row["error"] else "neutral")
-        content += _panel(STAGES[stage] + " · " + ("Approve and playtest" if stage == "testing" else "Approve and verify"),
+        content += _panel(STAGES[stage] + " · " + {
+            "itch": "Approve and check", "testing": "Approve and playtest", "live": "Approve and verify"}[stage],
                           rows(items))
     if not proposal["plan"]["testing"]:
-        issues.append("No Testing stage is configured. The first approval targets Default.")
+        issues.append("No Testing stage is configured. " + (
+            "Only itch.io is checked before Default." if proposal["plan"].get("itch") else "The first approval targets Default."))
     warnings = "".join('<p class="status">' + _escape(issue) + '</p>' for issue in issues if issue)
     return (_panel("Rehearsal · " + tag, '<p>Read-only preview. No files prepared, uploads queued or posts sent.</p>' +
                    warnings + readiness(manager, proposal) +

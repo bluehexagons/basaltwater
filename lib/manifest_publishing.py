@@ -53,8 +53,8 @@ def initialize_publishing(repository: str, *, itch: str | None, testing_itch: st
         raise ValueError("Use --steam-app with at least one --depot.")
     if stable_line is not None and (not version_branch or not stable_line):
         raise ValueError("Use --stable-line MAJOR.MINOR with --version-branch.")
-    if itch is not None and steam_app is not None and (testing_itch is None) != (testing_branch is None):
-        raise ValueError("Supply both --testing-itch and --testing-branch to cover both storefronts in Testing.")
+    if steam_app is not None and testing_itch is not None and testing_branch is None:
+        raise ValueError("Supply --testing-branch with --testing-itch to cover both storefronts in Testing.")
 
     builds = {}
     plan = {"version": 2, "builds": builds}
@@ -107,6 +107,8 @@ def initialize_publishing(repository: str, *, itch: str | None, testing_itch: st
     if testing_itch is None and testing_branch is None:
         options = " and ".join(flag for flag, enabled in (("--testing-itch", itch), ("--testing-branch", steam_app)) if enabled)
         guidance.insert(0, f"Default only. Supply {options} to add Testing.")
+    elif itch is not None and testing_itch is None:
+        guidance.insert(0, "Releases go to itch.io first, then Steam Testing, then Default. Supply --testing-itch to test on a restricted page instead.")
     return {"status": "preview" if dry_run else "created", "path": str(destination),
             "publishing_plan": plan, "guidance": guidance}
 
@@ -182,13 +184,15 @@ def check_publishing(root: Path, tag: str | None, assets_dir: str | None,
         if not tracks:
             raise ValueError("No Testing tracks configured.")
         guidance.append("Testing only. Run again without --testing-only before promoting to Default.")
+    tested_apps = {track["steam"]["app"] for track in tracks if track["steam"] and _plan_stage(track) == "testing"}
     for track in tracks:
         steam = track["steam"] or {}
         rollback = steam.get("version_branch", "")
         if rollback:
             try:
                 rollback = version_target(steam, tag) if tag else rollback
-                guidance.append(f"Steam App {steam['app']} · Record the same BuildID on {rollback} before Default.")
+                guidance.append(f"Steam App {steam['app']} · Record the same BuildID on {rollback} " +
+                                ("together with Testing." if steam["app"] in tested_apps else "before Default."))
             except ValueError as exc:
                 issues.append(str(exc))
                 rollback = ""
@@ -201,7 +205,7 @@ def check_publishing(root: Path, tag: str | None, assets_dir: str | None,
                 issues.append(f"More than one {STAGES[stage]} track for the {edition} edition.")
             routes.add((stage, edition))
         else:
-            guidance.append(f"{track['name']} is an advanced track outside the Testing and Default workflow.")
+            guidance.append(f"{track['name']} is an advanced track outside the itch.io, Testing and Default workflow.")
         depots = set()
         for address, pattern, unwrap, browser, depot in _destinations(track):
             name = release_asset_name(expand_asset_pattern(pattern, tag)) if tag else pattern
@@ -228,7 +232,7 @@ def check_publishing(root: Path, tag: str | None, assets_dir: str | None,
                 guidance.append(f"Testing and Default use different archive patterns for {label}. Check with --tag.")
             else:
                 issues.append(f"Testing does not cover the Default build for {label}. Check archives and unwrapping.")
-    elif audiences["live"]:
+    elif audiences["live"] and not audiences["itch"]:
         guidance.append("Default only. Add a testing_game or testing_branch to rehearse releases on Testing.")
 
     if assets_dir is not None:

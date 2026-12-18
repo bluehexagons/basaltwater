@@ -23,7 +23,7 @@ from lib.publishing_github import PUBLISHING_PLAN_PATH, GitHubSignInRequired, Re
 from lib.publishing_plan import read_plan, review_plan
 from lib.publishing_project_import import DiscoveryError, github_repository, itch_game, list_itch_games
 from lib.publishing_release_storage import archive_default, release_mount
-from lib.publishing_release_workflow import workspace_route_available
+from lib.publishing_release_workflow import _stage, workspace_route_available
 from lib.publishing_rollouts import (
     EDITIONS, MAX_ITCH_CHANNELS, RolloutError, destination_matches_repository, github_group, import_github_group,
     link_github_destination, link_github_itch_channels,
@@ -159,7 +159,7 @@ def render_plan(state, page_style: str, group: dict, *, tracks: list[dict] | Non
         if sign_in:
             content += '<p>' + GITHUB_SIGN_IN_LINK + ', then load the plan again.</p>'
     if tracks:
-        for track in sorted(tracks, key=lambda item: not item["name"].endswith("Testing")):
+        for track in sorted(tracks, key=lambda item: (not item["name"].endswith("itch.io"), not item["name"].endswith("Testing"))):
             entries = ""
             for channel in track["itch"]:
                 flags = []
@@ -248,11 +248,16 @@ def render_destination(state, page_style: str, group: dict, service: str, values
         values = {**values, "track": ""}
         track_id = ""
     names = sorted((item["name"] for item in own_tracks), key=str.casefold)
-    track_name = values.get("track", "" if own_tracks else "Default")
-    suggestions = list(dict.fromkeys([*names, "Default", "Testing", "Demo", "Demo Testing"]))
+    stages = {_stage(item) for item in own_tracks}
+    before_steam = service == "butler" and any(item["steam"] for item in own_tracks) and "itch" not in stages and not any(
+        _stage(item) == "testing" and len(item["destinations"]) > bool(item["steam"]) for item in own_tracks)
+    track_name = values.get("track", "itch.io" if before_steam else "" if own_tracks else "Default")
+    suggestions = list(dict.fromkeys([*names, "Default", "Testing", "Demo", "Demo Testing",
+                                      *(("itch.io", "Demo itch.io") if service == "butler" else ())]))
     track = (_hidden("track_id", track_id) + _hidden("revision", digest(fixed)) if fixed else
              _input("track", "Release track", track_name, suggestions="publishing-track-names",
-                    hint="Choose an existing track or enter a new name.") +
+                    hint="Use itch.io to publish there before Steam. Use Default to publish to both together." if before_steam else
+                         "Choose an existing track or enter a new name.") +
              _select("edition", "Edition", list(EDITIONS.items()), optional=True,
                      empty_label="Use the track’s edition (Full game for new tracks)", selected=values.get("edition", "")))
     track_suggestions = '<datalist id="publishing-track-names">' + "".join(

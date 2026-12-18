@@ -21,7 +21,7 @@ def _action(group, item, primary=False):
         label = "Finish browser setup"
         url += "#browser-" + item["browser"]
     elif item["promote"] and primary:
-        label = "Review promotion"
+        label = "Continue to " + STAGES[item["next"]]
         url += "#promote"
     style = "primary" if primary else "secondary"
     return f'<a class="publishing-button {style}" href="{_escape(url)}">{label}</a>'
@@ -198,7 +198,8 @@ def history_row(group, item, *, title="", secure=True):
     name = _link(title, "project", group=group) + " · " if title else ""
     stage = STAGES.get(item["stage"], "Track")
     actions = _action(group, item, primary=bool(title and item["promote"])) if secure or not item["workspace"] else ""
-    if secure and item["workspace"] and (item.get("replaced") or item["stage"] == "live" and item["complete"]) and not title:
+    if secure and item["workspace"] and (
+            item.get("replaced") or item["complete"] and item["stage"] != "testing" and not item["promote"]) and not title:
         url = href(group, tag=item["tag"], scope=item["scope"])
         actions += '<a href="' + _escape(url) + '">Review this version</a>'
     return ('<article class="publishing-list-row"><div><h3>' + name + _escape(item["tag"]) + '</h3><p>' +
@@ -230,7 +231,7 @@ def activity_list(groups, summaries, secure):
         ' to start a release, or check ' + _link("Publish history", "history") + ' for individual uploads.</p>')
 
 
-def comparison(tag, destinations):
+def comparison(tag, destinations, stage="live"):
     lines = ""
     for entry in destinations:
         before = "No release recorded"
@@ -240,4 +241,4 @@ def comparison(tag, destinations):
                 before += f" · BuildID {build.receipt}"
         lines += ('<li>' + EDITIONS[entry["edition"]] + ' · ' + _storefront(entry["provider"], entry["target"], entry["branch"]) +
                   '<div>' + _escape(before) + ' → <strong>' + _escape(tag) + '</strong></div></li>')
-    return '<h3>Changes on Default</h3><ul class="publishing-versions">' + lines + '</ul>' if lines else ""
+    return '<h3>Changes on ' + STAGES[stage] + '</h3><ul class="publishing-versions">' + lines + '</ul>' if lines else ""

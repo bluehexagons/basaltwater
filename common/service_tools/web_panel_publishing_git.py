@@ -12,7 +12,7 @@ from common.service_tools.web_panel_publishing_workflow import href
 from lib.publishing_project_import import list_itch_games
 from lib.publishing_steam import partner_apps, testing_branches
 from lib.diagnostic_redaction import redact_diagnostic_text
-from lib.publishing_git_project import review_git_project
+from lib.publishing_git_project import git_project_stages, review_git_project
 from lib.publishing_rollouts import RolloutError, git_build_source
 
 ACTION = "/actions/publishing/git-project"
@@ -32,13 +32,15 @@ def render(state, style: str, values: dict | None = None, *, plan: dict | None =
         fields += _hidden("revision", plan["revision"]) + "".join(_hidden(key, value) for key, value in values.items())
         source = _escape(plan["git_source"]) + (" · " + _escape(plan["archive_root"]) if plan["archive_root"] else "")
         fields += _panel(plan["title"], f'<p>{source}</p>')
-        for stage, address, branch in zip(("Testing", "Default"), plan["targets"], (plan["beta"], "default")):
+        for stage, address, branch in git_project_stages(plan["targets"], plan["app"], plan["beta"]):
+            if stage == "itch.io" and not address:
+                continue
             detail = '<p>itch.io · ' + _escape(address) + '</p>' if address else ""
-            if plan["app"] and branch:
+            if branch:
                 detail += (f'<p>Steam App {plan["app"]} · Depot {plan["depot"]} · ' +
                            _escape(branch) + ' · ' + _escape(plan["username"]) + '</p>')
-                if stage == "Default" and plan.get("version_branch"):
-                    detail += '<p>Rollback before Default · ' + _escape(policy_label(plan)) + '</p>'
+                if stage == ("Testing" if plan["beta"] else "Default") and plan.get("version_branch"):
+                    detail += '<p>Version branch · ' + _escape(policy_label(plan)) + '</p>'
             fields += _panel(stage, detail or '<p>No Testing stage. Edit selections to add a restricted page or beta branch.</p>')
         fields += ('<p>Saving connects these destinations. You’ll review the build before uploading.</p>'
                    '<div class="publishing-flow-actions">' + _button("Save and open releases", "save", primary=True) +
@@ -61,7 +63,7 @@ def render(state, style: str, values: dict | None = None, *, plan: dict | None =
         if "butler" in tools:
             fields += _panel("itch.io", '<div class="publishing-form">' +
                              field("itch_live", "Public project", "Game URL or owner/game for Default") +
-                             field("itch_test", "Restricted testing project", "Separate page for testers") +
+                             field("itch_test", "Restricted testing project", "Separate page for testers. Leave blank to publish itch.io before Steam.") +
                              field("channel", "Channel", "Use the same channel on both pages.", "windows") +
                              _catalog("git-games", [(item["game"], item["title"]) for item in games]) +
                              _button("Find my itch.io projects", "games") + '</div>' +

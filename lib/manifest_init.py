@@ -346,7 +346,7 @@ def add_project_manifest_subparser(subparsers: argparse._SubParsersAction) -> No
             command.add_argument("--depot", action="append", default=[], metavar="DEPOT=ARCHIVE",
                                  help="Repeat for each Steam depot, e.g. 1001=linux-{tag}.tar.gz")
             command.add_argument("--testing-branch", help="Existing Steam beta branch for Testing")
-            command.add_argument("--version-branch", metavar="PATTERN", help="Rollback branch pattern, e.g. v{major}.{minor}.x")
+            command.add_argument("--version-branch", metavar="PATTERN", help="Version branch pattern, e.g. v{major}.{minor}.x")
             command.add_argument("--stable-line", help="Limit Default to this major.minor line, e.g. 1.10")
             command.add_argument("--unwrap", action="store_true", help="Remove one outer directory from every archive")
             command.add_argument("--dry-run", action="store_true", help="Preview the plan without writing")

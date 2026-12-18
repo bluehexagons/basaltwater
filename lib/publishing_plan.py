@@ -83,7 +83,7 @@ def _project_tracks(plan: dict) -> list[dict]:
             raise RolloutError("Use full or demo as each build's edition.")
         builds[name] = (edition, release_asset_pattern(item["archive"]), item.get("unwrap"))
     result = {(stage, edition): {"name": ("Demo " if edition == "demo" else "") + stage, "edition": edition, "itch": []}
-              for edition in EDITIONS for stage in ("Default", "Testing")}
+              for edition in EDITIONS for stage in ("Default", "Testing", "itch.io")}
 
     if "itch" in plan:
         itch = _object(plan["itch"], {"game", "channels"}, {"testing_game", "demo_game", "demo_testing_game"}, "itch.io")
@@ -134,6 +134,9 @@ def _project_tracks(plan: dict) -> list[dict]:
                 if not isinstance(branch, str) or branch.casefold() in {"default", "public"}:
                     raise RolloutError("Use a Steam beta branch for Testing.")
                 result["Testing", edition]["steam"] = {**steam_config, "branch": item["testing_branch"]}
+                if not result["Testing", edition]["itch"]:
+                    # Without a restricted page, itch.io goes first and is checked before Steam Testing.
+                    result["itch.io", edition]["itch"], result["Default", edition]["itch"] = result["Default", edition]["itch"], []
     return [track for track in result.values() if track["itch"] or track.get("steam")]
 
 
@@ -304,6 +307,9 @@ def review_plan(manager: Publishing, group: dict, tracks: list[dict], tools: fro
         if expected and expected != review:
             raise RolloutError("The repository plan or VM settings changed. Review the current plan before applying it.")
 
+        # Channels can move from Default to the track that publishes itch.io first.
+        itch_first = {existing["butler", channel["target"]]["id"] for track in tracks if not track["steam"]
+                      for channel in track["itch"] if ("butler", channel["target"]) in existing}
         if not expected:
             db.execute("SAVEPOINT publishing_plan")
         try:
@@ -325,7 +331,7 @@ def review_plan(manager: Publishing, group: dict, tracks: list[dict], tools: fro
                 branch = track["steam"]["branch"] if steam_id else ""
                 if saved.get("version_branch") and not (track["steam"] or {}).get("version_branch"):
                     raise RolloutError(f"{saved['name']} has a version branch rule. Include it in the plan or turn it off in Track settings first.")
-                if saved and (set(saved["destinations"]) - {*itch_ids, steam_id}
+                if saved and (set(saved["destinations"]) - {*itch_ids, steam_id, *(itch_first if steam_id else ())}
                               or saved.get("edition", "full") != track["edition"]
                               or saved["steam"] and saved["branch"].lower() != branch.lower()):
                     raise RolloutError(f"{saved['name']} has a different edition, Steam branch or additional destinations. Review it in Track settings first.")

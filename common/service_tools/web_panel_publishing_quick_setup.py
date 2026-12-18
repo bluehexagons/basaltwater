@@ -83,10 +83,10 @@ def _tracks(values: dict, tag: str, archives: dict) -> list[dict]:
         for edition, config in steam.items():
             if not config.get("testing_branch"):
                 raise RolloutError(f"Add a Steam beta branch for {EDITIONS[edition]} so every Default build goes through Testing.")
-        if live and not testing and any(item["edition"] == "full" for item in builds.values()):
-            raise RolloutError("Add a restricted itch.io testing project so every Default build goes through Testing.")
-        if live and not (demo_test or testing) and any(item["edition"] == "demo" for item in builds.values()):
-            raise RolloutError("Add a restricted itch.io project for demo testing.")
+        # Beside a Steam beta branch, channels without a testing page are published and checked first.
+        for edition, page in (("full", testing), ("demo", demo_test or testing)):
+            if live and not page and edition not in steam and any(item["edition"] == edition for item in builds.values()):
+                raise RolloutError(f"Add a restricted itch.io testing project for {EDITIONS[edition]} so every Default build goes through Testing.")
     return tracks
 
 
@@ -97,7 +97,7 @@ def _storefront_fields(values: dict, tools: frozenset[str], *, games=(), apps=()
         def game(key, label, hint=""):
             return _input(key, label, _safe_address(values.get(key, "")), required=False, hint=hint, suggestions="quick-itch-games" if games else "")
 
-        itch = game("itch_live", "Public project", "Game URL or owner/game") + game("itch_test", "Restricted testing project", "A separate URL or owner/game for testers")
+        itch = game("itch_live", "Public project", "Game URL or owner/game") + game("itch_test", "Restricted testing project", "Optional. A separate URL or owner/game for testers.")
         itch += _disclose("Use separate pages for the demo", '<div class="publishing-form publishing-setup-fields">' +
                           game("itch_demo", "Public demo project") + game("itch_demo_test", "Restricted demo testing project") + '</div>',
                           opened=bool(values.get("itch_demo") or values.get("itch_demo_test")))
@@ -106,7 +106,7 @@ def _storefront_fields(values: dict, tools: frozenset[str], *, games=(), apps=()
         if games:
             itch += '<span role="status" class="publishing-muted">Type in a project field to see your itch.io projects.</span>'
         itch += '</div>'
-        html += _panel("itch.io", '<p>Default goes to your public page. For Testing, add a second page and restrict it on itch.io.</p><div class="publishing-form publishing-setup-fields">' + itch + "</div>")
+        html += _panel("itch.io", '<p>Uploads to your public page reach players right away. Without a testing project, releases go to itch.io first, so you can check them there before Steam. To test privately, add a second page and restrict it on itch.io.</p><div class="publishing-form publishing-setup-fields">' + itch + "</div>")
     if "steamcmd" in tools:
         fields = ""
         for edition, label in EDITIONS.items():
@@ -278,7 +278,7 @@ def action(state, group: dict, values: dict, form, document, render_plan) -> tup
         return page(render_manual(state, group, values, form, error=str(exc)))
     if step == "quick-save":
         return "", href(group["id"], tag=tag)
-    audiences = {"Testing": "", "Default": ""}
+    audiences = {"itch.io first": "", "Testing": "", "Default": ""}
     for track in tracks:
         destinations = [(item["target"], item["archive"]) for item in track["itch"]]
         if steam := track["steam"]:
@@ -288,7 +288,7 @@ def action(state, group: dict, values: dict, form, document, render_plan) -> tup
                 destinations.append(("Steam version branch", policy_label(steam, tag)))
             if kept := previous_branch(steam):
                 destinations.append(("Steam previous release", kept))
-        audience = "Testing" if track["name"].endswith("Testing") else "Default"
+        audience = next((name for name, suffix in (("itch.io first", "itch.io"), ("Testing", "Testing")) if track["name"].endswith(suffix)), "Default")
         audiences[audience] += "".join(destination_row(destination, archive, note=EDITIONS[track["edition"]])
                                        for destination, archive in destinations)
     saved = _draft(values)
