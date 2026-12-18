@@ -75,6 +75,7 @@ class PublishingArchiveTests(unittest.TestCase):
             else:
                 app = Path(command[command.index("+run_app_build") + 1])
                 self.assertEqual(app.parent, self.workspace / service / "steam")
+                self.assertIn(f'"Desc" "v1 ({run["id"]})"', app.read_text())
                 self.assertIn(f'"BuildOutput" "{app.parent / "output"}"', app.read_text())
                 self.assertIn(f'"ContentRoot" "{payload}"', app.read_text())
                 self.assertNotIn("SetLive", app.read_text())

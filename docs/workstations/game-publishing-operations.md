@@ -480,6 +480,8 @@ Each build completion record pins a directory, internal build identifier and
 content digest. Snapshots reject links, special files, hard links and credential
 paths. Native upload commands use fixed arguments and generated Steam VDFs
 without `SetLive`; Steam default release/rollback always happen on Steamworks.
+The Steam build description starts with the prepared version when available,
+followed by the Basaltwater upload ID.
 An interrupted dispatch is held for reconciliation rather than repeated.
 
 For itch.io, retries reuse the existing upload when the files, channel and

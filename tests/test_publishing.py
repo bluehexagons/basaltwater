@@ -159,15 +159,28 @@ class PublishingTests(unittest.TestCase):
         self.assertNotEqual(self.publisher.upload(artifact["id"])["id"], run["id"])
 
     def test_generated_vdf_never_contains_setlive_or_password(self):
-        self.publisher.save_project("steam", str(self.repo), "steamcmd", "123", depot="124", username="publisher")
+        steam = self.publisher.save_project("steam", str(self.repo), "steamcmd", "123", depot="124", username="publisher")
+        complete_record(str(self.repo), "build", "v1.2.3-rc.1", steam["record"])
         artifact = self.publisher.prepare("steam")
         run = self.publisher.upload(artifact["id"])
         with patch("lib.publishing_worker.executable", return_value="/fake/steamcmd"):
             command = upload_command(self.publisher, run, artifact)
         vdf = Path(command[-2]).read_text()
+        self.assertIn(f'"Desc" "v1.2.3-rc.1 ({run["id"]})"', vdf)
         self.assertNotIn("SetLive", vdf)
         self.assertNotIn("password", " ".join(command))
         self.assertNotIn("+set_app_config", command)
+
+    def test_steam_description_falls_back_to_the_run_id_without_a_valid_version(self):
+        self.publisher.save_project("steam", str(self.repo), "steamcmd", "123", depot="124", username="publisher")
+        artifact = self.publisher.prepare("steam")
+        run = self.publisher.upload(artifact["id"])
+        artifact.pop("build_id")
+        with patch("lib.publishing_worker.executable", return_value="/fake/steamcmd"):
+            for version in ({}, {"build_id": 'v1.2.3"\n'}):
+                with self.subTest(version=version):
+                    command = upload_command(self.publisher, run, {**artifact, **version})
+                    self.assertIn(f'"Desc" "{run["id"]}"', Path(command[-2]).read_text())
 
     def test_saved_state_modes_and_no_network_get(self):
         with patch("subprocess.run", side_effect=AssertionError("network/process GET")):

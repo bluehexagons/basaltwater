@@ -25,6 +25,7 @@ from lib.publishing_preparation import allow_separate_preparation_worker, work_p
 from lib.publishing_release_storage import RetainedArchiveError
 from lib.publishing_store import PublishingBusy, file_lock, now, private_directory
 from lib.publishing_switches import switch_waiting
+from lib.release_management import validate_release_tag
 
 
 _STEAM_BUILD_RESULT = re.compile(
@@ -79,7 +80,14 @@ def upload_command(publishing: Publishing, run: dict, artifact: dict) -> list[st
                  else publishing.store.root / "archive-work" / "steamcmd")
     private_directory(workspace)
     directory = private_directory(workspace / "steam")
-    return steam_build_command(project, artifact["snapshot"], directory, run["id"], binary)
+    label = run["id"]
+    try:
+        version = validate_release_tag(artifact.get("build_id"))
+    except ValueError:
+        pass  # Keep the run ID when an older build has no usable version.
+    else:
+        label = f"{version} ({label})"
+    return steam_build_command(project, artifact["snapshot"], directory, label, binary)
 
 
 def steam_build_command(project: dict, payload: str, directory: Path, label: str, binary: str, *, preview: bool = False) -> list[str]:
