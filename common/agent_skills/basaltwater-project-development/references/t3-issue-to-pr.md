@@ -49,6 +49,14 @@ GitHub CLI version 2.81.0 or newer. If using the CLI, run `gh --version` and
 Git transport credentials. Connect Linear in the same settings and select its
 team for the project. Remote tracker writes require `source-control:write`.
 
+T3 0.1.17 can select a `gh` login per repository or owner. Update the server
+and connected clients before saving these choices. A saved GitHub token or
+server `GH_TOKEN` takes precedence. Confirm the effective GitHub account for
+T3 tools and agent commands before remote writes. Claude uses a changed
+selection on its next turn, and other supported providers pick it up when
+their sessions restart.
+[GitHub account selection](https://github.com/pingdotgg/t3code/blob/v0.1.17/docs/user/source-control.md#several-github-accounts)
+
 T3 0.1.14 also supports Jira Cloud. Connect the site and account on the owning
 environment and bind the Jira project. For Jira Service Management, check
 whether a comment is an **Internal note** or a **Reply to customer** before an

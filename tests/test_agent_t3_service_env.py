@@ -85,7 +85,7 @@ class T3ServiceEnvironmentNodeTests(unittest.TestCase):
         return subprocess.run(command, capture_output=True, text=True, timeout=10,
                               env={**os.environ, 'NODE_OPTIONS': '--require=/absent/fixture'})
 
-    def test_dotenv_quotes_comments_duplicates_exports_and_multiline_values(self):
+    def test_dotenv_parses_service_environment_like_the_launcher(self):
         cases = (
             ('TOKEN=fixture-secret\n', []),
             ('T3CODE_HOST="127.0.0.1" # same\nexport T3CODE_PORT=3773\n', []),
@@ -95,6 +95,9 @@ class T3ServiceEnvironmentNodeTests(unittest.TestCase):
             ('T3CODE_HOST=fixture-secret\nT3CODE_PORT=4999\n', ['T3CODE_HOST', 'T3CODE_PORT']),
             ('T3CODE_PORT=\n', ['T3CODE_PORT']),
             ('T3CODE_HOST="$(fixture-secret)"\n', ['T3CODE_HOST']),
+            ('\ufeffT3CODE_HOST=0.0.0.0\nT3CODE_PORT=3773\n', ['T3CODE_HOST']),
+            ('\ufeffexport T3CODE_PORT=4999\nT3CODE_HOST=127.0.0.1\n', ['T3CODE_PORT']),
+            ('\ufeffT3CODE_PORT=3773\n', []),
         )
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder, 'service.env')

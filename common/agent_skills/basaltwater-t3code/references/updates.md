@@ -25,6 +25,13 @@ both ends. Check running and pending versions. If activation was deferred,
 use `t3 service restart` at the arranged time. Even auth and Connect commands
 can migrate an offline database.
 
+From 0.1.17, the background service can download a release for its current
+track before activation. Confirm the running version after the restart.
+For Basaltwater-managed provider CLIs, use the managed update workflow to
+preserve its package and version rules. T3's opt-in **Automatically update
+provider CLIs** setting is for environments where T3 owns those updates.
+[T3 update guide](https://github.com/pingdotgg/t3code/blob/v0.1.17/docs/user/updating.md)
+
 Allow 30 minutes for startup. Doctor requires three healthy checks on the
 same invocation. After any error inspect the original job, invocation and
 boot log for migration progress. Keep the database. Never launch another
@@ -88,8 +95,10 @@ apply to T3 launches only.
   and `T3CODE_PORT` against the drop-in and source allowlist. Explicit host
   wins over LAN. Preserve unrelated settings. Keep the file private.
 - **Failed `service_environment`** — doctor uses the runtime's Node dotenv
-  parser and reports conflicting key names only. Missing or matching files
-  pass. Unsafe files, symlinks and files over 1 MiB remain unverified.
+  parser and reports conflicting key names only. The check accounts for the
+  UTF-8 byte order mark that 0.1.17 strips before reading bind settings.
+  Missing or matching files pass. Unsafe files, symlinks and files over 1 MiB
+  remain unverified.
   Resolve privately before restart. Basaltwater `--fix` preserves the file
   and skips runtime repair and restart. Startup wait is skipped too.
 - **Database** — **Settings → Maintenance → Reclaim** stops agents and the

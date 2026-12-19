@@ -4,12 +4,12 @@
 
 ## Stable feature baseline
 
-As checked on **2026-12-12 UTC**, GitHub and npm both report **0.1.16** as
+As checked on **2026-12-19 UTC**, GitHub and npm both report **0.1.17** as
 stable. Check AUR/WinGet availability and the installed desktop version
 separately. This release retains Orchestrator V2 and service launcher protocol
 4, with support for protocol 3 launchers during remote updates. Use compatible
 V2 releases for the server and its desktop and mobile clients.
-[Upstream release notes](https://github.com/pingdotgg/t3code/releases/tag/v0.1.16)
+[Upstream release notes](https://github.com/pingdotgg/t3code/releases/tag/v0.1.17)
 
 The Basaltwater v2.0.0 qualification starts with fresh T3 installations and
 existing Orchestrator V2 installations. See the
@@ -18,7 +18,7 @@ for legacy T3 state.
 
 The release's recommended provider versions are Codex **0.159+**, Claude Code
 **2.1.301+**, OpenCode 2 **2.0.18+**, and Pi **1.0+**.
-The [provider compatibility manifest](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/server/src/provider/model-manifest.json)
+The [provider compatibility manifest](https://github.com/pingdotgg/t3code/blob/v0.1.17/apps/server/src/provider/model-manifest.json)
 also marks Codex 0.156+, Claude Code 2.1.280+ and Pi 0.84.3+ supported; distinguish recommended
 versions from minimum support. Inspect **Settings → Providers** for the selected account,
 binary, version, and readiness. Setup manages only selected Basaltwater
@@ -34,9 +34,9 @@ guidance.
 
 ### Agent workflow integration
 
-The [0.1.16 integration](t3-releases/0.1.16.md) records the current runtime,
+The [0.1.17 integration](t3-releases/0.1.17.md) records the current runtime,
 feature coverage and disposable upgrade checks. Earlier checks are in the
-[0.1.15](t3-releases/0.1.15.md),
+[0.1.16](t3-releases/0.1.16.md), [0.1.15](t3-releases/0.1.15.md),
 [0.1.14](t3-releases/0.1.14.md), [0.1.13](t3-releases/0.1.13.md),
 [0.1.12](t3-releases/0.1.12.md), [0.1.11](t3-releases/0.1.11.md), [0.1.10](t3-releases/0.1.10.md),
 [0.1.9](t3-releases/0.1.9.md), and [0.1.8](t3-releases/0.1.8.md) records.
@@ -186,6 +186,7 @@ blocked step. Mocked tests and service HTTP readiness cannot qualify these paths
 | Case | Required evidence |
 | --- | --- |
 | Providers and updates | Fresh stable setup and a supported V2-to-V2 update with a matching client, selected Codex/Claude combinations, private recovery copy, pairing permissions, authenticated provider turn, and terminal. Qualify OpenCode 2 separately before claiming support. |
+| 0.1.17 updates and client workflows | Verify advance downloads, deferred activation and failed-update recovery on a managed service. With matching clients, check GitHub account selection through T3 and an agent, terminal browser links with default and custom `BROWSER`, and transfer of No project threads and files between disposable linked peers. |
 | 0.1.16 client and relay | On disposable peers, test direct pairing through Connect, access during a relay outage, revocation, automatic transport fallback and an explicit transport override. Verify thread groups, desktop thread windows, the subagent panel, terminal search and quoting file selections. Check attachment limits on local, direct Tailscale and managed HTTPS routes separately. |
 | 0.1.16 handoff and schedules | Test LFS pointer transfer and trusted fetch, child branches with staged and unstaged changes, and the report of work left behind. Exercise passing, failing and timed-out schedule gates, a missing bound checkout, manual dispatch and webhooks. |
 | 0.1.15 Connect and policy | Use a disposable account and host to verify enrollment approval and cancellation, automatic connection and per-device opt-out. Confirm that policy disables a saved peer link while revocation remains available. |
