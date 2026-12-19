@@ -11,9 +11,25 @@ have separate lifecycles.
   runtime. `basaltw agent update` handles terminal agents only.
 
 Arrange downtime for turns, terminals, questions and workflow runs.
-Keep a consistent private copy including SQLite sidecars and attachments.
+Keep a consistent private recovery copy including SQLite sidecars and
+attachments, with enough space for it separately from the launcher's snapshot.
 Finish [V1 migration](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/t3-service.md#orchestration-v2-thread-migration)
 before upgrading Basaltwater.
+
+```bash
+basaltw agent doctor --capability t3code
+df -h "$HOME/.t3/runtime" "$HOME/.t3/userdata/statev2.sqlite"
+```
+
+Use the managed T3 home and resolved V2 database path if they differ from
+these defaults. Allow space for the download and extracted release on the
+runtime filesystem and for SQLite writes on the database filesystem. For
+**Update server** from 0.1.16, the launcher stores its trial snapshot under
+`runtime/db-backup`. If copy-on-write cloning is unavailable, the launcher
+requires 105% of the combined database, WAL and SHM sizes plus 256 MiB free
+after the target runtime is staged. Check available space before downloading
+if the filesystems are close to full.
+[T3 Code 0.1.16 launcher space check](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/server/src/serviceLauncher.ts#L421)
 
 ```bash
 t3 update --channel stable CLIENT_VERSION
@@ -22,11 +38,13 @@ basaltw agent doctor --capability t3code --wait-for-t3-startup
 
 Supply the exact compatible release. Omit it only for latest stable on
 both ends. Check running and pending versions. If activation was deferred,
-use `t3 service restart` at the arranged time. Even auth and Connect commands
-can migrate an offline database.
+use `t3 service restart` at the arranged time and rerun doctor with startup
+wait. Verify the running service reports the requested version. A healthy
+service can still be running the previous version. Even auth and Connect
+commands can migrate an offline database.
 
 From 0.1.17, the background service can download a release for its current
-track before activation. Confirm the running version after the restart.
+track before activation.
 For Basaltwater-managed provider CLIs, use the managed update workflow to
 preserve its package and version rules. T3's opt-in **Automatically update
 provider CLIs** setting is for environments where T3 owns those updates.
