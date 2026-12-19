@@ -864,8 +864,9 @@ def _run_as_login_user(
             "bash", "-c", 'exec 3>&1 >&2; exec bash -lc "$1"',
             "bash", f"{{\n{shell_script}\n}} >&3 3>&-",
         ))
+    env_options = USER_SHELL_ENV_OPTIONS if username == "root" else _LOGIN_USER_ENV_OPTIONS
     return run(
-        f"runuser -u {safe_username} -- env {shlex.join(_LOGIN_USER_ENV_OPTIONS)} "
+        f"runuser -u {safe_username} -- env {shlex.join(env_options)} "
         f"HOME={safe_home} USER={safe_username} LOGNAME={safe_username} "
         f"PATH={safe_path} {shell_command}",
         check=check,

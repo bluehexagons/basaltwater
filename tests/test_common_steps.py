@@ -523,6 +523,16 @@ class TestUserCommandEnvironment(unittest.TestCase):
         self.assertIn("/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", command)
         self.assertNotIn("/home/developer", command)
 
+    @patch("common.common_steps.run")
+    def test_root_login_keeps_its_own_github_environment(self, mock_run):
+        _run_as_login_user("root", "/root", "true")
+
+        command = mock_run.call_args.args[0]
+        self.assertIn("HOME=/root", command)
+        self.assertNotIn("-u GH_TOKEN", command)
+        self.assertNotIn("-u GITHUB_TOKEN", command)
+        self.assertNotIn("-u GH_CONFIG_DIR", command)
+
     def test_machine_output_excludes_login_banner_and_preserves_exit_code(self):
         with tempfile.TemporaryDirectory() as directory:
             home = Path(directory)
