@@ -154,6 +154,7 @@ class MemoryAccountingTests(unittest.TestCase):
                         "MemoryCurrent": str(BYTES_PER_GB), "MemoryPeak": str(peak), "NRestarts": "1", "InvocationID": "a" * 32}}), \
                     patch("lib.agent_cli.inspect_service_memory", return_value=self.inspect()), \
                     patch("lib.agent_cli.inspect_workload_limits", return_value={}), \
+                    patch("lib.github_api.github_credential_readiness", return_value=("ready", None)), \
                     patch("lib.agent_cli._maintenance_status", return_value={"units": {}, "warnings": [], "errors": []}), \
                     patch("lib.agent_cli.inspect_agent_maintenance", return_value={"status": "inactive"}), \
                     patch("lib.agent_cli.shutil.disk_usage", return_value=SimpleNamespace(total=64 * BYTES_PER_GB, used=16 * BYTES_PER_GB, free=48 * BYTES_PER_GB)), \
