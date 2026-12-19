@@ -11,6 +11,9 @@ Follow project and session rules. Preserve unrelated work. Inspect affected
 callers, configuration and tests. Verify the outcome through the user path,
 run project checks and review the diff for scope and secrets. Report gaps.
 
+Use the dedicated test node, test VMs or CI for disposable container tests.
+Reserve development hosts for [critical container checks](references/containers.md#choose-the-test-host).
+
 Keep job handles. Prefer notifications or spaced polls. Check effects before
 retrying. Use [bounded reads](references/tool-output.md#capture-and-inspect)
 for missing output. Before handoff or context loss,

@@ -1,5 +1,14 @@
 # Rootless test container lifecycle
 
+## Choose the test host
+
+Run disposable container tests on the dedicated test node, dedicated test VMs,
+or CI. Use native checks on development hosts. Run a disposable container test
+on a development host only when the check is critical and needs that host.
+Before starting, check free space on the container storage filesystem for the
+build layers, extracted image and test data. Remove task-owned containers and
+unshared one-off images when the work ends, including after a failed check.
+
 Treat rootless testing containers and images as disposable working assets.
 Keep project data, test inputs and useful results in source control or explicit
 project artifacts outside the container so removing a container cannot lose
