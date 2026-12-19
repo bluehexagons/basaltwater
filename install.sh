@@ -267,7 +267,8 @@ prepare_github_git_config() (
     fi
     if ! valid_token "$token"; then
         token=$(unset GH_TOKEN GITHUB_TOKEN GH_DEBUG
-            GH_PROMPT_DISABLED=1 gh auth token --hostname github.com 2>/dev/null) || token=""
+            GH_PROMPT_DISABLED=1 timeout --kill-after=1s 5s gh auth token --hostname github.com 2>/dev/null) ||
+            token=""
         source_name="the current user's gh login"
     fi
     if ! valid_token "$token" && [ "$SYSTEM_INSTALL" -eq 1 ] &&
@@ -290,7 +291,8 @@ except (OSError, ValueError):
     sys.exit(1)
 PYTHON
     then
-        token=$(runuser -u "$TARGET_USER" -- /usr/bin/env -i HOME="$TARGET_HOME" USER="$TARGET_USER" \
+        token=$(timeout --kill-after=1s 5s runuser -u "$TARGET_USER" -- /usr/bin/env -i \
+            HOME="$TARGET_HOME" USER="$TARGET_USER" LOGNAME="$TARGET_USER" \
             PATH=/usr/local/bin:/usr/bin:/bin GH_PROMPT_DISABLED=1 gh auth token --hostname github.com 2>/dev/null) ||
             token=""
         source_name="the setup account's gh login"
@@ -307,30 +309,62 @@ PYTHON
     printf '%s\n' "$source_name"
 )
 
-github_network_attempt() (
+github_plain_git() (
+    unset GH_TOKEN GITHUB_TOKEN GIT_CURL_VERBOSE GIT_SSL_NO_VERIFY SSLKEYLOGFILE
+    unset GIT_TRACE GIT_TRACE_CURL GIT_TRACE_PACKET
+    # Git can open trace destinations configured in its global or system files.
+    export GIT_TRACE2=0 GIT_TRACE2_EVENT=0 GIT_TRACE2_PERF=0
+    export LC_ALL=C GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/bin/false
+    git "$@"
+)
+
+github_network_attempt() {
     url=$1
     shift
+    set -- -c http.followRedirects=false -c http.sslVerify=true \
+        -c credential.helper= -c credential.interactive=false "$@"
     if [ "$SYSTEM_INSTALL" -eq 0 ]; then
-        unset GH_TOKEN GITHUB_TOKEN GIT_CURL_VERBOSE GIT_SSL_NO_VERIFY SSLKEYLOGFILE
-        unset GIT_TRACE GIT_TRACE_CURL GIT_TRACE_PACKET GIT_TRACE2 GIT_TRACE2_EVENT GIT_TRACE2_PERF
-        export LC_ALL=C GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/bin/false
         if [ -n "$GITHUB_ACTIVE_CONFIG" ]; then
             set -- -c "include.path=$GITHUB_ACTIVE_CONFIG" "$@"
         else
             set -- -c "http.$url.extraHeader=" "$@"
         fi
-        set -- -c "http.$url.followRedirects=false" -c "http.$url.sslVerify=true" "$@"
+        github_plain_git -c "http.$url.followRedirects=false" -c "http.$url.sslVerify=true" "$@"
+    else
+        source_git "$@"
     fi
-    source_git -c http.followRedirects=false -c http.sslVerify=true \
-        -c credential.helper= -c credential.interactive=false "$@"
-)
+}
 
 source_network_git() {
-    if [ -z "$GITHUB_GIT_URL" ]; then
-        source_git "$@"
+    url=$REPOSITORY_URL
+    if [ "$SYSTEM_INSTALL" -eq 0 ]; then
+        # A conditional Git include can change the effective origin once the
+        # staging repository exists. Resolve it in the command's own context.
+        if [ "$1" = -C ]; then
+            url=$(github_plain_git -C "$2" ls-remote --get-url -- origin) || return
+        else
+            url=$(github_plain_git ls-remote --get-url -- "$url") || return
+        fi
+    fi
+    if ! github_git_url "$url"; then
+        (unset GH_TOKEN GITHUB_TOKEN; source_git "$@")
         return
     fi
-    url=$GITHUB_GIT_URL
+    if [ -z "$GITHUB_GIT_CONFIG" ]; then
+        # The validated install parent keeps the private file away from a
+        # caller-supplied temporary directory.
+        GITHUB_GIT_URL=$url
+        GITHUB_GIT_CONFIG=$(umask 077; mktemp "$INSTALL_PARENT/.basaltwater-github-git.XXXXXXXX") || return
+        if ! GITHUB_CREDENTIAL_SOURCE=$(prepare_github_git_config); then
+            printf '%s\n' "Warning: No GitHub credential found in GH_TOKEN, GITHUB_TOKEN or gh login for the current or setup account. Set GH_TOKEN or sign in with gh auth login --hostname github.com. Trying GitHub anonymously." >&2
+        fi
+    elif [ "$SYSTEM_INSTALL" -eq 0 ] && [ -n "$GITHUB_CREDENTIAL_SOURCE" ] &&
+        [ "$url" != "$GITHUB_GIT_URL" ]; then
+        (umask 077; github_plain_git config --file "$GITHUB_GIT_CONFIG" \
+            --rename-section "http.$GITHUB_GIT_URL" "http.$url") ||
+            return
+        GITHUB_GIT_URL=$url
+    fi
     if [ -z "$GITHUB_CREDENTIAL_SOURCE" ]; then
         github_network_attempt "$url" "$@"
         return
@@ -1152,23 +1186,6 @@ trap 'exit 1' HUP INT TERM
 
 [ ! -e "$STAGED_DIR" ] && [ ! -L "$STAGED_DIR" ] || fail "staging path already exists: $STAGED_DIR"
 
-if github_git_url "$REPOSITORY_URL"; then
-    GITHUB_GIT_URL=$REPOSITORY_URL
-    if [ "$SYSTEM_INSTALL" -eq 0 ]; then
-        GITHUB_GIT_URL=$(git ls-remote --get-url -- "$REPOSITORY_URL")
-        if ! github_git_url "$GITHUB_GIT_URL"; then
-            GITHUB_GIT_URL=""
-        fi
-    fi
-fi
-if [ -n "$GITHUB_GIT_URL" ]; then
-    # The validated install parent also keeps privileged credential files away
-    # from a caller-supplied temporary directory.
-    GITHUB_GIT_CONFIG=$(umask 077; mktemp "$INSTALL_PARENT/.basaltwater-github-git.XXXXXXXX")
-    if ! GITHUB_CREDENTIAL_SOURCE=$(prepare_github_git_config); then
-        printf '%s\n' "Warning: No GitHub credential found in GH_TOKEN, GITHUB_TOKEN or gh login for the current or setup account. Set GH_TOKEN or sign in with gh auth login --hostname github.com. Trying GitHub anonymously." >&2
-    fi
-fi
 printf 'Cloning Basaltwater repository (%s)...\n' "$CHANNEL"
 if ! source_network_git clone --no-local --no-checkout -- "$REPOSITORY_URL" "$STAGED_DIR"; then
     fail "could not clone the selected repository"

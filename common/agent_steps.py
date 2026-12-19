@@ -35,6 +35,8 @@ from lib.antigravity import (
     version_tuple as antigravity_version_tuple,
 )
 from lib.config import SetupConfig
+from lib.github_api import github_git_url
+from lib.github_clone import github_clone_command
 from lib.maintenance_systemd import configure_maintenance_timer
 from lib.orchestrator_bootstrap import LAUNCHER_NAME
 from lib.remote_utils import install_package, install_with_verify, is_dry_run, run
@@ -1660,6 +1662,7 @@ def clone_agent_repositories(config: SetupConfig) -> None:
     _reject_symlinked_agent_destination(repos_dir)
     _ensure_agent_directory(repos_dir)
     _chown_path(config, repos_dir)
+    github_warnings = set()
     for git_url in config.agent_repos:
         repo_name = git_url.rstrip("/").rsplit("/", 1)[-1].removesuffix(".git")
         destination = os.path.join(repos_dir, repo_name)
@@ -1683,13 +1686,22 @@ def clone_agent_repositories(config: SetupConfig) -> None:
             print(f"  Repository already present: {destination}")
             continue
 
-        result = _run_as_login_user(
-            config.username,
-            _user_home(config),
-            f"GIT_TERMINAL_PROMPT=0 git clone -- {shlex.quote(git_url)} {shlex.quote(destination)}",
-            check=False,
-            capture_output=True,
-        )
+        if github_git_url(git_url):
+            result = _run_as_login_user(
+                config.username, _user_home(config),
+                github_clone_command(git_url, destination),
+                check=False, capture_output=True, command_stdout_only=True,
+            )
+            for warning in (result.stdout or "").splitlines():
+                if warning not in github_warnings:
+                    print(warning, file=sys.stderr)
+                    github_warnings.add(warning)
+        else:
+            result = _run_as_login_user(
+                config.username, _user_home(config),
+                f"GIT_TERMINAL_PROMPT=0 git clone -- {shlex.quote(git_url)} {shlex.quote(destination)}",
+                check=False, capture_output=True,
+            )
         if result.returncode != 0:
             detail = (result.stderr or result.stdout or "clone failed").strip()
             raise RuntimeError(f"Failed to clone {git_url}: {detail}")

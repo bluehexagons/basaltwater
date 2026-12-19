@@ -326,6 +326,82 @@ class TestInstallScript(unittest.TestCase):
             self.assertIn("GitHub rejected GH_TOKEN", result.stderr)
             self.assertNotIn(environment["GH_TOKEN"], result.stdout + result.stderr)
 
+    def test_installer_continues_if_gh_token_lookup_hangs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            _, _, environment = self._create_fixture(directory)
+            args = self._system_checkout(environment)
+            environment.pop("GH_TOKEN", None)
+            environment.pop("GITHUB_TOKEN", None)
+            environment.pop("SUDO_USER", None)
+            root = Path(directory)
+            gh = root / "bin/gh"
+            reached_gh = root / "gh-started"
+            gh.write_text(f'#!/bin/sh\n[ "$GH_PROMPT_DISABLED" -eq 1 ] || exit 2\n'
+                          f'touch "{reached_gh}"\nexec sleep 60\n')
+            gh.chmod(0o755)
+            timeout = root / "bin/timeout"
+            timeout.write_text(
+                '#!/bin/sh\n[ "$1 $2" = "--kill-after=1s 5s" ] || exit 2\n'
+                'shift 2\nexec /usr/bin/timeout --kill-after=0.2s 1s "$@"\n'
+            )
+            timeout.chmod(0o755)
+            result = subprocess.run(
+                ["sh", INSTALL_SCRIPT, "--install-dir", str(root / "installed"), *args],
+                env=environment, text=True, capture_output=True, timeout=20,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue(reached_gh.exists())
+            self.assertEqual(result.stderr.count("Trying GitHub anonymously"), 1)
+            self.assertFalse(list(root.glob(".basaltwater-github-git.*")))
+
+    def test_user_install_scopes_each_request_to_its_effective_github_origin(self):
+        with tempfile.TemporaryDirectory() as directory:
+            _, _, environment = self._create_fixture(directory)
+            original = "https://github.com/example/source.git"
+            rewritten = "https://github.com/example/mirror.git"
+            source = environment["BASALTWATER_REPOSITORY_URL"]
+            environment.update(BASALTWATER_REPOSITORY_URL=original, BASALTWATER_TEST_NON_ROOT="1",
+                               GH_TOKEN="fictional-bootstrap-token")
+            root = Path(directory)
+            command = root / "command-bin/git"
+            driver = command.with_name("git-fixture")
+            command.rename(driver)
+            calls = root / "network-attempts"
+            command.write_text(textwrap.dedent(f"""\
+                #!{sys.executable}
+                import base64, os, pathlib, stat, sys
+
+                argv = sys.argv[1:]
+                if "--get-url" in argv:
+                    assert "GH_TOKEN" not in os.environ
+                    print({rewritten!r} if "-C" in argv else {original!r})
+                    sys.exit(0)
+                if "clone" in argv or "fetch" in argv:
+                    config = pathlib.Path(next(arg.split("=", 1)[1] for arg in argv
+                                               if arg.startswith("include.path=")))
+                    encoded = base64.b64encode(b"x-access-token:fictional-bootstrap-token").decode()
+                    expected = {original!r} if "clone" in argv else {rewritten!r}
+                    assert "GH_TOKEN" not in os.environ
+                    assert all(os.environ[name] == "0" for name in
+                               ("GIT_TRACE2", "GIT_TRACE2_PERF", "GIT_TRACE2_EVENT"))
+                    assert encoded not in str(argv)
+                    assert stat.S_IMODE(config.stat().st_mode) == 0o600
+                    assert config.read_text().splitlines()[0] == '[http "' + expected + '"]'
+                    assert "Authorization: Basic " + encoded in config.read_text()
+                    with pathlib.Path({str(calls)!r}).open("a") as stream:
+                        print(expected, file=stream)
+                    argv = [{source!r} if arg == {original!r} else arg for arg in argv]
+                os.execv({str(driver)!r}, [{str(driver)!r}, *argv])
+                """))
+            command.chmod(0o755)
+            result = subprocess.run(
+                ["sh", INSTALL_SCRIPT, "--install-dir", str(root / "installed")],
+                env=environment, text=True, capture_output=True, timeout=20,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(calls.read_text().splitlines(), [original, rewritten])
+            self.assertFalse(list(root.glob(".basaltwater-github-git.*")))
+
     def test_installs_and_forwards_optional_setup_arguments(self):
         with tempfile.TemporaryDirectory() as directory:
             fake_home, log_path, environment = self._create_fixture(directory)

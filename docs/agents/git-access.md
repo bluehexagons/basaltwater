@@ -35,6 +35,8 @@ HTTPS source fetch, including public repositories. It checks `GH_TOKEN`,
 in that order. Root-run refreshes and channel changes also try the saved
 non-root setup account's login. The shell installer tries its target user's
 login when run as root. These lookups run as the account that owns the login.
+Repositories requested through `--repo` use the account that owns the
+workspace. Setup can seed that account's login before cloning.
 Windows uses the environment and the current user's GitHub CLI login.
 
 For public reads, use a token with no added permissions or a fine-grained token

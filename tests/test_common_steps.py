@@ -514,6 +514,7 @@ class TestUserCommandEnvironment(unittest.TestCase):
 
         command = mock_run.call_args.args[0]
         self.assertIn("HOME=/home/agent", command)
+        self.assertIn("-u GH_TOKEN -u GITHUB_TOKEN -u GH_CONFIG_DIR", command)
         self.assertIn('XDG_RUNTIME_DIR="/run/user/$(id -u)"', command)
         self.assertIn(
             'DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u)/bus"', command

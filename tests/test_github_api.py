@@ -27,9 +27,10 @@ CREDENTIAL = api.GitHubCredential("GH_TOKEN", TOKEN)
 
 class GitHubApiTests(unittest.TestCase):
     def setUp(self):
-        for function in (api.resolve_github_credential, api._warn):
-            function.cache_clear()
-            self.addCleanup(function.cache_clear)
+        api._resolve_github_credential.cache_clear()
+        api._warned.clear()
+        self.addCleanup(api._resolve_github_credential.cache_clear)
+        self.addCleanup(api._warned.clear)
 
     def test_environment_precedence_and_process_cache(self):
         with (patch.dict(os.environ, {"GH_TOKEN": TOKEN, "GITHUB_TOKEN": "fallback"}, clear=True),
@@ -37,7 +38,7 @@ class GitHubApiTests(unittest.TestCase):
             self.assertEqual(api.resolve_github_credential(), CREDENTIAL)
             del os.environ["GH_TOKEN"]
             self.assertEqual(api.resolve_github_credential(), CREDENTIAL)
-            api.resolve_github_credential.cache_clear()
+            api._resolve_github_credential.cache_clear()
             self.assertEqual(api.resolve_github_credential(), api.GitHubCredential("GITHUB_TOKEN", "fallback"))
         lookup.assert_not_called()
 
@@ -187,6 +188,42 @@ class GitHubApiTests(unittest.TestCase):
                             "https://github.com/example/other.git"):
                     self.assertEqual(git("--get-urlmatch", "http.extraHeader", url).returncode, 1)
             self.assertFalse(Path(config).exists())
+
+    def test_plain_git_keeps_the_callers_config_when_a_remote_uses_a_mirror(self):
+        command = ["git", "fetch", "origin"]
+        environment = {"GIT_CONFIG_GLOBAL": "/example/git/config", "GH_TOKEN": TOKEN}
+        run = Mock(side_effect=[
+            subprocess.CompletedProcess([], 0, "https://git.example.test/example/project.git\n", ""),
+            subprocess.CompletedProcess(command, 0, "", ""),
+        ])
+        with patch.object(api, "resolve_github_credential") as resolve:
+            api.run_github_git(command, GIT, run, remote="origin", env=environment)
+        resolve.assert_not_called()
+        probe = run.call_args_list[0]
+        self.assertEqual(probe.args[0], ["git", "ls-remote", "--get-url", "--", "origin"])
+        self.assertEqual(probe.kwargs["env"]["GIT_CONFIG_GLOBAL"], environment["GIT_CONFIG_GLOBAL"])
+        self.assertNotIn("GH_TOKEN", probe.kwargs["env"])
+        run.assert_called_with(command, env={"GIT_CONFIG_GLOBAL": environment["GIT_CONFIG_GLOBAL"]})
+
+    def test_plain_git_disables_trace_destinations_from_the_global_config(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config = root / "gitconfig"
+            logs = [root / name for name in ("trace", "perf", "event")]
+            config.write_text(
+                f"[trace2]\n normalTarget = {logs[0]}\n perfTarget = {logs[1]}\n eventTarget = {logs[2]}\n"
+                " configParams = http.*\n",
+            )
+            environment = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=str(config))
+            # Exercise Git's configuration and tracing code without a network request.
+            with patch.object(api, "resolve_github_credential", return_value=CREDENTIAL):
+                result = api.run_github_git(
+                    ["git", "ls-remote", "--get-url", "--", GIT], GIT, subprocess.run,
+                    cwd=directory, env=environment, capture_output=True, text=True,
+                )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.strip(), GIT)
+            self.assertFalse(any(log.exists() for log in logs))
 
     def test_trusted_git_only_retries_authentication_rejection(self):
         for code in (401, 403, 429):

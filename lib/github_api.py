@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from threading import Lock
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
@@ -27,6 +28,9 @@ from lib.validators import validate_username
 _TOKEN_ENV = ("GH_TOKEN", "GITHUB_TOKEN")
 _MISSING = "No GitHub credential found in GH_TOKEN, GITHUB_TOKEN or the current user's gh login"
 _GH_ARGS = ("auth", "token", "--hostname", "github.com")
+_credential_lock = Lock()
+_warning_lock = Lock()
+_warned: set[str] = set()
 CURL_GITHUB_STATUS = ("%{stderr}%{http_code}:%header{x-ratelimit-remaining}:"
                       "%header{x-ratelimit-reset}:%header{retry-after}")
 
@@ -111,8 +115,14 @@ def _setup_gh_token(username: str) -> GitHubCredential | None:
     return None
 
 
-@lru_cache(maxsize=1)
 def resolve_github_credential() -> GitHubCredential | None:
+    # A cache alone permits simultaneous misses to run separate gh commands.
+    with _credential_lock:
+        return _resolve_github_credential()
+
+
+@lru_cache(maxsize=1)
+def _resolve_github_credential() -> GitHubCredential | None:
     for source in _TOKEN_ENV:
         if credential := _valid_token(os.environ.get(source, ""), source):
             return credential
@@ -132,8 +142,11 @@ def _missing() -> str:
     return f"{_MISSING}{setup}. Set GH_TOKEN or sign in with gh auth login --hostname github.com."
 
 
-@lru_cache(maxsize=None)
 def _warn(message: str) -> None:
+    with _warning_lock:
+        if message in _warned:
+            return
+        _warned.add(message)
     print(f"Warning: {message} Trying GitHub anonymously.", file=sys.stderr)
 
 
@@ -298,31 +311,37 @@ def run_github_git(
     """Run a clone/fetch using normal Git config or the trusted source profile."""
     if not github_git_url(url):
         return runner(command, **kwargs)
-    credential = resolve_github_credential()
-    if credential is None:
-        missing_github_credential()
 
     if not trusted:
         # Git's URL-specific settings take precedence over generic -c options.
         # Match the effective URL even when the user's insteadOf rules rewrite it.
+        caller_env = kwargs.get("env")
+        source_env = os.environ if caller_env is None else caller_env
         environment = {
-            key: value for key, value in os.environ.items()
+            key: value for key, value in source_env.items()
             if key not in (*_TOKEN_ENV, "GIT_CURL_VERBOSE", "GIT_SSL_NO_VERIFY", "SSLKEYLOGFILE")
             and not key.startswith("GIT_TRACE")
         }
         environment.update(LC_ALL="C", GIT_TERMINAL_PROMPT="0", GIT_ASKPASS="/bin/false")
+        # Override destinations set by Git's system or global configuration.
+        environment.update(GIT_TRACE2="0", GIT_TRACE2_EVENT="0", GIT_TRACE2_PERF="0")
+        effective = runner(
+            ["git", "ls-remote", "--get-url", "--", remote or url], cwd=probe_cwd or kwargs.get("cwd"),
+            capture_output=True, text=True, timeout=10, check=False, env=environment,
+        )
+        if effective.returncode:
+            return effective
+        url = effective.stdout.strip()
+        if not github_git_url(url):
+            # Keep the mirror's Git settings without forwarding a GitHub
+            # credential to a user-configured transport or remote helper.
+            kwargs["env"] = {key: value for key, value in source_env.items() if key not in _TOKEN_ENV}
+            return runner(command, **kwargs)
         kwargs["env"] = environment
-        if credential:
-            effective = runner(
-                ["git", "ls-remote", "--get-url", "--", remote or url], cwd=probe_cwd or kwargs.get("cwd"),
-                capture_output=True, text=True, timeout=10, check=False, env=environment,
-            )
-            if effective.returncode:
-                return effective
-            url = effective.stdout.strip()
-            if not github_git_url(url):
-                kwargs.pop("env")
-                return runner(command, **kwargs)
+
+    credential = resolve_github_credential()
+    if credential is None:
+        missing_github_credential()
 
     def attempt(selected: GitHubCredential | None):
         with github_git_config(selected, url="https://github.com/" if trusted else url) as config:

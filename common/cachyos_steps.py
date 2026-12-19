@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import partial
 import os
 from pathlib import Path
 import pwd
@@ -20,6 +21,8 @@ from lib.antigravity import DISABLE_AUTO_UPDATE, parse_version as parse_antigrav
 from lib.atomic_io import write_text_atomic
 from lib.agent_storage import codex_update_supported
 from lib.config import SetupConfig
+from lib.github_api import github_git_url
+from lib.github_clone import clone_github_repository
 from lib.remote_utils import CommandTimeoutError, is_dry_run, run
 from lib.validation import validate_arch_package_name, validate_filesystem_path
 from lib.vendor_installer import install as install_vendor_tool
@@ -463,7 +466,13 @@ def prepare_cachyos_workspace(config: SetupConfig) -> None:
             validate_filesystem_path(result.stdout.strip(), must_exist=True, check_writable=True)
             print(f"  Keeping existing repository path: {destination}")
             continue
-        _user_run(["git", "clone", "--", repository, str(destination)], home)
+        if github_git_url(repository):
+            result = clone_github_repository(repository, str(destination), partial(_user_run, home=home))
+            if result.returncode:
+                detail = (result.stderr or result.stdout or "clone failed").strip()
+                raise RuntimeError(f"Failed to clone {repository}: {detail}")
+        else:
+            _user_run(["git", "clone", "--", repository, str(destination)], home)
 
 
 def configure_cachyos_agent_context(config: SetupConfig) -> None:

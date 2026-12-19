@@ -54,6 +54,12 @@ _GO_ARCH_BY_MACHINE = {
     "riscv64": "riscv64",
     "loongarch64": "loong64",
 }
+
+# Let the target login profile select its own GitHub credential and config.
+_LOGIN_USER_ENV_OPTIONS = (
+    *USER_SHELL_ENV_OPTIONS,
+    "-u", "GH_TOKEN", "-u", "GITHUB_TOKEN", "-u", "GH_CONFIG_DIR",
+)
 _APT_DPKG_NONINTERACTIVE_OPTIONS = (
     "-o Dpkg::Options::=--force-confdef "
     "-o Dpkg::Options::=--force-confold"
@@ -859,7 +865,7 @@ def _run_as_login_user(
             "bash", f"{{\n{shell_script}\n}} >&3 3>&-",
         ))
     return run(
-        f"runuser -u {safe_username} -- env {shlex.join(USER_SHELL_ENV_OPTIONS)} "
+        f"runuser -u {safe_username} -- env {shlex.join(_LOGIN_USER_ENV_OPTIONS)} "
         f"HOME={safe_home} USER={safe_username} LOGNAME={safe_username} "
         f"PATH={safe_path} {shell_command}",
         check=check,
