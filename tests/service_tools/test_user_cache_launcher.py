@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import json
 import os
 from pathlib import Path
@@ -26,7 +26,8 @@ class LauncherTests(unittest.TestCase):
         worker.wait.return_value = 7
         worker.poll.return_value = 7
         with patch.object(launcher.subprocess, "Popen", return_value=worker) as spawn, \
-                patch.object(launcher, "_serve") as serve:
+                patch.object(launcher, "_serve") as serve, \
+                patch.object(launcher.subprocess, "run") as podman:
             code = launcher.launch(account, Path("/opt/basaltwater"), dry_run=True, agent_storage_only=True)
         command = spawn.call_args.args[0]
         self.assertEqual(command[:9], [
@@ -44,13 +45,37 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(serve.call_args.args[2], 1000)
         self.assertEqual(serve.call_args.args[3], account.pw_dir)
         self.assertEqual(code, 7)
+        podman.assert_not_called()
+
+    def test_full_run_uses_a_fixed_rootless_cleanup_command_and_reports_failures(self):
+        account = SimpleNamespace(pw_uid=1000, pw_gid=1001, pw_name="agent", pw_dir="/home/agent")
+        root = Path("/opt/basaltwater")
+        for preview, cache_status, podman_status in ((True, 0, 0), (False, 0, 2), (False, 7, 2)):
+            with self.subTest(preview=preview, cache_status=cache_status, podman_status=podman_status), \
+                    patch.object(launcher, "_launch_observed", return_value=cache_status) as cache, \
+                    patch.object(launcher.subprocess, "run", return_value=SimpleNamespace(returncode=podman_status)) as podman:
+                self.assertEqual(launcher.launch(account, root, dry_run=preview, agent_storage_only=False),
+                                 cache_status or podman_status)
+            command = [
+                "/usr/bin/setpriv", "--reuid=1000", "--regid=1001", "--clear-groups",
+                "--inh-caps=-all", "--ambient-caps=-all", "--", "/usr/bin/python3", "-I",
+                str(root / "common/service_tools/user_cache_maintenance.py"),
+            ]
+            if preview:
+                command.append("--dry-run")
+            podman.assert_called_once_with(
+                [*command, "--podman-only"],
+                cwd=account.pw_dir, env=cache.call_args.args[2], close_fds=True,
+                stdin=subprocess.DEVNULL, timeout=launcher.PODMAN_WORKER_TIMEOUT, check=False,
+            )
 
     def test_drop_failure_preserves_exit_and_observer_failure_reaps_worker(self):
         account = SimpleNamespace(pw_uid=1000, pw_gid=1000, pw_name="agent", pw_dir="/home/agent")
         worker = Mock()
         worker.poll.return_value = 1
         worker.wait.return_value = 1
-        with patch.object(launcher.subprocess, "Popen", return_value=worker), patch.object(launcher, "_serve"):
+        with patch.object(launcher.subprocess, "Popen", return_value=worker), patch.object(launcher, "_serve"), \
+                patch.object(launcher.subprocess, "run", return_value=SimpleNamespace(returncode=0)):
             self.assertEqual(launcher.launch(account, Path("/opt/basaltwater"), dry_run=False, agent_storage_only=False), 1)
         worker.poll.return_value = None
         worker.wait.side_effect = [subprocess.TimeoutExpired("fixture", 5), 0]
@@ -60,6 +85,22 @@ class LauncherTests(unittest.TestCase):
                 launcher.launch(account, Path("/opt/basaltwater"), dry_run=False, agent_storage_only=False)
         worker.terminate.assert_called_once()
         worker.kill.assert_called_once()
+
+    def test_worker_scopes_separate_observed_maintenance_from_podman(self):
+        context = user_cache_maintenance.UserContext("agent", "/home/agent", 1000)
+        with patch.object(user_cache_maintenance, "resolve_user_context", return_value=context), \
+                patch.object(user_cache_maintenance, "use_process_observer", return_value=nullcontext()), \
+                patch.object(user_cache_maintenance, "run_user_cache_maintenance", return_value=[]) as cache, \
+                patch.object(user_cache_maintenance, "cleanup_podman_images", return_value=[]) as podman:
+            self.assertEqual(user_cache_maintenance.main(["--process-observer-fd", "12"]), 0)
+            cache.assert_called_once_with(context, dry_run=False, include_podman=False)
+            podman.assert_not_called()
+        with patch.object(user_cache_maintenance, "resolve_user_context", return_value=context), \
+                patch.object(user_cache_maintenance, "run_user_cache_maintenance") as cache, \
+                patch.object(user_cache_maintenance, "cleanup_podman_images", return_value=[]) as podman:
+            self.assertEqual(user_cache_maintenance.main(["--podman-only", "--dry-run"]), 0)
+            podman.assert_called_once_with(context, dry_run=True)
+            cache.assert_not_called()
 
     def test_unprivileged_or_nonisolated_start_never_launches(self):
         for uid, isolated in ((1000, True), (0, False)):

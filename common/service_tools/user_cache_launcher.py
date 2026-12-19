@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""Observe protected account processes while maintenance runs without privilege.
+"""Observe protected account processes while maintenance runs as the account.
 
-This entrypoint imports only the standard library before permanently demoting
-the worker. The privileged parent accepts fixed requests on an inherited
-socket; it never reads account configuration or invokes account tools.
+The privileged parent imports only the standard library and accepts fixed
+observations on an inherited socket. Account tools run in demoted children.
 """
 
 from __future__ import annotations
@@ -27,6 +26,7 @@ MAX_RESPONSE_BYTES = 1024 * 1024
 MAX_PROCESSES = 100000
 SCAN_SECONDS = 10
 MAX_FDS = 4096
+PODMAN_WORKER_TIMEOUT = 360
 _CACHE_NAMES = ("electron", "pip", "uv", "basaltwater-artifacts", "ms-playwright")
 _Observation = TypeVar("_Observation")
 
@@ -223,28 +223,16 @@ def _serve(channel: socket.socket, worker: subprocess.Popen, uid: int, home: str
         channel.sendall(response)
 
 
-def launch(account, root: Path, *, dry_run: bool, agent_storage_only: bool) -> int:
-    """Keep privilege in the observer; setpriv irreversibly demotes the worker."""
+def _launch_observed(account, command: list[str], environment: dict[str, str]) -> int:
+    """Run the hardened worker with a private process observer."""
     parent, child = socket.socketpair()
     worker = None
     try:
-        command = [
-            "/usr/bin/setpriv", f"--reuid={account.pw_uid}", f"--regid={account.pw_gid}",
-            "--clear-groups", "--inh-caps=-all", "--ambient-caps=-all", "--bounding-set=-all",
-            "--no-new-privs", "--", "/usr/bin/python3", "-I",
-            str(root / "common/service_tools/user_cache_maintenance.py"),
-            "--process-observer-fd", str(child.fileno()),
-        ]
-        if dry_run:
-            command.append("--dry-run")
-        if agent_storage_only:
-            command.append("--agent-storage-only")
-        environment = {
-            "HOME": account.pw_dir, "USER": account.pw_name, "LOGNAME": account.pw_name,
-            "PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8",
-        }
-        worker = subprocess.Popen(command, env=environment, cwd=account.pw_dir,
-                                  pass_fds=(child.fileno(),), close_fds=True, stdin=subprocess.DEVNULL)
+        worker = subprocess.Popen(
+            [*command, "--process-observer-fd", str(child.fileno())],
+            env=environment, cwd=account.pw_dir, pass_fds=(child.fileno(),),
+            close_fds=True, stdin=subprocess.DEVNULL,
+        )
         child.close()
         _serve(parent, worker, account.pw_uid, account.pw_dir)
         return worker.wait(timeout=5)
@@ -258,6 +246,33 @@ def launch(account, root: Path, *, dry_run: bool, agent_storage_only: bool) -> i
             except subprocess.TimeoutExpired:
                 worker.kill()
                 worker.wait()
+
+
+def launch(account, root: Path, *, dry_run: bool, agent_storage_only: bool) -> int:
+    """Separate rootless Podman from the worker with the privileged observer."""
+    demote = [
+        "/usr/bin/setpriv", f"--reuid={account.pw_uid}", f"--regid={account.pw_gid}",
+        "--clear-groups", "--inh-caps=-all", "--ambient-caps=-all",
+    ]
+    command = ["/usr/bin/python3", "-I", str(root / "common/service_tools/user_cache_maintenance.py")]
+    if dry_run:
+        command.append("--dry-run")
+    environment = {
+        "HOME": account.pw_dir, "USER": account.pw_name, "LOGNAME": account.pw_name,
+        "PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8",
+    }
+    observed = [*demote, "--bounding-set=-all", "--no-new-privs", "--", *command]
+    if agent_storage_only:
+        return _launch_observed(account, [*observed, "--agent-storage-only"], environment)
+    cache_status = _launch_observed(account, observed, environment)
+
+    # Rootless Podman needs its system UID/GID mapping helpers on cold startup.
+    # This process has the account identity and no observer socket.
+    podman = subprocess.run(
+        [*demote, "--", *command, "--podman-only"], env=environment, cwd=account.pw_dir,
+        close_fds=True, stdin=subprocess.DEVNULL, timeout=PODMAN_WORKER_TIMEOUT, check=False,
+    )
+    return cache_status or podman.returncode
 
 
 def main(argv: list[str] | None = None) -> int:

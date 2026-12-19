@@ -111,13 +111,18 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Inventory caches and report cleanup actions without changing files",
     )
-    parser.add_argument(
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument(
         "--agent-storage-only",
         action="store_true",
         help="Reconcile agent releases, update backups, and bounded log rotations",
     )
+    scope.add_argument("--podman-only", action="store_true", help="Maintain the account's rootless Podman cache")
     parser.add_argument("--process-observer-fd", type=int, help=argparse.SUPPRESS)
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.podman_only and args.process_observer_fd is not None:
+        parser.error("--podman-only cannot receive a process observer")
+    return args
 
 
 def resolve_user_context() -> UserContext:
@@ -1277,6 +1282,9 @@ def cleanup_podman_images(context: UserContext, *, dry_run: bool) -> list[str]:
         value = result.get(key)
         if isinstance(value, int) and not isinstance(value, bool):
             fields[key] = value
+    builder_retention = result.get("builder_retained_counts")
+    if isinstance(builder_retention, dict) and type(builder_retention.get("protected")) is int:
+        fields["builders_protected"] = builder_retention["protected"]
     log_event(logger, "Podman image cleanup", **fields)
 
     detail = f" ({issue})" if issue is not None else ""
@@ -1291,7 +1299,7 @@ def cleanup_podman_images(context: UserContext, *, dry_run: bool) -> list[str]:
     return ["Podman image cleanup: unrecognized result status" + detail]
 
 
-def run_user_cache_maintenance(context: UserContext, *, dry_run: bool) -> list[str]:
+def run_user_cache_maintenance(context: UserContext, *, dry_run: bool, include_podman: bool = True) -> list[str]:
     """Run each independent user cache policy and collect failures."""
     failures = cleanup_agent_storage(context, dry_run=dry_run)
     artifacts = clean_artifacts(
@@ -1301,7 +1309,8 @@ def run_user_cache_maintenance(context: UserContext, *, dry_run: bool) -> list[s
     log_event(logger, "Disposable artifact cleanup", dry_run=dry_run,
               selected=artifacts["selected"], deferred=artifacts["deferred"])
     failures.extend(artifacts["failures"])
-    failures.extend(cleanup_podman_images(context, dry_run=dry_run))
+    if include_podman:
+        failures.extend(cleanup_podman_images(context, dry_run=dry_run))
     for result in download_caches(context.home, apply=not dry_run):
         counts = Counter(item["reason"] for item in result.pop("items"))
         log_event(logger, "Tool download retention", **result, counts=dict(counts))
@@ -1348,11 +1357,12 @@ def main(argv: list[str] | None = None) -> int:
 
 def _run_maintenance(args: argparse.Namespace) -> int:
     """Execute policies only after authenticating an optional launcher channel."""
-    operation = (
-        "agent storage reconciliation"
-        if args.agent_storage_only
-        else "user cache maintenance"
-    )
+    if args.agent_storage_only:
+        operation = "agent storage reconciliation"
+    elif args.podman_only:
+        operation = "rootless Podman cleanup"
+    else:
+        operation = "user cache maintenance"
     try:
         context = resolve_user_context()
     except (KeyError, ValueError) as exc:
@@ -1376,6 +1386,10 @@ def _run_maintenance(args: argparse.Namespace) -> int:
     )
     if args.agent_storage_only:
         failures = cleanup_agent_storage(context, dry_run=args.dry_run)
+    elif args.podman_only:
+        failures = cleanup_podman_images(context, dry_run=args.dry_run)
+    elif args.process_observer_fd is not None:
+        failures = run_user_cache_maintenance(context, dry_run=args.dry_run, include_podman=False)
     else:
         failures = run_user_cache_maintenance(context, dry_run=args.dry_run)
     if failures:

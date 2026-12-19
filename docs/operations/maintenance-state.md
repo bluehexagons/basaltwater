@@ -109,24 +109,13 @@ remain unprivileged.
 
 Full user-cache maintenance also applies the rootless Podman image policy
 described in [storage cleanup](../agents/storage-cleanup.md#podman-image-cleanup).
-On first setup or after reboot, the restricted worker may be unable to initialize
-Podman's user namespace. Only an initial `podman info` failure with matching
-`newuidmap`/`newgidmap` map-write `Operation not permitted` and namespace-helper
-diagnostics, together with a bounded kernel observation of `NoNewPrivs=1` and an
-empty capability bounding set, returns `deferred_restricted` with fixed issue
-`namespace_helper_restricted`. Maintenance logs this as informational and
-explicitly says Podman cleanup was skipped. Both cleanup flags remain false;
-there is no inventory, removal or immediate retry after that failed probe.
-Other unknown or failed Podman observations still fail maintenance. Diagnostic
-logs and failure details include only allowlisted issue codes, without raw vendor
-output or metadata. The direct cleanup CLI still exits nonzero for every deferral.
-
-A later scheduled pass may succeed after normal Podman use by the same account
-has initialized its user namespace. This is conditional: initialization is not
-performed by maintenance, and the namespace disappears across reboot. Repeating
-the same restricted pass alone does not guarantee recovery. Successful restricted
-probes proceed through the normal cleanup checks. Keep launcher restrictions and
-the privileged observer's fixed protocol intact.
+After the hardened worker exits, the launcher starts a separate process for
+Podman cleanup under the same account. This process inherits neither the
+observer socket nor supplementary groups or ambient capabilities. It can use
+the system UID/GID mapping helpers to initialize the account's rootless
+namespace after reboot. The `--agent-storage-only` pass skips Podman.
+Failures in either process are reflected in the job's exit status. Update the
+deployed Basaltwater source through saved setup to pick up the launcher change.
 
 The worker inherits a private observer socket. The privileged parent reads only
 fixed `/proc` executable metadata for that account, freshly collected for each
@@ -305,7 +294,7 @@ owner with a 1 MiB output ceiling per query. An incomplete, timed-out or oversiz
 inventory stops before deletion. Its package transaction, file identity and
 installed-version checks remain separate from generic user-cache disposal.
 
-Preview the user job without changing files:
+Preview which user caches qualify for cleanup:
 
 ```bash
 sudo /usr/bin/python3 -I \

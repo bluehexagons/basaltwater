@@ -184,8 +184,14 @@ an earlier installer. Native probes and mutations share a five-minute command bu
 Timeouts leave the outcome uncertain, so inspect Podman state
 before retrying.
 
-On cold startup, including after reboot, a worker with `NoNewPrivs=1` and an
-empty capability bounding set can be denied initial user-namespace setup.
+Daily full user-cache maintenance starts Podman cleanup as the configured
+account in a separate process after the hardened maintenance worker exits.
+It uses the account's normal rootless UID/GID mapping helpers, including on
+the first run after reboot. The process receives no privileged observer socket.
+The reduced `--agent-storage-only` pass skips Podman.
+
+In environments that still invoke cleanup with `NoNewPrivs=1` and an empty
+capability bounding set, the initial user-namespace setup can be denied.
 The helper recognizes this only after the initial `podman info` fails, when
 bounded `/proc/self/status` observations confirm both restrictions and the
 diagnostics name the same `newuidmap`/`newgidmap` helper's `uid_map`/`gid_map`
@@ -199,25 +205,19 @@ pruning or immediate retry follows. Generic permission errors, NNP alone,
 unreadable/malformed restriction evidence and unrelated probe failures remain
 `deferred_unknown`; a successful restricted probe proceeds normally.
 
-Daily maintenance treats only that exact recognized result with false cleanup
-flags as an informational Podman cleanup skip. Other unknown/failed/uncertain
-results still fail; logs and failure details expose only allowlisted fixed issue
-codes, never raw Podman diagnostics or metadata. The direct CLI exits nonzero
-for deferrals, including `deferred_restricted`. A later pass may succeed after
-normal Podman use by the same user initializes its namespace, but maintenance
-does not perform that initialization or guarantee recovery on its next schedule.
-The namespace disappears across reboot. Preserve launcher hardening and the
-privileged observer boundary; this skip does not establish a disk failure.
+User-cache maintenance logs that exact recognized result with false cleanup
+flags as an informational skip. Other unknown, failed or uncertain results
+fail the job. Logs and failure details report allowlisted issue codes. The
+direct cleanup CLI exits nonzero for deferrals, including `deferred_restricted`.
 
 Preview IDs and savings are preflight estimates. Images retained by candidate
 builders can become eligible after those builders are removed. Shared layers
 affect space reclaimed. Reports distinguish actual filesystem free bytes before and
-after from Podman's reported image size. Readonly container inspection and
-preflight remain readonly. Daily full user-cache maintenance calls the same
-helper automatically; `--agent-storage-only` skips it. Results include retained
-counts for recent, referenced, explicitly pinned and dependent images, plus builder
-retention reasons. Process observations are snapshots: coordinate a quiet build
-window when necessary because a new build can start after a check.
+after from Podman's reported image size. Results include retained counts for
+recent, referenced, explicitly pinned and dependent images, plus builder
+retention reasons. The scheduled job logs how many old builders were
+protected by mount or pin checks. Process observations are snapshots, so
+coordinate a quiet build window when necessary.
 
 Agents should prefer compatible existing images, use task-specific `--rm`
 containers and `podman build --force-rm` to clean intermediate containers even
