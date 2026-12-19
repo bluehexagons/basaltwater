@@ -436,6 +436,26 @@ class SnapshotActivationTests(unittest.TestCase):
         result = json.loads((self.root / (refresh.SOURCE_ACTIVATION_MARKER_FILENAME + ".last.json")).read_text())
         self.assertEqual(result["outcome"], "succeeded")
 
+    def test_snapshot_clone_uses_private_github_config_and_removes_it(self):
+        from lib.github_api import GitHubCredential
+
+        credential = GitHubCredential("setup account's gh login", "fictional-refresh-token")
+        configs = []
+
+        def clone(command, **kwargs):
+            config = Path(next(word.split("=", 1)[1] for word in command if word.startswith("GIT_CONFIG_GLOBAL=")))
+            configs.append(config)
+            self.assertEqual(stat.S_IMODE(config.stat().st_mode), 0o600)
+            self.assertIn(credential.basic(), config.read_text())
+            self.assertNotIn(credential.basic(), repr(command))
+            return self.clone(command, **kwargs)
+
+        self.run.side_effect = clone
+        with patch("lib.github_api.resolve_github_credential", return_value=credential):
+            refresh._upgrade_snapshot(str(self.source), "dev")
+        self.assertEqual(len(configs), 1)
+        self.assertFalse(configs[0].exists())
+
     def test_activated_state_symlink_leaves_a_real_git_checkout_clean(self):
         environment = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
         environment.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")

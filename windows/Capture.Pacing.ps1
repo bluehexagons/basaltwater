@@ -1,6 +1,7 @@
 <# Process-identity-bound, explicitly selected PresentMon 2.6 CSV collection.
    Requires Capture.Common, Development.Common and Development.Diagnostics. #>
 . (Join-Path $PSScriptRoot 'Evidence.Target.ps1')
+. (Join-Path $PSScriptRoot 'GitHubApi.Common.ps1')
 $script:PresentMonVersionPattern = '2\.6\.(?:0|[1-9][0-9]{0,4})'
 $script:PresentMonLegacySha256 = 'b2a706bc6ad475749e3b7e3409263aa1e6906d45bdcf993f6dbc0f660188f1af'
 
@@ -43,7 +44,7 @@ function Get-NativePresentMon([string]$Path='') {
 }
 
 function Get-LatestNativePresentMonRelease {
-    $release = Invoke-RestMethod -UseBasicParsing -TimeoutSec 30 -Uri 'https://api.github.com/repos/GameTechDev/PresentMon/releases/latest'
+    $release = Invoke-BasaltwaterGitHubApi 'https://api.github.com/repos/GameTechDev/PresentMon/releases/latest'
     if ($release.draft -ne $false -or $release.prerelease -ne $false -or
         $release.tag_name -cnotmatch "\Av($script:PresentMonVersionPattern)\z") {
         throw 'PresentMon did not publish a supported stable 2.6 console release'

@@ -20,6 +20,7 @@ from lib.admin_status import JOB_ID_ENV, valid_job_id
 from lib.atomic_io import read_json_file, write_json_atomic, write_text_atomic
 from lib.cachyos import is_cachyos
 from lib.channel_manager import get_channel_info, managed_repository_path, switch_channel, upgrade_channel
+from lib.github_api import run_github_git
 from lib.installation_info import INSTALLATION_METADATA_FILENAME, REFRESH_METADATA_FILENAME, write_refresh_source_metadata
 from lib.config import AGENT_TOOLS, SetupConfig
 from lib.machine_state import (
@@ -32,7 +33,7 @@ from lib.maintenance_lock import maintenance_lock
 from lib.operation_state import OperationRecord, OperationStateStore
 from lib.remote_utils import read_os_release, run
 from lib.runtime_source import (
-    OFFICIAL_SOURCE_URL, RUNTIME_DATA_NAMES, SYSTEM_INSTALL_MARKER, require_runtime_source, trusted_git_command,
+    OFFICIAL_SOURCE_URL, RUNTIME_DATA_NAMES, SYSTEM_INSTALL_MARKER, require_runtime_source,
 )
 from lib.validation import validate_channel, validate_filesystem_path
 
@@ -169,9 +170,9 @@ def _upgrade_snapshot(repository: str, channel: str) -> dict[str, object]:
     operation_resolved = False
     try:
         staged = os.path.join(temporary, "source")
-        result = run(
-            trusted_git_command("clone", "--no-checkout", "--", OFFICIAL_SOURCE_URL, staged),
-            check=False, capture_output=True, timeout=300,
+        result = run_github_git(
+            ["git", "clone", "--no-checkout", "--", OFFICIAL_SOURCE_URL, staged],
+            OFFICIAL_SOURCE_URL, run, trusted=True, check=False, capture_output=True, timeout=300,
         )
         if result.returncode:
             raise RuntimeError("Could not download Basaltwater source; installed snapshot is unchanged")

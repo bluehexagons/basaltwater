@@ -23,6 +23,8 @@ if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from lib.atomic_io import write_json_atomic
+from lib.github_api import curl_github_status, github_curl
+from lib.release_management import check_github_rate_limit
 from lib.remote_utils import CommandExecutionError, run
 from lib.validation import validate_filesystem_path
 
@@ -110,24 +112,31 @@ def download_installer(tool: str, directory: str) -> tuple[str, str, dict]:
     os.close(fd)
     try:
         curl = [
-            "curl", "-q", "--fail", "--silent", "--show-error", "--location",
-            "--proto", "=https", "--proto-redir", "=https",
+            "/usr/bin/prlimit", f"--fsize={MAX_INSTALLER_BYTES}", "--",
+            "curl", "-q", "--silent", "--proto", "=https", "--proto-redir", "=https",
             "--connect-timeout", "15", "--max-time", "120", "--max-filesize", str(MAX_INSTALLER_BYTES),
-            "--output", path, "--write-out", "%{url_effective}", source,
+            "--output", path,
         ]
+        download = [*curl, "--fail", "--show-error", "--location", "--write-out", "%{url_effective}", source]
         try:
-            downloaded = run(
-                ["/usr/bin/prlimit", f"--fsize={MAX_INSTALLER_BYTES}", "--", *curl],
-                capture_output=True,
-                timeout=130,
-            )
+            if tool == "nvm":
+                result = github_curl([*curl, "--fail-with-body", source], run,
+                                     check=False, capture_output=True, timeout=130)
+                status, remaining, reset, retry_after = curl_github_status(result.stderr)
+                if status in {"403", "429"}:
+                    check_github_rate_limit("nvm-sh/nvm", status, remaining, reset, retry_after,
+                                            Path(path).read_bytes().decode("utf-8", errors="replace"))
+                if result.returncode or status != "200":
+                    raise RuntimeError("Could not resolve the latest stable NVM release from GitHub")
+            else:
+                downloaded = run(download, capture_output=True, timeout=130)
         except CommandExecutionError as exc:
             if tool != "codex" or exc.returncode != 22:
                 raise
             print("  codex: installer HTTP error; retrying the official GitHub source", file=sys.stderr)
-            curl[-1] = _CODEX_INSTALLER_FALLBACK_URL
+            download[-1] = _CODEX_INSTALLER_FALLBACK_URL
             downloaded = run(
-                ["/usr/bin/prlimit", f"--fsize={MAX_INSTALLER_BYTES}", "--", *curl],
+                download,
                 capture_output=True,
                 timeout=130,
             )
@@ -137,13 +146,13 @@ def download_installer(tool: str, directory: str) -> tuple[str, str, dict]:
             if (not isinstance(tag, str) or not _NVM_TAG.fullmatch(tag)
                     or release.get("draft") is not False or release.get("prerelease") is not False):
                 raise ValueError("NVM did not publish a valid stable release")
-            curl[-1] = f"{_NVM_INSTALLER_ROOT}/{tag}/install.sh"
+            download[-1] = f"{_NVM_INSTALLER_ROOT}/{tag}/install.sh"
             downloaded = run(
-                ["/usr/bin/prlimit", f"--fsize={MAX_INSTALLER_BYTES}", "--", *curl],
+                download,
                 capture_output=True,
                 timeout=130,
             )
-            if downloaded.stdout.strip() != curl[-1]:
+            if downloaded.stdout.strip() != download[-1]:
                 raise ValueError("NVM installer did not come from the selected official tag")
         state_path, record = record_installer(tool, path, effective_url=downloaded.stdout.strip())
         return path, state_path, record

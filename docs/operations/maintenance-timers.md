@@ -82,11 +82,12 @@ Setups run by the same controller user share a per-repository cache under
 `~/.cache/basaltwater/github-releases` for 20 minutes. After that, or with
 `--deploy-latest`, setup rechecks GitHub using the saved ETag when available.
 If the controller cannot provide a release list, the target queries GitHub
-anonymously. Once GitHub rate limits the controller, setup uses fresh cached
-lists for the remaining repositories and leaves other lookups to the target.
-The target reuses anonymous results within a run and respects GitHub's retry
-time across repositories. A secondary limit without a retry time pauses new
-anonymous checks for a minute. Each weekly update also shares one Godot
+using its [local credential sources](../agents/git-access.md#github). Once
+GitHub rate limits the controller, setup uses fresh cached lists for the
+remaining repositories and leaves other lookups to the target. The target
+reuses results within a run and respects GitHub's retry time across
+repositories. A secondary limit without a retry time pauses new checks for
+a minute. Each weekly update also shares one Godot
 release list across the engine and every user's export templates.
 
 Setup keeps a newer managed Butler or runner installation if the controller's

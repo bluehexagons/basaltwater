@@ -31,10 +31,15 @@ try {
         $script:PresentMonFixtureVersion = '2.6.10'
         $script:PresentMonFixtureHash = 'a' * 64
         $script:PresentMonFixtureDownloads = 0
+        $script:GitHubApiCredentialResolved = $true
+        $script:GitHubApiCredential = @{ Token = 'fictional-presentmon-token'; Source = 'GH_TOKEN' }
         function Invoke-RestMethod {
-            param([switch]$UseBasicParsing, [int]$TimeoutSec, [string]$Uri)
+            [CmdletBinding()]
+            param([switch]$UseBasicParsing, [int]$TimeoutSec, [string]$Uri, [hashtable]$Headers, [int]$MaximumRedirection)
             Assert-Capture ($Uri -ceq 'https://api.github.com/repos/GameTechDev/PresentMon/releases/latest' -and
                 $TimeoutSec -eq 30) 'PresentMon release lookup source or timeout changed'
+            Assert-Capture ($Headers.Authorization -ceq 'Bearer fictional-presentmon-token' -and
+                $MaximumRedirection -eq 0) 'PresentMon lookup did not use in-process authentication without redirects'
             $name = "PresentMon-$script:PresentMonFixtureVersion-x64.exe"
             return @{ tag_name = "v$script:PresentMonFixtureVersion"; draft = $false; prerelease = $false; assets = @(@{
                 name = $name; digest = "sha256:$script:PresentMonFixtureHash"; size = 16;

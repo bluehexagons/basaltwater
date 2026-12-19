@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 import subprocess
 import sys
 import tempfile
@@ -33,7 +34,7 @@ from lib.validation import validate_deploy_git_url
 
 
 class TestRepositorySelection(unittest.TestCase):
-    url = "https://github.com/example/server.git"
+    url = "https://git.example.net/example/server.git"
 
     def test_branch_tag_and_default_are_distinct_sources(self):
         sources = [self.url, self.url + "#branch=release/stable", self.url + "#tag=v0.9.3"]
@@ -77,7 +78,7 @@ class TestRepositorySelection(unittest.TestCase):
     def test_selected_ref_fetches_explicit_namespace_before_reset(self, run):
         run.return_value = MagicMock(returncode=0, stderr="")
         with tempfile.TemporaryDirectory() as directory:
-            self.assertTrue(_checkout_repository_ref(directory, "refs/heads/release/stable"))
+            self.assertTrue(_checkout_repository_ref(directory, "refs/heads/release/stable", self.url))
         commands = [call.args[0] for call in run.call_args_list]
         self.assertEqual(commands[0][1:5], ["-c", "maintenance.autoDetach=false", "-c", "gc.autoDetach=false"])
         self.assertEqual(commands[0][-1], "+refs/heads/release/stable:refs/basaltwater/deploy")
@@ -117,6 +118,39 @@ class TestRepositorySelection(unittest.TestCase):
         self.assertEqual(commands[0][-2], self.url)
         self.assertIn("--depth", commands[1])
         self.assertEqual(commands[1][-1], "+refs/heads/release/stable:refs/basaltwater/deploy")
+
+    def test_github_setup_clone_and_ref_fetch_use_the_scoped_credential(self):
+        from lib.github_api import GitHubCredential
+
+        url = "https://github.com/example/server.git"
+        credential = GitHubCredential("GH_TOKEN", "fictional-deploy-token")
+        network_steps = []
+        files = []
+
+        def git(command, **kwargs):
+            if "ls-remote" in command:
+                self.assertIn("--get-url", command)
+                return subprocess.CompletedProcess(command, 0, url + "\n", "")
+            if "clone" in command or "fetch" in command:
+                network_steps.append("clone" if "clone" in command else "fetch")
+                include = next(argument for argument in command if argument.startswith("include.path="))
+                path = Path(include.split("=", 1)[1])
+                files.append(path)
+                self.assertIn(f'[http "{url}"]', path.read_text())
+                self.assertIn(credential.basic(), path.read_text())
+                self.assertNotIn(credential.basic(), repr((command, kwargs)))
+                self.assertIn(f"http.{url}.followRedirects=false", command)
+            else:
+                self.assertFalse(any("include.path=" in argument for argument in command))
+            return subprocess.CompletedProcess(command, 0, "", "")
+
+        with (tempfile.TemporaryDirectory() as directory,
+              patch("lib.github_api.resolve_github_credential", return_value=credential),
+              patch("lib.setup_common.subprocess.run", side_effect=git),
+              patch("lib.deploy_utils.get_git_commit_hash", return_value="selected-commit")):
+            self.assertEqual(clone_repository(url + "#branch=main", directory)[1], "selected-commit")
+        self.assertEqual(network_steps, ["clone", "fetch"])
+        self.assertTrue(all(not path.exists() for path in files))
 
     def test_cached_staging_failures_do_not_return_a_checkout(self):
         for results in (

@@ -19,6 +19,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from lib.atomic_io import _fsync_directory, fsync_tree, parse_json, read_json_file, rename_path_durable, write_json_atomic
+from lib.github_api import curl_github_status, github_curl
 from lib.operation_state import OperationStateStore
 from lib.remote_utils import run
 from lib.state_read import StateReadError
@@ -42,7 +43,7 @@ _checks: ContextVar[_ReleaseChecks | None] = ContextVar("release_checks", defaul
 
 @contextmanager
 def setup_release_pages(pages: dict[str, list[dict]]):
-    """Share successful lookups and anonymous backoff only within one run."""
+    """Share successful lookups and rate-limit backoff only within one run."""
     token = _checks.set(_ReleaseChecks(pages.copy()))
     try:
         yield
@@ -143,17 +144,14 @@ def check_github_rate_limit(repo: str, status: str, remaining: str, reset: str, 
 def _request_releases(repo: str, api_url: str) -> str:
     # Keep status separate from the JSON. Never echo response bodies, proxy
     # diagnostics or arbitrary header values into setup reports.
-    result = run(
+    result = github_curl(
         ["curl", "-q", "-s", "--fail-with-body", "--connect-timeout", "5", "--max-time", "15",
-         "--write-out", "%{stderr}%{http_code}:%header{x-ratelimit-remaining}:"
-                        "%header{x-ratelimit-reset}:%header{retry-after}", api_url],
-        check=False,
+         api_url],
+        run, check=False,
         capture_output=True,
         display_cmd=f"curl -s --fail-with-body {api_url}",
     )
-    status, _, headers = (result.stderr or "").partition(":")
-    remaining, _, headers = headers.partition(":")
-    reset, _, retry_after = headers.partition(":")
+    status, remaining, reset, retry_after = curl_github_status(result.stderr)
     message = f"Failed to fetch {repo} release data from GitHub"
     if result.returncode == 22 and re.fullmatch(r"[45][0-9]{2}", status):
         message += f" (HTTP {status})"

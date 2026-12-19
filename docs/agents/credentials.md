@@ -7,7 +7,7 @@ they have different storage, rotation, and sharing rules.
 | --- | --- | --- |
 | Workspace password or token | Syncthing administration, initial Gogs administration, Samba, SMB mounts, managed non-GitHub Git origins, and explicitly selected GitHub tokens | `basaltw credentials` |
 | HomeBox initial password and API-key pepper | Inventory login and API-key verification | Target-only `/etc/homebox/secrets.json`; see [HomeBox](../services/homebox.md) for recovery |
-| GitHub CLI authentication | Private GitHub repositories and `gh` | Git or agent auth options |
+| GitHub CLI authentication | GitHub release discovery, HTTPS source fetches, private repositories and `gh` | Git or agent auth options |
 | Coding-agent authentication | Codex, Claude Code, and OpenCode | Agent auth options |
 | Game publishing sessions and optional Steam beta API key | Butler uploads, SteamCMD builds and optional beta promotion | Publishing in the VM HTTPS panel; credentials stay VM-local |
 | Target account password | Unix login and optional RDP login | `--password` or a hidden setup prompt |
@@ -126,6 +126,19 @@ installation on the controller. Credential pulling has been removed.
 [Git access and authentication](git-access.md) covers Git policy, GitHub CLI,
 private repositories, self-hosted HTTPS origins, private certificate
 authorities, and Git LFS.
+
+## GitHub reads during setup and maintenance
+
+The managed GitHub transports try `GH_TOKEN`, `GITHUB_TOKEN`, then the
+current user's `gh auth token --hostname github.com`. Root also tries the
+configured non-root setup account's GitHub CLI login under that account's
+identity. Use a token with no added permissions or a fine-grained token
+limited to public repository read access for public lookups.
+
+Credentials are scoped to `https://api.github.com` for REST and
+`https://github.com/` for Git. If the credential is missing or rejected, the
+command prints a warning and host readiness reports the condition. See
+[Git access and authentication](git-access.md#github) for lookup and retry behavior.
 
 ## Security checklist
 

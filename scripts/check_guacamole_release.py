@@ -9,13 +9,14 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from desktop import guacamole_steps
+from lib.github_api import open_github_request
 from lib.guacamole_config import BUILD_REPOSITORY, GuacamoleBuild
 from lib.release_management import RELEASE_PAGE_SIZE, setup_release_pages
 
 
 def read_url(url: str, limit: int) -> bytes:
     request = Request(url, headers={"User-Agent": "Basaltwater-release-check"})
-    with urlopen(request, timeout=20) as response:
+    with open_github_request(request, timeout=20, other_open=urlopen) as response:
         content = response.read(limit + 1)
     if len(content) > limit:
         raise ValueError("Response exceeds size limit")

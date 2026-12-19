@@ -270,6 +270,22 @@ class HomeBoxFixture:
             h._activate_files(self.value)
 
 class HomeBoxFilesTests(HomeBoxFixture, unittest.TestCase):
+    def test_release_metadata_uses_github_authentication(self):
+        from lib.github_api import GitHubCredential
+        import io
+
+        credential = GitHubCredential("GH_TOKEN", "fictional-homebox-token")
+
+        def execute(request, *, timeout):
+            self.assertEqual(request.get_header("Authorization"), f"Bearer {credential.token}")
+            return io.BytesIO(b'{"tag_name":"v0.27.1"}')
+
+        with (patch("lib.github_api.resolve_github_credential", return_value=credential),
+              patch("lib.github_api.open_direct", side_effect=execute) as direct):
+            self.assertEqual(h._request_json("https://api.github.com/repos/example/homebox/releases/latest"),
+                             {"tag_name": "v0.27.1"})
+        direct.assert_called_once()
+
     def test_nested_filesystem_and_bind_refuse_backup_and_restore_before_changes(self):
         archive = h.BACKUPS / "source.tar.gz"
         h.create_backup(self.value, archive)

@@ -194,7 +194,8 @@ Multiple repositories share one release download during each run.
 Sign in to `gh` on the controller to [share authenticated release
 checks](../operations/maintenance-timers.md#github-release-checks) across
 setups. This works independently of `--ci-register-with-gh` and requires
-no GitHub API credential on the runner. Scheduled checks run anonymously
+no GitHub API credential in the runner child environment. Scheduled checks
+use the host's [GitHub credential sources](../agents/git-access.md#github),
 with up to two hours of randomized delay after 04:30.
 
 If GitHub rate limits the release check or a temporary outage persists, repeat

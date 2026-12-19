@@ -155,6 +155,7 @@ TEST_SUITE_PATTERNS: dict[str, tuple[str, ...]] = {
     "deployment": (
         "tests/test_audit_regressions.py",
         "tests/test_build_*.py",
+        "tests/test_github_api.py",
         "tests/test_github_runner*.py",
         "tests/test_common_steps.py",
         "tests/test_deploy*.py",

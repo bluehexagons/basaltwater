@@ -21,6 +21,11 @@ HOST_OS_SUPPORTED=1
 HOST_OS_ID=""
 PLAN_ONLY=0
 SOURCE_COMMIT=""
+GITHUB_GIT_CONFIG=""
+GITHUB_GIT_URL=""
+GITHUB_ACTIVE_CONFIG=""
+GITHUB_CREDENTIAL_SOURCE=""
+GITHUB_REJECTED_WARNED=0
 
 usage() {
     cat <<'EOF'
@@ -202,7 +207,7 @@ resolve_channel_ref() {
     if [ "${CHANNEL#commit-}" != "$CHANNEL" ]; then
         if [ "$(printf %s "${CHANNEL#commit-}" | wc -c)" -eq 40 ]; then
             source_git -C "$STAGED_DIR" cat-file -e "$TARGET_REF^{commit}" 2>/dev/null ||
-                source_git -C "$STAGED_DIR" fetch --no-tags origin "$TARGET_REF"
+                source_network_git -C "$STAGED_DIR" fetch --no-tags origin "$TARGET_REF"
         fi
     fi
     if ! RESOLVED_COMMIT=$(source_git -C "$STAGED_DIR" rev-parse --verify --quiet "$TARGET_REF^{commit}"); then
@@ -230,10 +235,126 @@ source_git() {
     fi
     # Fetch system source without caller-supplied Git config, hooks, helpers or
     # transport redirects. The administrator trusts the official HTTPS origin.
-    env -i PATH="$PATH" LC_ALL=C GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
+    env -i PATH="$PATH" LC_ALL=C GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="${GITHUB_ACTIVE_CONFIG:-/dev/null}" \
         GIT_TERMINAL_PROMPT=0 git --no-replace-objects -c core.hooksPath=/dev/null \
         -c protocol.allow=never -c protocol.https.allow=always \
         -c http.followRedirects=false -c http.sslVerify=true "$@"
+}
+
+github_git_url() {
+    # Only normal public GitHub HTTPS repository URLs receive this credential.
+    case "$1" in
+        *[!a-zA-Z0-9.:/_-]*) return 1 ;;
+    esac
+    printf '%s\n' "$1" | LC_ALL=C grep -Eiq '^https://github\.com(:443)?/[a-z0-9_.-]+/[a-z0-9_.-]+/?$'
+}
+
+prepare_github_git_config() (
+    # The standalone installer resolves the same sources before env -i.
+    set +x
+    valid_token() {
+        case "$1" in
+            ''|*[![:graph:]]*) return 1 ;;
+        esac
+        [ "${#1}" -le 4096 ]
+    }
+    export LC_ALL=C
+    token=${GH_TOKEN:-}
+    source_name=GH_TOKEN
+    if ! valid_token "$token"; then
+        token=${GITHUB_TOKEN:-}
+        source_name=GITHUB_TOKEN
+    fi
+    if ! valid_token "$token"; then
+        token=$(unset GH_TOKEN GITHUB_TOKEN GH_DEBUG
+            GH_PROMPT_DISABLED=1 gh auth token --hostname github.com 2>/dev/null) || token=""
+        source_name="the current user's gh login"
+    fi
+    if ! valid_token "$token" && [ "$SYSTEM_INSTALL" -eq 1 ] &&
+        [ "$TARGET_USER" != root ] && python3 -I - "$TARGET_HOME" "$(id -u "$TARGET_USER")" <<'PYTHON'
+import pathlib
+import stat
+import sys
+
+home = pathlib.Path(sys.argv[1])
+try:
+    uid = int(sys.argv[2])
+    if not uid or not home.is_absolute() or ".." in home.parts:
+        raise ValueError()
+    info = home.lstat()
+    if info.st_uid != uid or info.st_mode & 0o022:
+        raise ValueError()
+    if not all(stat.S_ISDIR(path.lstat().st_mode) for path in (home, *home.parents)):
+        raise ValueError()
+except (OSError, ValueError):
+    sys.exit(1)
+PYTHON
+    then
+        token=$(runuser -u "$TARGET_USER" -- /usr/bin/env -i HOME="$TARGET_HOME" USER="$TARGET_USER" \
+            PATH=/usr/local/bin:/usr/bin:/bin GH_PROMPT_DISABLED=1 gh auth token --hostname github.com 2>/dev/null) ||
+            token=""
+        source_name="the setup account's gh login"
+    fi
+    valid_token "$token" || return 1
+    encoded=$(printf 'x-access-token:%s' "$token" | base64 | tr -d '\n') || return 1
+    [ -n "$encoded" ] || return 1
+    if [ "$SYSTEM_INSTALL" -eq 1 ]; then
+        printf '[http "https://github.com/"]\n' > "$GITHUB_GIT_CONFIG" || return 1
+    else
+        printf '[http "%s"]\n\textraHeader =\n' "$GITHUB_GIT_URL" > "$GITHUB_GIT_CONFIG" || return 1
+    fi
+    printf '\textraHeader = Authorization: Basic %s\n' "$encoded" >> "$GITHUB_GIT_CONFIG" || return 1
+    printf '%s\n' "$source_name"
+)
+
+github_network_attempt() (
+    url=$1
+    shift
+    if [ "$SYSTEM_INSTALL" -eq 0 ]; then
+        unset GH_TOKEN GITHUB_TOKEN GIT_CURL_VERBOSE GIT_SSL_NO_VERIFY SSLKEYLOGFILE
+        unset GIT_TRACE GIT_TRACE_CURL GIT_TRACE_PACKET GIT_TRACE2 GIT_TRACE2_EVENT GIT_TRACE2_PERF
+        export LC_ALL=C GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/bin/false
+        if [ -n "$GITHUB_ACTIVE_CONFIG" ]; then
+            set -- -c "include.path=$GITHUB_ACTIVE_CONFIG" "$@"
+        else
+            set -- -c "http.$url.extraHeader=" "$@"
+        fi
+        set -- -c "http.$url.followRedirects=false" -c "http.$url.sslVerify=true" "$@"
+    fi
+    source_git -c http.followRedirects=false -c http.sslVerify=true \
+        -c credential.helper= -c credential.interactive=false "$@"
+)
+
+source_network_git() {
+    if [ -z "$GITHUB_GIT_URL" ]; then
+        source_git "$@"
+        return
+    fi
+    url=$GITHUB_GIT_URL
+    if [ -z "$GITHUB_CREDENTIAL_SOURCE" ]; then
+        github_network_attempt "$url" "$@"
+        return
+    fi
+    case $- in *x*) restore_trace=1; set +x ;; *) restore_trace=0 ;; esac
+    code=0
+    { diagnostic=$(GITHUB_ACTIVE_CONFIG=$GITHUB_GIT_CONFIG github_network_attempt "$url" "$@" 2>&1 1>&3); } 3>&1 || code=$?
+    if [ "$code" -eq 0 ]; then
+        [ "$restore_trace" -eq 0 ] || set -x
+        return 0
+    fi
+    if ! printf '%s\n' "$diagnostic" | LC_ALL=C grep -Eq \
+        "^fatal: (unable to access .*: The requested URL returned error: 401|unable to get password from user|could not read (Username|Password) for 'https://[^']*github\.com(:443)?(/[^']*)?': terminal prompts disabled|Authentication failed for 'https://[^']*github\.com(:443)?(/[^']*)?')$"; then
+        [ "$restore_trace" -eq 0 ] || set -x
+        printf '%s\n' "Authenticated GitHub Git request failed (exit $code)." >&2
+        return "$code"
+    fi
+    [ "$restore_trace" -eq 0 ] || set -x
+    if [ "$GITHUB_REJECTED_WARNED" -eq 0 ]; then
+        GITHUB_REJECTED_WARNED=1
+        printf 'Warning: GitHub rejected %s. Replace the token or renew the gh login. Trying GitHub anonymously.\n' \
+            "$GITHUB_CREDENTIAL_SOURCE" >&2
+    fi
+    github_network_attempt "$url" "$@"
 }
 
 INSTALL_REF="${BASALTWATER_REF-}"
@@ -1018,6 +1139,9 @@ cleanup() {
     install_status=$?
     trap - EXIT
     trap '' HUP INT TERM
+    if [ -n "$GITHUB_GIT_CONFIG" ]; then
+        rm -f -- "$GITHUB_GIT_CONFIG"
+    fi
     if [ "$ACTIVATION_PENDING" -eq 1 ]; then
         rollback_install || install_status=1
     fi
@@ -1028,14 +1152,35 @@ trap 'exit 1' HUP INT TERM
 
 [ ! -e "$STAGED_DIR" ] && [ ! -L "$STAGED_DIR" ] || fail "staging path already exists: $STAGED_DIR"
 
+if github_git_url "$REPOSITORY_URL"; then
+    GITHUB_GIT_URL=$REPOSITORY_URL
+    if [ "$SYSTEM_INSTALL" -eq 0 ]; then
+        GITHUB_GIT_URL=$(git ls-remote --get-url -- "$REPOSITORY_URL")
+        if ! github_git_url "$GITHUB_GIT_URL"; then
+            GITHUB_GIT_URL=""
+        fi
+    fi
+fi
+if [ -n "$GITHUB_GIT_URL" ]; then
+    # The validated install parent also keeps privileged credential files away
+    # from a caller-supplied temporary directory.
+    GITHUB_GIT_CONFIG=$(umask 077; mktemp "$INSTALL_PARENT/.basaltwater-github-git.XXXXXXXX")
+    if ! GITHUB_CREDENTIAL_SOURCE=$(prepare_github_git_config); then
+        printf '%s\n' "Warning: No GitHub credential found in GH_TOKEN, GITHUB_TOKEN or gh login for the current or setup account. Set GH_TOKEN or sign in with gh auth login --hostname github.com. Trying GitHub anonymously." >&2
+    fi
+fi
 printf 'Cloning Basaltwater repository (%s)...\n' "$CHANNEL"
-if ! source_git clone --no-local --no-checkout -- "$REPOSITORY_URL" "$STAGED_DIR"; then
+if ! source_network_git clone --no-local --no-checkout -- "$REPOSITORY_URL" "$STAGED_DIR"; then
     fail "could not clone the selected repository"
 fi
-if ! source_git -C "$STAGED_DIR" fetch --prune --tags origin; then
+if ! source_network_git -C "$STAGED_DIR" fetch --prune --tags origin; then
     fail "could not fetch repository refs"
 fi
 resolve_channel_ref
+if [ -n "$GITHUB_GIT_CONFIG" ]; then
+    rm -f -- "$GITHUB_GIT_CONFIG"
+    GITHUB_GIT_CONFIG=""
+fi
 
 # Validate the tree before checkout and before merging installation data.
 # Git symlinks and gitlinks may redirect an executable or an import path.

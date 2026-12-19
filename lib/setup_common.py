@@ -47,6 +47,7 @@ from lib.homebox_config import validate_homebox_settings
 from lib.kiosk_config import validate_kiosk_settings
 from lib.maintenance_defaults import DEFAULT_SETUP_TMPDIR
 from lib.github_runner_config import PAYLOAD_NAME as RUNNER_PAYLOAD_NAME
+from lib.github_api import github_git_url, run_github_git
 from lib.github_runner_config import PROFILE as GITHUB_RUNNER_PROFILE
 from lib.github_runner_credentials import prepare_registration_payload
 from lib.network_transition import finish_network_transition
@@ -196,11 +197,18 @@ def _repository_cache_path(cache_dir: str, git_url: str, repo_name: str) -> str:
     return os.path.join(cache_dir, f"{repo_name}-{url_digest}")
 
 
-def _checkout_repository_ref(repo_path: str, ref: str, *, shallow: bool = False) -> bool:
+def _checkout_repository_ref(repo_path: str, ref: str, url: str, *, shallow: bool = False) -> bool:
     """Fetch the exact requested namespace; never reuse a missing or stale ref."""
     depth = ["--depth", "1"] if shallow else []
+    result = run_github_git(
+        ["git", *_GIT_FOREGROUND_OPTIONS, "-C", repo_path, "fetch", *depth, "--no-tags", "origin",
+         f"+{ref}:refs/basaltwater/deploy"],
+        url, subprocess.run, remote="origin", probe_cwd=repo_path, capture_output=True, text=True, timeout=300,
+    )
+    if result.returncode:
+        print(f"  Error selecting deployment ref {ref}: {result.stderr}")
+        return False
     for command in (
-        ["git", *_GIT_FOREGROUND_OPTIONS, "-C", repo_path, "fetch", *depth, "--no-tags", "origin", f"+{ref}:refs/basaltwater/deploy"],
         ["git", "-C", repo_path, "reset", "--hard", "refs/basaltwater/deploy"],
         ["git", "-C", repo_path, "clean", "-fdx"],
     ):
@@ -219,8 +227,9 @@ def _refresh_repository_cache(git_url: str, cache_path: str, repo_name: str) -> 
     if not os.path.exists(cache_path):
         print(f"  Caching {git_url}...")
         os.makedirs(os.path.dirname(cache_path), exist_ok=True)
-        result = subprocess.run(
+        result = run_github_git(
             ["git", "clone", *(["--no-checkout"] if ref else []), "--", repository_url, cache_path],
+            repository_url, subprocess.run,
             capture_output=True,
             text=True,
             timeout=300,
@@ -229,13 +238,14 @@ def _refresh_repository_cache(git_url: str, cache_path: str, repo_name: str) -> 
             print(f"  Error cloning repository: {result.stderr}")
             return False
         print(f"  ✓ Cached to {cache_path}")
-        return _checkout_repository_ref(cache_path, ref) if ref else True
+        return _checkout_repository_ref(cache_path, ref, repository_url) if ref else True
 
     print(f"  Updating cached repository {repo_name}...")
     if ref:
-        return _checkout_repository_ref(cache_path, ref)
-    result = subprocess.run(
-        ["git", *_GIT_FOREGROUND_OPTIONS, "-C", cache_path, "fetch", "--all"],
+        return _checkout_repository_ref(cache_path, ref, repository_url)
+    result = run_github_git(
+        ["git", *_GIT_FOREGROUND_OPTIONS, "-C", cache_path, "fetch", "origin" if github_git_url(repository_url) else "--all"],
+        repository_url, subprocess.run, remote="origin", probe_cwd=cache_path,
         capture_output=True,
         text=True,
         timeout=300,
@@ -246,8 +256,9 @@ def _refresh_repository_cache(git_url: str, cache_path: str, repo_name: str) -> 
 
     # Fetch updates branch contents but leaves origin/HEAD pointing at the
     # cached default. Ask the remote again rather than replaying that old ref.
-    result = subprocess.run(
+    result = run_github_git(
         ["git", "-C", cache_path, "remote", "set-head", "origin", "--auto"],
+        repository_url, subprocess.run, remote="origin", probe_cwd=cache_path,
         capture_output=True,
         text=True,
         timeout=300,
@@ -304,16 +315,16 @@ def clone_repository(git_url: str, temp_dir: str, cache_dir: Optional[str] = Non
     if dry_run:
         print(f"  [DRY RUN] Cloning {git_url} for deployment preflight...")
         try:
-            result = subprocess.run(
+            result = run_github_git(
                 ["git", "clone", "--depth", "1", *(["--no-checkout"] if ref else []), "--", repository_url, clone_path],
-                capture_output=True,
+                repository_url, subprocess.run, capture_output=True,
                 text=True,
                 timeout=300,
             )
             if result.returncode != 0:
                 print(f"  Error cloning repository for preflight: {result.stderr}")
                 return None
-            if ref and not _checkout_repository_ref(clone_path, ref, shallow=True):
+            if ref and not _checkout_repository_ref(clone_path, ref, repository_url, shallow=True):
                 return None
             return _repository_checkout(clone_path)
         except Exception as exc:
@@ -350,9 +361,9 @@ def clone_repository(git_url: str, temp_dir: str, cache_dir: Optional[str] = Non
     else:
         print(f"  Cloning {git_url}...")
         try:
-            result = subprocess.run(
+            result = run_github_git(
                 ["git", "clone", *(["--no-checkout"] if ref else []), "--", repository_url, clone_path],
-                capture_output=True,
+                repository_url, subprocess.run, capture_output=True,
                 text=True,
                 timeout=300
             )
@@ -360,7 +371,7 @@ def clone_repository(git_url: str, temp_dir: str, cache_dir: Optional[str] = Non
                 print(f"  Error cloning repository: {result.stderr}")
                 return None
             print(f"  ✓ Cloned to {clone_path}")
-            if ref and not _checkout_repository_ref(clone_path, ref):
+            if ref and not _checkout_repository_ref(clone_path, ref, repository_url):
                 return None
             
             return _repository_checkout(clone_path)

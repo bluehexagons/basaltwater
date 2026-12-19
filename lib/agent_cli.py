@@ -1919,12 +1919,18 @@ def inspect_host_readiness(
         warnings.append(
             "agent maintenance hold state is invalid; release and recreate it"
         )
+    from lib.github_api import github_credential_readiness
+
+    github_status, github_warning = github_credential_readiness()
+    if github_warning:
+        warnings.append(github_warning)
     reboot_pending = os.path.exists("/var/run/reboot-required")
     if reboot_pending:
         warnings.append("a host reboot is pending")
 
     return {
         "capability": "host",
+        "github_credential": github_status,
         "healthy": not errors,
         "status": "error" if errors else "warning" if warnings else "ok",
         "memory": {

@@ -92,16 +92,16 @@ links, unsafe paths, oversized files and dirty or changed checkouts.
 
 The transport accepts HTTPS repositories with no embedded credentials or query
 parameters. SSH, local paths, other transports and HTTP redirects are unsupported.
-Cloning tries anonymous access first. On failure, the controller's trusted global
-Git credential helper runs in a neutral directory with prompts disabled and
-bounded output/time. Returned credentials must match the requested origin and
-repository path. An ephemeral mode-0600 URL-scoped Git configuration supplies
-authentication for that clone only and is removed on success, failure or interruption.
-Credentials never enter repository configuration, snapshots, manifests, build
-requests, saved deployment state, command arguments or worker/target environments.
-The helper can use the controller's existing GitHub CLI configuration; no token
-is invented or requested. Mocked source runners perform no credential lookup
-unless a mocked `credential_runner` is explicitly supplied.
+GitHub cloning uses the [controller's GitHub credential](../git-access.md#github)
+on the first attempt. Other HTTPS origins try anonymous access first. On
+failure, the controller's trusted global Git credential helper runs in a neutral
+directory with prompts disabled and bounded output and runtime. Returned
+credentials must match the requested origin and repository path. An ephemeral
+mode-0600 URL-scoped Git configuration supplies authentication for the clone
+and is removed when it finishes. Credentials never enter repository configuration,
+snapshots, manifests, build requests, saved deployment state, command arguments
+or worker and target environments. Mock the GitHub resolver for GitHub fixtures
+and supply a mocked `credential_runner` for other origins.
 
 Every command, including snapshot metadata commands, uses an allowlisted
 environment: private HOME/XDG configuration and temporary directories, disabled

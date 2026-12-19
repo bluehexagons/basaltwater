@@ -279,6 +279,53 @@ class TestInstallScript(unittest.TestCase):
         environment["BASALTWATER_TEST_HOME"] = fake_home
         return fake_home, log_path, environment
 
+    def test_system_installer_uses_proactive_scoped_header_and_retries_401(self):
+        with tempfile.TemporaryDirectory() as directory:
+            _, _, environment = self._create_fixture(directory)
+            root = Path(directory)
+            args = self._system_checkout(environment)
+            environment["GH_TOKEN"] = "fictional-bootstrap-token"
+            environment["TMPDIR"] = directory
+            command = root / "command-bin/git"
+            driver = command.with_name("git-fixture")
+            command.rename(driver)
+            calls = root / "network-attempts"
+            command.write_text(textwrap.dedent(f"""\
+                #!{sys.executable}
+                import base64, os, pathlib, stat, sys
+
+                argv = sys.argv[1:]
+                if "clone" in argv or "fetch" in argv:
+                    config = pathlib.Path(os.environ["GIT_CONFIG_GLOBAL"])
+                    history = pathlib.Path({str(calls)!r})
+                    attempt = history.read_text().count("\\n") if history.exists() else 0
+                    with history.open("a") as stream:
+                        print(config, file=stream)
+                    assert "GH_TOKEN" not in os.environ
+                    assert "http.followRedirects=false" in argv
+                    if attempt in (0, 2):
+                        encoded = base64.b64encode(b"x-access-token:fictional-bootstrap-token").decode()
+                        assert encoded not in str(argv)
+                        assert stat.S_IMODE(config.stat().st_mode) == 0o600
+                        assert config.read_text() == '[http "https://github.com/"]\\n\\textraHeader = Authorization: Basic ' + encoded + '\\n'
+                    else:
+                        assert config == pathlib.Path("/dev/null")
+                    if not attempt:
+                        print("fatal: unable to get password from user", file=sys.stderr)
+                        sys.exit(128)
+                os.execv({str(driver)!r}, [{str(driver)!r}, *argv])
+                """))
+            command.chmod(0o755)
+            result = subprocess.run(["sh", INSTALL_SCRIPT, "--install-dir", str(root / "installed"), *args],
+                                    env=environment, text=True, capture_output=True, timeout=20)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            first, retry, fetch = calls.read_text().splitlines()
+            self.assertEqual(first, fetch)
+            self.assertEqual(retry, os.devnull)
+            self.assertFalse(Path(first).exists())
+            self.assertIn("GitHub rejected GH_TOKEN", result.stderr)
+            self.assertNotIn(environment["GH_TOKEN"], result.stdout + result.stderr)
+
     def test_installs_and_forwards_optional_setup_arguments(self):
         with tempfile.TemporaryDirectory() as directory:
             fake_home, log_path, environment = self._create_fixture(directory)

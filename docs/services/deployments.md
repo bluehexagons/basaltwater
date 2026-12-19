@@ -53,9 +53,10 @@ This avoids copying object files that maintenance may move or remove. A staging
 failure stops setup with a nonzero exit status before the setup payload is sent;
 batch summaries record it as a failed command.
 
-For ordinary target builds, use the controller's Git credential helper or SSH
-key for private repositories. Selected-builder deployments use HTTPS and the
-controller's configured global Git credential helper, as described below.
+Use the [controller's GitHub credential](../agents/git-access.md#github)
+for GitHub HTTPS repositories. For other private repositories, ordinary target
+builds support the controller's Git credential helper or SSH key. Selected-builder
+deployments use HTTPS and can use the controller's global Git credential helper.
 Displayed commands also replace sensitive URLs from older saved configurations
 with a placeholder that must be filled in before replay.
 

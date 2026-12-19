@@ -26,8 +26,10 @@ uses the shared bounded source preparation flow in a temporary
 private directory under the configured controller workspace, removed on completion
 or failure. The utility runs no build
 commands and makes no server mutations or enrollments.
-Anonymous access is tried first; private sources use the controller's configured
-noninteractive global Git credential helper. Credentials remain on the controller.
+GitHub clones use the [controller's GitHub credential](../agents/git-access.md#github)
+on the first attempt. Other HTTPS sources try anonymous access first, then
+use the controller's configured noninteractive global Git credential helper.
+Credentials remain on the controller.
 
 Both key arguments are paths to **public companion files**, never private key
 paths. The same public key can serve both roles. One valid ssh-ed25519 public

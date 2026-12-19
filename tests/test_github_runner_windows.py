@@ -13,6 +13,17 @@ from lib.github_runner_config import MINIMUM_RUNNER_VERSION
 from windows import runner_gate
 
 
+class WindowsGitHubApiTests(unittest.TestCase):
+    def test_standalone_bootstrap_embeds_the_same_request_implementation(self):
+        root = Path(__file__).resolve().parents[1]
+        helper = (root / "windows/GitHubApi.Common.ps1").read_text().partition("\n")[2]
+        self.assertIn(helper, (root / "install.ps1").read_text())
+        for name in ("GitHubRunner.Common.ps1", "Start-GitHubRunner.ps1"):
+            child = (root / "windows" / name).read_text()
+            self.assertIn("'GH_TOKEN', 'GITHUB_TOKEN'", child)
+            self.assertIn("$info.EnvironmentVariables.Remove($name)", child)
+
+
 class WindowsRunnerGateTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()

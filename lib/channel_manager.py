@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from lib.atomic_io import write_json_atomic
+from lib.github_api import github_git_url, run_github_git
 from lib.installation_info import installation_version, read_installation_metadata
 from lib.operation_state import OperationStateStore
 from lib.remote_utils import CommandTimeoutError, run
@@ -250,18 +251,21 @@ def _setup_snapshot(repo_path: str) -> JSONDict | None:
     return read_installation_metadata(repo_path)
 
 
-def _run_git(repo_path: str, arguments: list[str]) -> subprocess.CompletedProcess[str]:
-    command = ["env", "GIT_TERMINAL_PROMPT=0", "git", *arguments]
-    if _system_source(repo_path):
-        command = trusted_git_command("-c", f"safe.directory={os.path.abspath(repo_path)}", *arguments)
+def _run_git(repo_path: str, arguments: list[str], *, url: str = "") -> subprocess.CompletedProcess[str]:
+    action = arguments[0]
+    trusted = _system_source(repo_path)
+    if trusted:
+        arguments = ["-c", f"safe.directory={os.path.abspath(repo_path)}", *arguments]
+    kwargs = dict(cwd=repo_path, capture_output=True, text=True, check=False, timeout=300)
     try:
-        return run(
-            command,
-            cwd=repo_path, capture_output=True, text=True, check=False, timeout=300,
-        )
+        if github_git_url(url):
+            return run_github_git(["git", *arguments], url, run, trusted=trusted, remote="origin", **kwargs)
+        command = (trusted_git_command(*arguments) if trusted
+                   else ["env", "GIT_TERMINAL_PROMPT=0", "git", *arguments])
+        return run(command, **kwargs)
     except CommandTimeoutError as exc:
         raise ChannelError(
-            f'Git {arguments[0]} timed out in {repo_path}; saved channel state is unchanged. '
+            f'Git {action} timed out in {repo_path}; saved channel state is unchanged. '
             'Inspect git status and HEAD before retrying.'
         ) from exc
 
@@ -277,7 +281,7 @@ def _fetch_origin(repo_path: str) -> None:
         raise ChannelError("Managed repository has no origin remote")
     if _system_source(repo_path) and remote.stdout.strip() != OFFICIAL_SOURCE_URL:
         raise ChannelError(f"System channel updates require {OFFICIAL_SOURCE_URL}")
-    result = _run_git(repo_path, ["fetch", "--prune", "--tags", "origin"])
+    result = _run_git(repo_path, ["fetch", "--prune", "--tags", "origin"], url=remote.stdout.strip())
     if result.returncode != 0:
         raise _git_failure("fetch", result)
 
@@ -298,7 +302,9 @@ def _resolve_channel(repo_path: str, channel: str) -> ChannelTarget:
         commit = channel.removeprefix("commit-")
         ref = commit
         if not _commit_exists(repo_path, commit):
-            fetch_result = _run_git(repo_path, ["fetch", "origin", commit])
+            remote = _run_git(repo_path, ["remote", "get-url", "origin"])
+            url = remote.stdout.strip() if remote.returncode == 0 else ""
+            fetch_result = _run_git(repo_path, ["fetch", "origin", commit], url=url)
             if fetch_result.returncode != 0:
                 raise _git_failure("fetch commit", fetch_result)
 

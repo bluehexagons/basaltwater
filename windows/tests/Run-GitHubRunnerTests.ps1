@@ -23,6 +23,8 @@ function Import-TestFunction([string]$Path, [string]$Name) {
 
 $windows = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $originalLocalAppData = $env:LOCALAPPDATA
+$originalGhToken = $env:GH_TOKEN
+$originalGitHubToken = $env:GITHUB_TOKEN
 $temporary = Join-Path ([IO.Path]::GetTempPath()) ('basaltwater-runner-tests-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $temporary | Out-Null
 $processes = @()
@@ -34,6 +36,11 @@ try {
     }
     $env:LOCALAPPDATA = Join-Path $temporary 'profile'
     . (Join-Path $windows 'GitHubRunner.Common.ps1')
+    . (Join-Path $windows 'GitHubApi.Common.ps1')
+    $env:GH_TOKEN = 'fictional-runner-token'
+    $env:GITHUB_TOKEN = 'fictional-lower-priority-token'
+    Assert-True ((Get-GitHubApiHeaders 'http://api.github.com/example').Count -eq 0) 'Credential exposed over HTTP'
+    Assert-True ((Get-GitHubApiHeaders 'https://api.github.com.example.test/example').Count -eq 0) 'Credential exposed to another host'
     Assert-RunnerArguments @('owner/one', 'owner/two') '' @('owner') @('windows-ci') '' $true '' $false
     Assert-RunnerArguments @() 'team' @('owner') @() 'Build Team' $false '' $false
     foreach ($repositories in @(@('owner'), @('owner/a', 'OWNER/A'), @('owner/..'), @('https://github.com/owner/a'))) {
@@ -60,13 +67,37 @@ try {
         Invoke-Expression (Import-TestFunction $setupScript $name)
     }
     $script:PublishedVersion = '2.339.5'
+    $script:ReleaseAttempts = 0
+    $script:ReleaseFailure = 0
     function Invoke-RestMethod {
+        [CmdletBinding()]
+        param([switch]$UseBasicParsing, [int]$TimeoutSec, [string]$Uri, [hashtable]$Headers, [int]$MaximumRedirection)
+        Assert-True ($Uri -eq 'https://api.github.com/repos/actions/runner/releases/latest' -and
+            $TimeoutSec -eq 30 -and $MaximumRedirection -eq 0) 'Wrong runner release request parameters'
+        $script:ReleaseAttempts++
+        if ($script:ReleaseFailure) {
+            Assert-True ($Headers.Authorization -ceq 'Bearer fictional-runner-token') 'First runner request was anonymous'
+            $fixtureFailure = New-Object System.Exception 'fictional-runner-token'
+            $fixtureFailure | Add-Member -NotePropertyName Response -NotePropertyValue @{ StatusCode = $script:ReleaseFailure }
+            $script:ReleaseFailure = 0
+            throw $fixtureFailure
+        }
+        if ($script:ReleaseAttempts -eq 3) {
+            Assert-True ($Headers.Count -eq 0) 'Rejected credential was sent again'
+        } else {
+            Assert-True ($Headers.Authorization -ceq 'Bearer fictional-runner-token') 'Runner request was anonymous'
+        }
         $name = "actions-runner-win-x64-$script:PublishedVersion.zip"
         [pscustomobject]@{ tag_name = "v$script:PublishedVersion"; draft = $false; prerelease = $false;
             assets = @([pscustomobject]@{ name = $name; digest = "sha256:$('a' * 64)";
                 browser_download_url = "https://github.com/actions/runner/releases/download/v$script:PublishedVersion/$name" }) }
     }
     Assert-True ((Get-LatestRunnerRelease).Version -eq '2.339.5') 'Windows bootstrap did not resolve the stable release'
+    $script:ReleaseFailure = 401
+    Assert-True ((Get-LatestRunnerRelease).Version -eq '2.339.5' -and $script:ReleaseAttempts -eq 3) 'Runner lookup did not retry 401 once'
+    $script:ReleaseFailure = 429
+    Assert-Throws { Get-LatestRunnerRelease } 'HTTP 429'
+    Assert-True ($script:ReleaseAttempts -eq 4) 'Rate-limited runner lookup retried anonymously'
     # Upgrade a disposable ZIP and inject a failed activation rename.
     & {
         $instance = Join-Path $temporary 'upgrade instance'
@@ -171,6 +202,9 @@ try {
     # Restore the production helper and execute disposable children only.
     Invoke-Expression (Import-TestFunction (Join-Path $windows 'GitHubRunner.Common.ps1') 'Invoke-RunnerProcess')
     $executable = (Get-Process -Id $PID).Path
+    $environmentFixture = Join-Path $temporary 'child-environment.ps1'
+    [IO.File]::WriteAllText($environmentFixture, 'if ($env:GH_TOKEN -or $env:GITHUB_TOKEN) { exit 19 }; exit 0')
+    Invoke-RunnerProcess $executable ('-NoProfile -File "' + $environmentFixture + '"') $temporary
     $fixture = Join-Path $temporary 'failed-child.ps1'
     [IO.File]::WriteAllText($fixture, '[Console]::Error.WriteLine($env:ACTIONS_RUNNER_INPUT_TOKEN); exit 23')
     $caught = $null
@@ -344,5 +378,7 @@ public class RunnerCanary {
         $process.Dispose()
     }
     $env:LOCALAPPDATA = $originalLocalAppData
+    $env:GH_TOKEN = $originalGhToken
+    $env:GITHUB_TOKEN = $originalGitHubToken
     Remove-Item -LiteralPath $temporary -Recurse -Force -ErrorAction SilentlyContinue
 }

@@ -29,7 +29,27 @@ repositories; tokens in URLs can be exposed through command history and logs.
 
 ## GitHub
 
-A private GitHub repository needs all of these:
+Basaltwater uses a credential on the first managed GitHub release lookup or
+HTTPS source fetch, including public repositories. It checks `GH_TOKEN`,
+`GITHUB_TOKEN`, then the current user's `gh auth token --hostname github.com`
+in that order. Root-run refreshes and channel changes also try the saved
+non-root setup account's login. The shell installer tries its target user's
+login when run as root. These lookups run as the account that owns the login.
+Windows uses the environment and the current user's GitHub CLI login.
+
+For public reads, use a token with no added permissions or a fine-grained token
+limited to public repository read access. The managed transports send the
+token only to `https://api.github.com` for REST or `https://github.com/` for
+Git, with redirects disabled. Unix clients use in-memory headers or mode-0600
+temporary files that are removed after use. Windows REST headers stay in
+process memory.
+
+If no source resolves, Basaltwater warns once per run and uses anonymous
+access. On HTTP 401 it names the rejected source and retries that request
+anonymously once. Rate-limited requests keep their retry or backoff behavior.
+`basaltw agent doctor --capability host` reports missing or rejected credentials.
+
+A private GitHub repository configured on a setup target needs all of these:
 
 - GitHub CLI selected by the profile or `--gh`;
 - one GitHub auth source;

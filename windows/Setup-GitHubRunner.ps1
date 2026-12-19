@@ -12,6 +12,7 @@ param(
     [switch]$PromptToken
 )
 . (Join-Path $PSScriptRoot 'GitHubRunner.Common.ps1')
+. (Join-Path $PSScriptRoot 'GitHubApi.Common.ps1')
 $script:RunnerToolsSource = $PSScriptRoot
 
 function Get-RegistrationToken([string]$Target, [bool]$IsOrganization) {
@@ -59,7 +60,7 @@ function Get-RegistrationToken([string]$Target, [bool]$IsOrganization) {
 }
 
 function Get-LatestRunnerRelease {
-    $release = Invoke-RestMethod -UseBasicParsing -TimeoutSec 30 -Uri 'https://api.github.com/repos/actions/runner/releases/latest'
+    $release = Invoke-BasaltwaterGitHubApi 'https://api.github.com/repos/actions/runner/releases/latest'
     if ($release.draft -ne $false -or $release.prerelease -ne $false -or
         $release.tag_name -cnotmatch '\Av(2\.(?:0|[1-9][0-9]{0,4})\.(?:0|[1-9][0-9]{0,4}))\z') {
         throw 'GitHub did not publish a supported stable runner release'

@@ -205,6 +205,35 @@ class BuildSetupSourcesTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, r"^beta\.example: .*cannot disable UDP port 3478"):
             self.prepare([["beta.example", URL + "#public-udp=off"]])
 
+    def test_github_clone_uses_resolved_token_before_any_network_attempt(self):
+        from lib.github_api import GitHubCredential
+
+        credential = GitHubCredential("GH_TOKEN", "fictional-build-token")
+        url = "https://github.com/fixture/project.git"
+        attempts = []
+
+        def runner(command, **kwargs):
+            config = Path(kwargs["env"]["GIT_CONFIG_GLOBAL"])
+            if "clone" in command:
+                attempts.append(config)
+                if len(attempts) == 1:
+                    self.assertEqual(config.read_text(),
+                                     f'[http "https://github.com/"]\n\textraHeader = Authorization: Basic {credential.basic()}\n')
+                    partial = Path(kwargs["cwd"], ".git")
+                    partial.mkdir()
+                    raise sources.GitCommandFailed("clone", 128, rejected=True)
+                self.assertEqual(str(config), os.devnull)
+                self.assertFalse(attempts[0].exists())
+                self.assertFalse(Path(kwargs["cwd"], ".git").exists())
+            self.assertNotIn(credential.token, repr((command, kwargs)))
+            return self.git(command, **kwargs)
+
+        helper = Mock(side_effect=AssertionError("Unexpected controller credential helper"))
+        with patch.object(sources, "resolve_github_credential", return_value=credential):
+            self.prepare([["example.com", url]], runner=runner, credential_runner=helper)
+        self.assertEqual(len(attempts), 2)
+        helper.assert_not_called()
+
     def test_anonymous_success_never_looks_up_credentials(self):
         helper = Mock(side_effect=AssertionError("No credential lookup expected"))
         self.prepare(credential_runner=helper)

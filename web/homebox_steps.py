@@ -37,6 +37,7 @@ from lib.homebox_config import (
     homebox_settings, parse_homebox_spec, paths_overlap,
     validate_homebox_path, validate_homebox_settings, validate_homebox_version,
 )
+from lib.github_api import open_github_request
 from lib.local_http import open_loopback
 from lib.machine_state import can_manage_firewall, can_manage_system_services
 from lib.release_management import detect_release_arch, validate_release_sha256_digest
@@ -219,7 +220,7 @@ def _request_json(url: str, payload: dict | None = None, *, local: bool = False)
     else:
         # Ignore proxy environment variables for upstream release metadata.
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        response_context = opener.open(request, timeout=15)
+        response_context = open_github_request(request, timeout=15, other_open=opener.open)
     with response_context as response:
         body = response.read(2 * 1024 * 1024)
         return json.loads(body) if body else None

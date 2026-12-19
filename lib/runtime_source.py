@@ -87,11 +87,11 @@ def require_runtime_source(
                 raise ValueError(f"Unsafe privileged source entry: {candidate}")
 
 
-def trusted_git_command(*arguments: str) -> list[str]:
+def trusted_git_command(*arguments: str, github_config: str | None = None) -> list[str]:
     """Build a Git command for the official HTTPS source."""
     return [
         "env", "-i", f"PATH={os.environ['PATH']}", "LC_ALL=C",
-        "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0",
+        f"GIT_CONFIG_GLOBAL={github_config or os.devnull}", "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0",
         "sh", "-c", 'umask 022; exec "$@"', "sh", "git",
         "--no-replace-objects", "-c", "core.hooksPath=/dev/null", "-c", "protocol.allow=never",
         "-c", "protocol.https.allow=always", "-c", "http.followRedirects=false",

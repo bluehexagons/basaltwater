@@ -223,6 +223,30 @@ class TestControllerReleasePages(unittest.TestCase):
 
 
 class TestGitHubReleaseLookup(unittest.TestCase):
+    def test_authenticated_first_uses_private_header_only_until_request_finishes(self):
+        from lib.github_api import GitHubCredential
+
+        secret = "fictional-release-token"
+        files = []
+
+        def request(command, **kwargs):
+            self.assertEqual(command[-1], "https://api.github.com/repos/example/tool/releases?per_page=20")
+            self.assertNotIn(secret, repr((command, kwargs)))
+            if not files:
+                path = Path(command[command.index("-H") + 1][1:])
+                self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+                self.assertEqual(path.read_text(), f"Authorization: Bearer {secret}\n")
+                files.append(path)
+                return SimpleNamespace(returncode=22, stderr="401:::", stdout="")
+            self.assertFalse(files[0].exists())
+            self.assertNotIn("-H", command)
+            return SimpleNamespace(returncode=0, stderr="200:12::", stdout="[]")
+
+        with (patch("lib.github_api.resolve_github_credential", return_value=GitHubCredential("GH_TOKEN", secret)),
+              patch.object(releases, "run", side_effect=request) as run):
+            self.assertEqual(releases.fetch_github_releases("example/tool"), [])
+        self.assertEqual(run.call_count, 2)
+
     @patch("lib.release_management.time.time", return_value=1700000000)
     @patch("lib.release_management.run")
     def test_secondary_limit_without_retry_headers_pauses_other_lookups_in_this_run(self, run, now):

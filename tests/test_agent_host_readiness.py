@@ -32,9 +32,17 @@ class _DiskUsage:
 class TestAgentHostReadiness(unittest.TestCase):
     def setUp(self) -> None:
         self.enterContext(patch("lib.agent_cli.inspect_workload_limits", return_value={}))
+        self.github = self.enterContext(patch("lib.github_api.github_credential_readiness", return_value=("ready", None)))
         sampler = patch("lib.agent_cli._sample_swap_activity", return_value={"status": "idle"})
         self.swap_sample = sampler.start()
         self.addCleanup(sampler.stop)
+
+    def test_missing_github_login_is_an_optional_readiness_warning(self):
+        self.github.return_value = ("missing", "No GitHub credential found")
+        with tempfile.TemporaryDirectory() as home:
+            result = inspect_host_readiness(home)
+        self.assertEqual(result["github_credential"], "missing")
+        self.assertIn("No GitHub credential found", result["warnings"])
 
     def systemd_query(self, properties):
         def run(command):

@@ -199,8 +199,10 @@ def sanitize_agent_storage(value: Any) -> JSONDict:
 
 def _sanitize_host(record: JSONDict) -> JSONDict:
     disk = _safe_mapping(record.get("disk"))
+    github = record.get("github_credential")
     return {
         "capability": "host",
+        **({"github_credential": github} if github in ("ready", "missing", "rejected", "unverified") else {}),
         "healthy": record.get("healthy") is True,
         "status": record.get("status"),
         "memory": _safe_mapping(record.get("memory")),

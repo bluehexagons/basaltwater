@@ -113,9 +113,10 @@ Source must be an HTTPS repository with an explicit, committed
 complete commit IDs; each accepts the `public-udp=off` option. The controller
 clones with history and tags in a private workspace and verifies snapshot and manifest identity; it does not use ambient
 Git configuration for checkout, redirects, LFS, submodules or inferred
-manifests. Cloning tries anonymous access first, then the controller's configured
-noninteractive global Git credential helper. Credentials are scoped to that
-repository, used only during clone, and never sent to the builder or target.
+manifests. GitHub clones use the [controller's GitHub credential](../agents/git-access.md#github)
+on the first attempt. Other HTTPS origins try anonymous access first and
+consult the controller's configured noninteractive global Git credential
+helper if needed. Credentials are used during clone only and stay on the controller.
 
 A preparation failure starts with the destination it belongs to. A branch or tag
 that no longer exists is named with the repository's newest ones. Correct that

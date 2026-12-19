@@ -85,6 +85,8 @@ class TestVendorInstaller(unittest.TestCase):
         source = installer.POLICIES["nvm"][0]
         effective = "https://raw.githubusercontent.com/nvm-sh/nvm/v0.42.1/install.sh"
         attempts = []
+        from lib.github_api import GitHubCredential
+        credential = GitHubCredential("GH_TOKEN", "fictional-nvm-token")
 
         def execute(command, **kwargs):
             if "curl" not in command:
@@ -97,9 +99,16 @@ class TestVendorInstaller(unittest.TestCase):
             output = Path(command[command.index("--output") + 1])
             output.write_bytes(json.dumps({"tag_name": "v0.42.1", "draft": False, "prerelease": False}).encode()
                                if command[-1] == source else self.payload)
+            if command[-1] == source:
+                header = Path(command[command.index("-H") + 1][1:])
+                self.assertEqual(header.read_text(), f"Authorization: Bearer {credential.token}\n")
+                self.assertIn("--no-location", command)
+                return subprocess.CompletedProcess(command, 0, "", "200:15::")
+            self.assertNotIn("-H", command)
             return subprocess.CompletedProcess(command, 0, command[-1], "")
 
-        with patch.object(installer, "run", side_effect=execute):
+        with (patch.object(installer, "run", side_effect=execute),
+              patch("lib.github_api.resolve_github_credential", return_value=credential)):
             self.assertEqual(installer.install("nvm", accept_vendor_channel=True,
                                               environment={"NVM_SOURCE": "invalid", "NODE_VERSION": "node"}), 0)
         self.assertEqual(attempts, [source, effective])

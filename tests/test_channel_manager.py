@@ -69,6 +69,30 @@ class TestChannelValidation(unittest.TestCase):
         self.assertEqual(run.call_args.kwargs['timeout'], 300)
         self.assertEqual(run.call_args.args[0][:3], ['env', 'GIT_TERMINAL_PROMPT=0', 'git'])
 
+    def test_system_git_only_scopes_the_header_to_network_fetches(self):
+        from lib.github_api import GitHubCredential
+
+        credential = GitHubCredential("GH_TOKEN", "fictional-channel-token")
+        configs = []
+
+        def run(command, **kwargs):
+            config = next(arg.split("=", 1)[1] for arg in command if arg.startswith("GIT_CONFIG_GLOBAL="))
+            if "get-url" in command:
+                self.assertEqual(config, os.devnull)
+                return subprocess.CompletedProcess(command, 0, channel_manager.OFFICIAL_SOURCE_URL + "\n", "")
+            configs.append(Path(config))
+            self.assertIn(credential.basic(), Path(config).read_text())
+            self.assertIn("safe.directory=/example/checkout", command)
+            self.assertNotIn(credential.basic(), repr(command))
+            return subprocess.CompletedProcess(command, 0, "", "")
+
+        with (patch.object(channel_manager, "_system_source", return_value=True),
+              patch.object(channel_manager, "run", side_effect=run),
+              patch("lib.github_api.resolve_github_credential", return_value=credential)):
+            channel_manager._fetch_origin("/example/checkout")
+        self.assertEqual(len(configs), 1)
+        self.assertFalse(configs[0].exists())
+
     def test_accepts_supported_channels(self) -> None:
         for channel in [
             "stable",

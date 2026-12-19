@@ -14,6 +14,29 @@ from scripts import check_guacamole_release as monitor
 
 
 class GuacamoleReleaseMonitorTests(unittest.TestCase):
+    def test_only_api_urls_get_the_github_header(self):
+        from lib.github_api import GitHubCredential
+        import io
+
+        credential = GitHubCredential("GH_TOKEN", "fictional-guacamole-token")
+
+        def api_response(request, *, timeout):
+            self.assertEqual(request.get_header("Authorization"), f"Bearer {credential.token}")
+            return io.BytesIO(b"[]")
+
+        def checksum_response(request, *, timeout):
+            self.assertIsNone(request.get_header("Authorization"))
+            return io.BytesIO(b"fixture checksum")
+
+        with (patch("lib.github_api.resolve_github_credential", return_value=credential),
+              patch("lib.github_api.open_direct", side_effect=api_response) as api,
+              patch.object(monitor, "urlopen", side_effect=checksum_response) as asset):
+            self.assertEqual(monitor.release_pages(), [[]])
+            self.assertEqual(monitor.read_url("https://github.com/example/project/releases/download/v1/file.sha256", 40),
+                             b"fixture checksum")
+        api.assert_called_once()
+        asset.assert_called_once()
+
     def check(self, *, later_page: bool = False, checksum_matches: bool = True) -> dict:
         build = GuacamoleBuild("1.20.0-bw2")
         url = f"https://github.com/{BUILD_REPOSITORY}/releases/download/v{build.version}/{quote(build.filename, safe='')}"

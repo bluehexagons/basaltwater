@@ -32,6 +32,10 @@ from lib.project_manifest import MANIFEST_FILENAME, Manifest, parse_manifest, re
 from lib.build_manifest import required_tools
 from lib.build_source_credentials import controller_https_credentials
 from lib.diagnostic_redaction import redact_diagnostic_text
+from lib.github_api import (
+    git_rejected, github_git_config, github_git_url, missing_github_credential,
+    rejected_github_credential, resolve_github_credential,
+)
 from lib.setup_directories import directory_fd
 from lib.validation import validate_deploy_specs, validate_filesystem_path
 from lib.validators import validate_host
@@ -72,9 +76,10 @@ class SourceCleanupUncertain(RuntimeError):
 class GitCommandFailed(ValueError):
     """One Git step failed; ``detail`` is its bounded, redacted error output."""
 
-    def __init__(self, step: str, returncode: int, detail: str = "") -> None:
+    def __init__(self, step: str, returncode: int, detail: str = "", *, rejected: bool = False) -> None:
         self.returncode = returncode
         self.detail = detail
+        self.rejected = rejected
         if returncode < 0:
             try:
                 outcome = f"was stopped by {signal.Signals(-returncode).name}"
@@ -283,19 +288,28 @@ def _run(
     # A zero output bound follows CommandRunner's discard-stdout contract.
     output_context = (tempfile.NamedTemporaryFile(prefix=".git-output-", dir=storage.root)
                       if max_output_bytes > 0 else nullcontext(None))
-    # Clone can use private credentials, so its diagnostics are never retained.
-    error_context = (nullcontext(None) if "clone" in command
+    # Inspect GitHub clone errors in bounded memory for 401. Never spool or
+    # report messages from a clone that could use private credentials.
+    cloning = _git_step(command) == "clone"
+    classify_rejection = cloning and env.get("GIT_CONFIG_GLOBAL", os.devnull) != os.devnull and any(
+        github_git_url(argument) for argument in command
+    )
+    error_context = (nullcontext(None) if cloning
                      else tempfile.NamedTemporaryFile(prefix=".git-errors-", dir=storage.root))
     with output_context as output, error_context as errors:
         process = subprocess.Popen(
             launch, cwd=cwd, env=dict(env),
             stdin=subprocess.PIPE if input_data is not None else subprocess.DEVNULL,
             stdout=output if output is not None else subprocess.DEVNULL,
-            stderr=errors if errors is not None else subprocess.DEVNULL,
+            stderr=subprocess.PIPE if classify_rejection else errors or subprocess.DEVNULL,
             start_new_session=True, umask=0o077,
         )
         deadline = time.monotonic() + timeout
+        diagnostic = b""
+        clone_errors = process.stderr if classify_rejection else None
         try:
+            if clone_errors is not None:
+                os.set_blocking(clone_errors.fileno(), False)
             first = True
             while True:
                 storage.raise_if_failed()
@@ -305,14 +319,20 @@ def _run(
                 if remaining <= 0:
                     raise TimeoutError(f"Git {_git_step(command)} timed out")
                 try:
-                    process.communicate(input=input_data if first else None,
-                                        timeout=min(_POLL_SECONDS, remaining))
+                    interval = min(_POLL_SECONDS, remaining)
+                    if clone_errors is not None:
+                        diagnostic = (diagnostic + clone_errors.read1(65536))[-_MAX_ERROR_BYTES:]
+                        process.wait(timeout=interval)
+                        diagnostic = (diagnostic + clone_errors.read1(65536))[-_MAX_ERROR_BYTES:]
+                    else:
+                        process.communicate(input=input_data if first else None, timeout=interval)
                     break
                 except subprocess.TimeoutExpired:
                     first = False
             if process.returncode != 0:
                 raise GitCommandFailed(_git_step(command), process.returncode,
-                                       _error_detail(errors) if errors is not None else "")
+                                       _error_detail(errors) if errors is not None else "",
+                                       rejected=git_rejected(diagnostic.decode("utf-8", errors="replace")))
             if output is None:
                 return b""
             output.seek(0)
@@ -323,6 +343,9 @@ def _run(
         except BaseException:
             _stop(process)
             raise
+        finally:
+            if clone_errors is not None:
+                clone_errors.close()
 
 
 def _environment(home: str) -> dict[str, str]:
@@ -365,10 +388,10 @@ def prepare_setup_sources(
     """Prepare 1..16 HTTPS plans under an existing empty owned 0700 root.
 
     The caller owns this directory's lifecycle on success and failure. No build,
-    cache, SSH, LFS or submodule operation is performed. Clone anonymously first,
-    then try the controller's global credential helper on failure.
-    ``runner`` has the source-snapshot runner contract and is for mocked tests.
-    With a mocked runner, credential lookup requires an explicit credential_runner.
+    cache, SSH, LFS or submodule operation is performed. GitHub uses the shared
+    credential resolver. Other HTTPS origins try controller helpers after an
+    anonymous failure. ``runner`` provides the source-snapshot runner contract.
+    A mocked runner requires an explicit credential_runner for controller helpers.
     """
     if not isinstance(limits, SourceLimits):
         raise ValueError("Source limits must use SourceLimits")
@@ -437,40 +460,59 @@ def prepare_setup_sources(
                               max_output_bytes=maximum)
 
     def clone_repository(url: str, repository: str) -> None:
-        nonlocal clone_credentials
         # Bare clone retains exact refs/heads and refs/tags, including
         # a literal branch named HEAD; no ambiguous remote alias lookup.
         clone = ["clone", "--bare", "--no-checkout", "--no-recurse-submodules",
                  f"--template={template}", "--", url, os.path.join(repository, ".git")]
-        try:
-            git(repository, clone, 0)
-        except ValueError:
+        def clone_with(config: str | None) -> None:
+            nonlocal clone_credentials
+            clone_credentials = config
             try:
-                if runner is not None and credential_runner is None:
-                    raise ValueError("Mocked clone has no credential runner")
-                storage.check(limits.max_history_bytes + limits.max_source_bytes)
-                remaining = command_timeout(min(limits.command_timeout_seconds,
-                                                deadline - time.monotonic()))
-                with controller_https_credentials(
-                    url, home, timeout=remaining, runner=credential_runner,
-                ) as credential_file:
-                    # A failed clone can leave a partial destination.
-                    partial = os.path.join(repository, ".git")
-                    if os.path.exists(partial):
-                        shutil.rmtree(partial)
-                    clone_credentials = credential_file
-                    try:
-                        git(repository, clone, 0)
-                    finally:
-                        clone_credentials = None
-            except SourceCleanupUncertain:
-                raise
-            except Exception:
-                raise ValueError(
-                    "HTTPS clone failed; configure a noninteractive controller global Git "
-                    "credential helper with access to this repository. Credentials remain "
-                    "on the controller; SSH, URL-embedded credentials and redirects are unsupported."
-                ) from None
+                git(repository, clone, 0)
+            finally:
+                clone_credentials = None
+
+        def clear_partial_clone() -> None:
+            partial = os.path.join(repository, ".git")
+            if os.path.exists(partial):
+                shutil.rmtree(partial)
+
+        if github_git_url(url):
+            credential = resolve_github_credential()
+            if not credential:
+                missing_github_credential()
+            try:
+                with github_git_config(credential, directory=home) as config:
+                    clone_with(config)
+            except GitCommandFailed as exc:
+                if not credential or not (exc.rejected or git_rejected(exc.detail)):
+                    raise
+                rejected_github_credential(credential)
+                clear_partial_clone()
+                clone_with(None)
+        else:
+            try:
+                clone_with(None)
+            except ValueError:
+                try:
+                    if runner is not None and credential_runner is None:
+                        raise ValueError("Mocked clone has no credential runner")
+                    storage.check(limits.max_history_bytes + limits.max_source_bytes)
+                    remaining = command_timeout(min(limits.command_timeout_seconds,
+                                                    deadline - time.monotonic()))
+                    with controller_https_credentials(
+                        url, home, timeout=remaining, runner=credential_runner,
+                    ) as credential_file:
+                        clear_partial_clone()
+                        clone_with(credential_file)
+                except SourceCleanupUncertain:
+                    raise
+                except Exception:
+                    raise ValueError(
+                        "HTTPS clone failed; configure a noninteractive controller global Git "
+                        "credential helper with access to this repository. Credentials remain "
+                        "on the controller; SSH, URL-embedded credentials and redirects are unsupported."
+                    ) from None
         git(repository, ["config", "--local", "core.bare", "false"])
 
     def missing_ref(url: str, repository: str, ref: str) -> str:
