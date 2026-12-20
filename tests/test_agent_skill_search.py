@@ -73,6 +73,54 @@ class SkillSearchTest(unittest.TestCase):
         self.assertTrue(self.query("Electron absentkeyword")["items"][0]["partial"])
         self.assertEqual(self.query("--", "--installation-context-typo")["items"], [])
 
+    def test_task_queries_surface_focused_sections_across_platforms(self):
+        for query, filename, heading in (
+            ("Record a Godot game on native Windows with application audio", "windows-process-audio.md",
+             "Record application audio from a supervised game"),
+            ("Where should I run a disposable rootless Podman build?", "containers.md", "Choose the test host"),
+            ("How do I recover the result of a failed background command?", "tool-output.md", "Keep the original run"),
+        ):
+            with self.subTest(query=query):
+                result = self.query("--scope", "all", query)
+                hit = result["items"][0]
+                self.assertEqual(Path(hit["path"]).name, filename, result["items"])
+                self.assertTrue(hit["heading"].endswith(heading), hit)
+        result = self.query("--scope", "all", "Record a Godot game on native Windows with application audio")
+        self.assertTrue(result["items"][0]["partial"])
+        self.assertIn("godot", result["items"][0]["missing_terms"])
+        self.assertNotIn("windows", result["items"][0]["missing_terms"])
+
+    def test_path_narrows_the_checkout_scope_from_another_working_directory(self):
+        for prefix in ("docs/workstations/", r".\docs\workstations"):
+            with self.subTest(prefix=prefix):
+                result = self.query("--scope", "docs", "--path", prefix, "Godot project qualification")
+                self.assertEqual(Path(result["items"][0]["path"]).name, "windows-game-development.md")
+                expected = SCRIPT.parents[4] / "docs/workstations"
+                self.assertTrue(all(Path(hit["path"]).is_relative_to(expected) for hit in result["items"]))
+        exact = self.query("--scope", "all", "--path", "docs/workstations/windows-wsl.md", "refresh")
+        self.assertEqual(exact["files"], 1)
+        self.assertTrue(exact["items"])
+        self.assertEqual(self.query("--scope", "docs", "--path", "docs/workstation", "Godot", status=1)["issue"],
+                         "unavailable")
+
+    @unittest.skipIf(os.name == "nt", "Ubuntu WSL setup")
+    def test_search_in_the_wsl_setup_catalog(self):
+        from common.wsl_steps import WSL_SKILL_NAMES, install_wsl_agent_skills
+        from lib.config import SetupConfig
+
+        config = SetupConfig(host="localhost", username="agent", system_type="server_wsl",
+                             machine_type="wsl", agent_tools=["codex"])
+        account = type("Account", (), dict(pw_dir=str(self.home), pw_uid=os.getuid(), pw_gid=os.getgid()))
+        with patch("common.agent_steps.pwd.getpwnam", return_value=account), patch("os.chown"):
+            install_wsl_agent_skills(config)
+        script = self.home / ".agents/skills" / SEARCH
+        listing = self.query("--list", "--limit", "20", script=script)
+        self.assertTrue(listing["coverage_complete"])
+        self.assertEqual({item["heading"] for item in listing["items"]}, set(WSL_SKILL_NAMES))
+        update = self.query("--path", r"basaltwater-docs\references", "refresh WSL saved source", script=script)
+        self.assertTrue(update["coverage_complete"])
+        self.assertIn("Ubuntu WSL provider", update["items"][0]["heading"])
+
     def test_browse_skills_then_one_outline(self):
         paths = []
         offset = 0
@@ -211,6 +259,9 @@ class SkillSearchTest(unittest.TestCase):
         last = self.query("lookup", "--offset", str(first["next_offset"]), script=script)
         self.assertEqual(last["items"][0]["line"], 7)
         self.assertIsNone(last["next_offset"])
+        selected = self.query("--path", r"basaltwater-demo\references\steps.MD", "lookup", script=script)
+        self.assertEqual(selected["files"], 1)
+        self.assertEqual(selected["total"], 2)
         inventory.write_text(json.dumps(dict(Version=1, Files=hashes)), encoding="utf-8-sig")
         self.query("lookup", script=script, status=1)
         inventory.write_text(json.dumps(dict(Version=1, Complete=True, Files=hashes)), encoding="utf-8-sig")
@@ -223,5 +274,7 @@ class SkillSearchTest(unittest.TestCase):
 
     def test_invalid_input(self):
         for args in ((), ("!",), ("term", "--limit", "21"), ("a", "--skill", "../personal"),
-                     ("--list", "query"), ("--list", "--scope", "docs"), ("--list", "--skill", "")):
+                     ("--list", "query"), ("--list", "--scope", "docs"), ("--list", "--skill", ""),
+                     ("term", "--path", "docs/../docs"), ("term", "--path", r"C:\checkout\docs"),
+                     ("term", "--path", "/docs"), ("term", "--path", r"\\example\docs")):
             self.assertEqual(self.query(*args, status=2)["issue"], "invalid_input")

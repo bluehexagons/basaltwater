@@ -14,10 +14,13 @@ missing skill or disambiguate overlapping descriptions.
 
 For a known task follow the skill's links. If the owner is unclear, the
 [docs skill](../../common/agent_skills/basaltwater-docs/SKILL.md) ranks matching
-sections by keyword coverage, rarity and headings. Use a few specific terms.
+sections by keyword coverage, rarity, headings and terms appearing together
+on a line. Use a few specific terms.
 Open the returned path at the given lines and check the owning skill for
-prerequisites. If no section covers the whole query, results show
-`partial: true`. Flags like `--installation-context` must occur exactly,
+prerequisites. Each hit's `partial` and `missing_terms` show whether its section,
+heading ancestry and path cover the query's normalized terms. A focused partial
+hit can rank above a broad match. Shorten the query or narrow by path when
+results span platforms. Flags like `--installation-context` must occur exactly,
 including case. Put them after `--`.
 
 From a Basaltwater checkout, search the skill sources, operator docs or both.
@@ -25,6 +28,7 @@ From a Basaltwater checkout, search the skill sources, operator docs or both.
 ```bash
 python3 common/agent_skills/basaltwater-docs/scripts/search.py "review threads"
 python3 common/agent_skills/basaltwater-docs/scripts/search.py --scope docs "OpenCode override"
+python3 common/agent_skills/basaltwater-docs/scripts/search.py --scope docs --path docs/workstations "Windows process audio"
 python3 common/agent_skills/basaltwater-docs/scripts/search.py --scope all --json -- --installation-context
 ```
 
@@ -37,14 +41,19 @@ python3 ~/.agents/skills/basaltwater-docs/scripts/search.py --list --skill proje
 python3 ~/.agents/skills/basaltwater-docs/scripts/search.py "restart stale session"
 ```
 
-On native Windows with Python 3.11+ and the same catalog
+On native Windows, first verify Python 3.11+ with `python --version` in the
+provider terminal. If a Store alias shadows it, use the full path to an existing
+interpreter. For Codex or OpenCode in PowerShell
 
 ```powershell
-python "$HOME/.agents/skills/basaltwater-docs/scripts/search.py" --skill pull-requests "review threads"
+$search = Join-Path $env:USERPROFILE '.agents\skills\basaltwater-docs\scripts\search.py'
+python $search --list
+python $search --path 'basaltwater-windows-workspace\references' 'process audio'
 ```
 
 Use [the provider's actual catalog](agent-skill-access.md) for Claude Code
-or Antigravity. The installed script searches only managed entrypoints and
+or Antigravity. Run the Linux commands inside Ubuntu when the provider uses WSL.
+The installed script searches only managed entrypoints and
 recorded Markdown references in that catalog. No checkout, service, network
 or persistent index is required. Each query indexes the current files in
 memory. A checkout can include procedures for other platforms and plans
@@ -55,6 +64,9 @@ for future work. Check capabilities and the active version separately.
   for one bundle's files and a preview of their headings.
 - Use the checkout's script for `--scope docs` (root README and AGENTS,
   Markdown in `docs/` and guides in `web/config/`) or `--scope all` to include skills.
+- `--path` accepts one relative filename or directory with `/` or `\`.
+  Resolve it from the checkout root when running the source script and from
+  the catalog's `skills` directory when running an installed copy.
 - `--limit` defaults to five (1–20). With `--json` read `items[].path`,
   one-based inclusive `line` and `end_line`, `heading` and a short `excerpt`.
   Search hits include `match_line` for the excerpt. Read `entrypoint` for the owning

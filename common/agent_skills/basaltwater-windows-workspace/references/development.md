@@ -23,6 +23,8 @@ shell; doctor probes its actual `bin\bash.exe`. Use that executable for Bash
 scripts: a bare `bash.exe` can select WSL. Git's Unix utility directory is not
 added to the Windows PATH.
 
+## Qualify native Windows game builds
+
 `-GameDev` supplies C++/SDK, CMake, Ninja, LLVM and packaging tools. Enter the
 supported x64 Visual Studio developer environment before Ninja builds/C analysis;
 `cl.exe` on PATH alone does not supply SDK headers/libraries. `-ShaderTools`
@@ -33,5 +35,9 @@ Godot; project engine pins and matching templates remain authoritative. Godot
 With `-NodeVersions`, use fnm for the reviewed project runtime and
 `fnm exec --using=VERSION -- npm.cmd ...` per command. System Node LTS may be too
 old. Keep project vcpkg/library pins and bootstrap authoritative; host tools do
-not establish game/GPU readiness. See
-[Windows game tooling](https://github.com/bluehexagons/basaltwater/blob/main/docs/workstations/windows-game-development.md).
+not establish game/GPU readiness. For native Windows game builds, qualify the
+[project on Windows](https://github.com/bluehexagons/basaltwater/blob/main/docs/workstations/windows-game-development.md#native-project-qualification)
+and check package or export startup outside the checkout. For a Godot game,
+use the [engine and export-template checks](https://github.com/bluehexagons/basaltwater/blob/main/docs/workstations/windows-game-development.md#godot-project-qualification)
+and [record GPU or process audio evidence](desktop.md#record-gpu-timing-or-audio-evidence)
+when the task calls for it.

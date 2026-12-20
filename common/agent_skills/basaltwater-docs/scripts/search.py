@@ -15,7 +15,8 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT.name == "agent_skills" and ROOT.parent.name == "common"
-FILLER = set("a an are can do does for from get how i in is my of on or see the to use what where which with".split())
+FILLER = set(("a actually an are can could do does for from get how i in inside is my of on or please see "
+              "should the to use using what where which why will with would").split())
 WORDS = re.compile(r"[^\W_]+")
 FLAG = re.compile(r"(?<![\w-])--?[a-zA-Z0-9][\w-]*")
 HEADING = re.compile(r"^ {0,3}(#{1,6})\s+(.+)")
@@ -24,11 +25,15 @@ BUNDLE = re.compile(r"basaltwater-[a-z0-9-]+")
 INVENTORIES = (".basaltwater-files.json", ".basaltwater-windows-files.json")
 
 
+def path_part(part: str) -> bool:
+    return part not in ("", ".", "..") and re.fullmatch(r"[\w .-]+", part) is not None
+
+
 def read(root: Path, relative: str, digest: str | None = None, *, owner_uid: int | None = None) -> str:
     """Open only ordinary files below this catalog, including on Windows."""
     path = root
     for part in relative.split("/"):
-        if part in ("", ".", "..") or not re.fullmatch(r"[\w .-]+", part):
+        if not path_part(part):
             raise ValueError
         path /= part
         info = path.lstat()
@@ -83,25 +88,28 @@ def installed(bundle: Path, owner_uid: int | None):
         break
 
 
-def documents(scope: str, skill: str | None, skipped: list[str]):
+def documents(scope: str, skill: str | None, prefix: Path, skipped: list[str]):
     if scope != "docs":
         owner_uid = None if SOURCE or os.name == "nt" else ROOT.stat().st_uid
         for bundle in sorted(ROOT.glob("basaltwater-*")):
             if not BUNDLE.fullmatch(bundle.name) or (skill and bundle.name != skill):
+                continue
+            if not (bundle.is_relative_to(prefix) or prefix.is_relative_to(bundle)):
                 continue
             try:
                 info = bundle.lstat()
                 if not stat.S_ISDIR(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
                     continue
                 if SOURCE:
-                    yield bundle / "SKILL.md", read(bundle, "SKILL.md")
-                    for path in (bundle / "references").rglob("*"):
-                        if path.suffix.lower() == ".md":
+                    for path in (bundle / "SKILL.md", *(bundle / "references").rglob("*")):
+                        if path.is_relative_to(prefix) and path.suffix.lower() == ".md":
                             yield path, read(bundle, path.relative_to(bundle).as_posix())
                 else:
                     if owner_uid is not None and info.st_uid != owner_uid:
                         raise ValueError
-                    yield from list(installed(bundle, owner_uid))
+                    for path, content in list(installed(bundle, owner_uid)):
+                        if path.is_relative_to(prefix):
+                            yield path, content
             except (OSError, ValueError, KeyError, AttributeError, TypeError, RecursionError):
                 skipped.append(bundle.name)
     if scope != "skills":
@@ -109,6 +117,8 @@ def documents(scope: str, skill: str | None, skipped: list[str]):
         guides = [repo / "AGENTS.md", repo / "README.md", *(repo / "docs").rglob("*.md"),
                   *(repo / "web/config").glob("*.md")]
         for path in guides:
+            if not path.is_relative_to(prefix):
+                continue
             relative = path.relative_to(repo)
             if any(part.startswith(".") for part in relative.parts):
                 continue
@@ -144,7 +154,8 @@ def sections(text: str):
 
 
 def words(text: str, *, skip_filler: bool = False) -> set[str]:
-    return {word[:-1] if len(word) >= 4 and word.endswith("s") and not word.endswith(("ss", "us", "os")) else word
+    return {word[:-1] if len(word) >= 4 and word.endswith("s")
+            and not word.endswith(("ss", "us", "os")) and word != "windows" else word
             for word in WORDS.findall(text.casefold()) if not skip_filler or word not in FILLER}
 
 
@@ -181,17 +192,18 @@ def catalog(sources, skill):
 
 
 def rank(documents, terms: set[str], phrase: str, flags: set[str]) -> list[dict]:
-    """Weight rare terms, then favor direct headings over incidental mentions."""
+    """Weight rare terms, with extra credit for headings and nearby matches."""
     candidates = []
-    complete = []
     frequency = Counter()
     count = 0
     for path, text in documents:
         labels = terms & words(path.relative_to(ROOT if path.is_relative_to(ROOT) else ROOT.parents[1]).as_posix())
         for first, last, titles, lines in sections(text):
-            count += 1
             # Keep example queries in the usage guide from answering themselves.
             lines = ["" if "scripts/search.py" in line and "python" in line else line for line in lines]
+            if not any(line.strip() and not HEADING.match(line) for line in lines):
+                continue
+            count += 1
             content = "\n".join(lines)
             if flags and not flags.issubset(FLAG.findall(content)):
                 continue
@@ -204,27 +216,31 @@ def rank(documents, terms: set[str], phrase: str, flags: set[str]) -> list[dict]
             title = terms & words(titles[-1]) if titles else set()
             context = labels | (terms & words(" ".join(titles[:-1])))
             frequency.update(body | context)
-            matches = complete if body | context == terms else candidates
-            matches.append((path, first, last, titles, lines, body, title, context))
+            candidates.append((path, first, last, titles, lines, body, title, context))
     weights = {term: math.log((count + 1) / (frequency[term] + 1)) + 1 for term in terms}
 
     def score(found):
         return sum(weights[t] for t in sorted(found))
 
-    # Prefer sections covering every term. Fall back to partial matches only
-    # when necessary, before computing more expensive per-line excerpts.
+    # A section spanning many topics can cover more terms than a focused guide.
+    # Rank both so the focused guide remains visible, and report omitted terms.
     hits = []
-    for path, first, last, titles, lines, body, title, context in complete or candidates:
+    for path, first, last, titles, lines, body, title, context in candidates:
         line = max(lines, key=lambda s: (len(flags.intersection(FLAG.findall(s))) if flags else 0,
                                          phrase in s.casefold(), score(terms & words(s))))
-        priority = (len(body | context), phrase in line.casefold(),
-                    score(body) + score(title) + 0.4 * score(context), score(terms & words(line)))
+        nearby = score(terms & words(line))
+        title_score = score(title)
+        if title == terms and words(titles[-1], skip_filler=not flags) == terms:
+            title_score *= 1.5
+        relevance = score(body) + 1.1 * title_score + 0.4 * score(context - body) + 1.2 * nearby
+        missing = sorted(terms - (body | context))
+        priority = (phrase in line.casefold(), relevance, -len(missing))
         entrypoint = None
         if path.is_relative_to(ROOT):
             entrypoint = str(ROOT / path.relative_to(ROOT).parts[0] / "SKILL.md")
         item = dict(path=str(path), line=first, end_line=last, match_line=first + lines.index(line),
                     entrypoint=entrypoint, heading=" / ".join(titles)[:180], excerpt=excerpt(line, terms, phrase),
-                    partial=not complete)
+                    partial=bool(missing), missing_terms=missing)
         hits.append((priority, item))
     hits.sort(key=lambda hit: (tuple(-n for n in hit[0]), hit[1]["path"], hit[1]["line"]))
     return [item for _, item in hits]
@@ -246,8 +262,14 @@ def search(args) -> dict:
     skill = "basaltwater-" + args.skill.removeprefix("basaltwater-") if args.skill is not None else None
     if skill and not BUNDLE.fullmatch(skill):
         raise ValueError("Use a skill ID or short name.")
+    prefix = ROOT.parents[1] if SOURCE else ROOT
+    if args.path is not None:
+        parts = args.path.replace("\\", "/").removeprefix("./").removesuffix("/").split("/")
+        if not all(map(path_part, parts)):
+            raise ValueError("Use a relative path from the checkout or installed skill catalog.")
+        prefix = prefix.joinpath(*parts)
     skipped = []
-    sources = list(documents(args.scope, skill, skipped))
+    sources = list(documents(args.scope, skill, prefix, skipped))
     if not sources:
         raise OSError
     hits = list(catalog(sources, skill)) if args.list else rank(sources, terms, phrase, flags)
@@ -264,6 +286,7 @@ def main() -> int:
     parser.add_argument("--scope", choices=("skills", "docs", "all"), default="skills",
                         help="search skills (default), repository docs or both")
     parser.add_argument("--skill", help="restrict skills to one ID or short name")
+    parser.add_argument("--path", help="restrict to a file or directory relative to the checkout or installed catalog")
     parser.add_argument("--limit", type=int, default=5, help="results per page (1–20)")
     parser.add_argument("--offset", type=int, default=0, help="next_offset from a previous search")
     parser.add_argument("--json", action="store_true", help="print one object instead of text")
@@ -284,10 +307,10 @@ def main() -> int:
     else:
         for item in result["items"]:
             print(f"{item['path']}:{item['line']}-{item['end_line']}  {item['heading']}\n  {item['excerpt']}")
+            if item.get("partial"):
+                print(f"  Missing terms: {', '.join(item['missing_terms'])}")
         label = ("guides" if args.skill else "skills") if args.list else "matching sections"
         print(f"{result['total']} {label} in {result['files']} files.")
-        if result["items"] and result["items"][0].get("partial"):
-            print("Partial matches only. Try fewer terms or a different phrase.")
         if result["skipped"]:
             print(f"Incomplete search. Skipped {result['skipped']} sources.")
         if result["output_truncated"]:

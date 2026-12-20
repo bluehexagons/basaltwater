@@ -48,6 +48,10 @@ jobs:
       - name: Test managed documentation search and PR observation
         run: python -B -m unittest tests.test_agent_skill_search tests.test_agent_pr_watch
 
+      - name: Test search on a catalog delivered by native setup
+        shell: powershell
+        run: .\windows\tests\Run-SkillInventoryTests.ps1
+
       - name: Test Windows PowerShell setup and native jobs
         shell: powershell
         run: .\windows\tests\Run-NativeTests.ps1

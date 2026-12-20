@@ -164,7 +164,41 @@ try {
     foreach ($path in @('relative', 'C:\file:stream', '\\server\share\skill')) {
         Assert-Throws { Assert-NativeSkillPath $path } 'absolute local'
     }
-    Write-Host 'Native skill inventory/freshness tests passed.'
+
+    # Search the real native catalog written by the installer, from a path with spaces.
+    $python = (Get-Command python.exe -CommandType Application | Select-Object -First 1).Source
+    $nativeCatalog = Join-Path $temporary 'search account\.agents\skills'
+    $nativeSkills = @(Get-NativeAgentSkillNames $repo)
+    foreach ($name in $nativeSkills) {
+        Install-NativeSkill (Join-Path $repo "common\agent_skills\$name") (Join-Path $nativeCatalog $name)
+    }
+    $search = Join-Path $nativeCatalog 'basaltwater-docs\scripts\search.py'
+    $output = & $python -I $search --json --list --limit 20
+    Assert-True ($LASTEXITCODE -eq 0) 'Search could not read the delivered native catalog'
+    $listing = $output | ConvertFrom-Json
+    Assert-True ($listing.coverage_complete -and $listing.total -eq $nativeSkills.Count -and
+        @(Compare-Object $nativeSkills @($listing.items.heading)).Count -eq 0) 'Search lost delivered native skills'
+    $reference = 'basaltwater-windows-workspace\references\desktop.md'
+    $output = & $python -I $search --json --path $reference 'process audio'
+    Assert-True ($LASTEXITCODE -eq 0) 'Scoped native search failed'
+    $reply = $output | ConvertFrom-Json
+    Assert-True ($reply.coverage_complete -and $reply.files -eq 1 -and $reply.items.Count -gt 0 -and
+        $reply.items[0].path -eq (Join-Path $nativeCatalog $reference)) 'Scoped native search missed the audio procedure'
+    $output = & $python -I $search --json --skill windows-workspace -- --no-restart-t3
+    Assert-True ($LASTEXITCODE -eq 0) 'PowerShell invocation of exact flag search failed'
+    $reply = $output | ConvertFrom-Json
+    Assert-True ($reply.total -gt 0 -and $reply.items[0].excerpt -cmatch '--no-restart-t3') 'Exact flag search lost the native flag'
+
+    $referenceDir = Split-Path -Parent (Join-Path $nativeCatalog $reference)
+    $retained = Join-Path $temporary 'retained references'
+    Move-Item -LiteralPath $referenceDir -Destination $retained
+    New-Item -ItemType Junction -Path $referenceDir -Target $retained | Out-Null
+    try {
+        $output = & $python -I $search --json --path $reference 'process audio'
+        Assert-True ($LASTEXITCODE -eq 1) 'Search accepted a junction in delivered guidance'
+        Assert-True (($output | ConvertFrom-Json).issue -eq 'unavailable') 'Search did not report unavailable guidance'
+    } finally { [IO.Directory]::Delete($referenceDir) }
+    Write-Host 'Native skill inventory, freshness and documentation search tests passed.'
 } finally {
     Set-Item Function:\Write-NativeSkillInventory $writer
     $env:USERPROFILE = $savedProfile

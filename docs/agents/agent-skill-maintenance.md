@@ -82,7 +82,9 @@ make artifact-check
 - Try [local search](agent-skills.md#search-local-guidance) from a fresh
   installation. Check the skill description with `--list`, the guide names
   with `--list --skill NAME` and the first section returned for a realistic
-  question. Include an unrelated question or mistyped flag as a control.
+  question. Try a path filter and include an unrelated question or mistyped
+  flag as a control. The [manual Windows workflow](../../.github/workflows/windows-manual.yml)
+  also runs search against a disposable native catalog delivered by the installer.
 - Contract tests parse fenced bash, sh and fish examples for `basaltw` and
   `basaltwater-web` without executing operations. They also parse inline Linux
   doctor and manifest selectors and gateway JSON commands. Scheduling

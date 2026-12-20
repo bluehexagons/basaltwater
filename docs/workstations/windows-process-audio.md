@@ -1,8 +1,10 @@
 # Bounded Windows process audio
 
+## Record application audio from a supervised game
+
 This optional facility implements process-tree loopback through an explicit
-public CLI action. Ordinary desktop observation never starts recording. Pass
-the exact retained project/task and select recording explicitly:
+public CLI action on native Windows. Ordinary desktop observation never starts
+recording. Pass the exact retained project and task in the capture command.
 
 ```powershell
 basaltw desktop audio --task TASK_ID --project C:\repos\sample-game --seconds 2
@@ -12,6 +14,8 @@ The CLI builds the optional helper with existing x64 C++/SDK tools when needed;
 `--helper EXE` selects a supplied binary. Keep recordings and metadata in private
 task evidence outside Git. See [Windows evidence](windows-evidence.md) for GPU
 capture, presentation tracing and source CLI invocation before installation.
+
+## Build and integrate the capture helper
 
 Build once with existing x64 MSVC C++ tools and a Windows SDK containing
 `audioclientactivationparams.h` (SDK 20348 or newer). No dependencies are installed:
@@ -45,6 +49,8 @@ needing a PowerShell callback runspace. Cancellation retains a partial WAV when
 the helper can finalize it. A helper error or forced termination can leave no WAV
 or an incomplete file; only a successful receipt certifies finalization. The
 wrapper retains a failure metadata receipt when the native helper fails.
+
+## Admission and recording limits
 
 Admission reads existing [task diagnostics](windows-diagnostics.md) identities.
 It rejects terminal/uncertain tasks, another exact project, another account or
@@ -85,6 +91,8 @@ One task serializes captures and retains at most eight metadata receipts, at mos
 16 files and under 48 MiB in its private `audio` folder. Existing evidence is not
 overwritten or automatically pruned. An orphan artifact consumes the quota.
 
+## Read the audio receipt
+
 Metadata reports actual start/end QPC ticks and frequency, UTC FILETIME anchors,
 requested duration, captured frame count (audio duration is frames/44100), packet
 count, exact-zero silent sample count and absolute normalized peak. No packets
@@ -95,6 +103,8 @@ separate counters. Lost frames are inferred only from valid forward gaps; zero
 does not prove lossless capture. Capture does not pad missing time or replay
 audio. Endpoint events are explicitly unavailable because process loopback is
 endpoint independent; operator/device recovery observation remains separate.
+
+## Qualify process audio
 
 Offline checks (no audio activation):
 

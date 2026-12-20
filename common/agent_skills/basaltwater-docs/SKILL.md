@@ -10,6 +10,8 @@ metadata:
 For missing or stale guidance [compare catalogs and sessions](references/discovery.md).
 Follow a known procedure link directly. Otherwise run [search](scripts/search.py)
 with Python 3.11+ using this skill's absolute directory on the execution host.
+Use `python3` on Linux or Ubuntu WSL. On native Windows use `python` or the
+verified interpreter's full path in PowerShell.
 
 ```text
 python3 <skill-directory>/scripts/search.py --list
@@ -20,10 +22,11 @@ python3 <skill-directory>/scripts/search.py "KEYWORDS" --skill NAME --json
 
 Browse task descriptions with `--list`, then one skill's guides with
 `--list --skill NAME`. Search with distinctive words or exact flags after
-`--`. For partial matches check which terms actually occur. Read the best
-matching section and its owning skill for prerequisites and authority.
-Check the platform and live command help before acting. If Python is absent,
-use the provider's file search in the relevant managed bundle.
+`--`. Use `--path FILE_OR_DIRECTORY` to focus on a catalog-relative path,
+or a checkout-relative path with the source script. Check `missing_terms`
+on partial hits. Read the best matching section and its owning skill for
+prerequisites and authority. Check the live command help on the intended host.
+If Python is absent, open the relevant managed entrypoint and follow its links.
 
 Installed search covers this catalog's managed instructions. In a Basaltwater
 checkout its **source** script also accepts `--scope docs` or `--scope all`.

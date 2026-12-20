@@ -19,6 +19,15 @@ the script. A hit describes files on disk. Check tool and service availability
 separately. The [profile table](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/agent-skill-catalog.md)
 lists which guides to expect for optional capabilities.
 
+### Windows client with an Ubuntu WSL provider
+
+Run inventory and search in the selected Ubuntu distribution as the provider
+user. Check `id -un`, the checkout path and `~` there. A Windows PowerShell
+terminal uses the Windows account's catalogs and Python. To update WSL's
+Basaltwater source and skills, follow the installer resume flow in
+[manage and recover](https://github.com/bluehexagons/basaltwater/blob/main/docs/workstations/windows-wsl.md#manage-and-recover).
+`Manage-Wsl.ps1 refresh` reapplies the saved source revision.
+
 ## Diagnose a missing skill
 
 1. **Absent or different files** — check the profile, provider selection,

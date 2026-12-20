@@ -1,10 +1,11 @@
-# Rootless test container lifecycle
+# Rootless Podman test container lifecycle
 
 ## Choose the test host
 
-Run disposable container tests on the dedicated test node, dedicated test VMs,
-or CI. Use native checks on development hosts. Run a disposable container test
-on a development host only when the check is critical and needs that host.
+Run disposable rootless Podman builds and tests on the dedicated test node,
+dedicated test VMs, or CI. Use native checks on development hosts. Run a
+disposable container test on a development host only when the check is critical
+and needs that host.
 Before starting, check free space on the container storage filesystem for the
 build layers, extracted image and test data. Remove task-owned containers and
 unshared one-off images when the work ends, including after a failed check.
