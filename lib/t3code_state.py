@@ -60,7 +60,7 @@ def t3_v2_database(base: Path, *, uid: int, allow_symlinks: bool = False) -> Pat
                 or not info.st_mode & stat.S_IRUSR):
             raise ValueError("T3 V2 database is not a readable owned file")
         try:
-            same_as_legacy = os.path.samestat(info, legacy.lstat())
+            same_as_legacy = os.path.samestat(info, legacy.stat())
         except FileNotFoundError:
             same_as_legacy = False
         if same_as_legacy:

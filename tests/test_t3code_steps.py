@@ -100,6 +100,11 @@ class T3CodeWebTest(unittest.TestCase):
                 t3_v2_database(base, uid=uid, allow_symlinks=True)
             database.unlink()
             database.symlink_to(relocated)
+            legacy.unlink()
+            legacy.symlink_to(relocated)
+            with self.assertRaisesRegex(RuntimeError, "points to the retained V1 database"):
+                t3_v2_database(base, uid=uid, allow_symlinks=True)
+            legacy.unlink()
             relocated.chmod(0)
             with self.assertRaisesRegex(RuntimeError, "not a readable owned file"):
                 t3_v2_database(base, uid=uid, allow_symlinks=True)
