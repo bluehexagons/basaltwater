@@ -391,11 +391,12 @@ def _named(project: dict) -> str:
     return ("Steam App " if project["provider"] == "steamcmd" else "") + _destination(project)
 
 
-def _row(state, group_id: str, context: str, details: dict, item: dict) -> str:
+def _row(state, group_id: str, context: str, details: dict, item: dict, *, can_check_itch: bool) -> str:
     project, run = item["project"], item["run"] or {}
     request = item["request"] or {}
     artifact = item["artifact"] or {}
-    source = item["member"].get("selected_source", {})
+    member = item["member"]
+    source = member.get("selected_source", {})
     archives = ", ".join(value["asset"] for value in source.get("depots", {}).values()) or source.get("asset", "")
     archives = archives or details["rollout"]["version"]
     destination = _named(project)
@@ -404,7 +405,7 @@ def _row(state, group_id: str, context: str, details: dict, item: dict) -> str:
     status, tone = item["block"], "attention"
     if not status:
         if run:
-            status, tone, _ = _rollout_upload_status(run, project["provider"])
+            status, tone, _ = _rollout_upload_status(run, member["provider"])
         elif request.get("state") == "failed":
             status = request.get("message") or "Preparation failed"
             tone = "error"
@@ -423,9 +424,10 @@ def _row(state, group_id: str, context: str, details: dict, item: dict) -> str:
     controls = note = ""
     if can_reprepare(details, item):
         controls += _form(state, group_id, "retry", context + _hidden("destination", project["id"]), "Try again")
-    if artifact.get("archive_needs_restore") and item.get("restore", {}).get("state") not in {"queued", "running"}:
+    if (artifact.get("archive_needs_restore") and item["same_build"] and not details["changed"]
+            and item.get("restore", {}).get("state") not in {"queued", "running"}):
         controls += _form(state, group_id, "restore", context + _hidden("artifact", artifact["id"]), "Restore archive")
-    if project["provider"] == "butler" and item["member"].get("run") and status_build_id(run):
+    if member["provider"] == "butler" and run and run["id"] == member.get("run") and status_build_id(run):
         check = rollout_channel_status(run)
         latest = run.get("itch_check", {})
         if latest.get("state") == "failed":
@@ -436,9 +438,10 @@ def _row(state, group_id: str, context: str, details: dict, item: dict) -> str:
         elif check not in {"checking", "unverified"} and (at := run.get("itch_observation", {}).get("at")):
             controls += '<small>Checked ' + _time(at) + '</small>'
         if observation := failed_check(run):
-            controls += _form(state, group_id, "allow-retry", context + _hidden("run", run["id"]) +
-                              _hidden("observed", str(observation["at"])), "Upload it again")
-        elif check != "checking":
+            if not details["changed"]:
+                controls += _form(state, group_id, "allow-retry", context + _hidden("run", run["id"]) +
+                                  _hidden("observed", str(observation["at"])), "Upload it again")
+        elif can_check_itch and check != "checking":
             label = "Check itch.io again" if check == "current" else "Check itch.io"
             controls += _form(state, group_id, "check", context + _hidden("destination", project["id"]), label)
     if link := item.get("unresolved_upload") or run.get("id"):
@@ -448,9 +451,9 @@ def _row(state, group_id: str, context: str, details: dict, item: dict) -> str:
     return destination_row(destination, archives, note=note, status=status, tone=tone, actions=controls)
 
 
-def _refresh_channels(state, view: dict, *, show_links: bool) -> str:
+def _refresh_channels(state, view: dict, *, show_links: bool, can_check_itch: bool) -> str:
     uploads, revision = stage_itch_uploads(view)
-    if not uploads or "butler" not in state.features().tools:
+    if not uploads or not can_check_itch:
         return ""
     statuses = [rollout_channel_status(run) for run in uploads]
     if "checking" in statuses or not show_links and len(uploads) == 1:
@@ -513,7 +516,7 @@ def _switch_step(state, group_id: str, context: str, details: dict, branch: str,
             '"><summary>Record the switch manually</summary>' + manual + "</details></section>")
 
 
-def _receipts(state, view, setups, *, show_links: bool, unverified: list[str]) -> str:
+def _receipts(state, view, setups, *, show_links: bool, unverified: list[str], can_check_itch: bool) -> str:
     current = view["current"]
     group_id = view["group"]["id"]
     fields = _hidden("id", view["workspace"]["id"])
@@ -525,7 +528,10 @@ def _receipts(state, view, setups, *, show_links: bool, unverified: list[str]) -
         context = fields + _hidden("rollout", rollout["id"])
         if len(current) > 1:
             content += '<h3 class="release-edition">' + _escape(EDITIONS[track.get("edition", "full")]) + "</h3>"
-        content += rows("".join(_row(state, group_id, context, details, item) for item in details["members"]))
+        content += rows("".join(
+            _row(state, group_id, context, details, item, can_check_itch=can_check_itch)
+            for item in details["members"]
+        ))
         instructions = itch_first_upload_guidance(details, setups, _publishing_form(state, True))
         if show_links:
             guidance += instructions
@@ -628,9 +634,13 @@ def _opened_step(state, view: dict, setups: dict) -> str:
             content += ('<p class="status">Check the version on itch.io. The panel could not verify '
                         + _escape(", ".join(unverified)) + '.</p>')
         content += '</section>'
+    can_check_itch = "butler" in state.features().tools
     if not view["blocked"]:
-        content += _refresh_channels(state, view, show_links=show_links)
-    return content + '<div id="release-results">' + _receipts(state, view, setups, show_links=show_links, unverified=unverified) + "</div>"
+        content += _refresh_channels(state, view, show_links=show_links, can_check_itch=can_check_itch)
+    receipts = _receipts(
+        state, view, setups, show_links=show_links, unverified=unverified, can_check_itch=can_check_itch,
+    )
+    return content + '<div id="release-results">' + receipts + "</div>"
 
 
 def render_status(state, view: dict) -> str:

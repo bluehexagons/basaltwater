@@ -3162,8 +3162,24 @@ class PublishingPanelTests(unittest.TestCase):
         fixture.prepare(release)
         fixture.approve(release)
         fixture.finish(release)
-        review = workflow.render_status(self.state, fixture.read(release))
+        reviewed_details = fixture.read(release)
+        review = workflow.render_status(self.state, reviewed_details)
         self.assertIn("2 of 2 itch.io uploads verified", review)
+        check_upload = 'name="step" value="check"'
+        self.assertEqual(review.count(check_upload), 2)
+        with patch.object(self.state, "features", return_value=PanelFeatures(tools=frozenset({"steamcmd"}))):
+            without_butler = workflow.render_status(self.state, reviewed_details)
+        self.assertEqual(without_butler.count("Current at last itch.io check"), 2)
+        self.assertNotIn(check_upload, without_butler)
+
+        rollout = reviewed_details["current"][0]
+        upload = next(item for item in rollout["members"] if item["member"]["provider"] == "butler")
+        # The current reservation can point to a different upload than the rollout's saved run.
+        upload["member"] = {**upload["member"], "run": "previous-upload"}
+        borrowed = workflow.render_status(self.state, reviewed_details)
+        self.assertEqual(borrowed.count(check_upload), 1)
+        self.assertIn("Current at last itch.io check", borrowed)
+
         revision = re.search(r'name="step" value="check-stage".*?name="revision" value="([^"]+)"', review, re.S)[1]
         fields = {"step": "check-stage", "group": group, "id": release["id"], "stage": "testing", "revision": revision,
                   "csrf": self.state.csrf_token}
@@ -3222,6 +3238,41 @@ class PublishingPanelTests(unittest.TestCase):
             run = next(row for row in fixture.records("runs") if row["project_config"]["target"] == channel["target"])
             self.assertEqual(channel["when"], run["created"])
             self.assertEqual(channel["checked"], run["itch_check"]["finished"] if channel["status"] == "Verified" else None)
+
+    def test_release_recovery_actions_require_current_settings_and_the_reviewed_archive(self):
+        from tests.test_publishing_release_workflow import ReleaseWorkflowTests
+
+        fixture = ReleaseWorkflowTests()
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        self.state.publishing = fixture.manager
+        workflow = panel.publishing_workflow
+        release = fixture.start(scope="full")
+        fixture.prepare(release)
+        fixture.approve(release)
+        fixture.finish(release)
+        details = fixture.read(release)
+        rollout, = details["current"]
+        steam, itch = rollout["members"]
+        steam["artifact"]["archive_needs_restore"] = True
+        itch["run"].update(
+            itch_check={"state": "observed", "finished": 1},
+            itch_observation={"result": "failed", "at": 1},
+        )
+        retry = 'name="step" value="allow-retry"'
+        restore = 'name="step" value="restore"'
+        review = workflow.render_status(self.state, details)
+        self.assertIn(retry, review)
+        self.assertIn(restore, review)
+
+        steam["same_build"] = False
+        self.assertNotIn(restore, workflow.render_status(self.state, details))
+        steam["same_build"] = True
+        rollout["changed"] = True
+        review = workflow.render_status(self.state, details)
+        self.assertIn("itch.io processing failed", review)
+        self.assertNotIn(retry, review)
+        self.assertNotIn(restore, review)
 
     def test_browser_setup_returns_to_the_shared_review_and_default_has_its_own_checklist(self):
         from tests.test_publishing_release_workflow import ReleaseWorkflowTests
