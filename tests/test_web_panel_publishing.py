@@ -3184,8 +3184,13 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertEqual(len(runs), 4)
         for run in runs:
             self.assertEqual(run.get("itch_check", {}).get("state") == "queued", run["project_config"]["provider"] == "butler")
-        pending = workflow.render_status(self.state, fixture.read(release))
+        pending_details = fixture.read(release)
+        pending = workflow.render_status(self.state, pending_details)
         self.assertIn('data-active="true"', pending)
+        self.assertIn("Checking itch.io processing", pending)
+        for details in pending_details["current"]:
+            rollout = panel.publishing_rollouts.render_status(self.state, details, secure=True)
+            self.assertIn("Checking itch.io processing", rollout)
         self.assertNotIn("Check all itch.io uploads", pending)
         self.assertIn("Publish to Default", pending)
         self.assertNotIn("Suggested next", pending)
@@ -3196,8 +3201,16 @@ class PublishingPanelTests(unittest.TestCase):
             self.assertTrue(work_check(fixture.manager))
             self.assertTrue(work_check(fixture.manager))
             self.assertFalse(work_check(fixture.manager))
-        review = workflow.render_status(self.state, fixture.read(release))
+        refreshed_details = fixture.read(release)
+        review = workflow.render_status(self.state, refreshed_details)
         self.assertIn("1 of 2 itch.io uploads verified", review)
+        rollouts = "".join(
+            panel.publishing_rollouts.render_status(self.state, details, secure=True)
+            for details in refreshed_details["current"]
+        )
+        for label in ("Current at last itch.io check", "Upload recorded · verify channel on itch.io"):
+            self.assertIn(label, review)
+            self.assertIn(label, rollouts)
         self.assertIn("Check &lt;account&gt;.", review)
         self.assertIn("Check itch.io sign-in", review)
         self.assertIn("Check the version on itch.io", review)

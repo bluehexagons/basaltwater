@@ -11,7 +11,7 @@ from common.service_tools.web_panel_publishing_branches import (
 )
 from common.service_tools.web_panel_publishing_components import (
     _PROVIDERS, _catalog, _checkbox, _destination, _disclose, _escape, _fact, _fieldset, _hidden, _input, _journey, _link,
-    _panel, _publishing_form, _screen_intro, _select, _source_fact, _status, _web_build_check,
+    _panel, _publishing_form, _rollout_upload_status, _screen_intro, _select, _source_fact, _status, _web_build_check,
 )
 from common.service_tools.web_panel_publishing_dashboard import (
     _action, next_action, notifications, project_history, release_checks, stage_cards, summary,
@@ -817,24 +817,7 @@ def _member_card(item: dict, details: dict, form, *, can_check_itch: bool) -> st
     if item["revised"]:
         content += '<p class="status failed">Destination settings changed after preparation.</p>'
     if run:
-        label = {
-            "queued": "Upload queued", "running": "Uploading", "uploaded": "Upload received",
-            "operator-confirmed": "Upload confirmed", "unknown": "Check storefront before retrying",
-            "uploaded-unverified": "Check storefront before retrying", "preflight-failed": "Upload could not start",
-            "not-submitted": "Upload cleared for retry", "cancelled": "Upload cancelled",
-            "processing-failed": "Processing failure recorded · ready to retry",
-        }.get(run["state"], "Check upload history")
-        channel_status = ""
-        if not steam and run["state"] in SUCCESS:
-            channel_status = rollout_channel_status(run)
-            label = {
-                "checking": "Checking itch.io processing",
-                "current": "Current at last itch.io check",
-                "failed": "itch.io processing failed",
-                "processing": "itch.io processing is still pending at last check",
-                "different-build": "itch.io reported a different current build",
-                "unverified": "Upload recorded · verify channel on itch.io",
-            }[channel_status]
+        label, _, channel_status = _rollout_upload_status(run, member["provider"])
         content += f'<p><strong>{label}</strong> · <a href="{_run_href(run["id"])}">View upload</a></p>'
         if run.get("receipt"):
             content += '<p>BuildID <code>' + _escape(run["receipt"]) + '</code></p>'

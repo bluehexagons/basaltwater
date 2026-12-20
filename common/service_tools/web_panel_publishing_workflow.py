@@ -9,7 +9,8 @@ from common.service_tools.web_panel_publishing_branches import (
     automatic_switch, branch_inventory, key_notice, previous_effect, previous_instructions, previous_recorded,
 )
 from common.service_tools.web_panel_publishing_components import (
-    _destination, _disclose, _escape, _fieldset, _hidden, _input, _link, _panel, _publishing_form, _screen_intro, _select, _status, _time,
+    _destination, _disclose, _escape, _fieldset, _hidden, _input, _link, _panel, _publishing_form, _rollout_upload_status,
+    _screen_intro, _select, _status, _time,
 )
 from common.service_tools.web_panel_publishing_layout import STYLE as FLOW_STYLE, destination_row, render_screen, rows
 from common.service_tools.web_panel_publishing_playtest import itch_page, storefronts
@@ -402,17 +403,8 @@ def _row(state, group_id: str, context: str, details: dict, item: dict) -> str:
         destination += " · " + details["rollout"]["track"]["branch"]
     status, tone = item["block"], "attention"
     if not status:
-        if run.get("state") in SUCCESS:
-            observed = rollout_channel_status(run) if project["provider"] == "butler" else ""
-            status = {"current": "Current at last itch.io check", "checking": "Checking itch.io", "processing": "Processing on itch.io",
-                      "different-build": "Different build on itch.io", "failed": "Processing failed",
-                      "unverified": "Uploaded · verify on itch.io"}.get(observed, "Uploaded")
-            tone = {"checking": "active", "processing": "active", "different-build": "attention", "failed": "error",
-                    "unverified": "attention"}.get(observed, "success")
-        elif run:
-            status = {"queued": "Upload queued", "running": "Uploading", "unknown": "Upload result unknown",
-                      "uploaded-unverified": "Upload result unknown"}.get(run["state"], "Upload failed")
-            tone = "active" if run["state"] in {"queued", "running"} else "attention"
+        if run:
+            status, tone, _ = _rollout_upload_status(run, project["provider"])
         elif request.get("state") == "failed":
             status = request.get("message") or "Preparation failed"
             tone = "error"

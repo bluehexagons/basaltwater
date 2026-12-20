@@ -10,6 +10,8 @@ from urllib.parse import quote
 from common.service_tools.web_panel_credentials import GITHUB_REPOSITORIES
 from common.service_tools.web_panel_publishing_navigation import href, record_href
 from lib.publishing import steam_depots
+from lib.publishing_itch import rollout_channel_status
+from lib.publishing_rollouts import SUCCESS
 
 
 _PROVIDERS = {"butler": "itch.io", "steamcmd": "Steam"}
@@ -145,6 +147,36 @@ def _time(value: float) -> str:
 
 def _status(label: str, tone: str = "neutral") -> str:
     return f'<span class="publishing-status {tone}">{_escape(label)}</span>'
+
+
+def _rollout_upload_status(run: dict, provider: str) -> tuple[str, str, str]:
+    """Return the display label, tone and itch.io observation for an upload."""
+    state = run["state"]
+    if provider == "butler" and state in SUCCESS:
+        channel = rollout_channel_status(run)
+        label, tone = {
+            "checking": ("Checking itch.io processing", "active"),
+            "current": ("Current at last itch.io check", "success"),
+            "failed": ("itch.io processing failed", "error"),
+            "processing": ("itch.io processing is still pending at last check", "active"),
+            "different-build": ("itch.io reported a different current build", "attention"),
+            "unverified": ("Upload recorded · verify channel on itch.io", "attention"),
+        }[channel]
+        return label, tone, channel
+
+    label, tone = {
+        "queued": ("Upload queued", "active"),
+        "running": ("Uploading", "active"),
+        "uploaded": ("Upload received", "success"),
+        "operator-confirmed": ("Upload confirmed", "success"),
+        "unknown": ("Check storefront before retrying", "attention"),
+        "uploaded-unverified": ("Check storefront before retrying", "attention"),
+        "preflight-failed": ("Upload could not start", "attention"),
+        "not-submitted": ("Upload cleared for retry", "attention"),
+        "cancelled": ("Upload cancelled", "attention"),
+        "processing-failed": ("Processing failure recorded · ready to retry", "attention"),
+    }.get(state, ("Check upload history", "attention"))
+    return label, tone, ""
 
 
 def _record(title: str, context: str, status: str, tone: str, *, timestamp: float | None = None) -> str:
