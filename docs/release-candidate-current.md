@@ -18,6 +18,15 @@ Use RC 7 for new pre-cut upgrade fixtures. The live results below are from
 RC 6. The [stable matrix](release-stable-matrix.md) tracks exact-commit
 qualification for v2.0.0.
 
+## Post-cut upgrades
+
+- Replace installer `--ref` with `--channel`. Unset `BASALTWATER_REF` and
+  use `BASALTWATER_CHANNEL` to select a channel through the environment. Use
+  `dev` for the former `main` alias and `branch-<name>` for a named branch.
+  The installer refuses an old input before prerequisites or source changes.
+- Replace setup or patch `--no-restart` with `--no-auto-restart`. Saved setup
+  already uses the current option when constructing commands.
+
 ## Prior candidate results
 
 [`v2.0.0-rc.6`](https://github.com/bluehexagons/basaltwater/releases/tag/v2.0.0-rc.6)

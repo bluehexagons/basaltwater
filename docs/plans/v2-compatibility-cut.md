@@ -17,6 +17,7 @@ is the last prerelease before the compatibility cut.
 | infra-tools namespace cutover | The top-level `basaltw migrate` command has been removed. Use the [pinned recovery guide](../migration-guide.md). Setup and the installer still refuse old namespaces, runtime-relative state, retired saved policies and incomplete journals. |
 | T3 Orchestrator V1 import | Managed Debian and CachyOS web service setup refuse V1-only or ambiguous state before starting or updating T3. A valid V2 database can coexist with retained V1 files. The historical procedure lives in the [transitional release](https://github.com/bluehexagons/basaltwater/blob/v2.0.0-rc.7/docs/agents/t3-service.md#orchestration-v2-thread-migration). |
 | T3 activity detection | The [workload detector](../../lib/agent_activity.py) queries V2 only. Open V1 state uses the existing unknown-workload restart deferral. A closed archive has no bearing on activity. |
+| Installer and setup aliases | The installer rejects `--ref` and `BASALTWATER_REF`. Setup rejects `--no-restart`. Tracked installer callers already use channels, and saved setup emits `--no-auto-restart`. See the [replacement inputs](../release-candidate-current.md#post-cut-upgrades). |
 
 ## Candidates that need usage evidence
 
@@ -24,7 +25,6 @@ is the last prerelease before the compatibility cut.
 | --- | --- |
 | Root T3 service conversion and old portal bridge | [T3 setup](../../common/t3code_steps.py) still converts `basaltwater-t3code.service` and removes old wrappers, PATH entries and Connect restart units. Inventory service and helper ownership on representative current installations before removing cleanup. Replace any needed conflict check with an early refusal and a link to the pre-cut procedure. Check service launcher protocols and npm/standalone layouts separately from the conversation protocol. A V2 installation can still use an older launcher or runtime layout. |
 | Writable system checkout | The [installer](../../install.sh) still quarantines writable Basaltwater checkouts and recognizes the old namespace conversion's archive layout. Keep the quarantine path until every supported base uses protected source. Keep conversion of a current target setup snapshot to a managed checkout through [Debian refresh](../../lib/refresh.py). |
-| Deprecated inputs | Inventory scripts and examples using installer `--ref` or `BASALTWATER_REF` and setup `--no-restart`. Migrate callers to `--channel`, `BASALTWATER_CHANNEL` and `--no-auto-restart`. Translate bare branch names to `branch-<name>`. If the aliases are cut, reject explicit old inputs with a replacement hint. A stale installer environment variable must never silently choose `dev`. |
 | Older build services and XRDP layouts | [Build services](../services/build-systems.md#migrate-retired-installations) and [XRDP](../workstations/xrdp-recovery.md) still distinguish old installations and live services. Verify each supported baseline before cutting a converter. Preserve checks that prevent a second worker or service from starting beside a running one. |
 
 ## Upgrade behavior to preserve

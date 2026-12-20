@@ -13,6 +13,23 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 from lib.arg_parser import create_setup_argument_parser
 
 
+class TestRemovedSetupOptions(unittest.TestCase):
+    def test_restart_alias_fails_with_replacement_on_controller_and_target(self):
+        for for_remote, args in (
+            (False, ["192.0.2.10"]),
+            (True, ["--system-type", "server_lite", "--username", "agent"]),
+        ):
+            with self.subTest(for_remote=for_remote):
+                parser = create_setup_argument_parser("Setup", for_remote=for_remote)
+                stderr = io.StringIO()
+                with contextlib.redirect_stderr(stderr), self.assertRaises(SystemExit) as exit_info:
+                    parser.parse_args([*args, "--no-restart"])
+                self.assertEqual(exit_info.exception.code, 2)
+                self.assertIn("--no-restart was removed: use --no-auto-restart", stderr.getvalue())
+                self.assertNotIn("--no-restart", parser.format_help())
+                self.assertIs(parser.parse_args([*args, "--no-auto-restart"]).auto_restart, False)
+
+
 class TestHostedFlagParsing(unittest.TestCase):
     def setUp(self):
         self.parser = create_setup_argument_parser("Test", for_remote=False)

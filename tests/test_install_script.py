@@ -266,7 +266,6 @@ class TestInstallScript(unittest.TestCase):
         environment = os.environ.copy()
         for name in (
             "BASALTWATER_CHANNEL", "BASALTWATER_REF", "BASALTWATER_REPOSITORY_URL",
-            "BASALTWATER_CHANNEL", "BASALTWATER_REF", "BASALTWATER_REPOSITORY_URL",
         ):
             environment.pop(name, None)
         environment["PATH"] = os.pathsep.join((
@@ -651,7 +650,28 @@ class TestInstallScript(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertFalse(os.path.exists(install_dir))
 
-
+    def test_retired_ref_inputs_fail_before_installing_or_selecting_a_default(self):
+        for arguments, overrides, expected in (
+            (["--ref", "example"], {}, "--ref was removed"),
+            (["--ref=example"], {}, "--ref was removed"),
+            ([], {"BASALTWATER_REF": ""}, "BASALTWATER_REF was removed"),
+            ([], {"BASALTWATER_REF": "example", "BASALTWATER_CHANNEL": "stable"}, "BASALTWATER_REF was removed"),
+            (["--channel", "dev"], {"BASALTWATER_REF": "example"}, "BASALTWATER_REF was removed"),
+        ):
+            with self.subTest(arguments=arguments, overrides=overrides), tempfile.TemporaryDirectory() as directory:
+                home, log, environment = self._create_fixture(directory)
+                install_dir = os.path.join(directory, "installed")
+                result = subprocess.run(
+                    ["sh", INSTALL_SCRIPT, "--install-dir", install_dir, *arguments],
+                    env=environment | overrides, text=True, capture_output=True, timeout=10,
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(expected, result.stderr)
+                self.assertIn("--channel", result.stderr)
+                self.assertEqual(result.stdout, "")
+                self.assertFalse(os.path.exists(install_dir))
+                self.assertFalse(os.path.exists(log))
+                self.assertEqual(os.listdir(home), [])
 
     def test_root_install_uses_target_home_for_launcher(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1260,6 +1280,7 @@ class TestInstallScript(unittest.TestCase):
         self.assertEqual(help_result.returncode, 0)
         self.assertIn("--setup", help_result.stdout)
         self.assertIn("--qemu-guest-agent", help_result.stdout)
+        self.assertNotIn("--ref", help_result.stdout)
         self.assertIn('installer=$(mktemp)', help_result.stdout)
         self.assertIn('cleanup() { rm -f -- "$installer"; }', help_result.stdout)
         self.assertIn("trap cleanup EXIT", help_result.stdout)

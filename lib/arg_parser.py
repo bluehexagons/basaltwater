@@ -57,14 +57,11 @@ class CommaSeparatedChoicesAction(argparse.Action):
         setattr(namespace, self.dest, selected)
 
 
-class RemovedDesktopPolicyAction(argparse.Action):
-    """Explain the one-time migration instead of silently ignoring old flags."""
+class RemovedSetupOptionAction(argparse.Action):
+    """Reject a removed setup option and explain its replacement."""
 
     def __call__(self, parser, namespace, values, option_string=None):
-        parser.error(
-            f"{option_string} was removed: desktops now use one shared session "
-            "which persists until logout; remove this option"
-        )
+        parser.error(f"{option_string} was removed: {self.const}")
 
 
 class AptToolBundleAction(argparse.Action):
@@ -753,10 +750,17 @@ def add_setup_arguments(
         default=False,
         help="Allow RDP audio redirection (default: disabled)",
     )
-    for flag in ("--rdp-max-sessions", "--rdp-disconnected-timeout"):
-        parser.add_argument(flag, action=RemovedDesktopPolicyAction, default=argparse.SUPPRESS, help=argparse.SUPPRESS)
-    for flag in ("--rdp-kill-disconnected", "--no-rdp-kill-disconnected"):
-        parser.add_argument(flag, action=RemovedDesktopPolicyAction, nargs=0, default=argparse.SUPPRESS, help=argparse.SUPPRESS)
+    for flag, nargs in (
+        ("--rdp-max-sessions", None),
+        ("--rdp-disconnected-timeout", None),
+        ("--rdp-kill-disconnected", 0),
+        ("--no-rdp-kill-disconnected", 0),
+    ):
+        parser.add_argument(
+            flag, nargs=nargs, action=RemovedSetupOptionAction,
+            const="desktops now use one shared session which persists until logout; remove this option",
+            default=argparse.SUPPRESS, help=argparse.SUPPRESS,
+        )
     parser.add_argument(
         "--rdp-idle-timeout",
         type=int,
@@ -1852,9 +1856,13 @@ def add_setup_arguments(
                                action="store_true",
                                default=None if not for_remote else False,
                                help="Allow automatic restarts after updates when no users are active.")
-    restart_group.add_argument("--no-auto-restart", "--no-restart", dest="auto_restart",
+    restart_group.add_argument("--no-auto-restart", dest="auto_restart",
                                action="store_false",
-                               help="Disable normal automatic restarts after updates. --no-restart is deprecated.")
+                               help="Disable normal automatic restarts after updates.")
+    parser.add_argument(
+        "--no-restart", nargs=0, action=RemovedSetupOptionAction, const="use --no-auto-restart",
+        default=argparse.SUPPRESS, help=argparse.SUPPRESS,
+    )
     parser.add_argument("--auto-restart-force-days", dest="auto_restart_force_days",
                         type=int,
                         default=None,

@@ -39,7 +39,6 @@ Usage:
 Options:
   --channel CHANNEL     stable, dev, v[version], branch-[branch], or commit-[hash]
                         (default: dev for the current development release)
-  --ref REF             Compatibility alias for --channel; bare refs are branches
   --source-commit SHA    Require this full Git commit before activating source
                         (new system installs and legacy migrations need a pin)
   --install-dir PATH   Source destination (default: /opt/basaltwater as root,
@@ -136,14 +135,6 @@ run_bootstrap() {
     else
         "$@"
     fi
-}
-
-normalize_ref() {
-    case "$1" in
-        main) CHANNEL=dev ;;
-        stable|dev|v*|branch-*|commit-*) CHANNEL=$1 ;;
-        *) CHANNEL="branch-$1" ;;
-    esac
 }
 
 validate_channel() {
@@ -391,12 +382,6 @@ source_network_git() {
     github_network_attempt "$url" "$@"
 }
 
-INSTALL_REF="${BASALTWATER_REF-}"
-if [ -n "$INSTALL_REF" ] && [ "$CHANNEL_SET" -eq 0 ]; then
-    normalize_ref "$INSTALL_REF"
-    CHANNEL_SET=1
-fi
-
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --channel)
@@ -405,11 +390,8 @@ while [ "$#" -gt 0 ]; do
             CHANNEL_SET=1
             shift 2
             ;;
-        --ref)
-            [ "$#" -ge 2 ] || fail "--ref requires a value"
-            normalize_ref "$2"
-            CHANNEL_SET=1
-            shift 2
+        --ref|--ref=*)
+            fail "--ref was removed. Use --channel (branch-<name> for a named branch)."
             ;;
         --source-commit)
             [ "$#" -ge 2 ] || fail "--source-commit requires a full commit SHA"
@@ -464,6 +446,8 @@ while [ "$#" -gt 0 ]; do
     esac
 done
 
+[ "${BASALTWATER_REF+x}" != x ] ||
+    fail "BASALTWATER_REF was removed. Unset it and use BASALTWATER_CHANNEL or --channel (branch-<name> for a named branch)."
 validate_channel
 [ -n "$REPOSITORY_URL" ] || fail "repository URL must not be empty"
 validate_host_os
