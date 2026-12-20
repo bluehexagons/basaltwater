@@ -1118,12 +1118,13 @@ def _print_routes(project_path: str | None, as_json: bool) -> int:
     if owner not in policy["users"]:
         raise RuntimeError("The current account is not configured for the HTTPS gateway")
     forwards = _load_forwards(policy)
-    by_name = {route["name"]: route for route in forwards if route["owner"] == owner}
-    sources = _forward_access_sources(forwards, policy)
+    urls = _ForwardURLs(policy, forwards)
+    managed_previews = set()
     records: list[dict[str, object]] = []
 
-    def live_record(kind: str, record: dict[str, object], listen: int | None) -> dict[str, object]:
-        url, client_url = _live_route_urls(policy, listen, sources[listen]) if listen is not None else (None, None)
+    def live_record(
+        kind: str, record: dict[str, object], url: str | None, client_url: str | None,
+    ) -> dict[str, object]:
         return {
             "kind": kind, "name": record["name"], "profile": record["profile"],
             "project": record.get("project"), "target_host": record["target_host"],
@@ -1133,14 +1134,18 @@ def _print_routes(project_path: str | None, as_json: bool) -> int:
     for preview in _load_previews(policy):
         if preview["owner"] != owner or (project is not None and preview["project"] != project):
             continue
-        route = by_name.get(preview["name"])
-        if route is not None and _preview_matches_route(preview, route):
-            del by_name[preview["name"]]
+        try:
+            url, client_url = urls.for_preview(preview)
+        except _PreviewRouteError:
+            url = client_url = None
         else:
-            route = None
-        records.append(live_record("preview", preview, int(route["listen"]) if route is not None else None))
+            managed_previews.add(preview["name"])
+        records.append(live_record("preview", preview, url, client_url))
     if project is None:
-        records.extend(live_record("forward", route, int(route["listen"])) for route in by_name.values())
+        records.extend(
+            live_record("forward", route, *urls.for_forward(route))
+            for route in forwards if route["owner"] == owner and route["name"] not in managed_previews
+        )
         for site in static_web_publish.list_sites(account):
             name = str(site["site"])
             if _NAME_PATTERN.fullmatch(name):
@@ -2143,13 +2148,29 @@ def _preview_matches_route(record: dict[str, object], route: dict[str, object]) 
     return all(route[key] == record[key] for key in ("owner", "target_host", "target_port", "listen", "profile"))
 
 
-def _require_preview_route(record: dict[str, object], routes: list[dict[str, object]]) -> dict[str, object]:
-    route = next((item for item in routes if item["name"] == record["name"]), None)
-    if route is None:
-        raise RuntimeError("No HTTPS forward for this preview")
-    if not _preview_matches_route(record, route):
-        raise RuntimeError("HTTPS forward no longer matches its managed preview")
-    return route
+class _PreviewRouteError(RuntimeError):
+    """A preview's saved HTTPS forward is missing or has changed."""
+
+
+class _ForwardURLs:
+    """Resolve gateway and client URLs from one snapshot of the forwards."""
+
+    def __init__(self, policy: dict[str, object], forwards: list[dict[str, object]]) -> None:
+        self._policy = policy
+        self._by_name = {route["name"]: route for route in forwards}
+        self._sources = _forward_access_sources(forwards, policy)
+
+    def for_forward(self, route: dict[str, object]) -> tuple[str, str | None]:
+        listen = int(route["listen"])
+        return _live_route_urls(self._policy, listen, self._sources[listen])
+
+    def for_preview(self, preview: dict[str, object]) -> tuple[str, str | None]:
+        route = self._by_name.get(preview["name"])
+        if route is None:
+            raise _PreviewRouteError("No HTTPS forward for this preview")
+        if not _preview_matches_route(preview, route):
+            raise _PreviewRouteError("HTTPS forward no longer matches its managed preview")
+        return self.for_forward(route)
 
 
 def _stop_preview_record(
@@ -2319,8 +2340,7 @@ def _preview_restart(args: argparse.Namespace) -> int:
     owner = _requesting_username(policy)
     record = _preview_for_user(args.name, _load_previews(policy), owner)
     _preview_project(str(record["project"]), pwd.getpwnam(owner))
-    routes = _load_forwards(policy)
-    route = _require_preview_route(record, routes)
+    url, _ = _ForwardURLs(policy, _load_forwards(policy)).for_preview(record)
     unit = str(record["unit"])
     _run_checked(["systemctl", "restart", unit], "Restarting live preview")
     _wait_for_upstream(
@@ -2329,8 +2349,6 @@ def _preview_restart(args: argparse.Namespace) -> int:
     )
     if not _preview_active(unit):
         raise RuntimeError(f"Live-preview service is not active; inspect preview logs {args.name}")
-    listen = int(route["listen"])
-    url = _forward_route_url(policy, listen, _forward_access_sources(routes, policy)[listen])
     if args.json:
         return write_result(success(name=args.name, unit=unit, url=url))
     else:
@@ -2358,18 +2376,15 @@ def _preview_stop(name: str, as_json: bool) -> int:
 def _preview_list(as_json: bool) -> int:
     policy = _load_policy()
     account = pwd.getpwuid(os.getuid())
-    forwards = _load_forwards(policy)
-    by_name = {route["name"]: route for route in forwards}
-    sources = _forward_access_sources(forwards, policy)
+    urls = _ForwardURLs(policy, _load_forwards(policy))
     previews = []
     for preview in _load_previews(policy):
         if os.geteuid() != 0 and preview["owner"] != account.pw_name:
             continue
-        url = None
-        route = by_name.get(preview["name"])
-        if route is not None and _preview_matches_route(preview, route):
-            listen = int(route["listen"])
-            url = _forward_route_url(policy, listen, sources[listen])
+        try:
+            url, _ = urls.for_preview(preview)
+        except _PreviewRouteError:
+            url = None
         previews.append({**preview, "active": _preview_active(str(preview["unit"])), "url": url})
     if as_json:
         return write_result(success(previews=previews))
@@ -2450,10 +2465,7 @@ def _preview_status(name: str, as_json: bool) -> int:
     url = None
     https: dict[str, object] = {"ok": False, "status": None}
     try:
-        routes = _load_forwards(policy)
-        route = _require_preview_route(record, routes)
-        listen = int(route["listen"])
-        url = _forward_route_url(policy, listen, _forward_access_sources(routes, policy)[listen])
+        url, _ = _ForwardURLs(policy, _load_forwards(policy)).for_preview(record)
         status, headers = _https_headers(url.rstrip("/") + str(record["health"]))
         https["status"] = status
         if not http_status_is_healthy(status, headers):
@@ -2662,11 +2674,8 @@ def _preview_print_url(name: str) -> int:
             raise RuntimeError(f"Live preview does not exist: {name}")
     else:
         record = _preview_for_user(name, previews, account.pw_name)
-    forwards = _load_forwards(policy)
-    route = _require_preview_route(record, forwards)
-    listen = int(route["listen"])
-    sources = _forward_access_sources(forwards, policy)
-    print(_forward_route_url(policy, listen, sources[listen]))
+    url, _ = _ForwardURLs(policy, _load_forwards(policy)).for_preview(record)
+    print(url)
     return 0
 
 

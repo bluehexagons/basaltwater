@@ -943,6 +943,16 @@ class TestManagedPreviewCommands(unittest.TestCase):
         policy = {**_policy(), "route_access_sources": {"demo": []}}
         url = "https://localhost:8444/"
         with patch.object(basaltwater_web, "_load_policy", return_value=policy):
+            status, result = self.preview_status()
+            self.assertEqual((status, result["url"]), (0, url))
+            with (
+                patch.object(basaltwater_web, "_site_account", return_value=self.account),
+                redirect_stdout(StringIO()) as stdout,
+            ):
+                self.assertEqual(basaltwater_web.main(["routes", "--project", self.record["project"], "--json"]), 0)
+            route, = json.loads(stdout.getvalue())["routes"]
+            self.assertEqual(route["url"], url)
+            self.assertIsNone(route["client_url"])
             status, result = self.restart()
             self.assertEqual((status, result["url"]), (0, url))
             with redirect_stdout(StringIO()) as stdout:
@@ -966,15 +976,20 @@ class TestManagedPreviewCommands(unittest.TestCase):
                 self.assertEqual(self.restart()[0], 1)
                 self.run.assert_not_called()
 
-    def test_preview_list_and_url_never_advertise_a_drifted_listener(self) -> None:
-        self.routes.return_value = [{**self.route, "target_port": 4174}]
-        with redirect_stdout(StringIO()) as output:
-            self.assertEqual(basaltwater_web.main(["preview", "list", "--json"]), 0)
-        self.assertIsNone(json.loads(output.getvalue())["previews"][0]["url"])
-        with redirect_stdout(StringIO()) as output, redirect_stderr(StringIO()) as errors:
-            self.assertEqual(basaltwater_web.main(["preview", "url", "demo"]), 1)
-        self.assertEqual(output.getvalue(), "")
-        self.assertIn("no longer matches", errors.getvalue())
+    def test_preview_list_and_url_never_advertise_a_missing_or_drifted_listener(self) -> None:
+        for routes, message in (
+            ([], "No HTTPS forward"),
+            ([{**self.route, "target_port": 4174}], "no longer matches"),
+        ):
+            with self.subTest(routes=routes):
+                self.routes.return_value = routes
+                with redirect_stdout(StringIO()) as output:
+                    self.assertEqual(basaltwater_web.main(["preview", "list", "--json"]), 0)
+                self.assertIsNone(json.loads(output.getvalue())["previews"][0]["url"])
+                with redirect_stdout(StringIO()) as output, redirect_stderr(StringIO()) as errors:
+                    self.assertEqual(basaltwater_web.main(["preview", "url", "demo"]), 1)
+                self.assertEqual(output.getvalue(), "")
+                self.assertIn(message, errors.getvalue())
 
     def test_project_must_still_exist_and_belong_to_requesting_user(self) -> None:
         self.account.pw_uid += 1
