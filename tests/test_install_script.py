@@ -97,6 +97,37 @@ class TestInstallScript(unittest.TestCase):
                     self.assertIn('refusing install directory', result.stderr)
             self.assertTrue(os.path.isdir(unmanaged))
 
+    def test_old_migration_archive_does_not_adopt_unmarked_source(self):
+        for system in (False, True):
+            with self.subTest(system=system), tempfile.TemporaryDirectory() as directory:
+                _, log, environment = self._create_fixture(directory)
+                pin = self._system_checkout(environment) if system else []
+                target = Path(directory, "basaltwater")
+                target.mkdir(mode=0o755)
+                launcher = target / "basaltwater.py"
+                launcher.write_text("# migrated fixture\n", encoding="utf-8")
+                launcher.chmod(0o644)
+                archive = target.with_name(".basaltwater-migration-fixture")
+                archive.mkdir(mode=0o700)
+                record = archive / "record.txt"
+                record.write_text("retained migration record\n", encoding="utf-8")
+                record.chmod(0o600)
+
+                result = subprocess.run(
+                    ["sh", INSTALL_SCRIPT, "--install-dir", str(target), *pin],
+                    env=environment, text=True, capture_output=True, timeout=20,
+                )
+
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("unmanaged directory", result.stderr)
+                self.assertIn("docs/migration-guide.md", result.stderr)
+                self.assertNotIn("Cloning Basaltwater", result.stdout)
+                self.assertEqual(list(target.iterdir()), [launcher])
+                self.assertEqual(launcher.read_text(), "# migrated fixture\n")
+                self.assertEqual(record.read_text(), "retained migration record\n")
+                self.assertEqual(record.stat().st_mode & 0o777, 0o600)
+                self.assertFalse(Path(log).exists())
+
 
     def test_help_uses_explicit_agent_tool_options(self):
         result = subprocess.run(

@@ -26,6 +26,9 @@ qualification for v2.0.0.
   The installer refuses an old input before prerequisites or source changes.
 - Replace setup or patch `--no-restart` with `--no-auto-restart`. Saved setup
   already uses the current option when constructing commands.
+- If an infra-tools cutover left a converted checkout without the managed
+  installer marker, install RC 7 over it before moving to a post-cut build.
+  Follow the [pinned recovery guide](migration-guide.md).
 
 ## Prior candidate results
 

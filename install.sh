@@ -1039,13 +1039,8 @@ data_only = (
     and not (target / 'cachyos-t3').is_symlink()
     and sorted(path.name for path in target.iterdir()) == ['cachyos-t3']
 )
-migrated = (
-    target.name == 'basaltwater'
-    and (target / 'basaltwater.py').is_file()
-    and any(target.parent.glob('.basaltwater-migration-*'))
-)
-if not managed and not snapshot and not data_only and not migrated:
-    refuse('unmanaged directory; infra-tools migration requires the intermediate version in docs/migration-guide.md')
+if not managed and not snapshot and not data_only:
+    refuse('unmanaged directory; for a previous infra-tools cutover, follow docs/migration-guide.md')
 print('managed')
 EOF
 }

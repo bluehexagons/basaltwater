@@ -82,9 +82,16 @@ sudo python3 basaltwater.py migrate --system --recover
 These are alternatives for user and system recovery. A completed migration
 cannot be reversed by those commands. Do not delete journals to bypass an
 incomplete cutover. After migration, verify private file modes, saved hosts,
-services, timers, agent configuration, and application access. Upgrade to
-current Basaltwater using the current installer or controller setup, then
-resume normal operations.
+services, timers, agent configuration, and application access.
+
+If the converted `basaltwater` checkout relies on the migration archive and
+lacks `.basaltwater/managed-install`, use the
+[RC 7 installer](https://raw.githubusercontent.com/bluehexagons/basaltwater/v2.0.0-rc.7/install.sh)
+with `--channel v2.0.0-rc.7` and `--install-dir` set to the existing converted
+checkout. For a system install, also pin
+`--source-commit 5d3f0b2a63837baad86e06d5ac27755a7a165fab`. A successful install
+writes the marker and preserves the migration archive. Then upgrade to
+current Basaltwater. Keep the old journal and archive for recovery.
 
 The supported names are `basaltw`, `basaltwater.py`, `BASALTWATER_*`, and
 `basaltwater.json` deployment manifests. External scripts and deployment
