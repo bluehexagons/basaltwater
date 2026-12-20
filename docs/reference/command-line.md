@@ -62,9 +62,8 @@ The [documentation index](../README.md) routes to feature procedures.
 
 ## Commands
 
-`migrate` is retired and exits with an intermediate-version instruction without
-changing files or services. Use the [migration guide](../migration-guide.md)
-for any remaining infra-tools installation or interrupted historical cutover.
+Use the [pinned recovery guide](../migration-guide.md) for any remaining
+infra-tools installation or interrupted historical cutover.
 
 ```text
 basaltw --version
@@ -73,7 +72,6 @@ basaltw batch run [--label LABEL] -- COMMAND [ARG ...]
 basaltw batch note TEXT
 basaltw batch status
 basaltw batch end [--force]
-basaltw migrate [--system] [--installation /path/to/old-source] [--apply | --recover]
 basaltw setup <system_type> <host> [username] [options]
 basaltw patch <host> [username] [options]
 basaltw shares <host> [username] [options]

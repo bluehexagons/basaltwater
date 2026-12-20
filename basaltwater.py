@@ -36,7 +36,6 @@ else:
 _ARGCOMPLETE_UNSET = object()
 argcomplete = _ARGCOMPLETE_UNSET
 LAUNCHER_NAME = "basaltw"
-_RETIRED_MIGRATION_HELP = "Retired infra-tools migration. See docs/migration-guide.md."
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -537,17 +536,6 @@ def _populate_patch_parser(patch_parser: argparse.ArgumentParser) -> None:
     _attach_tailscale_completer(patch_parser)
 
 
-def _add_migrate_parser(subparsers) -> None:
-    migration_parser = subparsers.add_parser(
-        "migrate", help=_RETIRED_MIGRATION_HELP, description=_RETIRED_MIGRATION_HELP,
-    )
-    migration_parser.add_argument("--system", action="store_true", help="Legacy system installation selector")
-    migration_parser.add_argument("--installation", help="Legacy source directory selector")
-    migration_action = migration_parser.add_mutually_exclusive_group()
-    migration_action.add_argument("--apply", action="store_true", help="Legacy cutover selector")
-    migration_action.add_argument("--recover", action="store_true", help="Legacy interrupted migration selector")
-
-
 def _add_shares_parser(subparsers) -> None:
     shares_parser = subparsers.add_parser(
         "shares",
@@ -949,7 +937,6 @@ def create_basaltwater_parser(*, _command: str | None = None) -> Tuple[argparse.
         dest="command", help="Available commands",
         parser_class=_CommandArgumentParser, action=_LazySubParsersAction,
     )
-    subparsers.add_parser("migrate", help=_RETIRED_MIGRATION_HELP, _loader=_add_migrate_parser)
     subparsers.add_parser("setup", help="Run initial setup for a system type", _loader=_load_setup)
     subparsers.add_parser("patch", help="Patch/update an existing system", _loader=_load_patch)
     subparsers.add_parser("shares", help="Quickly reconcile Samba shares on an existing system", _loader=_add_shares_parser)
@@ -2999,10 +2986,6 @@ def main() -> int:
             completer.autocomplete(parser)
 
     args = parser.parse_args(argv)
-    if args.command == "migrate":
-        from lib.rename_migration import migrate
-
-        return migrate(system=args.system, apply=args.apply, recovery=args.recover, installation=args.installation)
     if getattr(args, 'workspace', None):
         _ensure_imports("set_workspace_dir", "validate_workspace_dir")
         try:

@@ -2,7 +2,6 @@
 
 The installer expects the Basaltwater namespace. Use the intermediate version
 below to convert infra-tools files, saved configuration, services and accounts.
-`basaltw migrate` in the current release points to this guide.
 Default workspace lookup refuses old client directories rather than treating
 them as an empty current workspace. Setup refuses old target runtimes/state
 and incomplete historical journals before activating the new runtime.
