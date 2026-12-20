@@ -104,11 +104,11 @@ From bluehexagons/basaltwater main, read docs/operations/integration-monitoring.
 | Integration | Checks | Upstream sources | Basaltwater integration |
 | --- | --- | --- | --- |
 | T3 Code | Daily and weekly. Service launcher, configuration, provider, MCP, and CLI contract changes. | [Stable T3 release](https://github.com/pingdotgg/t3code/releases/latest), [t3 npm metadata](https://registry.npmjs.org/t3/latest) | [Service operation](../agents/t3-service.md) |
-| Codex CLI, Claude Code, OpenCode | Daily and weekly. Installer channels, authentication, MCP configuration, and CLI interfaces. | [Codex](https://github.com/openai/codex/releases), [Claude Code](https://github.com/anthropics/claude-code/releases), [OpenCode](https://github.com/anomalyco/opencode/releases), [OpenCode 1 npm metadata](https://registry.npmjs.org/opencode-ai/latest), [OpenCode 2 npm metadata](https://registry.npmjs.org/@opencode%2Fcli/latest) | [Agent authentication](../agents/agent-authentication.md), [Agent operations](../reference/cli-agent-operations.md) |
+| Codex CLI, Claude Code, OpenCode | Daily and weekly. Installer channels, authentication, MCP configuration, and CLI interfaces. Check model retirements for provider routes in use. | [Codex](https://github.com/openai/codex/releases), [Claude Code](https://github.com/anthropics/claude-code/releases), [Bedrock model lifecycle](https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle.html), [OpenCode](https://github.com/anomalyco/opencode/releases), [OpenCode 1 npm metadata](https://registry.npmjs.org/opencode-ai/latest), [OpenCode 2 npm metadata](https://registry.npmjs.org/@opencode%2Fcli/latest) | [Agent authentication](../agents/agent-authentication.md), [Agent operations](../reference/cli-agent-operations.md) |
 | Playwright | Daily and weekly. Browser revisions and downloads, Node and OS requirements, and MCP integration. | [Playwright releases](https://github.com/microsoft/playwright/releases), [browser documentation](https://playwright.dev/docs/browsers), [Playwright MCP](https://github.com/microsoft/playwright-mcp), [test runner npm metadata](https://registry.npmjs.org/@playwright%2Ftest/latest), [MCP npm metadata](https://registry.npmjs.org/@playwright%2Fmcp/latest) | [Browser readiness](../agents/browser-readiness.md), [managed installer](../../common/browser_automation_steps.py) |
 | GitHub Actions runner and pinned actions | Daily and weekly for runner minimums, registration, runner assets, and platform retirements. Weekly for action pins, supported runtimes, and artifact service changes. | [Runner releases](https://github.com/actions/runner/releases), [Actions changelog](https://github.blog/changelog/label/actions/), official releases for actions referenced in the workflows | [Runner operations](../services/github-runner-operations.md), [workflow definitions](../../.github/workflows/) |
-| Headscale and Tailscale | Daily and weekly. Server/client compatibility, enrollment, DNS, relays, and config schema. | [Headscale releases](https://github.com/juanfont/headscale/releases), [Tailscale changelog](https://tailscale.com/changelog), [Tailscale security bulletins](https://tailscale.com/security-bulletins) | [Headscale hosting](../services/headscale-hosting.md) |
-| Godot | Daily and weekly. Editor and matching export templates, Web export requirements, and artifact availability. | [Godot release archive](https://godotengine.org/download/archive/), [Godot releases](https://github.com/godotengine/godot/releases) | [Godot setup](../workstations/godot.md), [maintenance policy](maintenance-timers.md) |
+| Headscale and Tailscale | Daily and weekly. Server/client compatibility, enrollment, DNS, relays, and config schema. | [Headscale advisories](https://github.com/juanfont/headscale/security/advisories), [Headscale releases](https://github.com/juanfont/headscale/releases), [Tailscale changelog](https://tailscale.com/changelog), [Tailscale security bulletins](https://tailscale.com/security-bulletins) | [Headscale hosting](../services/headscale-hosting.md) |
+| Godot | Daily and weekly. Editor and matching export templates, Web export requirements, and artifact availability. | [Godot advisories](https://github.com/godotengine/godot/security/advisories), [Godot release archive](https://godotengine.org/download/archive/), [Godot releases](https://github.com/godotengine/godot/releases) | [Godot setup](../workstations/godot.md), [maintenance policy](maintenance-timers.md) |
 | Gogs and HomeBox | Daily and weekly. Published packages, configuration or database migrations, and rollback compatibility. | [Gogs releases](https://github.com/gogs/gogs/releases), [HomeBox releases](https://github.com/sysadminsmedia/homebox/releases) | [Gogs maintenance](../services/gogs-maintenance.md), [HomeBox maintenance](../services/homebox.md) |
 | Node.js, npm, Python, and uv | Weekly. Support windows, installer or resolver changes, and compatibility with the supported CI and managed runtime versions. | [Node.js support](https://nodejs.org/en/about/previous-releases), [npm CLI releases](https://github.com/npm/cli/releases), [Python support](https://devguide.python.org/versions/), [uv releases](https://github.com/astral-sh/uv/releases) | [CI and packaging](../agents/contributing/ci.md), [maintenance policy](maintenance-timers.md) |
 | Debian and Proxmox VE | Weekly. Supported Debian suites and Proxmox major versions, plus upgrades affecting setup or APT policy. | [Debian releases](https://www.debian.org/releases/), [Proxmox release announcements](https://www.proxmox.com/en/about/company-details/press-releases), [Proxmox VE support lifecycle](https://forum.proxmox.com/threads/proxmox-ve-support-lifecycle.35755/) | [Proxmox operations](proxmox.md), [APT policy](maintenance-timers.md) |
@@ -133,6 +133,10 @@ can publish nightlies, multiple packages, or multiple supported release lines.
   selected browser build. Use Playwright's `browsers.json` and the T3 release's
   preview-browser pin to distinguish the engine revision and distribution.
   Keep a fix unverified if upstream evidence does not cover the bundled build.
+- For Godot and Headscale, use the repository advisories and stable release
+  notes in the inventory. Record an empty advisory feed as checked and use the
+  release notes as a separate source. Preserve the prior cursor for any
+  unreadable source.
 - For Debian runtime libraries, check the security tracker and published
   packages for the relevant suite and architecture. Check `trixie-backports`
   separately when the base suite lacks a fix. Identify backports as opt-in
@@ -151,6 +155,37 @@ pagination within the run's request budget. Record partial results as incomplete
 if a rate limit or page cap prevents checking the remaining results. Check
 whether a fix named by an advisory is available in the channel Basaltwater uses
 before reporting it as installable.
+
+### Qualify unresolved findings
+
+- Check the installed `xrdp` version on each managed RDP host with
+  `dpkg-query -W xrdp xorgxrdp`. For GHSA-q78h-v6gv-p36p, XRDP `0.10.7` is the
+  first patched upstream release. On a host managed by Basaltwater, use the
+  [guarded XRDP setup](../workstations/xrdp-setup.md) to reconcile an older
+  installation. For a Debian package from another channel, check its exact
+  package changelog for the backported fix before closing the finding.
+  [XRDP advisory](https://github.com/neutrinolabs/xrdp/security/advisories/GHSA-q78h-v6gv-p36p)
+- Track the T3 Headless Shell build and the Playwright MCP Firefox build as
+  separate findings. T3 `0.1.17` pins `158.0.8127.88`, and MCP `0.0.88` still
+  lists Firefox `162.0`. For Firefox regression tests, Playwright Test
+  `1.66.1` ships Firefox `162.0.1` with the Mozilla fix. Use a verified browser
+  context for untrusted pages while the bundled builds await confirmation.
+  Close either finding once the actual selected build has upstream fix evidence.
+  [T3 pin](https://github.com/pingdotgg/t3code/blob/v0.1.17/apps/server/src/preview/PreviewBrowser.ts) ·
+  [Chrome security release](https://chromereleases.googleblog.com/2026/12/stable-channel-update-for-desktop_01147941507.html) ·
+  [MCP manifest](https://unpkg.com/playwright-core@1.67.0-alpha-2026-12-17/browsers.json) ·
+  [Playwright Test release](https://github.com/microsoft/playwright/releases/tag/v1.66.1) ·
+  [Mozilla advisory](https://www.mozilla.org/en-US/security/advisories/mfsa2026-142/)
+- Before moving a custom Claude Code proxy to `2.1.353` or later, check
+  `basaltw agent doctor --tool claude` for endpoint and credential overrides.
+  A proxy that requires `x-api-key` and uses `ANTHROPIC_AUTH_TOKEN` with
+  `ANTHROPIC_BASE_URL` needs an explicit key source such as `apiKeyHelper`.
+  Check the effective configuration and validate a request against the intended
+  proxy without exposing credentials. If a Bedrock integration selects Claude
+  Opus 4.1, migrate it before January 8, 2027, and verify its configured model
+  in the region the integration uses.
+  [Claude Code release notes](https://github.com/anthropics/claude-code/releases/tag/v2.1.353) ·
+  [Bedrock Opus 4.1 lifecycle](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-opus-4-1.html)
 
 ## Daily procedure
 
