@@ -184,20 +184,24 @@ try {
     $reply = $output | ConvertFrom-Json
     Assert-True ($reply.coverage_complete -and $reply.files -eq 1 -and $reply.items.Count -gt 0 -and
         $reply.items[0].path -eq (Join-Path $nativeCatalog $reference)) 'Scoped native search missed the audio procedure'
-    $output = & $python -I $search --json --skill windows-workspace -- --no-restart-t3
-    Assert-True ($LASTEXITCODE -eq 0) 'PowerShell invocation of exact flag search failed'
-    $reply = $output | ConvertFrom-Json
-    Assert-True ($reply.total -gt 0 -and $reply.items[0].excerpt -cmatch '--no-restart-t3') 'Exact flag search lost the native flag'
-
     $referenceDir = Split-Path -Parent (Join-Path $nativeCatalog $reference)
     $retained = Join-Path $temporary 'retained references'
     Move-Item -LiteralPath $referenceDir -Destination $retained
     New-Item -ItemType Junction -Path $referenceDir -Target $retained | Out-Null
     try {
+        $PSNativeCommandUseErrorActionPreference = $false
         $output = & $python -I $search --json --path $reference 'process audio'
         Assert-True ($LASTEXITCODE -eq 1) 'Search accepted a junction in delivered guidance'
         Assert-True (($output | ConvertFrom-Json).issue -eq 'unavailable') 'Search did not report unavailable guidance'
-    } finally { [IO.Directory]::Delete($referenceDir) }
+    } finally {
+        [IO.Directory]::Delete($referenceDir)
+        Move-Item -LiteralPath $retained -Destination $referenceDir
+    }
+    $output = & $python -I $search --json --skill windows-workspace -- --no-restart-t3
+    Assert-True ($LASTEXITCODE -eq 0) 'Exact flag search failed after restoring the catalog'
+    $reply = $output | ConvertFrom-Json
+    Assert-True ($reply.coverage_complete -and $reply.total -gt 0 -and
+        $reply.items[0].excerpt -cmatch '--no-restart-t3') 'Exact flag search lost the native flag'
     Write-Host 'Native skill inventory, freshness and documentation search tests passed.'
 } finally {
     Set-Item Function:\Write-NativeSkillInventory $writer
