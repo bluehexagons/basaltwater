@@ -58,7 +58,7 @@ try {
     $script:WorkerStartedBeforeFailure = $false; $script:DispatchClaim = $null
     $storageRoot = "F:\cache & quote's " + [char]0x03bb
     $argsForRefresh = @('-Profile','agent_windows','-Resume','-UpdateSource','-NoRestartT3','-NoReboot','-StorageRoot',$storageRoot)
-    $argsForRefresh += @('-ImageMagick','-RenderDoc','-ObsStudio','-Jq','-SkipWingetUpgrade')
+    $argsForRefresh += @('-ImageMagick','-RenderDoc','-ObsStudio','-Jq','-MaterialMaker','-SkipWingetUpgrade')
     $argsForRefresh += @('-AgentTool','claude,antigravity')
     $webhook = 'https://panel.example.invalid/api/v1/notifications#fixture_webhook_token_012345678901'
     $otherWebhook = 'https://hooks.example.invalid/setup?groups=one,two'
@@ -124,6 +124,7 @@ try {
     $receipt = Read-NativeRefreshReceipt $job.Id
     Assert-True ($receipt.Status -eq 'complete' -and $script:Received.NoRestartT3 -and $script:Received.NoReboot -and $script:Received.StorageRoot -ceq $storageRoot) 'Refresh worker lost typed options, Unicode storage paths or completion'
     Assert-True ($script:Received.ImageMagick -and $script:Received.RenderDoc -and $script:Received.ObsStudio -and $script:Received.Jq) 'Detached refresh dropped utility switches'
+    Assert-True $script:Received.MaterialMaker 'Detached refresh dropped the Material Maker selection'
     Assert-True $script:Received.SkipWingetUpgrade 'Detached refresh dropped the WinGet upgrade opt-out'
     Assert-True ($script:Received.AgentTool -ceq 'claude,antigravity') 'Detached refresh dropped the provider selection'
     $targets = @(Read-NativeWebhookTargets $script:Received.ProtectedWebhook)

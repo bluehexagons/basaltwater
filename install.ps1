@@ -11,6 +11,7 @@ param(
     [switch]$GameDev,
     [switch]$ShaderTools,
     [switch]$Godot,
+    [switch]$MaterialMaker,
     [switch]$AvTools,
     [switch]$ImageMagick,
     [switch]$RenderDoc,
@@ -119,7 +120,7 @@ $setupLock = $null
 $reportNativeSetup = $false
 $webhookSelected = $PSBoundParameters.ContainsKey('ProtectedWebhook')
 $notificationLevelSelected = $PSBoundParameters.ContainsKey('NotificationLevel')
-$nativeToolSwitches = @('NodeVersions', 'GameDev', 'ShaderTools', 'Godot', 'Sunshine', 'AvTools',
+$nativeToolSwitches = @('NodeVersions', 'GameDev', 'ShaderTools', 'Godot', 'MaterialMaker', 'Sunshine', 'AvTools',
                         'ImageMagick', 'RenderDoc', 'ObsStudio', 'Jq')
 $nativeSelections = @('Node', 'Python', 'Go', 'T3CodeDesktop') + $nativeToolSwitches
 $runnerHelpers = Join-Path $PSScriptRoot 'windows\GitHubRunner.Common.ps1'
@@ -773,7 +774,7 @@ try {
                 Write-Host '  03. Install selected agents and development tools'
                 $nodeSelected = $Node -or 'codex' -in $agentTools -or 'opencode' -in $agentTools
                 Write-Host "      Runtimes: Node.js: $nodeSelected, Python: $($Python -or $GameDev), Go: $($Go -or $GameDev), Node versions: $($NodeVersions -or $GameDev)"
-                Write-Host "      Optional tools: Game dev: $([bool]$GameDev), Shader tools: $([bool]$ShaderTools), Godot: $([bool]$Godot)"
+                Write-Host "      Optional tools: Game dev: $([bool]$GameDev), Shader tools: $([bool]$ShaderTools), Godot: $([bool]$Godot), Material Maker: $([bool]$MaterialMaker)"
                 Write-Host "      Utilities: ImageMagick: $([bool]$ImageMagick), RenderDoc: $([bool]$RenderDoc), OBS Studio: $([bool]$ObsStudio), jq: $([bool]$Jq)"
                 Write-Host "      Desktop: AV tools: $([bool]$AvTools), Sunshine: $([bool]$Sunshine), T3 Code: $([bool]$T3CodeDesktop)"
                 Write-Host '  04. Install managed skills, basaltw and shell integration'

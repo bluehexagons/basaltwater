@@ -42,7 +42,7 @@
 | `--gimp` / `--no-gimp` | Select GIMP for raster image touch-ups; Debian APT or native CachyOS package |
 | `--remmina` | CachyOS `agent_cachyos` only: install native Remmina and common desktop plugins |
 | `--sysadmin-tools` | CachyOS `agent_cachyos` only: install native desktop and network sysadmin tools |
-| `--material-maker` | CachyOS only: reviewed AUR Material Maker binary package; retain an installed source package |
+| `--material-maker` | Linux setup: CachyOS only, via the reviewed AUR binary package, retaining an installed source package. For native Windows, see [Material Maker](../workstations/windows-game-development.md#material-maker). |
 | `--etcher` | CachyOS only: repository Balena Etcher; no flashing or blanket disk permissions |
 | `--butler` | CachyOS only: reviewed AUR itch.io publishing CLI; no login/upload |
 | `--steamcmd` | CachyOS only: reviewed AUR SteamCMD plus 32-bit runtime libraries; no startup/login/upload |

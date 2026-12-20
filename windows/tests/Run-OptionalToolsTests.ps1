@@ -7,15 +7,15 @@ $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 . (Join-Path $repo 'windows\OptionalTools.Common.ps1')
 . (Join-Path $repo 'windows\Cli.Common.ps1')
 $saved = [pscustomobject]@{ Source = $repo; Revision = 'a' * 40; Profile = 'agent_windows'; Phase = 'complete'
-    ImageMagick = $true; RenderDoc = $true; ObsStudio = $true; Jq = $true }
+    ImageMagick = $true; RenderDoc = $true; ObsStudio = $true; Jq = $true; MaterialMaker = $true }
 function Read-NativeCliSetup { return $script:saved }
 # Native processes update the global exit code. A script-local mock would
 # shadow subsequent real fixture failures when invoked by Run-NativeTests.
 function powershell.exe { $script:Forwarded = @($args); $global:LASTEXITCODE = 0 }
-$code = Invoke-NativeCli @('refresh','--dry-run','--imagemagick','--renderdoc','--obs-studio','--jq')
+$code = Invoke-NativeCli @('refresh','--dry-run','--imagemagick','--renderdoc','--obs-studio','--jq','--material-maker')
 Assert-True ($code -eq 0 -and '-Plan' -in $script:Forwarded) 'Utility preview failed'
 $info = (& { $null = Invoke-NativeCli @('info','--json') } 6>&1 | Out-String) | ConvertFrom-Json
-foreach ($option in @('ImageMagick','RenderDoc','ObsStudio','Jq')) {
+foreach ($option in @('ImageMagick','RenderDoc','ObsStudio','Jq','MaterialMaker')) {
     Assert-True ("-$option" -in $script:Forwarded -and $info.$option) "CLI dropped $option"
 }
 $code = Invoke-NativeCli @('refresh','--dry-run','--obs')
@@ -71,11 +71,17 @@ try {
         }
         $planText = Invoke-NativeAgentSetup -Source $repo -AgentTool codex -RenderDoc -Jq -Plan 6>&1 | Out-String
         Assert-True ($planText -match 'BaldurKarlsson.RenderDoc' -and $planText -match 'jqlang.jq' -and
-            $planText -notmatch 'ImageMagick|OBSProject') 'Setup plan lost independent package selections'
+            $planText -notmatch 'ImageMagick|OBSProject|MaterialMaker') 'Setup plan lost independent package selections'
+        $planText = Invoke-NativeAgentSetup -Source $repo -AgentTool codex -MaterialMaker -Plan 6>&1 | Out-String
+        Assert-True ($planText -match 'RodZill4\.MaterialMaker' -and
+            $planText -notmatch 'ImageMagick|BaldurKarlsson|OBSProject|jqlang') 'Material Maker plan selected unrelated packages'
     }
     Assert-True (-not ($script:Packages.Count + $script:Probes.Count + $script:Paths.Count)) 'Plan applied utility changes'
+    $materialPackage = 'Packages\RodZill4.MaterialMaker_Microsoft.Winget.Source_8wekyb3d8bbwe\material_maker_1_8_windows\material_maker.exe'
+    $materialMaker = Join-Path $temporary "Microsoft\WinGet\$materialPackage"
+    New-Item -ItemType File -Path $materialMaker -Force | Out-Null
     Install-NativeUtilities $utilities
-    Assert-True (($script:Packages -join ',') -ceq 'ImageMagick.ImageMagick,BaldurKarlsson.RenderDoc,OBSProject.OBSStudio,jqlang.jq') 'Unexpected WinGet IDs'
+    Assert-True (($script:Packages -join ',') -ceq 'ImageMagick.ImageMagick,BaldurKarlsson.RenderDoc,OBSProject.OBSStudio,jqlang.jq,RodZill4.MaterialMaker') 'Unexpected WinGet IDs'
     Assert-True (($script:Probes -join ',') -eq 'magick,renderdoccmd,jq' -and $script:Paths.Count -eq 2) 'Unexpected CLI probes or PATH additions'
     $jqPackage = 'Packages\jqlang.jq_Microsoft.Winget.Source_8wekyb3d8bbwe\jq.exe'
     $userJq = Join-Path $temporary "Microsoft\WinGet\$jqPackage"
@@ -140,6 +146,10 @@ try {
     Assert-True ('jq' -notin $report.Checks.Name -and ($script:Probes -join ',') -eq 'magick,renderdoccmd') 'Doctor checked unselected tools'
     Assert-True (($report.Checks | Where-Object Name -eq 'qrenderdoc').State -eq 'missing' -and
         ($report.Checks | Where-Object Name -eq 'obs64').State -eq 'ok') 'Doctor missed partial RenderDoc or OBS discovery'
+    $check = $report.Checks | Where-Object Name -eq 'material_maker'
+    Assert-True ($check.State -eq 'ok' -and $check.Command -eq $materialMaker) 'Doctor missed the nested Material Maker executable'
+    Remove-Item -LiteralPath $materialMaker
+    Assert-True ((Get-NativeUtilityHealth material_maker).State -eq 'missing') 'Missing Material Maker executable passed verification'
     $script:Banners.jq = 'unrelated program'
     $failed = $false
     try { Install-NativeUtilities ($utilities | Where-Object Option -eq 'Jq') } catch { $failed = $_.Exception.Message -match 'jq verification failed' }

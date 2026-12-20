@@ -81,6 +81,24 @@ Pinned installer state saves the selections. Once installed, use
 Use the same current root installer download to
 upgrade an older installation whose saved source or CLI predates these flags.
 
+## Material Maker
+
+Append `-MaterialMaker` to the Windows installer, or add it to an existing
+workstation from the native CLI:
+
+```powershell
+basaltw refresh --material-maker --dry-run
+basaltw refresh --material-maker
+basaltw doctor
+```
+
+Setup saves this selection independently of `-GameDev` and `-Godot`. It installs
+missing copies of the x64 portable package `RodZill4.MaterialMaker` from the
+`winget` source. Standard refresh handles upgrades through its bulk WinGet pass.
+Setup and doctor report the `material_maker.exe` path from WinGet's links or
+package directories, including the nested release folder. Open the editor
+separately to verify launch and rendering.
+
 ## Storage
 
 For systems with a separate development drive, select its letter explicitly.

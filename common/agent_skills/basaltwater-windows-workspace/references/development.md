@@ -32,6 +32,11 @@ separately supplies validation. `-Godot` / `refresh --godot` supplies standard
 Godot; project engine pins and matching templates remain authoritative. Godot
 .NET, its SDK and platform export SDKs remain separate requirements.
 
+`-MaterialMaker` / `basaltw refresh --material-maker` independently selects
+the Material Maker editor from WinGet. `basaltw doctor` reports its executable
+path. Verify editor launch and rendering in the Windows session when needed.
+[Material Maker setup](https://github.com/bluehexagons/basaltwater/blob/main/docs/workstations/windows-game-development.md#material-maker).
+
 With `-NodeVersions`, use fnm for the reviewed project runtime and
 `fnm exec --using=VERSION -- npm.cmd ...` per command. System Node LTS may be too
 old. Keep project vcpkg/library pins and bootstrap authoritative; host tools do

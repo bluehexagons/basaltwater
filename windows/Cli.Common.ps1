@@ -104,6 +104,7 @@ Refresh options:
   --game-dev        Add native game build tools, Python, Go and fnm
   --shader-tools    Add Vulkan SDK shader validation
   --godot           Add the standard Godot editor/CLI
+  --material-maker  Add the Material Maker editor via WinGet
   --av-tools        Add optional FFmpeg/ffprobe, preserving preinstalled tools
   --imagemagick     Add ImageMagick (magick.exe)
   --renderdoc       Add RenderDoc and its command-line tool
@@ -448,7 +449,7 @@ Tokens do not prove semantic or scene validity. Input without a token keeps its 
         $info = [ordered]@{ Platform = 'windows'; Profile = $saved.Profile; Revision = $saved.Revision;
             Source = $saved.Source; Phase = $saved.Phase }
         foreach ($name in @('AgentTool', 'T3CodeDesktop', 'Node', 'Python', 'Go', 'NodeVersions', 'GameDev', 'ShaderTools',
-                            'Godot', 'Sunshine', 'AvTools', 'ImageMagick', 'RenderDoc', 'ObsStudio', 'Jq', 'StorageRoot')) {
+                            'Godot', 'MaterialMaker', 'Sunshine', 'AvTools', 'ImageMagick', 'RenderDoc', 'ObsStudio', 'Jq', 'StorageRoot')) {
             if ($saved.PSObject.Properties[$name]) { $info[$name] = $saved.$name }
         }
         $info.WebhookConfigured = [bool]($saved.PSObject.Properties['ProtectedWebhook'] -and $saved.ProtectedWebhook)
@@ -564,7 +565,8 @@ Tokens do not prove semantic or scene validity. Input without a token keeps its 
     # point that predates automatic native reruns and source updates.
     $forward = @('-Profile', 'agent_windows', '-Resume', '-UpdateSource')
     $switches = @{ '--dry-run' = '-Plan'; '--game-dev' = '-GameDev'; '--shader-tools' = '-ShaderTools';
-                   '--godot' = '-Godot'; '--av-tools' = '-AvTools'; '--sunshine' = '-Sunshine'; '--node-versions' = '-NodeVersions';
+                   '--godot' = '-Godot'; '--material-maker' = '-MaterialMaker'; '--av-tools' = '-AvTools';
+                   '--sunshine' = '-Sunshine'; '--node-versions' = '-NodeVersions';
                    '--imagemagick' = '-ImageMagick'; '--renderdoc' = '-RenderDoc'; '--obs-studio' = '-ObsStudio';
                    '--obs' = '-ObsStudio'; '--jq' = '-Jq';
                    '--no-restart-t3' = '-NoRestartT3'; '--no-reboot' = '-NoReboot';

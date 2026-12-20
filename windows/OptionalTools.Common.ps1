@@ -4,9 +4,11 @@ function Get-NativeUtilityPackages {
     [pscustomobject]@{ Option = 'RenderDoc'; Id = 'BaldurKarlsson.RenderDoc'; Commands = @('renderdoccmd', 'qrenderdoc') }
     [pscustomobject]@{ Option = 'ObsStudio'; Id = 'OBSProject.OBSStudio'; Commands = @('obs64') }
     [pscustomobject]@{ Option = 'Jq'; Id = 'jqlang.jq'; Commands = @('jq') }
+    [pscustomobject]@{ Option = 'MaterialMaker'; Id = 'RodZill4.MaterialMaker'; Commands = @('material_maker') }
 }
 
 function Get-NativeUtilityCommand([string]$Name) {
+    if ($Name -eq 'material_maker') { return Get-NativePortableCommand $Name }
     $command = Get-NativeCommand "$Name.exe"
     if ($command) { return $command }
     $candidates = switch ($Name) {
@@ -60,6 +62,12 @@ function Get-NativeUtilityHealth([string]$Name, [int]$TimeoutSeconds = 30) {
     switch ($Name) {
         'qrenderdoc' { return Get-NativeUtilityDesktopHealth $Name $command 'RenderDoc' 'renderdoc.dll' }
         'obs64' { return Get-NativeUtilityDesktopHealth $Name $command 'OBS Studio' 'obs.dll' }
+        'material_maker' {
+            $state = if ($command) { 'ok' } else { 'missing' }
+            $detail = if ($command) { 'WinGet Material Maker executable found. Editor launch untested.' }
+                      else { 'WinGet Material Maker executable is missing. Check or repair RodZill4.MaterialMaker.' }
+            return [pscustomobject]@{ Name = $Name; State = $state; Command = $command; Detail = $detail }
+        }
     }
     $pattern = switch ($Name) {
         'magick' { '^Version: ImageMagick \d+\.' }

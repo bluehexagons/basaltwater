@@ -52,15 +52,25 @@ function Get-NativePortableCommand([string]$name) {
         'fnm' { 'Schniz.fnm' }
         'ninja' { 'Ninja-build.Ninja' }
         'jq' { 'jqlang.jq' }
+        'material_maker' { 'RodZill4.MaterialMaker' }
         'claude' { 'Anthropic.ClaudeCode' }
         'agy' { 'Google.AntigravityCLI' }
         default { return $null }
     }
     $roots = @((Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet'), (Join-Path $env:ProgramFiles 'WinGet'))
-    foreach ($relative in @("Links\$name.exe", "Packages\$($package)_Microsoft.Winget.Source_8wekyb3d8bbwe\$name.exe")) {
+    $packageDirectory = "Packages\$($package)_Microsoft.Winget.Source_8wekyb3d8bbwe"
+    foreach ($relative in @("Links\$name.exe", "$packageDirectory\$name.exe")) {
         foreach ($root in $roots) {
             $path = Join-Path $root $relative
             if (Test-Path -LiteralPath $path -PathType Leaf) { return $path }
+        }
+    }
+    if ($name -eq 'material_maker') {
+        # The portable ZIP contains a versioned subdirectory.
+        foreach ($root in $roots) {
+            $command = Get-ChildItem -LiteralPath (Join-Path $root $packageDirectory) -Filter "$name.exe" `
+                -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($command) { return $command.FullName }
         }
     }
 }
@@ -386,7 +396,7 @@ function Invoke-NativeAgentSetup {
     param([Parameter(Mandatory=$true)][string]$Source,
           [string[]]$AgentTool = @(), [switch]$Node, [switch]$Python,
           [switch]$Go, [switch]$NodeVersions, [switch]$GameDev, [switch]$ShaderTools, [switch]$Godot, [switch]$Sunshine, [switch]$AvTools,
-          [switch]$ImageMagick, [switch]$RenderDoc, [switch]$ObsStudio, [switch]$Jq,
+          [switch]$ImageMagick, [switch]$RenderDoc, [switch]$ObsStudio, [switch]$Jq, [switch]$MaterialMaker,
           [string]$StorageRoot = '',
           [switch]$T3CodeDesktop, [switch]$SkipWingetUpgrade, [switch]$Plan)
     $selected = @('gh')
@@ -519,7 +529,7 @@ function Invoke-NativeAgentSetup {
             Install-NativeAvTools -Plan:$Plan
         }
     }
-    if ($ImageMagick -or $RenderDoc -or $ObsStudio -or $Jq) {
+    if ($ImageMagick -or $RenderDoc -or $ObsStudio -or $Jq -or $MaterialMaker) {
         . (Join-Path $Source 'windows\OptionalTools.Common.ps1')
         $utilities = @(foreach ($package in Get-NativeUtilityPackages) {
             if ($PSBoundParameters[$package.Option]) { $package }
