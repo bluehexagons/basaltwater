@@ -717,6 +717,12 @@ class TestInfraWebPreviews(unittest.TestCase):
                             "preview", "start", "demo", "--project", project,
                             "--replace", "--json", *options,
                         ]), 2)
+                start.side_effect = AssertionError("The replacement service must not start")
+                with patch.object(basaltwater_web._ForwardURLs, "for_forward", side_effect=ValueError("Invalid route URL")):
+                    self.assertEqual(basaltwater_web.main([
+                        "preview", "start", "demo", "--project", project, "--replace",
+                        "--port", "4173", "--json", "--", "/usr/bin/true",
+                    ]), 2)
                 stop.assert_not_called()
                 start.assert_not_called()
 

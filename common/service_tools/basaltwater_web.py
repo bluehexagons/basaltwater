@@ -712,12 +712,28 @@ def _client_route_url(url: str | None, sources: list[str] | None) -> str | None:
     return url
 
 
-def _live_route_urls(
-    policy: dict[str, object], listen: int, sources: list[str] | None,
-) -> tuple[str, str | None]:
-    url = _forward_route_url(policy, listen, sources)
-    allowed = (policy["access_sources"] or None) if sources is None else sources
-    return url, _client_route_url(url, allowed)
+class _ForwardURLs:
+    """Resolve gateway and client URLs from one snapshot of the forwards."""
+
+    def __init__(self, policy: dict[str, object], forwards: list[dict[str, object]]) -> None:
+        self._policy = policy
+        self._by_name = {route["name"]: route for route in forwards}
+        self._sources = _forward_access_sources(forwards, policy)
+
+    def for_forward(self, route: dict[str, object]) -> tuple[str, str | None]:
+        listen = int(route["listen"])
+        sources = self._sources[listen]
+        url = _forward_route_url(self._policy, listen, sources)
+        allowed = (self._policy["access_sources"] or None) if sources is None else sources
+        return url, _client_route_url(url, allowed)
+
+    def for_preview(self, preview: dict[str, object]) -> tuple[str, str | None]:
+        route = self._by_name.get(preview["name"])
+        if route is None:
+            raise _PreviewRouteError("No HTTPS forward for this preview")
+        if not _preview_matches_route(preview, route):
+            raise _PreviewRouteError("HTTPS forward no longer matches its managed preview")
+        return self.for_forward(route)
 
 
 def render_forward_nginx(
@@ -1331,8 +1347,7 @@ def _doctor(name: str, as_json: bool, *, forward_only: bool = False) -> int:
         raise RuntimeError(f"No published Godot site or HTTPS forward named {name}")
     if route["owner"] != account.pw_name:
         raise RuntimeError(f"HTTPS forward is owned by another user: {name}")
-    listen = int(route["listen"])
-    url = _forward_route_url(policy, listen, _forward_access_sources(routes, policy)[listen])
+    url, _ = _ForwardURLs(policy, routes).for_forward(route)
     return _diagnose_endpoint(name, as_json, url, str(route["profile"]))
 
 
@@ -1517,7 +1532,7 @@ def _forward_add(args: argparse.Namespace) -> int:
     updated = [item for item in routes if item["name"] != name]
     updated.append(route)
     updated.sort(key=lambda item: (int(item["listen"]), str(item["name"])))
-    url, client_url = _live_route_urls(policy, listen, _forward_access_sources(updated, policy)[listen])
+    url, client_url = _ForwardURLs(policy, updated).for_forward(route)
     if args.client and client_url is None:
         error = "Saved gateway policy does not provide a client URL for this forward."
         if args.json:
@@ -1563,7 +1578,7 @@ def _forward_list(as_json: bool) -> int:
     account = pwd.getpwuid(os.getuid())
     username = account.pw_name
     forwards = _load_forwards(policy)
-    sources_by_listener = _forward_access_sources(forwards, policy)
+    urls = _ForwardURLs(policy, forwards)
     try:
         previews = {str(item["name"]): item for item in _load_previews(policy)}
     except (OSError, RuntimeError, ValueError):
@@ -1573,8 +1588,7 @@ def _forward_list(as_json: bool) -> int:
     for route in forwards:
         if os.geteuid() != 0 and route["owner"] != username:
             continue
-        listen = int(route["listen"])
-        url, client_url = _live_route_urls(policy, listen, sources_by_listener[listen])
+        url, client_url = urls.for_forward(route)
         record = {
             **route,
             "ready": _tcp_ready(str(route["target_host"]), int(route["target_port"])),
@@ -1613,8 +1627,8 @@ def _forward_print_url(name: str) -> int:
     account = pwd.getpwuid(os.getuid())
     if os.geteuid() != 0 and route["owner"] != account.pw_name:
         raise RuntimeError(f"HTTPS forward is owned by another user: {name}")
-    listen = int(route["listen"])
-    print(_forward_route_url(policy, listen, _forward_access_sources(routes, policy)[listen]))
+    url, _ = _ForwardURLs(policy, routes).for_forward(route)
+    print(url)
     return 0
 
 
@@ -2152,27 +2166,6 @@ class _PreviewRouteError(RuntimeError):
     """A preview's saved HTTPS forward is missing or has changed."""
 
 
-class _ForwardURLs:
-    """Resolve gateway and client URLs from one snapshot of the forwards."""
-
-    def __init__(self, policy: dict[str, object], forwards: list[dict[str, object]]) -> None:
-        self._policy = policy
-        self._by_name = {route["name"]: route for route in forwards}
-        self._sources = _forward_access_sources(forwards, policy)
-
-    def for_forward(self, route: dict[str, object]) -> tuple[str, str | None]:
-        listen = int(route["listen"])
-        return _live_route_urls(self._policy, listen, self._sources[listen])
-
-    def for_preview(self, preview: dict[str, object]) -> tuple[str, str | None]:
-        route = self._by_name.get(preview["name"])
-        if route is None:
-            raise _PreviewRouteError("No HTTPS forward for this preview")
-        if not _preview_matches_route(preview, route):
-            raise _PreviewRouteError("HTTPS forward no longer matches its managed preview")
-        return self.for_forward(route)
-
-
 def _stop_preview_record(
     record: dict[str, object],
     policy: dict[str, object],
@@ -2239,6 +2232,18 @@ def _preview_start(args: argparse.Namespace) -> int:
         project,
     )
     listen = _select_listen_port(args.listen, routes, policy, named_route)
+    route = {
+        "listen": listen,
+        "name": name,
+        "owner": owner,
+        "profile": args.profile,
+        "target_host": "127.0.0.1",
+        "target_port": port,
+    }
+    if body_size is not None:
+        route["max_body_size"] = body_size
+    updated_routes = [*other_routes, route]
+    url, _ = _ForwardURLs(policy, updated_routes).for_forward(route)
     if not args.preview_argv:
         _install_preview_dependencies(project, account)
     if existing is not None:
@@ -2254,17 +2259,6 @@ def _preview_start(args: argparse.Namespace) -> int:
         stage = "readiness"
         _wait_for_upstream("127.0.0.1", port, health, args.wait)
         stage = "apply_route"
-        route = {
-            "listen": listen,
-            "name": name,
-            "owner": owner,
-            "profile": args.profile,
-            "target_host": "127.0.0.1",
-            "target_port": port,
-        }
-        if body_size is not None:
-            route["max_body_size"] = body_size
-        updated_routes = [*routes, route]
         _apply_forwards(updated_routes, policy)
         route_applied = True
         record = {
@@ -2311,7 +2305,6 @@ def _preview_start(args: argparse.Namespace) -> int:
             issue = exception_issue(exc)
             return write_result(failure("operation_failed" if issue == "invalid_input" else issue, str(exc), **fields))
         raise
-    url = _forward_route_url(policy, listen, _forward_access_sources(updated_routes, policy)[listen])
     result = {
         "listen": listen,
         "name": name,
@@ -2567,15 +2560,14 @@ def _preview_resolve(args: argparse.Namespace) -> int:
             remediation="Check gateway policy and ownership; rerun the saved gateway-capable VM setup.",
         )
     else:
-        sources = _forward_access_sources(routes, policy)
+        urls = _ForwardURLs(policy, routes)
         candidates = []
         for route in routes:
             if not _serves_upstream(route, owner, host, port, args.profile) or (
                 name is not None and route["name"] != name
             ):
                 continue
-            listen = int(route["listen"])
-            url, client_url = _live_route_urls(policy, listen, sources[listen])
+            url, client_url = urls.for_forward(route)
             candidates.append((route["name"], url, client_url))
         matches = [candidate for candidate in candidates if not args.client or candidate[2] is not None]
         try:
