@@ -41,6 +41,7 @@ class T3CodeLogFilterTests(unittest.TestCase):
                 with (
                     self.subTest(args=args),
                     patch.object(log_filter, "_current_home", return_value=home),
+                    patch.dict(os.environ, {"T3CODE_HOME": str(userdata.parent)}),
                     patch.object(log_filter, "_run_filtered_command") as launch,
                     patch.object(log_filter.sys, "stderr", new_callable=io.StringIO) as stderr,
                 ):
@@ -52,6 +53,29 @@ class T3CodeLogFilterTests(unittest.TestCase):
             self.assertFalse((userdata / "statev2.sqlite").exists())
             self.assertEqual(list(log.parent.iterdir()), [log])
             self.assertEqual(log.read_text(), "existing log\n")
+
+    def test_debian_startup_refuses_a_different_effective_t3_home(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            home = Path(temporary)
+            alternate = home / "alternate"
+            userdata = alternate / "userdata"
+            userdata.mkdir(parents=True)
+            (userdata / "state.sqlite").write_bytes(b"retained fixture")
+            for mode in ("sanitize-log", "upstream"):
+                with (
+                    self.subTest(mode=mode),
+                    patch.object(log_filter, "_current_home", return_value=home),
+                    patch.dict(os.environ, {"T3CODE_HOME": str(alternate)}),
+                    patch.object(log_filter, "sanitize_managed_log") as sanitize,
+                    patch.object(log_filter, "resolve_upstream_command") as resolve,
+                    patch.object(log_filter.sys, "stderr", new_callable=io.StringIO) as stderr,
+                ):
+                    self.assertEqual(log_filter.main([mode]), 1)
+                    self.assertIn("effective T3CODE_HOME", stderr.getvalue())
+                    self.assertNotIn(str(alternate), stderr.getvalue())
+                    sanitize.assert_not_called()
+                    resolve.assert_not_called()
+            self.assertEqual(list(userdata.iterdir()), [userdata / "state.sqlite"])
 
     def test_managed_web_start_accepts_v2_beside_an_archive(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

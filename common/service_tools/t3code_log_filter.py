@@ -437,7 +437,12 @@ def main(argv: list[str] | None = None) -> int:
                 t3_v2_database(Path(bases[0]), uid=os.getuid())
         else:
             home = _current_home()
-            t3_v2_database(managed_debian_t3_base(home), uid=os.getuid(), allow_symlinks=True)
+            base = managed_debian_t3_base(home)
+            if os.environ.get("T3CODE_HOME", str(base)) != str(base):
+                raise T3ServiceError(
+                    f"The effective T3CODE_HOME differs from the managed service data directory. {T3_STATE_RECOVERY}"
+                )
+            t3_v2_database(base, uid=os.getuid(), allow_symlinks=True)
             if args.mode == "sanitize-log":
                 sanitize_managed_log(home)
                 return 0
