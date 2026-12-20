@@ -1,6 +1,6 @@
 ---
 name: basaltwater-catch-up
-description: Resume a stale thread, worktree, branch or task, reconstruct a handoff or assess what can be retired.
+description: Summarize branch progress, resume a stale thread, worktree or task, reconstruct a handoff or assess what can be retired.
 metadata:
   managed-by: basaltwater
 ---
@@ -12,6 +12,7 @@ thread, checkpoint or [Linux project notes](../basaltwater-project-development/r
 Confirm the active environment, repository, worktree and owner. Compare
 `git status -sb`, staged and working diffs, upstream, linked PRs, newer
 solutions and job receipts. Check whether another writer took over.
+For a branch summary [separate local edits, committed work and upstream changes](references/branch-status.md).
 
 - **Continue** when the outcome is still missing. Reuse valid evidence,
   check effects before retrying jobs and [assess drift](../basaltwater-pull-requests/references/refresh.md)

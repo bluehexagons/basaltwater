@@ -1,6 +1,6 @@
 # Installed skill catalog
 
-[Access and diagnostics](agent-skill-access.md) · [Setup and reconciliation](agent-skill-maintenance.md)
+[Browse and search locally](agent-skills.md#search-local-guidance) · [Access and diagnostics](agent-skill-access.md) · [Setup and reconciliation](agent-skill-maintenance.md)
 
 ## Installed skills
 
@@ -18,7 +18,7 @@ Blank cells mean the profile omits the skill.
 | [pull-requests](../../common/agent_skills/basaltwater-pull-requests/SKILL.md) | Open, update, monitor or take over a PR and assess merge readiness | ✓ | ✓ | ✓ | ✓ |
 | [code-review](../../common/agent_skills/basaltwater-code-review/SKILL.md) | Review a diff, verify findings or recheck fixes | ✓ | ✓ | ✓ | ✓ |
 | [catch-up](../../common/agent_skills/basaltwater-catch-up/SKILL.md) | Resume stale work, check a handoff or retire a task | ✓ | ✓ | ✓ | ✓ |
-| [docs](../../common/agent_skills/basaltwater-docs/SKILL.md) | Search local procedures, flags and troubleshooting steps | ✓ | ✓ | ✓ | ✓ |
+| [docs](../../common/agent_skills/basaltwater-docs/SKILL.md) | Browse installed guides and search for tasks or exact flags | ✓ | ✓ | ✓ | ✓ |
 | [project-adoption](../../common/agent_skills/basaltwater-project-adoption/SKILL.md) | Connect project builds, CI and publishing | ✓ | ✓ | ✓ |  |
 | [agent-workspace](../../common/agent_skills/basaltwater-agent-workspace/SKILL.md) | Debian worktrees and project memory | ✓ |  |  |  |
 | [agent-operations](../../common/agent_skills/basaltwater-agent-operations/SKILL.md) | Readiness, updates, maintenance holds, credentials and privilege | ✓ |  |  |  |

@@ -43,7 +43,8 @@ including `start_at`. If key verification fails, use the returned `id` with
 
 ## Follow progress
 
-Check ID, activation, due time, worker, context and stop condition.
+To inspect a failed scheduled task, check ID, activation, due time, worker,
+context and stop condition. Find the last run and its failure reason.
 For a lost task receipt, look up the original run `id` in history and
 retrieve its report before starting another run. Compare the recorded
 outcome with actual changes and external effects.

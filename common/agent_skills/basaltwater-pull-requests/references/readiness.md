@@ -6,6 +6,12 @@ pause publication until the risk is resolved with authority. Keep the PR open.
 If the user raises a blocker, suspend landing, report the risk and use draft
 status when authorized. Check whether draft status prevents required reviews.
 
+## What is blocking this PR?
+
+Separate failed checks, pending work, missing permissions and decisions
+that need a maintainer. Link each blocker to the relevant run, review or
+rule. For an inspection request, report the next safe action and stop.
+
 1. Verify current base and head on the forge. Compare base ancestry even
    after a quiet watch. A clean textual merge can still be behind or obsolete.
    [Assess base changes](refresh.md) before updating.

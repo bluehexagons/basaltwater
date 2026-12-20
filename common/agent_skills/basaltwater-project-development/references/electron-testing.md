@@ -14,6 +14,18 @@ are examples, not scripts supplied by Basaltwater.
 Keep software reference, native interaction and performance results separate.
 Use disposable test profiles/data rather than a personal application profile.
 
+## Electron smoke test
+
+Start the project's pinned build with a clean test profile. Wait for the
+first usable window and a renderer assertion. Exercise one control and
+verify the visible result. Close the test window, wait for the owned process
+to exit and check its status and logs for renderer crashes. A launcher
+that exits after handing off to another instance cannot prove a fresh start.
+
+Use [Linux display isolation](#linux-display-isolation) for headless CI.
+Check [native Windows](#native-windows) or [WSLg](#ubuntu-wsl-and-wslg) in the
+target session. Report which environment passed and any untested paths.
+
 ## Linux display isolation
 
 Use an isolated Xvfb display for unattended Electron integration, capture and

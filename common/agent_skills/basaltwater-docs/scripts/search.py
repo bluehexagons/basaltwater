@@ -41,6 +41,17 @@ def read(root: Path, relative: str, digest: str | None = None) -> str:
     return content.decode("utf-8-sig").replace("\r\n", "\n")
 
 
+def front_matter(text: str) -> str:
+    """Mirror the installer's opening boundary without importing checkout modules."""
+    if not text.startswith("---\n"):
+        return ""
+    rest = text[4:]
+    boundary = re.search(r"(?m)^[ \t]*(?:---|\.\.\.|```|~~~).*", rest)
+    if boundary is None or boundary.group().rstrip(" \t") != "---":
+        return ""
+    return rest[:boundary.start()]
+
+
 def installed(bundle: Path):
     """Select recorded Markdown only. Personal additions never enter the index."""
     for name in INVENTORIES:
@@ -54,9 +65,9 @@ def installed(bundle: Path):
             raise ValueError
         expected = files["SKILL.md"] if name.endswith("windows-files.json") else None
         entry = read(bundle, "SKILL.md", expected)
-        header, boundary, _ = entry.partition("\n---\n")
-        if not (boundary and header.startswith("---\n") and f"name: {bundle.name}" in header.splitlines()
-                and "\nmetadata:\n  managed-by: basaltwater\n" in header + "\n"):
+        header = front_matter(entry)
+        if (re.findall(r"(?m)^name: (.*)$", header) != [bundle.name]
+                or not re.search(r"(?m)^metadata:\n(?:  .*\n)*?  managed-by: basaltwater$", header)):
             raise ValueError
         yield bundle / "SKILL.md", entry
         for key, digest in files.items():
@@ -147,7 +158,7 @@ def catalog(sources, skill):
         entrypoint = bundle / "SKILL.md"
         if path == entrypoint:
             heading = bundle.name
-            summary = next((line.removeprefix("description: ") for line in text.splitlines()
+            summary = next((line.removeprefix("description: ") for line in front_matter(text).splitlines()
                             if line.startswith("description: ")), "")
         elif skill:
             topics = [titles[-1] for _, _, titles, _ in sections(text) if titles]

@@ -43,7 +43,12 @@ class SkillSearchTest(unittest.TestCase):
             ("Where are my skills installed?", "skills", "basaltwater-docs/references/discovery.md"),
             ("How do I get a screenshot of the desktop?", "skills", "basaltwater-desktop/references/interaction.md"),
             ("How to retry a failed task", "skills", "basaltwater-agent-tasks/references/scheduling.md"),
+            ("How do I fix failed checks?", "skills", "basaltwater-pull-requests/references/monitoring.md"),
+            ("What is blocking this PR?", "skills", "basaltwater-pull-requests/references/readiness.md"),
+            ("What changed on this branch?", "skills", "basaltwater-catch-up/references/branch-status.md"),
+            ("inspect a failed scheduled task", "skills", "basaltwater-agent-tasks/references/scheduling.md"),
             ("Electron smoke test", "skills", "references/electron-testing.md"),
+            ("Electron smoke test", "all", "references/electron-testing.md"),
             ("search.py", "skills", "basaltwater-docs/SKILL.md"),
             ("Basaltwater agent instructions", "docs", "AGENTS.md"),
             ("Build webhooks over Cloudflare Tunnel", "docs", "web/config/webhook_cloudflare_setup.md"),
@@ -57,7 +62,7 @@ class SkillSearchTest(unittest.TestCase):
                 self.assertLessEqual(hit["line"], hit["match_line"])
                 self.assertLessEqual(hit["match_line"], hit["end_line"])
                 self.assertIn(hit["excerpt"], lines[hit["match_line"] - 1])
-                if scope == "skills":
+                if scope in ("skills", "all"):
                     self.assertTrue(Path(hit["entrypoint"]).is_file())
                     self.assertTrue(Path(hit["path"]).is_relative_to(Path(hit["entrypoint"]).parent))
                 else:
@@ -115,6 +120,26 @@ class SkillSearchTest(unittest.TestCase):
             self.assertEqual(result["items"], [])
             self.assertEqual(self.query("credentials", "--skill", "desktop", script=script, status=1)["issue"],
                              "unavailable")
+
+    def test_installed_search_respects_the_installers_front_matter_boundary(self):
+        from lib.agent_skill_metadata import has_managed_metadata, skill_front_matter
+
+        script = self.home / SEARCH
+        script.parent.mkdir(parents=True)
+        shutil.copyfile(SCRIPT, script)
+        bundle = self.home / "basaltwater-demo"
+        bundle.mkdir()
+        (bundle / ".basaltwater-files.json").write_text(json.dumps(dict(version=1, complete=True, files={})))
+        marker = "name: basaltwater-demo\nmetadata:\n  managed-by: basaltwater\n"
+        for header in (marker, marker.replace("metadata:", "metadata:\n  version: 1"),
+                       "---\n" + marker, "...\n" + marker, "```yaml\n" + marker):
+            with self.subTest(header=header):
+                text = "---\n" + header + "---\n# Test\ndescription: Body example\n"
+                (bundle / "SKILL.md").write_text(text)
+                expected = has_managed_metadata(skill_front_matter(text)[0])
+                result = self.query("--list", script=script, status=0 if expected else 1)
+                if expected:
+                    self.assertEqual(result["items"][0]["excerpt"], "")
 
     def test_windows_inventory_uses_bom_backslashes_and_uppercase_hashes(self):
         script = self.home / SEARCH

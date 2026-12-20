@@ -14,7 +14,7 @@ from urllib.parse import unquote, urlsplit
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from lib.agent_skill_metadata import has_managed_metadata, skill_front_matter
+from lib.agent_skill_metadata import UNIVERSAL_SKILLS, has_managed_metadata, skill_front_matter
 from scripts.check_doc_links import ROOT, markdown_links
 
 
@@ -31,6 +31,10 @@ def _metadata(entry: Path, text: str) -> list[str]:
         errors.append("expected one single-line description")
     if not has_managed_metadata(header):
         errors.append("missing managed-by marker under metadata")
+    if entry.parent.name in UNIVERSAL_SKILLS:
+        invocation = re.findall(r"(?m)^disable-model-invocation[ \t]*:(.*)$", header)
+        if invocation and [v.strip() for v in invocation] != ["false"]:
+            errors.append("leave implicit invocation enabled for Claude Code")
     return errors
 
 
@@ -70,6 +74,8 @@ def _interface(path: Path) -> None:
         raise ValueError("missing interface title or description")
     if groups.get("policy") == {}:
         raise ValueError("empty policy")
+    if path.parents[1].name in UNIVERSAL_SKILLS and groups.get("policy", {}).get("allow_implicit_invocation") == "false":
+        raise ValueError("leave implicit invocation enabled for Codex")
 
 
 def _scripts(bundle: Path, documents: list[str]) -> list[str]:
@@ -128,6 +134,8 @@ def audit(root: Path) -> dict:
                 _interface(interface)
             except ValueError as exc:
                 errors.append(f"{bundle.name}/agents/openai.yaml: {exc}")
+        elif bundle.name in UNIVERSAL_SKILLS:
+            errors.append(f"{bundle.name}/agents/openai.yaml: missing interface for shared skill")
         documents = []
         pending = [entry]
         unseen = references.copy()

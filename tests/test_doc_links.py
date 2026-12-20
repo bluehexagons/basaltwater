@@ -138,6 +138,26 @@ class DocumentationLinkTests(unittest.TestCase):
         self.write("README.md", "See [broken\nreference](missing.md)\n")
         self.assertEqual(check_links(self.root), ["README.md:1: missing local path: missing.md"])
 
+    def test_shared_skill_stays_available_without_an_explicit_invocation(self) -> None:
+        entry = "basaltwater-docs/SKILL.md"
+        interface = "basaltwater-docs/agents/openai.yaml"
+        header = ("---\nname: basaltwater-docs\ndescription: Find local guidance\n"
+                  "metadata:\n  managed-by: basaltwater\n")
+        body = "---\nFind a guide.\n"
+        self.write(entry, header + body)
+        self.assertIn("missing interface", audit(self.root)["errors"][0])
+        fields = 'interface:\n  display_name: "Docs"\n  short_description: "Find local project guidance"\n'
+        self.write(interface, fields)
+        self.assertTrue(audit(self.root)["ok"])
+        self.write(entry, header + "disable-model-invocation: true\n" + body)
+        self.write(interface, fields + "policy:\n  allow_implicit_invocation: false\n")
+        errors = audit(self.root)["errors"]
+        self.assertEqual(len(errors), 2)
+        self.assertTrue(all("implicit invocation" in error for error in errors))
+        self.write(entry, header + "disable-model-invocation: false\n" + body)
+        self.write(interface, fields + "policy:\n  allow_implicit_invocation: true\n")
+        self.assertTrue(audit(self.root)["ok"])
+
     def test_web_config_guide_links_are_checked(self) -> None:
         self.write("docs/guide.md", "# Guide\n")
         self.write("web/config/tunnel.md", "[guide](../../docs/guide.md#obsolete)\n")

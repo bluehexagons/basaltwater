@@ -1,6 +1,6 @@
 ---
 name: basaltwater-docs
-description: Find Basaltwater commands and procedures, browse installed skills or diagnose missing and stale guidance.
+description: Search Basaltwater docs for commands and procedures, browse installed skills or diagnose missing and stale guidance.
 metadata:
   managed-by: basaltwater
 ---

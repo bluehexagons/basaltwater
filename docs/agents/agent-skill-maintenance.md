@@ -36,6 +36,13 @@ and the Windows list together. Include `agents/openai.yaml` with an
 optional `default_prompt` must mention the exact skill ID prefixed with `$`.
 The checker accepts two-space indentation and one field per line.
 
+For universal skills keep the defaults for
+[Codex implicit invocation](https://learn.chatgpt.com/docs/build-skills)
+and [Claude Code model invocation](https://code.claude.com/docs/en/skills).
+The offline check rejects `allow_implicit_invocation: false` under Codex
+`policy` or `disable-model-invocation: true` in the skill header. Provider
+overrides can still change which skills a session can use.
+
 | Selection | Source |
 | --- | --- |
 | Debian base, browser variants and desktop | [agent_steps.py](../../common/agent_steps.py) |
@@ -59,6 +66,7 @@ when trimming broad instructions.
 make docs-check
 python3 scripts/check_agent_skills.py --json
 python3 -m unittest tests.test_agent_skill_contracts tests.test_agent_skills tests.test_t3_agent_skills
+python3 -m unittest tests.test_agent_skill_search tests.test_agent_pr_watch tests.test_doc_links
 make artifact-check
 ```
 
@@ -66,11 +74,15 @@ make artifact-check
   managed discovery fields and reachability of each bundle's Markdown
   references. It checks interface metadata and follows bundled scripts named
   as `scripts/filename` in reachable guidance, including examples, then traces
-  Python sibling imports without running the scripts. The JSON report ranks entrypoints by source bytes and separates
-  reference sizes. Per skill, `guided_extra_bytes` is the size of the optional
+  Python sibling imports without running the scripts. The JSON report ranks
+  entrypoints by source bytes and separates reference sizes. Per skill, `guided_extra_bytes` is the size of the optional
   walkthrough, already included in `reference_bytes`. Zero means absent.
   These numbers measure neither prompt tokens nor actual reads.
   Run the Codex skill validator when available for YAML and naming checks.
+- Try [local search](agent-skills.md#search-local-guidance) from a fresh
+  installation. Check the skill description with `--list`, the guide names
+  with `--list --skill NAME` and the first section returned for a realistic
+  question. Include an unrelated question or mistyped flag as a control.
 - Contract tests parse fenced bash, sh and fish examples for `basaltw` and
   `basaltwater-web` without executing operations. They also parse inline Linux
   doctor and manifest selectors and gateway JSON commands. Scheduling
