@@ -120,9 +120,10 @@ pin and dependency choices when qualifying Windows builds.
 Setup installs skills under `%USERPROFILE%\.agents\skills`. It also installs
 them under `%USERPROFILE%\.claude\skills` for Claude Code and
 `%USERPROFILE%\.gemini\config\skills` for Antigravity when selected.
-Setup installs Windows workspace, project
-development, frontend design, subagent, and T3 preview guidance, including their
-supporting files. It records file hashes, refreshes unchanged managed files,
+Setup installs the [shared skills](../agents/agent-skill-catalog.md), Windows
+workspace and T3 preview guidance with their supporting files. Use
+[local search](../agents/agent-skills.md#search-local-guidance) to find a procedure.
+Setup records file hashes, refreshes unchanged managed files,
 and stops before overwriting personal edits. Each managed file is copied and
 hash-checked in a temporary sibling before replacement, so an interrupted copy
 can be retried without mistaking partial contents for a personal edit.

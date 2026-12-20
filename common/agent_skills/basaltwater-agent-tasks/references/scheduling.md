@@ -44,7 +44,9 @@ including `start_at`. If key verification fails, use the returned `id` with
 ## Follow progress
 
 Check ID, activation, due time, worker, context and stop condition.
-Use the run `id` from history to verify the report and evidence.
+For a lost task receipt, look up the original run `id` in history and
+retrieve its report before starting another run. Compare the recorded
+outcome with actual changes and external effects.
 
 ```bash
 basaltw agent tasks history TASK_ID --limit 5 --json

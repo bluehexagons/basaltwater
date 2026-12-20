@@ -14,6 +14,7 @@ UNIVERSAL_SKILLS = (
     "basaltwater-pull-requests",
     "basaltwater-code-review",
     "basaltwater-catch-up",
+    "basaltwater-docs",
 )
 
 

@@ -8,8 +8,9 @@ For commands use the [CLI index](../reference/README.md).
 | Task | Start here |
 | --- | --- |
 | Build or review | [Development](../../common/agent_skills/basaltwater-project-development/SKILL.md) · [Design](../../common/agent_skills/basaltwater-frontend-design/SKILL.md) · [Architecture](../../common/agent_skills/basaltwater-project-development/references/architecture.md) |
+| Resume or ship | [Catch up](../../common/agent_skills/basaltwater-catch-up/SKILL.md) · [Review code](../../common/agent_skills/basaltwater-code-review/SKILL.md) · [Pull requests](../../common/agent_skills/basaltwater-pull-requests/SKILL.md) |
 | Adopt tooling | [Standards](project-standards.md) · [Adoption](../../common/agent_skills/basaltwater-project-adoption/SKILL.md) · [Runtimes](project-tooling.md) |
-| Find tools or skills | [Environment](agent-environment.md#scope-a-project-report) · [Interfaces](agent-tool-inventory.md) · [Catalog](agent-skill-catalog.md) · [Access](agent-skill-access.md) |
+| Find tools or skills | [Search locally](agent-skills.md#search-local-guidance) · [Environment](agent-environment.md#scope-a-project-report) · [Interfaces](agent-tool-inventory.md) · [Catalog](agent-skill-catalog.md) · [Access](agent-skill-access.md) |
 | Keep context | [Budgets](agent-context.md) · [Memory](agent-memory.md) · [Handoffs](handoffs.md) |
 | Delegate or schedule | [Workers](agent-subagents.md) · [Tasks](agent-tasks.md) |
 | Test applications | [Browser](browser-workflows.md) · [Panel tests](browser-testing.md) · [Desktop](../workstations/workflows.md) |

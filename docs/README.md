@@ -9,6 +9,9 @@ Start with [Try Basaltwater on a Debian VM](getting-started/getting-started.md)
 for a guided first setup. The guides are grouped by the work they help you do;
 each section index routes to its detailed pages.
 
+[Search local guides and skills by task](agents/agent-skills.md#search-local-guidance)
+to find a relevant section, command or flag.
+
 ## Browse by topic
 
 | Topic | Start here |

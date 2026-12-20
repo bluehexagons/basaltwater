@@ -129,9 +129,10 @@ older clients). See the managed-policy boundary below if it is unavailable.
 Setup installs the `basaltw` helper and [WSL skills](../agents/agent-skill-catalog.md)
 for each selected coding provider in the Ubuntu account. Codex/OpenCode use
 `~/.agents/skills`, Claude uses `~/.claude/skills` and Antigravity uses
-`~/.gemini/config/skills`. These skills cover Linux workspaces, general project
-workflow, frontend design, and bounded delegation without assuming Debian VM
-services. T3 Code must connect to the intended distribution/account to discover
+`~/.gemini/config/skills`. The Ubuntu catalog includes Linux workspace and
+project adoption guidance plus the shared skills. Run
+[local search](../agents/agent-skills.md#search-local-guidance) in Ubuntu.
+T3 Code must connect to the intended distribution/account to discover
 them; a native Windows provider uses a separate home. Use
 `basaltw agent manifest /absolute/project --json` inside Ubuntu and check the
 active agent's skill list. The manifest's non-CachyOS profile label is generic;

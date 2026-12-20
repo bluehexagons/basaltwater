@@ -41,6 +41,7 @@ class ManagedAgentSkillTests(unittest.TestCase):
             "basaltwater-pull-requests",
             "basaltwater-code-review",
             "basaltwater-catch-up",
+            "basaltwater-docs",
             "basaltwater-project-adoption",
             "basaltwater-frontend-design",
             "basaltwater-agent-operations",

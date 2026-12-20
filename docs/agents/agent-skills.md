@@ -3,6 +3,59 @@
 [Find a skill by task and platform](agent-skill-catalog.md). For routine edits
 start with the [project workflow](../../common/agent_skills/basaltwater-project-development/SKILL.md).
 
+Describe the outcome in your own words. “What’s left on this branch?” can
+lead to [catch-up](../../common/agent_skills/basaltwater-catch-up/SKILL.md).
+“Review the retry fix” calls for [code review](../../common/agent_skills/basaltwater-code-review/SKILL.md).
+“Watch this PR until it’s ready” uses [PR monitoring](../../common/agent_skills/basaltwater-pull-requests/references/monitoring.md).
+No special syntax is required. An explicit selection can help diagnose a
+missing skill or disambiguate overlapping descriptions.
+
+## Search local guidance
+
+For a known task follow the skill's links. If the owner is unclear, the
+[docs skill](../../common/agent_skills/basaltwater-docs/SKILL.md) ranks matching
+sections by keyword coverage, rarity and headings. Use a few specific terms.
+Open the returned path at the given lines and check the owning skill for
+prerequisites. Results can match just part of the query.
+
+From a Basaltwater checkout, search the skill sources, operator docs or both.
+
+```bash
+python3 common/agent_skills/basaltwater-docs/scripts/search.py "review threads"
+python3 common/agent_skills/basaltwater-docs/scripts/search.py --scope docs "OpenCode override"
+python3 common/agent_skills/basaltwater-docs/scripts/search.py --scope all --json -- --installation-context
+```
+
+From any project, use the provider's installed copy on the execution host.
+For example, with the default Codex or OpenCode catalog on Linux or WSL
+
+```bash
+python3 ~/.agents/skills/basaltwater-docs/scripts/search.py "restart stale session"
+```
+
+On native Windows with Python 3.11+ and the same catalog
+
+```powershell
+python "$HOME/.agents/skills/basaltwater-docs/scripts/search.py" --skill pull-requests "review threads"
+```
+
+Use [the provider's actual catalog](agent-skill-access.md) for Claude Code
+or Antigravity. The installed script searches only managed entrypoints and
+recorded Markdown references in that catalog. No checkout, service, network
+or persistent index is required. Each query indexes the current files in
+memory. A checkout can include procedures for other platforms and plans
+for future work. Check capabilities and the active version separately.
+
+- `--scope skills` is the default. Narrow it with `--skill` and a short or full ID.
+  Use the checkout's script for `docs` (Markdown under `docs/`) and `all`.
+- `--limit` defaults to five (1–20). With `--json` read `items[].path`,
+  one-based inclusive `line` and `end_line`, `heading` and a short `excerpt`.
+  Repeat the query with `--offset` set to `next_offset` until null.
+- `coverage_complete: false` means a source was skipped, for example after
+  interrupted delivery or a changed digest. Check [installation status](agent-skill-access.md).
+  Personal additions without inventories are outside the search. Exit 0 includes
+  an empty match list, 1 means unavailable sources and 2 means invalid input.
+
 ## Access from different sessions
 
 Check the [provider account and loaded session](agent-skill-access.md) on the

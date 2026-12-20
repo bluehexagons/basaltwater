@@ -4,7 +4,7 @@
 [pull requests](../../common/agent_skills/basaltwater-pull-requests/SKILL.md),
 [code review](../../common/agent_skills/basaltwater-code-review/SKILL.md) and
 [catch-up](../../common/agent_skills/basaltwater-catch-up/SKILL.md).
-The six universal skills include interface metadata and support implicit
+Universal skills include interface metadata and support implicit
 selection. [Maintenance and validation](../agents/agent-skill-maintenance.md)
 
 [Theo’s tstack](https://github.com/t3dotgg/tstack/tree/b4260d887cf22bd26617cdf86847138577d46414/skills)

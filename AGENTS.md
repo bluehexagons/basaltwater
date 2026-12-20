@@ -6,6 +6,9 @@ Follow the active session for tools, permissions, browser use and delegation.
 - **Operate** · [Commands and setup](docs/README.md) · [VMs and workstations](docs/agents/README.md)
 - **Delegate or select models** · [Subagent workflows](docs/agents/agent-subagents.md) and the live catalog
 
+For [local documentation search](docs/agents/agent-skills.md#search-local-guidance)
+run `python3 common/agent_skills/basaltwater-docs/scripts/search.py --scope all "KEYWORDS"`.
+
 ## Before editing
 
 Run `git status -sb`. Preserve unrelated changes. Read each target file

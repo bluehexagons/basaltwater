@@ -21,6 +21,7 @@ Keep the original ID after timeout. Reconcile uncertain effects before retrying.
 | [Workspace and memory](../reference/cli-agent-operations.md) | Record account, checkout and revision. Keep the live claim token for todo renewal and completion. |
 | [Diagnostics](../reference/cli-agent-diagnostics.md) | Use the artifact path. For [privileged work](privilege-approvals.md#request-and-approve-an-action) keep request ID and check outcome. Admin status uses `latest.status`. |
 | [Build and delivery](../reference/cli-project-workflows.md) | Use manifest check arguments. Match deployed revision and health target. Pass preparation `id` to upload and `job.id` to run lookup. |
+| [Documentation search](agent-skills.md#search-local-guidance) | Read the section at `items[].path` from `line` through `end_line`. Check `coverage_complete` and pass `next_offset` as `--offset` for more matches. |
 | [Captured output](../../common/agent_skills/basaltwater-project-development/references/tool-output.md) | Pass the `command_summary` path. Capture forwards child status. The bounded reader reports inspection status. |
 
 ## Streams and special cases
