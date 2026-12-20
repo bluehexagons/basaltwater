@@ -13,7 +13,7 @@ from unittest.mock import patch
 from common.agent_steps import install_managed_agent_skills
 from common.t3code_steps import _ensure_t3_agent_skill
 from lib import agent_skill_bundles as bundles
-from lib.agent_cli import _t3_agent_skills_ready
+from lib.t3code_readiness import _t3_agent_skills_ready
 from lib.agent_skill_bundles import install_skill_bundle, remove_skill_bundle
 from lib.config import SetupConfig
 

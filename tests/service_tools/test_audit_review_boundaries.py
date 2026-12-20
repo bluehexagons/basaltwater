@@ -13,7 +13,8 @@ import urllib.error
 
 from game import antistatic_steps as antistatic
 from common import t3code_steps
-from lib import agent_cli
+from lib import t3code_readiness
+from lib.agent_skill_bundles import managed_agent_skill_ready
 
 
 class TestAuditReviewBoundaries(unittest.TestCase):
@@ -45,19 +46,19 @@ class TestAuditReviewBoundaries(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "SKILL.md"
             os.mkfifo(path)
-            self.assertFalse(agent_cli._managed_agent_skill_ready(str(path), os.getuid()))
+            self.assertFalse(managed_agent_skill_ready(str(path), os.getuid()))
 
     def test_t3_probe_uses_loopback_client_and_rejects_redirects(self):
         response = MagicMock()
         response.__enter__.return_value.status = 200
-        with patch.object(agent_cli, "open_loopback", return_value=response) as probe:
-            self.assertTrue(agent_cli._t3_endpoint_reachable(8080))
+        with patch.object(t3code_readiness, "open_loopback", return_value=response) as probe:
+            self.assertTrue(t3code_readiness._t3_endpoint_reachable(8080))
             probe.assert_called_once_with("http://127.0.0.1:8080/", timeout=5)
         for code, expected in ((302, False), (401, False), (503, False)):
-            with patch.object(agent_cli, "open_loopback", side_effect=urllib.error.HTTPError(
+            with patch.object(t3code_readiness, "open_loopback", side_effect=urllib.error.HTTPError(
                 "http://127.0.0.1:8080/", code, "status", {}, None,
             )):
-                self.assertEqual(agent_cli._t3_endpoint_reachable(8080), expected)
+                self.assertEqual(t3code_readiness._t3_endpoint_reachable(8080), expected)
 
     def test_t3_setup_probe_uses_literal_loopback_client(self):
         response = MagicMock()

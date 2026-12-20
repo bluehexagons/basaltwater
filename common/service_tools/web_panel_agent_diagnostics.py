@@ -11,9 +11,10 @@ from typing import Any
 from common.service_tools.web_panel_agent_display import _escape, _time
 from common.service_tools.web_panel_features import PanelFeatures
 from lib.diagnostic_redaction import redact_diagnostic_text as _redact_log_message
-from lib.agent_cli import inspect_agent_tools, inspect_t3code
+from lib.agent_cli import inspect_agent_tools
 from lib.agent_maintenance import inspect_agent_maintenance
 from lib.agent_readiness import load_agent_readiness_record
+from lib.t3code_readiness import inspect_t3code
 
 
 class AgentDiagnostics:
@@ -42,7 +43,7 @@ class AgentDiagnostics:
             features = self._features()
             tools = inspect_agent_tools([name for name in ("codex", "claude", "opencode", "antigravity", "gh")
                                          if name in features.tools], home=self.home)
-            t3 = inspect_t3code(home=self.home, fix=False) if features.t3 else None
+            t3 = inspect_t3code(home=self.home) if features.t3 else None
             record_error = ""
             try:
                 record = load_agent_readiness_record(home=self.home)

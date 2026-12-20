@@ -11,14 +11,14 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from lib import agent_cli
+from lib import t3code_readiness
 from lib.t3code_runtime import t3_service_environment_probe_command
 
 
 class T3ServiceEnvironmentTests(unittest.TestCase):
     def test_missing_env_needs_no_runtime_or_process(self):
-        with tempfile.TemporaryDirectory() as home, patch.object(agent_cli, '_run_check') as run:
-            self.assertEqual(agent_cli._t3_service_environment_ready(
+        with tempfile.TemporaryDirectory() as home, patch.object(t3code_readiness, '_run_check') as run:
+            self.assertEqual(t3code_readiness._t3_service_environment_ready(
                 home, None, None, '127.0.0.1', 3773), (True, ''))
         run.assert_not_called()
 
@@ -29,10 +29,10 @@ class T3ServiceEnvironmentTests(unittest.TestCase):
             path.write_text('TOKEN=fixture-secret\n')
             for conflicts in ([], ['T3CODE_HOST'], ['T3CODE_HOST', 'T3CODE_PORT']):
                 with self.subTest(conflicts=conflicts), \
-                        patch.object(agent_cli, 't3_service_environment_probe_command', return_value=['fixture']), \
-                        patch.object(agent_cli, '_run_check', return_value=subprocess.CompletedProcess(
+                        patch.object(t3code_readiness, 't3_service_environment_probe_command', return_value=['fixture']), \
+                        patch.object(t3code_readiness, '_run_check', return_value=subprocess.CompletedProcess(
                             [], 0, json.dumps({'conflicts': conflicts}), 'fixture-secret')):
-                    ready, warning = agent_cli._t3_service_environment_ready(
+                    ready, warning = t3code_readiness._t3_service_environment_ready(
                         home, None, None, '127.0.0.1', 3773)
                 self.assertEqual(ready, not conflicts)
                 self.assertNotIn('fixture-secret', warning)
@@ -50,14 +50,14 @@ class T3ServiceEnvironmentTests(unittest.TestCase):
             for status, stdout in ((1, 'fixture-secret'), (0, 'fixture-secret'),
                                    (0, '{}'), (0, '{"conflicts":["fixture-secret"]}')):
                 with self.subTest(status=status, stdout=stdout), \
-                        patch.object(agent_cli, 't3_service_environment_probe_command', return_value=['fixture']), \
-                        patch.object(agent_cli, '_run_check', return_value=
+                        patch.object(t3code_readiness, 't3_service_environment_probe_command', return_value=['fixture']), \
+                        patch.object(t3code_readiness, '_run_check', return_value=
                                      subprocess.CompletedProcess([], status, stdout, 'fixture-secret')):
-                    result = agent_cli._t3_service_environment_ready(home, None, None, '127.0.0.1', 3773)
+                    result = t3code_readiness._t3_service_environment_ready(home, None, None, '127.0.0.1', 3773)
                 self.assertFalse(result[0])
                 self.assertNotIn('fixture-secret', result[1])
-            with patch.object(agent_cli, '_run_check') as run:
-                self.assertFalse(agent_cli._t3_service_environment_ready(
+            with patch.object(t3code_readiness, '_run_check') as run:
+                self.assertFalse(t3code_readiness._t3_service_environment_ready(
                     home, None, None, '127.0.0.1', 3773)[0])
             run.assert_not_called()
             self.assertEqual(path.read_text(), 'TOKEN=fixture-secret\n')

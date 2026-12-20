@@ -17,7 +17,7 @@ import unittest
 import urllib.error
 from unittest.mock import MagicMock, patch
 
-from lib import agent_cli
+from lib import agent_cli, t3code_readiness
 from lib.agent_readiness import build_agent_readiness_record
 from lib.local_http import open_loopback
 from lib.t3code_runtime import t3_native_probe_command
@@ -28,10 +28,10 @@ class T3ReadinessTests(unittest.TestCase):
     def setUp(self):
         for name in ('_run_check', 'subprocess.run', 'open_loopback'):
             self.enterContext(patch(
-                'lib.agent_cli.' + name,
+                'lib.t3code_readiness.' + name,
                 side_effect=AssertionError('Unexpected system or network call: ' + name),
             ))
-        self.running_version = self.enterContext(patch.object(agent_cli, 'read_t3_running_version', return_value=None))
+        self.running_version = self.enterContext(patch.object(t3code_readiness, 'read_t3_running_version', return_value=None))
 
     def test_host_inventory_counts_scratch_files_without_following_symlinks(self):
         with tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory() as outside:
@@ -59,8 +59,8 @@ class T3ReadinessTests(unittest.TestCase):
             self.assertEqual(command[2:], [str(binary), "--version"])
 
             completed = subprocess.CompletedProcess([], 0, "", "")
-            with patch.object(agent_cli, "_run_check", return_value=completed) as run:
-                self.assertTrue(agent_cli._t3_native_runtime_healthy(None, str(binary), {}))
+            with patch.object(t3code_readiness, "_run_check", return_value=completed) as run:
+                self.assertTrue(t3code_readiness._t3_native_runtime_healthy(None, str(binary), {}))
             self.assertEqual(run.call_args.args[0], command)
             with patch.object(t3code_steps, "_run_as_login_user", return_value=completed) as run:
                 self.assertTrue(t3code_steps._t3_native_runtime_healthy(
@@ -86,9 +86,9 @@ class T3ReadinessTests(unittest.TestCase):
             binary = Path(home, "versions", "0.0.45", "t3")
             binary.parent.mkdir(parents=True)
             binary.write_text("fixture")
-            with patch.object(agent_cli, "_run_check") as doctor_run, \
+            with patch.object(t3code_readiness, "_run_check") as doctor_run, \
                     patch.object(t3code_steps, "_run_as_login_user") as setup_run:
-                self.assertFalse(agent_cli._repair_t3_native_runtime("/fake/node", str(binary), {}))
+                self.assertFalse(t3code_readiness._repair_t3_native_runtime("/fake/node", str(binary), {}))
                 with self.assertRaisesRegex(RuntimeError, "restore the matching"):
                     t3code_steps._rebuild_t3_native_runtime("agent", home, "/fake", str(binary))
             doctor_run.assert_not_called()
@@ -117,7 +117,7 @@ class T3ReadinessTests(unittest.TestCase):
                                 self.assertEqual(repair_path.split(os.pathsep)[0], str(node_bin))
                                 self.assertEqual(shutil.which('node', path=repair_path), node)
                                 self.assertEqual(repair_path.split(os.pathsep)[1:],
-                                                 original.get('PATH', agent_cli._UPDATE_SYSTEM_PATH).split(os.pathsep))
+                                                 original.get('PATH', t3code_readiness._UPDATE_SYSTEM_PATH).split(os.pathsep))
                                 self.assertEqual(kwargs['cwd'], str(binary.parents[3]))
                                 self.assertEqual(kwargs['timeout'], 300)
                                 return subprocess.CompletedProcess(command, 0, '', '')
@@ -126,8 +126,8 @@ class T3ReadinessTests(unittest.TestCase):
                             self.assertEqual(kwargs['environment'], original)
                             return subprocess.CompletedProcess(command, probe_status, '', '')
 
-                        with patch.object(agent_cli, '_run_check', side_effect=run) as runner:
-                            self.assertEqual(agent_cli._repair_t3_native_runtime(node, str(binary), environment),
+                        with patch.object(t3code_readiness, '_run_check', side_effect=run) as runner:
+                            self.assertEqual(t3code_readiness._repair_t3_native_runtime(node, str(binary), environment),
                                              probe_status == 0)
                         self.assertEqual(runner.call_count, 2)
                         self.assertEqual(environment, original)
@@ -138,28 +138,28 @@ class T3ReadinessTests(unittest.TestCase):
             ('localhost', '127.0.0.1'), ('LOCALHOST', '127.0.0.1'),
             ('::1', '[::1]'), ('[::1]', '[::1]'), ('::', '[::1]'), ('[::]', '[::1]'),
         ):
-            with self.subTest(host=host), patch.object(agent_cli, 'open_loopback') as opener:
+            with self.subTest(host=host), patch.object(t3code_readiness, 'open_loopback') as opener:
                 opener.return_value.__enter__.return_value.status = 200
-                self.assertTrue(agent_cli._t3_endpoint_reachable(3773, host=host, timeout=2))
+                self.assertTrue(t3code_readiness._t3_endpoint_reachable(3773, host=host, timeout=2))
                 opener.assert_called_once_with(f'http://{url_host}:3773/', timeout=2)
 
     def test_endpoint_requires_http_200_and_rejects_http_errors(self):
         for status in (200, 201, 204, 302, 401, 404, 429, 500):
-            with self.subTest(status=status), patch.object(agent_cli, 'open_loopback') as opener:
+            with self.subTest(status=status), patch.object(t3code_readiness, 'open_loopback') as opener:
                 opener.return_value.__enter__.return_value.status = status
-                self.assertEqual(agent_cli._t3_endpoint_reachable(3773), status == 200)
+                self.assertEqual(t3code_readiness._t3_endpoint_reachable(3773), status == 200)
         for status in (302, 401, 404, 429, 500):
             error = urllib.error.HTTPError('http://127.0.0.1:3773/', status, 'fixture', {}, None)
-            with self.subTest(error=status), patch.object(agent_cli, 'open_loopback', side_effect=error):
-                self.assertFalse(agent_cli._t3_endpoint_reachable(3773))
+            with self.subTest(error=status), patch.object(t3code_readiness, 'open_loopback', side_effect=error):
+                self.assertFalse(t3code_readiness._t3_endpoint_reachable(3773))
 
     def test_endpoint_keeps_literal_loopback_transport_restriction(self):
-        with patch.object(agent_cli, 'open_loopback', wraps=open_loopback), \
+        with patch.object(t3code_readiness, 'open_loopback', wraps=open_loopback), \
                 patch('urllib.request.build_opener') as opener:
             for host in ('192.0.2.10', 'example.com', '127.0.0.1/path'):
                 with self.subTest(host=host):
-                    self.assertFalse(agent_cli._t3_endpoint_reachable(3773, host=host))
-            self.assertFalse(agent_cli._t3_endpoint_reachable(None))
+                    self.assertFalse(t3code_readiness._t3_endpoint_reachable(3773, host=host))
+            self.assertFalse(t3code_readiness._t3_endpoint_reachable(None))
         opener.assert_not_called()
 
     def test_localhost_families_share_one_probe_timeout(self):
@@ -178,9 +178,9 @@ class T3ReadinessTests(unittest.TestCase):
                     self.assertEqual(kwargs['timeout'], 2)
                     return response
 
-                with patch.object(agent_cli, 'time', SimpleNamespace(monotonic=lambda: elapsed[0])), \
-                        patch.object(agent_cli, 'open_loopback', side_effect=respond) as opener:
-                    self.assertEqual(agent_cli._t3_endpoint_reachable(3773, host='localhost', timeout=3),
+                with patch.object(t3code_readiness, 'time', SimpleNamespace(monotonic=lambda: elapsed[0])), \
+                        patch.object(t3code_readiness, 'open_loopback', side_effect=respond) as opener:
+                    self.assertEqual(t3code_readiness._t3_endpoint_reachable(3773, host='localhost', timeout=3),
                                      expected_calls == 2)
                 self.assertEqual(opener.call_count, expected_calls)
 
@@ -196,22 +196,22 @@ class T3ReadinessTests(unittest.TestCase):
                 json.dumps({"protocol": 3, "activeVersion": "0.0.44"})
             )
 
-            self.assertEqual(agent_cli._t3_active_binary(home), str(binary))
+            self.assertEqual(t3code_readiness._t3_active_binary(home), str(binary))
 
             (runtime / "service-state.json").write_text(
                 json.dumps({"protocol": 4, "activeVersion": "0.0.44"})
             )
-            self.assertEqual(agent_cli._t3_active_binary(home), str(binary))
+            self.assertEqual(t3code_readiness._t3_active_binary(home), str(binary))
 
             (runtime / "service-state.json").write_text(
                 json.dumps({"protocol": 1, "activeVersion": "0.0.44"})
             )
-            self.assertIsNone(agent_cli._t3_active_binary(home))
+            self.assertIsNone(t3code_readiness._t3_active_binary(home))
 
             (runtime / "service-state.json").write_text(
                 json.dumps({"protocol": True, "activeVersion": "0.0.44"})
             )
-            self.assertIsNone(agent_cli._t3_active_binary(home))
+            self.assertIsNone(t3code_readiness._t3_active_binary(home))
 
     def inspect(self, *, gh=True, endpoint=True, fix=False, native=True, standalone=False,
                 wait_for_startup=False, initial_service_status=0, bind_host=None, check_connect=False,
@@ -263,15 +263,14 @@ class T3ReadinessTests(unittest.TestCase):
                 ('_t3_native_runtime_healthy', native),
                 ('_tool_version', 't3 fixture'),
             ):
-                stack.enter_context(patch.object(agent_cli, name, return_value=value))
+                stack.enter_context(patch.object(t3code_readiness, name, return_value=value))
             if endpoint is not None:
-                stack.enter_context(patch.object(agent_cli, '_t3_endpoint_reachable', return_value=endpoint))
-            stack.enter_context(patch.object(agent_cli, '_tool_path', side_effect=lambda tool, _home:
+                stack.enter_context(patch.object(t3code_readiness, '_t3_endpoint_reachable', return_value=endpoint))
+            stack.enter_context(patch.object(t3code_readiness, '_tool_path', side_effect=lambda tool, _home:
                                             '/fake/' + tool if tool == 'git' or (tool == 'gh' and gh) else None))
-            stack.enter_context(patch.object(agent_cli, '_run_check', side_effect=run))
-            result = agent_cli.inspect_t3code(
-                home, fix=fix, wait_for_startup=wait_for_startup, check_connect=check_connect,
-            )
+            stack.enter_context(patch.object(t3code_readiness, '_run_check', side_effect=run))
+            check_t3 = t3code_readiness.repair_t3code if fix else t3code_readiness.inspect_t3code
+            result = check_t3(home, wait_for_startup=wait_for_startup, check_connect=check_connect)
             if legacy_state:
                 self.assertEqual(legacy.read_bytes(), b'retained fixture')
                 self.assertFalse(legacy.with_name('statev2.sqlite').exists())
@@ -298,8 +297,8 @@ class T3ReadinessTests(unittest.TestCase):
                         self.assertEqual(url, f'http://{url_host}:3773/')
                         return response
 
-                    with patch.object(agent_cli, 'open_loopback', side_effect=respond) as opener, \
-                            patch.object(agent_cli, 'time', SimpleNamespace(
+                    with patch.object(t3code_readiness, 'open_loopback', side_effect=respond) as opener, \
+                            patch.object(t3code_readiness, 'time', SimpleNamespace(
                                 monotonic=lambda: elapsed[0], sleep=sleep)):
                         response = MagicMock()
                         response.__enter__.return_value.status = 200
@@ -323,9 +322,9 @@ class T3ReadinessTests(unittest.TestCase):
                     def sleep(seconds):
                         elapsed[0] += seconds
 
-                    with patch.object(agent_cli, 'open_loopback') as opener, \
-                            patch.object(agent_cli, '_T3_STARTUP_WAIT_SECONDS', 3), \
-                            patch.object(agent_cli, 'time', SimpleNamespace(
+                    with patch.object(t3code_readiness, 'open_loopback') as opener, \
+                            patch.object(t3code_readiness, 'T3_STARTUP_WAIT_SECONDS', 3), \
+                            patch.object(t3code_readiness, 'time', SimpleNamespace(
                                 monotonic=lambda: elapsed[0], sleep=sleep)):
                         if raises:
                             opener.side_effect = urllib.error.HTTPError(
@@ -373,9 +372,9 @@ class T3ReadinessTests(unittest.TestCase):
             (False, True, True), (True, True, False),
         ):
             with self.subTest(fix=fix, wait=wait, native=native), \
-                    patch.object(agent_cli, '_t3_service_environment_ready', return_value=(
+                    patch.object(t3code_readiness, '_t3_service_environment_ready', return_value=(
                         False, 'T3 service.env overrides managed T3CODE_HOST')) as probe, \
-                    patch.object(agent_cli, '_wait_for_t3_startup') as startup:
+                    patch.object(t3code_readiness, '_wait_for_t3_startup') as startup:
                 result, record, commands = self.inspect(
                     fix=fix, wait_for_startup=wait, native=native, initial_service_status=3)
             probe.assert_called_once()
@@ -399,10 +398,10 @@ class T3ReadinessTests(unittest.TestCase):
 
     def test_doctor_reports_legacy_state_without_enabling_repairing_or_starting_t3(self):
         with (
-            patch.object(agent_cli, '_t3_service_enabled', return_value=False),
-            patch.object(agent_cli.subprocess, 'run') as stop,
-            patch.object(agent_cli, '_repair_t3_native_runtime') as repair,
-            patch.object(agent_cli, '_wait_for_t3_startup') as wait,
+            patch.object(t3code_readiness, '_t3_service_enabled', return_value=False),
+            patch.object(t3code_readiness.subprocess, 'run') as stop,
+            patch.object(t3code_readiness, '_repair_t3_native_runtime') as repair,
+            patch.object(t3code_readiness, '_wait_for_t3_startup') as wait,
         ):
             result, record, commands = self.inspect(
                 fix=True, native=False, wait_for_startup=True, initial_service_status=3, legacy_state=True,
@@ -443,10 +442,10 @@ class T3ReadinessTests(unittest.TestCase):
             (OSError('stop unavailable'), 'stop unavailable'),
         ):
             with self.subTest(diagnostic=diagnostic), \
-                    patch.object(agent_cli.subprocess, 'run',
+                    patch.object(t3code_readiness.subprocess, 'run',
                                  **({'side_effect': outcome} if isinstance(outcome, Exception)
                                     else {'return_value': outcome})) as stop, \
-                    patch.object(agent_cli, '_repair_t3_native_runtime', return_value=True) as repair:
+                    patch.object(t3code_readiness, '_repair_t3_native_runtime', return_value=True) as repair:
                 result, _, commands = self.inspect(fix=True, native=False, endpoint=True,
                                                    initial_service_status=initial_service_status)
             repair.assert_not_called()
@@ -466,9 +465,9 @@ class T3ReadinessTests(unittest.TestCase):
     def test_successful_stop_allows_native_repair_and_one_restart(self):
         for initial_service_status in (0, 3):
             with self.subTest(initial_service_status=initial_service_status), \
-                    patch.object(agent_cli.subprocess, 'run', return_value=
+                    patch.object(t3code_readiness.subprocess, 'run', return_value=
                                  subprocess.CompletedProcess([], 0, '', '')) as stop, \
-                    patch.object(agent_cli, '_repair_t3_native_runtime', return_value=True) as repair:
+                    patch.object(t3code_readiness, '_repair_t3_native_runtime', return_value=True) as repair:
                 result, _, commands = self.inspect(fix=True, native=False,
                                                    initial_service_status=initial_service_status)
             stop.assert_called_once()
@@ -477,17 +476,24 @@ class T3ReadinessTests(unittest.TestCase):
             self.assertIn('rebuilt T3 Code native runtime', result['fixes'])
             self.assertEqual(sum('restart' in command for command in commands), 1)
 
-    def test_wait_flag_reaches_local_inspection_without_repairs(self):
+    def test_doctor_uses_repair_entry_point_only_with_fix(self):
         result, _, _ = self.inspect()
         parser = argparse.ArgumentParser()
         agent_cli.add_agent_subparser(parser.add_subparsers(dest='command'))
-        args = parser.parse_args(['agent', 'doctor', '--wait-for-t3-startup', '--json'])
-        with patch.object(agent_cli, 'inspect_t3code', return_value=result) as inspect, \
-                patch.object(agent_cli, 'inspect_agent_tools', return_value=[]), \
-                redirect_stdout(io.StringIO()) as output:
-            self.assertEqual(agent_cli.run_agent_command(args), 0)
-        inspect.assert_called_once_with(fix=False, wait_for_startup=True, check_connect=False)
-        self.assertEqual(json.loads(output.getvalue())["capabilities"], [result])
+        for flags in ([], ['--fix']):
+            with self.subTest(flags=flags):
+                args = parser.parse_args(['agent', 'doctor', '--wait-for-t3-startup', '--json', *flags])
+                with (
+                    patch.object(agent_cli, 'inspect_t3code', return_value=result) as inspect,
+                    patch.object(agent_cli, 'repair_t3code', return_value=result) as repair,
+                    patch.object(agent_cli, 'inspect_agent_tools', return_value=[]),
+                    redirect_stdout(io.StringIO()) as output,
+                ):
+                    self.assertEqual(agent_cli.run_agent_command(args), 0)
+                called, unused = (repair, inspect) if flags else (inspect, repair)
+                called.assert_called_once_with(wait_for_startup=True, check_connect=False)
+                unused.assert_not_called()
+                self.assertEqual(json.loads(output.getvalue())["capabilities"], [result])
 
     def test_repeated_sleep_denials_are_redacted_and_advisory(self):
         self.running_version.return_value = '0.0.45'
@@ -510,7 +516,7 @@ class T3ReadinessTests(unittest.TestCase):
     def test_connect_flag_is_live_and_advisory(self):
         connect = {'status': 'unreachable', 'cause': 'dns_failed'}
         self.running_version.return_value = '0.0.45'
-        with patch.object(agent_cli, 'inspect_t3_connect', return_value=connect) as probe:
+        with patch.object(t3code_readiness, 'inspect_t3_connect', return_value=connect) as probe:
             regular, _, _ = self.inspect(standalone=True)
             probe.assert_not_called()
             result, record, _ = self.inspect(standalone=True, check_connect=True)
@@ -527,7 +533,7 @@ class T3ReadinessTests(unittest.TestCase):
                 patch.object(agent_cli, 'inspect_agent_tools', return_value=[]) as tools, \
                 redirect_stdout(io.StringIO()) as output:
             self.assertEqual(agent_cli.run_agent_command(args), 0)
-        inspect.assert_called_once_with(fix=False, wait_for_startup=False, check_connect=True)
+        inspect.assert_called_once_with(wait_for_startup=False, check_connect=True)
         tools.assert_called_once_with([])
         self.assertIn('T3 Connect: unreachable (dns failed)', output.getvalue())
 
@@ -545,7 +551,7 @@ class T3ReadinessTests(unittest.TestCase):
     def test_connect_does_not_open_an_offline_or_mismatched_database(self):
         for endpoint, version in ((False, None), (True, None), (True, '0.0.44')):
             with self.subTest(endpoint=endpoint, version=version), \
-                    patch.object(agent_cli, 'inspect_t3_connect') as probe:
+                    patch.object(t3code_readiness, 'inspect_t3_connect') as probe:
                 self.running_version.return_value = version
                 result, record, _ = self.inspect(standalone=True, endpoint=endpoint, check_connect=True)
                 probe.assert_not_called()
@@ -577,7 +583,7 @@ class T3ReadinessTests(unittest.TestCase):
         self.running_version.assert_not_called()
 
     def test_unstable_startup_fails_even_when_last_endpoint_probe_answered(self):
-        with patch.object(agent_cli, '_wait_for_t3_startup', return_value=(True, True, 'startup deadline exceeded')):
+        with patch.object(t3code_readiness, '_wait_for_t3_startup', return_value=(True, True, 'startup deadline exceeded')):
             result, record, commands = self.inspect(wait_for_startup=True)
         self.assertFalse(result['healthy'])
         self.assertFalse(record['healthy'])
@@ -633,13 +639,13 @@ class T3StartupWaitTests(unittest.TestCase):
     def setUp(self):
         for name in ('_run_check', 'subprocess.run', 'open_loopback'):
             self.enterContext(patch(
-                'lib.agent_cli.' + name,
+                'lib.t3code_readiness.' + name,
                 side_effect=AssertionError('Unexpected system or network call: ' + name),
             ))
         self.elapsed = 0.0
         self.environment = {'XDG_RUNTIME_DIR': '/fake/runtime'}
         # Replace the owning module's clock; never change other modules' timers.
-        self.enterContext(patch.object(agent_cli, 'time', SimpleNamespace(
+        self.enterContext(patch.object(t3code_readiness, 'time', SimpleNamespace(
             monotonic=lambda: self.elapsed, sleep=self.advance)))
         self.commands = []
 
@@ -657,9 +663,9 @@ class T3StartupWaitTests(unittest.TestCase):
             self.assertEqual(kwargs['environment'], self.environment)
             return self.state()
 
-        with patch.object(agent_cli, '_run_check', side_effect=run), \
-                patch.object(agent_cli, '_t3_endpoint_reachable', side_effect=[False, False, True, True, True]) as endpoint:
-            result = agent_cli._wait_for_t3_startup(3773, self.environment)
+        with patch.object(t3code_readiness, '_run_check', side_effect=run), \
+                patch.object(t3code_readiness, '_t3_endpoint_reachable', side_effect=[False, False, True, True, True]) as endpoint:
+            result = t3code_readiness._wait_for_t3_startup(3773, self.environment)
         self.assertEqual(result, (True, True, ''))
         self.assertEqual(endpoint.call_count, 5)
         self.assertEqual(self.elapsed, 4)
@@ -674,35 +680,35 @@ class T3StartupWaitTests(unittest.TestCase):
         ):
             with self.subTest(invocations=invocations):
                 self.elapsed = 0
-                with patch.object(agent_cli, '_run_check', side_effect=[self.state(value) for value in invocations]), \
-                        patch.object(agent_cli, '_t3_endpoint_reachable', return_value=True):
-                    self.assertEqual(agent_cli._wait_for_t3_startup(3773, self.environment), (True, True, ''))
+                with patch.object(t3code_readiness, '_run_check', side_effect=[self.state(value) for value in invocations]), \
+                        patch.object(t3code_readiness, '_t3_endpoint_reachable', return_value=True):
+                    self.assertEqual(t3code_readiness._wait_for_t3_startup(3773, self.environment), (True, True, ''))
                 self.assertEqual(self.elapsed, elapsed)
 
     def test_failed_or_missing_service_fails_early_without_endpoint_probe(self):
         for state in (self.state(active='failed'), self.state(loaded='not-found')):
             with self.subTest(state=state.stdout), \
-                    patch.object(agent_cli, '_run_check', return_value=state), \
-                    patch.object(agent_cli, '_t3_endpoint_reachable') as endpoint:
-                result = agent_cli._wait_for_t3_startup(3773, self.environment)
+                    patch.object(t3code_readiness, '_run_check', return_value=state), \
+                    patch.object(t3code_readiness, '_t3_endpoint_reachable') as endpoint:
+                result = t3code_readiness._wait_for_t3_startup(3773, self.environment)
             self.assertIn('failed or missing', result[2])
             endpoint.assert_not_called()
             self.assertEqual(self.elapsed, 0)
 
     def test_process_failure_during_endpoint_probe_is_not_success(self):
-        with patch.object(agent_cli, '_run_check', side_effect=[self.state(), self.state(active='failed')]), \
-                patch.object(agent_cli, '_t3_endpoint_reachable', return_value=True):
-            active, endpoint, failure = agent_cli._wait_for_t3_startup(3773, self.environment)
+        with patch.object(t3code_readiness, '_run_check', side_effect=[self.state(), self.state(active='failed')]), \
+                patch.object(t3code_readiness, '_t3_endpoint_reachable', return_value=True):
+            active, endpoint, failure = t3code_readiness._wait_for_t3_startup(3773, self.environment)
         self.assertFalse(active)
         self.assertTrue(endpoint)
         self.assertIn('failed service', failure)
         self.assertEqual(self.elapsed, 0)
 
     def test_permanently_unready_endpoint_exhausts_one_deadline(self):
-        with patch.object(agent_cli, '_T3_STARTUP_WAIT_SECONDS', 3), \
-                patch.object(agent_cli, '_run_check', return_value=self.state()) as run, \
-                patch.object(agent_cli, '_t3_endpoint_reachable', return_value=False) as endpoint:
-            result = agent_cli._wait_for_t3_startup(3773, self.environment)
+        with patch.object(t3code_readiness, 'T3_STARTUP_WAIT_SECONDS', 3), \
+                patch.object(t3code_readiness, '_run_check', return_value=self.state()) as run, \
+                patch.object(t3code_readiness, '_t3_endpoint_reachable', return_value=False) as endpoint:
+            result = t3code_readiness._wait_for_t3_startup(3773, self.environment)
         self.assertEqual(self.elapsed, 3)
         self.assertEqual(endpoint.call_count, 3)
         self.assertEqual(run.call_count, 3)
@@ -721,12 +727,12 @@ class T3StartupWaitTests(unittest.TestCase):
             self.advance(kwargs['timeout'])
             return False
 
-        with patch.object(agent_cli, '_T3_STARTUP_WAIT_SECONDS', 3), \
-                patch.object(agent_cli, '_T3_STARTUP_PROGRESS_SECONDS', 1), \
-                patch.object(agent_cli, '_run_check', side_effect=run), \
-                patch.object(agent_cli, '_t3_endpoint_reachable', side_effect=endpoint), \
+        with patch.object(t3code_readiness, 'T3_STARTUP_WAIT_SECONDS', 3), \
+                patch.object(t3code_readiness, '_T3_STARTUP_PROGRESS_SECONDS', 1), \
+                patch.object(t3code_readiness, '_run_check', side_effect=run), \
+                patch.object(t3code_readiness, '_t3_endpoint_reachable', side_effect=endpoint), \
                 redirect_stderr(io.StringIO()) as error, redirect_stdout(io.StringIO()) as output:
-            result = agent_cli._wait_for_t3_startup(3773, self.environment)
+            result = t3code_readiness._wait_for_t3_startup(3773, self.environment)
         self.assertEqual(self.elapsed, 3)
         self.assertEqual(probe_timeouts, [3, 2.25])
         self.assertIn('within 3 seconds', result[2])
@@ -738,10 +744,10 @@ class T3StartupWaitTests(unittest.TestCase):
             self.advance(kwargs['timeout'])
             return True
 
-        with patch.object(agent_cli, '_T3_STARTUP_WAIT_SECONDS', 2), \
-                patch.object(agent_cli, '_run_check', return_value=self.state()) as run, \
-                patch.object(agent_cli, '_t3_endpoint_reachable', side_effect=endpoint):
-            result = agent_cli._wait_for_t3_startup(3773, self.environment)
+        with patch.object(t3code_readiness, 'T3_STARTUP_WAIT_SECONDS', 2), \
+                patch.object(t3code_readiness, '_run_check', return_value=self.state()) as run, \
+                patch.object(t3code_readiness, '_t3_endpoint_reachable', side_effect=endpoint):
+            result = t3code_readiness._wait_for_t3_startup(3773, self.environment)
         self.assertTrue(result[2])
         self.assertEqual(self.elapsed, 2)
         run.assert_called_once()

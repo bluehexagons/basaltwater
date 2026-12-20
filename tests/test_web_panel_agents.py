@@ -1758,7 +1758,7 @@ class AgentScreenTest(unittest.TestCase):
             )))
             self.state.agent_diagnostics._collect()
         self.assertEqual([call.args[0] for call in tools_check.call_args_list], [["codex"], ["codex"], ["codex", "gh"]])
-        t3_check.assert_called_once_with(home=self.temporary.name, fix=False)
+        t3_check.assert_called_once_with(home=self.temporary.name)
 
     def test_state_diagnostics_resolve_features_again_after_selection_changes(self) -> None:
         state = panel.WebPanelState(self.state.manifest, agent_home=self.temporary.name)
@@ -1777,7 +1777,7 @@ class AgentScreenTest(unittest.TestCase):
             state.agent_diagnostics._collect()
         self.assertEqual(discover.call_count, 2)
         self.assertEqual([call.args[0] for call in inspect_tools.call_args_list], [["codex", "gh"], ["codex"]])
-        inspect_t3.assert_called_once_with(home=self.temporary.name, fix=False)
+        inspect_t3.assert_called_once_with(home=self.temporary.name)
         self.assertIsNone(state.agent_diagnostics.snapshot()["t3"])
 
 

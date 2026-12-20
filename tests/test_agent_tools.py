@@ -44,17 +44,15 @@ from lib.agent_auth import (
 from lib.agent_credentials import inspect_codex_auth_payload
 from lib.remote_utils import CommandTimeoutError
 from lib.agent_cli import (
-    _repair_t3_native_runtime,
-    _t3_port,
     _tool_path,
     add_agent_subparser,
     inspect_agent_tools,
-    inspect_t3code,
     run_agent_command,
     update_agent_tools,
 )
 from lib.agent_cli import _download_codex_installer, _invoke_agent_update
 from lib.config import SetupConfig
+from lib.t3code_readiness import _repair_t3_native_runtime, _t3_port, inspect_t3code, repair_t3code
 
 
 def _test_jwt(claims: dict[str, object]) -> str:
@@ -693,10 +691,10 @@ class TestAgentDoctor(unittest.TestCase):
                 file_obj.write('#!/bin/sh\n')
             os.chmod(wrapper, 0o755)
             with (
-                patch('lib.agent_cli._tool_path', side_effect=lambda tool, _home: t3_binary if tool == 't3' else None),
-                patch('lib.agent_cli._run_check', return_value=type('Completed', (), {'returncode': 1, 'stdout': '', 'stderr': ''})()),
-                patch('lib.agent_cli._t3_endpoint_reachable', return_value=False),
-                patch('lib.agent_cli._tool_version', return_value='t3 fixture'),
+                patch('lib.t3code_readiness._tool_path', side_effect=lambda tool, _home: t3_binary if tool == 't3' else None),
+                patch('lib.t3code_readiness._run_check', return_value=type('Completed', (), {'returncode': 1, 'stdout': '', 'stderr': ''})()),
+                patch('lib.t3code_readiness._t3_endpoint_reachable', return_value=False),
+                patch('lib.t3code_readiness._tool_version', return_value='t3 fixture'),
             ):
                 result = inspect_t3code(home)
 
@@ -714,8 +712,8 @@ class TestAgentDoctor(unittest.TestCase):
         )()
         with (
             tempfile.TemporaryDirectory() as home,
-            patch('lib.agent_cli._run_check', return_value=completed) as run_check,
-            patch('lib.agent_cli._t3_endpoint_reachable', return_value=False),
+            patch('lib.t3code_readiness._run_check', return_value=completed) as run_check,
+            patch('lib.t3code_readiness._t3_endpoint_reachable', return_value=False),
         ):
             inspect_t3code(home)
 
@@ -756,16 +754,16 @@ class TestAgentDoctor(unittest.TestCase):
 
         with (
             tempfile.TemporaryDirectory() as home,
-            patch('lib.agent_cli._t3_active_binary', return_value='/tmp/t3'),
-            patch('lib.agent_cli._t3_node_binary', return_value='/usr/bin/node'),
-            patch('lib.agent_cli._t3_native_runtime_healthy', return_value=True),
-            patch('lib.agent_cli._tool_path', return_value=None),
-            patch('lib.agent_cli._run_check', side_effect=run_check),
-            patch('lib.agent_cli._t3_endpoint_reachable', return_value=True),
-            patch('lib.agent_cli.read_t3_running_version', return_value=None),
-            patch('lib.agent_cli._tool_version', return_value='t3 v0.0.35'),
+            patch('lib.t3code_readiness._t3_active_binary', return_value='/tmp/t3'),
+            patch('lib.t3code_readiness._t3_node_binary', return_value='/usr/bin/node'),
+            patch('lib.t3code_readiness._t3_native_runtime_healthy', return_value=True),
+            patch('lib.t3code_readiness._tool_path', return_value=None),
+            patch('lib.t3code_readiness._run_check', side_effect=run_check),
+            patch('lib.t3code_readiness._t3_endpoint_reachable', return_value=True),
+            patch('lib.t3code_readiness.read_t3_running_version', return_value=None),
+            patch('lib.t3code_readiness._tool_version', return_value='t3 v0.0.35'),
         ):
-            result = inspect_t3code(home, fix=True)
+            result = repair_t3code(home)
 
         self.assertTrue(result['checks']['service_enabled'])
         self.assertIn('enabled T3 Code service at boot', result['fixes'])
@@ -838,24 +836,24 @@ class TestAgentDoctor(unittest.TestCase):
                 )()
 
             with (
-                patch('lib.agent_cli._tool_path', return_value=None),
-                patch('lib.agent_cli._run_check', side_effect=run_check),
+                patch('lib.t3code_readiness._tool_path', return_value=None),
+                patch('lib.t3code_readiness._run_check', side_effect=run_check),
                 patch(
-                    'lib.agent_cli.subprocess.run', side_effect=run_check,
+                    'lib.t3code_readiness.subprocess.run', side_effect=run_check,
                 ) as stop,
                 patch(
-                    'lib.agent_cli._t3_native_runtime_healthy',
+                    'lib.t3code_readiness._t3_native_runtime_healthy',
                     return_value=False,
                 ),
                 patch(
-                    'lib.agent_cli._repair_t3_native_runtime',
+                    'lib.t3code_readiness._repair_t3_native_runtime',
                     return_value=True,
                 ) as repair,
-                patch('lib.agent_cli._t3_endpoint_reachable', return_value=True),
-                patch('lib.agent_cli.read_t3_running_version', return_value=None),
-                patch('lib.agent_cli._tool_version', return_value='t3 v0.0.35'),
+                patch('lib.t3code_readiness._t3_endpoint_reachable', return_value=True),
+                patch('lib.t3code_readiness.read_t3_running_version', return_value=None),
+                patch('lib.t3code_readiness._tool_version', return_value='t3 v0.0.35'),
             ):
-                result = inspect_t3code(home, fix=True)
+                result = repair_t3code(home)
 
         stop.assert_called_once()
         self.assertEqual(
@@ -909,7 +907,7 @@ class TestAgentDoctor(unittest.TestCase):
                 'npm_config_dangerously_allow_all_scripts': 'true',
                 'NPM_CONFIG_DANGEROUSLY_ALLOW_ALL_SCRIPTS': 'true',
             }
-            with patch('lib.agent_cli._run_check', side_effect=run_check):
+            with patch('lib.t3code_readiness._run_check', side_effect=run_check):
                 self.assertTrue(
                     _repair_t3_native_runtime(
                         os.path.join(node_bin, 'node'),

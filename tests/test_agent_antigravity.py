@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from common import agent_steps, t3code_steps, wsl_steps
-from lib.agent_cli import _t3_agent_skills_ready
+from lib.t3code_readiness import _t3_agent_skills_ready
 from lib.agent_skill_bundles import skill_catalogs
 from lib.antigravity import parse_version, version_tuple
 from lib.config import SetupConfig

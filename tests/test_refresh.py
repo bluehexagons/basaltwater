@@ -1001,7 +1001,7 @@ class DebianT3CompletionTests(unittest.TestCase):
                   {"tool": "claude", "installed": True, "healthy": True, "path": "/private/fixture-secret"},
               ]) as tools,
               patch("lib.agent_cli.inspect_host_readiness", return_value={"capability": "host", "healthy": True}),
-              patch("lib.agent_cli.inspect_t3code", return_value={"capability": "t3code", "healthy": True}) as t3,
+              patch("lib.t3code_readiness.inspect_t3code", return_value={"capability": "t3code", "healthy": True}) as t3,
               patch("lib.agent_readiness.write_agent_readiness_record") as save):
             self.assertEqual(record_readiness(["claude"]), 0)
             tools.assert_called_once_with(["claude"])

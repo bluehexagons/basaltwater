@@ -24,6 +24,7 @@ SKILL_CATALOG_PROVIDERS = (
 SKILL_AGENT_TOOLS = frozenset(tool for _, tools in SKILL_CATALOG_PROVIDERS for tool in tools)
 _INVENTORY = ".basaltwater-files.json"
 _RESOURCE_DIRS = {"references", "scripts", "assets", "agents"}
+_MAX_AGENT_SKILL_BYTES = 256 * 1024
 _MAX_RESOURCE_BYTES = 16 * 1024 * 1024
 
 
@@ -115,6 +116,66 @@ def _read(path: Path, uid: int | None = None) -> bytes | None:
 
 def _digest(content: bytes) -> str:
     return hashlib.sha256(content).hexdigest()
+
+
+def managed_agent_skill_ready(path: str, owner_uid: int) -> bool:
+    """Verify a marked entrypoint and any recorded supporting resources."""
+
+    descriptor = -1
+    try:
+        descriptor = os.open(
+            path,
+            os.O_RDONLY | os.O_CLOEXEC | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0),
+        )
+    except OSError:
+        return False
+    try:
+        metadata = os.fstat(descriptor)
+        if (
+            not stat.S_ISREG(metadata.st_mode)
+            or metadata.st_uid != owner_uid
+            or stat.S_IMODE(metadata.st_mode) & 0o022
+            or metadata.st_size > _MAX_AGENT_SKILL_BYTES
+        ):
+            return False
+        with os.fdopen(descriptor, "rb") as file_obj:
+            descriptor = -1
+            content = file_obj.read(_MAX_AGENT_SKILL_BYTES + 1)
+        return (
+            len(content) <= _MAX_AGENT_SKILL_BYTES
+            and b"managed-by: basaltwater" in content
+            and skill_resources_ready(Path(path).parent, owner_uid)
+        )
+    except OSError:
+        return False
+    finally:
+        if descriptor >= 0:
+            os.close(descriptor)
+
+
+def browser_workflow_skills(
+    home: str,
+    owner_uid: int | None = None,
+    *,
+    catalog: str = ".agents",
+) -> tuple[str, ...]:
+    """Return installed basaltwater-managed browser workflow variants."""
+
+    from common.agent_steps import BROWSER_AGENT_SKILL_NAMES
+
+    if owner_uid is None:
+        try:
+            owner_uid = os.stat(home).st_uid
+        except OSError:
+            return ()
+    return tuple(
+        skill_name
+        for skill_name in BROWSER_AGENT_SKILL_NAMES
+        if managed_agent_skill_ready(
+            os.path.join(home, catalog, "skills", skill_name, "SKILL.md"),
+            owner_uid,
+        )
+    )
 
 
 def skill_resources_ready(directory: Path, uid: int) -> bool:

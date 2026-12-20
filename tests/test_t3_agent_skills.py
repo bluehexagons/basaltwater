@@ -13,7 +13,7 @@ from common.t3code_steps import (
     T3_AGENT_SKILL_NAMES,
     _ensure_t3_agent_skill,
 )
-from lib.agent_cli import _t3_agent_skills_ready
+from lib.t3code_readiness import _t3_agent_skills_ready
 from lib.config import SetupConfig
 from lib.agent_skill_bundles import install_skill_bundle
 
