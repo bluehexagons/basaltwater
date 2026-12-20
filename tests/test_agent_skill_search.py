@@ -129,17 +129,54 @@ class SkillSearchTest(unittest.TestCase):
         shutil.copyfile(SCRIPT, script)
         bundle = self.home / "basaltwater-demo"
         bundle.mkdir()
-        (bundle / ".basaltwater-files.json").write_text(json.dumps(dict(version=1, complete=True, files={})))
+        inventory = bundle / ".basaltwater-files.json"
+        inventory.write_text(json.dumps(dict(version=1, complete=True, files={})))
+        inventory.chmod(0o600)
         marker = "name: basaltwater-demo\nmetadata:\n  managed-by: basaltwater\n"
         for header in (marker, marker.replace("metadata:", "metadata:\n  version: 1"),
                        "---\n" + marker, "...\n" + marker, "```yaml\n" + marker):
             with self.subTest(header=header):
                 text = "---\n" + header + "---\n# Test\ndescription: Body example\n"
-                (bundle / "SKILL.md").write_text(text)
+                entrypoint = bundle / "SKILL.md"
+                entrypoint.write_text(text)
+                entrypoint.chmod(0o644)
                 expected = has_managed_metadata(skill_front_matter(text)[0])
                 result = self.query("--list", script=script, status=0 if expected else 1)
                 if expected:
                     self.assertEqual(result["items"][0]["excerpt"], "")
+
+    @unittest.skipIf(os.name == "nt", "Linux catalog ownership and modes")
+    def test_installed_search_accepts_legacy_inventory_and_rejects_unsafe_files(self):
+        from lib.agent_skill_catalog import inspect_skill_catalogs
+        from lib.agent_skill_bundles import install_skill_bundle
+
+        root = self.home / ".agents" / "skills"
+        root.mkdir(parents=True)
+        for name in ("basaltwater-docs", "basaltwater-catch-up"):
+            with patch("os.chown"):
+                install_skill_bundle(SCRIPT.parents[2] / name, root / name, os.getuid(), os.getgid())
+        script = root / SEARCH
+        bundle = root / "basaltwater-catch-up"
+        inventory = bundle / ".basaltwater-files.json"
+        record = json.loads(inventory.read_bytes())
+        del record["complete"]
+        inventory.write_text(json.dumps(record))
+        hit = self.query("What changed on this branch?", script=script)
+        self.assertTrue(hit["coverage_complete"])
+        self.assertEqual(Path(hit["items"][0]["path"]), bundle / "references/branch-status.md")
+        for path in (bundle / "SKILL.md", bundle / "references/branch-status.md", inventory):
+            with self.subTest(path=path.name):
+                original_mode = path.stat().st_mode & 0o777
+                path.chmod(0o664)
+                comparison = inspect_skill_catalogs(str(self.home), names={bundle.name})
+                self.assertEqual(comparison["catalogs"][0]["skills"][0]["status"], "unsafe")
+                result = self.query("--list", script=script)
+                self.assertFalse(result["coverage_complete"])
+                self.assertNotIn(bundle.name, [item["heading"] for item in result["items"]])
+                path.chmod(original_mode)
+        for updates in ({"complete": False}, {"pending": {}}, {"version": True}):
+            inventory.write_text(json.dumps({**record, **updates}))
+            self.query("--list", "--skill", bundle.name, script=script, status=1)
 
     def test_windows_inventory_uses_bom_backslashes_and_uppercase_hashes(self):
         script = self.home / SEARCH
@@ -153,10 +190,13 @@ class SkillSearchTest(unittest.TestCase):
         hashes = {}
         for name, text in files.items():
             data = text.replace("\n", "\r\n").encode()
-            (bundle / name).write_bytes(data)
+            path = bundle / name
+            path.write_bytes(data)
+            path.chmod(0o644)
             hashes[name.replace("/", "\\")] = sha256(data).hexdigest().upper()
         inventory = bundle / ".basaltwater-windows-files.json"
         inventory.write_text(json.dumps(dict(Version=1, Complete=True, Files=hashes)), encoding="utf-8-sig")
+        inventory.chmod(0o600)
         table = self.query("--", "--flag-example", script=script)
         self.assertIn("--flag-example", table["items"][0]["excerpt"])
         for flag in ("--flag", "-flag-example", "--FLAG-example", "--flag-examples"):
@@ -171,6 +211,9 @@ class SkillSearchTest(unittest.TestCase):
         last = self.query("lookup", "--offset", str(first["next_offset"]), script=script)
         self.assertEqual(last["items"][0]["line"], 7)
         self.assertIsNone(last["next_offset"])
+        inventory.write_text(json.dumps(dict(Version=1, Files=hashes)), encoding="utf-8-sig")
+        self.query("lookup", script=script, status=1)
+        inventory.write_text(json.dumps(dict(Version=1, Complete=True, Files=hashes)), encoding="utf-8-sig")
         if os.name == "nt":
             return
         path = bundle / "references/steps.MD"

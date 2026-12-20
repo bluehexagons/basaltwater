@@ -7,6 +7,7 @@ from collections import Counter
 from hashlib import sha256
 import json
 import math
+import os
 from pathlib import Path
 import re
 import stat
@@ -23,7 +24,7 @@ BUNDLE = re.compile(r"basaltwater-[a-z0-9-]+")
 INVENTORIES = (".basaltwater-files.json", ".basaltwater-windows-files.json")
 
 
-def read(root: Path, relative: str, digest: str | None = None) -> str:
+def read(root: Path, relative: str, digest: str | None = None, *, owner_uid: int | None = None) -> str:
     """Open only ordinary files below this catalog, including on Windows."""
     path = root
     for part in relative.split("/"):
@@ -34,6 +35,8 @@ def read(root: Path, relative: str, digest: str | None = None) -> str:
         if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
             raise ValueError
     if not stat.S_ISREG(info.st_mode) or info.st_size > 1024 * 1024:
+        raise ValueError
+    if owner_uid is not None and (info.st_uid != owner_uid or info.st_mode & 0o022):
         raise ValueError
     content = path.read_bytes()
     if digest is not None and sha256(content).hexdigest() != digest.lower():
@@ -52,19 +55,23 @@ def front_matter(text: str) -> str:
     return rest[:boundary.start()]
 
 
-def installed(bundle: Path):
+def installed(bundle: Path, owner_uid: int | None):
     """Select recorded Markdown only. Personal additions never enter the index."""
     for name in INVENTORIES:
         if not (bundle / name).exists():
             continue
-        record = {k.lower(): v for k, v in json.loads(read(bundle, name)).items()}
-        if record["version"] != 1 or record["complete"] is not True:
+        windows = name == ".basaltwater-windows-files.json"
+        record = {k.lower(): v for k, v in json.loads(read(bundle, name, owner_uid=owner_uid)).items()}
+        # Linux inventories written before completion tracking had no flag.
+        if type(record["version"]) is not int or record["version"] != 1:
+            raise ValueError
+        if record.get("complete", not windows) is not True or "pending" in record:
             raise ValueError
         files = {k.replace("\\", "/"): v for k, v in record["files"].items()}
         if not all(isinstance(d, str) and re.fullmatch("[a-fA-F0-9]{64}", d) for d in files.values()):
             raise ValueError
-        expected = files["SKILL.md"] if name.endswith("windows-files.json") else None
-        entry = read(bundle, "SKILL.md", expected)
+        expected = files["SKILL.md"] if windows else None
+        entry = read(bundle, "SKILL.md", expected, owner_uid=owner_uid)
         header = front_matter(entry)
         if (re.findall(r"(?m)^name: (.*)$", header) != [bundle.name]
                 or not re.search(r"(?m)^metadata:\n(?:  .*\n)*?  managed-by: basaltwater$", header)):
@@ -72,12 +79,13 @@ def installed(bundle: Path):
         yield bundle / "SKILL.md", entry
         for key, digest in files.items():
             if key.startswith("references/") and key.lower().endswith(".md"):
-                yield bundle / key, read(bundle, key, digest)
+                yield bundle / key, read(bundle, key, digest, owner_uid=owner_uid)
         break
 
 
 def documents(scope: str, skill: str | None, skipped: list[str]):
     if scope != "docs":
+        owner_uid = None if SOURCE or os.name == "nt" else ROOT.stat().st_uid
         for bundle in sorted(ROOT.glob("basaltwater-*")):
             if not BUNDLE.fullmatch(bundle.name) or (skill and bundle.name != skill):
                 continue
@@ -91,7 +99,9 @@ def documents(scope: str, skill: str | None, skipped: list[str]):
                         if path.suffix.lower() == ".md":
                             yield path, read(bundle, path.relative_to(bundle).as_posix())
                 else:
-                    yield from list(installed(bundle))
+                    if owner_uid is not None and info.st_uid != owner_uid:
+                        raise ValueError
+                    yield from list(installed(bundle, owner_uid))
             except (OSError, ValueError, KeyError, AttributeError, TypeError, RecursionError):
                 skipped.append(bundle.name)
     if scope != "skills":

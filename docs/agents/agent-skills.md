@@ -61,9 +61,13 @@ for future work. Check capabilities and the active version separately.
   skill's constraints (null for repository docs).
   Repeat the query with `--offset` set to `next_offset` until null.
 - `coverage_complete: false` means a source was skipped, for example after
-  interrupted delivery or a changed digest. Check [installation status](agent-skill-access.md).
-  Personal additions without inventories are outside the search. Exit 0 includes
-  an empty match list, 1 means unavailable sources and 2 means invalid input.
+  interrupted delivery, a changed digest or an installed Linux file with a
+  different owner or write access for group or others. Check
+  [installation status](agent-skill-access.md).
+  Older Linux inventories without a completion flag can still supply recorded
+  references. Personal additions without inventories are outside the search.
+  Exit 0 includes an empty match list, 1 means unavailable sources and
+  2 means invalid input.
 
 ## Access from different sessions
 
