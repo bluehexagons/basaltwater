@@ -8,6 +8,7 @@ import pwd
 from pathlib import Path
 import shutil
 
+from lib.agent_skill_metadata import UNIVERSAL_SKILLS
 from lib.config import SetupConfig
 from lib.machine_state import detect_machine_type
 from lib.maintenance_defaults import (
@@ -19,10 +20,8 @@ from lib.validators import validate_username
 
 WSL_SKILL_NAMES = (
     "basaltwater-wsl-workspace",
-    "basaltwater-project-development",
+    *UNIVERSAL_SKILLS,
     "basaltwater-project-adoption",
-    "basaltwater-frontend-design",
-    "basaltwater-subagents",
 )
 
 

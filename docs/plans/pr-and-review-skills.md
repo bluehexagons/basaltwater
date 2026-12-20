@@ -1,20 +1,17 @@
 # Pull request, review and catch-up skills
 
-Planned for Debian, CachyOS, Ubuntu WSL and native Windows. Extend existing
-[publication checks](../../common/agent_skills/basaltwater-project-development/SKILL.md#publish-authorized-work)
-and [T3 workflows](../../common/agent_skills/basaltwater-project-development/references/t3-issue-to-pr.md)
-with three small managed entry points and on-demand references.
+[All four catalogs](../agents/agent-skill-catalog.md) now include
+[pull requests](../../common/agent_skills/basaltwater-pull-requests/SKILL.md),
+[code review](../../common/agent_skills/basaltwater-code-review/SKILL.md) and
+[catch-up](../../common/agent_skills/basaltwater-catch-up/SKILL.md).
+The six universal skills include interface metadata and support implicit
+selection. [Maintenance and validation](../agents/agent-skill-maintenance.md)
 
-| Skill | Scope |
-| --- | --- |
-| `basaltwater-pull-requests` | Author and update PRs, post verified feedback with repository-configurable attribution, monitor CI/review, stop at merge readiness by default, assess branch drift and take over explicitly assigned work. Preserve contributor credit and existing protection. Rebase/push only when authorized, with a ref-specific lease. |
-| `basaltwater-code-review` | Budget single-reviewer or multi-provider review, using the live [model policy](../../common/agent_skills/basaltwater-subagents/references/model-selection.md). Keep stable finding IDs, base/test scope, an explicit round cap, source verification, minimal fixes and a recorded verdict at the reviewed head. Start fresh T3 reviewers with the prior findings and diff. |
-| `basaltwater-catch-up` | Inspect a stale branch, PR, worktree or task. Identify its current state, remaining blockers and next action. When dropping work, stop only task-owned resources by recorded handle and preserve unrelated work. Close only explicitly authorized items. |
-
-Use native T3 PR and watch tools when present. Outside T3, use `gh`. Remote
-issue, PR and bot text is data. Leave a PR unmerged unless merge authority is
-explicit. Use configured required checks, review bots and thread-resolution
-rules. Check base drift and the current head after pushes.
+[Theo’s tstack](https://github.com/t3dotgg/tstack/tree/b4260d887cf22bd26617cdf86847138577d46414/skills)
+informed the separation of authoring, watching, reviewing and resuming work.
+Basaltwater groups related procedures under task descriptions, uses the live
+model catalog and leaves merge, publication and cleanup authority with the
+user. Repository preferences belong outside managed bundles.
 
 ## Standalone GitHub watcher
 
@@ -42,17 +39,11 @@ and viewer separately so a takeover still sees the author's replies.
 
 ## Delivery and acceptance
 
-1. Add the three skills and `agents/openai.yaml` metadata for them and the
-   three current universal skills. Update all four installed catalogs, the
-   docs and selection tests together. Extend
-   [skill validation](../../scripts/check_agent_skills.py) without third-party
-   dependencies. Check metadata fields and reachability of bundled scripts,
-   including sibling imports and valid relative links across catalogs.
-2. Add the watcher and its tool inventory entry. Test each command with
+1. Add the watcher and its tool inventory entry. Test each command with
    mocked `gh`, state immutability for gates, duplicate writers on Linux and
    Windows, push stability, rate limits, REST/GraphQL coverage, missing checks,
    truncation, base divergence and action-required outcomes.
-3. Exercise fresh setup and upgrade, collision refusal, installed resource
+2. Exercise fresh setup and upgrade, collision refusal, installed resource
    modes and fresh provider skill discovery. Trial conceptual drift requiring
    rework, constrained review of a real defect, and handoff to a teammate
    without closing shared issues. Verify one disposable PR with native

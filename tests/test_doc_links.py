@@ -104,6 +104,36 @@ class DocumentationLinkTests(unittest.TestCase):
                 self.write("task/SKILL.md", "---\n" + boundary + sample)
                 self.assertFalse(audit(self.root)["ok"])
 
+    def test_script_routes_require_reachable_examples_or_imports(self) -> None:
+        header = "---\nname: task\ndescription: Run a task\nmetadata:\n  managed-by: basaltwater\n---\n"
+        self.write("task/SKILL.md", header + "[steps](references/steps.md)")
+        self.write("task/references/steps.md", "`scripts/run.py`")
+        self.write("task/scripts/run.py", "import helper\nraise AssertionError")
+        self.write("task/scripts/helper.py", "from peer import x")
+        self.write("task/scripts/peer.py", "import helper")
+        self.write("task/scripts/__pycache__/ignore.pyc", "")
+        self.assertTrue(audit(self.root)["ok"])
+        self.write("task/scripts/run.py", "def broken(")
+        self.write("task/scripts/run", "hidden")
+        errors = audit(self.root)["errors"]
+        self.assertEqual(len(errors), 4)
+        self.assertTrue(any("run.py:1" in error for error in errors))
+        self.assertEqual(sum("unreachable script" in error for error in errors), 3)
+
+    def test_skill_interface_subset(self) -> None:
+        self.write("task/SKILL.md", "---\nname: task\ndescription: Run a task\nmetadata:\n  managed-by: basaltwater\n---\nRun")
+        path = "task/agents/openai.yaml"
+        valid = ('interface:\n  display_name: "Task"\n  short_description: "Run a specific project task"\n'
+                 '  default_prompt: "Use $task."\npolicy:\n  allow_implicit_invocation: true\n')
+        self.write(path, valid)
+        self.assertTrue(audit(self.root)["ok"])
+        for old, new in (("Task", ""), ("$task", "$task-other"), ("true", '"true"'), ("  display", "\tdisplay"),
+                         ("Run a specific project task", "Short"), ("interface:", "interface:\ninterface:"),
+                         ('"Task"', '|\n    Task'), ("policy:", "unknown:"), ("policy:", '  display_name: "X"\npolicy:')):
+            with self.subTest(new=new):
+                self.write(path, valid.replace(old, new))
+                self.assertIn(path, audit(self.root)["errors"][0])
+
     def test_multiline_label_reports_start_of_link(self) -> None:
         self.write("README.md", "See [broken\nreference](missing.md)\n")
         self.assertEqual(check_links(self.root), ["README.md:1: missing local path: missing.md"])

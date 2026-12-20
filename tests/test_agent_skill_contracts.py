@@ -18,6 +18,7 @@ from common.godot_web_steps import GODOT_AGENT_SKILLS
 from common.t3code_steps import T3_AGENT_SKILL_NAMES, T3_BROWSER_AGENT_SKILL_NAMES
 from common.wsl_steps import WSL_SKILL_NAMES
 from common.service_tools.basaltwater_web import _parser as gateway_parser
+from lib.agent_skill_metadata import UNIVERSAL_SKILLS
 from lib.agent_task_api import TaskAPI
 from lib.agent_task_context import FOLLOW_UP_SCHEMA, validate_follow_up
 from lib.agent_tasks import AgentTasks
@@ -132,6 +133,9 @@ class AgentSkillContractTest(unittest.TestCase):
             set(WSL_SKILL_NAMES),
             set(windows["skills"]),
         ]
+        self.assertEqual(set.intersection(*platforms), set(UNIVERSAL_SKILLS))
+        for skill in UNIVERSAL_SKILLS:
+            self.assertTrue((root / skill / "agents/openai.yaml").is_file(), skill)
         catalog = repo / "docs/agents/agent-skill-catalog.md"
         text = catalog.read_text(encoding="utf-8")
         lines = text.splitlines()

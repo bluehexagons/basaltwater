@@ -4,8 +4,9 @@
 
 ## Installed skills
 
-Each link opens the source entrypoint. Prefix the short name with
-`basaltwater-` to address a skill. A check mark means included with the
+Describe the outcome in ordinary language. Agents can select guidance from
+the description and open the relevant procedure. Each link opens the source
+entrypoint. The full ID starts with `basaltwater-`. A check mark means included with the
 profile's managed catalog. Other cells give the condition for inclusion.
 Blank cells mean the profile omits the skill.
 
@@ -14,6 +15,9 @@ Blank cells mean the profile omits the skill.
 | [project-development](../../common/agent_skills/basaltwater-project-development/SKILL.md) | Implement, iterate, verify and publish approved work | ✓ | ✓ | ✓ | ✓ |
 | [frontend-design](../../common/agent_skills/basaltwater-frontend-design/SKILL.md) | Design and review user interfaces | ✓ | ✓ | ✓ | ✓ |
 | [subagents](../../common/agent_skills/basaltwater-subagents/SKILL.md) | Brief workers, manage isolated edits and evaluate results | ✓ | ✓ | ✓ | ✓ |
+| [pull-requests](../../common/agent_skills/basaltwater-pull-requests/SKILL.md) | Open, update, monitor or take over a PR and assess merge readiness | ✓ | ✓ | ✓ | ✓ |
+| [code-review](../../common/agent_skills/basaltwater-code-review/SKILL.md) | Review a diff, verify findings or recheck fixes | ✓ | ✓ | ✓ | ✓ |
+| [catch-up](../../common/agent_skills/basaltwater-catch-up/SKILL.md) | Resume stale work, check a handoff or retire a task | ✓ | ✓ | ✓ | ✓ |
 | [project-adoption](../../common/agent_skills/basaltwater-project-adoption/SKILL.md) | Connect project builds, CI and publishing | ✓ | ✓ | ✓ |  |
 | [agent-workspace](../../common/agent_skills/basaltwater-agent-workspace/SKILL.md) | Debian worktrees and project memory | ✓ |  |  |  |
 | [agent-operations](../../common/agent_skills/basaltwater-agent-operations/SKILL.md) | Readiness, updates, maintenance holds, credentials and privilege | ✓ |  |  |  |

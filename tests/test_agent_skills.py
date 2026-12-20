@@ -38,6 +38,9 @@ class ManagedAgentSkillTests(unittest.TestCase):
     def test_installs_and_refreshes_the_base_managed_skill_set(self) -> None:
         expected = {
             "basaltwater-project-development",
+            "basaltwater-pull-requests",
+            "basaltwater-code-review",
+            "basaltwater-catch-up",
             "basaltwater-project-adoption",
             "basaltwater-frontend-design",
             "basaltwater-agent-operations",
@@ -85,7 +88,9 @@ class ManagedAgentSkillTests(unittest.TestCase):
                     content = file_obj.read()
                 self.assertIn(f"name: {skill_name}", content)
                 self.assertIn("managed-by: basaltwater", content)
-                for source in (Path(AGENT_SKILLS_ROOT) / skill_name / "references").rglob("*.md"):
+                for source in (Path(AGENT_SKILLS_ROOT) / skill_name).rglob("*"):
+                    if not source.is_file() or "__pycache__" in source.parts or source.suffix in {".pyc", ".pyo"}:
+                        continue
                     relative = source.relative_to(Path(AGENT_SKILLS_ROOT) / skill_name)
                     installed = Path(path).parent / relative
                     self.assertEqual(installed.read_bytes(), source.read_bytes())

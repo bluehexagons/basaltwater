@@ -1,0 +1,3 @@
+interface:
+  display_name: "Pull Requests"
+  short_description: "Prepare and monitor pull requests through review"

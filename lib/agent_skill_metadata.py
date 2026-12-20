@@ -5,6 +5,18 @@ from __future__ import annotations
 import re
 
 
+# Also installed by windows/agent-skills.json. Keep platform-only guidance
+# outside the set that can link freely across bundles.
+UNIVERSAL_SKILLS = (
+    "basaltwater-project-development",
+    "basaltwater-frontend-design",
+    "basaltwater-subagents",
+    "basaltwater-pull-requests",
+    "basaltwater-code-review",
+    "basaltwater-catch-up",
+)
+
+
 def skill_front_matter(text: str) -> tuple[str, str]:
     """Return the opening header and body, or empty strings for an invalid header."""
     text = text.replace("\r\n", "\n")

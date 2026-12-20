@@ -20,6 +20,7 @@ from common.agent_steps import (
 from lib.antigravity import DISABLE_AUTO_UPDATE, parse_version as parse_antigravity_version
 from lib.atomic_io import write_text_atomic
 from lib.agent_storage import codex_update_supported
+from lib.agent_skill_metadata import UNIVERSAL_SKILLS
 from lib.config import SetupConfig
 from lib.github_api import github_git_url
 from lib.github_clone import clone_github_repository
@@ -31,10 +32,8 @@ from lib.vendor_installer import install as install_vendor_tool
 CACHYOS_SKILLS = (
     "basaltwater-cachyos-workstation", "basaltwater-cachyos-workspace",
     "basaltwater-cachyos-desktop",
-    "basaltwater-project-development",
+    *UNIVERSAL_SKILLS,
     "basaltwater-project-adoption",
-    "basaltwater-frontend-design",
-    "basaltwater-subagents",
 )
 CACHYOS_T3_SKILL = "basaltwater-cachyos-t3code"
 CACHYOS_BASELINE_COMMANDS = ("git", "rg", "vim", "shellcheck")

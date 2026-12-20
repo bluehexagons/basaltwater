@@ -1,6 +1,6 @@
 ---
 name: basaltwater-project-development
-description: Choose architecture and stack, implement and verify changes, iterate and refresh previews.
+description: Implement and verify project changes, choose a stack, iterate, refresh previews or publish commits.
 metadata:
   managed-by: basaltwater
 ---
@@ -56,6 +56,7 @@ Set a baseline, quality gates, minimum benefit and [budget](references/optimizat
 
 ## Specialist procedures
 
+- [Resume work](../basaltwater-catch-up/SKILL.md) · [Review a diff](../basaltwater-code-review/SKILL.md) · [Manage a PR](../basaltwater-pull-requests/SKILL.md)
 - [Architecture and stack](references/architecture.md) · [Regression examples](references/guided.md) · [Local project memory](references/project-memory.md)
 - [Rootless Podman](references/containers.md) · [Electron testing](references/electron-testing.md)
 - T3 [connection](references/t3-workflows.md#establish-the-execution-environment) · [project setup](references/t3-workflows.md#project-commands-and-worktree-setup) · [issue to PR](references/t3-issue-to-pr.md) · [visual replies](references/t3-visual-replies.md)

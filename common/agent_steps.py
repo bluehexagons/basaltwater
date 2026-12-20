@@ -34,6 +34,7 @@ from lib.antigravity import (
     parse_version as parse_antigravity_version,
     version_tuple as antigravity_version_tuple,
 )
+from lib.agent_skill_metadata import UNIVERSAL_SKILLS
 from lib.config import SetupConfig
 from lib.github_api import github_git_url
 from lib.github_clone import github_clone_command
@@ -57,13 +58,11 @@ AGENT_CLI_SOURCE = os.path.abspath(
 )
 AGENT_SKILLS_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "agent_skills"))
 BASE_AGENT_SKILL_NAMES = (
-    "basaltwater-project-development",
+    *UNIVERSAL_SKILLS,
     "basaltwater-project-adoption",
-    "basaltwater-frontend-design",
     "basaltwater-agent-operations",
     "basaltwater-agent-tasks",
     "basaltwater-agent-workspace",
-    "basaltwater-subagents",
     "basaltwater-deploy-smoke",
     "basaltwater-shared-assets",
     "basaltwater-vm-triage",

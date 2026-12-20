@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 from pathlib import Path
 import re
@@ -33,6 +34,79 @@ def _metadata(entry: Path, text: str) -> list[str]:
     return errors
 
 
+def _interface(path: Path) -> None:
+    """Parse our deliberately small, quoted YAML subset. Never load arbitrary YAML."""
+    fields = {"interface": {"display_name", "short_description", "default_prompt"},
+              "policy": {"allow_implicit_invocation"}}
+    groups: dict[str, dict] = {}
+    group = ""
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if "\t" in line:
+            raise ValueError("tabs are not supported")
+        if not line.strip():
+            continue
+        if line in ("interface:", "policy:"):
+            group = line[:-1]
+            if group in groups:
+                raise ValueError("duplicate section")
+            groups[group] = {}
+            continue
+        item = re.fullmatch(r"  ([a-z_]+): (.+)", line)
+        if not group or not item or item[1] not in fields[group] or item[1] in groups[group]:
+            raise ValueError("unexpected or duplicate field")
+        key, raw = item.groups()
+        if group == "policy":
+            if raw not in ("true", "false"):
+                raise ValueError("expected boolean invocation policy")
+        else:
+            if not raw.startswith('"') or not (value := json.loads(raw)).strip() or not value.isprintable():
+                raise ValueError(f"expected quoted single-line {key}")
+            if key == "short_description" and not 25 <= len(value) <= 64:
+                raise ValueError("expected 25–64 character short_description")
+            if key == "default_prompt" and not re.search(r"\$" + re.escape(path.parents[1].name) + r"(?![\w-])", value):
+                raise ValueError("default_prompt must mention this skill by ID")
+        groups[group][key] = raw
+    if not {"display_name", "short_description"} <= groups.get("interface", {}).keys():
+        raise ValueError("missing interface title or description")
+    if groups.get("policy") == {}:
+        raise ValueError("empty policy")
+
+
+def _scripts(bundle: Path, documents: list[str]) -> list[str]:
+    """Trace script examples and transitive sibling imports without executing them."""
+    scripts = {p for p in (bundle / "scripts").rglob("*") if p.is_file()
+               and "__pycache__" not in p.parts and p.suffix not in {".pyc", ".pyo"}}
+    errors = []
+    routes = "\n".join(documents)
+    imports = {}
+    pending = []
+    for path in sorted(scripts):
+        name = path.relative_to(bundle).as_posix()
+        if re.search(r"(?<![\w-])" + re.escape(name) + r"(?![\w./-])", routes):
+            pending.append(path)
+        if path.suffix != ".py":
+            continue
+        try:
+            tree = ast.parse(path.read_bytes(), filename=name)
+        except SyntaxError as exc:
+            errors.append(f"{bundle.name}/{name}:{exc.lineno}: {exc.msg}")
+            continue
+        modules = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.level <= 1 and node.module:
+                modules.add(node.module)
+            elif isinstance(node, ast.Import) or (isinstance(node, ast.ImportFrom) and not node.module):
+                modules.update(alias.name for alias in node.names)
+        imports[path] = {path.parent / f"{name}.py" for name in modules}
+    while pending:
+        path = pending.pop()
+        if path in scripts:
+            scripts.remove(path)
+            pending.extend(imports.get(path, ()))
+    errors.extend(f"{p.relative_to(bundle.parent).as_posix()}: unreachable script" for p in sorted(scripts))
+    return errors
+
+
 def audit(root: Path) -> dict:
     """Trace local reference links from each entrypoint, including nested routes and cycles."""
     root = root.resolve()
@@ -48,11 +122,19 @@ def audit(root: Path) -> dict:
         references = {p for p in (bundle / "references").rglob("*") if p.suffix.lower() == ".md" and p.is_file()}
         guided = bundle / "references/guided.md"
         direct_guide = False
+        interface = bundle / "agents/openai.yaml"
+        if interface.exists():
+            try:
+                _interface(interface)
+            except ValueError as exc:
+                errors.append(f"{bundle.name}/agents/openai.yaml: {exc}")
+        documents = []
         pending = [entry]
         unseen = references.copy()
         while pending:
             source = pending.pop()
             text = source.read_text(encoding="utf-8")
+            documents.append(text)
             if source == entry:
                 errors.extend(f"{bundle.name}/SKILL.md: {message}" for message in _metadata(entry, text))
             elif source == guided and not text.strip():
@@ -67,6 +149,7 @@ def audit(root: Path) -> dict:
                 if path in unseen:
                     unseen.remove(path)
                     pending.append(path)
+        errors.extend(_scripts(bundle, documents))
         errors.extend(f"{p.relative_to(root).as_posix()}: unreachable from SKILL.md" for p in sorted(unseen))
         if guided in references and guided not in unseen and not direct_guide:
             errors.append(f"{bundle.name}/SKILL.md: link directly to references/guided.md")

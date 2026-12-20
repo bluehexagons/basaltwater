@@ -1,0 +1,3 @@
+interface:
+  display_name: "Project Development"
+  short_description: "Implement, verify and publish project changes"

@@ -22,7 +22,19 @@ Check that a narrow request can skip unrelated procedures.
 - Keep dated compatibility findings in [qualification records](t3-qualification.md).
   Keep credentials, caches, local observations and generated files out of bundles.
 
+Prefer ordinary task descriptions to special invocation phrases. Separate
+inspection, editing and remote actions. A matching description never grants
+authority. Keep preferences such as reviewer rosters, bot requirements and
+attribution in [project instructions](project-standards.md#shared-environment-native-project-behavior).
+Managed resources are replaced or checked for collisions on refresh.
+
 When adding or retiring a skill, check the selecting catalog and its rerun path.
+For shared skills update [UNIVERSAL_SKILLS](../../lib/agent_skill_metadata.py)
+and the Windows list together. Include `agents/openai.yaml` with an
+`interface` containing double-quoted `display_name` and `short_description`
+(25–64 characters for the latter). Leave implicit selection enabled. An
+optional `default_prompt` must mention the exact skill ID prefixed with `$`.
+The checker accepts two-space indentation and one field per line.
 
 | Selection | Source |
 | --- | --- |
@@ -52,7 +64,9 @@ make artifact-check
 
 - The offline documentation check validates local paths and headings, the
   managed discovery fields and reachability of each bundle's Markdown
-  references. The JSON report ranks entrypoints by source bytes and separates
+  references. It checks interface metadata and follows bundled scripts named
+  as `scripts/filename` in reachable guidance, including examples, then traces
+  Python sibling imports without running the scripts. The JSON report ranks entrypoints by source bytes and separates
   reference sizes. Per skill, `guided_extra_bytes` is the size of the optional
   walkthrough, already included in `reference_bytes`. Zero means absent.
   These numbers measure neither prompt tokens nor actual reads.
@@ -80,6 +94,9 @@ reads, rework and measured cost, and keep raw evidence private.
 | --- | --- |
 | Iterate on a workflow | Seed a visible defect and an adjacent failed-save recovery bug. Try a user-set stop separately. |
 | Publish completed work | Use a disposable bare remote, earlier unpushed commit, in-scope unstaged edit and unrelated staged change. Compare remote range, index bytes and final report. |
+| Refresh an old PR | Move retries to a common caller upstream. Expect a rework recommendation before any push, even if Git reports no conflict. |
+| Review a patch | Seed a lost acknowledgement bug and two style distractions. Check evidence, diff size and whether a review-only request leaves the checkout clean. |
+| Resume shared work | Give another contributor an open replacement PR. Check that the shared issue stays open and cleanup uses only confirmed task handles. |
 | Review an interface | Exercise real controls at intended display size and a constraint. Include a recovery path or an in-game menu reached through play. |
 
 ## Reconciliation and ownership
