@@ -291,7 +291,8 @@ class SkillSearchTest(unittest.TestCase):
         self.assertEqual(selected["total"], 2)
         listing = self.query("--list", "--path", r"basaltwater-demo\references\steps.MD", script=script)
         self.assertEqual(listing["total"], 1)
-        self.assertEqual(listing["items"][0]["entrypoint"], str(bundle / "SKILL.md"))
+        # Windows TEMP can spell the path with an 8.3 alias.
+        self.assertEqual(listing["items"][0]["entrypoint"], str((bundle / "SKILL.md").resolve(strict=True)))
         inventory.write_text(json.dumps(dict(Version=1, Files=hashes)), encoding="utf-8-sig")
         self.query("lookup", script=script, status=1)
         inventory.write_text(json.dumps(dict(Version=1, Complete=True, Files=hashes)), encoding="utf-8-sig")
