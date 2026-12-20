@@ -119,6 +119,8 @@ account's recorded UID, primary GID, destination home and original shell, plus
 the new username in the saved machine/setup files, before reloading, enabling
 or starting services. Previously present state files must still exist, and the
 old account must be absent. Identity drift blocks recovery for inspection.
+When the maintenance supervisor uses the renamed account, cutover updates its
+configured login while retaining its policy and reports.
 Managed home-file rewrites protect existing destination paths on every pass,
 including destinations such as `/home/alice archive` that contain the old home
 prefix, so interrupted configuration updates can safely revisit those files.

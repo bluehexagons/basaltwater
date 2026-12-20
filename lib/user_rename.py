@@ -30,6 +30,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from lib.atomic_io import write_json_atomic, write_text_atomic
 from lib.machine_state import STATE_FILE, SETUP_CONFIG_FILE
+from lib.maintenance_agent import read_maintenance_baseline
+from lib.maintenance_agent_config import CONFIG_FILE as MAINTENANCE_CONFIG_FILE
 from lib.setup_directories import directory_fd
 from lib.validation import validate_filesystem_path
 from lib.validators import validate_username
@@ -740,6 +742,7 @@ def _preflight(manifest: dict[str, Any]) -> dict[str, Any]:
         raise RenameError("machine.json username does not match the requested account")
     if setup is not None and setup.get("username") != old_username:
         raise RenameError("setup.json username does not match the requested account")
+    _read_maintenance_baseline()
     existing_group_memberships = _group_member_references(new_username)
     if existing_group_memberships:
         raise RenameError(
@@ -1000,6 +1003,23 @@ def _rewrite_state_files(manifest: dict[str, Any], old_home: str, new_home: str)
         updated = _rewrite_setup_config(setup, old_username, new_username, old_home, new_home)
         updated.pop("password", None)
         write_json_atomic(SETUP_CONFIG_FILE, updated, mode=0o600, sort_keys=True)
+
+
+def _read_maintenance_baseline() -> dict[str, Any] | None:
+    try:
+        return read_maintenance_baseline(MAINTENANCE_CONFIG_FILE)
+    except FileNotFoundError:
+        return None
+
+
+def _rewrite_maintenance_baseline(old_username: str, new_username: str) -> None:
+    baseline = _read_maintenance_baseline()
+    if baseline is None or baseline["username"] != old_username:
+        return
+    metadata = os.lstat(MAINTENANCE_CONFIG_FILE)
+    baseline["username"] = new_username
+    write_json_atomic(MAINTENANCE_CONFIG_FILE, baseline, mode=stat.S_IMODE(metadata.st_mode),
+                      uid=metadata.st_uid, gid=metadata.st_gid)
 
 
 def _rewrite_group_memberships(old_username: str, new_username: str) -> None:
@@ -1432,7 +1452,7 @@ def _backup_files(operation_id: str) -> None:
     for source in ("/etc/passwd", "/etc/group", "/etc/shadow", "/etc/gshadow", "/etc/subuid", "/etc/subgid"):
         if os.path.isfile(source):
             shutil.copy2(source, os.path.join(backup_dir, os.path.basename(source)))
-    for path in (STATE_FILE, SETUP_CONFIG_FILE):
+    for path in (STATE_FILE, SETUP_CONFIG_FILE, MAINTENANCE_CONFIG_FILE):
         if os.path.isfile(path):
             shutil.copy2(path, os.path.join(backup_dir, os.path.basename(path)))
 
@@ -1668,6 +1688,7 @@ def _run_migration_locked(manifest: dict[str, Any]) -> int:
             _write_status(operation_id, "configuration-updated", "in_progress")
 
         _validate_reconciled_identity(manifest)
+        _rewrite_maintenance_baseline(old_username, new_username)
         if phase not in {"services-reconciled", "verified"}:
             _write_status(operation_id, "services-starting", "in_progress")
             _run(["systemctl", "daemon-reload"])

@@ -304,17 +304,14 @@ def select_review(policy: dict[str, Any], models: list[dict[str, Any]], *, criti
             "reason": "Critical finding" if escalate and critical else "Repeated unresolved findings" if escalate else "Changed or recurring findings"}
 
 
-def _load_baseline(path: str) -> tuple[dict[str, Any], pwd.struct_passwd]:
+def read_maintenance_baseline(path: str) -> dict[str, Any]:
+    """Validate the root-owned configuration independently of the account database."""
     info = os.lstat(path)
     if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
         raise RuntimeError("Maintenance baseline must be a root-owned regular file without public write access")
     baseline = _read(path, maximum=16384)
     if not isinstance(baseline, dict) or baseline.get("version") != 1 or not validate_username(baseline.get("username", "")):
         raise RuntimeError("Invalid maintenance baseline")
-    owner = pwd.getpwnam(baseline["username"])
-    validate_filesystem_path(owner.pw_dir, must_exist=True)
-    if owner.pw_uid == 0 or not os.path.isdir(owner.pw_dir) or os.stat(owner.pw_dir).st_uid != owner.pw_uid:
-        raise RuntimeError("AI maintenance requires a non-root account with its own home")
     context = baseline.get("context")
     if not isinstance(context, dict) or not isinstance(context.get("units"), list) or len(context["units"]) > 30:
         raise RuntimeError("Invalid maintenance context")
@@ -324,6 +321,18 @@ def _load_baseline(path: str) -> tuple[dict[str, Any], pwd.struct_passwd]:
         validate_service_name_uniqueness(unit.rsplit(".", 1)[0], [])
     if type(baseline.get("report_gid")) is not int or baseline["report_gid"] < 0:
         raise RuntimeError("Invalid maintenance report group")
+    return baseline
+
+
+def _load_baseline(path: str) -> tuple[dict[str, Any], pwd.struct_passwd]:
+    baseline = read_maintenance_baseline(path)
+    try:
+        owner = pwd.getpwnam(baseline["username"])
+    except KeyError as exc:
+        raise RuntimeError("Maintenance account no longer exists. Reconfigure the maintenance agent through setup.") from exc
+    validate_filesystem_path(owner.pw_dir, must_exist=True)
+    if owner.pw_uid == 0 or not os.path.isdir(owner.pw_dir) or os.stat(owner.pw_dir).st_uid != owner.pw_uid:
+        raise RuntimeError("AI maintenance requires a non-root account with its own home")
     return baseline, owner
 
 

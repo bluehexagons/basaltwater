@@ -16,7 +16,7 @@ from typing import Any
 from lib.atomic_io import write_json_atomic
 from lib.config import SetupConfig
 from lib.machine_state import can_manage_system_services
-from lib.maintenance_agent import _load_baseline, bound_report_history, load_policy, load_reports
+from lib.maintenance_agent import bound_report_history, load_policy, load_reports, read_maintenance_baseline
 from lib.maintenance_agent_config import CONFIG_FILE, CONTROL_DIR, DATA_DIR, SERVICE_NAME, setup_policy
 from lib.remote_utils import is_dry_run, run
 from lib.setup_directories import check_directory_path, directory_fd
@@ -128,7 +128,7 @@ def configure_maintenance_agent(config: SetupConfig) -> None:
     for path in (DATA_DIR, CONTROL_DIR, config_parent):
         check_directory_path(path)
     if os.path.lexists(CONFIG_FILE):
-        _load_baseline(CONFIG_FILE)
+        read_maintenance_baseline(CONFIG_FILE)
     owner = _identity(config)
     if not validate_username(owner.pw_name) or owner.pw_uid == 0:
         raise ValueError("Maintenance AI requires a non-root account")

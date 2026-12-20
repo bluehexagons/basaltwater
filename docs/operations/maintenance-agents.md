@@ -277,6 +277,10 @@ used for root setups has no home and cannot expose another account's inbox.
 
 Inspect the service journal when records stop updating. A disabled policy does
 not disable the timer/path units; they remain available for later enabling.
+If an older account rename left the supervisor configured for a missing login,
+run `basaltw patch HOST USER --maintenance-agent` with the current setup user to
+reconfigure it. Use `--no-maintenance-agent` if automatic supervision should
+stay disabled. Setup retains the other policy settings and saved reports.
 Check requests coalesce while a run is active. A later check preserves pending
 cleanup authorization; requests arriving during consumption remain queued for
 the next run. Writers and the consumer share the policy/controller lock.

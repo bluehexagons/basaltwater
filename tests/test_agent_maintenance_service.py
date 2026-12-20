@@ -688,7 +688,8 @@ class MaintenanceExecutionTest(unittest.TestCase):
             account = SimpleNamespace(pw_name="agent", pw_uid=1000, pw_gid=1000, pw_dir=home)
             real_stat, real_lstat, real_fstat = os.stat, os.lstat, os.fstat
             directory_owners = {home: account.pw_uid, str(root): 0,
-                                str(control): account.pw_uid, str(config_file.parent): 0}
+                                str(control): account.pw_uid, str(config_file.parent): 0,
+                                str(config_file): 0}
             def target_metadata(path: str | Path, metadata: os.stat_result) -> os.stat_result:
                 uid = directory_owners.get(os.fspath(path))
                 if uid is not None:
@@ -720,9 +721,14 @@ class MaintenanceExecutionTest(unittest.TestCase):
                 write_json_atomic(str(control / "settings.json"), {**DEFAULTS, "interval": 120, "daily_calls": 0})
                 retained = {"checked_at": "earlier", "issues": [], "routines": [], "review": {"status": "skipped"}}
                 write_json_atomic(str(root / "reports.json"), {"version": 1, "context": {}, "reports": [retained]})
-                controller.return_value = SimpleNamespace(pw_name="panel", pw_uid=account.pw_uid, pw_gid=account.pw_gid + 1)
-                with patch.object(steps, "_load_baseline", return_value=({}, account)):
-                    steps.configure_maintenance_agent(config)
+                stale = json.loads(config_file.read_text())
+                write_json_atomic(str(config_file), {**stale, "username": "previous"}, mode=0o644)
+                panel = SimpleNamespace(pw_name="panel", pw_uid=account.pw_uid, pw_gid=account.pw_gid + 1)
+                controller.side_effect = {account.pw_name: panel}.__getitem__
+                with self.assertRaisesRegex(RuntimeError, "Maintenance account no longer exists"):
+                    agent._load_baseline(str(config_file))
+                steps.configure_maintenance_agent(config)
+                self.assertEqual(json.loads(config_file.read_text())["username"], account.pw_name)
                 self.assertEqual(agent.load_policy(str(control / "settings.json"))["interval"], 120)
                 self.assertEqual(agent.load_policy(str(control / "settings.json"))["daily_calls"], 0)
                 self.assertEqual(write.call_args.kwargs["gid"], account.pw_gid + 1)
@@ -730,7 +736,7 @@ class MaintenanceExecutionTest(unittest.TestCase):
                 self.assertEqual(agent.load_reports(str(root / "reports.json"))["reports"], [retained])
                 large_record = {**retained, "review": {"status": "completed", "output": "a" * 600}}
                 write_json_atomic(str(root / "reports.json"), {"version": 1, "context": {}, "reports": [large_record] * 5})
-                with patch.object(steps, "_load_baseline", return_value=({}, account)), patch.object(steps, "maintenance_context", return_value={"units": [], "description": "a" * 2400}), patch.object(agent, "MAX_STATE_BYTES", 5000):
+                with patch.object(steps, "maintenance_context", return_value={"units": [], "description": "a" * 2400}), patch.object(agent, "MAX_STATE_BYTES", 5000):
                     steps.configure_maintenance_agent(config)
                 self.assertLessEqual((root / "reports.json").stat().st_size, 5000)
                 self.assertEqual(agent.load_reports(str(root / "reports.json"))["reports"][-1], large_record)
@@ -774,7 +780,7 @@ class MaintenanceControllerMigrationTest(unittest.TestCase):
             patch.multiple(steps, CONFIG_FILE=str(self.config_file), DATA_DIR=str(self.root), CONTROL_DIR=str(self.control)),
             patch.object(steps, "is_dry_run", return_value=False),
             patch.object(steps, "_identity", return_value=self.maintenance),
-            patch.object(steps, "_load_baseline"),
+            patch.object(steps, "read_maintenance_baseline"),
             patch.object(steps.pwd, "getpwnam", side_effect={self.maintenance.pw_name: self.maintenance, self.panel.pw_name: self.panel}.__getitem__),
             patch.object(steps.os, "fstat", side_effect=metadata),
             patch.object(steps.os, "fchown", side_effect=chown),

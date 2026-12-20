@@ -462,6 +462,10 @@ class TestUserRenameHelpers(unittest.TestCase):
                          primary_group="users", rename_primary_group=False, managed_units=units,
                          machine_state_present=False, setup_config_present=False, linger_enabled=False)
             manifest = dict(operation_id=operation_id, old_username="alice", new_username="alice2", keep_home=not move_home, **facts)
+            maintenance = root / "maintenance-agent.json"
+            baseline = {"version": 1, "username": "alice", "report_gid": 1000, "context": {"units": ["ssh.service"]}}
+            maintenance.write_text(json.dumps(baseline))
+            maintenance.chmod(0o640)
             later_phase = phase in {"configuration-updated", "services-reconciled", "verified"}
             if later_phase:
                 manifest.update(machine_state_present=True, setup_config_present=True)
@@ -506,11 +510,32 @@ class TestUserRenameHelpers(unittest.TestCase):
                 if argv[:2] == ["usermod", "-s"]:
                     old = accounts[argv[-1]]
                     accounts[argv[-1]] = pwd.struct_passwd((*old[:-1], argv[2]))
+                if argv == ["systemctl", "start", "unit.service"]:
+                    self.assertEqual(json.loads(maintenance.read_text())["username"], "alice2")
                 return Mock(returncode=0)
 
             for name, value in (("RENAME_ROOT", str(root / "operations")), ("STATE_FILE", str(root / "machine.json")),
-                                ("SETUP_CONFIG_FILE", str(root / "setup.json")), ("LINGER_DIR", str(root / "linger"))):
+                                ("SETUP_CONFIG_FILE", str(root / "setup.json")), ("LINGER_DIR", str(root / "linger")),
+                                ("MAINTENANCE_CONFIG_FILE", str(maintenance))):
                 stack.enter_context(patch.object(user_rename, name, value))
+            real_lstat = os.lstat
+
+            def root_owned_baseline(path, **kwargs):
+                metadata = real_lstat(path, **kwargs)
+                if path == str(maintenance):
+                    fields = list(metadata)
+                    fields[4] = 0
+                    return os.stat_result(fields)
+                return metadata
+
+            def write_config(path, value, **kwargs):
+                if path == str(maintenance):
+                    self.assertEqual(kwargs.pop("uid"), 0)
+                atomic_write(path, value, **kwargs)
+
+            atomic_write = user_rename.write_json_atomic
+            stack.enter_context(patch.object(user_rename.os, "lstat", side_effect=root_owned_baseline))
+            stack.enter_context(patch.object(user_rename, "write_json_atomic", side_effect=write_config))
             Path(user_rename._operation_dir(operation_id)).mkdir(parents=True)
             if phase is not None:
                 user_rename._write_marker(manifest, phase)
@@ -543,7 +568,10 @@ class TestUserRenameHelpers(unittest.TestCase):
                          "_verify_subordinate_id_files", "_cleanup_operation"):
                 effects[name] = stack.enter_context(patch.object(user_rename, name))
             storage_blocked = container_store and move_home and not home_moved
-            self.assertEqual(user_rename._run_migration_locked(manifest if phase is None else {"operation_id": operation_id}), int(fail_identity or bool(drift) or storage_blocked))
+            failed = fail_identity or bool(drift) or storage_blocked
+            self.assertEqual(user_rename._run_migration_locked(manifest if phase is None else {"operation_id": operation_id}), int(failed))
+            self.assertEqual(json.loads(maintenance.read_text()), {**baseline, "username": "alice" if failed else "alice2"})
+            self.assertEqual(maintenance.stat().st_mode & 0o777, 0o640)
             if renamed:
                 preflight.assert_not_called()
             else:
