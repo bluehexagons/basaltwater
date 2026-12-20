@@ -108,6 +108,13 @@ class DocumentationLinkTests(unittest.TestCase):
         self.write("README.md", "See [broken\nreference](missing.md)\n")
         self.assertEqual(check_links(self.root), ["README.md:1: missing local path: missing.md"])
 
+    def test_web_config_guide_links_are_checked(self) -> None:
+        self.write("docs/guide.md", "# Guide\n")
+        self.write("web/config/tunnel.md", "[guide](../../docs/guide.md#obsolete)\n")
+        self.assertEqual(check_links(self.root), [
+            "web/config/tunnel.md:1: missing heading or anchor: ../../docs/guide.md#obsolete",
+        ])
+
     def test_guided_walkthrough_is_one_hop_and_its_bytes_are_counted_once(self) -> None:
         header = "---\nname: task\ndescription: Run a task\nmetadata:\n  managed-by: basaltwater\n---\n"
         self.write("task/SKILL.md", header + "[details](references/steps.md)")

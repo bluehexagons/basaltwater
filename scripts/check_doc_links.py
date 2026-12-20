@@ -56,10 +56,11 @@ def _anchors(text: str) -> set[str]:
 
 
 def documentation_paths(repository: Path) -> list[Path]:
-    """Include root guides, all documentation, and every bundled skill reference."""
+    """Include root guides, documentation, config guides, and bundled skills."""
     return sorted({
         *repository.glob("*.md"),
         *(repository / "docs").rglob("*.md"),
+        *(repository / "web" / "config").glob("*.md"),
         *(p for p in (repository / "common" / "agent_skills").rglob("*") if p.suffix.lower() == ".md" and p.is_file()),
     })
 
