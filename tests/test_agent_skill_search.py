@@ -13,11 +13,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from common.agent_steps import AGENT_SKILLS_ROOT, install_managed_agent_skills
-from lib.agent_skill_bundles import SKILL_CATALOG_PROVIDERS
 
 SEARCH = Path("basaltwater-docs/scripts/search.py")
-SCRIPT = Path(AGENT_SKILLS_ROOT) / SEARCH
+SCRIPT = Path(__file__).resolve().parents[1] / "common/agent_skills" / SEARCH
 
 
 class SkillSearchTest(unittest.TestCase):
@@ -50,7 +48,11 @@ class SkillSearchTest(unittest.TestCase):
         hit = self.query("--scope", "all", "--", "--installation-context")["items"][0]
         self.assertIn("--installation-context", hit["excerpt"])
 
+    @unittest.skipIf(os.name == "nt", "Linux setup")
     def test_catalog_install_upgrade_and_drift(self):
+        from common.agent_steps import install_managed_agent_skills
+        from lib.agent_skill_bundles import SKILL_CATALOG_PROVIDERS
+
         account = type("Account", (), dict(pw_dir=str(self.home), pw_uid=os.getuid(), pw_gid=os.getgid()))
         tools = ["codex", "opencode", "claude", "antigravity"]
         with patch("common.agent_steps.pwd.getpwnam", return_value=account), patch("os.chown"):
@@ -95,6 +97,8 @@ class SkillSearchTest(unittest.TestCase):
         last = self.query("lookup", "--offset", str(first["next_offset"]), script=script)
         self.assertEqual(last["items"][0]["line"], 7)
         self.assertIsNone(last["next_offset"])
+        if os.name == "nt":
+            return
         path = bundle / "references/steps.MD"
         path.rename(self.home / "outside")
         path.symlink_to(self.home / "outside")

@@ -28,6 +28,12 @@ find a skill. Verify the tool result in an attended session after sign-in.
 
 ### OpenCode 2 overrides
 
+Check the initialized server on the actual project before diagnosing
+a missing skill. In a disposable OpenCode 2.6.4 home the first
+`skill.list` result could be empty or show only built-ins. The same server
+listed the managed skills once the project loaded. A new standalone
+process for every check can repeat the initial result.
+
 The shared catalog's `opencode_global_override` flag checks for the same ID at
 `~/.config/opencode/skills/ID.md` or `~/.config/opencode/skills/ID/SKILL.md`
 without reading either personal file. True indicates a potential override,

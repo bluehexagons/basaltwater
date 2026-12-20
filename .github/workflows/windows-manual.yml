@@ -45,6 +45,9 @@ jobs:
         shell: powershell
         run: .\windows\tests\Run-CliTests.ps1
 
+      - name: Test managed documentation search and PR observation
+        run: python -B -m unittest tests.test_agent_skill_search tests.test_agent_pr_watch
+
       - name: Test Windows PowerShell setup and native jobs
         shell: powershell
         run: .\windows\tests\Run-NativeTests.ps1

@@ -13,38 +13,26 @@ Basaltwater groups related procedures under task descriptions, uses the live
 model catalog and leaves merge, publication and cleanup authority with the
 user. Repository preferences belong outside managed bundles.
 
-## Standalone GitHub watcher
+## Verification and remaining qualification
 
-Bundle a standalone Python 3.11+ stdlib script, `scripts/pr_watch.py`, using
-read-only bounded `gh` calls for GitHub and GitHub Enterprise Server. Its
-interfaces follow the [tool contract](../agents/contributing/tool-interface-contracts.md).
+The [standalone GitHub observer](../../common/agent_skills/basaltwater-pull-requests/references/monitoring.md#github-outside-t3)
+ships with the PR skill. [Offline checks](../../tests/test_agent_pr_watch.py)
+exercise mocked GitHub responses, private state, locking and the command line.
+[Search checks](../../tests/test_agent_skill_search.py) cover temporary provider
+homes, upgrades and Windows inventory fixtures. Fresh Linux Codex, Claude
+Code and OpenCode catalogs exposed the new skills. Listing proves discovery
+only. Antigravity required authentication in a clean account.
 
-| Command | Behavior |
-| --- | --- |
-| `watch` | Wait with a deadline and one writer lock. Emit real events in text or JSONL and a terminal result. Exit 0 on milestone/merge, 1 on failure or required action, 2 on invalid input or lock conflict, 124 on deadline, and 130 on interruption. |
-| `snapshot` | Return one JSON object. Read-only by default. Explicit state advancement acquires the writer lock. |
-| `gate` | Read-only condition check for automation. Exit 0 only when the selected condition holds, 1 when it fails or is unavailable, and 2 on invalid input. |
+In one isolated trial an agent selected all three workflows from a handoff
+request. It reproduced a zero-value regression, found the replacement on the
+base branch and recommended retiring the stale PR while preserving a shared
+issue. It left unrelated files and an unverified process alone. This tests
+one scenario, not selection reliability across providers.
 
-Use a private atomic state directory keyed by forge, repository and PR. A
-missing or stale record cannot fabricate new events. Validate inputs before
-creating state. Clamp subprocess time, output and pagination. Strip control
-characters from displayed excerpts and keep authentication material private.
-
-Merge readiness requires stable results on the current head, applicable
-ruleset and branch-protection checks, known required bot outcomes,
-resolved reviews, current base and an eligible draft state. Treat unavailable
-or truncated observations as unknown; don't infer cleared review threads from
-REST. Use both check runs and legacy statuses in REST fallback. Track author
-and viewer separately so a takeover still sees the author's replies.
-
-## Delivery and acceptance
-
-1. Add the watcher and its tool inventory entry. Test each command with
-   mocked `gh`, state immutability for gates, duplicate writers on Linux and
-   Windows, push stability, rate limits, REST/GraphQL coverage, missing checks,
-   truncation, base divergence and action-required outcomes.
-2. Exercise fresh setup and upgrade, collision refusal, installed resource
-   modes and fresh provider skill discovery. Trial conceptual drift requiring
-   rework, constrained review of a real defect, and handoff to a teammate
-   without closing shared issues. Verify one disposable PR with native
-   watcher modes and a side-effect-free T3 schedule gate.
+- Run the [native Windows suite](../workstations/windows-wsl.md#run-manual-windows-ci)
+  for actual file locking and provider delivery. Verify signed-in selection
+  across providers using the [behavior trials](../agents/agent-skill-maintenance.md#compare-skill-behavior).
+- On an authorized disposable GitHub PR, compare the observer with the forge
+  across a push, review, failed check and base change. Check Enterprise access
+  separately. Exercise T3 native watch and a read-only schedule gate with
+  the intended account. Keep the PR unmerged unless explicitly authorized.

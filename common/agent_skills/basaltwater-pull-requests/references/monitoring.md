@@ -17,3 +17,51 @@ failure with authority and a retry limit. Verify bot claims in source. Track
 required and advisory reviewers separately according to repository policy.
 Check edited summaries and new replies from the author on takeovers.
 After a push, discard previous success and reassess [readiness](readiness.md).
+
+## GitHub outside T3
+
+Use the [standalone observer](../scripts/pr_watch.py) with authenticated
+`gh` and Python 3.11+ on the provider host. From this skill's directory
+
+```text
+python3 scripts/pr_watch.py snapshot 42 --repo example/widget
+python3 scripts/pr_watch.py watch 42 --repo example/widget --until ready --timeout 900 --json
+python3 scripts/pr_watch.py gate 42 --repo example/widget --when actionable --json
+```
+
+Use `--host github.example.test` for GitHub Enterprise Server. Confirm
+the account on that host. The helper only reads GitHub. For other forges
+use their native review and check tools.
+
+| Mode | Read the result |
+| --- | --- |
+| `snapshot` | One JSON object. Success means observed. Inspect `pr.head`, `blockers` and `ready`. Add `--advance-state` to seed or replace the event baseline. |
+| `watch` | Text or `--json` lines with `kind` of `event` or `result`. Defaults to `ready`, 30-second interval and 1,800-second deadline. Exit 0 at milestone or merge, 1 on action or failure, 2 on usage or lock conflict, 124 on timeout, 130 on interruption. |
+| `gate` | Text or one JSON object. No baseline writes. Only exit 0 permits dispatch. A false or unavailable condition returns 1, invalid input 2. One-shot commands default to a 90-second observation budget. |
+
+Use `--until` with watch and `--when` with gate. **green** requires two
+matching observations of passing required checks. With no requirements,
+all reported checks count. Use `--allow-no-checks` only for a repository
+known to have no checks. **ready** adds an open non-draft PR, clean merge
+state, current base, no outstanding objections or threads and any required
+bot approvals. Repeat `--require-bot 'example[bot]'` for each approving
+account. A comment-only bot needs separate inspection. Check other project
+requirements and [landing controls](readiness.md) yourself.
+
+**any-change** compares observed revisions, state, checks and feedback with
+a fresh baseline. **actionable** (gate default) also detects readiness,
+merge, failure and blockers needing attention. Recheck live state on dispatch.
+The helper stores hashes, excluding the viewer's own comments, for six hours
+under the user state directory (`$XDG_STATE_HOME` or `~/.local/state`, Windows
+`%LOCALAPPDATA%`) in `basaltwater/pr-watch`. One writer per host, repo and
+PR. Keep the same viewer and options. Missing or stale state yields no
+change events. Only watch and explicit advancement write a baseline.
+
+The observer reads [branch rules](https://docs.github.com/en/rest/repos/rules#get-rules-for-a-branch),
+classic protection, check runs and legacy statuses. It uses
+[GraphQL](https://docs.github.com/en/graphql/reference/pulls) for review
+thread resolution. With unavailable GraphQL or low quota, automatic REST
+fallback leaves thread status unknown. Use `--transport rest` for CI alone.
+Missing policy access or incomplete observations prevent readiness. Pages
+are bounded to five per collection and responses to 4 MiB each. On
+`truncated` or errors inspect the forge before deciding what to do next.
