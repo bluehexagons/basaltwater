@@ -20,18 +20,21 @@ from urllib.parse import quote
 MAX_BYTES = 4 * 1024 * 1024
 PAGES = 5
 FRESH = 6 * 3600
+BASELINE_VERSION = 2
 QUERY = """
 query($owner:String!, $repo:String!, $number:Int!, $after:String) {
   rateLimit { remaining }
   repository(owner:$owner, name:$repo) {
     pullRequest(number:$number) {
-      headRefOid baseRefOid mergeStateStatus reviewDecision
+      headRefOid baseRefOid baseRefName mergeStateStatus reviewDecision
+      autoMergeRequest { enabledAt }
+      isInMergeQueue
       baseRef { branchProtectionRule {
         requiresStatusChecks requiredStatusChecks { context app { databaseId } }
       } }
       reviewThreads(first:100, after:$after) {
         pageInfo { hasNextPage endCursor }
-        nodes { isResolved }
+        nodes { id isResolved }
       }
     }
   }
@@ -120,7 +123,7 @@ def load(path):
     if len(data) > 65536:
         raise Failure("invalid_state", "State is too large.")
     saved = json.loads(data)
-    if saved.get("version") == 1 and 0 <= time.time() - saved["time"] < FRESH:
+    if saved.get("version") == BASELINE_VERSION and 0 <= time.time() - saved["time"] < FRESH:
         observations = saved["observations"]
         if not all(re.fullmatch("[0-9a-f]{64}", value) for value in observations.values()):
             raise Failure("invalid_state", "Invalid PR observation baseline.")
@@ -129,7 +132,7 @@ def load(path):
 
 
 def save(path, observations):
-    record = dict(version=1, time=time.time(), observations=observations)
+    record = dict(version=BASELINE_VERSION, time=time.time(), observations=observations)
     fd, temporary = tempfile.mkstemp(dir=path.parent)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
@@ -206,23 +209,23 @@ class GitHub:
         self.truncated = True
         return entries
 
-    def reviews(self, head, base):
+    def reviews(self, head, base, base_ref):
         owner, repo = self.args.repo.split("/")
         fields = ["-f", "query=" + QUERY, "-f", "owner=" + owner, "-f", "repo=" + repo,
                   "-F", f"number={self.args.pr}"]
         cursor = []
-        unresolved = 0
+        resolutions = []
         for _ in range(PAGES):
             result = gh(self.args.host, self.deadline, "graphql", *fields, *cursor)
             if result.get("errors") or result["data"]["rateLimit"]["remaining"] < 100:
                 raise Failure("unavailable", "GraphQL incomplete or rate reserve reached.")
             pr = result["data"]["repository"]["pullRequest"]
-            if (pr["headRefOid"], pr["baseRefOid"]) != (head, base):
+            if (pr["headRefOid"], pr["baseRefOid"], pr["baseRefName"]) != (head, base, base_ref):
                 raise Failure("revision_changed", "PR changed during observation. Read again.")
             threads = pr["reviewThreads"]
-            unresolved += sum(node["isResolved"] is not True for node in threads["nodes"])
+            resolutions.extend((node["id"], node["isResolved"]) for node in threads["nodes"])
             if threads["pageInfo"]["hasNextPage"] is False:
-                return pr, unresolved
+                return pr, sorted(resolutions)
             cursor = ["-f", "after=" + threads["pageInfo"]["endCursor"]]
         self.truncated = True
         return pr, None
@@ -248,7 +251,7 @@ class GitHub:
             checks = protection.get("required_status_checks") or {}
             required.extend((name, None) for name in checks.get("contexts", []))
             required.extend((item["context"], item.get("app_id")) for item in checks.get("checks", []))
-        return required
+        return sorted(set(required), key=str)
 
     def checks(self, head, required):
         runs = self.pages(f"commits/{head}/check-runs", "check_runs")
@@ -258,13 +261,12 @@ class GitHub:
             if run["head_sha"] != head:
                 raise Failure("revision_changed", "Check result belongs to another head.")
             outcome = run["conclusion"] if run["status"] == "completed" else "pending"
-            observed.append((run["name"], (run["app"] or {}).get("id"), outcome))
-        observed.extend((s["context"], None, s["state"]) for s in statuses)
-        if not required:
-            required = [(name, None) for name, _, _ in observed]
+            observed.append((run["name"], (run["app"] or {}).get("id"), outcome, run["id"], run.get("completed_at")))
+        observed.extend((s["context"], None, s["state"], s["id"], s.get("updated_at")) for s in statuses)
+        targets = required or {(row[0], None) for row in observed}
         missing, failed, pending = set(), set(), set()
-        for name, app in set(required):
-            outcomes = [state for key, source, state in observed
+        for name, app in targets:
+            outcomes = [state for key, source, state, *_ in observed
                         if name == key and (app in (None, -1) or source == app)]
             if not outcomes:
                 missing.add(name)
@@ -275,7 +277,7 @@ class GitHub:
                 pending.add(name)
         return dict(count=len(observed), missing=sorted(missing), failed=sorted(failed),
                     pending=sorted(pending), fingerprint=digest(sorted(observed, key=str)),
-                    requirements=digest(sorted(required, key=str)))
+                    requirements=digest(required))
 
     def observe(self):
         self.truncated = False
@@ -285,20 +287,21 @@ class GitHub:
         head, base = pr["head"]["sha"], pr["base"]["sha"]
         if not all(re.fullmatch("[0-9a-f]{40}", sha) for sha in (head, base)):
             raise ValueError
-        branch = quote(pr["base"]["ref"], safe="")
+        base_ref = pr["base"]["ref"]
+        branch = quote(base_ref, safe="")
         if branch in ("", ".", ".."):
             raise ValueError
         state = "merged" if pr["merged"] else pr["state"]
         viewer = gh(args.host, self.deadline, "user")["login"]
         metadata = dict(host=args.host, repo=args.repo, number=args.pr, head=head, base=base, state=state,
-                        draft=pr["draft"], author=pr["user"]["login"], viewer=viewer)
+                        base_ref=base_ref, draft=pr["draft"], author=(pr["user"] or {}).get("login"), viewer=viewer)
         if state != "open":
             return dict(pr=metadata, truncated=False, green=False, ready=False, blockers=[state]), {}
 
-        graph = unresolved = None
+        graph = resolutions = None
         if args.transport != "rest":
             try:
-                graph, unresolved = self.reviews(head, base)
+                graph, resolutions = self.reviews(head, base, base_ref)
             except Failure as exc:
                 if args.transport == "graphql" or exc.issue != "unavailable":
                     raise
@@ -317,7 +320,15 @@ class GitHub:
             behind = None
         merge = graph["mergeStateStatus"] if graph else pr["mergeable_state"].upper()
         decision = graph["reviewDecision"] if graph else None
+        queued = graph["isInMergeQueue"] if graph else None
+        auto_merge = pr["auto_merge"] is not None if "auto_merge" in pr else None
+        if graph:
+            auto_merge = graph["autoMergeRequest"] is not None
+        unresolved = None
         feedback = {}
+        if resolutions is not None:
+            unresolved = sum(resolved is not True for _, resolved in resolutions)
+            feedback["threads"] = digest([resolutions, decision])
         objections = set()
         bots = {name.lower(): None for name in args.require_bot}
         for group, endpoint in (("reviews", path + "/reviews"), ("inline", path + "/comments"),
@@ -337,9 +348,11 @@ class GitHub:
             feedback[group] = digest([(m["id"], m.get("state"), m.get("body"), m.get("updated_at"))
                                       for m in messages if (m["user"] or {}).get("login") != viewer])
         current = self.api(path)
-        if (current["head"]["sha"], current["base"]["sha"], current["state"], current["draft"]) != (
-                head, base, state, pr["draft"]):
+        if (current["head"]["sha"], current["base"]["sha"], current["base"]["ref"],
+                current["state"], current["draft"]) != (head, base, base_ref, state, pr["draft"]):
             raise Failure("revision_changed", "PR changed during observation. Read again.")
+        if "auto_merge" in current and auto_merge != (current["auto_merge"] is not None):
+            raise Failure("revision_changed", "Auto-merge changed during observation. Read again.")
         blockers = []
         if self.truncated:
             blockers.append("truncated")
@@ -349,6 +362,12 @@ class GitHub:
             blockers.append("no_checks")
         blockers.extend(key for key in ("missing", "failed", "pending") if checks[key])
         green = not blockers
+        if auto_merge:
+            blockers.append("auto_merge")
+        if queued is None:
+            blockers.append("unknown_landing")
+        elif queued:
+            blockers.append("merge_queue")
         if graph is None or unresolved is None:
             blockers.append("unknown_reviews")
         if unresolved:
@@ -368,6 +387,7 @@ class GitHub:
         if merge != "CLEAN":
             blockers.append("merge_" + merge.lower())
         result = dict(pr=metadata, checks=checks, required_checks_known=required is not None,
+                      auto_merge=auto_merge, in_merge_queue=queued,
                       unresolved_threads=unresolved, review_decision=decision, merge_state=merge,
                       behind_by=behind, bots=bots, truncated=self.truncated, green=green,
                       ready=not blockers, blockers=blockers)
@@ -379,11 +399,18 @@ def emit(args, result):
         print(json.dumps(result), flush=True)
     elif result["kind"] == "event":
         print(f"Changed: {', '.join(result['events'])}", flush=True)
-    elif result["ok"]:
-        print(f"PR #{args.pr}: {result['outcome']}", flush=True)
     else:
         # Plain text never interpolates remote messages or arbitrary check names.
-        print(result["error"], flush=True)
+        message = f"PR #{args.pr}: {result['outcome']}" if result["ok"] else result["error"]
+        if args.command == "gate" and result.get("events"):
+            message += " Changed: " + ", ".join(result["events"])
+        if not result["ok"] and result.get("blockers"):
+            reasons = [b for b in result["blockers"] if re.fullmatch("[a-z_]{1,40}", b)]
+            if reasons:
+                message += " Blockers: " + ", ".join(reasons)
+        if args.command == "gate" and args.when == "any-change" and result.get("baseline_available") is False:
+            message += " No fresh baseline. Seed with snapshot --advance-state."
+        print(message, flush=True)
 
 
 def run(args):
@@ -410,31 +437,37 @@ def run(args):
             remaining(deadline)
             pr = result["pr"]
             state = pr["state"]
-            observations = {name: digest(pr[name]) for name in ("head", "base", "draft", "state", "viewer")}
+            observations = {name: digest(pr[name]) for name in ("head", "base", "base_ref", "draft", "state", "viewer")}
             if previous.get("viewer") != observations["viewer"]:
                 previous = {}
             if state == "open" and not result["truncated"]:
                 observations.update(feedback)
                 observations["checks"] = result["checks"]["fingerprint"]
-                if result["unresolved_threads"] is not None:
-                    observations["threads"] = digest([result["unresolved_threads"], result["review_decision"]])
+                if result["required_checks_known"]:
+                    observations["requirements"] = result["checks"]["requirements"]
+                if result["in_merge_queue"] is not None:
+                    observations["landing"] = digest([result["auto_merge"], result["in_merge_queue"]])
+                    observations["merge_state"] = digest(result["merge_state"])
             events = sorted(key for key, value in observations.items()
                             if key in previous and value != previous[key])
             sample = digest([result, feedback])
-            stable = last == sample
-            last = sample
-            # Never let a stored snapshot grant readiness to a later invocation.
-            if not watch and result["green"] and not stable and args.when != "any-change":
+            # A one-shot command may confirm once. Only watch polls through churn.
+            if not watch and result["green"] and last is None and args.when != "any-change":
+                last = sample
                 time.sleep(min(2, remaining(deadline)))
                 remaining(deadline)
                 continue
+            stable = last == sample
+            if last is not None and not stable and result["green"]:
+                result["blockers"].append("unstable")
+            last = sample
             for key in ("green", "ready"):
                 result[key] = result[key] and stable
             blockers = set(result["blockers"])
             problem = blockers.intersection({"failed", "closed"})
             if args.when != "green":
                 problem |= blockers.intersection({"merge_dirty", "changes_requested", "unresolved_threads",
-                                                   "behind", "draft"})
+                                                   "behind", "draft", "auto_merge", "merge_queue"})
                 if "CHANGES_REQUESTED" in result.get("bots", {}).values():
                     problem.add("bot_review")
             if "no_checks" in blockers:
@@ -450,13 +483,18 @@ def run(args):
                    "actionable": actionable}[args.when]
             if watch and events:
                 emit(args, dict(ok=True, schema_version=1, kind="event", events=events, pr=pr))
-            if advance:
+            result["baseline_available"] = bool(previous)
+            # A temporary fallback must not erase or renew previously observed
+            # thread and policy data. Keep it in memory until coverage returns.
+            complete = state != "open" or previous.keys() <= observations.keys()
+            result["baseline_advanced"] = advance and not result["truncated"] and complete
+            if result["baseline_advanced"]:
                 save(path, observations)
-            previous = observations
+            previous = observations if complete else previous | observations
             success = args.command == "snapshot" or met or (watch and merged)
             unknown = "unknown_requirements" in blockers and args.when != "any-change"
             if args.when == "ready":
-                unknown |= bool(blockers.intersection({"unknown_reviews", "unknown_base"}))
+                unknown |= bool(blockers.intersection({"unknown_reviews", "unknown_base", "unknown_landing"}))
             if success or not watch or problem or result["truncated"] or unknown:
                 outcome = args.when if met else "observed"
                 result.update(ok=success, schema_version=1, kind="result", events=events, stable=stable,

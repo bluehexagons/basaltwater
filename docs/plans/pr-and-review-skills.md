@@ -17,7 +17,8 @@ user. Repository preferences belong outside managed bundles.
 
 The [standalone GitHub observer](../../common/agent_skills/basaltwater-pull-requests/references/monitoring.md#github-outside-t3)
 ships with the PR skill. [Offline checks](../../tests/test_agent_pr_watch.py)
-exercise mocked GitHub responses, private state, locking and the command line.
+exercise mocked GitHub responses, private state, locking, reruns, branch
+retargets, auto-merge, queue enrollment and the command line.
 [Search checks](../../tests/test_agent_skill_search.py) cover temporary provider
 homes, upgrades and Windows inventory fixtures. Fresh Linux Codex, Claude
 Code and OpenCode catalogs exposed the new skills. Listing proves discovery
@@ -33,6 +34,6 @@ one scenario, not selection reliability across providers.
   for actual file locking and provider delivery. Verify signed-in selection
   across providers using the [behavior trials](../agents/agent-skill-maintenance.md#compare-skill-behavior).
 - On an authorized disposable GitHub PR, compare the observer with the forge
-  across a push, review, failed check and base change. Check Enterprise access
+  across a push, review, check rerun and base change. Check Enterprise access
   separately. Exercise T3 native watch and a read-only schedule gate with
   the intended account. Keep the PR unmerged unless explicitly authorized.

@@ -26,15 +26,17 @@ class WatchTest(unittest.TestCase):
         self.root = self.home / "state"
         self.head = "a" * 40
         self.base = "b" * 40
+        self.branch = "main"
         self.pr = dict(state="open", merged=False, draft=False, user=dict(login="writer"), mergeable_state="clean")
-        self.checks = [dict(name="tests", status="completed", conclusion="success", app=dict(id=8))]
-        self.statuses = [dict(context="deploy", state="success")]
+        self.checks = [dict(id=1, name="tests", status="completed", conclusion="success", app=dict(id=8))]
+        self.statuses = [dict(id=2, context="deploy", state="success")]
         self.rules = [dict(type="required_status_checks",
                            parameters=dict(required_status_checks=[dict(context="tests", integration_id=8)]))]
         self.comments, self.reviews, self.threads = [], [], []
         self.behind = 0
         self.remaining = 500
         self.graph = dict(reviewDecision="APPROVED", mergeStateStatus="CLEAN",
+                          isInMergeQueue=False, autoMergeRequest=None,
                           baseRef=dict(branchProtectionRule=dict(requiresStatusChecks=True,
                                        requiredStatusChecks=[dict(context="deploy", app=None)])))
         self.api = self.enterContext(patch.object(watcher, "gh", side_effect=self.response))
@@ -44,13 +46,13 @@ class WatchTest(unittest.TestCase):
         if endpoint == "user":
             return dict(login="viewer")
         if endpoint == "graphql":
-            pr = dict(**self.graph, headRefOid=self.head, baseRefOid=self.base,
+            pr = dict(**self.graph, headRefOid=self.head, baseRefOid=self.base, baseRefName=self.branch,
                       reviewThreads=dict(nodes=self.threads, pageInfo=dict(hasNextPage=False)))
             return dict(data=dict(rateLimit=dict(remaining=self.remaining), repository=dict(pullRequest=pr)))
         route = endpoint.removeprefix("repos/owner/project/").split("?")[0]
         return {
-            "pulls/7": dict(**self.pr, head=dict(sha=self.head), base=dict(sha=self.base, ref="main")),
-            "rules/branches/main": self.rules,
+            "pulls/7": dict(**self.pr, head=dict(sha=self.head), base=dict(sha=self.base, ref=self.branch)),
+            f"rules/branches/{self.branch}": self.rules,
             "branches/main": dict(protected=True),
             "branches/main/protection": dict(required_status_checks=dict(contexts=["deploy"])),
             f"commits/{self.head}/check-runs": dict(check_runs=[{"head_sha": self.head, **c} for c in self.checks],
@@ -137,7 +139,7 @@ class WatchTest(unittest.TestCase):
         self.assertIn("behind", self.invoke("gate", "--when", "ready", code=1)["blockers"])
         self.assertTrue(self.invoke("gate", "--when", "actionable")["actionable"])
         self.behind = 0
-        self.threads = [dict(isResolved=False)]
+        self.threads = [dict(id="one", isResolved=False)]
         self.assertEqual(self.invoke("watch", code=1)["unresolved_threads"], 1)
         self.threads = []
         self.pr["draft"] = True
@@ -151,6 +153,93 @@ class WatchTest(unittest.TestCase):
         self.invoke("gate", *opts)
         self.reviews.append(dict(self.reviews[0], id=4, state="CHANGES_REQUESTED"))
         self.invoke("gate", *opts, code=1)
+
+    def test_automatic_landing_needs_attention_even_with_green_ci(self):
+        self.invoke("snapshot", "--advance-state")
+        for key, value, blocker in (("autoMergeRequest", {"enabledAt": "time"}, "auto_merge"),
+                                    ("isInMergeQueue", True, "merge_queue")):
+            with self.subTest(key=key), patch.dict(self.graph, {key: value}):
+                result = self.invoke("gate", "--when", "ready", code=1)
+                self.assertTrue(result["green"])
+                self.assertFalse(result["ready"])
+                self.assertIn(blocker, result["blockers"])
+                self.assertEqual(result["events"], ["landing"])
+                self.assertTrue(self.invoke("gate")["actionable"])
+                self.invoke("gate", "--when", "green")
+        self.assertIn("unknown_landing", self.invoke("snapshot", "--transport", "rest")["blockers"])
+        self.pr["auto_merge"] = {"enabled_by": "writer"}
+        self.assertEqual(self.invoke("gate", code=1)["issue"], "revision_changed")
+
+    def test_change_detection_includes_identity_policy_and_thread_resolution(self):
+        self.threads = [dict(id="one", isResolved=False), dict(id="two", isResolved=True)]
+        self.invoke("snapshot", "--advance-state")
+        self.threads.reverse()
+        self.invoke("gate", "--when", "any-change", code=1)
+        self.threads[0]["isResolved"], self.threads[1]["isResolved"] = False, True
+        self.branch = "release"
+        self.checks[0]["id"] += 1
+        self.rules = []
+        self.graph["mergeStateStatus"] = "BLOCKED"
+        result = self.invoke("gate", "--when", "any-change")
+        self.assertEqual(result["events"], ["base_ref", "checks", "merge_state", "requirements", "threads"])
+        self.assertEqual(result["pr"]["base_ref"], "release")
+        self.assertEqual(result["unresolved_threads"], 1)
+        self.assertFalse(result["baseline_advanced"])
+
+    def test_truncated_read_preserves_prior_baseline(self):
+        self.assertTrue(self.invoke("snapshot", "--advance-state")["baseline_advanced"])
+        self.comments = [dict(id=i, user=dict(login="writer")) for i in range(100)]
+        result = self.invoke("snapshot", "--advance-state")
+        self.assertTrue(result["truncated"])
+        self.assertFalse(result["baseline_advanced"])
+        self.comments = self.comments[:1]
+        self.assertEqual(self.invoke("gate", "--when", "any-change")["events"], ["comments"])
+
+    def test_rest_fallback_preserves_known_threads_and_old_format_expires(self):
+        self.invoke("snapshot", "--advance-state")
+        path = next(self.root.glob("*.json"))
+        baseline = path.read_bytes()
+        self.remaining = 5
+        self.assertFalse(self.invoke("snapshot", "--advance-state")["baseline_advanced"])
+        self.assertEqual(path.read_bytes(), baseline)
+        self.remaining = 500
+        self.threads = [dict(id="one", isResolved=True)]
+        self.assertEqual(self.invoke("gate", "--when", "any-change")["events"], ["threads"])
+        path.write_text(json.dumps(dict(json.loads(baseline), version=1)))
+        self.assertFalse(self.invoke("gate", "--when", "any-change", code=1)["baseline_available"])
+
+    def test_plain_gate_explains_missing_baseline_and_safe_blockers(self):
+        output = io.StringIO()
+        args = ["gate", "7", "--repo", "Owner/Project", "--state-dir", str(self.root)]
+        with redirect_stdout(output):
+            self.assertEqual(watcher.main([*args, "--when", "any-change"]), 1)
+            self.graph["isInMergeQueue"] = True
+            self.checks = [dict(self.checks[0], name="private\n\x1b[31m")]
+            self.assertEqual(watcher.main([*args, "--when", "ready"]), 1)
+        self.assertIn("snapshot --advance-state", output.getvalue())
+        self.assertIn("missing, merge_queue", output.getvalue())
+        self.assertNotIn("private", output.getvalue())
+
+    def test_one_shot_stops_after_one_confirmation_on_drift(self):
+        def push(_):
+            self.head = "e" * 40
+
+        self.sleep.side_effect = push
+        result = self.invoke("gate", "--when", "ready", code=1)
+        self.sleep.assert_called_once()
+        self.assertFalse(result["green"])
+        self.assertFalse(result["ready"])
+        self.assertIn("unstable", result["blockers"])
+        self.assertTrue(self.invoke("gate", "--when", "ready")["ready"])
+
+    def test_retarget_during_read_rejects_checks_for_original_branch(self):
+        def retarget(host, deadline, endpoint, *fields):
+            if "/compare/" in endpoint:
+                self.branch = "release"
+            return self.response(host, deadline, endpoint, *fields)
+
+        self.api.side_effect = retarget
+        self.assertEqual(self.invoke("gate", code=1)["issue"], "revision_changed")
 
     def test_watch_stability_resets_after_a_push_and_events_are_real(self):
         def push(_):
