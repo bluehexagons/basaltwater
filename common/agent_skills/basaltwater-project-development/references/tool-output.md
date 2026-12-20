@@ -96,6 +96,12 @@ redacted output; inspect before sharing.
 
 ## Keep the original run
 
+For a failed background job, recover output from the original supervisor.
+Look up the task ID, read the outcome and inspect its bounded logs. Check
+the child exit separately from the status command. Match the checkout,
+revision and time before attributing the failure to the current change.
+If you have a capture summary, [inspect the retained streams](#capture-and-inspect).
+
 The saved initial `in_progress` status has no exit code and does not prove a job
 is alive. Capture is foreground collection, not durable supervision. Keep the
 original tool/task handle and wait for its actual completion; do not replay a

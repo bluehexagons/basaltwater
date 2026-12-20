@@ -37,6 +37,9 @@ class SkillSearchTest(unittest.TestCase):
             ("review threads", "skills", "basaltwater-pull-requests/references/readiness.md"),
             ("lost task receipt", "skills", "basaltwater-agent-tasks/references/scheduling.md"),
             ("OpenCode override", "docs", "agent-skill-access.md"),
+            ("How do I see the output of a failed background job?", "skills", "references/tool-output.md"),
+            ("playwright held keys", "skills", "references/playwright.md"),
+            ("missing skill", "skills", "basaltwater-docs/references/discovery.md"),
         ]:
             with self.subTest(query=query):
                 result = self.query("--scope", scope, query)
@@ -44,7 +47,14 @@ class SkillSearchTest(unittest.TestCase):
                 hit = result["items"][0]
                 self.assertTrue(Path(hit["path"]).as_posix().endswith(suffix), hit)
                 lines = Path(hit["path"]).read_text(encoding="utf-8").splitlines()
-                self.assertIn(hit["excerpt"], "\n".join(lines[hit["line"] - 1:hit["end_line"]]))
+                self.assertLessEqual(hit["line"], hit["match_line"])
+                self.assertLessEqual(hit["match_line"], hit["end_line"])
+                self.assertIn(hit["excerpt"], lines[hit["match_line"] - 1])
+                if scope == "skills":
+                    self.assertTrue(Path(hit["entrypoint"]).is_file())
+                    self.assertTrue(Path(hit["path"]).is_relative_to(Path(hit["entrypoint"]).parent))
+                else:
+                    self.assertIsNone(hit["entrypoint"])
         hit = self.query("--scope", "all", "--", "--installation-context")["items"][0]
         self.assertIn("--installation-context", hit["excerpt"])
 
@@ -83,6 +93,7 @@ class SkillSearchTest(unittest.TestCase):
         (bundle / "references").mkdir(parents=True)
         files = {"SKILL.md": "---\nname: basaltwater-demo\nmetadata:\n  managed-by: basaltwater\n---\n# Demo\n",
                  "references/steps.MD": "# Guide\n## One\n```sh\n# Example\n```\nLookup α\n## Two\nLookup β\n"}
+        files["references/table.md"] = "# Table\n| " + "x" * 220 + " | --flag-example |"
         hashes = {}
         for name, text in files.items():
             data = text.replace("\n", "\r\n").encode()
@@ -90,6 +101,8 @@ class SkillSearchTest(unittest.TestCase):
             hashes[name.replace("/", "\\")] = sha256(data).hexdigest().upper()
         inventory = bundle / ".basaltwater-windows-files.json"
         inventory.write_text(json.dumps(dict(Version=1, Complete=True, Files=hashes)), encoding="utf-8-sig")
+        table = self.query("--", "--flag-example", script=script)
+        self.assertIn("--flag-example", table["items"][0]["excerpt"])
         first = self.query("lookup", "--limit", "1", script=script)
         self.assertTrue(first["output_truncated"])
         self.assertEqual(first["items"][0]["heading"], "Guide / One")

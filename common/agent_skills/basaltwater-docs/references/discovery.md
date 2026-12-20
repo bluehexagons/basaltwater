@@ -1,0 +1,37 @@
+# Missing skills or stale documentation
+
+## Which docs are installed?
+
+Start with the provider on the execution host. A T3 client on Windows can
+run a provider in Ubuntu WSL or on another machine. Compare the project,
+account and actual home before inspecting files. Never assume the home of
+the interactive shell is also the worker's home.
+
+| Execution host | Inspect the managed catalog |
+| --- | --- |
+| Linux including Ubuntu WSL | `basaltw agent context --json` lists paths under `installed_guidance` without requiring a checkout. In a project use `basaltw agent manifest . --capability skills --installation-context --json` for comparison with the invoked source. |
+| Native Windows | `basaltw doctor --skills --json` compares with the saved setup source. Use Windows paths and the Windows provider account. |
+
+Use the selected provider's own catalog. Codex and OpenCode normally use
+`.agents/skills`, Claude Code `.claude/skills` and Antigravity
+`.gemini/config/skills` under that home. Search uses the catalog containing
+the script. A hit describes files on disk. Check tool and service availability
+separately. The [profile table](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/agent-skill-catalog.md)
+lists which guides to expect for optional capabilities.
+
+## Diagnose a missing skill
+
+1. **Absent or different files** — check the profile, provider selection,
+   source revision and interrupted setup. Preserve personal files and edited
+   resources. Use the platform installer from updated source for an authorized
+   refresh. A CLI binary update alone leaves the bundles unchanged.
+2. **Current files, missing in the session** — compare the actual provider
+   home, overrides, policies and enabled skill list after initialization.
+   Verify in a fresh session. For stale T3 guidance follow
+   [session checks](../../basaltwater-project-development/references/t3-workflows.md#establish-the-execution-environment).
+3. **Found by search, different behavior** — compare the cited lines with
+   the file the provider loaded. Check the active tool's help and target
+   account. Report which layer differs and any access gap.
+
+[Provider-specific checks](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/agent-skill-access.md)
+· [Refresh and collision recovery](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/agent-skill-maintenance.md#reconciliation-and-ownership)

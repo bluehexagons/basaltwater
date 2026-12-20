@@ -7,21 +7,19 @@ metadata:
 
 # Project development
 
-Follow project and session rules. Preserve unrelated work. Inspect affected
-callers, configuration and tests. Verify the outcome through the user path,
-run project checks and review the diff for scope and secrets. Report gaps.
+Check project and session rules, callers, configuration and tests. Preserve
+unrelated work. Verify the user path, run project checks and review the diff
+for scope and secrets. Report gaps. [Find local guidance](../basaltwater-docs/SKILL.md)
+when the procedure is unclear.
 
 Use the dedicated test node, test VMs or CI for disposable container tests.
 Reserve development hosts for [critical container checks](references/containers.md#choose-the-test-host).
 
-Keep job handles. Prefer notifications or spaced polls. Check effects before
-retrying. Use [bounded reads](references/tool-output.md#capture-and-inspect)
-for missing output. Before handoff or context loss,
+Keep job handles. [Recover lost output](references/tool-output.md#keep-the-original-run)
+and check effects before retrying. Before handoff or context loss,
 [checkpoint](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/handoffs.md)
-the revision, dirty state, open jobs and next action. Keep evidence private.
-Update plans and checkpoints in place. Keep current status, decisions and
-acceptance in the plan. Use Git history for prior revisions and private
-evidence for individual runs.
+the revision, dirty state, open jobs and next action. Update plans in place.
+Use Git for prior versions and keep individual run evidence private.
 
 ## Iterate on the outcome
 
@@ -45,10 +43,9 @@ deployment requires authorization.
 
 ## Publish authorized work
 
-Check earlier commits, index and working tree against the full request.
-Review the staged diff. Isolate mixed hunks or use `git commit --only -- PATH ...`
-for whole files. Verify the commit and outgoing range against the current
-remote. After pushing verify remote inclusion and report work left local.
+Compare the full request with earlier commits, index and working tree.
+[Isolate unrelated edits and verify the outgoing range](references/publishing.md).
+After a push confirm remote inclusion and report work left local.
 
 ## Bound optimization work
 

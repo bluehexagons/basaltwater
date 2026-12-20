@@ -14,6 +14,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT.name == "agent_skills" and ROOT.parent.name == "common"
+FILLER = set("a an are can do does for from how i in is my of on or see the to what where which with".split())
 WORDS = re.compile(r"[^\W_]+")
 HEADING = re.compile(r"^ {0,3}(#{1,6})\s+(.+)")
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
@@ -119,8 +120,21 @@ def sections(text: str):
 
 
 def words(text: str) -> set[str]:
-    return {word[:-1] if len(word) > 4 and word.endswith("s") and not word.endswith("ss") else word
+    return {word[:-1] if len(word) >= 4 and word.endswith("s") and not word.endswith(("ss", "us", "os")) else word
             for word in WORDS.findall(text.casefold())}
+
+
+def excerpt(line: str, terms: set[str], phrase: str) -> str:
+    """Keep a match visible even near the end of a long Markdown table row."""
+    line = line.strip()
+    start = 0
+    if len(line) > 180:
+        folded = line.casefold()
+        position = folded.find(phrase)
+        if position < 0:
+            position = min((folded.index(t) for t in terms if t in folded), default=0)
+        start = min(len(line) - 180, max(0, position - 45))
+    return line[start:start + 180]
 
 
 def rank(documents, terms: set[str], phrase: str) -> list[dict]:
@@ -134,7 +148,7 @@ def rank(documents, terms: set[str], phrase: str) -> list[dict]:
         for first, last, titles, lines in sections(text):
             count += 1
             # Keep example queries in the usage guide from answering themselves.
-            lines = [line for line in lines if "scripts/search.py" not in line]
+            lines = ["" if "scripts/search.py" in line else line for line in lines]
             content = "\n".join(lines).casefold()
             if not any(term in content for term in terms):
                 continue
@@ -158,8 +172,12 @@ def rank(documents, terms: set[str], phrase: str) -> list[dict]:
         line = max(lines, key=lambda s: (phrase in s.casefold(), score(terms & words(s))))
         priority = (score(body | context), phrase in line.casefold(),
                     score(body) + score(title) + 0.4 * score(context), score(terms & words(line)))
-        hits.append((priority, dict(path=str(path), line=first, end_line=last,
-                                    heading=" / ".join(titles)[:180], excerpt=line.strip()[:180])))
+        entrypoint = None
+        if path.is_relative_to(ROOT):
+            entrypoint = str(ROOT / path.relative_to(ROOT).parts[0] / "SKILL.md")
+        item = dict(path=str(path), line=first, end_line=last, match_line=first + lines.index(line),
+                    entrypoint=entrypoint, heading=" / ".join(titles)[:180], excerpt=excerpt(line, terms, phrase))
+        hits.append((priority, item))
     hits.sort(key=lambda hit: (tuple(-n for n in hit[0]), hit[1]["path"], hit[1]["line"]))
     return [item for _, item in hits]
 
@@ -167,6 +185,8 @@ def rank(documents, terms: set[str], phrase: str) -> list[dict]:
 def search(args) -> dict:
     phrase = " ".join(args.query).strip().casefold()
     terms = words(phrase)
+    if not phrase.startswith("-"):
+        terms = (terms - FILLER) or terms
     if not 1 <= len(terms) <= 16 or not 1 <= args.limit <= 20 or args.offset < 0:
         raise ValueError("Use 1–16 search terms, limit 1–20 and a nonnegative offset.")
     if args.skill and args.scope != "skills":

@@ -2,7 +2,7 @@
 
 ## Publish the tested change
 
-Check the [outgoing range](../../basaltwater-project-development/SKILL.md#publish-authorized-work)
+Check the [outgoing range](../../basaltwater-project-development/references/publishing.md)
 and existing PRs for the head branch. Verify the destination, including
 fork ownership and the base of each stack layer. Keep unrelated commits out.
 Check [automatic merge settings](readiness.md) before updating an open PR.

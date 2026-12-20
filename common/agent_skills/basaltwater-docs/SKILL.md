@@ -1,12 +1,13 @@
 ---
 name: basaltwater-docs
-description: Find Basaltwater commands, troubleshooting steps or setup guidance across local skills and documentation when the owning guide is unclear.
+description: Search Basaltwater docs for commands and procedures, or diagnose missing skills and stale guidance.
 metadata:
   managed-by: basaltwater
 ---
 
 # Find local guidance
 
+For missing or stale guidance [compare catalogs and sessions](references/discovery.md).
 Follow a known procedure link directly. Otherwise run [search](scripts/search.py)
 with Python 3.11+ using this skill's absolute directory on the execution host.
 

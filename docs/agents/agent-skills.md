@@ -50,6 +50,8 @@ for future work. Check capabilities and the active version separately.
   Use the checkout's script for `docs` (Markdown under `docs/`) and `all`.
 - `--limit` defaults to five (1–20). With `--json` read `items[].path`,
   one-based inclusive `line` and `end_line`, `heading` and a short `excerpt`.
+  Jump to `match_line` for the example. Read `entrypoint` for the owning
+  skill's constraints (null for repository docs).
   Repeat the query with `--offset` set to `next_offset` until null.
 - `coverage_complete: false` means a source was skipped, for example after
   interrupted delivery or a changed digest. Check [installation status](agent-skill-access.md).
