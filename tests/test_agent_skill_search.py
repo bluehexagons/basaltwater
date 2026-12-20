@@ -138,6 +138,12 @@ class SkillSearchTest(unittest.TestCase):
         guide = next(item for item in outline["items"] if item["path"].endswith("monitoring.md"))
         self.assertIn("GitHub outside T3", guide["excerpt"])
         self.assertEqual(guide["entrypoint"], outline["items"][0]["path"])
+        selected = self.query("--list", "--path",
+                              "common/agent_skills/basaltwater-pull-requests/references/monitoring.md")
+        self.assertEqual(selected["files"], 1)
+        self.assertEqual(selected["total"], 1)
+        self.assertEqual(Path(selected["items"][0]["path"]).name, "monitoring.md")
+        self.assertEqual(selected["items"][0]["entrypoint"], outline["items"][0]["path"])
 
     @unittest.skipIf(os.name == "nt", "Linux setup")
     def test_catalog_install_upgrade_and_drift(self):
@@ -168,6 +174,27 @@ class SkillSearchTest(unittest.TestCase):
             self.assertEqual(result["items"], [])
             self.assertEqual(self.query("credentials", "--skill", "desktop", script=script, status=1)["issue"],
                              "unavailable")
+
+    @unittest.skipIf(os.name == "nt", "Linux symlink fixture")
+    def test_linked_skill_directory_reports_incomplete_coverage(self):
+        from lib.agent_skill_bundles import install_skill_bundle
+
+        root = self.home / ".agents/skills"
+        root.mkdir(parents=True)
+        with patch("os.chown"):
+            install_skill_bundle(SCRIPT.parents[2] / "basaltwater-docs", root / "basaltwater-docs",
+                                 os.getuid(), os.getgid())
+        (root / "basaltwater-linked").symlink_to(self.home / "missing")
+        result = self.query("--list", script=root / SEARCH)
+        self.assertFalse(result["coverage_complete"])
+        self.assertEqual(result["skipped"], 1)
+        (root / "basaltwater-linked").unlink()
+        bundle = root / "basaltwater-broken"
+        bundle.mkdir()
+        (bundle / ".basaltwater-files.json").symlink_to(self.home / "missing")
+        result = self.query("--list", script=root / SEARCH)
+        self.assertFalse(result["coverage_complete"])
+        self.assertEqual(result["skipped"], 1)
 
     def test_installed_search_respects_the_installers_front_matter_boundary(self):
         from lib.agent_skill_metadata import has_managed_metadata, skill_front_matter
@@ -262,6 +289,9 @@ class SkillSearchTest(unittest.TestCase):
         selected = self.query("--path", r"basaltwater-demo\references\steps.MD", "lookup", script=script)
         self.assertEqual(selected["files"], 1)
         self.assertEqual(selected["total"], 2)
+        listing = self.query("--list", "--path", r"basaltwater-demo\references\steps.MD", script=script)
+        self.assertEqual(listing["total"], 1)
+        self.assertEqual(listing["items"][0]["entrypoint"], str(bundle / "SKILL.md"))
         inventory.write_text(json.dumps(dict(Version=1, Files=hashes)), encoding="utf-8-sig")
         self.query("lookup", script=script, status=1)
         inventory.write_text(json.dumps(dict(Version=1, Complete=True, Files=hashes)), encoding="utf-8-sig")

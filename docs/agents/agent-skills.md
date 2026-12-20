@@ -66,7 +66,8 @@ for future work. Check capabilities and the active version separately.
   Markdown in `docs/` and guides in `web/config/`) or `--scope all` to include skills.
 - `--path` accepts one relative filename or directory with `/` or `\`.
   Resolve it from the checkout root when running the source script and from
-  the catalog's `skills` directory when running an installed copy.
+  the catalog's `skills` directory when running an installed copy. With
+  `--list`, a path can select individual guides as well as skill entrypoints.
 - `--limit` defaults to five (1–20). With `--json` read `items[].path`,
   one-based inclusive `line` and `end_line`, `heading` and a short `excerpt`.
   Search hits include `match_line` for the excerpt. Read `entrypoint` for the owning

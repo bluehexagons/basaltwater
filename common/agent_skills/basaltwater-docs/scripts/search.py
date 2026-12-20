@@ -63,7 +63,7 @@ def front_matter(text: str) -> str:
 def installed(bundle: Path, owner_uid: int | None):
     """Select recorded Markdown only. Personal additions never enter the index."""
     for name in INVENTORIES:
-        if not (bundle / name).exists():
+        if not os.path.lexists(bundle / name):
             continue
         windows = name == ".basaltwater-windows-files.json"
         record = {k.lower(): v for k, v in json.loads(read(bundle, name, owner_uid=owner_uid)).items()}
@@ -99,7 +99,7 @@ def documents(scope: str, skill: str | None, prefix: Path, skipped: list[str]):
             try:
                 info = bundle.lstat()
                 if not stat.S_ISDIR(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
-                    continue
+                    raise ValueError
                 if SOURCE:
                     for path in (bundle / "SKILL.md", *(bundle / "references").rglob("*")):
                         if path.is_relative_to(prefix) and path.suffix.lower() == ".md":
@@ -172,7 +172,7 @@ def excerpt(line: str, terms: set[str], phrase: str) -> str:
     return line[start:start + 180]
 
 
-def catalog(sources, skill):
+def catalog(sources, skill, *, include_guides: bool):
     """Show entrypoints first. Within one bundle show its guides and their topics."""
     for path, text in sorted(sources, key=lambda item: item[0].as_posix()):
         bundle = ROOT / path.relative_to(ROOT).parts[0]
@@ -181,7 +181,7 @@ def catalog(sources, skill):
             heading = bundle.name
             summary = next((line.removeprefix("description: ") for line in front_matter(text).splitlines()
                             if line.startswith("description: ")), "")
-        elif skill:
+        elif skill or include_guides:
             topics = [titles[-1] for _, _, titles, _ in sections(text) if titles]
             heading = topics[0] if topics else path.stem
             summary = " · ".join(topics[1:])
@@ -272,7 +272,7 @@ def search(args) -> dict:
     sources = list(documents(args.scope, skill, prefix, skipped))
     if not sources:
         raise OSError
-    hits = list(catalog(sources, skill)) if args.list else rank(sources, terms, phrase, flags)
+    hits = list(catalog(sources, skill, include_guides=args.path is not None)) if args.list else rank(sources, terms, phrase, flags)
     end = args.offset + args.limit
     return dict(ok=True, schema_version=1, items=hits[args.offset:end], total=len(hits),
                 next_offset=end if end < len(hits) else None, output_truncated=end < len(hits),
@@ -309,7 +309,7 @@ def main() -> int:
             print(f"{item['path']}:{item['line']}-{item['end_line']}  {item['heading']}\n  {item['excerpt']}")
             if item.get("partial"):
                 print(f"  Missing terms: {', '.join(item['missing_terms'])}")
-        label = ("guides" if args.skill else "skills") if args.list else "matching sections"
+        label = ("guides" if args.skill or args.path else "skills") if args.list else "matching sections"
         print(f"{result['total']} {label} in {result['files']} files.")
         if result["skipped"]:
             print(f"Incomplete search. Skipped {result['skipped']} sources.")
