@@ -1,4 +1,18 @@
-# Current preview candidate evidence
+# Transitional preview and candidate evidence
+
+[`v2.0.0-rc.7`](https://github.com/bluehexagons/basaltwater/releases/tag/v2.0.0-rc.7)
+is the final transitional prerelease (`2.0.0rc7`). Select it with
+`basaltw channel v2.0.0-rc.7`. It preserves the pre-cut T3 service behavior
+and [V1 migration guidance](agents/t3-service.md#orchestration-v2-thread-migration).
+For older Basaltwater layouts and incomplete infra-tools cutovers, follow the
+[pinned recovery guide](migration-guide.md). Finish any required recovery and
+verify the resulting state before moving to a post-cut build.
+
+Use RC 7 for new pre-cut upgrade fixtures. The live results below are from
+RC 6. The [stable matrix](release-stable-matrix.md) tracks exact-commit
+qualification for v2.0.0.
+
+## Prior candidate results
 
 [`v2.0.0-rc.6`](https://github.com/bluehexagons/basaltwater/releases/tag/v2.0.0-rc.6)
 is commit `da80bbb88e83f7c6d209512f559a4c93e939ef2a` and package
@@ -6,10 +20,6 @@ is commit `da80bbb88e83f7c6d209512f559a4c93e939ef2a` and package
 passed on Debian Trixie with Python 3.11 and 3.15. The published wheel matched
 the CI artifact and passed isolated Python 3.13 installation and launcher checks.
 The source archive matched the tagged installer, metadata and setup code.
-
-### Candidate results
-
-#### `v2.0.0-rc.6`
 
 | Case | Selected result |
 | --- | --- |

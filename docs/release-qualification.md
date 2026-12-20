@@ -1,14 +1,14 @@
 # Basaltwater v2.0 release qualification
 
-The published preview is [`v2.0.0-rc.6`](release-candidate-current.md)
-(`2.0.0rc6`). The latest final tag is `v0.2.0`. The
+The final transitional preview is [`v2.0.0-rc.7`](release-candidate-current.md)
+(`2.0.0rc7`). The latest final tag is `v0.2.0`. The
 [stable qualification matrix](release-stable-matrix.md) defines what the exact
 `v2.0.0` commit must pass. Track stable work in [issue #104](https://github.com/bluehexagons/basaltwater/issues/104).
 
 | Stage | Git tag or branch | Package version | Installer selection |
 | --- | --- | --- | --- |
 | Development | `main` | Current preview | `dev` |
-| Preview | `v2.0.0-rc.N` | `2.0.0rcN` | Exact tag, for example `basaltw channel v2.0.0-rc.6` |
+| Preview | `v2.0.0-rc.N` | `2.0.0rcN` | Exact tag, for example `basaltw channel v2.0.0-rc.7` |
 | Stable | `v2.0.0` | `2.0.0` | `stable`, which selects the latest final tag |
 
 Increment the candidate number for each published attempt. Keep published tags
@@ -51,7 +51,7 @@ Verify public installer selection, release assets and download URLs afterward.
 <a id="candidate-results"></a>
 <a id="v200-rc6"></a>
 
-- [Current preview candidate](release-candidate-current.md) records RC 6 results.
+- [Transitional preview and candidate evidence](release-candidate-current.md) describes RC 7 and records prior results.
 
 <a id="stable-qualification-matrix"></a>
 <a id="result-record-and-prepublication-sign-off"></a>
