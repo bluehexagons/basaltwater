@@ -163,7 +163,9 @@ def _t3_instance_findings(home):
     if text is None:
         return []
     value = json.loads(text)
-    instances = value.get('providerInstances') if isinstance(value, dict) else None
+    if not isinstance(value, dict):
+        raise ValueError('T3 settings must be a JSON object')
+    instances = value.get('providerInstances')
     if not isinstance(instances, dict):
         return []
     findings = []

@@ -203,7 +203,7 @@ class AntigravityAuthSourceTests(unittest.TestCase):
         byok.parent.mkdir(parents=True)
         byok.symlink_to("/nonexistent")
         _write(self.home / ".t3/service.env", "x" * (4 * 1024 * 1024 + 1))
-        _write(self.home / ".t3/userdata/settings.json", "[" * 100000 + "]" * 100000)
+        _write_json(self.home / ".t3/userdata/settings.json", ["not", "an", "object"])
         (self.home / ".config/environment.d").mkdir(parents=True)
         os.mkfifo(self.home / ".config/environment.d/10-pipe.conf")
 
