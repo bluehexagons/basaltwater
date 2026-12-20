@@ -21,6 +21,8 @@ from lib.agent_credentials import (
 )
 from lib.agent_skill_bundles import (
     ANTIGRAVITY_CATALOG,
+    BASE_AGENT_SKILL_NAMES,
+    BROWSER_AGENT_SKILL_NAMES,
     SKILL_AGENT_TOOLS,
     ensure_skill_directory,
     install_skill_bundle,
@@ -34,7 +36,6 @@ from lib.antigravity import (
     parse_version as parse_antigravity_version,
     version_tuple as antigravity_version_tuple,
 )
-from lib.agent_skill_metadata import UNIVERSAL_SKILLS
 from lib.config import SetupConfig
 from lib.github_api import github_git_url
 from lib.github_clone import github_clone_command
@@ -57,21 +58,6 @@ AGENT_CLI_SOURCE = os.path.abspath(
     os.path.join(os.path.dirname(__file__), "..", "basaltwater.py")
 )
 AGENT_SKILLS_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "agent_skills"))
-BASE_AGENT_SKILL_NAMES = (
-    *UNIVERSAL_SKILLS,
-    "basaltwater-project-adoption",
-    "basaltwater-agent-operations",
-    "basaltwater-agent-tasks",
-    "basaltwater-agent-workspace",
-    "basaltwater-deploy-smoke",
-    "basaltwater-shared-assets",
-    "basaltwater-vm-triage",
-)
-BROWSER_AGENT_SKILL_NAMES = (
-    "basaltwater-browser-testing",
-    "basaltwater-playwright-testing",
-    "basaltwater-t3-preview-testing",
-)
 _AGENT_CLI_MARKER = "# Managed by basaltwater agent setup"
 _FRESH_AGENT_TOOLS_ATTRIBUTE = "_freshly_installed_agent_tools"
 _GIT_IDENTITY_PAYLOAD_PATH = os.path.join("config", "git", "identity.json")

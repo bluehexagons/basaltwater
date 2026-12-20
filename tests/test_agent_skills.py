@@ -12,16 +12,14 @@ from unittest.mock import patch
 
 from common.agent_steps import (
     AGENT_SKILLS_ROOT,
-    BASE_AGENT_SKILL_NAMES,
-    BROWSER_AGENT_SKILL_NAMES,
     agent_workflow_skill_names,
     browser_agent_skill_name,
     install_managed_agent_skills,
 )
 from common.godot_web_steps import GODOT_AGENT_SKILLS
 from common.cachyos_steps import CACHYOS_SKILLS, CACHYOS_T3_SKILL, install_cachyos_skills
-from common.t3code_steps import T3_AGENT_SKILL_NAMES
 from common.wsl_steps import WSL_SKILL_NAMES, install_wsl_agent_skills
+from lib.agent_skill_bundles import BASE_AGENT_SKILL_NAMES, BROWSER_AGENT_SKILL_NAMES, T3_AGENT_SKILL_NAMES
 from lib.config import SetupConfig
 from lib.types import StepFunc
 from plugins.common import extend_agent_steps

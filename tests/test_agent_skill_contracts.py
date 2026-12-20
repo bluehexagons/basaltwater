@@ -12,12 +12,17 @@ from unittest.mock import patch
 from urllib.parse import unquote, urlsplit
 
 from basaltwater import create_basaltwater_parser
-from common.agent_steps import AGENT_SKILLS_ROOT, BASE_AGENT_SKILL_NAMES, BROWSER_AGENT_SKILL_NAMES
+from common.agent_steps import AGENT_SKILLS_ROOT
 from common.cachyos_steps import CACHYOS_SKILLS, CACHYOS_T3_SKILL
 from common.godot_web_steps import GODOT_AGENT_SKILLS
-from common.t3code_steps import T3_AGENT_SKILL_NAMES, T3_BROWSER_AGENT_SKILL_NAMES
 from common.wsl_steps import WSL_SKILL_NAMES
 from common.service_tools.basaltwater_web import _parser as gateway_parser
+from lib.agent_skill_bundles import (
+    BASE_AGENT_SKILL_NAMES,
+    BROWSER_AGENT_SKILL_NAMES,
+    T3_AGENT_SKILL_NAMES,
+    T3_BROWSER_AGENT_SKILL_NAMES,
+)
 from lib.agent_skill_metadata import UNIVERSAL_SKILLS
 from lib.agent_task_api import TaskAPI
 from lib.agent_task_context import FOLLOW_UP_SCHEMA, validate_follow_up

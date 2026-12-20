@@ -16,7 +16,14 @@ from typing import Iterator
 
 from lib.agent_probe import AGENT_SYSTEM_PATH as _UPDATE_SYSTEM_PATH
 from lib.agent_probe import run_check as _run_check, tool_path as _tool_path, tool_version as _tool_version
-from lib.agent_skill_bundles import SKILL_AGENT_TOOLS, browser_workflow_skills, managed_agent_skill_ready, skill_catalogs
+from lib.agent_skill_bundles import (
+    SKILL_AGENT_TOOLS,
+    T3_AGENT_SKILL_NAMES,
+    T3_BROWSER_AGENT_SKILL_NAMES,
+    browser_workflow_skills,
+    managed_agent_skill_ready,
+    skill_catalogs,
+)
 from lib.local_http import open_loopback
 from lib.t3code_connect import inspect_t3_connect
 from lib.t3code_logs import repeated_sleep_denials
@@ -294,11 +301,6 @@ def _t3_service_enabled(environment: dict[str, str]) -> bool:
 
 def _t3_agent_skills_ready(home: str, catalogs: tuple[str, ...] = (".agents",)) -> bool:
     """Verify every workflow skill selected by the managed T3 setup."""
-    from common.t3code_steps import (
-        T3_AGENT_SKILL_NAMES,
-        T3_BROWSER_AGENT_SKILL_NAMES,
-    )
-
     try:
         owner_uid = os.stat(home).st_uid
     except OSError:

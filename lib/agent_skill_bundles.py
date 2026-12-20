@@ -10,7 +10,7 @@ import stat
 import tempfile
 from typing import Iterable
 
-from lib.agent_skill_metadata import has_managed_metadata, skill_front_matter
+from lib.agent_skill_metadata import UNIVERSAL_SKILLS, has_managed_metadata, skill_front_matter
 from lib.atomic_io import read_json_file, write_json_atomic
 from lib.validation import validate_filesystem_path
 
@@ -22,6 +22,33 @@ SKILL_CATALOG_PROVIDERS = (
     (ANTIGRAVITY_CATALOG, ("antigravity",)),
 )
 SKILL_AGENT_TOOLS = frozenset(tool for _, tools in SKILL_CATALOG_PROVIDERS for tool in tools)
+BASE_AGENT_SKILL_NAMES = (
+    *UNIVERSAL_SKILLS,
+    "basaltwater-project-adoption",
+    "basaltwater-agent-operations",
+    "basaltwater-agent-tasks",
+    "basaltwater-agent-workspace",
+    "basaltwater-deploy-smoke",
+    "basaltwater-shared-assets",
+    "basaltwater-vm-triage",
+)
+BROWSER_AGENT_SKILL_NAMES = (
+    "basaltwater-browser-testing",
+    "basaltwater-playwright-testing",
+    "basaltwater-t3-preview-testing",
+)
+T3_CAPABILITY_AGENT_SKILL_NAMES = (
+    "basaltwater-t3code",
+    "basaltwater-web-gateway",
+)
+T3_BROWSER_AGENT_SKILL_NAMES = (
+    "basaltwater-browser-testing",
+    "basaltwater-t3-preview-testing",
+)
+T3_AGENT_SKILL_NAMES = (
+    *BASE_AGENT_SKILL_NAMES,
+    *T3_CAPABILITY_AGENT_SKILL_NAMES,
+)
 _INVENTORY = ".basaltwater-files.json"
 _RESOURCE_DIRS = {"references", "scripts", "assets", "agents"}
 _MAX_AGENT_SKILL_BYTES = 256 * 1024
@@ -160,8 +187,6 @@ def browser_workflow_skills(
     catalog: str = ".agents",
 ) -> tuple[str, ...]:
     """Return installed basaltwater-managed browser workflow variants."""
-
-    from common.agent_steps import BROWSER_AGENT_SKILL_NAMES
 
     if owner_uid is None:
         try:

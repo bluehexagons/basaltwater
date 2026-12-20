@@ -305,7 +305,7 @@ class AgentSupportTests(unittest.TestCase):
                     return_value=self._host_result(),
                 ),
                 patch(
-                    "lib.agent_cli.inspect_t3code",
+                    "lib.t3code_readiness.inspect_t3code",
                     return_value={
                         "healthy": True,
                         "checks": {"service_active": True},

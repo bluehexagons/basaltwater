@@ -150,7 +150,7 @@ class ProvenanceTests(unittest.TestCase):
             patch.object(agent_environment.shutil, "which", return_value=None),
             patch("lib.agent_cli.inspect_agent_tools", return_value=[]),
             patch("lib.agent_cli.inspect_host_readiness", return_value=host),
-            patch("lib.agent_cli.inspect_t3code", return_value={"healthy": True, "checks": {}, "version": None}),
+            patch("lib.t3code_readiness.inspect_t3code", return_value={"healthy": True, "checks": {}, "version": None}),
             patch("lib.agent_cli.inspect_browser_automation", return_value={"installed": False, "registrations": {}, "configured": False, "smoke_test": None, "healthy": None}),
             patch("lib.agent_cli.inspect_development_readiness", return_value={}),
             patch("lib.agent_graphics.run_probe", side_effect=AssertionError("Graphics launched")),

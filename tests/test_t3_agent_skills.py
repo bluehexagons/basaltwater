@@ -9,13 +9,10 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from common.t3code_steps import (
-    T3_AGENT_SKILL_NAMES,
-    _ensure_t3_agent_skill,
-)
-from lib.t3code_readiness import _t3_agent_skills_ready
+from common.t3code_steps import _ensure_t3_agent_skill
+from lib.agent_skill_bundles import T3_AGENT_SKILL_NAMES, install_skill_bundle
 from lib.config import SetupConfig
-from lib.agent_skill_bundles import install_skill_bundle
+from lib.t3code_readiness import _t3_agent_skills_ready
 
 
 class ManagedT3AgentSkillTests(unittest.TestCase):
@@ -97,7 +94,8 @@ class ManagedT3AgentSkillTests(unittest.TestCase):
             )
             install_skill_bundle(source / "basaltwater-t3-preview-testing", Path(browser_directory),
                                  os.getuid(), os.getgid())
-            self.assertTrue(_t3_agent_skills_ready(home))
+            with patch.dict("sys.modules", {"common.agent_steps": None, "common.t3code_steps": None}):
+                self.assertTrue(_t3_agent_skills_ready(home))
             shared = "basaltwater-project-development/references/collaborative-preview.md"
             self.assertIn(f"](../{shared})", Path(browser_directory, "SKILL.md").read_text())
             reference = Path(home, ".agents", "skills", shared)

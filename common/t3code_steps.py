@@ -21,14 +21,13 @@ from pathlib import Path
 from typing import Callable, Iterator
 
 from common.agent_steps import (
-    BASE_AGENT_SKILL_NAMES,
-    BROWSER_AGENT_SKILL_NAMES,
     _tool_path,
     agent_workflow_skill_names,
     install_managed_agent_skills,
 )
 from common.common_steps import _run_as_login_user
 from lib.agent_probe import run_probe
+from lib.agent_skill_bundles import BROWSER_AGENT_SKILL_NAMES, T3_CAPABILITY_AGENT_SKILL_NAMES
 from lib.atomic_io import (
     read_json_file,
     remove_file_durable,
@@ -111,18 +110,6 @@ T3_SERVICE_LOG_FILTER_SCRIPT = os.path.join(
 )
 T3_AGENT_SKILLS_ROOT = os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "agent_skills"
-)
-T3_CAPABILITY_AGENT_SKILL_NAMES = (
-    "basaltwater-t3code",
-    "basaltwater-web-gateway",
-)
-T3_BROWSER_AGENT_SKILL_NAMES = (
-    "basaltwater-browser-testing",
-    "basaltwater-t3-preview-testing",
-)
-T3_AGENT_SKILL_NAMES = (
-    *BASE_AGENT_SKILL_NAMES,
-    *T3_CAPABILITY_AGENT_SKILL_NAMES,
 )
 DEVICE_PAIRING_NGINX_SITE = "/etc/nginx/sites-available/basaltwater-device-pairing"
 DEVICE_PAIRING_NGINX_LINK = "/etc/nginx/sites-enabled/basaltwater-device-pairing"

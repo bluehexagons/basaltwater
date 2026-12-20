@@ -118,8 +118,8 @@ def build_agent_support_bundle(
         inspect_browser_automation,
         inspect_development_readiness,
         inspect_host_readiness,
-        inspect_t3code,
     )
+    from lib.t3code_readiness import inspect_t3code
 
     user_home = os.path.abspath(home or _effective_home())
     installation = inspect_installation_provenance(_INSTALLATION_ROOT)

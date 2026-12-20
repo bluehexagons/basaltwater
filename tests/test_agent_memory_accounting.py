@@ -135,7 +135,7 @@ class MemoryAccountingTests(unittest.TestCase):
                 patch("lib.agent_cli.inspect_host_readiness", return_value=host), \
                 patch("lib.agent_cli.inspect_browser_automation", return_value=browser), \
                 patch("lib.agent_cli.inspect_development_readiness", return_value={}), \
-                patch("lib.agent_cli.inspect_t3code", return_value={"healthy": True, "checks": {}, "version": None}):
+                patch("lib.t3code_readiness.inspect_t3code", return_value={"healthy": True, "checks": {}, "version": None}):
             bundle = build_agent_support_bundle(str(self.root))
         self.assertEqual(bundle["host"]["t3_service"]["memory_accounting"]["events"]["values"]["oom_kill"], 1)
         self.assertEqual(bundle["host"]["agent_storage"], record["capabilities"][0]["agent_storage"])

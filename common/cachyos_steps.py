@@ -14,9 +14,8 @@ from subprocess import CompletedProcess
 import sys
 from typing import Any
 
-from common.agent_steps import (
-    BASE_AGENT_SKILL_NAMES, BROWSER_AGENT_SKILL_NAMES, install_managed_agent_skills,
-)
+from common.agent_steps import install_managed_agent_skills
+from lib.agent_skill_bundles import BASE_AGENT_SKILL_NAMES, BROWSER_AGENT_SKILL_NAMES
 from lib.antigravity import DISABLE_AUTO_UPDATE, parse_version as parse_antigravity_version
 from lib.atomic_io import write_text_atomic
 from lib.agent_storage import codex_update_supported

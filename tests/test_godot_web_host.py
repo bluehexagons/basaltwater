@@ -13,8 +13,8 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from common import godot_web_steps
-from common.agent_steps import BASE_AGENT_SKILL_NAMES
 from common.service_tools import basaltwater_web, godot_web_publish, static_web_publish
+from lib.agent_skill_bundles import BASE_AGENT_SKILL_NAMES
 
 
 class TestGodotWebHost(unittest.TestCase):
