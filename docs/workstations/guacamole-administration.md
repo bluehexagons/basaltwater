@@ -80,16 +80,35 @@ Check Debian's fixed versions for the installed suite, since a new Guacamole
 runtime build still uses the host's FreeRDP libraries.
 [Debian FreeRDP security tracker](https://security-tracker.debian.org/tracker/source-package/freerdp3)
 
-For CVE-2026-146593 and CVE-2026-146594, Debian's Trixie backports publish
-FreeRDP `3.34.1+dfsg-2~bpo13+1` for amd64. In a disposable container with
-`1.6.0-bw3`, the backport passed the Guacamole protocol handshake and then
-crashed the RDP worker before connecting to XRDP. The same package and XRDP
-server returned image data with Trixie's FreeRDP `3.15.0+dfsg-2.1+deb13u3`.
-Keep Guacamole deployments on the Trixie base libraries until a candidate
-build with the upstream compatibility fix passes an XRDP session check.
-The fix has been merged for Guacamole 1.6.1.
+Debian's Trixie backports publish FreeRDP `3.34.1+dfsg-2~bpo13+1` for amd64.
+Guacamole `1.6.0-bw3` crashed with that library before reaching XRDP.
+Guacamole `1.6.0-bw4` backports the Apache graphics initialization fix planned
+for 1.6.1. In a disposable Trixie amd64 container, `bw4` completed a
+certificate-pinned TLS login, rendered, accepted keyboard input, and rejoined
+the same XRDP session with both FreeRDP `3.15.0+dfsg-2.1+deb13u3` and
+`3.34.1+dfsg-2~bpo13+1`, using XRDP `0.10.7-1~bpo13+1`.
 [Debian Backports package details](https://packages.debian.org/trixie-backports/libfreerdp3-3)
 [Apache Guacamole compatibility fix](https://github.com/apache/guacamole-server/pull/713)
+
+For a gateway using the earlier runtime, reconcile the saved Guacamole setup
+during a maintenance window and verify that the backport-capable build is active
+before updating the libraries. With the official `trixie-backports` source
+enabled, simulate the targeted update and review the selected packages first.
+
+```bash
+apt-get -s install --no-install-recommends --no-remove \
+  libfreerdp3-3/trixie-backports \
+  libfreerdp-client3-3/trixie-backports \
+  libwinpr3-3/trixie-backports
+```
+
+If the selected versions match the qualified versions and the transaction
+changes only the expected libraries and dependencies, apply it with `sudo`
+and without `-s`. Restart `basaltwater-guacamole.service` so new sessions use
+the updated libraries. Verify a login and reconnect through the deployed
+gateway. Rolling back to a pre-`bw4` 1.6.0 runtime also requires restoring the
+three compatible FreeRDP and WinPR libraries together. A Guacamole package
+update alone leaves the installed FreeRDP version unchanged.
 
 The private namespace also relays port 2222 to
 `/run/basaltwater-guacamole-ssh/ssh.sock`. The
