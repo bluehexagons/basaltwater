@@ -7,8 +7,22 @@ function Get-NativeUtilityPackages {
     [pscustomobject]@{ Option = 'MaterialMaker'; Id = 'RodZill4.MaterialMaker'; Commands = @('material_maker') }
 }
 
+function Get-NativeMaterialMakerCommand {
+    # WinGet records the actual destination even when the portable root is customized.
+    $productCode = 'RodZill4.MaterialMaker_Microsoft.Winget.Source_8wekyb3d8bbwe'
+    foreach ($hive in @('HKCU', 'HKLM')) {
+        $key = "${hive}:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$productCode"
+        $location = Get-ItemPropertyValue -LiteralPath $key -Name InstallLocation -ErrorAction SilentlyContinue
+        if ($location -isnot [string] -or -not [IO.Path]::IsPathRooted($location)) { continue }
+        # Search the package folder and the single release directory inside the ZIP.
+        $command = Get-ChildItem -LiteralPath $location -Filter 'material_maker.exe' -File -Depth 1 `
+            -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($command) { return $command.FullName }
+    }
+}
+
 function Get-NativeUtilityCommand([string]$Name) {
-    if ($Name -eq 'material_maker') { return Get-NativePortableCommand $Name }
+    if ($Name -eq 'material_maker') { return Get-NativeMaterialMakerCommand }
     $command = Get-NativeCommand "$Name.exe"
     if ($command) { return $command }
     $candidates = switch ($Name) {

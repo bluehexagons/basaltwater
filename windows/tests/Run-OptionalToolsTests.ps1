@@ -38,6 +38,13 @@ try {
     function Update-NativePath { }
     function Add-NativeUserPath($Directory) { $script:Paths += $Directory }
     function Ensure-WingetPackage($Id, $Label) { $script:Packages += $Id }
+    $materialProduct = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\RodZill4.MaterialMaker_Microsoft.Winget.Source_8wekyb3d8bbwe'
+    $materialLocations = @{}
+    function Get-ItemPropertyValue {
+        [CmdletBinding()]param($LiteralPath, $Name)
+        Assert-True ($Name -eq 'InstallLocation') 'Unexpected registry value read'
+        return $materialLocations[$LiteralPath]
+    }
     $script:Products = @{
         'obs64.exe' = 'OBS Studio'; 'obs.dll' = 'OBS Studio'
         'qrenderdoc.exe' = 'RenderDoc'; 'renderdoc.dll' = 'RenderDoc'
@@ -77,8 +84,10 @@ try {
             $planText -notmatch 'ImageMagick|BaldurKarlsson|OBSProject|jqlang') 'Material Maker plan selected unrelated packages'
     }
     Assert-True (-not ($script:Packages.Count + $script:Probes.Count + $script:Paths.Count)) 'Plan applied utility changes'
-    $materialPackage = 'Packages\RodZill4.MaterialMaker_Microsoft.Winget.Source_8wekyb3d8bbwe\material_maker_1_8_windows\material_maker.exe'
-    $materialMaker = Join-Path $temporary "Microsoft\WinGet\$materialPackage"
+    $userMaterialKey = "HKCU:\$materialProduct"
+    $machineMaterialKey = "HKLM:\$materialProduct"
+    $materialLocations[$userMaterialKey] = Join-Path $temporary 'Portable apps [user]\Material Maker'
+    $materialMaker = Join-Path $materialLocations[$userMaterialKey] 'material_maker_1_8_windows\material_maker.exe'
     New-Item -ItemType File -Path $materialMaker -Force | Out-Null
     Install-NativeUtilities $utilities
     Assert-True (($script:Packages -join ',') -ceq 'ImageMagick.ImageMagick,BaldurKarlsson.RenderDoc,OBSProject.OBSStudio,jqlang.jq,RodZill4.MaterialMaker') 'Unexpected WinGet IDs'
@@ -147,8 +156,16 @@ try {
     Assert-True (($report.Checks | Where-Object Name -eq 'qrenderdoc').State -eq 'missing' -and
         ($report.Checks | Where-Object Name -eq 'obs64').State -eq 'ok') 'Doctor missed partial RenderDoc or OBS discovery'
     $check = $report.Checks | Where-Object Name -eq 'material_maker'
-    Assert-True ($check.State -eq 'ok' -and $check.Command -eq $materialMaker) 'Doctor missed the nested Material Maker executable'
+    Assert-True ($check.State -eq 'ok' -and $check.Command -eq $materialMaker) 'Doctor missed the registered Material Maker executable'
+    $machineMaterial = Join-Path $env:ProgramFiles 'WinGet\Packages\RodZill4.MaterialMaker_Microsoft.Winget.Source_8wekyb3d8bbwe'
+    $machineMaterialExe = Join-Path $machineMaterial 'material_maker_1_7_windows\material_maker.exe'
+    $materialLocations[$machineMaterialKey] = $machineMaterial
+    New-Item -ItemType File -Path $machineMaterialExe -Force | Out-Null
+    Assert-True ((Get-NativeUtilityHealth material_maker).Command -eq $materialMaker) 'Machine registration took precedence over user registration'
     Remove-Item -LiteralPath $materialMaker
+    Assert-True ((Get-NativeUtilityHealth material_maker).Command -eq $machineMaterialExe) 'Doctor missed the machine installation with an obsolete user registration'
+    Remove-Item -LiteralPath $machineMaterialExe
+    New-Item -ItemType File -Path (Join-Path $temporary 'Microsoft\WinGet\Links\material_maker.exe') -Force | Out-Null
     Assert-True ((Get-NativeUtilityHealth material_maker).State -eq 'missing') 'Missing Material Maker executable passed verification'
     $script:Banners.jq = 'unrelated program'
     $failed = $false

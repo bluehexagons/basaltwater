@@ -92,12 +92,16 @@ basaltw refresh --material-maker
 basaltw doctor
 ```
 
+If the installed CLI predates `--material-maker`, use the [current Windows
+installer](windows-install.md#install) with `-Profile agent_windows -MaterialMaker`.
+On an existing workstation it reuses saved provider selections.
+
 Setup saves this selection independently of `-GameDev` and `-Godot`. It installs
 missing copies of the x64 portable package `RodZill4.MaterialMaker` from the
 `winget` source. Standard refresh handles upgrades through its bulk WinGet pass.
-Setup and doctor report the `material_maker.exe` path from WinGet's links or
-package directories, including the nested release folder. Open the editor
-separately to verify launch and rendering.
+Setup and doctor locate `material_maker.exe` under WinGet's registered install
+location, including custom locations. Open the reported executable to verify
+editor launch and rendering.
 
 ## Storage
 

@@ -52,25 +52,15 @@ function Get-NativePortableCommand([string]$name) {
         'fnm' { 'Schniz.fnm' }
         'ninja' { 'Ninja-build.Ninja' }
         'jq' { 'jqlang.jq' }
-        'material_maker' { 'RodZill4.MaterialMaker' }
         'claude' { 'Anthropic.ClaudeCode' }
         'agy' { 'Google.AntigravityCLI' }
         default { return $null }
     }
     $roots = @((Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet'), (Join-Path $env:ProgramFiles 'WinGet'))
-    $packageDirectory = "Packages\$($package)_Microsoft.Winget.Source_8wekyb3d8bbwe"
-    foreach ($relative in @("Links\$name.exe", "$packageDirectory\$name.exe")) {
+    foreach ($relative in @("Links\$name.exe", "Packages\$($package)_Microsoft.Winget.Source_8wekyb3d8bbwe\$name.exe")) {
         foreach ($root in $roots) {
             $path = Join-Path $root $relative
             if (Test-Path -LiteralPath $path -PathType Leaf) { return $path }
-        }
-    }
-    if ($name -eq 'material_maker') {
-        # The portable ZIP contains a versioned subdirectory.
-        foreach ($root in $roots) {
-            $command = Get-ChildItem -LiteralPath (Join-Path $root $packageDirectory) -Filter "$name.exe" `
-                -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
-            if ($command) { return $command.FullName }
         }
     }
 }
