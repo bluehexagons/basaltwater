@@ -211,7 +211,7 @@ AT-SPI callback timestamps are observations, and announcements are not proof
 that Orca spoke. These distinctions permit evidence-backed correlations without
 inventing sample-accurate alignment, missing events, or model reasoning latency.
 
-The 2026-11-02 local qualification used synthetic clean/clipped/silent WAVs,
+Local qualification used synthetic clean/clipped/silent WAVs,
 literal PNG pixels, an owned PipeWire stream and receiver without speaker output,
 and a disposable GTK application's name-change events. Real game capture,
 PulseAudio bridging, physical listening, Orca speech and load/fault behavior

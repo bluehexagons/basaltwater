@@ -1,15 +1,8 @@
-# Dated testing evidence summaries
+# Testing evidence by topic
 
-Baseline reconciled through 2026-11-08 UTC from retained private reports, the
-owner's stack setup rerun report, native CachyOS T3 and SDL/OpenGL observations,
-installed native Windows checks, current Shares & Data qualification,
-package-changing Admin and Proxmox inventory qualification, and automated checks.
-These sanitized summaries supplement the
-[platform status](debian.md) and [coverage map](../plans/testing-coverage.md);
-they are not a complete run archive or exact-candidate release qualification.
-Exact endpoints, credentials, fixture identities, commands and raw evidence stay
-in private operational records. Commit IDs below identify tested source, not
-necessarily the current checkout or every installed module on a retained guest.
+These results describe selected scopes. Use the [platform status](README.md)
+and [release matrix](../release-stable-matrix.md) for open cases. Keep raw
+logs, endpoints, credentials and exact fixture identities in private records.
 
 ## Choose a topic
 
@@ -42,4 +35,4 @@ necessarily the current checkout or every installed module on a retained guest.
 - [Shared builder and automated results](evidence-build-ci.md) Build and CI host results, fault cases, and separate automated evidence.
 
 <a id="existing-web-targets-and-cloudflare-ingress"></a>
-- [Real project build and delivery results](build-projects.md) Selected lab conversions and the later [staging and production rollout](build-projects.md#existing-web-targets-and-cloudflare-ingress).
+- [Real project build and delivery results](build-projects.md) Selected lab conversions and the [staging and production rollout](build-projects.md#existing-web-targets-and-cloudflare-ingress).

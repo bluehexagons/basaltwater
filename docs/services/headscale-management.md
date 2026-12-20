@@ -110,12 +110,7 @@ inspection also creates no state. Private controller files are
 Keep them and SSH inventories outside Git. Independent root SSH recovery remains
 available through the [native administration adapter](headscale-administration.md).
 
-Offline tests cover authority separation, rename/endpoint binding, private-file
-safety, delivery ordering, missing acknowledgements, explicit reconciliation and
-secret-free diagnostics. Disposable Debian amd64 qualification passes full private
-SSH delivery to two tagged machine clients, exact native key/node identity checks
-and daemon privacy checks. Native tagged disable/enable and stopped-profile resume
-at `145197b2` change only `WantRunning`, with 70 focused client tests passing.
-Personal Auth-ID approval and connected-client revocation have separate installed
-portal qualification; see the [qualification record](../testing/headscale.md)
-for the exact native evidence and remaining acceptance checks.
+Disposable Debian checks cover private SSH delivery to tagged machine clients,
+native key/node identity, daemon privacy and enrolled-client disable/enable
+without replacement. See [qualification](../testing/headscale.md) for the
+coverage and remaining platform and recovery checks.

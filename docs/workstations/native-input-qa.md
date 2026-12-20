@@ -169,7 +169,5 @@ systemctl cat cachyos-iw-set-regdomain.service
 
 Keep output private. Distinguish missing/corrupt package files from a service
 referring to a removed path. Repair through the distribution's supported package
-workflow after reviewing evidence; do not fabricate files, change the regulatory
-domain or use a partial `pacman -Sy` upgrade. During the 2026-11-02 review on one
-workstation both files existed and the service's last result was success. That
-does not resolve the failure reported from a separate desktop.
+workflow after reviewing evidence. Keep the configured regulatory domain and
+verify the result on the affected workstation.

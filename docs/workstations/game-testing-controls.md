@@ -170,7 +170,7 @@ CLI tests verify that mapping makes no backend status/input requests or
 artifact allocations. Existing native freshness and control guards remain
 covered by the desktop suite.
 
-A native CachyOS KDE Wayland check on 2026-11-02 used a disposable test canvas:
+A disposable native CachyOS KDE Wayland canvas verified both paths.
 a target selected from a resized full-monitor image received the mapped click,
 and a cropped-image drag reached the intended destination. The canvas event
 log and post-input image both confirmed one click and one completed drag.

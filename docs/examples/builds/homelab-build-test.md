@@ -8,7 +8,8 @@ not need network access to the LAN builder.
 
 All addresses, host/storage names, domains and repository URLs below are
 fictional examples. Choose unused addresses and setup names, and substitute
-your registered Proxmox host and storage pools. Copy the
+your registered Proxmox host and storage pools. Choose a username with an
+available private group on the Debian image. Copy the
 [Node static example](node-static/basaltwater.json) into your own Git repository
 and publish it before replacing `https://github.com/example/site.git` below.
 The builder has 4 GiB RAM, four cores and an 80 GiB root disk; the web VM has
@@ -22,7 +23,7 @@ required: provision with the following two commands.
 ## Provision the builder
 
 ```bash
-./basaltwater.py setup server_lite 192.0.2.20 operator \
+./basaltwater.py setup server_lite 192.0.2.20 deploy \
   --name build-local --machine vm --provision-on lab-node \
   --image-storage image-pool \
   --memory 4G --cores 4 --storage root vm-pool 80G --disk-ssd root \
@@ -37,7 +38,7 @@ serves them with nginx; it does not need Go or Node. The initial `--build-on`
 setup generates target grants from the complete manifests automatically.
 
 ```bash
-./basaltwater.py setup server_web 192.0.2.30 operator \
+./basaltwater.py setup server_web 192.0.2.30 deploy \
   --name lan-test-web --machine vm --provision-on lab-node \
   --image-storage image-pool \
   --memory 1G --cores 2 --storage root vm-pool 20G --disk-ssd root \

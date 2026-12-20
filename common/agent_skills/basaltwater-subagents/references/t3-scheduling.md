@@ -10,16 +10,13 @@ for native controls.
 
 ## Verify time, context, and workspace
 
-Fixed-time schedules use the server's timezone. For one-time jobs, confirm the
-intended instant with an explicit UTC offset. A manual run of a one-time job
-can leave its scheduled run pending. Check the next run and result before
-retrying, pausing, or removing it. After server downtime, inspect active and
-missed work before assuming a trigger ran.
-
-T3 0.1.15 can recover a fixed-time slot interrupted before dispatch. A
-fresh-session task also waits for the prior occurrence's background work.
-Inspect the task's run history after an interruption before running it manually.
-[Scheduler fixes](https://github.com/pingdotgg/t3code/releases/tag/v0.1.15)
+Recurring fixed-time schedules use the target environment's timezone. In
+the client, **Once** uses the local timezone. Confirm the intended instant
+with an explicit UTC offset when calling tools. Manual dispatch can leave a
+one-time schedule pending, and an interrupted fixed-time slot can recover.
+Inspect history, active work and the next run before retrying, pausing or
+removing a task. Fresh-session tasks wait for the previous run's background work.
+[Scheduled tasks](https://github.com/pingdotgg/t3code/blob/v0.1.17/docs/user/project-settings.md#scheduled-tasks-and-webhooks)
 
 On 0.1.16, a timed task can have a **Gate script**. Inspect it on the
 owning server before changing a schedule. It runs a shell command before
@@ -68,7 +65,7 @@ and [workspace preservation](https://github.com/pingdotgg/t3code/blob/v0.1.10/ap
 
 ## Durable workflows
 
-T3 0.1.12 adds opt-in Workflows under **Settings → Labs** on the environment
+Enable Workflows under **Settings → Labs** on the environment
 that owns the run. Use a scheduled task for a single prompt on a timer or
 webhook. Use a workflow for authorized multi-step T3 work with saved results,
 triggers, and explicit human decision points. Use the active instructions
@@ -84,13 +81,12 @@ retry-safe and verify uncertain effects before resuming an interrupted step.
 Basaltwater's independent jobs continue to provide lifetime budgets and
 receipts for host-owned work.
 
-On 0.1.13, give a run a subject with `subject(...)` or pass `{ subject }`
-when starting it from another workflow. Use the issue, PR, thread ID, or
-canonical URL that the run concerns. To recover or review runs for an item,
-open its workflow list or use `t3 workflow list --subject URL_OR_THREAD_ID`
-on the owning environment. In 0.1.14, these lookups can also return runs that
-opened or touched the item. Confirm the run ID and subject before signalling,
-resuming, or cancelling it. Keep the start key for retry deduplication.
+Give a run a subject with `subject(...)` or pass `{ subject }` from another
+workflow. Open the item's workflow list or use
+`t3 workflow list --subject URL_OR_THREAD_ID` on the owning environment. Results
+can include runs that opened or touched the item. Confirm the run ID and
+subject before signalling, resuming or cancelling it. Keep the start key
+for retry deduplication.
 
 Set `concurrency` to cap whole runs of one workflow across versions. Use
 `within("pool-name", { limit: N }, ...)` to cap a section that shares a local
@@ -101,8 +97,8 @@ wait. Resume reacquires held places before execution continues. Keep pool
 names distinct from capped workflow names, and release a place before
 invoking a child that needs the same pool. Avoid nesting `within` calls
 for the same pool.
-[T3 Workflows](https://github.com/pingdotgg/t3code/blob/v0.1.15/docs/user/workflows.md)
-· [Version-matched workflow authoring skill](https://github.com/pingdotgg/t3code/blob/v0.1.15/skills/t3-workflows/SKILL.md)
+[T3 Workflows](https://github.com/pingdotgg/t3code/blob/v0.1.17/docs/user/workflows.md)
+· [Version-matched workflow authoring skill](https://github.com/pingdotgg/t3code/blob/v0.1.17/skills/t3-workflows/SKILL.md)
 
 For planned maintenance, inspect executing steps separately from queued runs
 and open human questions. Use a bounded hold for external work that outlives

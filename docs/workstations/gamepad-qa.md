@@ -123,21 +123,11 @@ device events, delivery, and neutralization. For a missing game effect,
 retain the before and after captures and, when available, compare an
 independent controller inspector's press and release on the same owned pad.
 For a Ready or confirm action, record the hold duration and the state of
-each seat before and after release. When a tap has no effect, try a
-bounded hold on the displayed control while the action remains available.
-The receipt's `hold_ms` records the request. Its monotonic `dispatched`
-and `released` timestamps give the observed interval. In one split-screen
-shop a 200 ms D-pad Down press left End Turn visible. After a 2,500 ms
-hold the guest showed Ready while the host could still shop. The game's
-title screen accepted the temporary rebind after its in-match settings
-ignored guest input. [Guest-first recovery](https://github.com/bluehexagons/game-testing/blob/5ea31c6/games/mythic-battle/runs/MB-R070/bugs.md)
-
-A later test on the same build kept the original View / Select binding.
-One `--button select --hold-ms 2500` action readied the guest while the
-host remained unready. Check the stock binding with that duration before
-using the remap fallback. The minimum duration is unknown. The device
-receipt and pad status both identified the serving adapter as `d03f90e1`.
-[Stock-binding retest and screenshots](https://github.com/bluehexagons/game-testing/blob/ae2a5bc/games/mythic-battle/runs/MB-RT006-results.md)
+each seat before and after release. Try a bounded hold on the stock binding
+while the action remains available. A split-screen fixture accepted a 2,500 ms
+Select hold on the original guest binding while the host stayed unready.
+Check the target game's own bindings before considering a temporary remap.
+[Stock-binding retest](https://github.com/bluehexagons/game-testing/blob/ae2a5bc/games/mythic-battle/runs/MB-RT006-results.md)
 
 For relative mouse, side buttons and true multitouch testing through the native
 portal, use [pointer and touch QA](pointer-touch-qa.md). Those events have a
@@ -200,42 +190,19 @@ Inspect the individual action receipts for delivery and release evidence.
 
 ## Qualification scope
 
-CachyOS KDE Wayland on 2026-11-16, Godot 4.7.2: the source adapter recognized
-face/shoulder/menu/stick buttons, d-pad diagonals, both sticks and triggers.
-Neutral, client disconnect, lifetime expiry, SIGKILL device removal and normal
-stop were observed. The first simultaneous face-button test missed an X/Y swap.
-The corrected mapping uses west=307, north=308, following the
-[xpad driver's historical aliases](https://github.com/torvalds/linux/blob/master/drivers/input/joystick/xpad.c).
-Individual retests observed south=Godot 0, east=1, west=2, north=3, each with
-release. Stale capture rejection produced no inspector event, and a fresh
-capture recovered on the same device. Original evidence and corrections remain
-private. Signed-stick center may be approximately 0.000015 in Godot.
+A contained native KDE Wayland Godot 4.7.2 inspector observed individually
+mapped face buttons, both sticks, triggers, d-pad diagonals and neutral state
+through the installed CLI and helper. It refused a stale observation without
+sending input and recovered after a fresh capture. The mapping uses west=307
+and north=308 per the [xpad driver aliases](https://github.com/torvalds/linux/blob/master/drivers/input/joystick/xpad.c).
+Godot may report signed-stick center near 0.000015.
 
-The public CLI at `e8a184a4` passed a CachyOS consuming-inspector check on
-2026-11-17: doctor, supervised serve/status, individual A/B/X/Y, distinct stick/
-trigger values and d-pad diagonal, neutral, stale rejection without inspector
-events, fresh-capture recovery and owned-device removal on stop. Both tasks
-exited zero; the finalized recorder verified eight of eight retained captures.
-Event logs and receipts are private. This does not measure held-axis latency,
-repeat behavior or physical-controller performance.
+Owned-device removal was observed on normal stop and idle lifetime expiry.
+Source checks also observed disconnect and SIGKILL removal. Live Debian
+recognition, expiry during held input, human takeover, supervisor loss, Steam,
+browser consumers and physical controllers need their own qualification. Windows
+has no adapter in this route.
 
-The refreshed `d82c81ea` CLI/helper passed another contained Godot 4.7.2 check
-on 2026-11-17: individual A/B/X/Y, both sticks, triggers, d-pad diagonal and
-neutral. Its supervised 60-second idle expiry returned zero, retained
-`reason: lifetime-expired` and `neutralized: true`, and removed the controller
-from the consumer. Absent status and idempotent stop also passed. The inspector
-closed normally; this adds live coverage for the closeout change, without
-qualifying expiry during a held action or the remaining platform boundaries.
-
-Debian supervisor routing has offline contract coverage; live device/game
-recognition needs its own host qualification. Live human
-takeover, supervisor loss, physical controllers, Steam Input, browser consumers
-and other platforms remain separate checks. Windows has no adapter here: it
-requires a separately selected virtual-controller driver and lifecycle testing.
-Do not install a driver or claim Windows parity from Linux results.
-
-Before gameplay, qualify each face button **individually** against the consumer's
-semantic index; simultaneous face presses cannot distinguish X from Y. Check
-release, d-pad, sticks, triggers, neutral, interruption and owned-device removal.
-Then verify target-game menu navigation and visible 3D actions under the
-[game-testing procedure](game-testing.md). Preserve platform and failure-path gaps.
+Before gameplay, check each face button's consumer index individually and
+verify releases, axes, neutral, interruption and owned-device removal. Test
+menu navigation and gameplay separately using the [game testing guide](game-testing.md).

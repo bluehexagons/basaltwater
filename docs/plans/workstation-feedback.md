@@ -1,30 +1,28 @@
-# Workstation feedback implementation
+# Workstation tooling follow-up
 
-The workstation feedback is evaluated against existing
-Basaltwater interfaces. Shared workflow and evidence conventions apply across
-projects; platform-specific execution remains with each platform's commands.
-Native validation on other supported platforms is a later acceptance phase.
+Existing workstation workflows include [capability and provenance reports](../agents/agent-environment.md),
+[managed skill comparison](../agents/agent-skills.md), native task receipts on
+CachyOS and Windows, and [project-owned visual assertions](../workstations/visual-comparisons.md).
+Use the [workstation testing catalog](testing-coverage.md) for coverage and the
+[workflow guides](../workstations/workflows.md) for execution.
 
-| Feedback | Existing capability | Change |
-| --- | --- | --- |
-| Concise capability report | Scoped manifest, CachyOS doctor, explicit GLX doctor | Opt-in workstation manifest with bounded metadata and explicit unknown readiness |
-| Workflow entry points | Native development, Blender smoke, project visual recipes | One short workflow route page linking the owning commands |
-| Instruction ownership | Repository policy, installed skills, orchestration references | Explicit ownership and precedence; keep delegation out of desktop operation guidance |
-| Current-state notes | Revision-checked local project memory | Shared current checkpoint, separate history, completed/obsolete script convention |
-| Command results | Private capture helper, visual reports, Blender evidence, task logs | Use the common evidence fields and task durations. For visual recipes, see the [gallery and tool preflight](visual-review-recipes.md). |
-| Owned processes | Native development transient units and guarded stop; portal session ownership | Expose task unit process metadata and completion evidence; retain identity guards |
-| Handoffs | Existing project/visual qualification guidance | Lightweight implementation, visual review and hardware acceptance templates |
+## Remaining work
 
-Private consuming-project files stay outside Basaltwater. Repeatable rendering
-logic belongs in each project's reviewed harness and `basaltwater-agent.json`;
-Basaltwater owns launching, evidence collection and platform operation. Existing
-user-session applications are never adopted or stopped by name.
+- **CachyOS desktop input:** qualify a backend with trustworthy foreground
+  identity immediately before injection on Wayland. Preserve existing session,
+  age and control guards. Perform physical input, IME and audio checks against
+  the intended application using [native input QA](../workstations/native-input-qa.md).
+- **Windows desktop input:** native SDL and WinForms fixtures cover selected
+  scan-code, modifier and text input. Extend [game testing](windows-game-testing.md)
+  to the consuming applications, real lock/reconnect and physical takeover.
+  Consider a project recipe adapter only when a concrete workflow needs it.
+  Reuse the existing guardian and recipe format.
+- **Native QA follow-up:** qualify actual game audio, optional speech output,
+  virtual-controller neutralization and ownership-safe run closeout only for
+  workflows with a concrete use case. See [private QA tooling](../workstations/native-qa-evidence.md).
+  Keep physical, application and transport evidence distinct.
 
-Validation evidence and unfinished work belong in a local current checkpoint,
-not a running chronological log in this plan. A command exit or prerequisite
-report is not hardware acceptance. Record actual checks, environment and revision
-in each handoff; leave unperformed checks explicitly unverified.
-
-The [Debian continuation handoff](workstation-feedback-debian.md) records the
-CachyOS second-pass findings, observed checks, platform boundaries and next
-validation work for the receiving agent.
+Project recipes and raw artifacts stay in the consuming project or private
+evidence. Hardware acceptance requires observed behavior in the intended
+environment. Use the [handoff templates](../agents/handoffs.md) for the current
+checkpoint, owned processes and remaining verification.

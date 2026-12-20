@@ -9,12 +9,10 @@ Basaltwater's installed guidance does not grant access to those tools.
 
 Use the live provider catalog when the task calls for delegation. Discovery
 reflects the selected environment and provider account. Authentication,
-runtime modes, and options may differ on another machine. The 0.1.14 catalog
-can mark the user's favorite models. Use the requested model and the live
-tool's option keys, and apply the subagent skill's cost policy to the selected
-options. A fresh worker needs a self-contained brief, relevant paths and
-bounded evidence. If the active
-session supplies an ACP bridge, use its instructions for reaching T3 tools.
+runtime modes and options can differ across environments. Use the requested
+model and the live option keys, following the subagent skill's cost guidance.
+Give a fresh worker a self-contained brief, relevant paths and bounded evidence.
+Follow the active session's instructions if it reaches T3 through an ACP bridge.
 
 ## Linked environments
 
@@ -28,13 +26,13 @@ that requires isolation, use a local bound worktree or an explicitly requested
 remote thread with a T3-bound worktree. Disabling linking can leave work running
 on the peer. Check the peer before retrying after a disconnect or revocation.
 
-On 0.1.16, check for `linkedEnvironments: false` in managed policy or a
+Check for `linkedEnvironments: false` in managed policy or a
 legacy lock setting `linkedEnvironmentsEnabled` to `false`. Either disables
 existing links. Unlinking and revocation remain available. Older peers can
 still require the Labs switch.
 [Linked-environment policy](https://github.com/pingdotgg/t3code/blob/v0.1.16/docs/user/managed-policy.md)
 
-In 0.1.12, the **Environments** map shows known routes and peer links.
+The **Environments** map shows known routes and peer links.
 Links are directional, and establishing a link through the map creates a
 separate grant on the destination. A linked thread can stream read-only via
 the connected environment. **Connect to interact** requires the client to
@@ -44,9 +42,13 @@ which environment owns a thread, route, or grant before acting on it.
 [Linked thread access](https://github.com/pingdotgg/t3code/blob/v0.1.12/docs/user/remote-access.md#read-a-linked-machines-threads)
 
 Use the native handoff for a requested continuation of an idle thread on
-another machine. The move needs a Git repository with a commit and a
-destination that can open the same repository. The destination gets a new
-worktree. For repositories with submodules, make sure the destination can
+another machine. With 0.1.17 on both peers, a **No project** thread moves
+to a new scratch folder. Inspect transfer limits and exclusions before moving
+it. Ignored files and environment files stay behind, and unsafe file types
+or conflicting names can block transfer.
+
+A project move needs a committed Git repository that the destination can
+open. It creates a new worktree. For submodules, verify the destination can
 fetch each required commit before moving. Check the destination's worktree
 submodule setting and its credentials. With
 **Skip**, T3 refuses a move that has uncommitted submodule or parent gitlink
@@ -64,7 +66,7 @@ the source. Check the handoff report for untransferred changes, remote
 commits and `t3code/moved/…` branches. Those branches can include staged
 and unstaged changes in separate commits. Verify the destination before
 cleaning up the original checkout.
-[Thread handoff](https://github.com/pingdotgg/t3code/blob/v0.1.16/docs/user/remote-access.md#continue-a-thread-on-another-machine)
+[Thread handoff](https://github.com/pingdotgg/t3code/blob/v0.1.17/docs/user/remote-access.md#continue-a-thread-on-another-machine)
 
 ## Workspace ownership and retention
 
@@ -112,7 +114,6 @@ approval response does not resolve a workflow approval hold. Check the awaited
 run and current PR head before reporting readiness. PR guides can launch
 separate model runs under the project's guide settings. Read an existing
 guide first and compare its recorded head to the current head before citing it.
-T3 0.1.11 adds native PR mutations and CI rerun tools. For an authorized
-mutation, verify the target PR, head, check run, and any affected stack
-layers. Link and watch calls track state. See the
+For an authorized PR update or CI rerun, verify the target PR, head, check
+run and any affected stack layers. Link and watch calls track state. See the
 [native PR tools](https://github.com/pingdotgg/t3code/blob/v0.1.11/apps/server/src/mcp/toolkits/pullRequests/tools.ts).

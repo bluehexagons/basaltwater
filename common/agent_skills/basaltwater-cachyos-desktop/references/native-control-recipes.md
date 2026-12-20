@@ -127,7 +127,7 @@ the result. This uses the portal's
 [NotifyKeyboardKeycode method](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.RemoteDesktop.html).
 Verify the delivered event in the application. The same evdev input can
 produce different engine codes on Wayland and XWayland. See the
-[dated qualification](https://github.com/bluehexagons/basaltwater/blob/main/docs/testing/cachyos-desktop-evidence.md#native-keyboard-and-task-inventory-improvements-2026-11-02).
+[keyboard qualification](https://github.com/bluehexagons/basaltwater/blob/main/docs/testing/cachyos.md#keyboard-and-task-inventory).
 
 `status.input_capabilities` identifies helpers supporting physical input;
 restart older helpers after updating. `status.input_state` reports counts of

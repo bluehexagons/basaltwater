@@ -100,6 +100,13 @@ retain exact endpoints, paths and job handles in the private evidence record.
 Review selected evidence for infrastructure details and user data before moving
 it into Git. Redacting passwords or labeling an artifact curated is insufficient.
 
+Keep each active plan to the current outcome, constraints, remaining work and
+acceptance. Update it in place as scope or status changes. Move durable
+procedures to the owning guide. When a project finishes, retain the decisions
+and operating details people still need, then remove redundant plans and
+reports. Use Git history for changes over time and private work records for
+raw evidence and handoffs.
+
 ## Platforms and verification
 
 Name each project's intended development and runtime targets. Document meaningful

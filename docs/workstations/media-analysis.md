@@ -134,7 +134,7 @@ not total guest memory or aggregate concurrent usage. The script is a native
 qualification command, separate from mocked automated tests. See the
 [coverage map](../plans/testing-coverage.md) for measured scope and remaining
 platform boundaries. Continue platform work with the
-[CachyOS handoff](../plans/audio-video-cachyos-handoff.md).
+[remaining media work](../plans/audio-video-support.md#remaining-work).
 
 Qualification gates use explicit failures and remain active with `python -O`
 or `PYTHONOPTIMIZE`. A failed media, deadline or cancellation check exits nonzero

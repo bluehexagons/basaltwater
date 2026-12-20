@@ -1,23 +1,7 @@
 # Tested workflow examples
 
-**Evidence baseline 2026-11-01, with dated follow-ups below.** These are
-representative commands and procedures for workflows with selected live evidence.
-Values are fictional;
-the exact commands, versions and configuration used in a private run can
-differ. A successful dry run checks planning only. Read each linked guide and
-use a disposable target and data before applying setup.
-
-## Owner-reported stack setup rerun
-
-🟡 **Partial:** basic setup functionality reported; not all features tested.
-
-The 2026-11-01 owner report includes selected `server_web`, `server_proxmox`,
-`agent_code_vm`, `server_github_runner` and `server_lite` reruns, a partial
-`agent_cachyos` local setup applied with `basaltw refresh`, and basic native
-Windows setup with Godot and T3 Code. One coding-VM rerun explicitly succeeded
-in starting a stopped VM. See the [sanitized command selections](evidence.md#owner-reported-stack-setup-rerun)
-for variants and limits. Included options are not individual feature passes;
-source revisions and exact execution dates were not supplied.
+These examples use fictional targets. Inspect the corresponding [test scope](README.md)
+and the linked operating procedure before running a case on disposable data.
 
 ## Debian server and shared desktop
 
@@ -51,7 +35,7 @@ not a claim that those exact fictional endpoints were tested.
 🟣 **Deployed:** the owner reported an in-place staging conversion and a working
 production beta route on an existing Cloudflare tunnel. Eight public HTTPS
 entry pages and service health URLs returned HTTP 200 on 2026-12-02 UTC.
-See the [dated evidence](build-projects.md#existing-web-targets-and-cloudflare-ingress).
+See the [rollout scope](build-projects.md#existing-web-targets-and-cloudflare-ingress).
 
 Start with a [selected-builder dry run](../services/build-operations.md#switch-an-existing-source-built-target)
 and review target storage and builder admission before applying the deployment
@@ -89,16 +73,16 @@ not endurance or survival of a subsequent reboot with the new mount declaration.
 
 ## Shares & Data approvals and recovery
 
-🟢 **Labbed:** earlier installed backend; current installed UI requalification remains open.
+🟢 **Labbed:** selected installed panel, separate approvals and storage workers.
 
 Installed HTTPS forms, a separate approval identity and actual root workers
-exercised Samba account/share lifecycle, backup mirrors, PAR2 scans and targeted
-verify/restore/accept. SMB permissions, retained files and credentials were checked.
-Later per-task filtering, drafts and recovery-guard changes passed local regression
-and Chromium/Firefox checks using simulated services; they were not redeployed for
-installed-system qualification. See the [evidence boundary](evidence.md#shares-and-data)
-and [operator procedure](../services/shares-data.md). The Proxmox root panel cannot
-substitute for the required non-root guest operator and separate approval service.
+exercised Samba accounts and shares, mirrors and PAR2 recovery. Selected installed
+Chromium and Firefox checked navigation, filtering and review. A public
+`agent_vm` refresh, setup rerun and reboot preserved reconciled declarations.
+Use the [evidence scope](evidence.md#shares-and-data) and
+[operator procedure](../services/shares-data.md), with a non-root guest operator
+and a separate approval service. Other profiles, wider client trust and setup
+interruption still need qualification.
 
 ## Native Windows project tasks
 
@@ -121,7 +105,7 @@ runtime and runs a named npm script. The live disposable probe verified literal
 argv, task environment, late output beyond the cap and failure propagation.
 Caller wait timeout returns 124 and leaves the task running; a settled task
 failure returns 1 with the authoritative receipt. Earlier real tasks also
-qualified cancellation cleanup. See the [dated evidence](evidence.md#native-windows-workstation-and-tasks)
+qualified cancellation cleanup. See the [rollout scope](evidence.md#native-windows-workstation-and-tasks)
 and [desktop/task guide](../workstations/windows-desktop.md#supervised-project-tasks).
 These illustrative build commands were not themselves the test workload.
 

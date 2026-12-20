@@ -4,8 +4,7 @@
 
 ## Stable feature baseline
 
-As checked on **2026-12-19 UTC**, GitHub and npm both report **0.1.17** as
-stable. Check AUR/WinGet availability and the installed desktop version
+The verified stable baseline is **0.1.17** on GitHub and npm. Check AUR/WinGet availability and the installed desktop version
 separately. This release retains Orchestrator V2 and service launcher protocol
 4, with support for protocol 3 launchers during remote updates. Use compatible
 V2 releases for the server and its desktop and mobile clients.
@@ -34,25 +33,6 @@ guidance.
 
 ### Agent workflow integration
 
-The [0.1.17 integration](t3-releases/0.1.17.md) records the current runtime,
-feature coverage and disposable upgrade checks. Earlier checks are in the
-[0.1.16](t3-releases/0.1.16.md), [0.1.15](t3-releases/0.1.15.md),
-[0.1.14](t3-releases/0.1.14.md), [0.1.13](t3-releases/0.1.13.md),
-[0.1.12](t3-releases/0.1.12.md), [0.1.11](t3-releases/0.1.11.md), [0.1.10](t3-releases/0.1.10.md),
-[0.1.9](t3-releases/0.1.9.md), and [0.1.8](t3-releases/0.1.8.md) records.
-
-In disposable Linux tests, a T3 0.1.11 server relayed the nested path and query
-returned by `basaltw agent browser resolve-preview` over an authenticated
-WebSocket. The server rejected tunnel requests when started with the host
-setting off. Direct resolver checks covered IPv4 and IPv6 loopback, a trusted
-HTTPS certificate for `localhost`, an untrusted issuer, and a wrong host name.
-
-The sparse worktree preflight agreed with a fresh Git sparse checkout and left
-the source checkout and Git configuration intact. The T3 0.1.11 worktree API
-created the predicted sparse checkout and rejected a revision with missing
-committed patterns. Native desktop and mobile rendering, thread setup actions,
-and live issue and PR operations require their own qualification.
-
 Use the relevant shared reference instead of copying upstream UI/tool details:
 
 | Work | Integration boundary |
@@ -76,10 +56,6 @@ accepted by native Windows setup and its doctor. The managed Linux installer
 and context hook already require **2.5.1** or later in the stable 2.x channel.
 [OpenCode security advisory](https://github.com/anomalyco/opencode/security/advisories/GHSA-6rrh-crf8-pfvx)
 
-On 2026-12-17 UTC, the managed Linux installer selected 2.6.1 in a disposable
-Debian home, and `opencode models --standalone` returned a model catalog.
-Authenticated turns and existing database migration still require separate checks.
-
 T3 owns its agent cgroup/resource priorities and supported keep-awake behavior.
 For deliberate Debian memory protection, use upstream `t3 service protect`
 only within an authorized host-tuning operation; it may require sudo and a
@@ -95,38 +71,40 @@ Updating this repository does not refresh other machines or reload an active
 provider session. Outside setup, finish the current turn and use **Restart
 agent session** to reload one thread without restarting the whole server.
 
-### Claude Code before sign-in
+### Verified baseline
 
-On 2026-12-15 UTC, Claude Code 2.1.347 and T3 0.1.16 passed the required
-[Debian readiness checks](t3-providers.md#claude-code-through-t3).
-The running T3 provider catalog listed Claude models and reported that
-delegation required sign-in. Native status returned exit 1 and
-`loggedIn: false`. The native doctor found no installation problems and
-received HTTP 200 from both the API and sign-in endpoints.
+- **Linux runtime.** Disposable Debian checks covered fresh 0.1.17 startup,
+  advance download and deferred restart, missing launcher selection state,
+  and upgrade from 0.1.16 with a symlinked V2 database. Preflight accepted
+  protocols 3 and 4. SQLite reached migration 164 and passed its integrity
+  check. The older version refused the migrated database. The installed
+  helper issued all 16 browser-session permissions and refused link reuse.
+  The CachyOS staging and database checks ran on Linux. Managed service
+  recovery and native workstation activation still need qualification.
+- **Service recovery.** Disposable checks exercised WAL data behind a
+  symlinked V2 database and confirmed that an older runtime stays stopped
+  after a failed update if it cannot read the migrated database. Native
+  authentication and Connect CLI queries can migrate offline state.
+  Basaltwater checks the matching running version before its advisory
+  Connect probe or one-time pairing operation.
+  [Runtime updates and recovery](t3-service.md#runtime-updates-and-recovery)
+- **Providers.** A managed Debian VM passed 0.1.16 local readiness and a
+  Codex turn. An attended Claude Code 2.1.348 subscription session loaded the
+  repository instructions and all 15 installed skills, then completed edit,
+  test and Git publication turns with T3 tools in Full access. Supervised
+  approve and deny, billing, cancellation and a new session after refresh
+  still need checks. Managed OpenCode 2.6.1 resolved a model catalog on
+  disposable Debian. Existing-database migration and authenticated OpenCode
+  turns remain open.
+- **Workflows and previews.** Disposable tests covered workflow start
+  deduplication, saved questions and queue recovery, bounded pools and
+  maintenance detection of active steps. Earlier tests covered an
+  authenticated loopback preview tunnel, its disabled state, and committed
+  sparse worktree setup. Native clients and real application workflows
+  still need their own checks.
 
-Separately, an initialization-only check used the installed Claude executable
-and the [matching SDK](../plans/claude-code-integration.md#status) in an
-empty working directory with hooks and MCP servers disabled. It found all
-15 installed Basaltwater skills with matching descriptions. SDK settings
-resolution confirmed the managed context windows and compaction percentage.
-Repeating discovery with an empty custom `CLAUDE_CONFIG_DIR` found none of
-the default catalog's skills. No prompt was sent.
-Authenticated turns, skill invocation, billing and
-approval behavior still require an attended test.
-
-### Claude Code with sign-in
-
-On 2026-12-16 UTC, T3 0.1.16 launched Claude Code 2.1.348 on a Debian agent
-VM with native Claude subscription sign-in, Opus 5.5, adaptive thinking and
-**Full access**. Native status reported `loggedIn: true` through first-party
-Claude sign-in. The session loaded the repository `AGENTS.md` and the 15
-installed Basaltwater skills. It then completed edit, test, commit and push
-turns, including T3 MCP calls. It kept running 2.1.348 after the launcher
-moved to 2.1.349.
-
-The **Supervised** approve and deny check, the `/status` billing review, turn
-cancellation and a fresh session after a setup refresh remain untested. Keep
-account and billing details out of Git.
+Use the [upstream release history](https://github.com/pingdotgg/t3code/releases)
+for version-by-version changes.
 
 ### Feature ownership and reduction candidates
 
@@ -156,62 +134,26 @@ part of an ordinary integration refresh.
 
 ### Stable feature qualification
 
-The shared [client workflow reference](../../common/agent_skills/basaltwater-project-development/references/t3-workflows.md)
-ships in the existing project-development bundle on Debian, CachyOS, native
-Windows, and Ubuntu WSL. The shared scheduling reference also covers 0.1.7's
-one-time triggers and 0.1.8's fresh-session mode. No additional skill catalog entry is needed.
+Refresh the owning platform, then verify the running service and client
+versions. On Debian use the [managed refresh](../reference/command-line.md#refresh-this-machine).
+Native [Windows](../workstations/windows-tool-selection.md#review-selections-from-a-checkout)
+and [WSL](../workstations/windows-wsl.md#manage-and-recover) refresh the
+client and Basaltwater source separately.
 
-On Debian, rerun the saved setup or use the installed refresh command to
-reconcile stable T3 and deliver updated skills. Inspect the refresh and
-completion results, then run the T3/host doctor and verify a provider turn and
-terminal. The upstream unit supplies 0.1.6's resource priorities. Service
-protection remains an explicit host-tuning operation, separate from refresh.
-[Debian refresh](../reference/command-line.md#refresh-this-machine)
-
-Native Windows refresh delivers the same shared workflows through its existing
-bundle catalog; WinGet availability and the running desktop version must be
-checked separately. Ubuntu WSL refresh must advance the pinned Basaltwater
-source to refresh Linux guidance, independently of the Windows client update.
-See [Windows refresh](../workstations/windows-tool-selection.md#review-selections-from-a-checkout)
-and [WSL source refresh](../workstations/windows-wsl.md#manage-and-recover).
-These repository changes do not remotely refresh other machines or establish
-native Windows/WSL or Debian systemd lifecycle qualification.
-
-These are required live checks, **not completed qualification evidence**. Run
-them on disposable systems with the exact candidate commit and compatible stable
-client/server. Record the provider executable/version and model, runtime and
-permission modes, service versus desktop environment, checked result, and any
-blocked step. Mocked tests and service HTTP readiness cannot qualify these paths.
+Run these checks on disposable systems at the exact release candidate.
+Record the provider executable/version, selected model, runtime and
+permission mode, owning environment, observed result and any blocker.
 
 | Case | Required evidence |
 | --- | --- |
-| Providers and updates | Fresh stable setup and a supported V2-to-V2 update with a matching client, selected Codex/Claude combinations, private recovery copy, pairing permissions, authenticated provider turn, and terminal. Qualify OpenCode 2 separately before claiming support. |
-| 0.1.17 updates and client workflows | Verify advance downloads, deferred activation and failed-update recovery on a managed service. With matching clients, check GitHub account selection through T3 and an agent, terminal browser links with default and custom `BROWSER`, and transfer of No project threads and files between disposable linked peers. |
-| 0.1.16 client and relay | On disposable peers, test direct pairing through Connect, access during a relay outage, revocation, automatic transport fallback and an explicit transport override. Verify thread groups, desktop thread windows, the subagent panel, terminal search and quoting file selections. Check attachment limits on local, direct Tailscale and managed HTTPS routes separately. |
-| 0.1.16 handoff and schedules | Test LFS pointer transfer and trusted fetch, child branches with staged and unstaged changes, and the report of work left behind. Exercise passing, failing and timed-out schedule gates, a missing bound checkout, manual dispatch and webhooks. |
-| 0.1.15 Connect and policy | Use a disposable account and host to verify enrollment approval and cancellation, automatic connection and per-device opt-out. Confirm that policy disables a saved peer link while revocation remains available. |
-| 0.1.15 updates and workflows | Exercise a managed failed update with a symlinked WAL database and verify recovery. Test handoff with initialized submodules and the destination's **Skip** setting, restart recovery of a fixed-time task and workflow, and saved custom review links with and without supported checks. Verify Antigravity discovery, fallback and sign-in on the selected environment. |
-| 0.1.14 tools and provider access | On the owning environment, verify the MCP gateway opt-in, import without copying credentials, project override, private sign-in, and effective tools after session restart. Confirm provider usage history and account matching honor each provider's consent. |
-| 0.1.14 workflows and client permissions | Check run lookup for an issue or PR opened by a workflow, worktree setup with and without project-command permission, and HTML preview and publication with inline content and with local files under Full access. Exercise Jira Cloud tracker binding and check public versus internal comment scope on a disposable service project. |
-| 0.1.13 workflows and worktrees | Verify subject lookup from issue/PR views, queueing and capacity release across workflow versions and named pools, and recovery across a managed restart. Verify isolated local delegation in a Git-rooted and a plain-folder project, including each child's actual base and checkout. Cancel worktree setup with edits in a side chat sharing the checkout and confirm they survive. |
-| 0.1.13 client and service | Verify device stop and stop-all against disposable simulators/emulators, file path copy, GBK/GB18030 display and diffs, full prompt stash handling, and host-side pairing instructions without credentials in boot logs. Exercise commit confirmation and backup retention during a native update. |
-| 0.1.12 projects and workflows | Verify automatic discovery, tracked and ignored folders, actual base and diff per checkout, shared paths, and custom layout approval, refusal and recovery. Check a workflow's opt-in gate, persisted results and human wait across restart, duplicate starts/deliveries, and safe resume/cancel. |
-| 0.1.12 client access | Verify linked-thread read-only streaming, direct connect with allowed grants, denial without reachability or permission, and map link creation and revocation on disposable peers. Check MCP sign-in for remote Codex and Claude with an attended account, plus large-file rendering and Apple Speech on supported desktop clients. |
-| 0.1.11 workflows | Verify native desktop/mobile remote loopback and desktop port forwarding through supported routes. Check setting and managed-policy tunnel shutdown, streamed fallback, private CA behavior, device and peer-link renewal and revocation, and initial Connect linking with the host grant. Check keyed thread-launch retry, sparse worktree setup, tracker grants and thread links, and authorized PR/CI actions on disposable repositories. |
-| 0.1.10 workflows | Qualify protocol-3 launcher remote update and protocol-4 local reconciliation, native goals/stop/resume per provider, native continuation without an extra prompt, Connect device approval/revocation and older-client refusal, Windows service login/logout and remote updates, power inhibition/release, and opt-in worktree/scratch/capture/log retention with ignored-file protection. |
-| 0.1.6 workflows | Side-chat permission modes and idle Bring back, project pin/archive/unarchive across connected checkouts, local/merge commit review, optional 1Password resolution with missing/locked CLI failures, and server/agent priorities under pressure. Test service protection/undo separately on a disposable Debian host. |
-| 0.1.7 workflows | Parent-visible local/linked-child approvals reach the correct request; copied thread links open only for authorized recipients; one-time schedules respect offsets and do not repeat; usage filters apply before model mapping per environment; model/effort markers match changes; tagged-thread hiding does not stop work. Test managed-policy defaults/locks, cap enforcement, invalid-policy startup refusal and loaded-policy freshness on disposable hosts. Test direct preview-open targets only when exposed. |
-| 0.1.8 workflows | Verify `/clear` resets provider context while retaining visible history, and Restart agent session reloads guidance without that reset. Check inherited first-reply side-chat settings, fresh-session schedules and two-save task moves, existing schedule migration/run history, private secret-card/reference/file delivery with synthetic secrets and failure/cancellation paths, API generator routing/billing consent, HTML file input, delayed child-result wakeups and actual model reporting. Check `service.env` precedence, custom base-dir retention, offline Reclaim/disk refusal, and opt-in `stopOnSettle` with automatic settlement. Qualify outside-agent wizard grants/revocation and matching mobile/desktop clients separately. |
-| 0.1.9 workflows | Verify Connect account approval, environment-local code/browser fallback, selected grants and revocation. Check ordinary send during uploads plus failure/reload recovery and question/approval attachment blocking. Verify Claude MCP session grants and fresh-session behavior, OpenCode 2.2.6+ goal status/pause/resume/clear and cross-client synchronization, anchored PR links, an explicitly requested GitLab revert, background command results and screen-reader announcements. Qualify provider status checks without mise downloads and safe default-branch PR creation separately. |
-| Project promotion and release tracks | Promote a stopped No project folder in place; retain its files, all associated threads and schedules, then initialize Git. Exercise a deliberate Stable/Nightly switch on disposable installations, including offline/unsupported machines, incompatible or unreadable databases, and an incomplete switch whose requested track differs from its running version. Preserve database compatibility refusals. |
-| Delegation | Same-provider and cross-provider child results, explicit model/options, fresh review rounds, async wake, nested completion state, pending question, cancellation, and restart interruption without duplicated work. |
-| Linked environments | On deliberately linked disposable peers, verify policy restrictions and older peers' Labs settings, server reachability/trust, read-only and narrower-mode denials, repository matching, missing/ambiguous project selection, remote result/restart/cancel, rejected worktree isolation/attachments, thread links, launch retry deduplication, expiry and peer revocation. Confirm forgetting a link does not claim to stop remote edits. |
-| Workspace/context | Child worktree starts from committed local base; blocking setup completes before the first turn, while async setup is checked before dependent work. Uncommitted edits stay in parent. Explicit launch/handoff binding works, historical context stays distinguishable from native tool state, and cleanup/settle actions preserve unrelated work. |
-| Queues and limits | Queue order and attachments survive restart, queue awaits user resume, steering reaches the intended turn, auto-continuation is controlled, and usage-limit/reset recovery does not duplicate edits. |
-| Scheduling | Interval and server-time fixed schedules, current-thread and requested fresh-thread binding, one-thread fresh sessions, safe model/options, unified update/pause/resume/delete, UI and MCP run-now results/permission denials, and restart recovery. Confirm bound runs follow current thread settings and MCP-created unbound runs resolve the primary remote's default branch with `main`/`master` fallbacks, using stored task settings until bound. Check local-only and nonstandard-default repositories too. For webhooks, signature rejection, private secret entry, filters, replay/coalescing and missing keys, stale deliveries, and caller/Connect URL eligibility. |
-| PR workflow | Link all stack layers, receive checks/comment/conflict wakeups without polling, unwatch on handoff, and read review-guide results/staleness. Do not merge as a side effect of monitoring. |
-| Client and gateway | Update/reboot readiness, direct/private and Connect access, gateway TLS, preview attachment and recording transfer, and optional offline webhook storage only when deliberately selected. |
-| Visual and outside-agent workflows | T3 Chrome cold-start/host diagnostics, narrow/light/dark HTML preview and local image embedding, readable text, private file secret delivery/expiry, deliberate OAuth grant/revocation, and opt-in device alerts. Record any browser validation gap separately from successful HTML publication. |
+| Runtime and recovery | Fresh setup, V2-to-V2 update, deferred activation, service restart/reboot, symlinked database and WAL recovery, and downgrade refusal. On platforms offering both tracks, verify a deliberate Stable/Nightly switch and a recoverable incompatible or incomplete switch. |
+| Provider access | Authenticated provider turn and terminal after refresh, scoped MCP import and sign-in, consent-bound usage history, and approved/denied requests under supervised access. Qualify OpenCode 2 migration separately. |
+| Pairing and clients | Matching client versions, Connect approval/cancellation/revocation, policy denial, direct access during a relay outage and automatic/explicit transport selection. Exercise local, direct peer and managed HTTPS preview and attachment paths independently. |
+| Delegation | Same- and cross-provider children with explicit options, question/approval routing, delayed completion, restart and cancellation. Check tracked and discovered repositories, actual worktree base, committed layouts, setup permissions and preservation of unrelated edits. |
+| Linked environments and thread state | Verify narrowing of caller/peer grants, route denial, retry deduplication, revocation and recovery. Move project and No project threads with files, branches, submodules and LFS pointers, then inspect work left behind. Exercise native stop/resume, queued turns and safe cleanup. |
+| Schedules and workflows | Verify bound and unbound workspace selection, time and interval triggers, manual dispatch, gate pass/fail/timeout, webhook signatures and replay, workflow pools, persisted questions and recovery without duplicate steps. |
+| Source control | Exercise tracker scope, per-owner/repository GitHub account selection, PR links and watches, review holds, check wakeups, and accurate workflow subject lookup. |
+| Visual and outside-agent workflows | Verify browser launch and terminal link routing with default and custom `BROWSER`, preview/recording transfer, HTML file access under the selected permissions, private secret expiry, outside-agent grant/revocation and opt-in device alerts. |
 
 Retain the overall status in [release qualification](../release-qualification.md).
 Native mobile/device SDK provisioning remains a [deferred plan](../plans/mobile-agent-support.md).

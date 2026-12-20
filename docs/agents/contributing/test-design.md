@@ -36,11 +36,9 @@ coverage is exercised there.
 
 ## Maintaining tests
 
-Use the [test suite maintenance plan](../../plans/test-maintenance.md) for the
-suite inventory, measured baseline, pruning decisions and execution cadence.
-Recompute counts with the inventory command instead of treating dated counts as
-fixed requirements. Review each pruning candidate against the observable contract
-and retained coverage.
+Use [local checks](checks.md) to select the owning suite. Recompute test counts
+when needed. Before pruning, identify the retained test for each distinct
+observable behavior and failure boundary.
 
 The shell-safety scan checks normalized keyword spelling before parsing source;
 unrelated Unicode text does not require an AST walk. Keep its positive Unicode

@@ -89,7 +89,7 @@ require release-specific upstream recovery guidance.
 ## Release tracks and archive layout
 
 Compare launcher, staged runtime, running service and client against
-[qualified layouts](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/t3-qualification.md#agent-workflow-integration).
+[verified baseline](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/t3-qualification.md#verified-baseline).
 Preserve track and `runtime/.restart-pending`. Use preview builds only for
 isolated tests. Selection needs a recognized layout and valid version.
 Repair and cleanup also require a reviewed protocol.

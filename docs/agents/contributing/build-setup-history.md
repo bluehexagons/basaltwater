@@ -81,10 +81,3 @@ paths, commands or environment values. Fixed refusal codes are `busy`,
 `unfinished_operation`, `revision_changed`, `invalid_evidence` or `unavailable`.
 The CLI exits 0 for a report and 2 for a bounded JSON refusal; invalid arguments
 and missing `-B` have their own fixed codes.
-
-Selected qualification archived the real six-application controller attempt on
-its existing filesystem. All 1,814 preexisting files retained content hashes,
-inodes and modes; the only new file was the private legacy success proof. The
-host result stayed unchanged, active slots fell from five to four, and an exact
-archive retry passed. No deployment transport ran and both lab guests stayed
-stopped. This does not qualify power loss or remote history retirement.

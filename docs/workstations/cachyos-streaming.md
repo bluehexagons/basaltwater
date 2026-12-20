@@ -148,17 +148,11 @@ KDE must already be logged in and its user manager must have the graphical
 environment. A failure remains a session/display issue; do not create another
 desktop or change login policy to make this command work.
 
-Automatic wake before a Sunshine connection is not configured. As checked on
-2026-10-24, Sunshine's current launch path probes capture/encoders before its
-normal application/global preparation commands. If the sleeping output makes
-that probe fail, a wake command in `global_prep_cmd` never runs. Track the
-[upstream launch issue #4461](https://github.com/SunshineStream/Sunshine/issues/4461)
-and [pre-display preparation proposal #5808](https://github.com/SunshineStream/Sunshine/pull/5808).
-The tested CachyOS `2026.1123.40502-1` binary still lacks the proposed
-`pre_display_prep_cmd` option. Once supported, that earlier hook could run
-`/usr/bin/kscreen-doctor --dpms on` before probing; verify release support and
-sleep-to-stream behavior before adopting it. Setup preserves existing Sunshine
-commands and KDE idle settings.
+Wake the display before connecting. Sunshine probes display availability and
+encoders before its standard application or global preparation commands, so a
+wake command in `global_prep_cmd` may never run. The proposed
+`pre_display_prep_cmd` is still upstream work.
+[Launch issue](https://github.com/SunshineStream/Sunshine/issues/4461) · [Pre-display proposal](https://github.com/SunshineStream/Sunshine/pull/5808)
 
 ### Sunshine reports busy after a failed launch
 

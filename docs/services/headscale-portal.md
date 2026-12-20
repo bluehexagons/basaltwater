@@ -46,23 +46,9 @@ payloads are never exported. Inventory exports only typed identity, ownership,
 address, tag, online and observed-expiry fields, bounded to 200 records per list
 and the broker response limit. Larger inventories require SSH inspection.
 
-Offline routing, policy, review and transient-input tests are in
-`tests/test_headscale_portal.py`. Frozen candidate `68b1ebdc` passes the full
-84-check Chromium/Firefox application run, including 18 Headscale checks with
-synthetic broker responses. Separate installed Debian HTTPS portal checks pass
-BasicAuth, reviewed native user creation/deletion and inventory, forged-CSRF
-rejection (403), and changed-review, cross-origin and replay rejection (409).
-The actual root broker sandbox also passes native administration and shared-lock
-contention with host root. These checks preserve the security boundaries above.
-Installed HTTPS checks also pass exact personal Auth-ID approval/denial,
-five-minute expiry and replay refusal, with native user ownership verified.
-Separately reviewed deletion removes an already connected device; access stays
-revoked after its daemon restarts, while independent root SSH remains available.
-The public onboarding origin has no administrative routes; direct Unix backend
-calls cannot bypass peer identity by forging valid proxy-header names.
-Integrated native browser flows, native mobile onboarding and Firefox ESR retain
-separate qualification boundaries. Backend candidate `0d0e11c4` passes combined
-CI (10,045 tests, 26 skipped); see the
-[qualification record](../testing/headscale.md). The public
-onboarding origin has no administrative authority; see the
-[enrollment contract](../plans/headscale-enrollment.md).
+Installed Debian checks cover authenticated HTTPS inspection, reviewed native
+user and node actions, Auth ID approval/denial, expiry and replay refusal,
+and revocation that persists across a client restart. The public onboarding
+origin has no administrative capability. See [qualification](../testing/headscale.md)
+for the browser, mobile and Firefox ESR cases that still need coverage, and
+[personal enrollment](../plans/headscale-enrollment.md) for the authority boundary.

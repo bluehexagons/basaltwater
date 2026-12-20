@@ -104,11 +104,9 @@ or process mutation. Keep reports with private logs and session evidence. Test
 sessions index `target.json` and `diagnostics`; profile removal leaves both
 intact. Crash dumps and aggregate process-tree profiling remain separate future work.
 
-Native qualification on 2026-11-02 passed the full Windows suite and a separate
-interactive Scheduled Task session: live root counters, settled exit evidence,
-profile removal and retained snapshots were observed. Real owned-process tests
-also rejected stale creation times and a process outside the task's Job Object.
-Game-specific crash and hang diagnosis remains unqualified.
+Interactive Scheduled Task and owned-process fixtures verified live root
+counters, settled exit evidence, profile removal and stale or unrelated process
+refusal. Game-specific crash and hang diagnosis still needs qualification.
 
 Child diagnostics qualification uses `windows/tests/Run-DevelopmentProcessTests.ps1`
 (or `-ChildDiagnosticsOnly` for the three child-focused cases). It exercises real

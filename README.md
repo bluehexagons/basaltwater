@@ -7,18 +7,10 @@
 
 Infrastructure management, from one machine to your whole network.
 
-The command is `basaltw` and the Python entry point is `basaltwater.py`.
-Only the Basaltwater namespace is supported. The infra-tools migration is
-complete, and its migration command has been retired. Remaining old
-installations must first use the documented
-[intermediate version](docs/migration-guide.md).
-
-The [identity guide](docs/brand/README.md) includes editable assets and visual specimens.
-
-Automated setup and operations for Debian control planes, servers, workstations,
-and Proxmox guests. Basaltwater applies repeatable, machine-aware configuration
-over SSH, stores redacted setup state in a workspace, and provides targeted
-operations for hosts that are already configured.
+Use `basaltw` to configure and operate Debian control planes, servers,
+workstations and Proxmox guests. Setup applies repeatable configuration over
+SSH and saves redacted state for subsequent operations. Use the
+[migration guide](docs/migration-guide.md) for older infra-tools installations.
 
 This repository hosts the `v2.0.0` release-candidate series. Preview tags use
 `v2.0.0-rc.N` and publish as GitHub prereleases. Select a preview by its exact
@@ -26,10 +18,9 @@ tag. The installer’s `dev` channel tracks `main`, and `stable` selects the
 latest final release. See the [release qualification record](docs/release-qualification.md)
 for the current candidate and its package version.
 
-Selected-builder deployment is available for the bounded Debian static/Go
-flow. Signed webhook builds share the managed worker; optional GitHub Actions
-runners share durable host capacity. See
-[current build options](docs/services/build-systems.md) and the
+Selected Debian builders deliver verified static and service artifacts.
+On-demand builds, signed webhooks and optional Actions runners share host
+capacity. See [build options](docs/services/build-systems.md) and the
 [project roadmap](docs/plans/roadmap.md).
 
 [Basaltide](https://github.com/Basaltide/Basaltide) is a separate project
@@ -55,9 +46,9 @@ sh -c '
 
 Copy the whole block; it works in fish, Bash, and Zsh. The explicit `sh`
 invocation handles the temporary download and removes it on exit.
-If `curl` is missing, use the [download prerequisites](docs/getting-started/installation.md#prerequisites).
-Installing the launcher does not configure a target. Use `basaltw setup ...` for
-remote hosts and `basaltw upgrade` to update the selected channel. The
+See [prerequisites](docs/getting-started/installation.md#prerequisites) if you
+need `curl`. After installation, use `basaltw setup ...` for remote hosts and
+`basaltw upgrade` to update the selected channel. The
 [`basaltw refresh` command](docs/reference/command-line.md#refresh-this-machine) upgrades
 Basaltwater and repeats this machine's last successful setup: use sudo on
 Debian and the desktop account without sudo on CachyOS. The
@@ -148,9 +139,7 @@ not make a machine faster.
 projects locally, limit browser tabs and parallel builds, and leave recurring
 cleanup enabled. Budget roughly 4–6 GB of available space for temporary downloads
 and updates; cleanup can discard rebuildable caches but cannot shrink your
-projects or remove files used by active tools. Our maintained 32 GB test VM runs
-the desktop and agent/browser tooling at about 23 GiB used after managed cleanup
-(September 2026); this is an observed footprint, not a fresh-install size guarantee.
+projects or remove files used by active tools.
 
 The disks above include Debian, selected tools, modest local work, and room for
 updates. Add space for shared files, databases, container images, media, and

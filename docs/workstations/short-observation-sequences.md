@@ -141,76 +141,15 @@ must invalidate subsequent sequence work. Never simulate human approval in a rea
 account merely to qualify a recipe. Close only the disposable probe normally;
 preserve unrelated windows, the desktop and recorder evidence.
 
-## Development qualification, 2026-11-11
+## Verified baseline
 
-A disposable Debian 13 Xvfb/xfwm4 session exercised the real Tk probe, xdotool
-input, scrot capture and the real local Unix-socket request client. Only the
-desktop declaration and private account-state paths were adapted to the fixture;
-no shared desktop, real account permission or system installation was changed.
+Disposable Debian X11 and native CachyOS KDE probes verified reduced-view and
+crop targeting, a single input followed by two captures, and deliberate
+second-capture failure with the first capture and input receipt retained.
+Native CachyOS also exercised manual recorder rotation. The Debian fixture
+checked recorder headroom and handoff permission under isolated X11.
 
-- One inspected click completed with two PNGs showing the immediate and
-  transition phases. Requested 150/400 ms delays recorded about 150/400 ms;
-  capture/status work added further time, retained in the receipt.
-- The deliberate second-capture path collision returned nonzero with the input
-  receipt and first PNG intact. Each independent probe logged exactly one click.
-  Verification retained the failed capture as image-less and unhealthy.
-- The real Recorder was connected to that fixture's request adapter. Real
-  process-status observations brought the first segment to 450 events, exposing
-  50 remaining and a rotation warning. Its three PNGs verified, and the finished
-  segment and its successor linked in the same original run ledger. This tested
-  Recorder/ledger behavior, not the KDE helper's live recording hook.
-- The real Debian Tk handoff window opened with isolated fixture permission
-  disabled without changing it. A fixture UI takeover then blocked sequence
-  input as `not-sent`; closing the window preserved human override. Follow-up
-  review exercised the CLI's dedicated handoff RPC while disabled and under
-  human override. Its UI child used the same isolated declaration/account
-  bootstrap; opening and normal close preserved permission. X11 window readiness
-  did not guarantee that every captured frame showed a painted window.
-
-Native KDE routing, guard changes, old-helper refusal and parser examples have
-offline regression coverage. Live KDE portal/PipeWire timing and native Windows
-remain unqualified. The Debian fixture lacks the GTK 3 typelib for the native KDE
-control window; the Debian handoff observation does not qualify that UI. CachyOS-only
-task finalization refused the Debian host as designed; the frozen first
-segment remains `finalized: false`, with its verification and original evidence
-retained. This exercise is not an XRDP login/reconnect or physical-display test.
-
-## Small-control development check, 2026-11-11
-
-Source `18f43def0b0c6b09223a88c8cbec28a3aa2a87e4` was exercised with real Tk,
-xdotool and scrot in an authenticated, isolated Xvfb X11 display, without a window
-manager. Independent default, small-control recovery and small-control blocked
-output probes each logged exactly one Advance event and all three phase callbacks,
-then closed through their own Close control with a successful return.
-
-The recovery case first selected Decoy, retained its visible red state and event,
-then activated Advance using a fresh crop. Decoy did not advance the phases.
-The blocked-output case created its collision fixture
-only after Advance. This checked the probe's real GUI behavior; it did not repeat
-the earlier socket sequence/partial-capture qualification.
-
-Offline `map_capture_points` results drove the X11 clicks using reduced full-frame
-and bounded-crop coordinates. Points came from instrumented Tk widget geometry.
-This verifies the numeric integration and fixture, without qualifying a fresh
-controller's visual target reading or an unknown outer viewer transform.
-
-The first fixture's callback-adjacent capture retained a visible Transition frame
-despite its Settled log/getter state. Those artifacts remain distinct from a fresh
-follow-up fixture that returned to Tk's event loop before capture and checked the
-saved PNG's settled-color region. The follow-up recovery PNG was also visually
-inspected. The observed mismatch is retained as a rendering/evidence boundary,
-not classified as input failure or repaired by overwriting the original capture.
-
-No shared desktop, helper, account permission or game state was changed. Live KDE
-portal/PipeWire timing, native Windows and fresh-controller targeting remain
-unqualified by this development check.
-
-## CachyOS follow-up, 2026-11-11
-
-The [dated CachyOS qualification](../plans/game-testing-handoffs/next-cycle.md#cachyos-qualification-2026-11-11)
-records native reduced-view/crop targeting, Decoy recovery, normal observation
-pairs, deliberate second-capture collision and manual recorder rotation on
-matching installed CLI/helper startup source. It retains setup failures, timing
-and unhealthy evidence separately. Real human takeover and the native
-low-headroom warning remain unqualified; consuming-game transitions still need
-their own authorized trial. The earlier Debian checks retain their stated scope.
+A probe callback can report the settled phase before the corresponding
+pixels appear. Assign the visual phase from the PNG and capture again if
+needed while preserving the original result. Keep live KDE takeover and
+low-headroom warnings, Windows parity, and consuming-game timing open.

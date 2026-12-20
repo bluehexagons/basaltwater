@@ -13,7 +13,7 @@ the repeatable preview fixture and include a recent target setup snapshot.
 
 | Surface | Cut at V2 |
 | --- | --- |
-| infra-tools namespace cutover | Remove the top-level `basaltw migrate` command. The [handler](../../lib/rename_migration.py) already rejects every request. CLI help still advertises conversion. Keep the [pinned recovery guide](../migration-guide.md) and refusal for old namespaces, runtime-relative state, retired saved policies and incomplete journals. These checks prevent parallel installs and preserve recovery evidence. |
+| infra-tools namespace cutover | Remove the top-level `basaltw migrate` command. Help and the [retired handler](../../lib/rename_migration.py) direct users to the [pinned recovery guide](../migration-guide.md). Preserve refusal for old namespaces, runtime-relative state, retired saved policies and incomplete journals. |
 | T3 Orchestrator V1 import | Move the active procedure out of the operator and shipped skill guides at the cut. Link a pinned pre-cut revision for historical reference. Upstream T3 0.1.13 documents automatic import of a V1-only database on first V2 launch. Basaltwater-managed setup and refresh should refuse that layout before triggering upstream start or update. A valid V2 database can coexist with retained V1 files. [Upstream migration behavior](https://github.com/pingdotgg/t3code/blob/v0.1.13/docs/user/thread-migration.md) |
 | T3 activity detection | Replace the V1 SQL branch in the [workload detector](../../lib/agent_activity.py) with conservative handling of an actively used unsupported database. An archived file by itself has no bearing on activity. An unrecognized live layout must still defer automatic restart under the existing unknown-workload policy. |
 

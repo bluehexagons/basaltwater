@@ -27,10 +27,7 @@ each section index routes to its detailed pages.
 
 ## Project records
 
-- The December 2026 review records reliability findings across setup, builds,
-  runner updates, storage, HTTPS, Proxmox, and Node. [Repository review](repository-review-2026-12.md)
-- The audit records fourteen findings, their fixes, the steps for existing
-  installations and the checks completed for each change. [Security review](security-review.md)
+- [Security rollout](security-rollout.md) covers upgrades to existing setups.
 - [Release qualification](release-qualification.md) tracks the v2.0 preview and
   stable release gate.
 - [Migration guide](migration-guide.md) covers the completed rename and
@@ -55,11 +52,16 @@ Skill entrypoints carry triggers, prerequisites, and essential boundaries.
 Ship optional procedures as relative references in the same bundle. Check
 co-installation before linking to another bundle. See [skill maintenance](agents/agent-skill-maintenance.md).
 
-Keep volatile versions and model settings near their source or a dated
-verification. Use installed CLI help and the live provider catalog for
-execution. Plans state scope, next action, and acceptance. Keep dated summaries
-in [testing evidence](testing/evidence.md) and raw operational evidence private.
-The [coverage map](plans/testing-coverage.md) gives known limits and the
-[release matrix](release-qualification.md) governs exact-candidate publication.
+Keep project documents short. Record the outcome, scope, decisions a future
+reader needs, and acceptance. For active work, replace the current status,
+remaining work and next action in place. When a project finishes, retain
+operator instructions and durable contracts in their owning guides and retire
+superseded plans and reports.
+
+Use Git and the project changelog for history, GitHub issues for actionable
+work, and private work records for run notes and raw evidence. Keep only the
+verification summaries needed to interpret [coverage](plans/testing-coverage.md)
+and the [exact release gate](release-qualification.md). Refer to installed
+CLI help and the live provider catalog for current options.
 
 Run `make docs-check` before committing link or command reference changes.

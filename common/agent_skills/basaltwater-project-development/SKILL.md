@@ -19,9 +19,9 @@ retrying. Use [bounded reads](references/tool-output.md#capture-and-inspect)
 for missing output. Before handoff or context loss,
 [checkpoint](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/handoffs.md)
 the revision, dirty state, open jobs and next action. Keep evidence private.
-Replace superseded instructions and checkpoint state in place. Link the
-owning evidence and cite exact Git revisions for prior versions or
-comparison conditions.
+Update plans and checkpoints in place. Keep current status, decisions and
+acceptance in the plan. Use Git history for prior revisions and private
+evidence for individual runs.
 
 ## Iterate on the outcome
 

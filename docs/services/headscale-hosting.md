@@ -3,8 +3,7 @@
 The target-side implementation is `web.headscale_steps.configure_headscale`,
 wired through the native-network plugin with root administration and recovery
 commands. See the
-[implementation plan](../plans/headscale-implementation.md) and
-[network contract](../plans/headscale-networking.md) and the selected
+[project plan](../plans/headscale.md), [network contract](../plans/headscale-networking.md) and
 [qualification record](../testing/headscale.md). Offline tests alone do not
 qualify deployment or client platforms.
 

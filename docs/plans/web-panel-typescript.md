@@ -1,4 +1,4 @@
-# Web panel TypeScript conversion
+# Web panel TypeScript integration
 
 The panel now uses strict TypeScript compiled directly by `tsc`. Generated
 JavaScript ships in source deployments and wheels. The service needs only
@@ -54,21 +54,6 @@ dependencies and requires all six compiled assets.
 test runner. The checks cover snapshot shapes, retained data, unchanged
 responses, legacy bookmarks and recovery after a polling failure. The browser
 suite covers DOM integration and behavior with JavaScript disabled.
-
-The conversion used TypeScript 7.0.2 on Node 24 and 26. Both produced the
-same bytes. In a disposable checkout, the check rejected missing, extra,
-untracked and stale outputs as well as a generated script containing an
-inline closing tag. A deliberate type error failed compilation and left
-previously generated files unchanged.
-
-A staged source tree and an installed wheel loaded outside the checkout
-without Node or npm on the service path. Both served the same script and
-rendered both inline variants with matching hashes. The combined response
-grew from 41,549 to 57,399 uncompressed bytes with the runtime checks and
-compiler formatting. The [browser checks](../../tests/browser/status.spec.cjs)
-verify the single request, response digest and policy together. The full
-local browser suite passed all 182 cases on the converted panel, 91 each
-in Chromium and Firefox, including the Guacamole integration.
 
 See [panel coverage](testing-coverage-delivery-and-panels.md) for tested
 flows and remaining limits.

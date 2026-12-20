@@ -121,45 +121,15 @@ machine tests account setup while retaining machine-wide packages; a clean VM
 is needed to establish their installation from scratch. Leave untested cases
 open rather than inferring them from reconciliation on a configured PC.
 
-## Recorded local run: 2026-10-31
+## Verified baseline
 
-Historical native Windows validation covered Windows PowerShell 5.1 and
-PowerShell 7. The combined workstation implementation was tested at
-`82d5313369abed89f16a1b8a4d559e0a763a8e00`; later launcher and task-log/wait
-corrections were tested in their owning increments. This summary describes
-past coverage, not the state of any current installation.
+Native coverage includes PowerShell 5.1 and 7, launcher argument quoting and
+replacement, skill delivery and freshness, and limited interactive Scheduled
+Tasks. The scheduled-task checks covered owned descendant cleanup, bounded log
+retention, completion after the submitting CLI exited and terminal-result
+retrieval after a caller wait expired.
 
-- The complete offline native suite and documentation checkers passed.
-  Process fixtures covered success/failure, cancellation, deadlines, guardian
-  loss, both-stream floods and cleanup uncertainty. Owned descendants terminated
-  while an unrelated fixture survived. Installers, notifications and sleep
-  remained mocked; POSIX-only Python cases were explicitly skipped.
-- Skill delivery/freshness checks exercised guarded completion, legacy unknown
-  state and preservation of personal resources. Installed bytes and session-loaded
-  instructions remain separate concepts.
-- Native launcher regressions preserved literal/empty/Unicode arguments and
-  percent text, failure exit codes, compilation rollback and replacement while
-  an old launcher was executing. Direct API fixtures alone had missed the batch
-  quoting boundary.
-- Real limited interactive Scheduled Tasks retained arguments and bounded logs,
-  settled cancellation cleanup, and completed after the submitting CLI exited.
-  Prefix-plus-tail retention preserved end markers after a stream exceeded its
-  cap. A bounded caller wait timed out without cancelling the task, then reported
-  its later terminal failure. These checks qualified the current-login-session
-  Scheduler path, not logoff or reconnect during a running job.
-
-Detailed implementation scope is in the
-[Windows workstation feedback record](../plans/workstation-feedback-windows.md#windows-completion-record-2026-10-31).
-Raw commands, account paths, installation inventories and machine troubleshooting
-history remain private. Project-specific results belong in their own QA records.
-
-Physical display/GPU, streaming, audible audio/input, lock/reconnect during active
-work, fresh installation and live installer/reboot interruption remain separate
-qualification. Host reconciliation and an operator-reported reboot do not
-establish these cases.
-
-Current scoped results and next checks are maintained in the
-[Windows testing catalog](../testing/windows.md) with
-[dated evidence summaries](../testing/evidence.md#native-windows-workstation-and-tasks).
-Keep new raw run records private and update those catalog entries without
-turning this procedure into a machine inventory.
+Use the [Windows testing catalog](../testing/windows.md) for current scoped
+results and next checks. Active logoff/reconnect, physical display and GPU,
+streaming, audible audio/input, fresh installation and live installer or
+reboot interruption still require separate qualification.

@@ -1,7 +1,7 @@
 # T3 project actions and session checks
 
-Follow the active session's instructions and live schemas. For changes between
-versions, use the [operator qualification records](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/t3-qualification.md#agent-workflow-integration).
+Follow the active session's instructions and live schemas. Check the
+[operator compatibility and qualification guide](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/t3-qualification.md).
 
 ## Establish the execution environment
 

@@ -6,8 +6,8 @@ qualification gate. Paths below are illustrative; use the actual checkout.
 
 ## Project qualification
 
-Use the [local qualification report](../../workstations/windows-qualification.md)
-to record the tested revisions, tool pins, commands and open manual checks.
+Follow the [local qualification procedure](../../workstations/windows-qualification.md)
+and record tested revisions, tool pins, commands and open manual checks privately.
 
 Use the game's [setup](https://github.com/bluehexagons/antistatic/blob/main/docs/development/setup.md)
 and [Windows testing guide](https://github.com/bluehexagons/antistatic/blob/main/docs/development/testing.md)

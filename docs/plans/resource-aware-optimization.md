@@ -1,52 +1,66 @@
 # Resource-aware optimization
 
-Status: selected efficiency improvements are implemented: focused CLI parser
-construction, deferred root metadata, bounded quiet-test output, artifact
-inventory during snapshot copying, one periodic source-storage scan and less
-CI installer work. Larger allocations can explicitly overlap independent Make
-checks while the covered suite stays serial. Artifact export validation uses
-indexed lookups, and request hashing reuses its validated canonical encoding.
-A bounded [development benchmark](../../scripts/benchmark_development.py)
-supports comparable checkout and installed-launcher measurements. The
-[coverage map](testing-coverage.md) owns native qualification limits. Shared
-resource admission, test worker pools, new caches and multi-job build capacity
-below remain proposed; these changes do not enable them.
+The prepared basic development loop has selected native Debian qualification
+on **1 vCPU and 1 GiB RAM**. The covered test suite runs serially. Larger
+allocations can overlap independent Make checks with the single covered suite.
+Use the [bounded benchmark](../../scripts/benchmark_development.py) and
+[measurement guide](../agents/contributing/benchmarks.md) for comparisons.
+Managed test pools, aggregate admission, new caches and additional heavy build
+slots remain proposals.
 
-The agreed minimum for basic CLI use, lightweight editing and focused tests is
-**1 vCPU and 1 GiB RAM**. Improve that experience while allowing larger machines
-to complete independent work faster within explicit resource budgets. Optimize
-elapsed time, total compute, peak memory, disk activity and network traffic;
-report each separately instead of treating more parallelism as less work.
+## Basic-development qualification workload
 
-This plan complements the [shared build-host plan](cicd-manifest-reuse.md).
-That plan owns cross-role capacity, draining and durable leases. It remains a
-dependency for concurrent heavy jobs across builders, webhooks and runners.
-This plan adds measurement, workload budgets and implementation efficiency;
-it does not introduce another host or fleet scheduler.
+Use a real 1 vCPU / 1 GiB no-swap Debian guest with a prepared checkout, isolated
+development environment and installed wheel. Test version, root/setup/network
+help and installed Bash completion. Run the smoke suite and separate
+`tests.test_validation`, `tests.test_network_setup` and `tests.test_atomic_io`
+selections. Edit, search and save a roughly 10 KiB file in nano during a focused
+run. Record exact revisions, selected tests, skips and unavailable telemetry.
+Keep this offline selection reproducible with empty or disabled application
+caches. Qualify first install, full validation, T3 and browser/build workloads
+on separate fixtures.
 
-## Choose a topic
+| Signal | Budget |
+| --- | --- |
+| CLI and installed Bash completion | p95 ≤2 seconds, at least 20 samples per operation |
+| Nano search/edit/save | ≤1 second per measured interaction, with saved text verified |
+| Test runs | Smoke ≤15 seconds and each focused selection ≤5 seconds, three samples each |
+| Guest headroom | ≥256 MiB `MemAvailable` sampled every 50 ms, independent of child RSS |
+| Swap, OOM and pressure | No swap or OOM counter increase; full-stall rate above 10% lasts ≤2 seconds |
+| Captured output and scratch | ≤64 MiB growth, excluding prepared dependencies and checkout |
 
-<a id="scope-and-hardware-expectations"></a>
-<a id="basic-development-qualification-workload"></a>
-<a id="common-design-rules"></a>
-<a id="observe-once-admit-explicitly-enforce-at-the-existing-owner"></a>
-<a id="give-cached-work-a-defined-lifetime"></a>
+## Next work
 
-- [Resource-aware optimization scope and design](resource-aware-optimization-design.md) Review hardware expectations, the baseline workload, and resource ownership and cache rules.
+1. **Measure the bottleneck on its actual workload.** Compare elapsed and CPU
+   time, peak memory, disk/network traffic and pressure separately. Start
+   with repeated setup archives, source I/O, unit reconciliation, repeated
+   status observations and CI preparation. Keep cold/warm results separate.
+   Add a prepared CI image or dependency cache only after repeated phase
+   measurements justify its maintenance. Keep the full suite and exact
+   artifact checks in CI.
+2. **Establish local test ownership before experimenting with workers.**
+   Derive a grant from observed cgroup/affinity limits, memory and storage
+   headroom, process limits, existing commitments and parent policy. Use
+   `lib.agent_resources` for observations. Define a private coordination
+   domain across checkouts and temporary roots. Register boot/start and
+   process-containment identity before launch, and retain unresolved claims
+   until descendants stop or reboot is verified. Unsupported coordination
+   can allow conservative serial work. A known busy or damaged domain blocks
+   conflicting work. Test changed namespaces, parent death, PID reuse and
+   uncertain cleanup.
+3. **Trial opt-in process workers.** Preserve module/class fixture lifetimes,
+   budget nested subprocesses, and run every selected test exactly once.
+   Propagate skips, coverage and failure outcomes, including worker loss and
+   cleanup failure. Compare against serial on 2 vCPU / 4 GiB and larger
+   reference guests, including smaller inherited limits on a larger host.
+4. **Consider immutable input reuse when measurements justify it.** Define
+   complete identity including bytes, modes, changes and deletions, scope,
+   atomic publication, bounded storage and a cold/disabled path. Keep
+   per-run arguments and credentials private and fresh. Keep admission,
+   target authorization and recovery checks at their existing boundaries.
+   Trial cold/warm/corrupt caches, concurrent readers and interrupted writes.
 
-<a id="delivery-phases"></a>
-<a id="0-establish-workload-baselines-and-acceptance-budgets"></a>
-<a id="1-define-shared-resource-policy-and-preserve-a-small-serial-path"></a>
-<a id="2-reduce-startup-and-memory-work-before-increasing-concurrency"></a>
-<a id="3-add-resource-aware-test-parallelism-and-reduce-ci-preparation"></a>
-<a id="4-reuse-immutable-setupbuild-inputs-and-qualify-host-throughput"></a>
-<a id="integrated-qualification-and-rollout"></a>
-<a id="next-bounded-deliverables"></a>
-
-- [Resource-aware optimization delivery plan](resource-aware-optimization-delivery.md) Follow the implementation phases, integrated qualification, and bounded deliverables.
-
-<a id="additional-routes-to-rank-from-measurements"></a>
-<a id="deferred-policy-and-scope-changes"></a>
-<a id="larger-allocation-follow-up"></a>
-
-- [Resource-aware optimization follow-up](resource-aware-optimization-follow-up.md) Review measurement candidates, deferred policy work, and larger-host options.
+The [shared build-host plan](cicd-manifest-reuse.md) owns cross-role capacity
+and nested leases. Qualify drain, restart, cancellation and uncertain cleanup
+under the single-slot contract before considering multiple heavy slots.
+Update the [coverage map](testing-coverage.md) with verified boundaries.

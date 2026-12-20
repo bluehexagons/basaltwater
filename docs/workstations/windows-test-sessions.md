@@ -149,19 +149,10 @@ Queued cancellation and abandoned-task retirement after reboot perform the same
 guarded profile cleanup. Retained logs, artifacts, provenance and receipts survive
 profile removal. There is no automatic rerun after an uncertain outcome.
 
-## Initial qualification
+## Qualification
 
-On 2026-11-02 the native Windows suite and session contracts passed, including
-PowerShell 5.1/7 contracts and owned-process readiness, early exit, deadline,
-cancellation and uncertain Scheduler cleanup cases. A separate disposable
-fixture also passed through the actual limited interactive Scheduled Task path:
-live readiness, terminal completion, profile/request removal and retained result
-evidence were observed. These fixtures do not qualify a game's save isolation,
-rendering, input or project-specific assertions. No installation refresh or
-reboot was performed; raw receipts and logs remain private.
-
-The subsequent installed-launcher review confirmed literal argv, caller wait
-timeout without cancellation, project conflict/refusal and reservation release,
-native exit seven propagation, and retained live/settled diagnostics. See the
-[native readiness and acceptance record](windows-testing.md) for the tested
-scope and the separate navigation-input correction required after `b16d1ca0`.
+Disposable native Windows Scheduled Tasks verified live readiness, exact
+arguments, caller wait timeout, conflicting-admission refusal, terminal exit
+propagation, retained diagnostics and disposable profile/request cleanup.
+Check the target project's save isolation, real rendering, input and
+application behavior separately. See [Windows acceptance](windows-testing.md).

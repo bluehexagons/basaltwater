@@ -26,6 +26,10 @@ Credential pulling is removed; do not share rotating subscription tokens
 between VMs. `auth set` remains for explicit file imports for other tools,
 including `--tool gh --active` or a protected `--file`.
 
+Managed GitHub requests use the owning account's available credentials by
+default. Check the target account and workspace before fixing a missing or
+rejected credential. [GitHub credential sources](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/git-access.md#github)
+
 For `--agent-config active` review [configuration exclusions](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/agent-authentication.md#non-secret-agent-configuration).
 Check any skipped provider or permission settings on the target. Keep
 secrets out of personal scripts, MCP arguments and instructions before copying.

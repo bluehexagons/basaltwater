@@ -149,50 +149,21 @@ Record native Wayland versus XWayland, geometry/scaling, intended and received
 events, visible effects, interruptions and cleanup. Test physical hardware,
 touchpad gestures, pressure/tilt, Steam, browser APIs and other OSes separately.
 
-## Live qualification, 2026-11-17
+## Verified baseline
 
-After the owner refreshed to `d82c81ea` and approved the new KDE touchscreen
-grant, the installed CLI and running helper passed a contained GTK 3.24.52
-native-Wayland probe at 2560×1440. Single-touch motion, two-contact expansion/
-contraction and independent lift/re-add, and ten concurrent contacts with motion
-and release reached the consumer. Mouse buttons 1/2/3/8/9 arrived distinctly
-with releases; right-button drag, relative movement and both scroll-axis signs
-were observed. A late invalid coordinate and consumed observation were refused
-before input with the probe log unchanged. The corrected probe closed normally
-with no pending contacts/buttons, callback errors or anomalous lifetimes.
+A native KDE Wayland GTK fixture received single touch, two-contact motion
+and lift/re-add, and ten staggered contacts. It also received relative
+movement, right-button drag, distinct side-button releases and both scroll
+axes. A late invalid coordinate and a consumed observation failed before
+input. A client disconnect after two contact downs produced two consumer ups
+and an `unknown` delivery receipt with no pending helper contacts.
 
-Contact-start timing affected delivery: ten contacts begun in the first snapshot
-produced two consumer contacts followed by cancellation. Starting one contact,
-then adding the other nine at 350 ms, delivered all ten; three contacts added at
-250 ms intervals also completed. The cancellation cause was not isolated. Keep
-clustered and staggered starts as separate cases; desktop gesture handling can
-affect application delivery. A successful portal receipt alone cannot qualify
-the intended contact count. Preserve cancellations and verify recovery before
-trying another inspected plan; do not change shared desktop gesture settings.
-
-The live run also found and fixed GTK/GDK version selection and generic mouse
-event button extraction in game-testing's probe. Original failed attempts and
-raw evidence remain private. The finalized recorder verified 30 of 30 captures.
-This qualifies the observed fixture paths, not target-game touch behavior,
-scaled/multiple monitors, raw pointer lock, hardware or
-another platform. Debian XRDP still has no true multitouch route here.
-
-The owner's next refresh to `b119646c` restored the saved touchscreen grant and
-passed a crop-boundary rejection/recovery and a held two-contact client
-disconnect. The invalid later frame sent no events. Disconnect after two
-observed downs produced two consumer ups, no held helper contacts and an
-`unknown` partial-dispatch receipt; the planned later motion did not complete.
-Clustered ten-contact cancellation reproduced, followed by a clean two-contact
-gesture in the same consumer. The probe exited normally. All eight retained
-captures verified; the intentionally interrupted action correctly keeps the
-finalized journal unhealthy with one uncertain input event.
-
-That check exposed stale screenshot attribution after failed input. Updated
-Linux workers retain the latest attempt's ID, stage and delivery in
-[`last_input`](desktop-observations.md#native-input-failure-receipts), including
-refusals and interrupted dispatch, without copying backend error text. Offline
-regressions cover both workers; these code changes need a refreshed worker for
-live attribution acceptance. Human takeover, supervisor loss and the other
-platform/game boundaries remain separate checks.
+Ten contacts started together produced two consumer contacts followed by
+cancellation, while staggered starts delivered all ten. Exercise both
+patterns and check received events. Preserve cancellations and verify
+recovery before the next inspected gesture. Real human takeover, supervisor
+loss, live [failed-input attribution](desktop-observations.md#native-input-failure-receipts),
+target-game behavior, display scaling, raw pointer lock and physical devices
+remain separate qualification.
 
 Protocol reference: [RemoteDesktop portal methods and device grants](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.RemoteDesktop.html).

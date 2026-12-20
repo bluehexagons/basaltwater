@@ -21,6 +21,8 @@ Review `git diff --check` and the final diff before committing.
   and network/config values with `lib/validation.py`, hosts, IPs and usernames
   with `lib/validators.py`. Use the operation's capability helper.
   Reserve `can_modify_kernel()` for kernel changes.
+- Keep plans concise and update status in place. Follow the
+  [documentation conventions](docs/README.md#documentation-conventions).
 - Respect [setup boundaries](docs/agents/contributing/README.md#core-architecture).
   Update callers, remove unused code and document changed patterns.
   Mock system calls and use temporary directories in tests.

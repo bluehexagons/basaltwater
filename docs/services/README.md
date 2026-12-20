@@ -16,7 +16,6 @@ see [Storage](../storage/README.md).
 | [GitHub runner](github-runner.md) | Set up and register a dedicated Debian runner through setup or the panel |
 | [GitHub runner operations](github-runner-operations.md) | Identity gate, isolation, recovery and live qualification |
 | [Multi-repository builds](github-runner-repositories.md) | Choose runner registrations and dependency checkouts |
-| [GitHub runner improvements](github-runner-improvements.md) | Implemented registration/scope changes and remaining qualification |
 | [Cloudflare tunnels](cloudflare.md) | Public ingress, tunnel setup, firewall policy, and webhooks |
 | [Headscale and Unbound VMs](headscale-vms.md) | Provision separate control, DNS and application VMs; enroll, publish DNS and operate the group |
 | [Native network setup](headscale-setup.md) | Compose optional hosting, clients and Unbound in the required order |

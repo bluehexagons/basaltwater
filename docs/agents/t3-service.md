@@ -234,7 +234,7 @@ reconciliation. This applies to reinstalling a missing user unit as well.
 Keep the database and use a T3 release that accepts its migration history.
 Even `t3 connect status` and `t3 auth session list` can apply migrations while
 the server is offline. Verify the running and selected versions before using
-these commands. See the [0.1.16 upgrade checks](t3-releases/0.1.16.md#verification).
+these commands. See the [verified baseline](t3-qualification.md#verified-baseline).
 
 During an automatic setup update, an upstream updater failure does not take
 down a previously working installation. If the managed service file and active

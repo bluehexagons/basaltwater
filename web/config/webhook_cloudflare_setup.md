@@ -10,4 +10,3 @@ this public route without direct inbound web ports.
 Configure GitHub with `https://builds.example.com/basaltwater-builds/github`,
 JSON, signed push events and TLS verification. See the
 [webhook guide](../../docs/services/webhook-builds.md) for secrets and allowlists.
-The old dedicated port-8080 webhook route is retired.

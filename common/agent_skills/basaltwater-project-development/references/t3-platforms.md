@@ -10,9 +10,8 @@ Windows/WSL and CachyOS client qualification.
 Basaltwater installs the native Windows desktop, not a separate npm `t3` CLI.
 For policy diagnostics, first inspect `Get-Command t3` and `t3 --version` in
 PowerShell. To expose the desktop's bundled command, choose **Settings → About
-→ t3 command → Install**, then open a new terminal. On Windows this adds the
-app's command folder to PATH; on Linux it installs a link. An existing npm
-command is preserved, so verify which version resolves before using it.
+→ t3 command** and use **Add to PATH** if needed. Open a new terminal. An
+existing npm command is preserved, so verify which version resolves.
 Do not install a second runtime merely to make `t3 policy show` available.
 
 Run `t3 policy show` as the account running the intended server. It compares
@@ -21,7 +20,7 @@ reload policy. For CachyOS's isolated web environment, use its
 [managed CLI and data directory](https://github.com/bluehexagons/basaltwater/blob/main/common/agent_skills/basaltwater-cachyos-t3code/references/web-service.md)
 rather than the desktop command. Keep policy output in private evidence.
 
-Contract: [bundled command](https://github.com/pingdotgg/t3code/blob/v0.1.7/docs/user/install.md#the-t3-command).
+Contract: [bundled command](https://github.com/pingdotgg/t3code/blob/v0.1.17/docs/user/install.md#the-t3-command).
 
 ## Windows background service
 
@@ -38,7 +37,7 @@ choice and native login/logout/update qualification. See the
 
 If `wsl.exe` sees Ubuntu but T3 does not, [check loaded policy](#desktop-command-installation)
 with the administrator. Managed, invalid or unreadable Windows policy blocks
-desktop WSL on 0.1.7. Preserve policy. Reinstalling or adding a WSL service
+desktop WSL. Preserve policy. Reinstalling or adding a WSL service
 cannot lift that restriction.
 
 On an unmanaged desktop select the distro under **Settings → Sharing &
@@ -51,8 +50,8 @@ An independently authorized server inside WSL reads the distro's
 policy does not enable the managed Windows desktop's WSL integration.
 Basaltwater's `server_wsl` profile does not provision that independent service.
 
-Contracts: [WSL connection](https://github.com/pingdotgg/t3code/blob/v0.1.7/docs/user/install.md#windows-subsystem-for-linux),
-[policy boundary](https://github.com/pingdotgg/t3code/blob/v0.1.7/docs/user/managed-policy.md#what-a-policy-does-not-cover),
+Contracts: [WSL connection](https://github.com/pingdotgg/t3code/blob/v0.1.17/docs/user/install.md#windows-subsystem-for-linux),
+[policy boundary](https://github.com/pingdotgg/t3code/blob/v0.1.17/docs/user/managed-policy.md#what-a-policy-does-not-cover),
 and [availability check](https://github.com/pingdotgg/t3code/blob/v0.1.7/apps/desktop/src/wsl/DesktopWslEnvironment.ts).
 
 ## Debian systemd configuration paths
