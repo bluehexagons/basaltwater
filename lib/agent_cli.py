@@ -58,6 +58,7 @@ from lib.ssh_utils import build_ssh_command, shell_join, ssh_batch_mode
 from lib.systemd_timers import format_timer_next_trigger
 from lib.t3code_connect import T3_CONNECT_PROBE_SECONDS, inspect_t3_connect
 from lib.t3code_logs import repeated_sleep_denials
+from lib.t3code_state import managed_debian_t3_base, t3_v2_database
 from lib.tool_results import add_json_option, exception_issue, exit_status, failure, from_report, success, write_result
 from lib.types import BYTES_PER_GB, BYTES_PER_MB, JSONDict, StrList
 from lib.t3code_runtime import (
@@ -2549,6 +2550,13 @@ def inspect_t3code(
     service_environment_ready, service_environment_error = _t3_service_environment_ready(
         user_home, t3_binary, node, host, port,
     )
+    service_state_error = ""
+    try:
+        t3_v2_database(managed_debian_t3_base(Path(user_home)), uid=os.getuid(), allow_symlinks=True)
+    except RuntimeError as exc:
+        service_state_error = str(exc)
+    service_state_ready = not service_state_error
+    service_ready_to_start = service_state_ready and service_environment_ready
     gh_path = _tool_path("gh", user_home)
     git_path = _tool_path("git", user_home) or shutil.which("git")
     from lib.agent_skill_bundles import SKILL_AGENT_TOOLS, skill_catalogs
@@ -2610,7 +2618,7 @@ def inspect_t3code(
             credential_helper = True
     repair_stop_error = ""
     if (
-        fix and service_environment_ready and t3_binary and node and not native_runtime
+        fix and service_ready_to_start and t3_binary and node and not native_runtime
         and not is_t3_standalone_binary(t3_binary)
     ):
         # A non-active unit may still be deactivating with a live process.
@@ -2644,7 +2652,7 @@ def inspect_t3code(
             if native_runtime:
                 fixes.append("rebuilt T3 Code native runtime")
             service = subprocess.CompletedProcess([], 1, "", "")
-    if fix and t3_binary and not service_enabled:
+    if fix and service_state_ready and t3_binary and not service_enabled:
         enabled = _run_check(
             ["systemctl", "--user", "enable", _T3_SERVICE_NAME],
             environment=user_bus_environment,
@@ -2653,7 +2661,7 @@ def inspect_t3code(
             fixes.append("enabled T3 Code service at boot")
     restarted_service = False
     if (
-        fix and service_environment_ready and t3_binary
+        fix and service_ready_to_start and t3_binary
         and service.returncode != 0 and not repair_stop_error
     ):
         restart_command = ["systemctl", "--user", "restart", _T3_SERVICE_NAME]
@@ -2666,11 +2674,12 @@ def inspect_t3code(
             restarted_service = True
 
     endpoint = False
-    startup_error = (
-        "T3 startup wait skipped until service.env is reconciled"
-        if wait_for_startup and not service_environment_ready else ""
-    )
-    if wait_for_startup and service_environment_ready:
+    startup_error = ""
+    if wait_for_startup and not service_state_ready:
+        startup_error = "T3 startup wait skipped until the managed database layout is resolved"
+    elif wait_for_startup and not service_environment_ready:
+        startup_error = "T3 startup wait skipped until service.env is reconciled"
+    if wait_for_startup and service_ready_to_start:
         active, endpoint, startup_error = _wait_for_t3_startup(port, user_bus_environment, host=host)
         service = subprocess.CompletedProcess([], 0 if active else 1, "", "")
     else:
@@ -2693,6 +2702,7 @@ def inspect_t3code(
         "runtime": bool(t3_binary),
         "native_runtime": native_runtime,
         "service_environment": service_environment_ready,
+        "service_state": service_state_ready,
         "wrapper": os.path.isfile(wrapper) and os.access(wrapper, os.X_OK),
         "pairing_helper": os.path.isfile(pair_wrapper)
         and os.access(pair_wrapper, os.X_OK),
@@ -2720,6 +2730,8 @@ def inspect_t3code(
         )
     if service_environment_error:
         warnings.append(service_environment_error)
+    if service_state_error:
+        warnings.append(service_state_error)
     if startup_error:
         warnings.append(startup_error)
     if repair_stop_error:
@@ -2769,7 +2781,7 @@ def inspect_t3code(
         # a staged CLI perform that upgrade as part of a readiness check.
         report["connect"] = (
             inspect_t3_connect(user_home, t3_binary, node, _run_check, environment)
-            if running_version and running_version == selected_version
+            if service_state_ready and running_version and running_version == selected_version
             else {"status": "unavailable"}
         )
     return report

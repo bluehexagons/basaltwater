@@ -719,20 +719,26 @@ def _recover_activation(prefix: Path, unit: Path, *, home: Path, start_previous:
         raise RuntimeError("Cannot stop T3 for recovery; runtime snapshots retained in .activation")
     issue = None
     previous_binary = transaction / "previous-t3"
-    if "--base-dir" in previous_content and (state["was_enabled"] or (state["was_active"] and start_previous)):
+    resume_previous = bool(previous_content and (state["was_enabled"] or (state["was_active"] and start_previous)))
+    if resume_previous and "--base-dir" not in previous_content:
+        issue = f"The previous T3 web service predates isolated data. {T3_STATE_RECOVERY}"
+    elif resume_previous:
         # Snapshot links are relative to the live CLI directory. Confirm that
         # this is also the executable used by the saved service unit.
         runtime = None
         if previous_binary.is_symlink():
             runtime = Path(os.path.normpath(binary.parent / os.readlink(previous_binary)))
+        data_argument = f" --base-dir {_unit_exec_arg(str(prefix / 'data'))} "
         if runtime is not None and any(
-            line.startswith("ExecStart=") and f"{_unit_exec_arg(str(runtime))} serve " in line
+            line.startswith("ExecStart=")
+            and f"{_unit_exec_arg(str(runtime))} serve " in line
+            and data_argument in line
             for line in previous_content.splitlines()
         ):
             _check_binary(runtime, prefix)
             issue = _web_database_issue(runtime, prefix, home)
         else:
-            issue = "T3 could not identify the previous web runtime for database preflight"
+            issue = f"T3 could not verify the previous web runtime and data directory. {T3_STATE_RECOVERY}"
     if (issue or not state["was_enabled"]) and unit.exists():
         run(["systemctl", "--user", "disable", T3_SERVICE])
         if issue:
@@ -755,7 +761,7 @@ def _recover_activation(prefix: Path, unit: Path, *, home: Path, start_previous:
             run(["systemctl", "--user", "start", T3_SERVICE])
     shutil.rmtree(transaction)
     if issue:
-        print(f"  {issue}. Restored the previous T3 runtime and unit with the service disabled. "
+        print(f"  {issue.rstrip('.')}. Restored the previous T3 runtime and unit with the service disabled. "
               "Use a compatible T3 release to resume web service.", flush=True)
     else:
         print("  Restored the previous T3 runtime and unit. Application data was not rolled back.")

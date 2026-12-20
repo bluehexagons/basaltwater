@@ -220,8 +220,10 @@ release grace period. Doctor ignores historical denials after a saved opt-out.
 
 Basaltwater v2 supports fresh installs and existing Orchestrator V2 data.
 Managed setup and refresh refuse V1-only, unreadable or ambiguous state before
-starting or updating the service. For a refusal, preserve the full private data
-directory. Use the [transitional release's recovery guide](https://github.com/bluehexagons/basaltwater/blob/v2.0.0-rc.7/docs/agents/t3-service.md#orchestration-v2-thread-migration).
+starting or updating the service. The managed service checks the layout again
+at startup, including after boot. Doctor reports a blocked layout and skips
+service repair and activation until it is resolved. For a refusal, preserve the
+full private data directory and use the [transitional release's recovery guide](https://github.com/bluehexagons/basaltwater/blob/v2.0.0-rc.7/docs/agents/t3-service.md#orchestration-v2-thread-migration).
 Retained V1 files can coexist with a valid V2 database.
 Setup checks the stable channel and reconciles the same per-user service that
 the client updates. Use the [managed update procedure](../../common/agent_skills/basaltwater-t3code/references/updates.md)

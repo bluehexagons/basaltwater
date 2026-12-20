@@ -2,21 +2,66 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Iterator
 import os
 from pathlib import Path
+import shlex
 import stat
 
+from lib.atomic_io import read_regular_file
 from lib.validation import validate_filesystem_path
 
 
 T3_V2_DATABASE = "statev2.sqlite"
 T3_V1_DATABASE = "state.sqlite"
+T3_USER_UNIT_RELATIVE = Path(".config/systemd/user/t3code.service")
 T3_STATE_RECOVERY = (
     "Preserve the T3 data directory and use the pre-cut recovery guide at "
     "https://github.com/bluehexagons/basaltwater/blob/v2.0.0-rc.7/"
     "docs/agents/t3-service.md (Orchestration V2 thread migration)."
 )
 _SQLITE_SIDECARS = ("-wal", "-shm", "-journal")
+
+
+def t3_base_dir_arguments(arguments: Iterable[str]) -> Iterator[str]:
+    """Yield explicit data directories in a managed T3 start command."""
+    tokens = iter(arguments)
+    for argument in tokens:
+        flag, separator, destination = argument.partition("=")
+        if flag in {"--base-dir", "--home-dir"}:
+            yield destination if separator else next(tokens, "")
+
+
+def managed_debian_t3_base(home: Path) -> Path:
+    """Check that the installed unit agrees with the base used by service install."""
+    base = home / ".t3"
+    unit = home / T3_USER_UNIT_RELATIVE
+    allowed = {str(base).replace("%", "%%"), "%h/.t3"}
+    dropins = unit.with_name(unit.name + ".d")
+    try:
+        try:
+            configs = [path for path in dropins.iterdir() if path.suffix == ".conf"]
+        except FileNotFoundError:
+            configs = []
+        for path in (unit, *configs):
+            try:
+                content = read_regular_file(str(path), max_bytes=65536).decode("utf-8")
+            except FileNotFoundError:
+                continue
+            for line in content.replace("\\\n", " ").splitlines():
+                option, _, value = line.strip().partition("=")
+                if option.strip() == "Environment":
+                    if any(item.startswith("T3CODE_HOME=") and item.partition("=")[2] not in allowed
+                           for item in shlex.split(value)):
+                        raise ValueError("different service home")
+                if option.strip() == "ExecStart":
+                    if any(directory not in allowed for directory in t3_base_dir_arguments(shlex.split(value))):
+                        raise ValueError("different start directory")
+                if option.strip() == "EnvironmentFile" and value.strip():
+                    raise ValueError("external service environment")
+    except (OSError, ValueError):
+        raise RuntimeError(f"Could not verify the managed T3 service data directory. {T3_STATE_RECOVERY}") from None
+    return base
 
 
 def _present(path: Path) -> bool:
@@ -29,11 +74,11 @@ def _present(path: Path) -> bool:
 
 def t3_v2_database(base: Path, *, uid: int, allow_symlinks: bool = False) -> Path | None:
     """Return the V2 path, or None for fresh state, without opening SQLite."""
-    validate_filesystem_path(str(base))
     userdata = base / "userdata"
     database = userdata / T3_V2_DATABASE
     legacy = userdata / T3_V1_DATABASE
     try:
+        validate_filesystem_path(str(base))
         if not base.is_absolute():
             raise ValueError("T3 service base directory must be absolute")
         for directory in (base, userdata):

@@ -214,13 +214,18 @@ class T3ReadinessTests(unittest.TestCase):
             self.assertIsNone(agent_cli._t3_active_binary(home))
 
     def inspect(self, *, gh=True, endpoint=True, fix=False, native=True, standalone=False,
-                wait_for_startup=False, initial_service_status=0, bind_host=None, check_connect=False, boot_log=None):
+                wait_for_startup=False, initial_service_status=0, bind_host=None, check_connect=False,
+                boot_log=None, legacy_state=False):
         with ExitStack() as stack:
             home = stack.enter_context(tempfile.TemporaryDirectory())
             if boot_log is not None:
                 log = Path(home, '.t3', 'userdata', 'logs', 'boot-service.log')
                 log.parent.mkdir(parents=True)
                 log.write_text(boot_log)
+            if legacy_state:
+                legacy = Path(home, '.t3', 'userdata', 'state.sqlite')
+                legacy.parent.mkdir(parents=True, exist_ok=True)
+                legacy.write_bytes(b'retained fixture')
             if bind_host is not None:
                 drop_in = Path(home, '.config', 'systemd', 'user', 't3code.service.d', 'basaltwater.conf')
                 drop_in.parent.mkdir(parents=True)
@@ -267,6 +272,9 @@ class T3ReadinessTests(unittest.TestCase):
             result = agent_cli.inspect_t3code(
                 home, fix=fix, wait_for_startup=wait_for_startup, check_connect=check_connect,
             )
+            if legacy_state:
+                self.assertEqual(legacy.read_bytes(), b'retained fixture')
+                self.assertFalse(legacy.with_name('statev2.sqlite').exists())
             record = build_agent_readiness_record([], [result], trigger='manual',
                                                   boot_id_path=str(Path(home, 'absent-boot-id')))
             return result, record, commands
@@ -388,6 +396,28 @@ class T3ReadinessTests(unittest.TestCase):
                 self.assertEqual(result['fixes'], [])
                 self.assertFalse(any('restart' in command or 'setup-git' in command or 'login' in command
                                      for command in commands))
+
+    def test_doctor_reports_legacy_state_without_enabling_repairing_or_starting_t3(self):
+        with (
+            patch.object(agent_cli, '_t3_service_enabled', return_value=False),
+            patch.object(agent_cli.subprocess, 'run') as stop,
+            patch.object(agent_cli, '_repair_t3_native_runtime') as repair,
+            patch.object(agent_cli, '_wait_for_t3_startup') as wait,
+        ):
+            result, record, commands = self.inspect(
+                fix=True, native=False, wait_for_startup=True, initial_service_status=3, legacy_state=True,
+            )
+        stop.assert_not_called()
+        repair.assert_not_called()
+        wait.assert_not_called()
+        self.assertFalse(result['checks']['service_state'])
+        self.assertFalse(result['checks']['startup_ready'])
+        self.assertFalse(record['healthy'])
+        self.assertIn('service_state', result['required_checks'])
+        self.assertTrue(any('Orchestrator V1' in warning and 'v2.0.0-rc.7' in warning for warning in result['warnings']))
+        self.assertFalse(any(command[:3] in (
+            ['systemctl', '--user', 'enable'], ['systemctl', '--user', 'restart'],
+        ) for command in commands))
 
     def test_doctor_reports_damaged_archive_without_stopping_active_service(self):
         result, _, commands = self.inspect(fix=True, native=False, standalone=True)

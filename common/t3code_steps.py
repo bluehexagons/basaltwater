@@ -31,7 +31,6 @@ from common.common_steps import _run_as_login_user
 from lib.agent_probe import run_probe
 from lib.atomic_io import (
     read_json_file,
-    read_regular_file,
     remove_file_durable,
     write_bytes_atomic,
     write_json_atomic,
@@ -63,7 +62,7 @@ from lib.t3code_runtime import (
     t3_version_binary,
     t3_version_root,
 )
-from lib.t3code_state import T3_STATE_RECOVERY, t3_v2_database
+from lib.t3code_state import T3_STATE_RECOVERY, T3_USER_UNIT_RELATIVE, managed_debian_t3_base, t3_v2_database
 from lib.validation import (
     validate_filesystem_path,
     validate_network_ip_or_cidr,
@@ -305,7 +304,7 @@ def _t3_runtime_path(home: str) -> str:
 
 
 def _t3_service_file(home: str) -> str:
-    return os.path.join(home, ".config", "systemd", "user", "t3code.service")
+    return str(Path(home) / T3_USER_UNIT_RELATIVE)
 
 
 def _t3_service_drop_in(home: str) -> str:
@@ -317,42 +316,6 @@ def _t3_service_drop_in(home: str) -> str:
         "t3code.service.d",
         "basaltwater.conf",
     )
-
-
-def _managed_t3_base(home: str) -> Path:
-    """Check that the installed unit agrees with the base used by service install."""
-    base = Path(home) / ".t3"
-    unit = Path(_t3_service_file(home))
-    allowed = {str(base).replace("%", "%%"), "%h/.t3"}
-    dropins = unit.with_name(unit.name + ".d")
-    try:
-        try:
-            configs = [path for path in dropins.iterdir() if path.suffix == ".conf"]
-        except FileNotFoundError:
-            configs = []
-        for path in (unit, *configs):
-            try:
-                content = read_regular_file(str(path), max_bytes=65536).decode("utf-8")
-            except FileNotFoundError:
-                continue
-            for line in content.replace("\\\n", " ").splitlines():
-                option, _, value = line.strip().partition("=")
-                if option.strip() == "Environment":
-                    if any(item.startswith("T3CODE_HOME=") and item.partition("=")[2] not in allowed
-                           for item in shlex.split(value)):
-                        raise ValueError("different service home")
-                if option.strip() == "ExecStart":
-                    arguments = iter(shlex.split(value))
-                    for argument in arguments:
-                        flag, separator, destination = argument.partition("=")
-                        if flag in {"--base-dir", "--home-dir"}:
-                            if (destination if separator else next(arguments, "")) not in allowed:
-                                raise ValueError("different start directory")
-                if option.strip() == "EnvironmentFile" and value.strip():
-                    raise ValueError("external service environment")
-    except (OSError, ValueError):
-        raise RuntimeError(f"Could not verify the managed T3 service data directory. {T3_STATE_RECOVERY}") from None
-    return base
 
 
 def _active_t3_binary(home: str) -> str | None:
@@ -797,7 +760,7 @@ def _restart_t3_service(username: str, uid: int, home: str, binary: str | None) 
     if not os.path.isabs(home):
         raise T3ServiceRestartError("T3 Code service home must be absolute")
     try:
-        base = _managed_t3_base(home)
+        base = managed_debian_t3_base(Path(home))
         t3_v2_database(base, uid=uid, allow_symlinks=True)
     except RuntimeError as exc:
         raise T3ServiceRestartError(str(exc), "service_state_unready") from exc
@@ -1218,7 +1181,7 @@ def _install_t3_service(
     """Install or update T3 through its supported per-user service manager."""
 
     host = validate_t3_bind_host(host)
-    t3_v2_database(_managed_t3_base(home), uid=uid, allow_symlinks=True)
+    t3_v2_database(managed_debian_t3_base(Path(home)), uid=uid, allow_symlinks=True)
     with _t3_reconciliation_path(home, uid, gid) as reconciliation_path:
         return _install_locked_t3_service(
             home, username, uid, gid, workspace, host, port,
@@ -1239,7 +1202,7 @@ def _install_locked_t3_service(
     refresh: bool = False,
     opencode_path: str | None = None,
 ) -> str:
-    base = _managed_t3_base(home)
+    base = managed_debian_t3_base(Path(home))
     database = t3_v2_database(base, uid=uid, allow_symlinks=True)
     pending = _load_t3_reconciliation(reconciliation_path)
     for name, package in (
@@ -2383,7 +2346,7 @@ def install_t3code_web(config: SetupConfig) -> None:
     account = pwd.getpwnam(config.username)
     port = config.web_interface_port
     workspace = _workspace(config, home)
-    t3_v2_database(_managed_t3_base(home), uid=account.pw_uid, allow_symlinks=True)
+    t3_v2_database(managed_debian_t3_base(Path(home)), uid=account.pw_uid, allow_symlinks=True)
     _require_t3_service_environment(config.username, home, host, port)
     opencode_path = None
     if config.install_opencode:

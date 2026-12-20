@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+from contextlib import closing
 import io
 import json
 import os
 from pathlib import Path
 import socket
+import sqlite3
 import stat
+import subprocess
 import sys
 import tempfile
 import threading
@@ -20,6 +23,54 @@ from common.service_tools import t3code_log_filter as log_filter
 
 
 class T3CodeLogFilterTests(unittest.TestCase):
+    def test_managed_service_entry_points_refuse_legacy_state_before_writing_or_running(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            home = Path(temporary)
+            userdata = home / ".t3/userdata"
+            legacy = userdata / "state.sqlite"
+            log = userdata / "logs/boot-service.log"
+            log.parent.mkdir(parents=True)
+            log.write_text("existing log\n")
+            legacy.write_bytes(b"retained fixture")
+
+            for args in (
+                ["sanitize-log"],
+                ["upstream"],
+                ["exec", "/example/t3", "serve", "--base-dir", str(userdata.parent)],
+            ):
+                with (
+                    self.subTest(args=args),
+                    patch.object(log_filter, "_current_home", return_value=home),
+                    patch.object(log_filter, "_run_filtered_command") as launch,
+                    patch.object(log_filter.sys, "stderr", new_callable=io.StringIO) as stderr,
+                ):
+                    self.assertEqual(log_filter.main(args), 1)
+                    self.assertIn("Orchestrator V1", stderr.getvalue())
+                    self.assertIn("v2.0.0-rc.7", stderr.getvalue())
+                    launch.assert_not_called()
+            self.assertEqual(legacy.read_bytes(), b"retained fixture")
+            self.assertFalse((userdata / "statev2.sqlite").exists())
+            self.assertEqual(list(log.parent.iterdir()), [log])
+            self.assertEqual(log.read_text(), "existing log\n")
+
+    def test_managed_web_start_accepts_v2_beside_an_archive(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            base = root / "isolated data"
+            userdata = base / "userdata"
+            userdata.mkdir(parents=True)
+            (userdata / "state.sqlite").write_bytes(b"retained fixture")
+            with closing(sqlite3.connect(userdata / "statev2.sqlite")) as database:
+                database.execute("CREATE TABLE fixture (id INTEGER)")
+            executable = root / "t3"
+            executable.write_text("#!/bin/sh\nprintf '%s\\n' \"$@\"\n")
+            executable.chmod(0o700)
+            command = [sys.executable, "-I", log_filter.__file__, "exec",
+                       str(executable), "serve", "--base-dir", str(base)]
+            result = subprocess.run(command, capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.splitlines(), ["serve", "--base-dir", str(base)])
+
     def test_redacts_plain_and_structured_credentials_and_qr_rows(self) -> None:
         source = (
             "T3 Code server is ready.\n"

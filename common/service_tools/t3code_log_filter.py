@@ -23,13 +23,19 @@ if SOURCE_ROOT not in sys.path:
     sys.path.insert(0, SOURCE_ROOT)
 
 from lib.diagnostic_redaction import redact_diagnostic_text
+from lib.t3code_state import (
+    T3_STATE_RECOVERY,
+    T3_USER_UNIT_RELATIVE,
+    managed_debian_t3_base,
+    t3_base_dir_arguments,
+    t3_v2_database,
+)
 from lib.validation import validate_filesystem_path
 
 
 _REDACTED = "[redacted]"
 _REDACT_PREFIX_GROUP = rf"\g<prefix>{_REDACTED}"
 _REDACT_FIRST_GROUP = rf"\g<1>{_REDACTED}"
-_SERVICE_RELATIVE_PATH = Path(".config/systemd/user/t3code.service")
 _LOG_RELATIVE_PATH = Path(".t3/userdata/logs/boot-service.log")
 _LOG_FILTER_MARKER = ".basaltwater-t3-log-filter"
 _SERVICE_LOG_ROTATION = re.compile(r"^boot-service\.log\.[1-9][0-9]*$")
@@ -176,7 +182,7 @@ def parse_systemd_exec_start(contents: str) -> list[str]:
 def resolve_upstream_command(home: str | os.PathLike[str]) -> list[str]:
     """Resolve T3's current command from its own service file, not a pinned CLI."""
 
-    unit_path = Path(home) / _SERVICE_RELATIVE_PATH
+    unit_path = Path(home) / T3_USER_UNIT_RELATIVE
     validate_filesystem_path(str(unit_path), must_exist=True)
     try:
         info = unit_path.lstat()
@@ -418,23 +424,30 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     try:
-        if args.mode == "sanitize-log":
-            sanitize_managed_log(_current_home())
-            return 0
-        if args.mode == "upstream":
-            command = resolve_upstream_command(_current_home())
-        else:
+        if args.mode == "exec":
             command = args.command
             if command and command[0] == "--":
                 command = command[1:]
             if not command or not os.path.isabs(command[0]):
                 raise T3ServiceError("The managed T3 service command is invalid")
+            if command[1:2] == ["serve"]:
+                bases = list(t3_base_dir_arguments(command[2:]))
+                if len(bases) != 1 or not os.path.isabs(bases[0]):
+                    raise T3ServiceError(f"Could not verify the managed T3 web data directory. {T3_STATE_RECOVERY}")
+                t3_v2_database(Path(bases[0]), uid=os.getuid())
+        else:
+            home = _current_home()
+            t3_v2_database(managed_debian_t3_base(home), uid=os.getuid(), allow_symlinks=True)
+            if args.mode == "sanitize-log":
+                sanitize_managed_log(home)
+                return 0
+            command = resolve_upstream_command(home)
         return _run_filtered_command(
             command,
             stdout=sys.stdout.buffer,
             stderr=sys.stderr.buffer,
         )
-    except T3ServiceError as exc:
+    except RuntimeError as exc:
         print(str(exc), file=sys.stderr)
         return 1
 

@@ -346,11 +346,13 @@ class T3InstallTests(unittest.TestCase):
     def test_custom_config_root_rolls_back_the_same_unit(self):
         root = self.home / "custom"
         self.unit = root / "systemd/user" / t3.T3_SERVICE
-        target, content = self.legacy()
-        self.ui.side_effect = RuntimeError("UI fixture failure")
-        with patch.dict(os.environ, {"XDG_CONFIG_HOME": str(root)}), \
-                self.assertRaisesRegex(RuntimeError, "UI fixture failure"):
+        with patch.dict(os.environ, {"XDG_CONFIG_HOME": str(root)}):
             t3.install(self.config)
+            target = self.binary.resolve()
+            content = self.unit.read_text()
+            self.ui.side_effect = RuntimeError("UI fixture failure")
+            with self.assertRaisesRegex(RuntimeError, "UI fixture failure"):
+                t3.install(self.config)
         self.assertEqual(self.unit.read_text(), content)
         self.assertEqual(self.binary.resolve(), target)
         self.assertTrue(self.active)
@@ -664,16 +666,44 @@ class T3InstallTests(unittest.TestCase):
         self.assertEqual(database.read_bytes(), _SQLITE_HEADER + b"130")
         self.assertFalse((self.prefix / "pending-completion.json").exists())
 
-    def test_startup_failure_restores_legacy_runtime_unit_mode_and_service(self):
-        target, content = self.legacy()
+    def test_rollback_leaves_a_web_unit_with_a_different_data_directory_disabled(self):
+        t3.install(self.config)
+        old_binary = self.binary.resolve()
+        original = self.unit.read_text()
+        content = original.replace(t3._unit_exec_arg(str(self.prefix / "data")),
+                                   t3._unit_exec_arg(str(self.home / "other data")))
+        self.assertNotEqual(content, original)
+        self.unit.write_text(content)
         self.ui.side_effect = RuntimeError("UI fixture failure")
+        self.events.clear()
+
         with self.assertRaisesRegex(RuntimeError, "UI fixture failure"):
             t3.install(self.config)
+
+        self.assertEqual(self.unit.read_text(), content)
+        self.assertEqual(self.binary.resolve(), old_binary)
+        self.assertFalse(self.active)
+        self.assertFalse(self.enabled)
+        self.assertEqual(sum("start" in cmd for _, cmd in self.events), 1)
+
+    def test_startup_failure_restores_legacy_web_unit_without_reopening_shared_data(self):
+        target, content = self.legacy()
+        legacy = self.home / ".t3/userdata/state.sqlite"
+        legacy.parent.mkdir(parents=True)
+        legacy.write_bytes(b"retained shared data")
+        self.ui.side_effect = RuntimeError("UI fixture failure")
+        with patch("sys.stdout", new_callable=io.StringIO) as output:
+            with self.assertRaisesRegex(RuntimeError, "UI fixture failure"):
+                t3.install(self.config)
+        self.assertIn("predates isolated data", output.getvalue())
+        self.assertIn("v2.0.0-rc.7", output.getvalue())
         self.assertEqual(self.binary.resolve(), target)
         self.assertEqual(self.unit.read_text(), content)
         self.assertEqual(self.unit.stat().st_mode & 0o777, 0o600)
-        self.assertTrue(self.active)
-        self.assertTrue(self.enabled)
+        self.assertFalse(self.active)
+        self.assertFalse(self.enabled)
+        self.assertEqual(sum("start" in cmd for _, cmd in self.events), 1)
+        self.assertEqual(legacy.read_bytes(), b"retained shared data")
         self.assertFalse((self.prefix / ".activation").exists())
 
     def test_failed_initial_install_removes_new_unit_and_does_not_leave_service_enabled(self):
