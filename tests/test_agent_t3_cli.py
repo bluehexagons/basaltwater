@@ -27,7 +27,8 @@ class T3HostCliTests(unittest.TestCase):
     def test_setup_exposes_cli_that_follows_runtime_updates(self):
         with tempfile.TemporaryDirectory(prefix="t3 home ") as directory, ExitStack() as stack:
             home = Path(directory)
-            account = SimpleNamespace(pw_dir=directory, pw_uid=1000, pw_gid=1000)
+            owner = home.stat()
+            account = SimpleNamespace(pw_dir=directory, pw_uid=owner.st_uid, pw_gid=owner.st_gid)
             admin = home / "admin-pair.py"
             admin.write_text("# fixture\n")
             stack.enter_context(patch.object(t3code_steps, "is_dry_run", return_value=False))
@@ -53,7 +54,7 @@ class T3HostCliTests(unittest.TestCase):
             t3code_steps.install_t3code_web(config)
             launcher = home / ".local/bin/t3"
             self.assertTrue(launcher.is_symlink())
-            link_owner.assert_called_once_with(str(launcher), 1000, 1000)
+            link_owner.assert_called_once_with(str(launcher), account.pw_uid, account.pw_gid)
             os.utime(launcher, ns=(0, launcher.lstat().st_mtime_ns), follow_symlinks=False)
             original = launcher.lstat()
             runtime = home / ".t3/runtime"

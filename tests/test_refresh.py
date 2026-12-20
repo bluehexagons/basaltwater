@@ -922,6 +922,7 @@ class DebianT3CompletionTests(unittest.TestCase):
         self.account.pw_dir = str(self.root)
         binary = self.root / ".t3" / "runtime" / "versions" / version / "t3"
         binary.parent.mkdir(parents=True)
+        self.account.pw_uid = (self.root / ".t3").stat().st_uid
         self.active_binary.return_value = str(binary)
         return str(binary)
 
@@ -1047,8 +1048,27 @@ class DebianT3CompletionTests(unittest.TestCase):
         self.restart.assert_not_called()
         self.assertEqual(path.read_text(), "T3CODE_PORT=3999\nTOKEN=fixture-secret\n")
 
+    def test_completion_refuses_legacy_state_created_after_queueing(self):
+        self.select_standalone_t3("0.1.13")
+        request = self.queue()
+        legacy = self.root / ".t3" / "userdata" / "state.sqlite"
+        legacy.parent.mkdir()
+        legacy.write_bytes(b"retained V1 fixture")
+
+        with self.assertRaisesRegex(self.completion.CompletionError, "managed database layout check"):
+            self.completion.complete(request, 123, "456")
+
+        receipt = self.receipt(request)
+        self.assertEqual(receipt["issue"], "service_state_unready")
+        self.assertIsNone(receipt["restart"])
+        self.assertEqual(legacy.read_bytes(), b"retained V1 fixture")
+        self.service.assert_not_called()
+        self.restart.assert_not_called()
+        self.ready.assert_not_called()
+
     def test_native_restart_uses_the_managed_runtime_and_checks_the_new_invocation(self):
         binary = self.select_standalone_t3("0.1.12")
+        uid = self.account.pw_uid
         self.invocation.side_effect = ["a" * 32, "b" * 32]
         request = self.queue()
 
@@ -1058,13 +1078,13 @@ class DebianT3CompletionTests(unittest.TestCase):
         self.restart.assert_called_once_with([
             "/usr/sbin/runuser", "-u", "human", "--", "/usr/bin/env", "-i",
             f"HOME={self.root}", "USER=human", "LOGNAME=human",
-            "PATH=/usr/sbin:/usr/bin:/sbin:/bin", "XDG_RUNTIME_DIR=/run/user/1000",
-            "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus",
+            "PATH=/usr/sbin:/usr/bin:/sbin:/bin", f"XDG_RUNTIME_DIR=/run/user/{uid}",
+            f"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{uid}/bus",
             binary, "service", "restart", "--base-dir", str(self.root / ".t3"),
         ], check=False, capture_output=True, timeout=180)
         self.service.assert_not_called()
         self.assertEqual(self.invocation.call_count, 2)
-        self.ready.assert_called_once_with("human", 1000, "127.0.0.1", 3773, str(self.root))
+        self.ready.assert_called_once_with("human", uid, "127.0.0.1", 3773, str(self.root))
         self.assertEqual(self.receipt(request)["restart"], {
             "method": "t3_service", "elapsed_seconds": 2.125, "local_readiness_seconds": 3.25,
         })
@@ -1077,7 +1097,7 @@ class DebianT3CompletionTests(unittest.TestCase):
 
         self.restart.assert_not_called()
         self.invocation.assert_not_called()
-        self.service.assert_called_once_with("human", 1000, "restart", "t3code")
+        self.service.assert_called_once_with("human", self.account.pw_uid, "restart", "t3code")
 
     def test_native_restart_exit_zero_without_a_new_invocation_is_a_failure(self):
         self.select_standalone_t3("0.1.13")
