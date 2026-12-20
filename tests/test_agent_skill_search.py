@@ -40,6 +40,13 @@ class SkillSearchTest(unittest.TestCase):
             ("How do I see the output of a failed background job?", "skills", "references/tool-output.md"),
             ("playwright held keys", "skills", "references/playwright.md"),
             ("missing skill", "skills", "basaltwater-docs/references/discovery.md"),
+            ("Where are my skills installed?", "skills", "basaltwater-docs/references/discovery.md"),
+            ("How do I get a screenshot of the desktop?", "skills", "basaltwater-desktop/references/interaction.md"),
+            ("How to retry a failed task", "skills", "basaltwater-agent-tasks/references/scheduling.md"),
+            ("Electron smoke test", "skills", "references/electron-testing.md"),
+            ("search.py", "skills", "basaltwater-docs/SKILL.md"),
+            ("Basaltwater agent instructions", "docs", "AGENTS.md"),
+            ("Build webhooks over Cloudflare Tunnel", "docs", "web/config/webhook_cloudflare_setup.md"),
         ]:
             with self.subTest(query=query):
                 result = self.query("--scope", scope, query)
@@ -57,6 +64,27 @@ class SkillSearchTest(unittest.TestCase):
                     self.assertIsNone(hit["entrypoint"])
         hit = self.query("--scope", "all", "--", "--installation-context")["items"][0]
         self.assertIn("--installation-context", hit["excerpt"])
+        self.assertFalse(hit["partial"])
+        self.assertTrue(self.query("Electron absentkeyword")["items"][0]["partial"])
+        self.assertEqual(self.query("--", "--installation-context-typo")["items"], [])
+
+    def test_browse_skills_then_one_outline(self):
+        paths = []
+        offset = 0
+        while offset is not None:
+            page = self.query("--list", "--offset", str(offset), "--limit", "12")
+            for item in page["items"]:
+                entry = Path(item["path"])
+                self.assertEqual(item["heading"], entry.parent.name)
+                self.assertIn("description: " + item["excerpt"], entry.read_text(encoding="utf-8"))
+                paths.append(entry)
+            offset = page["next_offset"]
+        self.assertEqual(paths, sorted(SCRIPT.parents[2].glob("basaltwater-*/SKILL.md")))
+        outline = self.query("--list", "--skill", "basaltwater-pull-requests")
+        self.assertEqual(Path(outline["items"][0]["path"]).name, "SKILL.md")
+        guide = next(item for item in outline["items"] if item["path"].endswith("monitoring.md"))
+        self.assertIn("GitHub outside T3", guide["excerpt"])
+        self.assertEqual(guide["entrypoint"], outline["items"][0]["path"])
 
     @unittest.skipIf(os.name == "nt", "Linux setup")
     def test_catalog_install_upgrade_and_drift(self):
@@ -75,6 +103,9 @@ class SkillSearchTest(unittest.TestCase):
             bundle = root / "basaltwater-pull-requests"
             (bundle / "references/personal.md").write_text("personalmarker")
             self.assertEqual(self.query("personalmarker", script=script)["total"], 0)
+            guides = self.query("--list", "--skill", "pull-requests", "--limit", "20", script=script)
+            self.assertNotIn("personal.md", str(guides))
+            self.assertTrue(all(Path(row["path"]).is_relative_to(bundle) for row in guides["items"]))
             hit = self.query("merge readiness", "--skill", "pull-requests", script=script)["items"][0]
             self.assertEqual(Path(hit["path"]), bundle / "references/readiness.md")
             self.assertEqual(self.query("--scope", "docs", "merge", script=script, status=2)["issue"], "invalid_input")
@@ -103,6 +134,11 @@ class SkillSearchTest(unittest.TestCase):
         inventory.write_text(json.dumps(dict(Version=1, Complete=True, Files=hashes)), encoding="utf-8-sig")
         table = self.query("--", "--flag-example", script=script)
         self.assertIn("--flag-example", table["items"][0]["excerpt"])
+        for flag in ("--flag", "-flag-example", "--FLAG-example", "--flag-examples"):
+            self.assertEqual(self.query("--", flag, script=script)["total"], 0)
+        outline = self.query("--list", "--skill", "demo", script=script)
+        self.assertEqual(outline["total"], 3)
+        self.assertNotIn("Example", str(outline))
         first = self.query("lookup", "--limit", "1", script=script)
         self.assertTrue(first["output_truncated"])
         self.assertEqual(first["items"][0]["heading"], "Guide / One")
@@ -118,5 +154,6 @@ class SkillSearchTest(unittest.TestCase):
         self.query("lookup", script=script, status=1)
 
     def test_invalid_input(self):
-        for args in (("!",), ("term", "--limit", "21"), ("a", "--skill", "../personal")):
+        for args in ((), ("!",), ("term", "--limit", "21"), ("a", "--skill", "../personal"),
+                     ("--list", "query"), ("--list", "--scope", "docs"), ("--list", "--skill", "")):
             self.assertEqual(self.query(*args, status=2)["issue"], "invalid_input")

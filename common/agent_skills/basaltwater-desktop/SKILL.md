@@ -1,6 +1,6 @@
 ---
 name: basaltwater-desktop
-description: Launch and control native applications or a configured browser in the shared Debian XRDP desktop.
+description: Launch apps, take screenshots and control native windows or a browser on the shared Debian XRDP desktop.
 metadata:
   managed-by: basaltwater
 ---
@@ -21,7 +21,7 @@ use status or doctor. XRDP shares a persistent Xorg session with the human.
   before retrying. Reopen saved files and verify content. Preserve files
   on mismatch. Stay within authorized source and destination paths.
 
-[Session and handoff](references/session.md) · [Accessible controls](references/interaction.md#find-and-use-a-control) · [Capture and input](references/interaction.md#map-a-capture-to-input) · [Windows](references/windows.md) · [Applications](references/applications.md) · [Export example](references/guided.md)
+[Session and handoff](references/session.md) · [Accessible controls](references/interaction.md#find-and-use-a-control) · [Capture and input](references/interaction.md#take-a-desktop-screenshot-and-map-input) · [Windows](references/windows.md) · [Applications](references/applications.md) · [Export example](references/guided.md)
 
 Prefer scripts for repeatable edits. Verify the relevant UI. Follow session
 browser policy. Desktop profiles and trust settings are separate. Pixels

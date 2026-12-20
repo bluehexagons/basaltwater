@@ -1,6 +1,6 @@
 # Missing skills or stale documentation
 
-## Which docs are installed?
+## Where are skills installed?
 
 Start with the provider on the execution host. A T3 client on Windows can
 run a provider in Ubuntu WSL or on another machine. Compare the project,

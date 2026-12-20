@@ -5,7 +5,7 @@ Work on a copy. Decide which edit or property will identify a correct export.
 1. Check [control](session.md). Find the owner and document with
    `basaltw desktop windows --save-output`. Confirm the active selection.
 2. Scope a duplicate Save button to its [dialog](interaction.md#find-and-use-a-control).
-   For a canvas, use a fresh [capture and mapping](interaction.md#map-a-capture-to-input).
+   For a canvas, use a fresh [capture and mapping](interaction.md#take-a-desktop-screenshot-and-map-input).
    Verify the path before submitting once. Stop for unexpected permission
    or overwrite prompts or human takeover.
 3. If the next image fails, check [delivery](interaction.md#verify-or-recover),

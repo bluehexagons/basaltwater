@@ -61,6 +61,15 @@ to stop both. Check edits and external requests separately. Events cannot
 reactivate paused work or grant access. Reset context only while idle.
 It keeps files and receipts and skips the initial handoff.
 
+### Retry a failed task
+
+Read the failure and checkpoint first. Check for partial effects and a
+pending automatic retry. Fix the cause and confirm the remaining budget.
+For an authorized one-off retry use `basaltw agent tasks run TASK_ID --json`
+to queue one run. Look up the new run ID in history and verify its receipt.
+A manual run consumes a one-time schedule.
+[Timing and recovery](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/agent-task-controls.md#cli-or-mcp)
+
 ## T3 and unattended boundaries
 
 An independent job cannot resume a T3 thread or post results back to it.

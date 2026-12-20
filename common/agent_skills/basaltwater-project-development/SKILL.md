@@ -1,6 +1,6 @@
 ---
 name: basaltwater-project-development
-description: Implement and verify project changes, choose a stack, iterate, refresh previews or publish commits.
+description: Implement and verify project changes, run Electron or container tests, iterate, refresh previews or publish commits.
 metadata:
   managed-by: basaltwater
 ---

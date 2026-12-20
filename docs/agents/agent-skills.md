@@ -16,7 +16,9 @@ For a known task follow the skill's links. If the owner is unclear, the
 [docs skill](../../common/agent_skills/basaltwater-docs/SKILL.md) ranks matching
 sections by keyword coverage, rarity and headings. Use a few specific terms.
 Open the returned path at the given lines and check the owning skill for
-prerequisites. Results can match just part of the query.
+prerequisites. If no section covers the whole query, results show
+`partial: true`. Flags like `--installation-context` must occur exactly,
+including case. Put them after `--`.
 
 From a Basaltwater checkout, search the skill sources, operator docs or both.
 
@@ -30,6 +32,8 @@ From any project, use the provider's installed copy on the execution host.
 For example, with the default Codex or OpenCode catalog on Linux or WSL
 
 ```bash
+python3 ~/.agents/skills/basaltwater-docs/scripts/search.py --list
+python3 ~/.agents/skills/basaltwater-docs/scripts/search.py --list --skill project-development
 python3 ~/.agents/skills/basaltwater-docs/scripts/search.py "restart stale session"
 ```
 
@@ -47,10 +51,13 @@ memory. A checkout can include procedures for other platforms and plans
 for future work. Check capabilities and the active version separately.
 
 - `--scope skills` is the default. Narrow it with `--skill` and a short or full ID.
-  Use the checkout's script for `docs` (Markdown under `docs/`) and `all`.
+  With no keywords, use `--list` for task descriptions or `--list --skill NAME`
+  for one bundle's files and a preview of their headings.
+- Use the checkout's script for `--scope docs` (root README and AGENTS,
+  Markdown in `docs/` and guides in `web/config/`) or `--scope all` to include skills.
 - `--limit` defaults to five (1–20). With `--json` read `items[].path`,
   one-based inclusive `line` and `end_line`, `heading` and a short `excerpt`.
-  Jump to `match_line` for the example. Read `entrypoint` for the owning
+  Search hits include `match_line` for the excerpt. Read `entrypoint` for the owning
   skill's constraints (null for repository docs).
   Repeat the query with `--offset` set to `next_offset` until null.
 - `coverage_complete: false` means a source was skipped, for example after

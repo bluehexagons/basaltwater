@@ -1,6 +1,6 @@
 ---
 name: basaltwater-docs
-description: Search Basaltwater docs for commands and procedures, or diagnose missing skills and stale guidance.
+description: Find Basaltwater commands and procedures, browse installed skills or diagnose missing and stale guidance.
 metadata:
   managed-by: basaltwater
 ---
@@ -12,11 +12,15 @@ Follow a known procedure link directly. Otherwise run [search](scripts/search.py
 with Python 3.11+ using this skill's absolute directory on the execution host.
 
 ```text
+python3 <skill-directory>/scripts/search.py --list
+python3 <skill-directory>/scripts/search.py --list --skill NAME
 python3 <skill-directory>/scripts/search.py "KEYWORDS"
 python3 <skill-directory>/scripts/search.py "KEYWORDS" --skill NAME --json
 ```
 
-Use a few distinctive words or an exact flag after `--`. Read the best
+Browse task descriptions with `--list`, then one skill's guides with
+`--list --skill NAME`. Search with distinctive words or exact flags after
+`--`. For partial matches check which terms actually occur. Read the best
 matching section and its owning skill for prerequisites and authority.
 Check the platform and live command help before acting. If Python is absent,
 use the provider's file search in the relevant managed bundle.

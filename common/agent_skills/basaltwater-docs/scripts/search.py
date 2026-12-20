@@ -14,8 +14,9 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT.name == "agent_skills" and ROOT.parent.name == "common"
-FILLER = set("a an are can do does for from how i in is my of on or see the to what where which with".split())
+FILLER = set("a an are can do does for from get how i in is my of on or see the to use what where which with".split())
 WORDS = re.compile(r"[^\W_]+")
+FLAG = re.compile(r"(?<![\w-])--?[a-zA-Z0-9][\w-]*")
 HEADING = re.compile(r"^ {0,3}(#{1,6})\s+(.+)")
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 BUNDLE = re.compile(r"basaltwater-[a-z0-9-]+")
@@ -84,7 +85,9 @@ def documents(scope: str, skill: str | None, skipped: list[str]):
                 skipped.append(bundle.name)
     if scope != "skills":
         repo = ROOT.parents[1]
-        for path in (repo / "docs").rglob("*.md"):
+        guides = [repo / "AGENTS.md", repo / "README.md", *(repo / "docs").rglob("*.md"),
+                  *(repo / "web/config").glob("*.md")]
+        for path in guides:
             relative = path.relative_to(repo)
             if any(part.startswith(".") for part in relative.parts):
                 continue
@@ -119,9 +122,9 @@ def sections(text: str):
         yield start + 1, len(lines), list(headings.values()), lines[start:]
 
 
-def words(text: str) -> set[str]:
+def words(text: str, *, skip_filler: bool = False) -> set[str]:
     return {word[:-1] if len(word) >= 4 and word.endswith("s") and not word.endswith(("ss", "us", "os")) else word
-            for word in WORDS.findall(text.casefold())}
+            for word in WORDS.findall(text.casefold()) if not skip_filler or word not in FILLER}
 
 
 def excerpt(line: str, terms: set[str], phrase: str) -> str:
@@ -137,7 +140,26 @@ def excerpt(line: str, terms: set[str], phrase: str) -> str:
     return line[start:start + 180]
 
 
-def rank(documents, terms: set[str], phrase: str) -> list[dict]:
+def catalog(sources, skill):
+    """Show entrypoints first. Within one bundle show its guides and their topics."""
+    for path, text in sorted(sources, key=lambda item: item[0].as_posix()):
+        bundle = ROOT / path.relative_to(ROOT).parts[0]
+        entrypoint = bundle / "SKILL.md"
+        if path == entrypoint:
+            heading = bundle.name
+            summary = next((line.removeprefix("description: ") for line in text.splitlines()
+                            if line.startswith("description: ")), "")
+        elif skill:
+            topics = [titles[-1] for _, _, titles, _ in sections(text) if titles]
+            heading = topics[0] if topics else path.stem
+            summary = " · ".join(topics[1:])
+        else:
+            continue
+        yield dict(path=str(path), entrypoint=str(entrypoint), heading=heading[:180],
+                   line=1, end_line=len(text.splitlines()), excerpt=summary[:180])
+
+
+def rank(documents, terms: set[str], phrase: str, flags: set[str]) -> list[dict]:
     """Weight rare terms, then favor direct headings over incidental mentions."""
     candidates = []
     complete = []
@@ -148,8 +170,11 @@ def rank(documents, terms: set[str], phrase: str) -> list[dict]:
         for first, last, titles, lines in sections(text):
             count += 1
             # Keep example queries in the usage guide from answering themselves.
-            lines = ["" if "scripts/search.py" in line else line for line in lines]
-            content = "\n".join(lines).casefold()
+            lines = ["" if "scripts/search.py" in line and "python" in line else line for line in lines]
+            content = "\n".join(lines)
+            if flags and not flags.issubset(FLAG.findall(content)):
+                continue
+            content = content.casefold()
             if not any(term in content for term in terms):
                 continue
             body = terms & words(content)
@@ -169,38 +194,42 @@ def rank(documents, terms: set[str], phrase: str) -> list[dict]:
     # when necessary, before computing more expensive per-line excerpts.
     hits = []
     for path, first, last, titles, lines, body, title, context in complete or candidates:
-        line = max(lines, key=lambda s: (phrase in s.casefold(), score(terms & words(s))))
-        priority = (score(body | context), phrase in line.casefold(),
+        line = max(lines, key=lambda s: (len(flags.intersection(FLAG.findall(s))) if flags else 0,
+                                         phrase in s.casefold(), score(terms & words(s))))
+        priority = (len(body | context), phrase in line.casefold(),
                     score(body) + score(title) + 0.4 * score(context), score(terms & words(line)))
         entrypoint = None
         if path.is_relative_to(ROOT):
             entrypoint = str(ROOT / path.relative_to(ROOT).parts[0] / "SKILL.md")
         item = dict(path=str(path), line=first, end_line=last, match_line=first + lines.index(line),
-                    entrypoint=entrypoint, heading=" / ".join(titles)[:180], excerpt=excerpt(line, terms, phrase))
+                    entrypoint=entrypoint, heading=" / ".join(titles)[:180], excerpt=excerpt(line, terms, phrase),
+                    partial=not complete)
         hits.append((priority, item))
     hits.sort(key=lambda hit: (tuple(-n for n in hit[0]), hit[1]["path"], hit[1]["line"]))
     return [item for _, item in hits]
 
 
 def search(args) -> dict:
-    phrase = " ".join(args.query).strip().casefold()
-    terms = words(phrase)
-    if not phrase.startswith("-"):
-        terms = (terms - FILLER) or terms
-    if not 1 <= len(terms) <= 16 or not 1 <= args.limit <= 20 or args.offset < 0:
+    query = " ".join(args.query).strip()
+    flags = set(FLAG.findall(query))
+    phrase = query.casefold()
+    terms = words(phrase, skip_filler=not flags) or words(phrase)
+    if args.list and (args.query or args.scope != "skills"):
+        raise ValueError("Use --list without a query in the skills scope.")
+    if (not args.list and not 1 <= len(terms) <= 16) or not 1 <= args.limit <= 20 or args.offset < 0:
         raise ValueError("Use 1–16 search terms, limit 1–20 and a nonnegative offset.")
-    if args.skill and args.scope != "skills":
+    if args.skill is not None and args.scope != "skills":
         raise ValueError("--skill requires --scope skills.")
     if args.scope != "skills" and (not SOURCE or not (ROOT.parents[1] / "docs").is_dir()):
         raise ValueError("Use the script in a Basaltwater checkout to search operator docs.")
-    skill = "basaltwater-" + args.skill.removeprefix("basaltwater-") if args.skill else None
+    skill = "basaltwater-" + args.skill.removeprefix("basaltwater-") if args.skill is not None else None
     if skill and not BUNDLE.fullmatch(skill):
         raise ValueError("Use a skill ID or short name.")
     skipped = []
     sources = list(documents(args.scope, skill, skipped))
     if not sources:
         raise OSError
-    hits = rank(sources, terms, phrase)
+    hits = list(catalog(sources, skill)) if args.list else rank(sources, terms, phrase, flags)
     end = args.offset + args.limit
     return dict(ok=True, schema_version=1, items=hits[args.offset:end], total=len(hits),
                 next_offset=end if end < len(hits) else None, output_truncated=end < len(hits),
@@ -208,8 +237,9 @@ def search(args) -> dict:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("query", nargs="+", help="keywords or a quoted task")
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("query", nargs="*", help="keywords, a quoted task or -- followed by exact flags")
+    parser.add_argument("--list", action="store_true", help="list skills, or list one skill's guides with --skill")
     parser.add_argument("--scope", choices=("skills", "docs", "all"), default="skills",
                         help="search skills (default), repository docs or both")
     parser.add_argument("--skill", help="restrict skills to one ID or short name")
@@ -233,7 +263,10 @@ def main() -> int:
     else:
         for item in result["items"]:
             print(f"{item['path']}:{item['line']}-{item['end_line']}  {item['heading']}\n  {item['excerpt']}")
-        print(f"{result['total']} matching sections in a search of {result['files']} files.")
+        label = ("guides" if args.skill else "skills") if args.list else "matching sections"
+        print(f"{result['total']} {label} in {result['files']} files.")
+        if result["items"] and result["items"][0].get("partial"):
+            print("Partial matches only. Try fewer terms or a different phrase.")
         if result["skipped"]:
             print(f"Incomplete search. Skipped {result['skipped']} sources.")
         if result["output_truncated"]:

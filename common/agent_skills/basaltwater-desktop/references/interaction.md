@@ -34,7 +34,7 @@ basaltw desktop element set-text --ref REF --generation GENERATION --text 'repla
   summary. Check `truncated`, `coverage` and errors for incomplete scans.
   A saved result cannot extend a reference's lifetime.
 
-## Map a capture to input
+## Take a desktop screenshot and map input
 
 Prefer the smallest useful capture. Omit `--output` for a unique private PNG.
 Use the active window only after verifying its identity.
