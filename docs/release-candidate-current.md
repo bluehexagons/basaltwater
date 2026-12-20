@@ -3,7 +3,13 @@
 [`v2.0.0-rc.7`](https://github.com/bluehexagons/basaltwater/releases/tag/v2.0.0-rc.7)
 is the final transitional prerelease (`2.0.0rc7`). Select it with
 `basaltw channel v2.0.0-rc.7`. It preserves the pre-cut T3 service behavior
-and [V1 migration guidance](agents/t3-service.md#orchestration-v2-thread-migration).
+and [V1 migration guidance](https://github.com/bluehexagons/basaltwater/blob/v2.0.0-rc.7/docs/agents/t3-service.md#orchestration-v2-thread-migration).
+Its commit is `5d3f0b2a63837baad86e06d5ac27755a7a165fab`.
+[Release CI](https://github.com/bluehexagons/basaltwater/actions/runs/50663841758)
+passed on Debian Trixie with Python 3.11 and 3.15. The public wheel matched the
+tested CI artifact and passed an isolated launcher check. The public source
+archive matched the tagged installer, package metadata, CLI, T3 setup and
+recovery guide.
 For older Basaltwater layouts and incomplete infra-tools cutovers, follow the
 [pinned recovery guide](migration-guide.md). Finish any required recovery and
 verify the resulting state before moving to a post-cut build.

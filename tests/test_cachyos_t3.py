@@ -20,6 +20,9 @@ from common import cachyos_t3_desktop as desktop
 from lib.config import SetupConfig
 
 
+_SQLITE_HEADER = b"SQLite format 3\x00"
+
+
 class T3InstallTests(unittest.TestCase):
     def setUp(self):
         stack = ExitStack()
@@ -191,6 +194,10 @@ class T3InstallTests(unittest.TestCase):
         )
         if native_probe and self.failure == "native":
             raise RuntimeError("native fixture failure")
+        if argv[1:2] == ["__service-preflight"]:
+            return subprocess.CompletedProcess(argv, 0, json.dumps({
+                "status": "ready", "version": "0.1.14", "launcherProtocol": 4,
+            }), "")
         output = "v24.22.1\n" if argv[:2] == ["node", "--version"] else (
             "t3 v0.1.1\n" if self.launcher_layout else "t3 v0.0.40\n"
         )
@@ -538,13 +545,40 @@ class T3InstallTests(unittest.TestCase):
                 self.assertFalse(any("stop" in cmd for _, cmd in self.events))
                 self.assertEqual(list((self.prefix / "releases").iterdir()), [])
 
+    def test_web_update_refuses_legacy_data_at_preflight_and_activation(self):
+        t3.install(self.config)
+        self.stage_install(self.config)
+        target = self.binary.resolve()
+        content = self.unit.read_bytes()
+        pending = self.prefix / "pending-completion.json"
+        record = pending.read_bytes()
+        legacy = self.prefix / "data/userdata/state.sqlite"
+        legacy.parent.mkdir()
+        legacy.write_bytes(b"legacy history")
+        self.events.clear()
+
+        for action in (t3.preflight, self.stage_install):
+            with self.assertRaisesRegex(RuntimeError, r"Orchestrator V1.*v2\.0\.0-rc\.7"):
+                action(self.config)
+        self.assertEqual(self.events, [])
+        with self.assertRaisesRegex(RuntimeError, "Orchestrator V1"):
+            t3.complete_setup(self.home, "web", self.config._cachyos_t3_completion_request)
+
+        self.assertEqual(self.binary.resolve(), target)
+        self.assertEqual(self.unit.read_bytes(), content)
+        self.assertEqual(pending.read_bytes(), record)
+        self.assertEqual(legacy.read_bytes(), b"legacy history")
+        self.assertTrue(self.active)
+        self.assertTrue(self.enabled)
+        self.assertFalse(any("start" in cmd or "stop" in cmd for _, cmd in self.events))
+
     def test_web_database_preflight_can_reject_staging_or_completion_without_stopping_service(self):
         t3.install(self.config)
         target = self.binary.resolve()
         content = self.unit.read_text()
         database = self.prefix / "data/userdata/statev2.sqlite"
         database.parent.mkdir()
-        database.write_text("migration history")
+        database.write_bytes(_SQLITE_HEADER + b"migration history")
         response = {"status": "blocked", "version": "0.1.14", "reason": "private fixture"}
 
         def command(argv, home, **kwargs):
@@ -559,7 +593,7 @@ class T3InstallTests(unittest.TestCase):
         self.user_run.side_effect = command
         self.ui.reset_mock()
         self.events.clear()
-        with self.assertRaisesRegex(RuntimeError, "^T3 preflight refused the existing web database$"):
+        with self.assertRaisesRegex(RuntimeError, "^T3 preflight refused the existing web database"):
             self.stage_install(self.config)
         self.assertFalse((self.prefix / "pending-completion.json").exists())
 
@@ -574,7 +608,7 @@ class T3InstallTests(unittest.TestCase):
         self.assertTrue(self.active)
         self.assertTrue(self.enabled)
         self.assertTrue((self.prefix / "pending-completion.json").exists())
-        self.assertEqual(database.read_text(), "migration history")
+        self.assertEqual(database.read_bytes(), _SQLITE_HEADER + b"migration history")
         self.assertFalse(any("stop" in cmd for _, cmd in self.events))
         self.ui.assert_not_called()
 
@@ -584,7 +618,7 @@ class T3InstallTests(unittest.TestCase):
         content = self.unit.read_text()
         database = self.prefix / "data/userdata/statev2.sqlite"
         database.parent.mkdir()
-        database.write_text("119")
+        database.write_bytes(_SQLITE_HEADER + b"119")
 
         def command(argv, home, **kwargs):
             if argv[1:2] != ["__service-preflight"]:
@@ -594,7 +628,7 @@ class T3InstallTests(unittest.TestCase):
             response = {"status": "ready", "version": "0.1.13" if old else "0.1.14", "launcherProtocol": 4}
             if old:
                 self.assertFalse(self.active, "Candidate must stop before checking the previous runtime")
-                if database.read_text() == "130":
+                if database.read_bytes() == _SQLITE_HEADER + b"130":
                     response = {"status": "blocked", "version": "0.1.13", "reason": "private fixture"}
             return subprocess.CompletedProcess(argv, 0, json.dumps(response), "")
 
@@ -602,7 +636,7 @@ class T3InstallTests(unittest.TestCase):
         for migrated in (False, True):
             def fail_startup(_url):
                 if migrated:
-                    database.write_text("130")
+                    database.write_bytes(_SQLITE_HEADER + b"130")
                 raise RuntimeError("startup failure")
 
             self.ui.side_effect = fail_startup
@@ -621,13 +655,13 @@ class T3InstallTests(unittest.TestCase):
                 self.assertTrue(Path(pending["candidate"]).exists())
                 if migrated:
                     self.assertIn("with the service disabled", output.getvalue())
-                    self.assertEqual(database.read_text(), "130")
+                    self.assertEqual(database.read_bytes(), _SQLITE_HEADER + b"130")
 
         self.ui.side_effect = None
         self.assertTrue(t3.complete_setup(self.home, "web", self.config._cachyos_t3_completion_request))
         self.assertTrue(self.active)
         self.assertTrue(self.enabled)
-        self.assertEqual(database.read_text(), "130")
+        self.assertEqual(database.read_bytes(), _SQLITE_HEADER + b"130")
         self.assertFalse((self.prefix / "pending-completion.json").exists())
 
     def test_startup_failure_restores_legacy_runtime_unit_mode_and_service(self):
@@ -1245,9 +1279,11 @@ class T3InstallTests(unittest.TestCase):
         desktop_data.parent.mkdir(parents=True)
         desktop_data.write_text("desktop data")
         t3.install(self.config)
-        web_data = self.prefix / "data/userdata/state.sqlite"
+        web_data = self.prefix / "data/userdata/statev2.sqlite"
         web_data.parent.mkdir(parents=True)
-        web_data.write_text("web data")
+        web_data.write_bytes(_SQLITE_HEADER + b"web data")
+        archive = web_data.with_name("state.sqlite")
+        archive.write_text("old web data")
         t3.install_desktop(self.desktop_config())
         self.assertFalse(self.active)
         self.assertFalse(self.enabled)
@@ -1260,7 +1296,8 @@ class T3InstallTests(unittest.TestCase):
         self.assertFalse((self.prefix / "desktop-mode").exists())
         self.assertFalse(desktop.autostart_path(self.home).exists())
         self.assertEqual(desktop_data.read_text(), "desktop data")
-        self.assertEqual(web_data.read_text(), "web data")
+        self.assertEqual(web_data.read_bytes(), _SQLITE_HEADER + b"web data")
+        self.assertEqual(archive.read_text(), "old web data")
 
     def test_failed_web_switch_restores_desktop_selection(self):
         t3.install(self.config)

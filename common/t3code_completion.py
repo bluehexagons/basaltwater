@@ -30,6 +30,8 @@ _ISSUES = {
     "setup_unfinished": "Unfinished setup prevents T3 completion",
     "setup_busy": "Setup is still busy; final T3 reload was not applied",
     "service_environment_unready": "T3 reload blocked by the service.env listener check",
+    "service_state_unready": "T3 reload blocked by the managed database layout check. "
+        "See docs/agents/t3-service.md#runtime-updates-and-recovery",
     "restart_failed": "Final T3 start/reload failed; inspect the user service",
     "restart_not_observed": "Final T3 reload did not produce a new user service invocation",
     "readiness_failed": "Final T3 readiness check failed; inspect the user service",

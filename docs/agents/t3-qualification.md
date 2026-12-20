@@ -12,7 +12,7 @@ V2 releases for the server and its desktop and mobile clients.
 
 The Basaltwater v2.0.0 qualification starts with fresh T3 installations and
 existing Orchestrator V2 installations. See the
-[deprecated migration procedure](t3-service.md#orchestration-v2-thread-migration)
+[transitional release's recovery guide](https://github.com/bluehexagons/basaltwater/blob/v2.0.0-rc.7/docs/agents/t3-service.md#orchestration-v2-thread-migration)
 for legacy T3 state.
 
 The release's recommended provider versions are Codex **0.159+**, Claude Code

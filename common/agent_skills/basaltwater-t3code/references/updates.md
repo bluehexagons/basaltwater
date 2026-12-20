@@ -13,8 +13,8 @@ have separate lifecycles.
 Arrange downtime for turns, terminals, questions and workflow runs.
 Keep a consistent private recovery copy including SQLite sidecars and
 attachments, with enough space for it separately from the launcher's snapshot.
-Finish [V1 migration](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/t3-service.md#orchestration-v2-thread-migration)
-before upgrading Basaltwater.
+If setup refuses a legacy T3 data layout, preserve it and consult the
+[transitional release's recovery guide](https://github.com/bluehexagons/basaltwater/blob/v2.0.0-rc.7/docs/agents/t3-service.md#orchestration-v2-thread-migration).
 
 ```bash
 basaltw agent doctor --capability t3code

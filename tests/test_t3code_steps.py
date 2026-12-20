@@ -6,10 +6,12 @@ import json
 import os
 import re
 import shlex
+import sqlite3
 import subprocess
 import tempfile
 import unittest
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, call, patch
 
@@ -22,6 +24,7 @@ from common.t3code_steps import (
     _install_t3_service,
     _rebuild_t3_native_runtime,
     _remove_t3_https,
+    _restart_t3_service,
     _temporary_t3_loginctl_shim,
     _t3_local_endpoint_reachable,
     _t3_native_runtime_healthy,
@@ -34,11 +37,86 @@ from common.t3code_steps import (
 )
 from lib.config import SetupConfig
 from lib.remote_utils import CommandExecutionError, CommandTimeoutError
+from lib.t3code_state import t3_v2_database
 from lib.validation import validate_web_interface_settings
 from plugins.common import extend_agent_steps
 
 
 class T3CodeWebTest(unittest.TestCase):
+    def test_legacy_or_inconsistent_t3_state_refuses_service_actions(self) -> None:
+        for entry, expected in (
+            ("state.sqlite", "Orchestrator V1"),
+            ("state.sqlite-wal", "Orchestrator V1"),
+            ("statev2.sqlite-wal", "orphaned SQLite sidecars"),
+            ("statev2.sqlite", "no valid SQLite header"),
+        ):
+            with self.subTest(entry=entry), tempfile.TemporaryDirectory() as home:
+                userdata = Path(home) / ".t3/userdata"
+                userdata.mkdir(parents=True)
+                state = userdata / entry
+                state.write_bytes(b"history fixture")
+                state.chmod(0o640)
+                marker = Path(home) / ".config/systemd/user/.basaltwater-t3-reconcile.json"
+                marker.parent.mkdir(parents=True)
+                marker.write_text("existing marker")
+                uid, gid = os.getuid(), os.getgid()
+                with (
+                    patch("common.t3code_steps._user_systemctl") as systemctl,
+                    patch("common.t3code_steps._run_as_login_user") as updater,
+                    patch("common.t3code_steps.install_package") as package,
+                    patch("common.t3code_steps.run") as system_run,
+                ):
+                    with self.assertRaisesRegex(RuntimeError, expected + r".*v2\.0\.0-rc\.7"):
+                        _install_t3_service(home, "agent", uid, gid, home, "127.0.0.1", 3773, refresh=True)
+                    with self.assertRaisesRegex(RuntimeError, expected):
+                        _restart_t3_service("agent", uid, home, None)
+                    for action in (systemctl, updater, package, system_run):
+                        action.assert_not_called()
+                self.assertEqual(state.read_bytes(), b"history fixture")
+                self.assertEqual(state.stat().st_mode & 0o777, 0o640)
+                self.assertEqual(marker.read_text(), "existing marker")
+                self.assertEqual(list(marker.parent.iterdir()), [marker])
+
+    def test_fresh_v2_and_retained_v1_layouts(self) -> None:
+        with tempfile.TemporaryDirectory() as home:
+            base = Path(home) / ".t3"
+            uid = os.getuid()
+            self.assertIsNone(t3_v2_database(base, uid=uid))
+            userdata = base / "userdata"
+            userdata.mkdir(parents=True)
+            database = userdata / "statev2.sqlite"
+            relocated = Path(home) / "relocated.sqlite"
+            with closing(sqlite3.connect(relocated)) as connection:
+                connection.execute("CREATE TABLE history (id INTEGER)")
+            database.symlink_to(relocated)
+            self.assertEqual(t3_v2_database(base, uid=uid, allow_symlinks=True), database)
+            legacy = userdata / "state.sqlite"
+            legacy.write_bytes(b"retained history")
+            self.assertEqual(t3_v2_database(base, uid=uid, allow_symlinks=True), database)
+            self.assertEqual(legacy.read_bytes(), b"retained history")
+            database.unlink()
+            database.symlink_to(legacy)
+            with self.assertRaisesRegex(RuntimeError, "points to the retained V1 database"):
+                t3_v2_database(base, uid=uid, allow_symlinks=True)
+            database.unlink()
+            database.symlink_to(relocated)
+            relocated.chmod(0)
+            with self.assertRaisesRegex(RuntimeError, "not a readable owned file"):
+                t3_v2_database(base, uid=uid, allow_symlinks=True)
+            relocated.unlink()
+            with self.assertRaisesRegex(RuntimeError, "could not be inspected"):
+                t3_v2_database(base, uid=uid, allow_symlinks=True)
+
+    def test_service_with_different_configured_home_refuses_update(self) -> None:
+        with tempfile.TemporaryDirectory() as home:
+            unit = Path(home) / ".config/systemd/user/t3code.service"
+            unit.parent.mkdir(parents=True)
+            unit.write_text("[Service]\nEnvironment=T3CODE_HOME=/example/other-t3\n")
+            with patch("common.t3code_steps.run") as run:
+                with self.assertRaisesRegex(RuntimeError, "Could not verify the managed T3 service data directory"):
+                    _install_t3_service(home, "agent", os.getuid(), os.getgid(), home, "127.0.0.1", 3773)
+            run.assert_not_called()
+
     def _config(self, **overrides) -> SetupConfig:
         values = {
             "host": "target",

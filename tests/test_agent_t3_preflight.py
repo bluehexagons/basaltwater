@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from contextlib import nullcontext
+from contextlib import closing, nullcontext
 import json
 import os
 from pathlib import Path
 import shlex
+import sqlite3
 import subprocess
 import tempfile
 import unittest
@@ -21,7 +22,8 @@ class T3InstallPreflightTests(unittest.TestCase):
         self.database = self.home / ".t3/userdata/statev2.sqlite"
         self.database.parent.mkdir(parents=True)
         relocated = self.home / "relocated.sqlite"
-        relocated.touch()
+        with closing(sqlite3.connect(relocated)) as connection:
+            connection.execute("CREATE TABLE history (id INTEGER)")
         self.database.symlink_to(relocated)
         self.binary = str(self.home / ".t3/runtime/versions/0.1.15/t3")
         completed = subprocess.CompletedProcess([], 0, "", "")
@@ -51,6 +53,9 @@ class T3InstallPreflightTests(unittest.TestCase):
         )
 
     def test_reinstall_checks_the_symlink_and_installs_the_verified_stable_release(self):
+        legacy = self.database.with_name("state.sqlite")
+        legacy.write_bytes(b"retained V1 data")
+        snapshot = self.database.read_bytes()
         ready = subprocess.CompletedProcess([], 0, json.dumps({
             "status": "ready", "version": "0.1.15", "launcherProtocol": 4,
         }), "")
@@ -69,13 +74,15 @@ class T3InstallPreflightTests(unittest.TestCase):
         self.assertEqual(shlex.split(install[4])[-5:], [
             "t3", "service", "install", "--base-dir", str(self.home / ".t3"),
         ])
+        self.assertEqual(self.database.read_bytes(), snapshot)
+        self.assertEqual(legacy.read_bytes(), b"retained V1 data")
 
     def test_preflight_refusal_preserves_the_service_configuration(self):
         self.user_run.return_value.stdout = json.dumps({
             "status": "blocked", "version": "0.1.15", "reason": "private migration detail",
         })
         with self.assertRaisesRegex(
-            RuntimeError, r"^T3 Code 0\.1\.15 preflight refused the existing V2 database$",
+            RuntimeError, r"^T3 Code 0\.1\.15 preflight refused the existing V2 database\..*v2\.0\.0-rc\.7",
         ):
             self.install()
         self.user_run.assert_called_once()
@@ -95,7 +102,7 @@ class T3InstallPreflightTests(unittest.TestCase):
 
     def test_unreadable_symlink_target_blocks_install(self):
         self.database.resolve().unlink()
-        with self.assertRaisesRegex(RuntimeError, "Could not verify T3 Code compatibility"):
+        with self.assertRaisesRegex(RuntimeError, "T3 data layout could not be inspected"):
             self.install()
         self.user_run.assert_not_called()
         self.drop_in.assert_not_called()

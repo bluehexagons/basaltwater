@@ -15,9 +15,8 @@ Keep logs and credentials private. Use platform guidance for CachyOS or Windows.
   · [Git](references/service.md#server-side-git) · [Providers and sharing](references/operations.md)
 - [Claude Code](references/operations.md#claude-code-through-t3) · [OpenCode](references/operations.md#opencode-through-t3) · [Antigravity](references/operations.md#antigravity-through-t3). For stale guidance,
   check the winning skill path and verify a fresh tool result before restarting anything.
-- [Updates and recovery](references/updates.md). Basaltwater v2 requires fresh
-  or Orchestrator V2 data. [Migrate V1](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/t3-service.md#orchestration-v2-thread-migration)
-  on a pre-v2 installation first.
+- [Updates and recovery](references/updates.md). Managed setup requires fresh
+  or Orchestrator V2 data.
 - [Provider and skills](../basaltwater-project-development/references/t3-workflows.md#establish-the-execution-environment)
   · [Preview host](../basaltwater-project-development/references/collaborative-preview.md)
 

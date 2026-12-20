@@ -14,7 +14,7 @@ candidate.
 
 | ID | Qualification case | Required evidence | Status |
 | --- | --- | --- | --- |
-| REL-01 | Source and wheel | The [release workflow preflight](release-qualification.md#prepublication-verification) passes on the candidate commit and planned tag. The wheel installs outside the source tree and its `basaltw --version` and entry points match candidate metadata. | **Pass** for `v2.0.0-rc.6` via the tagged release workflow |
+| REL-01 | Source and wheel | The [release workflow preflight](release-qualification.md#prepublication-verification) passes on the candidate commit and planned tag. The wheel installs outside the source tree and its `basaltw --version` and entry points match candidate metadata. | **Pass** for the transitional [`v2.0.0-rc.7`](release-candidate-current.md) in preflight and on the tag. |
 | REL-02 | Installer channels | Fresh install and upgrade work with the candidate commit pinned. A Git fixture confirms exact-tag selection, that `stable` skips `-rc.` tags, and that `dev` selects `main`. Verify public tag resolution after publication. | **Pass** for `v2.0.0-rc.6` on Debian 13 VM |
 | INS-01 | Clean Debian installations | Install controller, server, and agent profiles on disposable Debian VMs and on LXC where supported. Check commands, permissions, and selected services. Bare-metal qualification is **Deferred**. | **Not run** in full. Fresh Debian 13 controller, `agent_vm`, and unprivileged `server_web` LXC installations passed on RC 6. |
 | INS-02 | Existing-install upgrades | Upgrade a recent Basaltwater installation and verify user data, setup state, credentials, and owned runtime paths. | The maintainer reports successful upgrades through current development. RC 6 verified a controller upgrade from RC 5. Exact release-candidate evidence is still required for the supported controller and target upgrade paths. |
@@ -43,9 +43,9 @@ or compatibility claims are in scope.
 
 The v2.0.0 upgrade gate starts from recent installations. The completed
 infra-tools cutover remains documented in the [migration guide](migration-guide.md).
-Migration of T3 Orchestrator V1 state is deprecated ahead of Basaltwater
-v2.0.0. Finish any legacy T3 migration on a pre-v2 Basaltwater installation
-before upgrading. See the [service guide](agents/t3-service.md#orchestration-v2-thread-migration).
+Use the RC 7 transition release as the repeatable pre-cut fixture. Managed T3
+setup requires fresh or Orchestrator V2 state. For older layouts, see the
+[transitional release's recovery guide](https://github.com/bluehexagons/basaltwater/blob/v2.0.0-rc.7/docs/agents/t3-service.md#orchestration-v2-thread-migration).
 
 ### Result record and prepublication sign-off
 

@@ -67,7 +67,7 @@ class AgentActivityTest(unittest.TestCase):
         self.writer.commit()
 
     def active(self):
-        return _t3_work_active(self.database, START, os.getuid(), v2=True)
+        return _t3_work_active(self.database, START, os.getuid())
 
     def workflow_schema(self):
         self.writer.executescript("""
@@ -371,19 +371,15 @@ class AgentActivityTest(unittest.TestCase):
         self.writer.commit()
         self.assertEqual(active_agent_workloads(os.getuid(), proc_root=str(self.proc)), [])
 
-    def test_legacy_t3_database_still_protects_live_turns(self):
+    def test_retained_v1_database_only_defers_restart_while_open(self):
         legacy = self.database.with_name("state.sqlite")
-        writer = sqlite3.connect(legacy)
-        self.addCleanup(writer.close)
-        writer.execute(
-            "CREATE TABLE projection_thread_sessions (status TEXT, active_turn_id TEXT, updated_at TEXT)"
-        )
-        writer.execute("INSERT INTO projection_thread_sessions VALUES ('running', 'turn', ?)", (NOW,))
-        writer.commit()
+        legacy.touch()
         server = self.process(101, "node", ["node", "server.js"])
-        (server / "fd/3").symlink_to(legacy)
-        self.assertEqual(active_agent_workloads(os.getuid(), proc_root=str(self.proc)),
-                         ["T3 agent work"])
+        (server / "fd/3").symlink_to(self.database)
+        self.assertEqual(active_agent_workloads(os.getuid(), proc_root=str(self.proc)), [])
+        legacy_server = self.process(102, "node", ["node", "server.js"])
+        (legacy_server / "fd/3").symlink_to(legacy)
+        self.assertIsNone(active_agent_workloads(os.getuid(), proc_root=str(self.proc)))
 
     def test_ownership_probe_does_not_read_database_open_in_another_process(self):
         self.writer.close()

@@ -9,12 +9,12 @@ from pathlib import Path
 import sqlite3
 import stat
 
+from lib.t3code_state import T3_V1_DATABASE, T3_V2_DATABASE
 from lib.validation import validate_filesystem_path
 
 
 _PROVIDERS = frozenset({"codex", "claude", "opencode", "agy"})
 _ROLLOUT_LIMIT = 1024 * 1024
-_T3_V2_DATABASE = "statev2.sqlite"
 _AGY_PRINT_OPTIONS = frozenset({b"p", b"print", b"prompt"})
 _AGY_NON_WORK_SWITCHES = frozenset({b"hub", b"remote-control", b"h", b"help", b"version"})
 _AGY_VALUE_OPTIONS = frozenset({
@@ -200,7 +200,7 @@ def _t3_workflow_code_active(connection: sqlite3.Connection, started_at: str) ->
     """, (started_at,)).fetchone() is not None
 
 
-def _t3_work_active(database: Path, started_at: str, uid: int, *, v2: bool) -> bool:
+def _t3_work_active(database: Path, started_at: str, uid: int) -> bool:
     """Query activity metadata, using the live WAL and no database writes."""
     metadata = database.lstat()
     if not stat.S_ISREG(metadata.st_mode) or metadata.st_uid != uid:
@@ -220,100 +220,95 @@ def _t3_work_active(database: Path, started_at: str, uid: int, *, v2: bool) -> b
             return int(remaining <= 0)
 
         connection.set_progress_handler(progress, 1000)
-        if v2:
-            query = """
-                WITH RECURSIVE waiting_nodes(node_id) AS (
-                    SELECT node_id FROM orchestration_v2_projection_runtime_requests
-                    WHERE status = 'pending'
-                    UNION
-                    SELECT child.subagent_id FROM orchestration_v2_projection_subagents AS child
-                    JOIN orchestration_v2_projection_runtime_requests AS request
-                      ON request.thread_id = child.child_thread_id
-                    WHERE request.status = 'pending'
-                    UNION
-                    SELECT node.parent_node_id FROM orchestration_v2_projection_nodes AS node
-                    JOIN waiting_nodes AS waiting ON waiting.node_id = node.node_id
-                    WHERE node.parent_node_id IS NOT NULL
+        query = """
+            WITH RECURSIVE waiting_nodes(node_id) AS (
+                SELECT node_id FROM orchestration_v2_projection_runtime_requests
+                WHERE status = 'pending'
+                UNION
+                SELECT child.subagent_id FROM orchestration_v2_projection_subagents AS child
+                JOIN orchestration_v2_projection_runtime_requests AS request
+                  ON request.thread_id = child.child_thread_id
+                WHERE request.status = 'pending'
+                UNION
+                SELECT node.parent_node_id FROM orchestration_v2_projection_nodes AS node
+                JOIN waiting_nodes AS waiting ON waiting.node_id = node.node_id
+                WHERE node.parent_node_id IS NOT NULL
+            )
+            SELECT 1 FROM orchestration_v2_projection_runs AS run
+            WHERE status IN ('preparing', 'starting', 'running')
+              AND julianday(requested_at) >= julianday(?)
+              AND NOT EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_runtime_requests AS request
+                WHERE request.thread_id = run.thread_id AND request.status = 'pending'
+              )
+            UNION ALL
+            SELECT 1 FROM orchestration_v2_projection_provider_turns AS turn
+            WHERE status = 'running' AND julianday(started_at) >= julianday(?)
+              AND NOT EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_runtime_requests AS request
+                WHERE request.status = 'pending' AND (
+                  request.provider_turn_id = turn.provider_turn_id OR
+                  (request.provider_turn_id IS NULL AND request.node_id = turn.node_id)
                 )
+              )
+            UNION ALL
+            SELECT 1 FROM orchestration_v2_projection_subagents AS child
+            WHERE origin = 'provider_native' AND status IN ('running', 'waiting')
+              AND completed_at IS NULL AND julianday(started_at) >= julianday(?)
+              AND NOT EXISTS (
+                SELECT 1 FROM waiting_nodes WHERE node_id = child.subagent_id
+              )
+            UNION ALL
+            SELECT 1 FROM orchestration_v2_projection_turn_items AS item
+            WHERE type IN ('command_execution', 'dynamic_tool', 'subagent')
+              AND status IN ('running', 'waiting') AND julianday(updated_at) >= julianday(?)
+              AND NOT (type = 'dynamic_tool' AND
+                COALESCE(json_extract(payload_json, '$.input.persistent'), 0) = 1)
+              AND NOT EXISTS (
                 SELECT 1 FROM orchestration_v2_projection_runs AS run
-                WHERE status IN ('preparing', 'starting', 'running')
-                  AND julianday(requested_at) >= julianday(?)
-                  AND NOT EXISTS (
-                    SELECT 1 FROM orchestration_v2_projection_runtime_requests AS request
-                    WHERE request.thread_id = run.thread_id AND request.status = 'pending'
-                  )
-                UNION ALL
-                SELECT 1 FROM orchestration_v2_projection_provider_turns AS turn
-                WHERE status = 'running' AND julianday(started_at) >= julianday(?)
-                  AND NOT EXISTS (
-                    SELECT 1 FROM orchestration_v2_projection_runtime_requests AS request
-                    WHERE request.status = 'pending' AND (
-                      request.provider_turn_id = turn.provider_turn_id OR
-                      (request.provider_turn_id IS NULL AND request.node_id = turn.node_id)
-                    )
-                  )
-                UNION ALL
-                SELECT 1 FROM orchestration_v2_projection_subagents AS child
-                WHERE origin = 'provider_native' AND status IN ('running', 'waiting')
-                  AND completed_at IS NULL AND julianday(started_at) >= julianday(?)
-                  AND NOT EXISTS (
-                    SELECT 1 FROM waiting_nodes WHERE node_id = child.subagent_id
-                  )
-                UNION ALL
-                SELECT 1 FROM orchestration_v2_projection_turn_items AS item
-                WHERE type IN ('command_execution', 'dynamic_tool', 'subagent')
-                  AND status IN ('running', 'waiting') AND julianday(updated_at) >= julianday(?)
-                  AND NOT (type = 'dynamic_tool' AND
-                    COALESCE(json_extract(payload_json, '$.input.persistent'), 0) = 1)
-                  AND NOT EXISTS (
-                    SELECT 1 FROM orchestration_v2_projection_runs AS run
-                    WHERE run.run_id = item.run_id AND run.status = 'rolled_back'
-                  )
-                  AND NOT EXISTS (
-                    SELECT 1 FROM waiting_nodes WHERE node_id = item.node_id
-                  )
-                UNION ALL
-                SELECT 1 FROM orchestration_v2_projection_provider_threads AS thread
-                WHERE status IN ('active', 'idle') AND julianday(updated_at) >= julianday(?)
-                  AND EXISTS (
-                    SELECT 1 FROM json_each(thread.payload_json, '$.pendingBackgroundTasks') AS task
-                    WHERE COALESCE(json_extract(task.value, '$.kind'), '') != 'monitor'
-                  )
-                LIMIT 1
-            """
-            parameters = (started_at,) * 5
-        else:
-            query = """
-                SELECT 1 FROM projection_thread_sessions
-                WHERE status = 'running' AND active_turn_id IS NOT NULL
-                  AND julianday(updated_at) >= julianday(?) LIMIT 1
-            """
-            parameters = (started_at,)
-        if connection.execute(query, parameters).fetchone() is not None:
+                WHERE run.run_id = item.run_id AND run.status = 'rolled_back'
+              )
+              AND NOT EXISTS (
+                SELECT 1 FROM waiting_nodes WHERE node_id = item.node_id
+              )
+            UNION ALL
+            SELECT 1 FROM orchestration_v2_projection_provider_threads AS thread
+            WHERE status IN ('active', 'idle') AND julianday(updated_at) >= julianday(?)
+              AND EXISTS (
+                SELECT 1 FROM json_each(thread.payload_json, '$.pendingBackgroundTasks') AS task
+                WHERE COALESCE(json_extract(task.value, '$.kind'), '') != 'monitor'
+              )
+            LIMIT 1
+        """
+        if connection.execute(query, (started_at,) * 5).fetchone() is not None:
             return True
-        return v2 and _t3_workflow_code_active(connection, started_at)
+        return _t3_workflow_code_active(connection, started_at)
     finally:
         connection.close()
 
 
-def _t3_databases(open_paths: set[Path]) -> dict[Path, bool]:
-    """Identify live databases by path and whether they use the V2 schema."""
-    databases = {
-        path: path.name == _T3_V2_DATABASE
-        for path in open_paths
-        if path.parent.name == "userdata" and path.name in {"state.sqlite", _T3_V2_DATABASE}
-    }
+def _t3_databases(open_paths: set[Path]) -> set[Path]:
+    """Identify live V2 databases and refuse to guess about open V1 state."""
+    databases = set()
+    for path in open_paths:
+        if path.parent.name != "userdata":
+            continue
+        name = path.name.removesuffix(" (deleted)")
+        if name in {T3_V1_DATABASE, T3_V1_DATABASE + "-wal", T3_V1_DATABASE + "-shm"}:
+            raise ValueError("Unsupported live T3 database")
+        if name == T3_V2_DATABASE:
+            databases.add(path)
     # Linux exposes the resolved path of an open file. The server keeps this
     # lock beside its logical database path, even if the database is symlinked.
     for path in open_paths:
         if path.name != "server-owner.sqlite":
             continue
         try:
-            database = Path(os.path.realpath(path.with_name(_T3_V2_DATABASE), strict=True))
+            database = Path(os.path.realpath(path.with_name(T3_V2_DATABASE), strict=True))
         except FileNotFoundError:
             continue
         if database in open_paths:
-            databases[database] = True
+            databases.add(database)
     return databases
 
 
@@ -327,7 +322,7 @@ def active_agent_workloads(uid: int, *, proc_root: str = "/proc") -> list[str] |
     validate_filesystem_path(proc_root, must_exist=True)
     root = Path(proc_root)
     categories: set[str] = set()
-    databases: dict[tuple[Path, bool], str] = {}
+    databases: dict[Path, str] = {}
     database_owners: set[int] = set()
     parents: dict[int, int] = {}
     providers: list[tuple[Path, str, list[Path]]] = []
@@ -359,15 +354,15 @@ def active_agent_workloads(uid: int, *, proc_root: str = "/proc") -> list[str] |
                 process_databases = _t3_databases(open_paths)
                 if process_databases:
                     started_at = _process_started_at(process, root)
-                    for database in process_databases.items():
+                    for database in process_databases:
                         databases[database] = min(databases.get(database, started_at), started_at)
                     database_owners.add(int(process.name))
                 if name in _PROVIDERS:
                     providers.append((process, name, rollouts))
             except (FileNotFoundError, ProcessLookupError):
                 continue  # Normal /proc race, not a saved activity lease.
-        for (database, v2), started_at in databases.items():
-            if _t3_work_active(database, started_at, uid, v2=v2):
+        for database, started_at in databases.items():
+            if _t3_work_active(database, started_at, uid):
                 categories.add("T3 agent work")
         for process, name, rollouts in providers:
             ancestor = int(process.name)

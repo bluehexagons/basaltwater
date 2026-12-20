@@ -30,6 +30,7 @@ from common import cachyos_aur as aur
 from common import cachyos_t3_desktop as desktop
 from lib.remote_utils import is_dry_run, run
 from lib.t3code_runtime import is_t3_service_version, t3_native_probe_command
+from lib.t3code_state import T3_STATE_RECOVERY, t3_v2_database
 from lib.validation import validate_filesystem_path, validate_positive_integer
 
 
@@ -163,6 +164,8 @@ def preflight(config: SetupConfig) -> None:
     """Check T3 prerequisites before the setup runner installs any packages."""
     home = _home(config)
     prefix, unit = _check_managed_paths(home)
+    if not config.t3code_desktop:
+        t3_v2_database(prefix / "data", uid=os.getuid())
     _check_service_ownership(prefix, unit)
     if config.t3code_desktop:
         _desktop_data_paths(home)
@@ -356,20 +359,13 @@ def _check_runtime(prefix: Path, home: Path) -> str:
 
 def _web_database_issue(binary: Path, prefix: Path, home: Path) -> str | None:
     """Check an existing isolated V2 database with the runtime that would open it."""
-    data = prefix / "data"
-    userdata = data / "userdata"
-    database = userdata / "statev2.sqlite"
-    unavailable = "T3 could not confirm compatibility with the existing web database"
     try:
-        for path in (data, userdata, database):
-            info = path.lstat()
-            expected_type = stat.S_ISREG if path == database else stat.S_ISDIR
-            if not expected_type(info.st_mode) or info.st_uid != os.getuid():
-                return "T3 web database must use owned directories and a regular database file"
-    except FileNotFoundError:
-        return None  # Fresh installs have no migration history to check.
-    except OSError:
-        return unavailable
+        database = t3_v2_database(prefix / "data", uid=os.getuid())
+    except RuntimeError as exc:
+        return str(exc)
+    if database is None:
+        return None
+    unavailable = f"T3 could not confirm compatibility with the existing web database. {T3_STATE_RECOVERY}"
     try:
         result = _user_run([
             str(binary), "__service-preflight", "--database-path", str(database),
@@ -382,7 +378,7 @@ def _web_database_issue(binary: Path, prefix: Path, home: Path) -> str | None:
         return unavailable
     if payload.get("status") == "blocked":
         # Upstream diagnostics can include database contents. Keep them private.
-        return "T3 preflight refused the existing web database"
+        return f"T3 preflight refused the existing web database. {T3_STATE_RECOVERY}"
     protocol = payload.get("launcherProtocol")
     if payload.get("status") == "ready" and type(protocol) is int and protocol == _T3_PREFLIGHT_PROTOCOL:
         return None
@@ -483,6 +479,7 @@ def install(config: SetupConfig) -> None:
         return
     home = _home(config)
     prefix, unit = _check_managed_paths(home)
+    t3_v2_database(prefix / "data", uid=os.getuid())
     _check_service_ownership(prefix, unit)
     version = _user_run(["node", "--version"], home, capture_output=True, timeout=30).stdout.strip()
     if not is_supported_node(version):
@@ -811,6 +808,8 @@ def _activate(prefix: Path, unit: Path, candidate: Path, content: str, url: str,
 
 
 def _install_locked(config: SetupConfig, home: Path, prefix: Path, unit: Path) -> None:
+    data = prefix / "data"
+    t3_v2_database(data, uid=os.getuid())
     binary = prefix / "bin/t3"
     releases = prefix / "releases"
     _directory(binary.parent)
@@ -835,7 +834,6 @@ def _install_locked(config: SetupConfig, home: Path, prefix: Path, unit: Path) -
         _directory(Path(workspace))
         validate_filesystem_path(workspace, must_exist=True, check_writable=True)
         host = config.web_interface_host or "127.0.0.1"
-        data = prefix / "data"
         _directory(data)
         _check_web_database(candidate, prefix, home)
         service_arguments = (

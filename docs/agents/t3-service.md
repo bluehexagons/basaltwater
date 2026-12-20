@@ -219,7 +219,10 @@ release grace period. Doctor ignores historical denials after a saved opt-out.
 ### Runtime updates and recovery
 
 Basaltwater v2 supports fresh installs and existing Orchestrator V2 data.
-For an older database use the [pre-upgrade procedure](#orchestration-v2-thread-migration).
+Managed setup and refresh refuse V1-only, unreadable or ambiguous state before
+starting or updating the service. For a refusal, preserve the full private data
+directory. Use the [transitional release's recovery guide](https://github.com/bluehexagons/basaltwater/blob/v2.0.0-rc.7/docs/agents/t3-service.md#orchestration-v2-thread-migration).
+Retained V1 files can coexist with a valid V2 database.
 Setup checks the stable channel and reconciles the same per-user service that
 the client updates. Use the [managed update procedure](../../common/agent_skills/basaltwater-t3code/references/updates.md)
 to choose between a server-only update and a full setup refresh, check the
@@ -351,19 +354,7 @@ not raise a reverse proxy's request limit. See the upstream
 [update documentation](https://github.com/pingdotgg/t3code/blob/main/docs/user/updating.md),
 and [release process](https://github.com/pingdotgg/t3code/blob/main/docs/operations/release.md).
 
-### Orchestration V2 thread migration
-
-Basaltwater v2 qualification covers fresh T3 installs and existing Orchestrator
-V2 histories. If only V1 data exists or the layout is uncertain, stop before
-starting the service or running an updater. Upstream startup can import data
-automatically. Preserve the complete private data directory, including SQLite
-sidecars and attachments. Use the [archived pre-v2 recovery procedure](https://github.com/bluehexagons/basaltwater/blob/d5fe5b51a01d8baefd407114bf4bf8d605f01d15/common/agent_skills/basaltwater-t3code/references/thread-migration.md)
-on a pre-v2 installation and verify representative threads in a compatible
-client before upgrading Basaltwater.
-
-A retained V1 copy can coexist with V2. Leave both intact. Conversation
-protocol and service launcher versions are independent. A healthy service
-does not prove a history transfer or client compatibility.
+### Legacy T3 service layout
 
 Older Basaltwater installations used a root-owned
 `basaltwater-t3code.service` and a separate npm runtime. A subsequent setup
