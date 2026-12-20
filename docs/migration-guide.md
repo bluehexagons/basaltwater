@@ -1,8 +1,8 @@
 # Retired infra-tools migration
 
-All managed systems have completed the namespace cutover. Current Basaltwater
-no longer moves infra-tools files, rewrites old configuration, or renames old
-services and accounts. `basaltw migrate` returns an error with this guide.
+The installer expects the Basaltwater namespace. Use the intermediate version
+below to convert infra-tools files, saved configuration, services and accounts.
+`basaltw migrate` in the current release points to this guide.
 Default workspace lookup refuses old client directories rather than treating
 them as an empty current workspace. Setup refuses old target runtimes/state
 and incomplete historical journals before activating the new runtime.
