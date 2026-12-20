@@ -1929,22 +1929,8 @@ class SetupConfig:
                 escaped_spec = ' '.join(shlex.quote(str(s)) for s in mount_spec)
                 args.append(f"--mount-smb {escaped_spec}")
 
-        if self.disable_syncthing:
-            args.append("--no-syncthing")
-            if self.syncthing_root:
-                args.append(
-                    f"--syncthing-root {shlex.quote(self.syncthing_root)}"
-                )
-        elif self.enable_syncthing:
-            args.append("--syncthing")
-            args.append(
-                f"--syncthing-admin {shlex.quote(self.syncthing_admin or '')}"
-            )
-            args.append(
-                "--syncthing-root "
-                f"{shlex.quote(self.syncthing_root or DEFAULT_SYNCTHING_ROOT)}"
-            )
-        
+        args.extend(self._syncthing_args())
+
         if self.sync_specs:
             for sync_spec in self.sync_specs:
                 escaped_spec = ' '.join(shlex.quote(str(s)) for s in sync_spec)
@@ -2595,22 +2581,8 @@ class SetupConfig:
                 escaped_spec = ' '.join(shlex.quote(str(s)) for s in redacted_mount_spec)
                 cmd_parts.append(f"--mount-smb {escaped_spec}")
 
-        if self.disable_syncthing:
-            cmd_parts.append("--no-syncthing")
-            if self.syncthing_root:
-                cmd_parts.append(
-                    f"--syncthing-root {shlex.quote(self.syncthing_root)}"
-                )
-        elif self.enable_syncthing:
-            cmd_parts.append("--syncthing")
-            cmd_parts.append(
-                f"--syncthing-admin {shlex.quote(self.syncthing_admin or '')}"
-            )
-            cmd_parts.append(
-                "--syncthing-root "
-                f"{shlex.quote(self.syncthing_root or DEFAULT_SYNCTHING_ROOT)}"
-            )
-        
+        cmd_parts.extend(self._syncthing_args())
+
         # Sync
         if self.sync_specs:
             for sync_spec in self.sync_specs:
@@ -2697,6 +2669,25 @@ class SetupConfig:
         for flag, value in (("version", self.homebox_version), ("admin", self.homebox_admin), ("port", self.homebox_port)):
             if value is not None:
                 args.append(f"--homebox-{flag} {shlex.quote(str(value))}")
+        return args
+
+    def _syncthing_args(self) -> StrList:
+        args: StrList = []
+        if self.disable_syncthing:
+            args.append("--no-syncthing")
+            if self.syncthing_root:
+                args.append(
+                    f"--syncthing-root {shlex.quote(self.syncthing_root)}"
+                )
+        elif self.enable_syncthing:
+            args.append("--syncthing")
+            args.append(
+                f"--syncthing-admin {shlex.quote(self.syncthing_admin or '')}"
+            )
+            args.append(
+                "--syncthing-root "
+                f"{shlex.quote(self.syncthing_root or DEFAULT_SYNCTHING_ROOT)}"
+            )
         return args
 
     def _github_runner_args(self) -> StrList:
