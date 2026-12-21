@@ -35,6 +35,11 @@ rebuildable caches and pacman downloads. Neither setup nor that timer grants
 permission to delete test evidence. Keep workstation names, approved roots
 and the schedule in private T3 settings.
 
+Use the [weekly development archive task template](cachyos-development-archive-task.md)
+to configure or recreate the T3 task. It inventories every approved evidence
+group, delegates reading to Luna, and keeps a private ledger so fresh sessions
+can continue unfinished reviews and reconcile published archives.
+
 Have the scheduled reviewer inspect completed runs older than 14 days and
 select dated milestones, representative before/after images and useful
 reports. Review references from developer logs, findings, handoffs and
