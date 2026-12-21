@@ -83,8 +83,10 @@ tests. A project name or old file timestamp alone is insufficient.
 
 Check that the project has an identifiable owner and that there are no
 matching writers, open handles, running or queued work, pending QA, or
-other evidence of ongoing use. Scope those checks to the project and its
-related work. Record the activity date and the sources checked. Mark a
+other evidence of ongoing use. Scope the checks to the dated output group
+and jobs or systems that use it. New development elsewhere in the game
+repository calls for a link to the dated group before it affects this
+decision. Record the activity date and the sources checked. Mark a
 project as active when work is ongoing, or record an activity or ownership
 hold with the specific missing check when that cannot be established.
 Treat idleness as a decision about the dated evidence group at the time
@@ -121,12 +123,14 @@ re-established. Never remove a source based solely on an old receipt or path.
 Reject duplicate or out-of-scope manifest paths and unexpected members. Treat
 a discard entry as a disposition record, with no recoverable payload.
 
-Assign every discovered group a status. Use the prior cutoff to mark old
-material, then identify recent or mixed-age, active, protected, referenced,
-activity or ownership unclear, eligible, archived in part, fully handled,
-or review incomplete. Reserve review incomplete for checks still to be
-performed. Break multi-file groups into disposition counts so
-retained files and archived files are both visible. Revalidate stale notes
+Assign every discovered group a status. Include dated project directories
+with no approved output subdirectory as out of scope, based on their names
+and directory metadata only. Use the prior cutoff to mark old material,
+then identify recent or mixed-age, active, protected, referenced, activity
+or ownership unclear, eligible, archived in part, fully handled, or review
+incomplete. Reserve review incomplete for checks still to be performed.
+Break multi-file groups into disposition counts so retained and archived
+files are both visible. Revalidate stale notes
 against current paths, dates and activity. Prioritize unfinished eligible
 groups and the remaining files in partially archived groups. Account for
 newer groups even when the age gate keeps them out of this run.
@@ -158,16 +162,31 @@ review incomplete. Keep moving on independent verified groups. Continue
 through the eligible inventory after the first successful archives and
 reconcile all assigned work before reporting closeout.
 
-Have Luna identify dated milestones, progress, QA outcomes and limitations,
-including representative before/after pairs, contact sheets and useful
-supporting reports or comparison images. Run an explicit discard review for
-eligible groups. Record candidates examined, reasons for rejection, and
-approved counts and bytes. Allow discard only for confirmed redundant or
-reproducible intermediate frames, raw upload buffers, or exact generated
-RGBA material texture cache entries. Require per-file evidence or a
-deterministic rule with validated identities and scope. Do not infer
-reproducibility from a filename or visual similarity alone. Verify reference
+Keep a compact development log from the local outputs. Permanent documentation
+lives in the repository. Have Luna select dated milestones, distinctive
+before/after pairs, representative contact sheets, and useful QA outcomes
+and limitations from the available evidence. Preserve enough context to
+explain what changed. Record the revision or build identifier, scenario,
+and capture settings where available so a future reader can recreate the
+view. An equivalent newer capture can reproduce a view for illustration.
+Keep the original when its historical behavior or comparison is the evidence.
+
+Run a discard review across the eligible groups, starting with the largest
+candidate sets by bytes. Enumerate candidates for the approved classes below
+and follow up on incomplete groups. A sample can help design a rule. Apply
+the rule and reference checks to every proposed path before approval.
+Record candidate coverage, examined and rejected counts, approved counts
+and bytes, and any candidates left unchecked.
+
+Allow discard only for confirmed redundant or reproducible intermediate
+frames, raw upload buffers, or exact generated RGBA material texture cache
+entries. Require per-file evidence or a deterministic rule with validated
+identities and scope. A capture or build recipe with known inputs can
+establish how to reproduce an output. A filename, similar-looking image,
+or newer game build alone cannot establish reproducibility. Verify reference
 and protection checks for every selected file, including those to discard.
+Build binaries and packages are outside this task's authorized output
+classes. A build reference in a progress note is provenance.
 
 ### Apply and finish
 
