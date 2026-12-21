@@ -40,8 +40,13 @@ to configure or recreate the T3 task. It inventories every approved evidence
 group, delegates reading to Luna, and keeps a private ledger so fresh sessions
 can continue unfinished reviews and reconcile published archives.
 
-Have the scheduled reviewer inspect completed runs older than 14 days and
-select dated milestones, representative before/after images and useful
+Have the scheduled reviewer inspect dated project evidence after 14 full
+days of verified inactivity. Use file modifications, related worktree and
+job activity, and open handles to establish that the evidence is idle.
+A formal project closeout is optional. Numbered test runs still require
+verified completion, and desktop capture sessions must be finalized.
+
+Select dated milestones, representative before/after images and useful
 reports. Review references from developer logs, findings, handoffs and
 symlinks. Skip live, recent, pinned or ambiguous work. Keep source,
 credentials, saves, worktrees, previous archives and active evidence in
@@ -76,7 +81,8 @@ python3 -I scripts/archive_development.py ~/archive-plan.json --apply PREVIEW_SH
 Supported inputs are numbered game test evidence, timestamped desktop PNGs
 under `~/Pictures/basaltwater` and selected capture, comparison, report and
 temporary files in dated `~/repos/*/local-artifacts/projects/` directories.
-The reviewer checks completion, open handles, references and editorial value.
+The reviewer checks idleness or completion, open handles, references and
+editorial value.
 The helper checks age, ownership, path layout, links, mounts, project tracking
 and visible process paths. It also checks unlisted files in each numbered
 run or dated project for recent activity, even if the plan selects only old
