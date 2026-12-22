@@ -78,7 +78,7 @@ class SpecializedDevelopmentTests(unittest.IsolatedAsyncioTestCase):
         path = "/requests/" + "a" * 32
         body = await (await self.client.get(path)).text()
         csrf = re.search(r'name="csrf" value="([^"]+)"', body[body.index('<form class="approval-buttons"'):])[1]
-        fields = {"csrf": csrf, "digest": "a" * 64, "decision": "approve"}
+        fields = {"csrf": csrf, "digest": "a" * 64, "decision": "approve", "confirm": "1"}
         self.assertEqual((await self.client.post(path, data=fields, headers={"Origin": "https://wrong.example"})).status, 409)
         response = await self.client.post(path, data=fields, headers={"Origin": self.origin}, allow_redirects=False)
         self.assertEqual(response.status, 303)

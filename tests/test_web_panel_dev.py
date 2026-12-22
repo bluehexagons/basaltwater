@@ -311,7 +311,7 @@ class PanelDevelopmentTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn("In 5 seconds", body)
         self.assertEqual(self.scenario.data["requests"], before)
-        fields = {"ticket": re.search(r'name="ticket" value="([^"]+)"', body)[1], "variant": "reboot", "decision": "approve"}
+        fields = {"ticket": re.search(r'name="ticket" value="([^"]+)"', body)[1], "variant": "reboot", "decision": "approve", "confirm": "1"}
         status, headers, _ = self.request(path, fields, headers={"Origin": self.settings["url"]})
         self.assertEqual(status, 303)
         self.assertIn("dispatched", self.request(headers["Location"])[2])
@@ -330,7 +330,7 @@ class PanelDevelopmentTests(unittest.TestCase):
         self.assertIn("Exact script source", review)
         form = review[review.index('<form class="approval-buttons"'):]
         approve_token = re.search(r'name="csrf" value="([^"]+)"', form)[1]
-        fields = {"csrf": approve_token, "digest": script["digest"], "decision": "approve"}
+        fields = {"csrf": approve_token, "digest": script["digest"], "decision": "approve", "confirm": "1"}
         self.assertEqual(self.request(path, fields, headers=origin)[0], 303)
         status, headers, output = self.request(path + "/log")
         self.assertEqual((status, headers["Refresh"]), (200, "5"))

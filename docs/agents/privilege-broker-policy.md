@@ -82,11 +82,30 @@ Unix socket owned by the isolated approval identity and proxy group. The
 approval service checks the kernel peer UID against `www-data`, the single
 forwarded login, and the configured panel Host/Origin. The requester account
 has no decision-socket access and cannot authenticate a direct connection to
-the review socket. Credentials are stripped before proxying. The main-panel
-login, proxy and browser origin are trusted to authorize approvals: compromised
-content on that origin could act through the signed-in browser. Deploy only
-the standalone panel when an independent credential and origin are needed.
-Integrated approvals follow panel transport; HTTPS is recommended.
+the review socket. Credentials are stripped before proxying. Integrated
+approvals follow panel transport; use HTTPS.
+
+The ordinary panel runs as the requester and shares an origin with the reviews,
+so its responses must not be able to read or submit one:
+
+- The approval service answers only a page the user opened. It requires
+  `Sec-Fetch-Mode: navigate` and `Sec-Fetch-Dest: document`, which browsers set
+  and scripts cannot. Over plain HTTP browsers omit them, so this protection
+  needs `--ssl`.
+- Reviews send `Cross-Origin-Opener-Policy: same-origin`, and Nginx removes that
+  header from panel responses, so a page that opens a review keeps no handle to it.
+- Nginx refuses service worker scripts, ignores `X-Accel-Redirect` and removes
+  `Alt-Svc` from the panel.
+- Approval needs a tick and then the button, so one disguised click does nothing.
+
+`python3 tests/browser/isolation.py` attacks the real Nginx rules and approval
+service from a hostile panel process in Chromium and Firefox. Add `--baseline`
+to see the attacks succeed without the rules.
+
+The panel password still authorizes approvals. A compromised panel can imitate a
+login form, and anyone who learns the password can approve without a browser.
+The panel never asks for it in a page, only in the browser's own prompt. Deploy
+only the standalone panel when an independent credential and origin are needed.
 
 Both sockets accept bounded messages with strict action fields. The broker
 uses the reviewed argv, and scripts run through an explicit interpreter.

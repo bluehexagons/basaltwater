@@ -21,6 +21,7 @@ and the [release matrix](../release-qualification.md) for publication criteria.
 | Area | Plan |
 | --- | --- |
 | Enrollment | [Git and SMB clients](storage-enrollment.md) |
+| Credentials | [Brokered secret store](secret-store.md) |
 | Platforms | [Ubuntu WSL](ubuntu-wsl-support.md) · [Native Windows builders](windows-support.md) · [Windows security](windows-security.md) · [Mobile](mobile-agent-support.md) |
 | Games | [Publishing](game-publishing.md) · [Release communications](game-release-communications.md) |
 

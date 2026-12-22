@@ -76,7 +76,8 @@ class ApprovalTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(headers["Cache-Control"], "no-store")
         return {"csrf": re.search(r'name="csrf" value="([^"]+)"', content)[1],
-                "digest": self.request["digest"], "decision": decision}
+                "digest": self.request["digest"], "decision": decision,
+                **({"confirm": "1"} if decision == "approve" else {})}
 
     def post(self, form, origin=None):
         return self.call("POST", body=urlencode(form), headers={"Origin": origin or self.origin,
@@ -109,6 +110,28 @@ class ApprovalTests(unittest.TestCase):
         self.assertIn("Exit code", content)
         self.assertIn("nonzero_exit", content)
         self.assertNotIn("Approve once", content)
+
+    def test_approval_needs_the_tick_and_denial_does_not(self):
+        form = self.form()
+        self.assertIn('name="confirm" value="1" required', self.call()[2])
+        for value in (None, "0", ""):
+            attempt = {key: item for key, item in form.items() if key != "confirm"}
+            if value is not None:
+                attempt["confirm"] = value
+            self.assertEqual(self.post(attempt)[0], 409)
+        self.assertEqual(self.broker.status(self.request["id"])["state"], "pending")
+        self.assertEqual(self.post(self.form("deny"))[0], 303)
+        self.assertEqual(self.broker.status(self.request["id"])["state"], "denied")
+
+    def test_direct_review_needs_the_tick(self):
+        form = self.direct_form()
+        del form["confirm"]
+        self.assertEqual(self.post(form)[0], 409)
+        self.runner.assert_not_called()
+
+    def test_reviews_leave_the_window_that_opened_them(self):
+        for path in (self.path, "/requests/none"):
+            self.assertEqual(self.call(path=path)[1]["Cross-Origin-Opener-Policy"], "same-origin")
 
     def test_cross_origin_and_forged_csrf_rejected(self):
         form = self.form()
@@ -175,7 +198,7 @@ class ApprovalTests(unittest.TestCase):
         status, _, content = self.call()
         self.assertEqual(status, 200)
         return {"ticket": re.search(r'name="ticket" value="([^"]+)"', content)[1],
-                "variant": action, "decision": "approve"}
+                "variant": action, "decision": "approve", "confirm": "1"}
 
     def test_action_review_has_no_side_effect_and_approves_in_one_step(self):
         before = self.broker.db.execute("SELECT count(*) FROM requests").fetchone()[0]
@@ -341,6 +364,9 @@ class ApprovalTests(unittest.TestCase):
         self.assertNotIn("<details open", content)
 
 
+NAVIGATION = {"Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document"}
+
+
 class IntegratedApprovalTests(ApprovalTests):
     """Exercise the same approval invariants through the authenticated Unix proxy."""
 
@@ -357,10 +383,11 @@ class IntegratedApprovalTests(ApprovalTests):
         self.thread.start()
 
     def call(self, method="GET", path=None, body=None, headers=None, *, login=True):
-        combined = {"Host": "vm.example"}
+        combined = {"Host": "vm.example", **NAVIGATION}
         if login:
             combined["X-Basaltwater-User"] = "operator"
         combined.update(headers or {})
+        combined = {name: value for name, value in combined.items() if value is not None}
         connection = http.client.HTTPConnection("localhost", timeout=5)
         self.addCleanup(connection.close)
         connection.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -421,6 +448,7 @@ class IntegratedApprovalTests(ApprovalTests):
             connection.connect(self.server.server_address)
             connection.sendall((f"POST {self.path} HTTP/1.1\r\nHost: vm.example\r\n"
                                 "X-Basaltwater-User: operator\r\nOrigin: null\r\n"
+                                "Sec-Fetch-Mode: navigate\r\nSec-Fetch-Dest: document\r\n"
                                 "Content-Type: application/x-www-form-urlencoded\r\n"
                                 f"Content-Length: {len(body)}\r\n\r\n").encode())
             self.assertTrue(reading.wait(2), "A bounded form must be consumed before an origin rejection closes the socket")
@@ -439,6 +467,7 @@ class IntegratedApprovalTests(ApprovalTests):
             connection.connect(self.server.server_address)
             connection.sendall((f"POST {self.path} HTTP/1.1\r\nHost: vm.example\r\n"
                                 f"X-Basaltwater-User: operator\r\nOrigin: {self.origin}\r\n"
+                                "Sec-Fetch-Mode: navigate\r\nSec-Fetch-Dest: document\r\n"
                                 "Content-Type: application/x-www-form-urlencoded\r\n"
                                 f"Content-Length: {len(body) + 1}\r\n\r\n").encode() + body)
             connection.shutdown(socket.SHUT_WR)
@@ -466,6 +495,32 @@ class IntegratedApprovalTests(ApprovalTests):
     def test_password_rotation_takes_effect_independently(self):
         # The standalone password never authorizes the integrated listener.
         self.assertEqual(self.call(login=False, headers={"Authorization": "Basic invalid"})[0], 403)
+
+    def test_only_a_page_the_user_opened_can_read_or_decide(self):
+        form = self.form()
+        token = form["csrf"]
+        for headers in ({"Sec-Fetch-Mode": "cors", "Sec-Fetch-Dest": "empty"},
+                        {"Sec-Fetch-Mode": "same-origin", "Sec-Fetch-Dest": "empty"},
+                        {"Sec-Fetch-Mode": "no-cors", "Sec-Fetch-Dest": "empty"},
+                        {"Sec-Fetch-Dest": "iframe"}, {"Sec-Fetch-Dest": "embed"}, {"Sec-Fetch-Dest": None},
+                        {"Sec-Fetch-Mode": None}, {"Sec-Fetch-Mode": None, "Sec-Fetch-Dest": None},
+                        {"Service-Worker": "script"}):
+            for path in (self.path, "/approvals", "/approvals/admin/reboot"):
+                with self.subTest(headers=headers, path=path):
+                    status, _, content = self.call(path=path, headers=headers)
+                    self.assertEqual(status, 403)
+                    self.assertNotIn(token, content)
+                    self.assertNotIn("ticket", content)
+            status = self.call("POST", body=urlencode(form), headers={
+                "Origin": self.origin, "Content-Type": "application/x-www-form-urlencoded", **headers})[0]
+            self.assertEqual(status, 403)
+        self.assertEqual(self.server.admin_tickets, {})
+        self.assertEqual(self.broker.status(self.request["id"])["state"], "pending")
+
+    def test_plain_http_panel_accepts_browsers_that_omit_fetch_headers(self):
+        self.server.origins = {"http://vm.example"}
+        self.assertEqual(self.call(headers={"Sec-Fetch-Mode": None, "Sec-Fetch-Dest": None})[0], 200)
+        self.assertEqual(self.call(headers={"Sec-Fetch-Mode": "cors"})[0], 403)
 
     def test_default_http_port_matches_the_browser_origin(self):
         self.server.origins = {"http://vm.example"}

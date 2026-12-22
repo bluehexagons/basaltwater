@@ -130,7 +130,7 @@ def render_job_status(request: dict, stop_token: str) -> str:
         content += '<h3>Latest status</h3><pre class="approval-summary">' + _escape(job["summary"]) + '</pre>'
     identifier = request["id"]
     content += (f'<p class="approval-nav"><a href="/requests/{identifier}/log">View output</a>'
-                f'<a href="/requests/{identifier}/log.txt" download>Download log</a></p>')
+                f'<a href="/requests/{identifier}/log.txt">Download log</a></p>')
     if state == "running":
         content += stop_form(identifier, stop_token)
     return content
@@ -150,7 +150,7 @@ def render_log(request_id: str, chunk: dict, stop_token: str, *, follow: bool) -
     """Render one chunk with paging links; the latest view refreshes while the job runs."""
     state, offset, next_offset, size = chunk["state"], chunk["offset"], chunk["next_offset"], chunk["size"]
     content = (f'<p class="approval-nav"><a href="/requests/{request_id}">Request details</a>'
-               f'<a href="/requests/{request_id}/log.txt" download>Download log</a></p>')
+               f'<a href="/requests/{request_id}/log.txt">Download log</a></p>')
     content += f'<p class="approval-state" role="status"><strong>Status: {_escape(state)}</strong></p>'
     if chunk.get("result_overdue"):
         content += _OVERDUE_NOTICE

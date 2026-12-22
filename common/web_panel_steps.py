@@ -461,11 +461,22 @@ server {{
         from lib.privilege_policy import PANEL_APPROVAL_SOCKET
 
         approval_location = f"""
+    # The panel runs as the account that submits requests and shares this origin
+    # with their reviews. The approval service refuses anything but a page the
+    # user opened. These rules stop a panel response from working around that:
+    # by installing a worker, keeping a handle to a review it opened, moving the
+    # origin to another server or redirecting internally.
+    if ($http_service_worker) {{ return 403; }}
+    proxy_hide_header Cross-Origin-Opener-Policy;
+    proxy_hide_header Alt-Svc;
+    proxy_ignore_headers X-Accel-Redirect;
+
     # The coding-user application cannot make decisions on these routes.
     location ~ "^/(approvals(?:/admin(?:/[a-z-]+)?)?$|requests/[a-f0-9]{{32}}(?:/(?:log|log[.]txt|stop))?$)" {{
         limit_req zone=basaltwater_web_panel_auth burst=5 nodelay;
         limit_req_status 429;
         client_max_body_size 2k;
+        add_header Cross-Origin-Opener-Policy "same-origin" always;
         proxy_pass http://unix:{PANEL_APPROVAL_SOCKET};
         proxy_http_version 1.1;
         proxy_set_header Host $http_host;

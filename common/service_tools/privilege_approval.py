@@ -59,6 +59,7 @@ fieldset{border:1px solid #8798a5;border-radius:8px;padding:8px}legend{padding:0
 @media(max-width:600px){main{margin:0;padding:20px;border-radius:0}button{white-space:normal}.approval-buttons button{width:100%}}
 """ + JOB_STYLE
 
+CONFIRM_FIELD = "confirm"
 OPERATION_TITLES = {"software.install": "Install agent software", "command.run": "Run privileged command",
                     "script.run": "Run privileged script", "service.restart": "Restart service",
                     "system.reboot": "Restart host"}
@@ -73,6 +74,26 @@ def page(content: str, *, title: str = "Privilege approvals") -> str:
             '<title>' + html.escape(title) + ' · basaltwater</title><style>' + STYLE + REVIEW_STYLE + '</style>'
             '<main><h1>' + html.escape(title) + '</h1>' + content +
             '<footer>Approve from your own device. Keep this password out of the agent VM’s browser and chat.</footer></main></html>')
+
+
+def confirmation(label: str) -> str:
+    """Require a tick before the button, so one disguised click cannot approve."""
+    return (f'<label class="approval-option"><input type="checkbox" name="{CONFIRM_FIELD}" value="1" required> '
+            f'<span>{html.escape(label)}</span></label>')
+
+
+def top_level_load(headers, origin: str) -> bool:
+    """Tell a page the user opened from a request made by another page's script.
+
+    The ordinary panel runs as the requesting account on this same origin, so
+    its scripts must never read a review. Browsers set these headers themselves
+    and scripts cannot change them. They are omitted over plain HTTP, where a
+    review has no protection from the network either.
+    """
+    if headers.get_all("Service-Worker"):
+        return False
+    fetch = headers.get_all("Sec-Fetch-Mode"), headers.get_all("Sec-Fetch-Dest")
+    return fetch == (["navigate"], ["document"]) or fetch == (None, None) and origin.startswith("http://")
 
 
 def csrf(secret: bytes, request: dict, username: str, purpose: str = "decide") -> str:
@@ -143,8 +164,9 @@ def render_request(request: dict, token: str, *, integrated: bool = False, stop_
         content += (f'<form class="approval-buttons" method="post" action="/requests/{request["id"]}">'
                     f'<input type="hidden" name="csrf" value="{escape(token)}">'
                     f'<input type="hidden" name="digest" value="{escape(request["digest"])}">'
+                    + confirmation("I reviewed this request") +
                     '<button name="decision" value="approve">Approve once</button>'
-                    '<button name="decision" value="deny">Deny</button></form>')
+                    '<button name="decision" value="deny" formnovalidate>Deny</button></form>')
     else:
         content += f'<p><a href="/requests/{request["id"]}">Refresh request status</a>'
         if integrated and plan["operation"] == "admin.run":
@@ -238,6 +260,8 @@ class ApprovalHandler(BaseHTTPRequestHandler):
         self.send_header("Referrer-Policy", "same-origin")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
+        # Another page that opens this one must not keep a handle to it.
+        self.send_header("Cross-Origin-Opener-Policy", "same-origin")
         self.send_header("Content-Security-Policy", "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
         self.send_header("Connection", "close")
         if challenge:
@@ -261,6 +285,10 @@ class ApprovalHandler(BaseHTTPRequestHandler):
                 self.respond(400, self.page("<p>Incorrect approval host.</p>"))
                 return False
             self.approval_origin = origin
+            if not top_level_load(self.headers, origin):
+                self.respond(403, self.page("<p>Open this page directly in your browser. "
+                                            "Another page cannot load it for you.</p>"))
+                return False
             return True
         if self.headers.get_all("Host") != [urlsplit(self.server.origin).netloc]:
             self.respond(400, page("<p>Incorrect approval host.</p>"))
@@ -376,7 +404,7 @@ class ApprovalHandler(BaseHTTPRequestHandler):
             body = self.rfile.read(length)
             if len(body) != length:
                 raise ValueError("Incomplete approval form")
-            form = parse_qs(body.decode("utf-8"), strict_parsing=True, max_num_fields=3)
+            form = parse_qs(body.decode("utf-8"), strict_parsing=True, max_num_fields=4)
             if self.headers.get_all("Origin") != [self.approval_origin]:
                 raise ValueError("Cross-origin approval rejected")
             if direct_action is not None:
@@ -393,12 +421,15 @@ class ApprovalHandler(BaseHTTPRequestHandler):
                 self.server.exchange({"action": "stop", "id": request_id, "actor": self.server.auth["username"]})
                 self.respond(303, "", location=f"/requests/{request_id}/log")
                 return
+            confirmed = form.pop(CONFIRM_FIELD, None)
             if set(form) != {"csrf", "digest", "decision"} or any(len(v) != 1 for v in form.values()):
                 raise ValueError("Invalid form fields")
             request = self.server.exchange({"action": "status", "id": request_id})
             expected = csrf(self.server.secret, request, self.server.auth["username"])
             if not hmac.compare_digest(form["csrf"][0].encode(), expected.encode()) or form["decision"][0] not in {"approve", "deny"}:
                 raise ValueError("Invalid decision token")
+            if form["decision"][0] == "approve" and confirmed != ["1"]:
+                raise ValueError("Approval was not confirmed")
             self.server.exchange({"action": "decide", "id": request_id, "digest": form["digest"][0],
                                   "approve": form["decision"][0] == "approve", "actor": self.server.auth["username"]})
             self.respond(303, "", location="/requests/" + request_id)

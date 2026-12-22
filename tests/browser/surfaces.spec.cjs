@@ -345,16 +345,17 @@ test('approval real form origin, forged token, decision and replay rejection', a
   const digest = await page.locator('input[name=digest]').inputValue();
   const csrf = await page.locator('input[name=csrf]').inputValue();
   diagnostics.allowed.add(url);
-  expect((await postForm(page, url, { csrf: 'forged', digest, decision: 'approve' })).status).toBe(409);
+  expect((await postForm(page, url, { csrf: 'forged', digest, decision: 'approve', confirm: '1' })).status).toBe(409);
   await page.goto(urls.panel + '/project/');
-  expect((await postForm(page, url, { csrf, digest, decision: 'approve' })).status).toBe(409);
+  expect((await postForm(page, url, { csrf, digest, decision: 'approve', confirm: '1' })).status).toBe(409);
   await page.goto(url);
   const submitted = page.waitForResponse(response => response.url() === url && response.request().method() === 'POST');
+  await page.getByRole('checkbox', { name: 'I reviewed this request', exact: true }).check();
   await page.getByRole('button', { name: 'Approve once', exact: true }).click();
   expect((await submitted).status()).toBe(303);
   await expect(page.getByRole('button', { name: 'Approve once', exact: true })).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'Refresh request status', exact: true })).toBeVisible();
-  expect((await postForm(page, url, { csrf, digest, decision: 'approve' })).status).toBe(409);
+  expect((await postForm(page, url, { csrf, digest, decision: 'approve', confirm: '1' })).status).toBe(409);
 });
 
 test('approval denial and expiry reject subsequent decisions', async ({ page, browserName, diagnostics }) => {
@@ -376,7 +377,7 @@ test('approval denial and expiry reject subsequent decisions', async ({ page, br
       expect((await page.request.post(urls.approval + '/__fixture__/expire/' + identifier)).status()).toBe(200);
     }
     diagnostics.allowed.add(url);
-    expect((await postForm(page, url, { csrf, digest, decision: 'approve' })).status).toBe(409);
+    expect((await postForm(page, url, { csrf, digest, decision: 'approve', confirm: '1' })).status).toBe(409);
     const recovery = page.getByRole('link', { name: 'Check request status', exact: true });
     await expect(recovery).toHaveAttribute('href', '/requests/' + identifier);
     const checked = page.waitForResponse(response => response.url() === url && response.request().method() === 'GET');
@@ -674,6 +675,7 @@ test.describe('admin controls', () => {
     const ticket = await page.locator('input[name=ticket]').inputValue();
     const submitted = page.waitForResponse(response => response.url() === review
       && response.request().method() === 'POST');
+    await page.getByRole('checkbox', { name: 'I reviewed this action', exact: true }).check();
     await page.getByRole('button', { name: 'Approve check web configuration', exact: true }).click();
     expect((await submitted).status()).toBe(303);
     await expect(page).toHaveURL(new RegExp('/requests/[a-f0-9]{32}$'));
@@ -693,7 +695,7 @@ test.describe('admin controls', () => {
       .toHaveAttribute('href', new URL(requestUrl).pathname);
     await expect(request.getByRole('button', { name: 'Cancel request', exact: true })).toHaveCount(0);
     diagnostics.allowed.add(review);
-    expect((await postForm(page, review, { ticket, variant: 'check-web', decision: 'approve' })).status).toBe(409);
+    expect((await postForm(page, review, { ticket, variant: 'check-web', decision: 'approve', confirm: '1' })).status).toBe(409);
     await page.getByRole('link', { name: 'All requests', exact: true }).click();
     await expect(task).toHaveCount(1);
   });
@@ -701,6 +703,7 @@ test.describe('admin controls', () => {
   for (const variant of ['reboot', 'reboot-warning']) test(`restart timing ${variant} is preserved in the approved plan`, async ({ page, developmentServer: dev }) => {
     await page.goto(dev.url + '/approvals/admin/reboot');
     if (variant === 'reboot-warning') await page.getByRole('radio', { name: /Warn users/ }).check();
+    await page.getByRole('checkbox', { name: 'I reviewed this action', exact: true }).check();
     await page.getByRole('button', { name: 'Approve restart host', exact: true }).click();
     await expect(page.locator('.approval-state')).toHaveText('Status: dispatched');
     await page.getByText('Technical details and request context', { exact: true }).click();
@@ -712,7 +715,7 @@ test.describe('admin controls', () => {
     await page.goto(review);
     const ticket = await page.locator('input[name="ticket"]').inputValue();
     diagnostics.allowed.add(review);
-    expect((await postForm(page, review, { ticket, variant: 'shutdown', decision: 'approve' })).status).toBe(409);
+    expect((await postForm(page, review, { ticket, variant: 'shutdown', decision: 'approve', confirm: '1' })).status).toBe(409);
     await page.goto(dev.url + '/admin?view=requests');
     await expectOnlySampleRequest(page);
   });
@@ -2044,6 +2047,7 @@ for (const surface of ['pairing', 'approval', 'desktop', 'console']) {
         await page.goto(entry);
       } else if (surface === 'approval') {
         await page.getByRole('link', { name: 'development-only' }).first().click();
+        await page.getByRole('checkbox', { name: 'I reviewed this request', exact: true }).check();
         await page.getByRole('button', { name: 'Approve once', exact: true }).click();
         await expect(page.locator('.approval-state')).toHaveText('Status: approved');
         await dev.restart(() => fs.writeFileSync(dev.watched, 'approved'));

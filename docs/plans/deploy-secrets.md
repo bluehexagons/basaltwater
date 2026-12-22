@@ -18,6 +18,7 @@ releases remain recoverable while their environment files are retained.
 
 - Add a versioned store for managed runtime values only after defining value
   ownership, retrieval and recovery, keeping named login credentials separate.
+  The proposed [brokered secret store](secret-store.md) is a candidate home.
 - Inventory consumers without values. Rotate only affected components and
   retire a managed value only after its last consumer is gone.
 - Decide missing-binding behavior for optional components before creating

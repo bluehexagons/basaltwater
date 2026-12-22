@@ -310,6 +310,11 @@ class SetupTests(unittest.TestCase):
         self.assertIn('proxy_set_header Authorization "";', route)
         self.assertNotIn('auth_basic off', route)
         self.assertNotIn(PANEL_APPROVAL_SOCKET, render_web_panel_nginx(["vm.example"], 443))
+        # A location that sets either directive itself would stop inheriting the server's rules.
+        self.assertIn("if ($http_service_worker) { return 403; }", document)
+        self.assertEqual(re.findall(r"proxy_hide_header (.+);", document), ["Cross-Origin-Opener-Policy", "Alt-Svc"])
+        self.assertEqual(re.findall(r"proxy_ignore_headers (.+);", document), ["X-Accel-Redirect"])
+        self.assertIn('add_header Cross-Origin-Opener-Policy "same-origin" always;', route)
 
     @patch("common.privilege_broker_steps.run")
     def test_sudo_denial_output_is_authoritative(self, run):

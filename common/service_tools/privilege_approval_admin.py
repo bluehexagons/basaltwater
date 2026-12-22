@@ -73,7 +73,10 @@ def render_review(server, action: str) -> str:
         content += '</fieldset>'
     else:
         content += f'<input type="hidden" name="variant" value="{action}">'
+    from common.service_tools.privilege_approval import confirmation
+
     content += '<p class="muted">This review expires in 5 minutes. Opening it does not schedule any work.</p>'
+    content += confirmation("I reviewed this action")
     content += f'<div class="approval-buttons"><button name="decision" value="approve">Approve {escape(spec["title"].lower())}</button><a href="{back}">Cancel</a></div></form>'
     content += '<details class="approval-details"><summary>Technical details</summary>'
     for key, preview in previews.items():
@@ -82,7 +85,8 @@ def render_review(server, action: str) -> str:
 
 
 def approve_review(server, action: str, form: dict) -> dict:
-    if set(form) != {"ticket", "variant", "decision"} or any(len(value) != 1 for value in form.values()):
+    if (set(form) != {"ticket", "variant", "decision", "confirm"} or any(len(value) != 1 for value in form.values())
+            or form["confirm"] != ["1"]):
         raise ValueError("Invalid review fields")
     saved = server.admin_tickets.pop(form["ticket"][0], None)
     if (saved is None or saved["action"] != action or saved["expires"] <= time.monotonic()

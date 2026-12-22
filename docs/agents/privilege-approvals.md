@@ -17,7 +17,8 @@ Use `--no-privilege-broker` to disable approvals, or `--privilege-broker` to
 re-enable them on a panel installation. An omitted option preserves an explicit
 opt-out on patches. Existing panels gain approvals on their next setup or refresh;
 no additional password or public port is needed. Integrated approvals follow the
-panel's HTTP/HTTPS configuration; use `--ssl` to protect the login and decisions.
+panel's HTTP/HTTPS configuration. Use `--ssl`: it protects the login and lets the
+approval pages [refuse requests from other pages](privilege-broker-policy.md#trust-boundaries).
 
 For a lighter agent VM without the web panel, install the standalone HTTPS panel
 below. It has its own password and service identity and requires neither Nginx
@@ -145,7 +146,8 @@ basaltw agent privilege request command.run \
 
 The request returns a `review_url`. Open it on your own device, sign in with
 the main panel login or the standalone panel's separate password, check the machine identity, requester UID,
-parameters, effects, and expiry, then choose **Approve once** or **Deny**.
+parameters, effects, and expiry. Tick the box and choose **Approve once**, or
+choose **Deny**.
 Treat the agent's explanation as untrusted. The root broker performs one
 approved attempt automatically.
 
