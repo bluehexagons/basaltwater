@@ -208,9 +208,10 @@ If Go cannot report a valid `CGO_ENABLED` value, doctor reports `go_unusable`.
 The native inventory reports saved `--game-dev` selection, fixed compiler/build/
 debug commands, and pkg-config module versions without launching graphics or
 project scripts. A selected baseline fails when required commands or host
-modules are missing. Missing project-owned SDL3/SDL3_image is reported in
-`project_bootstrap_required` and does not fail host readiness. Unsafe selection
-state remains an explicit failure. See [Debian native tooling](../agents/project-native-builds.md#debian-native-game-development).
+modules are missing. Missing project-owned SDL3, SDL3_image or SDL3_mixer is
+reported in `project_bootstrap_required` and does not fail host readiness.
+Unsafe selection state remains an explicit failure. See
+[Debian native tooling](../agents/project-native-builds.md#debian-native-game-development).
 Absent optional toolchains do not fail the capability.
 `--capability t3code` checks the managed service, native runtime, pairing helper,
 loopback endpoint, GitHub CLI authentication, Git identity and credential

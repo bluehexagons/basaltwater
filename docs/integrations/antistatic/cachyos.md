@@ -36,6 +36,7 @@ basaltw node status --project "$HOME/repos/antistatic" --json
 basaltw node status --project "$HOME/repos/antistatic-animator" --json
 
 cd "$HOME/repos/antistatic"
+basaltw node exec -- npm run bootstrap:linux
 basaltw node exec -- npm ci
 basaltw node exec -- npm run doctor
 basaltw node exec -- npm run build
@@ -44,6 +45,12 @@ cd "$HOME/repos/antistatic-animator"
 basaltw node exec -- npm ci
 basaltw node exec -- npm run dev:electron
 ```
+
+Run `bootstrap:linux` before the first `npm ci`, and again when the game changes
+its SDL3_mixer version or patch. It asks for sudo, installs any missing distro
+packages and builds the patched mixer into `/usr/local`, which host setup leaves
+to the project. Arch's `sdl3_mixer` package can satisfy the game's build and
+doctor, but it lacks that patch.
 
 `basaltw node exec` selects a runtime for each command in fish without sourcing
 NVM or Bash helper scripts. Use the project's portable bootstrap and doctor

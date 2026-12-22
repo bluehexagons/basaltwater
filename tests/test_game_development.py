@@ -52,7 +52,8 @@ class GameDevelopmentTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 SetupConfig(host="vm.example", username="human", system_type=profile, install_game_dev=True)
         self.assertFalse(any("sdl" in package for package in development.DEBIAN_GAME_PACKAGES))
-        for package in ("libgtk-3-bin", "libnss3", "libgbm-dev", "xvfb", "xauth", "cmake", "glslang-tools"):
+        for package in ("libgtk-3-bin", "libnss3", "libgbm-dev", "libharfbuzz-dev", "libpng-dev", "xvfb",
+                        "xauth", "cmake", "glslang-tools"):
             self.assertIn(package, development.DEBIAN_GAME_PACKAGES)
 
     def test_missing_packages_install_without_downloads_or_project_execution(self):
@@ -176,6 +177,7 @@ class GameDevelopmentTests(unittest.TestCase):
             result = development.inspect_native_development(selected=True)
         self.assertTrue(result["healthy"])
         self.assertEqual(set(result["project_bootstrap_required"]), development.SOURCE_MODULES)
+        self.assertIn("sdl3-mixer", result["project_bootstrap_required"])
         self.assertEqual(run.call_count, len(development.NATIVE_MODULES))
         with patch.object(development.shutil, "which", return_value=None), patch.object(development.subprocess, "run") as run:
             selected = development.inspect_native_development(selected=True)

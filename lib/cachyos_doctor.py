@@ -228,7 +228,8 @@ def collect_cachyos_doctor(*, config=None) -> dict[str, object]:
             )
             from common.cachyos_software import selected_software
             from common.cachyos_development import (
-                GAME_DEV_COMMANDS, GAME_DEV_MODULES, GAME_DEV_PACKAGES, nvm_script,
+                GAME_DEV_COMMANDS, GAME_DEV_MODULES, GAME_DEV_PACKAGES, PROJECT_BUILT_MODULES,
+                PROJECT_MODULE_SEARCH, nvm_script,
             )
 
             selected_packages.update({
@@ -258,6 +259,16 @@ def collect_cachyos_doctor(*, config=None) -> dict[str, object]:
                     record("native." + module, "available" if version else "failed",
                            "System pkg-config module found; project version requirements are checked by its doctor."
                            if version else "System pkg-config module unavailable; rerun --game-dev and run the project's doctor.",
+                           selected=True, version=version)
+                for module in PROJECT_BUILT_MODULES:
+                    status, output = _probe(
+                        ["/usr/bin/pkg-config", PROJECT_MODULE_SEARCH, "--modversion", module], uid,
+                    )
+                    version = output.strip() if status == "ok" and _VERSION.fullmatch(output.strip()) else None
+                    record("native." + module, "available" if version else "deferred",
+                           "Project-built pkg-config module found; project version requirements are checked by its doctor."
+                           if version else "Project-built module not found; run the project's bootstrap "
+                           "(Antistatic: npm run bootstrap:linux, which uses sudo).",
                            selected=True, version=version)
             if config.install_node_versions:
                 status, output = "missing", ""

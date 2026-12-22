@@ -518,7 +518,7 @@ class DoctorTests(unittest.TestCase):
 
         def probe(command, uid):
             if command[0] == "/usr/bin/pkg-config":
-                return ("error", "") if command[-1] == "sdl3-image" else ("ok", "3.4.6\n")
+                return ("error", "") if command[-1] in ("sdl3-image", "sdl3-mixer") else ("ok", "3.4.6\n")
             if command[0] == "/usr/bin/pacman" and command[-1] == "sdl3_image":
                 return "error", ""
             return self.healthy_probe(command, uid)
@@ -534,6 +534,11 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual(records["package.sdl3_image"]["state"], "failed")
         self.assertEqual(records["native.sdl3-image"]["state"], "failed")
         self.assertEqual(records["native.sdl3"]["version"], "3.4.6")
+        self.assertEqual(records["native.sdl3-mixer"]["state"], "deferred")
+        self.assertIn("npm run bootstrap:linux", records["native.sdl3-mixer"]["reason"])
+        self.probe.assert_any_call(
+            ["/usr/bin/pkg-config", "--with-path=/usr/local/lib/pkgconfig", "--modversion", "sdl3-mixer"], 1000)
+        self.assertNotIn("package.sdl3_mixer", records)
         self.assertEqual(records["tool.xvfb"]["state"], "available")
         self.assertEqual(sum(item["name"] == "tool.python" for item in report["capabilities"]), 1)
         for call in self.probe.call_args_list:

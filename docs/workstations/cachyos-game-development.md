@@ -29,7 +29,7 @@ See [local setup](cachyos.md) for T3 modes and package prompts, and
 
 | Option | Capability |
 | --- | --- |
-| `--game-dev` | CMake/Ninja, Clang/format/tidy, compiler-rt/LLVM sanitizer runtime and symbolizer, glslang, GDB/strace/Valgrind/ccache; SDL3/SDL3_image, FreeType, Vorbis, libusb, GLEW, OpenAL; Xvfb/xauth/OpenGL diagnostics; Electron host libraries |
+| `--game-dev` | CMake/Ninja, Clang/format/tidy, compiler-rt/LLVM sanitizer runtime and symbolizer, glslang, GDB/strace/Valgrind/ccache; SDL3/SDL3_image, libpng, FreeType, HarfBuzz, Vorbis, libusb, GLEW, OpenAL; Xvfb/xauth/OpenGL diagnostics; Electron host libraries |
 | `--node` | Node/npm/pnpm when missing; existing PATH runtimes retain their original manager |
 | `--node-versions` | User-local NVM for explicit per-project Node installs; no runtime download, shell initialization, or default-version change during setup |
 | `--go`, `--godot` | Explicit Go tools and native Godot editor/runtime; project Godot/.NET requirements remain separate |
@@ -43,6 +43,11 @@ Setup and refresh run a full `pacman -Syu` against the configured repositories
 before installing missing development packages. Save work before applying the
 plan. Project-native bootstrap commands remain independent of Basaltwater.
 [Workstation package behavior](cachyos-profile-reference.md#package-and-repository-behavior)
+
+SDL3_mixer is left to the project: Antistatic builds a patched copy into
+`/usr/local`. Setup and the doctor report it as still needed until the project's
+bootstrap has run, without failing. See the
+[Antistatic integration](../integrations/antistatic/cachyos.md#select-runtimes-and-run-project-checks).
 
 Xvfb and xauth allow optional project captures without using the personal
 desktop. The workstation's existing graphics stack supplies OpenGL/GBM and

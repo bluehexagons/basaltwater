@@ -16,11 +16,17 @@ from lib.validation import validate_filesystem_path
 # Arch packages include their development headers. Keep these aligned with
 # Antistatic's pacman bootstrap; project scripts own version requirements.
 GAME_DEV_MODULES = (
-    "sdl3", "sdl3-image", "freetype2", "vorbisfile", "libusb-1.0", "glew", "openal",
+    "sdl3", "sdl3-image", "libpng", "freetype2", "harfbuzz", "vorbisfile", "libusb-1.0",
+    "glew", "openal",
 )
+# Antistatic's bootstrap builds these into /usr/local with its own patch. Setup
+# reports them and leaves Arch's packages out, which would hide a missing build.
+PROJECT_BUILT_MODULES = ("sdl3-mixer",)
+# Arch's pkg-config does not search /usr/local by default.
+PROJECT_MODULE_SEARCH = "--with-path=/usr/local/lib/pkgconfig"
 GAME_DEV_PACKAGES = (
-    "cmake", "ninja", "python", "pkgconf", "sdl3", "sdl3_image", "freetype2",
-    "libvorbis", "libusb", "glew", "openal", "gdb", "ccache",
+    "cmake", "ninja", "python", "pkgconf", "sdl3", "sdl3_image", "libpng", "freetype2",
+    "harfbuzz", "libvorbis", "libusb", "glew", "openal", "gdb", "ccache",
     # Development checks use distro tools; project SDK/formatter pins still
     # belong to the project. compiler-rt and llvm supply sanitizer runtimes
     # and symbolization rather than assuming the clang driver includes them.
@@ -166,4 +172,10 @@ def report_game_dev_readiness(config: SetupConfig) -> None:
             raise RuntimeError(f"Game development pkg-config module missing: {module}; "
                                "inspect PKG_CONFIG_PATH and rerun --game-dev")
     print("  Game development: commands and native modules available; run the project's doctor/build/tests")
+    unbuilt = [module for module in PROJECT_BUILT_MODULES if _user_run(
+        ["pkg-config", PROJECT_MODULE_SEARCH, "--modversion", module], home,
+        cwd="/", capture_output=True, check=False, timeout=15).returncode]
+    if unbuilt:
+        print(f"  Project build still needed for {', '.join(unbuilt)}. In the Antistatic checkout run: "
+              "basaltw node exec -- npm run bootstrap:linux (uses sudo)")
     print("  Graphics and Animator: verify game captures and project-pinned Electron in the KDE session")

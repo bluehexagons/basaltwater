@@ -36,7 +36,7 @@ class CachyOSDevelopmentTests(unittest.TestCase):
         stack.enter_context(patch.dict(os.environ, {"NVM_DIR": ""}))
         stack.enter_context(patch.object(steps, "_home", return_value=self.home))
         stack.enter_context(patch("lib.remote_utils.is_dry_run", return_value=False))
-        stack.enter_context(patch("sys.stdout", new_callable=io.StringIO))
+        self.output = stack.enter_context(patch("sys.stdout", new_callable=io.StringIO))
 
     def config(self, *options):
         return cachyos_config_from_args(self.parser.parse_args([
@@ -75,13 +75,13 @@ class CachyOSDevelopmentTests(unittest.TestCase):
     def test_game_bundle_supplies_headers_debugging_capture_and_animator_libraries(self):
         with patch.object(steps.shutil, "which", return_value="/usr/bin/available"):
             packages = steps.cachyos_packages(self.config("--game-dev"))
-        for package in ("cmake", "python", "pkgconf", "sdl3", "sdl3_image", "freetype2",
-                        "libvorbis", "libusb", "glew", "openal", "gdb", "ccache",
+        for package in ("cmake", "python", "pkgconf", "sdl3", "sdl3_image", "libpng", "freetype2",
+                        "harfbuzz", "libvorbis", "libusb", "glew", "openal", "gdb", "ccache",
                         "xorg-server-xvfb", "xorg-xauth", "gtk3", "nss",
                         "clang", "compiler-rt", "llvm", "glslang", "strace", "valgrind"):
             self.assertIn(package, packages)
         self.assertTrue(set(steps.CACHYOS_AUTOMATION_PACKAGES) <= set(packages))
-        for package in ("electron", "podman", "steamcmd", "butler", "cachyos-gaming-meta"):
+        for package in ("electron", "sdl3_mixer", "podman", "steamcmd", "butler", "cachyos-gaming-meta"):
             self.assertNotIn(package, packages)
         with patch.object(steps.shutil, "which", return_value="/usr/bin/available"):
             default = steps.cachyos_packages(self.config())
@@ -268,7 +268,10 @@ class CachyOSDevelopmentTests(unittest.TestCase):
             development.report_game_dev_readiness(self.config("--game-dev"))
         self.assertEqual([call.args[0] for call in run.call_args_list], [
             ["pkg-config", "--modversion", module] for module in development.GAME_DEV_MODULES
+        ] + [
+            ["pkg-config", "--with-path=/usr/local/lib/pkgconfig", "--modversion", "sdl3-mixer"],
         ])
+        self.assertNotIn("bootstrap", self.output.getvalue())
         self.assertTrue(all(call.kwargs["cwd"] == "/" for call in run.call_args_list))
         with patch.object(development.shutil, "which", return_value=None), \
                 self.assertRaisesRegex(RuntimeError, "command missing"):
@@ -283,6 +286,16 @@ class CachyOSDevelopmentTests(unittest.TestCase):
                 patch.object(steps, "_user_run", return_value=subprocess.CompletedProcess([], 1)), \
                 self.assertRaisesRegex(RuntimeError, "module missing: sdl3"):
             development.report_game_dev_readiness(self.config("--game-dev"))
+
+    def test_unbuilt_project_module_is_reported_without_failing_setup(self):
+        def probe(command, *args, **kwargs):
+            return subprocess.CompletedProcess(command, int(command[-1] == "sdl3-mixer"))
+
+        with patch.object(development.shutil, "which", return_value="/usr/bin/available"), \
+                patch.object(steps, "_user_run", side_effect=probe):
+            development.report_game_dev_readiness(self.config("--game-dev"))
+        self.assertIn("still needed for sdl3-mixer", self.output.getvalue())
+        self.assertIn("npm run bootstrap:linux", self.output.getvalue())
 
     def test_host_version_checks_disable_corepack_downloads_and_project_policy(self):
         with patch.object(steps, "run") as run:
