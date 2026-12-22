@@ -57,6 +57,7 @@ from lib.validation import validate_filesystem_path  # noqa: E402
 TEST_SUITE_PATTERNS: dict[str, tuple[str, ...]] = {
     "agent": (
         "tests/test_agent_*.py",
+        "tests/test_archive_reference_index.py",
         "tests/test_browser_automation.py",
         "tests/test_cachyos_*.py",
         "tests/test_device_pairing.py",

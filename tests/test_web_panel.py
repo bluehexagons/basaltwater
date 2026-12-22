@@ -1117,7 +1117,8 @@ class WebPanelRenderingTest(unittest.TestCase):
         self.assertIn("HomeBox is ready", rendered)
         self.assertIn('class="card-status ready"', rendered)
         self.assertNotIn('"probe"', rendered)
-        self.assertNotIn("7745", rendered)
+        # Random page tokens can contain these digits by chance.
+        self.assertNotRegex(rendered, r"\b7745\b")
 
     def test_nginx_requires_basic_auth_and_can_share_tls_certificate(self) -> None:
         rendered = render_web_panel_nginx(
