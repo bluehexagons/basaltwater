@@ -556,6 +556,20 @@ class AgentModelsTests(unittest.TestCase):
         self.assertEqual(choice["price_band"], "long")
         self.assertAlmostEqual(choice["estimated_token_cost_usd"], 100001 / 1e6 * 0.5 + 1000 / 1e6 * 2.5)
 
+    def test_claude_56_is_provisional_and_preserves_a_proven_55(self) -> None:
+        models = ["claude-sonnet-5-5", "claude-sonnet-5-6", "claude-opus-5-5", "claude-opus-5-6"]
+        self._write(self.available_path, [{"id": model, "efforts": ["medium", "high"]} for model in models])
+        for task, model in (("implementation", "claude-sonnet-5-6"), ("coding", "claude-opus-5-6")):
+            result = self._recommend(task)
+            self.assertEqual(result["selection"]["model"], model)
+            self.assertTrue(result["provisional"])
+            self.assertEqual(result["uncatalogued_models"], [])
+        for _ in range(3):
+            self._record("claude-opus-5-5", task="coding", effort="medium", cost=0.5)
+        result = self._recommend("coding")
+        self.assertEqual(result["selection"]["model"], "claude-opus-5-5")
+        self.assertIn("claude-opus-5-6", [item["model"] for item in result["trial_candidates"]])
+
     def test_mixed_inventory_needs_a_provider_and_policies_need_a_route(self) -> None:
         self.available.append({"id": "claude-haiku-5-5", "efforts": ["medium"]})
         self._write(self.available_path, self.available)

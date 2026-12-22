@@ -24,7 +24,7 @@ and effective client settings before relying on them.
 | Tool | Managed target | Interpretation |
 | --- | --- | --- |
 | Codex | `model_auto_compact_token_limit = 240000`, scope `"total"` | Counts the inherited prefix too. Native capacity stays unset and smaller model limits can still apply. |
-| Claude Code | `autoCompactWindow` of 100,000 with `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` set to `"80"`. Sonnet 5.5 and Opus 5.5 have 200,000 windows. | Around 80,000 or 160,000 where the client supports proactive compaction. Check `/autocompact` and `/context` for aliases and older clients. |
+| Claude Code | `autoCompactWindow` of 100,000 with `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` set to `"80"`. Sonnet and Opus 5.5 and 5.6 have 200,000 windows. | Around 80,000 or 160,000 where the client supports proactive compaction. Check `/autocompact` and `/context` for aliases and older clients. |
 | OpenCode | Up to 240,000 input tokens for reviewed OpenAI IDs with matching base rates. Otherwise up to 80,000 for eligible models. | Native input, context capacity and pricing tiers can reduce the target further. |
 
 ### OpenCode hook
@@ -102,6 +102,13 @@ uses 10 / 1 / 50 USD and 250 / 25 / 1,250 credits.
 
 ### Anthropic
 
+Opus and Sonnet 5.6 reviewed **2026-12-21 UTC**. Claude Code requires
+[version 2.1.354 or later](https://code.claude.com/docs/en/model-config)
+for these models; aliases and availability depend on the provider and account.
+Refresh unchanged managed settings through setup and check the effective window
+in the provider session. Existing project model policies need the new catalog
+entries copied after review; setup does not replace them.
+
 [API models](https://platform.claude.com/docs/en/models/overview) list 1M
 context and 128K maximum output for these versions. [Global API rates](https://platform.claude.com/docs/en/about-claude/pricing)
 in the same USD order include cache reads. Check cache duration and write
@@ -110,19 +117,22 @@ rates separately.
 | Model | USD per million | Candidate use |
 | --- | --- | --- |
 | Fable 5.2 | 8 / 0.20 / 40 | Hard long-running work after an Opus trial falls short |
+| Opus 5.6 | 4 / 0.20 / 20 | Trial for complex implementation and verification |
+| Sonnet 5.6 | 2 / 0.10 / 10 | Trial for routine engineering with latency constraints |
 | Opus 5.5 | 4 / 0.20 / 20 | Complex implementation and verification |
 | Sonnet 5.5 | 2 / 0.10 / 10 | Routine engineering with latency constraints |
 | Haiku 5.5 | 0.10 / 0.01 / 0.50 | Frequent classification or extraction |
 
 Haiku 5.5 rises to 0.50 / 0.05 / 2.50 above **100,000 prompt tokens**,
-including cache reads and writes. The other three have flat context pricing.
+including cache reads and writes. The other listed models have flat context pricing.
 The 80,000 fallback allows headroom below the Haiku boundary. Fable retains
 the conservative fallback pending a client-specific window change.
 
 [API effort](https://platform.claude.com/docs/en/build-with-claude/effort)
-defaults to high for Fable and Sonnet, medium for Opus and Haiku here.
+defaults to high for Fable 5.2 and Sonnet 5.5, medium for both 5.6 models,
+Opus 5.5 and Haiku 5.5.
 [Claude Code](https://code.claude.com/docs/en/model-config) can send its
-own medium setting for all four. Check the actual runtime. Try high when
+own medium setting. Check the actual runtime. Try high when
 verification or ambiguous edge cases dominate. The [project selector](../../common/agent_skills/basaltwater-subagents/references/model-policy.md)
 routes task classes to these families with `--provider anthropic`.
 

@@ -43,7 +43,8 @@ CLAUDE_CONTEXT_DEFAULTS = {
     "autoCompactWindow": 100_000,
     "modelSettings": {
         model: {"autoCompactWindow": 200_000}
-        for model in ("claude-sonnet-5-5", "claude-opus-5-5")
+        for model in ("claude-sonnet-5-5", "claude-opus-5-5",
+                      "claude-sonnet-5-6", "claude-opus-5-6")
     },
     "env": {"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "80"},
 }

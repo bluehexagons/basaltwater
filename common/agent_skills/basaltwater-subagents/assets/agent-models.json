@@ -126,6 +126,30 @@
       "source": "https://platform.claude.com/docs/en/about-claude/pricing"
     },
     {
+      "id": "claude-sonnet-5-6",
+      "provider": "anthropic",
+      "family": "sonnet",
+      "preferred": true,
+      "guidance": "brief",
+      "efforts": ["low", "medium", "high", "xhigh"],
+      "input_usd_per_million": 2,
+      "output_usd_per_million": 10,
+      "verified_on": "2026-12-21",
+      "source": "https://platform.claude.com/docs/en/models/sonnet-5-6/overview"
+    },
+    {
+      "id": "claude-opus-5-6",
+      "provider": "anthropic",
+      "family": "opus",
+      "preferred": true,
+      "guidance": "brief",
+      "efforts": ["low", "medium", "high", "xhigh"],
+      "input_usd_per_million": 4,
+      "output_usd_per_million": 20,
+      "verified_on": "2026-12-21",
+      "source": "https://platform.claude.com/docs/en/models/opus-5-6/overview"
+    },
+    {
       "id": "claude-fable-5-2",
       "provider": "anthropic",
       "family": "fable",

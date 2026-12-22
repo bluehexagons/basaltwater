@@ -111,6 +111,19 @@ class AgentContextDefaultsTests(unittest.TestCase):
         configure_agent_context_defaults(self.config(install_claude=True))
         self.assertEqual(path.read_bytes(), previous)
 
+    def test_claude_refresh_adds_56_windows_to_existing_managed_policy(self):
+        config = self.config(install_claude=True)
+        previous = context._defaults("claude")
+        for model in ("claude-sonnet-5-6", "claude-opus-5-6"):
+            del previous["modelSettings"][model]
+        with patch.object(context, "CLAUDE_CONTEXT_DEFAULTS", previous):
+            configure_agent_context_defaults(config)
+        configure_agent_context_defaults(config)
+        value = json.loads((self.home / ".claude/settings.json").read_text())
+        for model in ("claude-sonnet-5-6", "claude-opus-5-6"):
+            self.assertEqual(value["modelSettings"][model]["autoCompactWindow"], 200_000)
+        self.assertEqual(value["env"]["CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"], "80")
+
     def test_existing_claude_context_policy_is_not_changed_by_adding_other_defaults(self):
         for value in (
             {"autoCompactWindow": 800_000},
