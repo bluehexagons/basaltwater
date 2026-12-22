@@ -74,20 +74,21 @@ def configured_panel_features() -> PanelFeatures:
     return features
 
 
-def approval_navigation() -> tuple:
+def approval_navigation(section: str = "approvals") -> tuple:
     items = list(panel_navigation(available=configured_panel_features().pages))
     index = next((index + 1 for index, item in enumerate(items) if item[0] == "/admin"), len(items))
-    items.insert(index, ("/approvals", "Privilege approvals", "admin"))
+    items[index:index] = [(f"/{key}", label, "admin" if key == section else None)
+                          for key, label in (("approvals", "Privilege approvals"), ("secrets", "Secrets"))]
     return tuple(items)
 
 
-def render_approval_page(content: str, *, title: str = "Privilege approvals") -> str:
+def render_approval_page(content: str, *, title: str = "Privilege approvals", section: str = "approvals") -> str:
     from common.service_tools.privilege_approval import REVIEW_STYLE
 
     return render_document(
         title=title, style=REVIEW_STYLE + STYLE,
         header='<header><p class="eyebrow">Host administration</p><h1>' + html.escape(title) + '</h1></header>',
         content=content,
-        navigation=approval_navigation(),
+        navigation=approval_navigation(section),
         footer='<footer><a href="/admin">Back to Admin controls</a></footer>',
     )

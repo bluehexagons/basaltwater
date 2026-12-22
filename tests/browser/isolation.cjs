@@ -46,11 +46,12 @@ const attacks = async ({ review }) => {
 };
 
 (async () => {
-  const { browser: name, url, review, password } = await next();
+  const { browser: name, url, review, page: kind, password } = await next();
   // Chromium otherwise refuses every worker behind this test's own certificate.
   const browser = await playwright[name].launch({ args: name === 'chromium' ? ['--ignore-certificate-errors'] : [] });
   const open = () => browser.newContext({ ignoreHTTPSErrors: true, httpCredentials: { username: 'operator', password } });
   const context = await open();
+  context.setDefaultTimeout(8000);
   try {
     // The owner has the review open already, so any cached copy exists.
     const owner = await context.newPage();
@@ -80,14 +81,30 @@ const attacks = async ({ review }) => {
     }
     report({ 'review loads through an earlier worker': seen.join(', ') });
 
-    // The owner still reviews and decides normally.
     await owner.goto(url + review);
-    await owner.getByRole('button', { name: 'Approve once' }).click();
-    const before = await owner.locator('.approval-state').innerText();
-    await owner.getByRole('checkbox', { name: 'I reviewed this request' }).check();
-    await owner.getByRole('button', { name: 'Approve once' }).click();
-    await owner.getByText('Status: approved').waitFor({ timeout: 5000 });
-    report({ 'button without the tick': before.includes('pending') ? 'ignored' : 'ACCEPTED', 'owner can decide': 'yes' });
+    if (kind === 'secrets') {
+      // The owner still reads, copies and adds secrets normally.
+      if (name === 'chromium') await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+      await owner.getByRole('button', { name: 'Show value' }).click();
+      const shown = await owner.locator('.secret-value').innerText();
+      await owner.getByRole('button', { name: 'Copy' }).click();
+      await owner.getByRole('button', { name: 'Copied' }).waitFor({ timeout: 5000 });
+      const [download] = await Promise.all([owner.waitForEvent('download'), owner.getByRole('button', { name: 'Download' }).click()]);
+      await owner.goto(url + '/secrets/new?kind=value');
+      await owner.getByRole('textbox', { name: /^Name/ }).fill('example/upload');
+      await owner.locator('input[type=file]').setInputFiles({ name: 'upload.bin', mimeType: 'application/octet-stream', buffer: Buffer.alloc(8000, 1) });
+      await owner.getByRole('button', { name: 'Save' }).click();
+      await owner.getByRole('heading', { name: 'example/upload' }).waitFor({ timeout: 5000 });
+      report({ 'owner can decide': shown === 'example-value' && download.suggestedFilename() === 'example-token' ? 'yes' : 'no' });
+    } else {
+      // The owner still reviews and decides normally.
+      await owner.getByRole('button', { name: 'Approve once' }).click();
+      const before = await owner.locator('.approval-state').innerText();
+      await owner.getByRole('checkbox', { name: 'I reviewed this request' }).check();
+      await owner.getByRole('button', { name: 'Approve once' }).click();
+      await owner.getByText('Status: approved').waitFor({ timeout: 5000 });
+      report({ 'button without the tick': before.includes('pending') ? 'ignored' : 'ACCEPTED', 'owner can decide': 'yes' });
+    }
   } finally { await browser.close(); }
   process.exit(0);
 })().catch(error => { console.error(error); process.exit(1); });

@@ -62,7 +62,7 @@ def protected_path(path: str, *, directory: bool = False) -> None:
 
 def validate_policy(value: object) -> dict:
     required = {"version", "machine", "origin", "requester_uid", "ttl_seconds", "services", "reboot"}
-    optional = {"commands", "max_review_seconds", "max_runtime_seconds", "scripts", "software"}
+    optional = {"commands", "max_review_seconds", "max_runtime_seconds", "scripts", "secrets", "software"}
     if not isinstance(value, dict) or not required <= value.keys() <= required | optional:
         raise ValueError("Invalid broker policy fields")
     if type(value["version"]) is not int or value["version"] != 1:
@@ -114,6 +114,8 @@ def validate_policy(value: object) -> dict:
         raise ValueError("Software installations may only be denied or individually approved")
     if value.get("scripts", "approve") not in ("approve", "deny"):
         raise ValueError("Scripts may only be denied or individually approved")
+    if value.get("secrets", "approve") not in ("approve", "deny"):
+        raise ValueError("Secrets may only be denied or individually approved")
     return value
 
 

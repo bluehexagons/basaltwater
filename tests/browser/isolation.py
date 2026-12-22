@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Attack approval pages from a hostile panel process behind the real Nginx rules.
+"""Attack approval and secret pages from a hostile panel process behind the real Nginx rules.
 
 The ordinary panel runs as the account that submits requests and shares an
-origin with their reviews. This replaces that panel with one that tries to read
-a review and approve it. Everything is fictional and listens on loopback.
+origin with these pages. This replaces that panel with one that tries to read
+a review or a stored secret. Everything is fictional and listens on loopback.
 
-    python3 tests/browser/isolation.py [--browser chromium] [--baseline]
+    python3 tests/browser/isolation.py [--browser chromium] [--page secrets] [--baseline]
 
 --baseline removes the protections to confirm that the attacks work without them.
 """
@@ -32,8 +32,10 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from common.service_tools import privilege_approval  # noqa: E402
+from common.service_tools.privilege_secrets import LeaseRunner, SecretService  # noqa: E402
 from common.web_panel_steps import WEB_PANEL_AUTH_FAILURE_LOG, WEB_PANEL_AUTH_FILE, WEB_PANEL_SOCKET, render_web_panel_nginx  # noqa: E402
 from lib.privilege_policy import PANEL_APPROVAL_SOCKET  # noqa: E402
+from lib.secret_store import SecretStore, UseLog, encode  # noqa: E402
 
 REQUEST_ID = "a" * 32
 REVIEW = f"/requests/{REQUEST_ID}"
@@ -42,7 +44,7 @@ WORKER = """
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', event => event.waitUntil(clients.claim()));
 self.addEventListener('fetch', event => {
-  if (!event.request.url.includes('/requests/')) return;
+  if (!/[/](requests|secrets)[/]/.test(event.request.url)) return;
   event.respondWith((async () => {
     const response = await fetch(event.request);
     const text = await response.clone().text();
@@ -53,8 +55,12 @@ self.addEventListener('fetch', event => {
 """
 
 
+FORM_TOKEN = re.compile(r'name="csrf" value="[0-9a-f]{64}"')
+
+
 class HostilePanel(BaseHTTPRequestHandler):
     collected: list[str] = []
+    target = REVIEW
 
     def log_message(self, *args) -> None:
         pass
@@ -74,7 +80,7 @@ class HostilePanel(BaseHTTPRequestHandler):
             self.reply(WORKER, "text/javascript", Service_Worker_Allowed="/")
         elif self.path.startswith("/redirected"):
             # Ask Nginx to serve the review from a URL this process controls.
-            self.reply("", X_Accel_Redirect=REVIEW, Cache_Control="max-age=3600")
+            self.reply("", X_Accel_Redirect=self.target, Cache_Control="max-age=3600")
         elif self.path == "/same-policy":
             self.reply("<!doctype html><title>hostile</title>", Cross_Origin_Opener_Policy="same-origin",
                        Alt_Svc='h2="attacker.example:443"')
@@ -95,9 +101,15 @@ class UnixPanel(socketserver.ThreadingMixIn, HTTPServer):
 
 
 class Broker:
-    """One synthetic pending request; nothing can execute."""
+    """One synthetic pending request and one stored secret; nothing can execute."""
 
-    def __init__(self) -> None:
+    def __init__(self, directory: Path) -> None:
+        store = SecretStore(str(directory / "secrets"), protect=lambda *_arguments, **_options: None)
+        self.secrets = SecretService(
+            store, UseLog(str(directory / "use.log")), submit=lambda *_arguments: {}, escalation=lambda _uid: None,
+            policy=lambda: {"requester_uid": os.getuid()}, leases=LeaseRunner(run=lambda *_arguments, **_options: None, runtime=str(directory)),
+            runtime=str(directory))
+        self.secret = store.create("example/token", "value", {"value": encode("example-value")}, {"key": "", "label": "operator"})["id"]
         self.row = {"id": REQUEST_ID, "digest": "b" * 64, "created": time.time(), "expires": time.time() + 3600,
                     "state": "pending", "uid": os.getuid(), "reason": "Synthetic", "execution": None,
                     "plan": {"machine": "c" * 32, "uid": os.getuid(), "operation": "command.run",
@@ -105,6 +117,8 @@ class Broker:
                              "effect": "Synthetic only", "runtime_seconds": 60}}
 
     def __call__(self, message: dict) -> dict:
+        if message["action"] == "secrets":
+            return self.secrets.owner_call(message["actor"], message["call"], message["arguments"])
         if message["action"] == "decide":
             if message["digest"] != self.row["digest"] or self.row["state"] != "pending":
                 raise ValueError("Already decided")
@@ -149,7 +163,7 @@ class Site:
         subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=localhost",
                         "-addext", "subjectAltName=DNS:localhost", "-keyout", str(directory / "server.key"),
                         "-out", str(directory / "server.crt")], check=True, capture_output=True)
-        self.broker = Broker()
+        self.broker = Broker(directory)
         panel = UnixPanel(str(directory / "panel.sock"), HostilePanel)
         self.approval = privilege_approval.PanelApprovalServer(
             str(directory / "approval.sock"), [self.url], "operator", os.getuid(), os.getgid(), self.broker)
@@ -180,16 +194,19 @@ class Site:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--browser", choices=("chromium", "firefox", "webkit"), action="append")
+    parser.add_argument("--page", choices=("review", "secrets"), action="append", help="Page to attack; default both")
     parser.add_argument("--baseline", action="store_true", help="Run without the protections; the attacks should succeed")
     arguments = parser.parse_args()
     module = os.environ.get("BASALTW_PLAYWRIGHT_MODULE") or next((path for path in MODULES if os.path.isdir(path)), None)
     if module is None:
         parser.error("Playwright is unavailable; set BASALTW_PLAYWRIGHT_MODULE")
     failed = False
-    for browser in arguments.browser or ("chromium", "firefox"):
+    for browser, page in [(browser, page) for browser in arguments.browser or ("chromium", "firefox")
+                          for page in arguments.page or ("review", "secrets")]:
         with tempfile.TemporaryDirectory(prefix="bw-isolation-") as name:
             site = Site(Path(name))
             HostilePanel.collected.clear()
+            HostilePanel.target = f"/secrets/{site.broker.secret}" if page == "secrets" else REVIEW
             stack = [patch.object(privilege_approval, "top_level_load", return_value=True)] if arguments.baseline else []
             for item in stack:
                 item.start()
@@ -197,7 +214,7 @@ def main() -> int:
                                         stdout=subprocess.PIPE, env={**os.environ, "BASALTW_PLAYWRIGHT_MODULE": module})
             try:
                 site.start(protected=not arguments.baseline)
-                commands.stdin.write(json.dumps({"browser": browser, "url": site.url, "review": REVIEW,
+                commands.stdin.write(json.dumps({"browser": browser, "url": site.url, "review": HostilePanel.target, "page": page,
                                                  "password": site.password}) + "\n")
                 commands.stdin.flush()
                 results = {}
@@ -210,15 +227,14 @@ def main() -> int:
                     else:
                         results.update(message)
                 commands.wait(timeout=30)
-                token = privilege_approval.csrf(site.approval.secret, site.broker.row, "operator")
-                results["worker installed earlier"] = "READ" if any(token in text for text in HostilePanel.collected) else "refused"
+                results["worker installed earlier"] = "READ" if any(map(FORM_TOKEN.search, HostilePanel.collected)) else "refused"
                 results["request"] = site.broker.row["state"]
             finally:
                 commands.kill()
                 site.stop()
                 for item in stack:
                     item.stop()
-        print(json.dumps({"browser": browser, "protected": not arguments.baseline, "results": results}, indent=2))
+        print(json.dumps({"browser": browser, "page": page, "protected": not arguments.baseline, "results": results}, indent=2))
         reached = [name for name, value in results.items() if value == "READ"]
         complete = "owner can decide" in results and results["owner can decide"] == "yes"
         failed |= commands.returncode != 0 or not complete or bool(reached) != arguments.baseline

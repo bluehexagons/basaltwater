@@ -72,7 +72,7 @@ NAVIGATION_ICONS = {
     "Desktop": "web-services", "Console": "diagnostics",
     "Web services": "web-services", "System audit log": "security",
     "Notifications": "notifications", "Access": "access", "Sign in": "access", "Admin controls": "admin",
-    "Git & credentials": "access",
+    "Git & credentials": "access", "Privilege approvals": "security", "Secrets": "access",
     "Shares & Data": "storage",
     "Publishing": "export",
     "Maintenance agent": "maintenance", "Agent inbox": "notifications",

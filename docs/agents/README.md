@@ -20,7 +20,7 @@ For commands use the [CLI index](../reference/README.md).
 - [VMs](agentic-vms.md) · [Profiles](../reference/machine-types.md) · [Workstations](../workstations/README.md)
 - [T3](t3-code.md) · [Browser automation](browser-automation.md) · [Skills](agent-skills.md)
 - [Security](agent-security.md) · [Login](agent-authentication.md) · [Credentials](credentials.md) · [Git](git-access.md)
-- [Privilege requests](privilege-approvals.md) · [Broker](privilege-broker-reference.md)
+- [Privilege requests](privilege-approvals.md) · [Stored secrets](secrets.md) · [Broker](privilege-broker-reference.md)
 - [Storage](storage-cleanup.md) · [Sessions](session-retention.md) · [Operations](../operations/README.md)
 
 ## Day-two checks

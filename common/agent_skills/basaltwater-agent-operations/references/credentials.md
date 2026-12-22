@@ -85,4 +85,4 @@ arguments. Do not copy it into chat, prompts, evidence, or source control.
 Check the returned status. Declined, cancelled or timed-out input provides
 no credential. Use a new request ID for an authorized retry. Check the live
 schema for supported delivery methods and expiry. Keep temporary paths out of
-durable prompts. Arrange account-owned credentials for unattended work.
+durable prompts. To avoid asking again, [save the file](secrets.md#save-what-you-create). Arrange account-owned credentials for unattended work.

@@ -43,8 +43,9 @@ def exchange(message: dict, path: str = REQUEST_SOCKET, *, timeout: float | None
     if len(data) > MAX_MESSAGE:
         raise ValueError("Request exceeds size limit")
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
-        planning = message.get("operation") == "software.install" or message.get("action") == "software-claim"
-        connection.settimeout(timeout if timeout is not None else 55 if planning else 5)
+        # Planning an installation or starting a key agent takes longer than reading state.
+        slow = message.get("operation") == "software.install" or message.get("action") in {"software-claim", "secrets"}
+        connection.settimeout(timeout if timeout is not None else 55 if slow else 5)
         try:
             connection.connect(path)
         except (FileNotFoundError, ConnectionRefusedError) as exc:
@@ -65,9 +66,12 @@ def exchange(message: dict, path: str = REQUEST_SOCKET, *, timeout: float | None
     if response.get("ok") is False:
         error = response.get("error")
         detail = error if isinstance(error, str) and error else "Broker returned an invalid error response"
-        if (message.get("action") in {"request", "stop", "log", "cancel"} and response.get("code") == "request_rejected"
+        if (message.get("action") in {"request", "stop", "log", "cancel", "secrets"} and response.get("code") == "request_rejected"
                 and set(response) == {"ok", "code", "error"} and isinstance(error, str) and error):
             raise PrivilegeRequestRejected(error)
+        if message.get("action") == "secrets":
+            raise PrivilegeRequestUnconfirmed("The broker did not complete this call. If this machine was set up before Basaltwater "
+                                              "had a secret store, its owner needs to rerun setup")
         raise PrivilegeRequestUnconfirmed("Broker did not confirm request acceptance: " + detail)
     if response.get("ok") is not True or not isinstance(response.get("result"), dict):
         raise PrivilegeRequestUnconfirmed("Invalid broker result; request acceptance is unknown")

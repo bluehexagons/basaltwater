@@ -3,13 +3,16 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import asdict
+import errno
 import fcntl
 from importlib import import_module
 import json
 import os
 import pwd
 import secrets
+import signal
 import socket
 import socketserver
 import sqlite3
@@ -38,7 +41,11 @@ from lib.privilege_execution import (
     STOP_GRACE_SECONDS, ExecutionResult,
     command_executor_argv, sanitize_log_text, validate_runtime,
 )
+from lib.privilege_escalation import root_path
 from lib.privilege_jobs import JobStore, utf8_prefix
+from lib.process_holder import Holder, identify, running_keys
+from lib.secret_store import SecretError, SecretStore, UseLog
+from common.service_tools.privilege_secrets import OPERATIONS as SECRET_OPERATIONS, LeaseRunner, SecretService
 
 if TYPE_CHECKING:
     from common.service_tools.admin_job import availability as admin_availability, job_status
@@ -90,6 +97,10 @@ JOB_RESULT_GRACE_SECONDS = 600
 JOB_LAUNCH_GRACE_SECONDS = 30
 JOB_UNIT_CHECK_SECONDS = 10
 LOG_CHUNK_BYTES = 8192
+_SECRET_SQL = ",".join(repr(operation) for operation in sorted(SECRET_OPERATIONS))
+# Secret requests settle into the use log, so the shared database need not keep them.
+SECRET_REQUEST_RETENTION_SECONDS = 90 * 86400
+SO_PEERPIDFD = 77
 
 
 class BrokerRequestRejected(ValueError):
@@ -166,12 +177,14 @@ class Broker:
     jobs that continue independently; the broker polls their recorded result.
     """
 
-    def __init__(self, database: str, policy_loader=load_policy, runner=execute, jobs: JobStore | None = None):
+    def __init__(self, database: str, policy_loader=load_policy, runner=execute, jobs: JobStore | None = None,
+                 secret_service: Callable[[Broker], SecretService] | None = None):
         self.policy_loader = policy_loader
         self.runner = runner
         self.jobs = JobStore(os.path.join(os.path.dirname(database), "jobs")) if jobs is None else jobs
         self._unit_checks: dict[str, float] = {}
         self.lock = threading.RLock()
+        self.secrets = secret_service(self) if secret_service else None
         self.registrations = _lazy("headscale_portal").TransientRegistrations()
         self.db = sqlite3.connect(database, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
@@ -256,15 +269,18 @@ class Broker:
                 if uid != policy["requester_uid"]:
                     raise PermissionError("Account is not authorized to request privileges")
                 # Check durable admission limits before invoking a package planner.
-                count = self.db.execute("SELECT count(*) FROM requests WHERE uid=? AND created>?",
+                # Secret requests are counted apart, so neither kind blocks the other.
+                same_kind = f"json_extract(plan,'$.operation') {'' if operation in SECRET_OPERATIONS else 'NOT '}IN ({_SECRET_SQL})"
+                count = self.db.execute(f"SELECT count(*) FROM requests WHERE uid=? AND created>? AND {same_kind}",
                                         (uid, time.time() - 3600)).fetchone()[0]
-                pending = self.db.execute("SELECT count(*) FROM requests WHERE state IN ('pending','approved','awaiting_controller','saving','ready')").fetchone()[0]
+                pending = self.db.execute("SELECT count(*) FROM requests WHERE state IN ('pending','approved','awaiting_controller','saving','ready') "
+                                          f"AND {same_kind}").fetchone()[0]
                 if count >= 30 or pending >= 8:
                     raise ValueError("Request quota reached; wait before submitting more requests")
                 ttl = policy["ttl_seconds"] if review_seconds is None else review_seconds
                 if type(ttl) is not int or not 30 <= ttl <= policy.get("max_review_seconds", policy["ttl_seconds"]):
                     raise ValueError("Requested review window exceeds policy or is shorter than 30 seconds")
-                plan = operation_plan(policy, uid, operation, parameters)
+                plan = self._plan(policy, uid, operation, parameters)
                 if operation == "headscale.admin" and parameters["action"] == "register" and parameters["token"] not in self.registrations.entries:
                     raise ValueError("Registration input unavailable")
                 if operation == "headscale.admin" and parameters["action"] == "register":
@@ -310,6 +326,22 @@ class Broker:
             result = self._get(request_id)
             result["review_url"] = policy["origin"] + "/requests/" + request_id
             return result
+
+    def _plan(self, policy: dict, uid: int, operation: str, parameters: dict) -> dict:
+        if operation in SECRET_OPERATIONS and self.secrets is not None:
+            return self.secrets.plan(policy, uid, operation, parameters)
+        return operation_plan(policy, uid, operation, parameters)
+
+    def _still_valid(self, request: dict) -> bool:
+        """Rebuild an approved plan; a secret plan instead names the exact revisions it showed."""
+        plan = request["plan"]
+        try:
+            policy = self.policy_loader()
+            if plan["operation"] in SECRET_OPERATIONS:
+                return self.secrets is not None and plan["policy_digest"] == digest(policy) and self.secrets.unchanged(plan)
+            return plan == operation_plan(policy, request["uid"], plan["operation"], plan["parameters"])
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return False
 
     def _unconfirmed_job(self, request_id: str, plan: dict) -> dict:
         now = time.time()
@@ -480,14 +512,10 @@ class Broker:
             if row is None:
                 return False
             request = self._get(row["id"])
-            try:
-                policy = self.policy_loader()
-                plan = operation_plan(policy, request["uid"], request["plan"]["operation"], request["plan"]["parameters"])
-                valid = plan == request["plan"]
-            except (OSError, ValueError, subprocess.SubprocessError):
-                valid = False
-            if not valid:
-                self._transition(request["id"], "invalidated", "policy-change")
+            plan = request["plan"]
+            if not self._still_valid(request):
+                self._transition(request["id"], "invalidated",
+                                 "secret-change" if plan["operation"] in SECRET_OPERATIONS else "policy-change")
                 return True
             if plan["operation"] == "software.install" and plan["parameters"]["scope"] == "saved" and not request["saved_for_rebuild"]:
                 self._transition(request["id"], "awaiting_controller", request["actor"])
@@ -517,6 +545,13 @@ class Broker:
                 _lazy("headscale_portal").native(action, parameters,
                                                  expected_endpoint=request["plan"]["headscale_endpoint"])
                 result = ExecutionResult("succeeded", exit_code=0)
+            elif request["plan"]["operation"] in SECRET_OPERATIONS:
+                try:
+                    with self.lock:
+                        self.secrets.apply(request)
+                    result = ExecutionResult("succeeded")
+                except SecretError as exc:
+                    result = ExecutionResult("failed", failure=str(exc))
             else:
                 result = self.runner(request["plan"])
             if not isinstance(result, ExecutionResult) or result.state not in {"succeeded", "failed", "uncertain", "dispatched"}:
@@ -586,6 +621,11 @@ class Broker:
         with self.lock, self.db:
             keep = {row["id"] for row in self.db.execute(
                 "SELECT id FROM requests WHERE state IN ('approved','executing','running','stopping')")}
+            settled = ("SELECT id FROM requests WHERE created<? AND state NOT IN "
+                       f"({','.join(repr(state) for state in ACTIVE_STATES)}) AND json_extract(plan,'$.operation') IN ({_SECRET_SQL})")
+            oldest = (time.time() - SECRET_REQUEST_RETENTION_SECONDS,)
+            self.db.execute(f"DELETE FROM events WHERE request_id IN ({settled})", oldest)
+            self.db.execute(f"DELETE FROM requests WHERE id IN ({settled})", oldest)
         self.jobs.prune(keep)
 
     def monitor_jobs(self) -> None:
@@ -596,6 +636,12 @@ class Broker:
                 self.poll_jobs()
             except (OSError, ValueError, sqlite3.Error):
                 print("Privileged job polling unavailable", file=sys.stderr)
+            if self.secrets is not None:
+                try:
+                    with self.lock:
+                        self.secrets.tick()
+                except (OSError, ValueError, subprocess.SubprocessError):
+                    print("Secret store maintenance unavailable", file=sys.stderr)
             if time.monotonic() >= next_prune:
                 try:
                     self.prune_jobs()
@@ -647,10 +693,38 @@ class Broker:
                 raise ValueError("The reviewed action changed; inspect the pending request")
             return self.decide(request["id"], request["digest"], True, actor)
 
-    def dispatch(self, message: object, uid: int, *, approval: bool = False) -> dict:
+    @staticmethod
+    def _target(plan: dict) -> str:
+        """Name what a request acts on, without its arguments."""
+        if plan["operation"] == "secret.archive":
+            return plan["secrets"][0]["name"] if len(plan["secrets"]) == 1 else f"{len(plan['secrets'])} secrets"
+        key = {"admin.run": "action", "software.install": "name", "service.restart": "unit", "script.run": "interpreter",
+               "secret.grant": "name"}.get(plan["operation"])
+        return plan["parameters"][key] if key else ""
+
+    def _secret_call(self, message: dict, uid: int, *, owner: bool, holder: Holder | None) -> dict:
+        """Route the store's calls. Its errors never contain a value, so callers can see them."""
+        if self.secrets is None:
+            raise BrokerRequestRejected("The secret store is unavailable")
+        if set(message) != {"action", "call", "arguments"} | ({"actor"} if owner else set()):
+            raise BrokerRequestRejected("Invalid secret request")
+        try:
+            with self.lock:
+                if owner:
+                    return self.secrets.owner_call(message["actor"], message["call"], message["arguments"])
+                if holder is None:
+                    raise BrokerPermissionRejected("The calling process could not be identified")
+                return self.secrets.requester_call(uid, holder, message["call"], message["arguments"])
+        except SecretError as exc:
+            raise BrokerRequestRejected(str(exc)) from exc
+
+    def dispatch(self, message: object, uid: int, *, approval: bool = False, holder: Callable[[], Holder | None] = lambda: None) -> dict:
         if not isinstance(message, dict):
             raise ValueError("Expected an object")
         action = message.get("action")
+        if action == "secrets":
+            owner = approval or uid == 0
+            return self._secret_call(message, uid, owner=owner, holder=None if owner else holder())
         if uid == 0 and not approval:
             return self.controller_request(message)
         if not approval and action in {"headscale-inspect", "headscale-register"}:
@@ -813,9 +887,7 @@ class Broker:
                 result["privilege_requests"] = []
                 for row in rows:
                     plan = json.loads(row["plan"])
-                    target = (plan["parameters"]["unit"] if plan["operation"] == "service.restart" else
-                              plan["parameters"]["action"] if plan["operation"] == "admin.run" else
-                              plan["parameters"]["interpreter"] if plan["operation"] == "script.run" else "")
+                    target = "" if plan["operation"] == "software.install" else self._target(plan)
                     execution = self._visible_execution(row["id"], row["state"], plan,
                                                         json.loads(row["execution"]) if row["execution"] else None, uid)
                     record = {"id": row["id"], "created": row["created"],
@@ -846,12 +918,8 @@ class Broker:
                 records = []
                 for row in rows[:REQUESTS_PER_PAGE]:
                     plan = json.loads(row["plan"])
-                    target = (plan["parameters"]["action"] if plan["operation"] == "admin.run" else
-                              plan["parameters"]["name"] if plan["operation"] == "software.install" else
-                              plan["parameters"]["unit"] if plan["operation"] == "service.restart" else
-                              plan["parameters"]["interpreter"] if plan["operation"] == "script.run" else "")
                     records.append({"id": row["id"], "uid": row["uid"], "created": row["created"],
-                                    "state": row["state"], "operation": plan["operation"], "target": target})
+                                    "state": row["state"], "operation": plan["operation"], "target": self._target(plan)})
                 running = self.db.execute("SELECT count(*) FROM requests WHERE state IN ('running','stopping')").fetchone()[0]
                 return {"requests": records, "page": page,
                         "more": page < MAX_REQUEST_PAGE and len(rows) > REQUESTS_PER_PAGE, "running_jobs": running}
@@ -868,6 +936,9 @@ class Broker:
                 raise PermissionError("Account is not authorized")
             return self.log(message["id"], message["offset"], None if approval else uid, end=message.get("end"))
         if not approval and action == "request" and set(message) - {"review_seconds"} == {"action", "operation", "parameters", "reason"}:
+            if message["operation"] in SECRET_OPERATIONS:
+                # Those plans name the calling thread, which only the broker may state.
+                raise BrokerRequestRejected("Request secrets with: basaltw agent secrets request")
             return self.request(uid, message["operation"], message["parameters"], message["reason"],
                                 review_seconds=message.get("review_seconds"))
         if approval and action == "decide" and set(message) == {"action", "id", "digest", "approve", "actor"}:
@@ -913,6 +984,27 @@ class Broker:
 
 
 class Handler(socketserver.StreamRequestHandler):
+    def holder(self) -> Holder | None:
+        """Identify the calling thread while a process descriptor proves its PID was not reused."""
+        try:
+            descriptor = self.request.getsockopt(socket.SOL_SOCKET, SO_PEERPIDFD)
+        except OSError as exc:
+            if exc.errno != errno.ENOPROTOOPT:
+                return None
+            # Kernels before 6.5 can only open it by number.
+            descriptor = None
+        pid = struct.unpack("3i", self.request.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[0]
+        try:
+            descriptor = os.pidfd_open(pid) if descriptor is None else descriptor
+            holder = identify(pid)
+            signal.pidfd_send_signal(descriptor, 0)
+            return holder
+        except (OSError, ValueError):
+            return None
+        finally:
+            if descriptor is not None:
+                os.close(descriptor)
+
     def handle(self) -> None:
         self.request.settimeout(3)
         try:
@@ -922,7 +1014,7 @@ class Handler(socketserver.StreamRequestHandler):
             raw = self.rfile.readline(MAX_MESSAGE + 1)
             if len(raw) > MAX_MESSAGE or not raw.endswith(b"\n"):
                 raise ValueError("Invalid message size or framing")
-            result = self.server.broker.dispatch(json.loads(raw), uid, approval=self.server.approval)
+            result = self.server.broker.dispatch(json.loads(raw), uid, approval=self.server.approval, holder=self.holder)
             response = {"ok": True, "result": result}
         except (BrokerRequestRejected, BrokerPermissionRejected) as exc:
             response = {"ok": False, "code": "request_rejected", "error": str(exc)}
@@ -935,6 +1027,21 @@ class Server(socketserver.UnixStreamServer):
     def handle_error(self, request, client_address) -> None:
         # Do not log request content or tracebacks from disconnected clients.
         print("Broker connection failed", file=sys.stderr)
+
+
+def open_secrets(broker: Broker) -> SecretService | None:
+    """Open the store. A damaged one must not take privilege approvals down with it."""
+    def run(command, **options):
+        return subprocess.run(command, text=True, timeout=10, stdin=subprocess.DEVNULL, env=ENVIRONMENT, cwd="/", **options)
+
+    try:
+        store = SecretStore()
+        return SecretService(store, UseLog(os.path.join(store.root, "use.log")), submit=broker.request,
+                             policy=broker.policy_loader, escalation=lambda uid: root_path(uid, run),
+                             alive=lambda: running_keys(broker.policy_loader()["requester_uid"]), leases=LeaseRunner())
+    except (OSError, ValueError) as exc:
+        print("The secret store is unavailable: " + type(exc).__name__, file=sys.stderr)
+        return None
 
 
 def main() -> None:
@@ -953,7 +1060,7 @@ def main() -> None:
     # Refuse two brokers, including manual invocations outside systemd.
     lock = open(DATABASE_PATH + ".lock", "a")
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    broker = Broker(DATABASE_PATH)
+    broker = Broker(DATABASE_PATH, secret_service=open_secrets)
     _lazy("prune_passwords")(clear=True)
     approver = pwd.getpwnam(WEB_USER)
     requester = pwd.getpwuid(policy["requester_uid"])

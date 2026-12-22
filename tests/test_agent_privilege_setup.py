@@ -206,7 +206,8 @@ class SetupTests(unittest.TestCase):
         units = render_units()
         broker = units["basaltwater-privilege-broker"]
         web = units["basaltwater-privilege-approval"]
-        self.assertIn("User=root", broker)
+        self.assertNotRegex(broker, r"(?m)^User=")
+        self.assertIn("LimitCORE=0", broker)
         self.assertIn("User=basaltwater-approval", web)
         self.assertIn("LoadCredential=auth:", web)
         self.assertNotIn("SupplementaryGroups", web)
@@ -315,6 +316,27 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(re.findall(r"proxy_hide_header (.+);", document), ["Cross-Origin-Opener-Policy", "Alt-Svc"])
         self.assertEqual(re.findall(r"proxy_ignore_headers (.+);", document), ["X-Accel-Redirect"])
         self.assertIn('add_header Cross-Origin-Opener-Policy "same-origin" always;', route)
+
+    def test_nginx_keeps_secret_pages_in_memory_behind_panel_auth(self):
+        from common.service_tools.privilege_approval_secrets import MAX_IMPORT_FORM_BYTES
+        from lib.privilege_policy import PANEL_APPROVAL_SOCKET
+
+        document = render_web_panel_nginx(["vm.example"], 443, approvals=True)
+        pattern = re.search(r'location ~ "(\^/secrets[^"]+)" \{', document)[1]
+        expression, identifier = re.compile(pattern), "a" * 32
+        for path in ("/secrets", "/secrets/new", "/secrets/import", "/secrets/export", "/secrets/groups", "/secrets/log",
+                     "/secrets/end", f"/secrets/{identifier}", f"/secrets/{identifier}/edit", f"/secrets/{identifier}/reveal"):
+            self.assertTrue(expression.search(path), path)
+        for path in ("/secrets/", "/secrets/other", "/secrets/short", f"/secrets/{identifier}/other", "/secretsx", "/x/secrets"):
+            self.assertFalse(expression.search(path), path)
+        route = document.split(pattern, 1)[1].split("\n    }", 1)[0]
+        for directive in (f"client_max_body_size {MAX_IMPORT_FORM_BYTES};", f"client_body_buffer_size {MAX_IMPORT_FORM_BYTES};",
+                          "client_body_in_file_only off;", "proxy_request_buffering off;", "proxy_buffering off;",
+                          "proxy_pass http://unix:" + PANEL_APPROVAL_SOCKET, "proxy_set_header X-Basaltwater-User $remote_user;",
+                          'proxy_set_header Authorization "";', 'add_header Cross-Origin-Opener-Policy "same-origin" always;'):
+            self.assertIn(directive, route)
+        self.assertNotIn("auth_basic off", route)
+        self.assertNotIn("/secrets", render_web_panel_nginx(["vm.example"], 443))
 
     @patch("common.privilege_broker_steps.run")
     def test_sudo_denial_output_is_authoritative(self, run):
@@ -493,7 +515,7 @@ class LifecycleTests(unittest.TestCase):
         functions = {"is_dry_run": Mock(return_value=False), "can_manage_system_services": Mock(return_value=True),
                      "is_vm": Mock(return_value=True), "protected_path": Mock(), "_approval_account": Mock(),
                      "run": self.run, "is_service_active": Mock(side_effect=lambda name: self.states[name]["ActiveState"] == "active"),
-                     "_https_ready": self.ready}
+                     "missing_packages": Mock(return_value=[]), "_https_ready": self.ready}
         for name, value in functions.items():
             self.stack.enter_context(patch.object(steps, name, value))
         self.stack.enter_context(patch("lib.unit_transaction.run", self.run))
@@ -531,7 +553,7 @@ class LifecycleTests(unittest.TestCase):
             raise failure
         if command[0] == "sudo":
             return self.run.return_value
-        if command == ["/usr/bin/python3", "-I", "-c", "import apt, apt_pkg"]:
+        if command == ["/usr/bin/python3", "-I", "-c", "import apt, apt_pkg"] or command[:3] == ["apt-get", "install", "-y"]:
             return SimpleNamespace(returncode=0)
         if command[:2] == ["systemd-analyze", "verify"]:
             return SimpleNamespace(returncode=0, stdout="", stderr="")
@@ -587,6 +609,14 @@ class LifecycleTests(unittest.TestCase):
         self.steps.configure_privilege_broker(self.config)
         self.assertEqual(json.loads(self.auth_path.read_text()), changed)
         self.assertTrue(self.polkit_path.read_text().startswith("// Managed"))
+
+    def test_missing_secret_store_programs_are_installed(self):
+        self.steps.configure_privilege_broker(self.config)
+        self.assertFalse(any(call.args[0][0] == "apt-get" for call in self.run.call_args_list))
+        self.steps.missing_packages.return_value = ["gpg"]
+        self.steps.configure_privilege_broker(self.config)
+        self.steps.missing_packages.assert_called_with(("gpg", "openssh-client"))
+        self.run.assert_any_call(["apt-get", "install", "-y", "gpg"])
 
     def test_integrated_install_needs_no_independent_password_vm_or_gateway(self):
         self.config = SetupConfig(host="vm.example", username="agent", system_type="server_lite",

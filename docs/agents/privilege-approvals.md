@@ -3,8 +3,9 @@
 The web panel installs the approval service by default. Open **Admin controls →
 Requests → Review all requests** to review, approve or deny exact
 actions using the panel login. Host administration, agent service prerequisites,
-Samba changes and storage operations share this queue. Nothing runs just because
-you open a review.
+Samba changes, storage operations and
+[access to stored secrets](secrets.md#approve-access) share this queue. Nothing
+runs just because you open a review.
 
 For common host maintenance, open **Admin controls → Host actions**, click the
 action row, review its effects, then approve once. Restart defaults to five

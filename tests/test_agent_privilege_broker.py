@@ -15,7 +15,7 @@ import tempfile
 import threading
 import unittest
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import ANY, Mock, patch
 
 from common.service_tools.privilege_broker import Broker, Handler, execute
 from lib import privilege_client
@@ -561,6 +561,8 @@ class SocketClientTests(unittest.TestCase):
         with self.assertRaises(PrivilegeRequestUnconfirmed) as result:
             self.exchange_response((canonical(legacy) + "\n").encode(), message)
         self.assertIn(legacy["error"], str(result.exception))
+        with self.assertRaisesRegex(PrivilegeRequestUnconfirmed, "rerun setup"):
+            self.exchange_response((canonical(legacy) + "\n").encode(), {"action": "secrets", "call": "find", "arguments": {}})
 
         for malformed in (b"not-json\n", b"[]\n", b'{"ok":true}\n',
                           b'{"ok":false,"code":"request_rejected"}\n'):
@@ -679,7 +681,7 @@ class TransportTests(unittest.TestCase):
             allowed_policy["services"]["demo.service"] = "allow"
             broker = Broker(os.path.join(directory, "accepted.db"), lambda: allowed_policy, Mock())
 
-            def persist_then_fail(message, uid, *, approval=False):
+            def persist_then_fail(message, uid, *, approval=False, holder=None):
                 broker.dispatch(message, uid, approval=approval)
                 raise sqlite3.OperationalError("response interrupted after persistence")
 
@@ -703,7 +705,7 @@ class TransportTests(unittest.TestCase):
                    "reason": "test", "approval": True, "uid": 0}
         response, dispatch = self.invoke(1000, (canonical(message) + "\n").encode())
         self.assertTrue(response["ok"])
-        dispatch.assert_called_once_with(message, 1000, approval=False)
+        dispatch.assert_called_once_with(message, 1000, approval=False, holder=ANY)
         # The strict dispatcher independently rejects these extra fields.
         with tempfile.TemporaryDirectory() as directory:
             broker = Broker(directory + "/state.db", policy, Mock())

@@ -129,9 +129,10 @@ in CI. When creating project instructions, document browser targets and the
 local intensive test command in its agent/contributor guidance; projects can
 explicitly choose another CI policy when their needs justify it.
 
-After changing approval routes, their headers or the panel's Nginx rules, run
-`python3 tests/browser/isolation.py`. It needs Nginx, Node and the managed
-Playwright browsers, and [attacks a review from a hostile panel](../privilege-broker-policy.md#trust-boundaries).
+After changing approval or Secrets routes, their headers or the panel's Nginx
+rules, run `python3 tests/browser/isolation.py` and again with `--page secrets`.
+It needs Nginx, Node and the managed Playwright browsers, and
+[attacks these pages from a hostile panel](../privilege-broker-policy.md#trust-boundaries).
 
 For interactive panel edits, run `make panel-dev` in the activated environment.
 It serves the production handlers on loopback with sample scenarios, simulated

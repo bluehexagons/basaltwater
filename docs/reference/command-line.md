@@ -88,6 +88,10 @@ basaltw credentials set <username> [password] --service SERVICE --destination DE
 basaltw credentials list
 basaltw credentials remove <username> --service SERVICE --destination DESTINATION
 basaltw credentials migrate <username> --service SERVICE --destination DESTINATION
+basaltw secrets list HOST [WORD ...] [--group NAME] [--archived] [--json]
+basaltw secrets set HOST NAME [--kind KIND] [--file PATH | --generate] [options]
+basaltw secrets import HOST FILE [--prefix PREFIX] [--group NAME] [--level LEVEL] [--replace] [options]
+basaltw secrets export HOST --output PATH [--group NAME] [--csv] [options]
 basaltw completions [options]
 basaltw python-tools [options]
 basaltw bootstrap [options]
@@ -141,6 +145,7 @@ basaltw agent auth set HOST USER --tool TOOL --file PATH
 basaltw agent auth status HOST USER [--tool TOOL]
 basaltw agent auth login HOST USER [--open-browser] [--method subscription|api-key]
 basaltw agent privilege <request|status|wait|password-hash> ...
+basaltw agent secrets <find|show|save|edit|get|exec|request|grants|release|archive|restore|cleanup|certify> ...
 basaltw agent web pair HOST USER [-k PATH]
 basaltw agent workspace <create|adopt|group|list|status|remove> ...
 basaltw agent models <init|recommend|record|report> ...

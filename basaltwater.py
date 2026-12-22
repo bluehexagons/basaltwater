@@ -80,6 +80,8 @@ _LAZY_IMPORTS: dict[str, tuple[str, str | None]] = {
     "run_gogs_command": ("lib.gogs_cli", "run_gogs_command"),
     "add_homebox_subparser": ("lib.homebox_cli", "add_homebox_subparser"),
     "run_homebox_command": ("lib.homebox_cli", "run_homebox_command"),
+    "add_secret_control_parser": ("lib.secret_control", "add_secret_control_parser"),
+    "run_secret_control_command": ("lib.secret_control", "run_secret_control_command"),
     "add_headscale_parser": ("lib.headscale_cli", "add_headscale_parser"),
     "run_headscale_command": ("lib.headscale_cli", "run_headscale_command"),
     "resolve_cli_selection": ("lib.headscale_selection", "resolve_cli_selection"),
@@ -954,6 +956,7 @@ def create_basaltwater_parser(*, _command: str | None = None) -> Tuple[argparse.
     subparsers.add_parser("channel", help="Show or switch the installed source channel", _loader=_add_channel_parser)
     subparsers.add_parser("refresh", help="Upgrade basaltwater and repeat the last successful local Debian or CachyOS setup", _loader=_load_refresh)
     subparsers.add_parser("credentials", help="Manage workspace credentials", _loader=_add_credentials_parser)
+    subparsers.add_parser("secrets", help="Manage secrets stored on a host with the privilege broker", _loader="add_secret_control_parser")
     subparsers.add_parser("network", help="Manage generic network inventory profiles", _loader="add_network_subparser")
     subparsers.add_parser("batch", help="Summarize a sequence of commands", _loader="add_batch_subparser")
     subparsers.add_parser("local", help="Maintain local Debian or inspect CachyOS desktop prerequisites", _loader="add_local_subparser")
@@ -3154,6 +3157,8 @@ def _dispatch_command(args: argparse.Namespace, parser: argparse.ArgumentParser)
         except (ValueError, OSError, ResourceBusyError, ResourceLockSafetyError) as exc:
             print(f"Error: {exc}")
             return 1
+    elif args.command == "secrets":
+        return _resolve_attr("run_secret_control_command")(args)
     elif args.command == "headscale-admin":
         return _resolve_attr("run_headscale_admin_command")(args)
     elif args.command == "headscale-client":

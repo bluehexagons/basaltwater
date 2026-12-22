@@ -22,11 +22,12 @@ from lib.atomic_io import remove_file_durable, write_json_atomic, write_text_ato
 from lib.machine_state import can_manage_system_services, is_vm
 from lib.operation_state import OperationStateStore
 from lib.privilege_auth import validate_auth
+from lib.privilege_escalation import has_sudo_grants
 from lib.privilege_policy import (
     CONFIG_DIR, DEFAULT_REQUEST_TTL_SECONDS, MAX_REQUEST_TTL_SECONDS, PANEL_APPROVAL_SOCKET, POLICY_PATH, WEB_USER, load_policy, protected_path, validate_policy,
 )
 from lib.privilege_setup import approval_origin, broker_enabled, integrated_approvals, privilege_broker_origin, validate_broker_settings
-from lib.remote_utils import is_dry_run, is_service_active, run
+from lib.remote_utils import is_dry_run, is_service_active, missing_packages, run
 from lib.setup_directories import directory_fd
 from lib.software_requests import SOFTWARE_PROFILES
 from lib.unit_transaction import disable_unit_links, inspect_unit_state, snapshot_unit_file
@@ -100,6 +101,7 @@ ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectControlGroups=true
 RestrictSUIDSGID=true
+LimitCORE=0
 LockPersonality=true
 UMask=0077
 MemoryMax=192M
@@ -113,7 +115,7 @@ RestartSec=5
 Description=basaltwater agent privilege broker
 After=network.target
 [Service]
-User=root
+# Runs as root. With User=root, systemd would drop CAP_SETUID, which sudo needs to list grants.
 RuntimeDirectory={BROKER}
 RuntimeDirectoryMode=0755
 StateDirectory={BROKER} basaltwater-root-locks
@@ -373,15 +375,7 @@ def _https_ready(origin: str, certificate: str) -> bool:
 
 
 def _requester_has_sudo_grants(username: str) -> bool:
-    """Return whether sudo explicitly reports a requester grant."""
-    sudo = run(["sudo", "-n", "-l", "-U", username], capture_output=True, check=False)
-    output = "\n".join(part for part in (sudo.stdout, sudo.stderr) if part)
-    denial = rf"User\s+{re.escape(username)}\s+is not allowed to run sudo(?:\s|$)"
-    if re.search(denial, output):
-        return False
-    if sudo.returncode == 0:
-        return True
-    raise RuntimeError("Could not determine whether the brokered account has sudoers grants")
+    return has_sudo_grants(username, run)
 
 
 def configure_privilege_broker(config) -> None:
@@ -469,6 +463,9 @@ def _configure_privilege_broker(config, begin_changes) -> None:
         if run(check_apt, check=False).returncode:
             run(["apt-get", "install", "-y", "python3-apt"])
             run(check_apt)
+        # The secret store encrypts backups and serves SSH keys with these.
+        if missing := missing_packages(("gpg", "openssh-client")):
+            run(["apt-get", "install", "-y", *missing])
     # Every installed Python dependency is part of the privileged boundary.
     for directory in ("/opt/basaltwater/lib", "/opt/basaltwater/common", "/opt/basaltwater/plugins", "/opt/basaltwater/sync", "/opt/basaltwater/smb"):
         protected_path(directory, directory=True)

@@ -28,11 +28,17 @@ if __name__ == "__main__" and not __package__:
 from lib.privilege_auth import authenticate, validate_auth
 from lib.admin_actions import ADMIN_ACTIONS, action_spec
 from lib.data_actions import DATA_ACTIONS
-from lib.privilege_client import exchange
+from lib.privilege_client import PrivilegeRequestRejected, exchange
 from lib.privilege_execution import JOB_ACTIVE_STATES, JOB_OPERATIONS, MAX_REQUEST_PAGE
+from lib.secret_store import SecretError
 from lib.privilege_policy import APPROVAL_SOCKET, ID_PATTERN, PANEL_APPROVAL_SOCKET, canonical, load_policy
 from common.service_tools.web_panel_templates import render_favicon
 from common.service_tools.privilege_approval_admin import ADMIN_PREFIX, admin_action, approve_review, render_catalog, render_review
+from common.service_tools.privilege_approval_secrets import (
+    COPY_SCRIPT, PREFIX as SECRETS_PREFIX, SCRIPT_SOURCE, SECRETS_STYLE, REVEAL_SECONDS, Pages, Reply, body_limit, handles, parse_form,
+    render_secret_outcome, render_secret_review,
+)
+from common.service_tools.privilege_secrets import OPERATIONS as SECRET_OPERATIONS
 from common.service_tools.privilege_approval_jobs import (
     JOB_STYLE, LOG_REFRESH_SECONDS, collect_log, parse_log_query, render_job_review, render_job_status, render_log,
 )
@@ -57,12 +63,13 @@ border-radius:8px;text-decoration:none;min-height:44px}.approval-task span{color
 .approval-buttons button{min-height:44px}.approval-details{margin-top:24px}.approval-details summary{cursor:pointer;padding:12px 0}
 fieldset{border:1px solid #8798a5;border-radius:8px;padding:8px}legend{padding:0 8px}
 @media(max-width:600px){main{margin:0;padding:20px;border-radius:0}button{white-space:normal}.approval-buttons button{width:100%}}
-""" + JOB_STYLE
+""" + JOB_STYLE + SECRETS_STYLE
 
 CONFIRM_FIELD = "confirm"
 OPERATION_TITLES = {"software.install": "Install agent software", "command.run": "Run privileged command",
                     "script.run": "Run privileged script", "service.restart": "Restart service",
-                    "system.reboot": "Restart host"}
+                    "system.reboot": "Restart host", "secret.grant": "Allow use of secrets",
+                    "secret.archive": "Archive secrets"}
 ACTIVE_STATES = {"pending", "approved", "awaiting_controller", "saving", "ready", "executing", *JOB_ACTIVE_STATES}
 REQUEST_PAGES = {"", "log", "log.txt", "stop"}
 
@@ -148,6 +155,8 @@ def render_request(request: dict, token: str, *, integrated: bool = False, stop_
         content += ''.join('<li>' + escape(item["file"]) + '</li>' for item in targets) + '</ol></section>'
         if integrated:
             content += '<p><a href="/shares-data?view=scrubs#recovery-status">View recovery activity and worker results</a></p>'
+    elif plan["operation"] in SECRET_OPERATIONS:
+        content += render_secret_review(plan, request["reason"])
     elif plan["operation"] == "service.restart":
         content += '<dl class="approval-facts"><div><dt>Service</dt><dd>' + escape(plan["parameters"]["unit"]) + '</dd></div></dl>'
     elif plan["operation"] != "admin.run" and plan["parameters"]:
@@ -156,6 +165,8 @@ def render_request(request: dict, token: str, *, integrated: bool = False, stop_
         content += f'<p class="muted">Approve before {escape(expires)}.</p>'
     if plan["operation"] in JOB_OPERATIONS:
         content += render_job_status(request, stop_token)
+    elif plan["operation"] in SECRET_OPERATIONS:
+        content += render_secret_outcome(request)
     elif request.get("execution") and not (plan["operation"] == "data.run" and request["state"] == "dispatched"):
         execution = request["execution"]
         content += '<p>Exit code: ' + escape(execution["exit_code"]) + ' · ' + escape(execution["failure"] or
@@ -165,7 +176,7 @@ def render_request(request: dict, token: str, *, integrated: bool = False, stop_
                     f'<input type="hidden" name="csrf" value="{escape(token)}">'
                     f'<input type="hidden" name="digest" value="{escape(request["digest"])}">'
                     + confirmation("I reviewed this request") +
-                    '<button name="decision" value="approve">Approve once</button>'
+                    '<button name="decision" value="approve">' + ("Approve" if plan["operation"] in SECRET_OPERATIONS else "Approve once") + '</button>'
                     '<button name="decision" value="deny" formnovalidate>Deny</button></form>')
     else:
         content += f'<p><a href="/requests/{request["id"]}">Refresh request status</a>'
@@ -186,17 +197,17 @@ def render_request(request: dict, token: str, *, integrated: bool = False, stop_
     content += '<details class="approval-details"><summary>Technical details and request context</summary><dl>'
     content += ''.join(f'<dt>{escape(label)}</dt><dd>{escape(value)}</dd>' for label, value in fields)
     content += '</dl>'
-    if plan["operation"] not in JOB_OPERATIONS:
+    if plan["operation"] not in JOB_OPERATIONS | SECRET_OPERATIONS:
         content += '<p class="notice">Agent-provided explanation (untrusted): ' + escape(request["reason"]) + '</p>'
     content += '</details>'
     return approval_page(content, integrated=integrated, title=title)
 
 
-def approval_page(content: str, *, integrated: bool = False, title: str = "Privilege approvals") -> str:
+def approval_page(content: str, *, integrated: bool = False, title: str = "Privilege approvals", section: str = "approvals") -> str:
     if integrated:
         from common.service_tools.web_panel_approval import render_approval_page
 
-        return render_approval_page(content, title=title)
+        return render_approval_page(content, title=title, section=section)
     return page(content, title=title)
 
 
@@ -246,9 +257,9 @@ class ApprovalHandler(BaseHTTPRequestHandler):
         self.request.settimeout(5)
         super().setup()
 
-    def respond(self, status: int, content: str, *, challenge: bool = False, location: str | None = None,
-                content_type: str = "text/html; charset=utf-8", headers: tuple[tuple[str, str], ...] = ()):
-        payload = content.encode("utf-8")
+    def respond(self, status: int, content: str | bytes, *, challenge: bool = False, location: str | None = None,
+                content_type: str = "text/html; charset=utf-8", headers: tuple[tuple[str, str], ...] = (), script: str = ""):
+        payload = content if isinstance(content, bytes) else content.encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         for name, value in headers:
@@ -262,7 +273,7 @@ class ApprovalHandler(BaseHTTPRequestHandler):
         self.send_header("X-Frame-Options", "DENY")
         # Another page that opens this one must not keep a handle to it.
         self.send_header("Cross-Origin-Opener-Policy", "same-origin")
-        self.send_header("Content-Security-Policy", "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+        self.send_header("Content-Security-Policy", "default-src 'none'; " + (f"script-src {script}; " if script else "") + "img-src 'self'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
         self.send_header("Connection", "close")
         if challenge:
             self.send_header("WWW-Authenticate", 'Basic realm="basaltwater privilege approvals", charset="UTF-8"')
@@ -307,8 +318,8 @@ class ApprovalHandler(BaseHTTPRequestHandler):
             return False
         return True
 
-    def page(self, content: str, *, title: str = "Privilege approvals") -> str:
-        return approval_page(content, integrated=self.server.integrated, title=title)
+    def page(self, content: str, *, title: str = "Privilege approvals", section: str = "approvals") -> str:
+        return approval_page(content, integrated=self.server.integrated, title=title, section=section)
 
     def request_route(self) -> tuple[str, str, str]:
         """Split /requests/ID[/log|/log.txt|/stop][?query]; only the log view takes a query."""
@@ -318,6 +329,40 @@ class ApprovalHandler(BaseHTTPRequestHandler):
         if not ID_PATTERN.fullmatch(identifier) or page not in REQUEST_PAGES or query and page != "log":
             raise ValueError("Request not found")
         return identifier, page, query
+
+    def serve_secrets(self) -> None:
+        """Answer one Secrets page. Values are only ever in this response, never in its address or a log."""
+        try:
+            if not self.approval_origin.startswith("https://"):
+                raise PrivilegeRequestRejected("Secrets need HTTPS. Set the panel up with HTTPS to use this page")
+            pages = Pages(self.server, self.path)
+            reply = pages.post(self.read_form()) if self.command == "POST" else pages.get()
+        except (PrivilegeRequestRejected, SecretError) as exc:
+            reply = Reply(content=f'<p class="notice" role="alert">{html.escape(str(exc))}.</p><p><a href="{SECRETS_PREFIX}">All secrets</a></p>',
+                          status=409)
+        except (OSError, ValueError):
+            reply = Reply(content='<p class="notice" role="alert">This page is unavailable. Check the list before repeating a change.</p>'
+                          f'<p><a href="{SECRETS_PREFIX}">All secrets</a></p>', status=409)
+        if reply.location:
+            self.respond(303, "", location=reply.location)
+        elif reply.data is not None:
+            self.respond(200, reply.data, content_type="application/octet-stream",
+                         headers=(("Content-Disposition", f'attachment; filename="{reply.filename}"'),))
+        else:
+            headers = (("Refresh", f"{REVEAL_SECONDS}; url={reply.return_to}"),) if reply.return_to else ()
+            content = self.page(reply.content + (f"<script>{COPY_SCRIPT}</script>" if reply.script else ""), title=reply.title, section="secrets")
+            self.respond(reply.status, content, headers=headers, script=SCRIPT_SOURCE if reply.script else "")
+
+    def read_form(self) -> dict[str, bytes]:
+        types, lengths = self.headers.get_all("Content-Type") or [], self.headers.get_all("Content-Length") or []
+        if len(types) != 1 or len(lengths) != 1 or not lengths[0].isdigit() or self.headers.get_all("Transfer-Encoding") is not None:
+            raise ValueError("Invalid form")
+        if not 0 < int(lengths[0]) <= body_limit(self.path):
+            raise SecretError("That is larger than this page accepts")
+        body = self.rfile.read(int(lengths[0]))
+        if len(body) != int(lengths[0]) or self.headers.get_all("Origin") != [self.approval_origin]:
+            raise ValueError("Cross-origin or incomplete form")
+        return parse_form(types[0], body)
 
     def listing_page(self) -> int | None:
         """Return the list page number for the list path, or None for another path."""
@@ -338,6 +383,9 @@ class ApprovalHandler(BaseHTTPRequestHandler):
         if self.path == "/favicon.svg":
             self.respond(200, render_favicon(), content_type="image/svg+xml")
             return
+        if handles(self.path):
+            self.serve_secrets()
+            return
         headers: tuple[tuple[str, str], ...] = ()
         try:
             if self.path == "/approvals/admin":
@@ -348,7 +396,7 @@ class ApprovalHandler(BaseHTTPRequestHandler):
             elif (page_number := self.listing_page()) is not None:
                 listing = self.server.exchange({"action": "list", "page": page_number} if page_number else {"action": "list"})
                 content = self.page(('<p><a href="/admin">Host actions</a></p>' if self.server.integrated else
-                                     '<p><a href="/approvals/admin">Host actions</a></p>') +
+                                     f'<p><a href="/approvals/admin">Host actions</a> · <a href="{SECRETS_PREFIX}">Secrets</a></p>') +
                                     '<p>Review the exact action, effects and expiry before deciding. '
                                     'Approval permits one execution attempt.</p>'
                                     + render_queue(listing["requests"], page_number=page_number,
@@ -384,6 +432,9 @@ class ApprovalHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         if not self.authorized():
+            return
+        if handles(self.path):
+            self.serve_secrets()
             return
         request_id = None
         page = ""
@@ -451,6 +502,7 @@ class ApprovalServer(HTTPServer):
         self.secret = secrets.token_bytes(32)
         self.failures = deque(maxlen=20)
         self.admin_tickets = {}
+        self.secret_import = None  # One parsed file, awaiting confirmation.
         self.exchange = exchange_function or (lambda message: exchange(message, APPROVAL_SOCKET))
         super().__init__(address, ApprovalHandler)
 

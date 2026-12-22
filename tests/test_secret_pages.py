@@ -1,0 +1,270 @@
+"""Tests for the Secrets pages, from HTTP through a real broker object."""
+
+from __future__ import annotations
+
+import http.client
+import os
+import re
+import shutil
+import threading
+import unittest
+from urllib.parse import urlencode
+
+from common.service_tools.privilege_approval import ApprovalServer, approval_page, render_request
+from common.service_tools.privilege_approval_secrets import (
+    COPY_SCRIPT, MAX_FORM_BYTES, SCRIPT_SOURCE, body_limit, handles, parse_form,
+)
+from common.service_tools.privilege_broker import BrokerRequestRejected
+from lib.privilege_client import PrivilegeRequestRejected
+from lib.privilege_policy import canonical
+from lib.secret_formats import parse
+from lib.secret_store import decode, encode
+from tests.test_privilege_secrets import SecretCase
+
+ORIGIN = "https://vm.example:9443"
+
+
+class PageCase(SecretCase):
+    def setUp(self):
+        super().setUp()
+        self.messages = []
+        self.server = ApprovalServer(("127.0.0.1", 0), {"username": "owner"}, ORIGIN, self.exchange, integrated=True)
+        # Identify the proxy without the Unix socket that only Nginx can use.
+        self.server.integrated = False
+        self.server.auth = {"username": "owner"}
+        handler = type("Handler", (self.server.RequestHandlerClass,), {"authorized": self.authorize})
+        self.server.RequestHandlerClass = handler
+        thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+        thread.start()
+
+        def close():
+            self.server.shutdown()
+            self.server.server_close()
+            thread.join()
+
+        self.addCleanup(close)
+
+    @staticmethod
+    def authorize(handler) -> bool:
+        handler.approval_origin = handler.server.origin
+        return True
+
+    def exchange(self, message):
+        self.messages.append(message)
+        try:
+            return self.broker.dispatch(message, 990, approval=True)
+        except BrokerRequestRejected as exc:
+            raise PrivilegeRequestRejected(str(exc)) from exc
+
+    def fetch(self, path, *, body=None, content_type="application/x-www-form-urlencoded", origin=ORIGIN) -> tuple[int, dict, bytes]:
+        connection = http.client.HTTPConnection(*self.server.server_address, timeout=10)
+        try:
+            headers = {"Host": "vm.example:9443", **({"Origin": origin, "Content-Type": content_type} if body is not None else {})}
+            connection.request("GET" if body is None else "POST", path, body, headers)
+            response = connection.getresponse()
+            return response.status, dict(response.getheaders()), response.read()
+        finally:
+            connection.close()
+
+    def get(self, path, status=200) -> str:
+        code, _headers, body = self.fetch(path)
+        self.assertEqual(code, status, body[-600:])
+        return body.decode()
+
+    def token(self, page, action) -> str:
+        return re.search(rf'action="{re.escape(action)}"[^>]*><input type="hidden" name="csrf" value="([0-9a-f]+)"', self.get(page))[1]
+
+    def submit(self, page, action, fields=None, *, status=303, multipart=False, origin=ORIGIN) -> tuple[dict, str | bytes]:
+        fields = {"csrf": self.token(page, action), **(fields or {})}
+        if multipart:
+            boundary = "----exampleBoundary7"
+            parts = b"".join(b"--" + boundary.encode() + b'\r\nContent-Disposition: form-data; name="' + name.encode() + b'"'
+                             + (b'; filename="example"\r\nContent-Type: application/octet-stream' if isinstance(value, bytes) else b"")
+                             + b"\r\n\r\n" + (value if isinstance(value, bytes) else value.encode()) + b"\r\n" for name, value in fields.items())
+            body, content_type = parts + b"--" + boundary.encode() + b"--\r\n", f"multipart/form-data; boundary={boundary}"
+        else:
+            body, content_type = urlencode(fields).encode(), "application/x-www-form-urlencoded"
+        code, headers, data = self.fetch(action, body=body, content_type=content_type, origin=origin)
+        self.assertEqual(code, status, data[-900:])
+        return headers, data
+
+
+class SecretPageTests(PageCase):
+    def test_adding_showing_and_editing_a_login(self):
+        fields = {"kind": "login", "name": "example/login", "description": "Example <b>app</b>", "url": "https://app.example",
+                  "username": "admin", "password": "example-password", "totp": "GEZDGNBVGY3TQOJQ", "notes": "one\r\ntwo", "file": b"",
+                  "level": "", "group": "", "limit": "3600", "lifetime": "86400"}
+        headers, _data = self.submit("/secrets/new?kind=login", "/secrets/new", fields, multipart=True)
+        path = headers["Location"]
+        entry = self.store.named("example/login")
+        self.assertEqual(path, "/secrets/" + entry["id"])
+        self.assertEqual((entry["level"], entry["limit"], decode(entry["secret"]["notes"])), ("guarded", 3600, b"one\ntwo"))
+        for page in ("/secrets", path, path + "/edit", "/secrets/log", "/secrets?q=app"):
+            content = self.get(page)
+            self.assertNotIn("example-password", content)
+            self.assertNotIn("<b>app", content)
+        self.assertIn("&lt;b&gt;app", self.get(path))
+        headers, data = self.submit(path, path + "/reveal", status=200)
+        page = data.decode()
+        self.assertIn("example-password", page)
+        self.assertRegex(page, r'id="value-1-0">[0-9]{6}<')
+        self.assertIn(SCRIPT_SOURCE, headers["Content-Security-Policy"])
+        self.assertEqual(page.count("<script"), 1)
+        self.assertIn(f"<script>{COPY_SCRIPT}</script>", page)
+        self.assertEqual((headers["Cache-Control"], headers["Refresh"]), ("no-store", f"120; url={path}"))
+        edit = {"kind": "login", "revision": "1", "name": "example/renamed", "description": "", "url": "", "username": "admin", "password": "",
+                "remove_notes": "1", "level": "strict", "group": "", "limit": "", "lifetime": "keep"}
+        self.submit(path + "/edit", path + "/edit", edit, multipart=True)
+        entry = self.store.named("example/renamed")
+        self.assertEqual((entry["level"], sorted(entry["secret"]), entry["attributes"]), ("strict", ["password", "totp"], {"username": "admin"}))
+        self.assertIsNotNone(entry["expires"])
+        stale = self.submit(path + "/edit", path + "/edit", {**edit, "description": "Second try"}, status=409, multipart=True)[1].decode()
+        self.assertIn("changed since you opened it", stale)
+        self.assertIn('value="Second try"', stale)
+
+    def test_uploads_keep_their_exact_bytes_and_download_again(self):
+        value = b"\0\r\n--\xff\r\nexample\r\n"
+        fields = {"kind": "value", "name": "example/file", "value": "", "file": value, "level": "open"}
+        path = self.submit("/secrets/new?kind=value", "/secrets/new", fields, multipart=True)[0]["Location"]
+        page = self.submit(path, path + "/reveal", status=200)[1].decode()
+        self.assertIn("binary data", page)
+        token = re.search(r'name="csrf" value="([0-9a-f]+)"><input type="hidden" name="download"', page)[1]
+        _status, headers, data = self.fetch(path + "/reveal", body=urlencode({"csrf": token, "download": "value"}).encode())
+        self.assertEqual(data, value)
+        self.assertEqual(headers["Content-Disposition"], 'attachment; filename="example-file"')
+
+    def test_generated_values_and_mistakes(self):
+        both = {"kind": "value", "name": "example/x", "value": "typed-value", "generate": "1", "level": ""}
+        page = self.submit("/secrets/new?kind=value", "/secrets/new", both, status=409)[1].decode()
+        self.assertIn("not both", page)
+        self.assertIn('value="example/x"', page)
+        self.assertNotIn("typed-value", page)
+        self.submit("/secrets/new?kind=value", "/secrets/new", {**both, "value": ""})
+        self.assertEqual(len(decode(self.store.named("example/x")["secret"]["value"])), 32)
+
+    def test_archive_restore_and_delete(self):
+        path = "/secrets/" + self.add()
+        self.submit(path, path + "/archive")
+        self.assertIn("Archived (1)", self.get("/secrets"))
+        page = self.submit(path, path + "/delete", status=409)[1].decode()
+        self.assertIn("Tick the box", page)
+        self.submit(path, path + "/restore")
+        self.submit(path, path + "/archive")
+        self.submit(path, path + "/delete", {"confirm": "1"})
+        self.assertEqual(self.store.entries, {})
+        self.assertIn("no longer exists", self.get(path, status=409))
+
+    def test_groups_filters_and_live_access(self):
+        self.submit("/secrets/groups", "/secrets/groups", {"name": "example-lab", "description": "Lab", "level": "guarded", "do": "add"})
+        self.submit("/secrets/groups", "/secrets/groups", {"name": "example-lab", "description": "", "level": "open", "do": "add"}, status=409)
+        self.add(group="example-lab")
+        self.save()
+        self.assertIn("agent/example/token", self.get("/secrets?view=agents"))
+        self.assertNotIn("agent/example/token", self.get("/secrets?group=example-lab"))
+        self.assertNotIn("Access now", self.get("/secrets"))
+        self.grant("example-lab", target="group")
+        self.assertIn("Access now", self.get("/secrets"))
+        self.submit("/secrets", "/secrets/end", {"id": next(iter(self.broker.secrets.grants))})
+        self.assertEqual(self.broker.secrets.grants, {})
+        self.submit("/secrets/groups", "/secrets/groups", {"name": "example-lab", "do": "delete"}, status=409)
+
+    def test_import_previews_before_saving(self):
+        self.add("example/a", "old")
+        _headers, page = self.submit("/secrets/import", "/secrets/import", {"file": b"a=new\nb=imported-value\n", "pasted": "", "passphrase": "",
+                                                                            "prefix": "example", "group": ""}, status=200, multipart=True)
+        page = page.decode()
+        self.assertIn("2 secrets found, 1 new", page)
+        self.assertNotIn("imported-value", page)
+        self.assertEqual(len(self.store.entries), 1)
+        fields = {name: re.search(rf'name="{name}" value="([^"]+)"', page)[1] for name in ("csrf", "ticket")}
+        status, _headers, done = self.fetch("/secrets/import", body=urlencode({**fields, "replace": "1"}).encode())
+        self.assertEqual(status, 200)
+        self.assertIn("Added 1, replaced 1, left 0", done.decode())
+        self.assertEqual(decode(self.store.named("example/a")["secret"]["value"]), b"new")
+        # A ticket works once, and the parsed values do not stay in memory.
+        self.assertIsNone(self.server.secret_import)
+        self.assertEqual(self.fetch("/secrets/import", body=urlencode(fields).encode())[0], 409)
+        bad = self.submit("/secrets/import", "/secrets/import", {"file": b"", "pasted": "not a secret"}, status=409, multipart=True)[1].decode()
+        self.assertIn("Line 1", bad)
+
+    @unittest.skipUnless(shutil.which("gpg"), "gpg is not installed")
+    def test_exports(self):
+        self.add(description="Example")
+        backup = {"group": "", "passphrase": "example passphrase", "repeat": "example passphrase", "format": "backup"}
+        headers, data = self.submit("/secrets/export", "/secrets/export", backup, status=200)
+        self.assertRegex(headers["Content-Disposition"], r'secrets-[0-9]{8}\.gpg"')
+        self.assertEqual(parse(data, passphrase="example passphrase")[0][0]["secret"], {"value": encode("example-value")})
+        self.assertIn("do not match", self.submit("/secrets/export", "/secrets/export", {**backup, "repeat": "x"}, status=409)[1].decode())
+        self.assertIn("Tick the box", self.submit("/secrets/export", "/secrets/export", {"format": "csv"}, status=409)[1].decode())
+        _headers, data = self.submit("/secrets/export", "/secrets/export", {"format": "csv", "confirm": "1"}, status=200)
+        self.assertIn(b"example/token,,,example-value,Example", data)
+        self.assertEqual([record["action"] for record in self.own("log")["records"]][:2], ["exported", "exported"])
+
+    def test_forms_are_bound_to_their_page_and_origin(self):
+        path = "/secrets/" + self.add()
+        other = self.token("/secrets/groups", "/secrets/groups")
+        for body, origin in ((urlencode({"csrf": other}), ORIGIN), (urlencode({"csrf": self.token(path, path + "/archive")}), "https://other.example"),
+                             ("csrf=", ORIGIN), ("", ORIGIN), ("csrf=a&csrf=b", ORIGIN)):
+            with self.subTest(body=body[:12], origin=origin):
+                self.assertEqual(self.fetch(path + "/archive", body=body.encode(), origin=origin)[0], 409)
+        self.assertIsNone(next(iter(self.store.entries.values()))["archived"])
+        self.assertIn("larger than", self.fetch("/secrets/new", body=b"x" * (MAX_FORM_BYTES + 1))[2].decode())
+
+    def test_unknown_pages_and_plain_http_are_refused(self):
+        for path in ("/secrets/", "/secrets/end", "/secrets/other", "/secrets/" + "a" * 32 + "/other", "/secrets/" + "a" * 31):
+            with self.subTest(path=path):
+                self.get(path, status=409)
+        self.assertEqual(self.fetch("/secretsx")[0], 503)
+        self.server.origin = "http://vm.example:9080"
+        sent = len(self.messages)
+        self.assertIn("need HTTPS", self.get("/secrets", status=409))
+        self.assertEqual(len(self.messages), sent)
+
+    def test_notices_explain_what_needs_attention(self):
+        self.root_path = "example can use sudo"
+        self.add(value="same")
+        self.save(value="same")
+        self.store.damaged.append("x.json")
+        page = self.get("/secrets")
+        for expected in ("example can use sudo", "agent/example/token holds the same value as your secret example/token", "1 stored file"):
+            self.assertIn(expected, page)
+
+    def test_reviews_list_every_secret_and_use(self):
+        self.own("group", name="example-lab", level="guarded")
+        self.add("example/one", group="example-lab", attributes={"username": "admin"})
+        self.add("example/two", group="example-lab", level="strict")
+        request = self.ask("request", target="group", name="example-lab", reason="<i>Work</i>")
+        page = render_request(self.broker.status(request["id"]), "token")
+        for expected in ("Allow use of secrets", "example/one", "Reveals its value", "claude (T3 thread one)", "&lt;i&gt;Work", "1 strict secret in this group is not"):
+            self.assertIn(expected, page)
+        self.assertNotIn("example/two", page)
+        self.decide(request)
+        self.assertIn("who has access and how to end it", render_request(self.broker.status(request["id"]), "token"))
+        proposal = self.ask("propose-archive", names=["example/two"], reason="Unused")
+        self.assertIn("Archive secrets", render_request(self.broker.status(proposal["id"]), "token"))
+
+    def test_the_panel_lists_secrets_beside_approvals(self):
+        page = approval_page("<p>Example</p>", integrated=True, title="Secrets", section="secrets")
+        self.assertRegex(page, r'<a href="/secrets" aria-current="page"')
+        self.assertNotRegex(page, r'<a href="/approvals" aria-current="page"')
+
+
+class FormTests(unittest.TestCase):
+    def test_paths(self):
+        for path, expected in (("/secrets", True), ("/secrets?q=x", True), ("/secrets/new", True), ("/secretsx", False), ("/", False)):
+            self.assertEqual(handles(path), expected)
+        self.assertGreater(body_limit("/secrets/import"), body_limit("/secrets/new"))
+
+    def test_malformed_forms_are_rejected(self):
+        kind = "multipart/form-data; boundary=x"
+        for content_type, body in ((kind, b""), (kind, b"--x\r\n\r\nvalue\r\n--x--\r\n"),
+                                   (kind, b'--x\r\nContent-Disposition: form-data; name="a"\r\n\r\nvalue'), ("text/plain", b"a=b"),
+                                   (kind, b'--x\r\nContent-Disposition: form-data; name="a"\r\n\r\n1\r\n' * 2 + b"--x--"),
+                                   ("application/x-www-form-urlencoded", b"a=\xff")):
+            with self.subTest(body=body[:30]), self.assertRaises(ValueError):
+                parse_form(content_type, body)
+        self.assertEqual(parse_form("application/x-www-form-urlencoded", b"a=%C3%A9+b&c="), {"a": "é b".encode(), "c": b""})
+
+
+if __name__ == "__main__":
+    unittest.main()

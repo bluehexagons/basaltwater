@@ -204,6 +204,8 @@ TEST_SUITE_PATTERNS: dict[str, tuple[str, ...]] = {
         "tests/test_samba*.py",
         "tests/test_security_activity.py",
         "tests/test_security_steps.py",
+        "tests/test_privilege_*.py",
+        "tests/test_secret_*.py",
         "tests/test_shell_safety.py",
         "tests/test_smb_mount_hardening.py",
         "tests/test_ssh_*.py",

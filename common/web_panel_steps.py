@@ -458,6 +458,7 @@ server {{
 """
     approval_location = ""
     if approvals:
+        from common.service_tools.privilege_approval_secrets import ACTIONS, MAX_IMPORT_FORM_BYTES, SECTIONS
         from lib.privilege_policy import PANEL_APPROVAL_SOCKET
 
         approval_location = f"""
@@ -485,6 +486,26 @@ server {{
         proxy_connect_timeout 5s;
         proxy_read_timeout 10s;
         proxy_send_timeout 10s;
+    }}
+
+    # Entered and exported secrets pass through memory only, never a temporary file.
+    location ~ "^/secrets(?:/(?:{'|'.join(SECTIONS)})|/[a-f0-9]{{32}}(?:/(?:{'|'.join(ACTIONS)}))?)?$" {{
+        limit_req zone=basaltwater_web_panel_auth burst=20 nodelay;
+        limit_req_status 429;
+        client_max_body_size {MAX_IMPORT_FORM_BYTES};
+        client_body_buffer_size {MAX_IMPORT_FORM_BYTES};
+        client_body_in_file_only off;
+        proxy_request_buffering off;
+        proxy_buffering off;
+        add_header Cross-Origin-Opener-Policy "same-origin" always;
+        proxy_pass http://unix:{PANEL_APPROVAL_SOCKET};
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Basaltwater-User $remote_user;
+        proxy_set_header Authorization "";
+        proxy_connect_timeout 5s;
+        proxy_read_timeout 60s;
+        proxy_send_timeout 60s;
     }}
 """
     return f"""{_NGINX_MARKER}

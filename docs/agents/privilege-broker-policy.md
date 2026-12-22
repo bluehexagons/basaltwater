@@ -19,6 +19,7 @@ rules:
   "commands": "approve",
   "scripts": "approve",
   "software": "approve",
+  "secrets": "approve",
   "ttl_seconds": 86400,
   "max_review_seconds": 604800,
   "max_runtime_seconds": 21600
@@ -43,6 +44,9 @@ SSH channel to collect approved additions and acknowledge a durable save.
 Only a local root peer can claim or acknowledge these entries. Package
 installation runs under the target setup and APT locks. An interrupted
 installation requires inspection before submitting a fresh request.
+
+The optional `secrets` field accepts `approve` (default) or `deny`, which refuses
+requests for access to [stored secrets](secrets.md) and for archiving them.
 
 Keep the non-secret policy root-owned with mode `0644`: the dedicated approval
 account also reads it at startup. Setup reconciles `/etc/basaltwater` and its
@@ -76,8 +80,8 @@ not share the web-panel credential.
 
 Main-panel approvals are enabled by default. Nginx authenticates the ordinary
 panel login and routes `/approvals`, `/approvals/admin`, fixed-action review paths
-under `/approvals/admin/ACTION`, and exact `/requests/ID` paths with their
-`/log`, `/log.txt` and `/stop` subroutes to an HTTP
+under `/approvals/admin/ACTION`, `/secrets` and its pages, and exact
+`/requests/ID` paths with their `/log`, `/log.txt` and `/stop` subroutes to an HTTP
 Unix socket owned by the isolated approval identity and proxy group. The
 approval service checks the kernel peer UID against `www-data`, the single
 forwarded login, and the configured panel Host/Origin. The requester account
@@ -97,10 +101,14 @@ so its responses must not be able to read or submit one:
 - Nginx refuses service worker scripts, ignores `X-Accel-Redirect` and removes
   `Alt-Svc` from the panel.
 - Approval needs a tick and then the button, so one disguised click does nothing.
+- The [Secrets pages](secrets.md) have the same protections and one script, fixed
+  by its hash, for the copy buttons. Nginx keeps their forms and downloads in
+  memory.
 
 `python3 tests/browser/isolation.py` attacks the real Nginx rules and approval
-service from a hostile panel process in Chromium and Firefox. Add `--baseline`
-to see the attacks succeed without the rules.
+service from a hostile panel process in Chromium and Firefox. Add `--page secrets`
+to attack the Secrets pages, and `--baseline` to see the attacks succeed without
+the rules.
 
 The panel password still authorizes approvals. A compromised panel can imitate a
 login form, and anyone who learns the password can approve without a browser.
@@ -149,6 +157,23 @@ Controller-to-target arguments carry the effective approval hostname, including
 an explicit override. IPv4 CIDR setup targets such as `10.0.0.20/16` use the
 address `10.0.0.20` for approvals; the prefix remains part of setup metadata.
 
+## Stored secrets
+
+The broker keeps [stored secrets](secrets.md) in root-only files beside its
+database. A grant records the exact version of each secret at review, so a
+changed secret drops out of it. Grants exist only in memory. Values never enter
+the request database, plans, events, logs or arguments.
+
+The broker identifies a thread from the process at the other end of the socket:
+its T3 Code thread ID, or without one its outermost agent or shell process. All
+threads run as one account and could copy that identity, so this keeps
+cooperating threads apart and is no boundary against a hostile one.
+
+An SSH key in use lives in `ssh-agent` under a transient unprivileged user. A
+filter accepts connections only from the session that asked and passes on only
+listing, signing and session binding. It ends with the grant, the key or the
+session.
+
 ## Audit, limits, and recovery
 
 The root-only database is
@@ -168,7 +193,10 @@ another UID's request or an action already claimed by the worker. Cancelled
 requests remain terminal across broker restarts and stale browser decisions;
 cancellation does not erase audit records or reset the hourly request quota.
 
-There can be eight outstanding requests and 30 requests per UID per hour. The
+There can be eight outstanding requests and 30 requests per UID per hour.
+Requests for stored secrets have the same limits, counted separately, and leave
+the database 90 days after they are settled. Every use is recorded in
+`secrets/use.log` beside it, which is rotated by size. The
 database capacity is bounded and fails closed. Archive it as root with the
 services stopped if storage fills.
 

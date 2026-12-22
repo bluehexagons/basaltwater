@@ -7,6 +7,7 @@ they have different storage, rotation, and sharing rules.
 | --- | --- | --- |
 | Workspace password or token | Syncthing administration, initial Gogs administration, Samba, SMB mounts, managed non-GitHub Git origins, and explicitly selected GitHub tokens | `basaltw credentials` |
 | HomeBox initial password and API-key pepper | Inventory login and API-key verification | Target-only `/etc/homebox/secrets.json`; see [HomeBox](../services/homebox.md) for recovery |
+| Secrets shared with agents | Logins, tokens and SSH keys that agents use with your approval, and ones agents create | [Stored secrets](secrets.md) in the VM's web panel |
 | GitHub CLI authentication | GitHub release discovery, HTTPS source fetches, private repositories and `gh` | Git or agent auth options |
 | Coding-agent authentication | Codex, Claude Code, and OpenCode | Agent auth options |
 | Game publishing sessions and optional Steam beta API key | Butler uploads, SteamCMD builds and optional beta promotion | Publishing in the VM HTTPS panel; credentials stay VM-local |
@@ -19,6 +20,7 @@ they have different storage, rotation, and sharing rules.
 | Need | Guide |
 | --- | --- |
 | Save a service or self-hosted Git password | [Workspace credential store](#workspace-credential-store) |
+| Give agents access to a login, token or key | [Stored secrets](secrets.md) |
 | Seed or rotate `gh`, Codex, Claude Code, or OpenCode auth | [Agent authentication](agent-authentication.md) |
 | Authorize or recover Codex on a VM | [Target-owned subscription or API-key login](agent-authentication.md#authorize-codex-on-a-target) |
 | Configure GitHub or another HTTPS Git server | [Git access and authentication](git-access.md) |

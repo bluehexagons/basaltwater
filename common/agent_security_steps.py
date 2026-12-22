@@ -18,6 +18,7 @@ from lib.atomic_io import (
 from lib.claude_auth_sources import CLAUDE_MANAGED_SETTINGS_DIR
 from lib.config import SetupConfig
 from lib.machine_state import can_manage_system_services
+from lib.privilege_escalation import ROOT_EQUIVALENT_GROUPS
 from lib.remote_utils import is_dry_run, missing_packages, run
 from lib.types import JSONDict
 from lib.validation import validate_filesystem_path
@@ -41,28 +42,7 @@ SYSTEMD_LINGER_DIR = "/var/lib/systemd/linger"
 _MANAGED_MARKER = "# Managed by basaltwater coding-agent security policy."
 _HARDENED_CODEX_PROFILE = "basaltwater_hardened_workspace"
 _USER_SECURITY_STATE_VERSION = 1
-_AGENT_DENIED_GROUPS = frozenset(
-    {
-        "admin",
-        "disk",
-        "docker",
-        "incus",
-        "incus-admin",
-        "kvm",
-        "kmem",
-        "libvirt",
-        "libvirt-qemu",
-        "lxd",
-        "microk8s",
-        "podman",
-        "root",
-        "shadow",
-        "staff",
-        "sudo",
-        "vboxusers",
-        "wheel",
-    }
-)
+_AGENT_DENIED_GROUPS = ROOT_EQUIVALENT_GROUPS
 # Credential locations hidden from hardened agent sessions. Codex reads the
 # strings directly; Claude rules are derived from them.
 _CREDENTIAL_READ_DENY_PATHS = (

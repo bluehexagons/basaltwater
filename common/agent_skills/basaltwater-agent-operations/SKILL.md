@@ -13,7 +13,7 @@ for example `basaltw agent manifest . --capability development --json`.
 - [Readiness and updates](references/readiness.md) · [Project tools](references/project-tools.md)
   · [Shared holds](references/maintenance.md)
 - [Software](references/privilege.md#request-tools) · [Command approval](references/privilege.md#request-a-command)
-  · [Protected credentials](references/credentials.md)
+  · [Stored secrets](references/secrets.md) · [Logins](references/credentials.md)
 - [Schedule or inspect](../basaltwater-agent-tasks/SKILL.md) · [Unattended runs](references/unattended-tasks.md)
   · [Feedback](references/unattended-tasks.md#account-local-operator-feedback)
 

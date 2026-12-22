@@ -175,6 +175,9 @@ def add_agent_subparser(subparsers: argparse._SubParsersAction) -> None:
     from lib.privilege_client import add_privilege_parser
 
     add_privilege_parser(commands)
+    from lib.secret_client import add_secrets_parser
+
+    add_secrets_parser(commands)
     from lib.agent_software import add_software_parser
     add_software_parser(commands)
     from lib.agent_environment import add_manifest_parser
@@ -2363,6 +2366,10 @@ def run_agent_command(args: argparse.Namespace) -> int:
         from lib.privilege_client import run_privilege_command
 
         return run_privilege_command(args)
+    if args.agent_command == "secrets":
+        from lib.secret_client import run_secrets_command
+
+        return run_secrets_command(args)
     if args.agent_command == "software":
         from lib.agent_software import run_software
         return run_software(args)
