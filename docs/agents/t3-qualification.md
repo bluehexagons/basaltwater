@@ -25,8 +25,11 @@ providers; T3's additional Pi, Muse Code, Grok Build, and ACP Registry choices
 do not imply that Basaltwater installed, authenticated, or qualified them.
 Antigravity recommends **1.5.22 to below 2**. The manifest marks
 Antigravity versions below **1.5.1** broken. The bundled Codex chat default
-is `gpt-6.3-astra`, which requires Codex **0.177.3+**. Check the selected
-instance's live catalog before requesting that model.
+is `gpt-6.3-astra`, which requires Codex **0.177.3+**. Claude Opus and Sonnet
+5.6 require Claude Code **2.1.354+**. T3 0.1.17 bundles the 5.5 list and adds
+5.6 when it refreshes model metadata from its repository, so an offline host
+keeps showing 5.5. Check the selected instance's live catalog before
+requesting any of these models.
 
 See [model selection](agent-subagents.md) for Standard service and context
 guidance.
@@ -89,9 +92,10 @@ agent session** to reload one thread without restarting the whole server.
   Connect probe or one-time pairing operation.
   [Runtime updates and recovery](t3-service.md#runtime-updates-and-recovery)
 - **Providers.** A managed Debian VM passed 0.1.16 local readiness and a
-  Codex turn. An attended Claude Code 2.1.348 subscription session loaded the
-  repository instructions and all 15 installed skills, then completed edit,
-  test and Git publication turns with T3 tools in Full access. Supervised
+  Codex turn. An attended CachyOS session on T3 0.1.17, Claude Code 2.1.354
+  and Opus 5.6 loaded the repository instructions and all 13 installed
+  skills, then completed edits, tests and Git publication in Full access.
+  Its live catalog listed both 5.6 models without a T3 update. Supervised
   approve and deny, billing, cancellation and a new session after refresh
   still need checks. Managed OpenCode 2.6.1 resolved a model catalog on
   disposable Debian. Existing-database migration and authenticated OpenCode

@@ -181,10 +181,15 @@ before reporting it as installable.
   A proxy that requires `x-api-key` and uses `ANTHROPIC_AUTH_TOKEN` with
   `ANTHROPIC_BASE_URL` needs an explicit key source such as `apiKeyHelper`.
   Check the effective configuration and validate a request against the intended
-  proxy without exposing credentials. If a Bedrock integration selects Claude
-  Opus 4.1, migrate it before January 8, 2027, and verify its configured model
-  in the region the integration uses.
-  [Claude Code release notes](https://github.com/anthropics/claude-code/releases/tag/v2.1.353) ·
+  proxy without exposing credentials. From `2.1.354` the `opus` and `sonnet`
+  aliases request 5.6, so confirm the proxy accepts those IDs or pin another
+  version with `ANTHROPIC_DEFAULT_OPUS_MODEL` and
+  `ANTHROPIC_DEFAULT_SONNET_MODEL`. Remove a `CLAUDE_CODE_EXTRA_BODY` that
+  turns thinking off, because Sonnet 5.6 rejects it. If a Bedrock integration
+  selects Claude Opus 4.1, migrate it before January 8, 2027, and verify its
+  configured model in the region the integration uses.
+  [Claude Code 2.1.353](https://github.com/anthropics/claude-code/releases/tag/v2.1.353) and
+  [2.1.354 release notes](https://github.com/anthropics/claude-code/releases/tag/v2.1.354) ·
   [Bedrock Opus 4.1 lifecycle](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-opus-4-1.html)
 
 ## Daily procedure

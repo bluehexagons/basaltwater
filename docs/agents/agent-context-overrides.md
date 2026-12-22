@@ -67,6 +67,8 @@ temporary phase, compact and resume without the flag afterward. A usable
 `/autocompact` for the effective value. `/autocompact 800k` inside Claude saves
 the choice to user settings as well as changing the session, so it is unsuitable
 for a session-only approval unless the saved value is deliberately restored.
+The saved value applies to that model version only. Set it again after moving
+to a new one, or run `/autocompact auto` to clear it.
 
 ### OpenCode terminal
 

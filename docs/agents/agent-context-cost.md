@@ -25,7 +25,7 @@ provider defaults and available windows can differ from model API capacity.
 | Tool | Effective default | Where to check |
 | --- | --- | --- |
 | Codex | Model and client choose the auto-compaction threshold. | Inspect effective config and the selected model's client window. |
-| Claude Code | Client chooses the compaction window and threshold. | Run `/autocompact` and `/context`; model aliases and account limits can differ. |
+| Claude Code | Since 2.1.334, [`auto`](https://code.claude.com/docs/en/model-config#compaction-near-400k-on-a-1m-model) compacts near 400K tokens on current 1M models. | Run `/autocompact` and `/context`; model aliases and account limits can differ. |
 | OpenCode | Provider input limits and the client's compaction buffer apply. | Inspect provider and OpenCode configuration, including explicit model limits. |
 
 Existing running processes can retain old configuration. Reload or resume the
@@ -35,12 +35,13 @@ see [setup and ownership](agent-context-usage.md#local-ownership).
 
 ## Verified pricing boundaries
 
-Reviewed **2026-12-13 UTC**. Use these figures to audit the
+Reviewed **2026-12-21 UTC**. Use these figures to audit the
 [starter estimates](../../common/agent_skills/basaltwater-subagents/assets/agent-models.json)
 and cost estimates. Recheck live access and prices on a new release.
-The [December 11 Codex release](https://learn.chatgpt.com/docs/changelog)
-added GPT-6.3 Astra to its bundled defaults. A harness can carry a different
-catalog and a project can retain a proven earlier choice.
+[Codex 0.178.0](https://learn.chatgpt.com/docs/changelog) starts new chats on
+GPT-6.3 Astra for eligible accounts with no configured model, so set the
+model for routine work. A harness can carry a different catalog and a project
+can retain a proven earlier choice.
 
 ### OpenAI
 
@@ -82,13 +83,6 @@ uses 10 / 1 / 50 USD and 250 / 25 / 1,250 credits.
 
 ### Anthropic
 
-Opus and Sonnet 5.6 reviewed **2026-12-21 UTC**. Claude Code requires
-[version 2.1.354 or later](https://code.claude.com/docs/en/model-config)
-for these models; aliases and availability depend on the provider and account.
-Refresh unchanged managed settings through setup and check the effective window
-in the provider session. Existing project model policies need the new catalog
-entries copied after review; setup does not replace them.
-
 [API models](https://platform.claude.com/docs/en/models/overview) list 1M
 context and 128K maximum output for these versions. [Global API rates](https://platform.claude.com/docs/en/about-claude/pricing)
 in the same USD order include cache reads. Check cache duration and write
@@ -97,44 +91,66 @@ rates separately.
 | Model | USD per million | Candidate use |
 | --- | --- | --- |
 | Fable 5.2 | 8 / 0.20 / 40 | Hard long-running work after an Opus trial falls short |
-| Opus 5.6 | 4 / 0.20 / 20 | Trial for complex implementation and verification |
-| Sonnet 5.6 | 2 / 0.10 / 10 | Trial for routine engineering with latency constraints |
-| Opus 5.5 | 4 / 0.20 / 20 | Complex implementation and verification |
-| Sonnet 5.5 | 2 / 0.10 / 10 | Routine engineering with latency constraints |
+| Opus 5.6 | 4 / 0.20 / 20 | Complex implementation and verification |
+| Sonnet 5.6 | 2 / 0.10 / 10 | Well-scoped engineering with latency constraints |
+| Opus 5.5 | 4 / 0.20 / 20 | Proven settings, or where 5.6 is unavailable |
+| Sonnet 5.5 | 2 / 0.10 / 10 | Proven settings, or where 5.6 is unavailable |
 | Haiku 5.5 | 0.10 / 0.01 / 0.50 | Frequent classification or extraction |
 
 Haiku 5.5 rises to 0.50 / 0.05 / 2.50 above **100,000 prompt tokens**,
-including cache reads and writes. The other listed models have flat context pricing.
-Native compaction can cross these pricing boundaries; larger conversations can
-also consume more tokens even when per-token rates stay flat.
+including cache reads and writes. Claude Code's default window crosses that
+boundary, so consider `/autocompact 100k` for long Haiku sessions. The other
+listed models have flat context pricing, but larger conversations still
+consume more tokens.
 
 [API effort](https://platform.claude.com/docs/en/build-with-claude/effort)
 defaults to high for Fable 5.2 and Sonnet 5.5, medium for both 5.6 models,
-Opus 5.5 and Haiku 5.5.
-[Claude Code](https://code.claude.com/docs/en/model-config) can send its
-own medium setting. Check the actual runtime. Try high when
-verification or ambiguous edge cases dominate. The [project selector](../../common/agent_skills/basaltwater-subagents/references/model-policy.md)
+Opus 5.5 and Haiku 5.5. [Claude Code](https://code.claude.com/docs/en/model-config#adjust-effort-level)
+defaults to medium for all of them. Try high when verification or ambiguous
+edge cases dominate. The [project selector](../../common/agent_skills/basaltwater-subagents/references/model-policy.md)
 routes task classes to these families with `--provider anthropic`.
+
+#### Moving from Claude 5.5 to 5.6
+
+- **Client.** Both models need Claude Code **2.1.354** or later. It moves the
+  `opus` and `sonnet` aliases and saved 5.5 picks to 5.6 where the provider
+  and organization allow it. Run `/model claude-opus-5-5` to go back.
+  [Release notes](https://github.com/anthropics/claude-code/releases/tag/v2.1.354)
+- **Access.** Enterprise administrators must enable 5.6. Opus 5.6 also
+  [requires 30-day data retention](https://platform.claude.com/docs/en/manage-claude/api-and-data-retention#model-specific-data-retention-requirements)
+  unless the organization qualifies for an exemption. Keep Opus 5.5 where
+  that retention is unacceptable.
+- **Effort.** Saved 5.5 effort and `/autocompact` values do not carry over,
+  and one level can mean different work on each version. Start at medium and
+  compare neighboring levels. Try low when Sonnet cost matters most.
+- **Speed.** Fast mode covers Opus 5.6 only through Google Cloud, and Sonnet
+  5.6 has none. Elsewhere, leaving it on can start sessions on Opus 5.5 at
+  the higher fast rate.
+  [Fast mode](https://code.claude.com/docs/en/fast-mode#opus-5-6-and-fast-mode)
+- **Project policy.** Copy the reviewed catalog entries into an existing
+  project policy. Setup does not replace it, and 5.5 results do not count as
+  evidence for 5.6.
 
 ### Gemini
 
-Reviewed **2026-12-16 UTC**. Check the selected provider and Antigravity plan
+Reviewed **2026-12-21 UTC**. Check the selected provider and Antigravity plan
 separately. The [Gemini API](https://aistudio.google.com/docs/pricing) quotes
 Standard USD per million tokens, again in input / cached / output order. Output
 includes thinking. These API models share a 1,048,576-token input and output
-window; in [Antigravity](https://antigravity.google/docs/models), Gemini 4 Neon
-uses up to a 512K context window. Check streaming and long-decode limits
-separately. Hydrogen offers a free tier in Google AI Studio (check its data-use
-terms); Carbon has no free tier.
+window; in [Antigravity](https://antigravity.google/docs/models), Helium and
+Neon use up to a 512K context window. Check streaming and long-decode limits
+separately. Helium and Hydrogen offer a free tier in Google AI Studio (check
+its data-use terms); Carbon has no free tier.
 
 | Model | USD per million | API thinking and trial use |
 | --- | --- | --- |
 | [Carbon](https://aistudio.google.com/docs/models/gemini-4-carbon) | 4 / 0.20 / 20 | Medium default, high for hard reasoning |
 | [Neon](https://aistudio.google.com/docs/models/gemini-4-neon) | 3 / 0.15 / 15 | High default, medium for interactive coding |
-| [Hydrogen](https://aistudio.google.com/docs/models/gemini-4-hydrogen) | 1.50 / 0.075 / 7.50 | High default, low for latency-sensitive work |
+| [Helium](https://aistudio.google.com/docs/models/gemini-helium) | 1.50 / 0.075 / 7.50 | High default, medium for bounded high-volume work |
+| [Hydrogen](https://aistudio.google.com/docs/models/gemini-4-hydrogen) | 1.50 / 0.075 / 7.50 | Superseded by Helium, no shutdown date announced |
 
-[Thinking levels](https://aistudio.google.com/docs/thinking) differ even within
-Gemini 4. Neon and Hydrogen expose `xhigh` (`Extra` in the Antigravity UI)
+[Thinking levels](https://aistudio.google.com/docs/thinking) differ by model.
+Helium, Neon and Hydrogen expose `xhigh` (`Extra` in the Antigravity UI)
 while Carbon tops out at `high`. Google's automatic
 [Argon to Carbon transition](https://aistudio.google.com/docs/models/gemini-4-argon)
 took effect on December 15, 2026; record the resolved model when comparing

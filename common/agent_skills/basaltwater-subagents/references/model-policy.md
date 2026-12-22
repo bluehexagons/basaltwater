@@ -114,14 +114,15 @@ the prompt, checks or environment change materially.
 ## Adapt to newly available models
 
 Inspect `refresh_required`, `uncatalogued_models` and `stale_models`. Check
-live options, release date, official model card and rates. Add reviewed
-IDs with role, guidance, efforts, prices, source and `verified_on`. Recheck
-before the 30-day default expiry. Compare the latest generation with the
-incumbent on identical tasks, including failures in the 90-day default
-window. Retest effort too: results stay with their exact model ID because
-one level can mean different work on each release. Move `preferred` to the
-new ID so it leads untested choices. Record any reason for retaining an
-older model.
+live options, release date, official model card, rates and
+[data retention](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/agent-context-cost.md#moving-from-claude-55-to-56).
+Add reviewed IDs with role, guidance, efforts, prices, source and
+`verified_on`. Recheck before the 30-day default expiry. Compare the latest
+generation with the incumbent on identical tasks, including failures in the
+90-day default window. Retest effort too: results stay with their exact model
+ID because one level can mean different work on each release. Move `preferred`
+to the new ID so it leads untested choices. Record any reason for retaining
+an older model.
 
 An older policy without Anthropic or Google entries selects only the providers
 it already defines and lists added IDs as uncatalogued. To add one, review the
