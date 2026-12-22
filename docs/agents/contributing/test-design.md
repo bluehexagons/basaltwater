@@ -29,10 +29,8 @@ real workstation installation.
 Register new test modules in the appropriate `TEST_SUITE_PATTERNS` entry in
 `run_tests.py`; the default suite checks that every discovered module belongs
 to a domain suite.
-Generated OpenCode context hooks also have offline behavioral tests using
-Node.js. Keep a supported Node.js available when running those tests locally;
-the Debian CI container uses the explicitly selected runner runtime so this
-coverage is exercised there.
+Context migration tests use temporary user homes and ownership journals to
+verify that setup preserves personal settings and retires only owned limits.
 
 ## Maintaining tests
 

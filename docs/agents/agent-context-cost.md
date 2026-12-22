@@ -17,46 +17,27 @@ subscription charge. [Model selection](agent-subagents.md)
 
 ## Managed defaults
 
-The [setup policy](../../common/agent_context_steps.py) defines the following
-defaults. Check [existing user preferences](agent-context-usage.md#what-setup-installs-and-configures)
-and effective client settings before relying on them.
+Setup leaves compaction and input limits to each client and provider unless
+an operator configured them. Refresh retires unchanged settings and plugins
+that previous Basaltwater versions owned. Check the actual session and account;
+provider defaults and available windows can differ from model API capacity.
 
-| Tool | Managed target | Interpretation |
+| Tool | Effective default | Where to check |
 | --- | --- | --- |
-| Codex | `model_auto_compact_token_limit = 240000`, scope `"total"` | Counts the inherited prefix too. Native capacity stays unset and smaller model limits can still apply. |
-| Claude Code | `autoCompactWindow` of 100,000 with `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` set to `"80"`. Sonnet and Opus 5.5 and 5.6 have 200,000 windows. | Around 80,000 or 160,000 where the client supports proactive compaction. Check `/autocompact` and `/context` for aliases and older clients. |
-| OpenCode | Up to 240,000 input tokens for reviewed OpenAI IDs with matching base rates. Otherwise up to 80,000 for eligible models. | Native input, context capacity and pricing tiers can reduce the target further. |
+| Codex | Model and client choose the auto-compaction threshold. | Inspect effective config and the selected model's client window. |
+| Claude Code | Client chooses the compaction window and threshold. | Run `/autocompact` and `/context`; model aliases and account limits can differ. |
+| OpenCode | Provider input limits and the client's compaction buffer apply. | Inspect provider and OpenCode configuration, including explicit model limits. |
 
-### OpenCode hook
-
-The [provider hook](../../lib/opencode_context.py) in
-`~/.config/opencode/plugins/basaltwater-context.js` works on OpenAI and
-Anthropic text models already available after authentication. It adjusts
-input limits in memory, leaving model availability, total capacity and
-output limits intact. It makes no independent catalog or provider request.
-
-- The 2.x provider transform edits native templates before OpenCode applies
-  explicit model limits. It skips templates with no usable context capacity
-  and leaves compaction settings, Zen and Go untouched. The legacy 1.x hook
-  skips explicit limits and models with automatic compaction disabled.
-- When input, output or cache rates rise at a reported context tier, the
-  hook bounds input to 80% of the earliest such threshold. A reported
-  `experimentalOver200K` increase caps input at 160,000. The client's own
-  buffer can compact earlier. Unrecognized tier metadata fails explicitly.
-- Setup checks the [plugin API](https://opencode.ai/docs/migrate-v1/#plugins)
-  by CLI version. The 2.x hook requires 2.5.1 or later. The 1.x hook remains
-  available for legacy installations from 1.19.0. Use full Linux setup for
-  the [major upgrade](../reference/cli-setup-services.md#opencode-upgrade).
-- The private `.basaltwater-context-state.json` journal tracks ownership.
-  Editing or removing the plugin opts out of managed refresh. Check custom
-  config homes and plugin loading separately. Reload the provider backend
-  for changed metadata or plugin code.
+Existing running processes can retain old configuration. Reload or resume the
+provider session using its supported controls; a separate CLI does not prove
+an existing T3 thread changed. For migration ownership and custom preferences,
+see [setup and ownership](agent-context-usage.md#local-ownership).
 
 ## Verified pricing boundaries
 
 Reviewed **2026-12-13 UTC**. Use these figures to audit the
 [starter estimates](../../common/agent_skills/basaltwater-subagents/assets/agent-models.json)
-and OpenCode comparison values. Recheck live access and prices on a new release.
+and cost estimates. Recheck live access and prices on a new release.
 The [December 11 Codex release](https://learn.chatgpt.com/docs/changelog)
 added GPT-6.3 Astra to its bundled defaults. A harness can carry a different
 catalog and a project can retain a proven earlier choice.
@@ -89,8 +70,7 @@ uses 10 / 1 / 50 USD and 250 / 25 / 1,250 credits.
 - [Codex defaults](https://learn.chatgpt.com/docs/models) are 272,000 for
   GPT-6.3 Astra and 500,000 for GPT-6.2 Sol. Both support a configured
   maximum of 872,000. Inspect the selected client's actual window and
-  compaction target separately. The managed 240,000 target can trigger
-  earlier on either. Keep included usage, credits and USD billing separate.
+  compaction target separately. Keep included usage, credits and USD billing separate.
   The API threshold alone cannot predict the subscription meter.
 - [OpenAI's selection guide](https://developers.openai.com/api/docs/guides/model-selection)
   recommends Sol at medium effort for ordinary API work, Luna for repeatable
@@ -125,8 +105,8 @@ rates separately.
 
 Haiku 5.5 rises to 0.50 / 0.05 / 2.50 above **100,000 prompt tokens**,
 including cache reads and writes. The other listed models have flat context pricing.
-The 80,000 fallback allows headroom below the Haiku boundary. Fable retains
-the conservative fallback pending a client-specific window change.
+Native compaction can cross these pricing boundaries; larger conversations can
+also consume more tokens even when per-token rates stay flat.
 
 [API effort](https://platform.claude.com/docs/en/build-with-claude/effort)
 defaults to high for Fable 5.2 and Sonnet 5.5, medium for both 5.6 models,
@@ -166,24 +146,10 @@ routes task classes to these families with `--provider google`.
 
 ## Keeping pricing guidance current
 
-1. Check `POLICY_VERIFIED_ON` and `POLICY_REVIEW_DAYS` in the setup policy.
-   A future date or one more than seven days old triggers an advisory.
-   Time alone changes no budgets. Reinstalling or fetching a new catalog
-   cannot advance the review date.
-2. Verify all reviewed IDs against the official [OpenAI API pricing](https://openai.com/api/pricing/),
-   [Codex subscription terms](https://learn.chatgpt.com/docs/pricing),
-   [Anthropic pricing](https://platform.claude.com/docs/en/about-claude/pricing),
-   [Gemini API pricing](https://aistudio.google.com/docs/pricing) and
-   [Antigravity models](https://antigravity.google/docs/models).
-   Record dated evidence including thresholds, cache rates, input/output
-   capacity, aliases and billing route. Recheck fallback headroom too.
-3. Check the applicable [Codex controls](https://learn.chatgpt.com/docs/config-file/config-reference),
-   [Claude settings](https://code.claude.com/docs/en/settings-reference#autocompactenabled),
-   [Claude overrides](https://code.claude.com/docs/en/env-vars),
-   [OpenCode schema](https://opencode.ai/config.json) and
-   [provider implementation](https://github.com/anomalyco/opencode/blob/v1.19.0/packages/opencode/src/provider/provider.ts).
-   Update code, tests, evidence and review date together only after verification.
-4. Run `tests.test_agent_context` and `tests.test_agent_context_plugin`
-   with Node.js available, then the [normal checks](contributing/checks.md).
-   Use the relevant setup to reconcile unchanged owned settings. Verify the
-   actual provider lifecycle and effective settings in the new session.
+Check the official [OpenAI API pricing](https://openai.com/api/pricing/),
+[Codex subscription terms](https://learn.chatgpt.com/docs/pricing),
+[Anthropic pricing](https://platform.claude.com/docs/en/about-claude/pricing),
+[Gemini API pricing](https://aistudio.google.com/docs/pricing) and
+[Antigravity models](https://antigravity.google/docs/models) when advising on
+cost or updating the model catalog. Record the review date and billing route;
+provider pricing changes do not automatically change a client's compaction.

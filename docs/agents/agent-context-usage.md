@@ -30,7 +30,7 @@ policy, including smaller limits, larger budgets and disabled compaction.
 
 | Platform | Defaults |
 | --- | --- |
-| Debian and other shared profiles selecting these tools | Codex in `/etc/codex/config.toml`. Refresh owned Claude/OpenCode preferences after payload seeding. |
+| Debian and other shared profiles selecting these tools | Refresh managed Codex system config and retire owned Claude/OpenCode limits after payload seeding. |
 | `agent_cachyos` | Desktop account only. Custom `CODEX_HOME` is rejected. |
 | `server_wsl` | Selected Linux user. Native Windows remains separate. |
 
@@ -40,18 +40,17 @@ policy and running sessions separately. Default homes are `~/.codex`,
 
 ### Local ownership
 
-For local Codex or Claude files without a context policy, setup records
-managed paths and hashes in adjacent `.CONFIG_FILENAME.basaltwater-context.json`.
-Refresh updates unchanged owned preferences and retires obsolete model entries.
-Edits or deletion detach the entire file's policy. Matching an old default
-never establishes ownership.
+Older setup versions recorded local Codex or Claude context paths and hashes
+in adjacent `.CONFIG_FILENAME.basaltwater-context.json` files. Refresh removes
+unchanged owned context settings, preserving unrelated values. An edited or
+untracked context policy stays in place. Codex removes only its marked TOML
+block; Claude removes only recorded context paths. Invalid records or files
+stop replacement. Locks and a pending digest protect interrupted migration.
 
-Invalid records or config stop replacement. A lock serializes writers and a
-pending digest covers interrupted replacement. Codex preserves content outside
-the marked root TOML block. Claude JSON reformats only on change. OpenCode
-JSON/JSONC stays untouched. Explicit model `limit` objects override the hook.
-
-Only the operator can opt back in. After review remove just the context
-settings and adjacent ownership record or the legacy OpenCode limits, then
-rerun setup. Preserve credentials, MCP servers and other settings.
+For OpenCode, refresh removes the old `basaltwater-context.js` plugin only when
+its digest matches the ownership journal's active or pending value. Edited,
+untracked or disabled plugins remain untouched. Explicit model limits and
+compaction settings remain in OpenCode config. Reload the provider backend to
+apply changes. Custom homes and copied settings without ownership records need
+separate inspection; setup cannot infer ownership from matching values.
 [Budgets and overrides](agent-context.md)

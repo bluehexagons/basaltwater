@@ -18,5 +18,5 @@ for example `basaltw agent manifest . --capability development --json`.
   · [Feedback](references/unattended-tasks.md#account-local-operator-feedback)
 
 Respect authority and other tasks' holds. Keep credentials out of logs and Git.
-Keep [context defaults](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/agent-context.md) unless a larger budget
-is approved. Carry scope across compaction and restore temporary changes.
+Respect configured [context preferences](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/agent-context.md).
+Carry the scope of temporary overrides across compaction and restore them afterward.

@@ -73,9 +73,7 @@ shells, web search, apps, plugins, MCP servers, or browser features. Shell
 network access still begins outside the workspace boundary and can be requested
 through the normal approval flow instead of being silently enabled.
 
-System defaults also compact the full active Codex context at 240,000 tokens.
-Pricing review reminders never change this budget. This leaves room before
-known long-context price tiers and is an overridable cost preference in both
+Codex uses its client and model defaults for context compaction in both
 security postures. See [Agent context budgets](agent-context.md)
 for provider-specific thresholds and temporary or session-scoped user approval.
 

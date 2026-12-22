@@ -154,7 +154,7 @@ the matching files from that directory under the user's home with no
 leftover database sidecars. Restoring the copy loses subsequent changes.
 
 The managed Debian T3 service refreshes the provider before checking
-the context hook and catalog. After setup check both tools with
+the catalog. After setup check both tools with
 `basaltw agent doctor HOST USER --tool opencode --capability t3code`.
 
 Setup checks that the service and installer resolve the same OpenCode executable.

@@ -108,8 +108,8 @@ PRs created through `gh` and each layer of a stack.
 Keep the existing flags and include `--opencode` on the full Linux setup
 command. `agent_code_vm` includes T3. Finish active turns before a refresh.
 Close OpenCode and wait for T3's helper to exit. Full setup moves the
-managed CLI to stable 2.x and installs the matching
-[context hook](agent-context-cost.md#opencode-hook). Read the
+managed CLI to stable 2.x and retires the previous owned context hook; see
+[context defaults](agent-context-cost.md#managed-defaults). Read the
 [upgrade and recovery steps](../reference/cli-setup-services.md#opencode-upgrade)
 before switching. OpenCode converts its database on first use.
 

@@ -48,12 +48,12 @@ Use the relevant shared reference instead of copying upstream UI/tool details:
 OpenCode 2 uses the separate `@opencode/cli` package and converts its shared
 database on first run. A T3 update does not migrate Basaltwater's managed
 OpenCode installation. [Full Linux setup](../reference/cli-setup-services.md#opencode-upgrade)
-uses the stable 2.x channel with a private recovery copy. Check the matching
-provider hook, T3 discovery and a supervised model turn separately.
+uses the stable 2.x channel with a private recovery copy. Check context
+settings, T3 discovery and a supervised model turn separately.
 Use at least OpenCode **2.2.6** for native goals and other OpenCode 2 workflows.
 This is the first release with the fix for CVE-2026-154438 and the minimum
 accepted by native Windows setup and its doctor. The managed Linux installer
-and context hook already require **2.5.1** or later in the stable 2.x channel.
+already requires **2.5.1** or later in the stable 2.x channel.
 [OpenCode security advisory](https://github.com/anomalyco/opencode/security/advisories/GHSA-6rrh-crf8-pfvx)
 
 T3 owns its agent cgroup/resource priorities and supported keep-awake behavior.
