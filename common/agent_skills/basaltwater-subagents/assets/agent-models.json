@@ -14,7 +14,7 @@
       "input_usd_per_million": 0.1,
       "output_usd_per_million": 0.5,
       "long_context": {"above_input_tokens": 272000, "input_usd_per_million": 0.2, "output_usd_per_million": 0.75},
-      "verified_on": "2026-12-13",
+      "verified_on": "2026-12-21",
       "source": "https://developers.openai.com/api/docs/models/gpt-6-luna"
     },
     {
@@ -26,7 +26,7 @@
       "input_usd_per_million": 2,
       "output_usd_per_million": 10,
       "long_context": {"above_input_tokens": 272000, "input_usd_per_million": 4, "output_usd_per_million": 15},
-      "verified_on": "2026-12-13",
+      "verified_on": "2026-12-21",
       "source": "https://developers.openai.com/api/docs/models/gpt-6.1-sol"
     },
     {
@@ -39,7 +39,7 @@
       "input_usd_per_million": 2,
       "output_usd_per_million": 10,
       "long_context": {"above_input_tokens": 272000, "input_usd_per_million": 4, "output_usd_per_million": 15},
-      "verified_on": "2026-12-13",
+      "verified_on": "2026-12-21",
       "source": "https://developers.openai.com/api/docs/models/gpt-6.2-sol"
     },
     {
@@ -51,7 +51,7 @@
       "input_usd_per_million": 10,
       "output_usd_per_million": 50,
       "long_context": {"above_input_tokens": 272000, "input_usd_per_million": 20, "output_usd_per_million": 75},
-      "verified_on": "2026-12-13",
+      "verified_on": "2026-12-21",
       "source": "https://developers.openai.com/api/docs/models/gpt-6-astra"
     },
     {
@@ -63,7 +63,7 @@
       "input_usd_per_million": 8,
       "output_usd_per_million": 40,
       "long_context": {"above_input_tokens": 272000, "input_usd_per_million": 16, "output_usd_per_million": 60},
-      "verified_on": "2026-12-13",
+      "verified_on": "2026-12-21",
       "source": "https://developers.openai.com/api/docs/models/gpt-6.2-astra"
     },
     {
@@ -75,7 +75,7 @@
       "input_usd_per_million": 1,
       "output_usd_per_million": 5,
       "long_context": {"above_input_tokens": 272000, "input_usd_per_million": 2, "output_usd_per_million": 7.5},
-      "verified_on": "2026-12-13",
+      "verified_on": "2026-12-21",
       "source": "https://developers.openai.com/api/docs/models/gpt-6.1-terra"
     },
     {
@@ -88,7 +88,7 @@
       "input_usd_per_million": 8,
       "output_usd_per_million": 40,
       "long_context": {"above_input_tokens": 272000, "input_usd_per_million": 16, "output_usd_per_million": 60},
-      "verified_on": "2026-12-13",
+      "verified_on": "2026-12-21",
       "source": "https://developers.openai.com/api/docs/models/gpt-6.3-astra"
     },
     {
@@ -100,7 +100,7 @@
       "input_usd_per_million": 0.1,
       "output_usd_per_million": 0.5,
       "long_context": {"above_input_tokens": 100000, "input_usd_per_million": 0.5, "output_usd_per_million": 2.5},
-      "verified_on": "2026-12-16",
+      "verified_on": "2026-12-21",
       "source": "https://platform.claude.com/docs/en/about-claude/pricing"
     },
     {
@@ -111,7 +111,7 @@
       "efforts": ["low", "medium", "high", "xhigh"],
       "input_usd_per_million": 2,
       "output_usd_per_million": 10,
-      "verified_on": "2026-12-16",
+      "verified_on": "2026-12-21",
       "source": "https://platform.claude.com/docs/en/about-claude/pricing"
     },
     {
@@ -122,7 +122,7 @@
       "efforts": ["low", "medium", "high", "xhigh"],
       "input_usd_per_million": 4,
       "output_usd_per_million": 20,
-      "verified_on": "2026-12-16",
+      "verified_on": "2026-12-21",
       "source": "https://platform.claude.com/docs/en/about-claude/pricing"
     },
     {
@@ -157,8 +157,20 @@
       "efforts": ["low", "medium", "high", "xhigh"],
       "input_usd_per_million": 8,
       "output_usd_per_million": 40,
-      "verified_on": "2026-12-16",
+      "verified_on": "2026-12-21",
       "source": "https://platform.claude.com/docs/en/about-claude/pricing"
+    },
+    {
+      "id": "gemini-helium",
+      "provider": "google",
+      "family": "helium",
+      "preferred": true,
+      "guidance": "brief",
+      "efforts": ["low", "medium", "high", "xhigh"],
+      "input_usd_per_million": 1.5,
+      "output_usd_per_million": 7.5,
+      "verified_on": "2026-12-21",
+      "source": "https://aistudio.google.com/docs/models/gemini-helium"
     },
     {
       "id": "gemini-4-hydrogen",
@@ -168,7 +180,7 @@
       "efforts": ["low", "medium", "high", "xhigh"],
       "input_usd_per_million": 1.5,
       "output_usd_per_million": 7.5,
-      "verified_on": "2026-12-16",
+      "verified_on": "2026-12-21",
       "source": "https://aistudio.google.com/docs/pricing"
     },
     {
@@ -179,7 +191,7 @@
       "efforts": ["low", "medium", "high", "xhigh"],
       "input_usd_per_million": 3,
       "output_usd_per_million": 15,
-      "verified_on": "2026-12-16",
+      "verified_on": "2026-12-21",
       "source": "https://aistudio.google.com/docs/pricing"
     },
     {
@@ -190,16 +202,16 @@
       "efforts": ["low", "medium", "high"],
       "input_usd_per_million": 4,
       "output_usd_per_million": 20,
-      "verified_on": "2026-12-16",
+      "verified_on": "2026-12-21",
       "source": "https://aistudio.google.com/docs/pricing"
     }
   ],
   "tasks": {
-    "classification": {"family": "luna", "effort": "medium", "evaluation": "v1", "expected_input_tokens": 4000, "expected_output_tokens": 1000, "routes": {"anthropic": {"family": "haiku", "effort": "medium"}, "google": {"family": "hydrogen", "effort": "medium"}}},
-    "documentation": {"family": "luna", "effort": "medium", "evaluation": "v1", "expected_input_tokens": 4000, "expected_output_tokens": 1000, "routes": {"anthropic": {"family": "haiku", "effort": "medium"}, "google": {"family": "hydrogen", "effort": "medium"}}},
-    "bounded_test": {"family": "luna", "effort": "medium", "evaluation": "v1", "expected_input_tokens": 4000, "expected_output_tokens": 1000, "routes": {"anthropic": {"family": "haiku", "effort": "medium"}, "google": {"family": "hydrogen", "effort": "medium"}}},
+    "classification": {"family": "luna", "effort": "medium", "evaluation": "v1", "expected_input_tokens": 4000, "expected_output_tokens": 1000, "routes": {"anthropic": {"family": "haiku", "effort": "medium"}, "google": {"family": "helium", "effort": "medium"}}},
+    "documentation": {"family": "luna", "effort": "medium", "evaluation": "v1", "expected_input_tokens": 4000, "expected_output_tokens": 1000, "routes": {"anthropic": {"family": "haiku", "effort": "medium"}, "google": {"family": "helium", "effort": "medium"}}},
+    "bounded_test": {"family": "luna", "effort": "medium", "evaluation": "v1", "expected_input_tokens": 4000, "expected_output_tokens": 1000, "routes": {"anthropic": {"family": "haiku", "effort": "medium"}, "google": {"family": "helium", "effort": "medium"}}},
     "regression_design": {"family": "sol", "effort": "medium", "evaluation": "v1", "expected_input_tokens": 4000, "expected_output_tokens": 1000, "routes": {"anthropic": {"family": "sonnet", "effort": "medium"}, "google": {"family": "neon", "effort": "medium"}}},
-    "app_validation": {"family": "luna", "effort": "medium", "evaluation": "v1", "expected_input_tokens": 4000, "expected_output_tokens": 1000, "routes": {"anthropic": {"family": "haiku", "effort": "medium"}, "google": {"family": "hydrogen", "effort": "medium"}}},
+    "app_validation": {"family": "luna", "effort": "medium", "evaluation": "v1", "expected_input_tokens": 4000, "expected_output_tokens": 1000, "routes": {"anthropic": {"family": "haiku", "effort": "medium"}, "google": {"family": "helium", "effort": "medium"}}},
     "visual_review": {"family": "terra", "effort": "medium", "evaluation": "v1", "expected_input_tokens": 4000, "expected_output_tokens": 1000, "routes": {"anthropic": {"family": "sonnet", "effort": "medium"}, "google": {"family": "neon", "effort": "medium"}}},
     "implementation": {"family": "sol", "effort": "medium", "evaluation": "v1", "expected_input_tokens": 4000, "expected_output_tokens": 1000, "routes": {"anthropic": {"family": "sonnet", "effort": "medium"}, "google": {"family": "neon", "effort": "medium"}}},
     "coding": {"family": "sol", "effort": "high", "evaluation": "v1", "expected_input_tokens": 4000, "expected_output_tokens": 1000, "routes": {"anthropic": {"family": "opus", "effort": "medium"}, "google": {"family": "neon", "effort": "high"}}},

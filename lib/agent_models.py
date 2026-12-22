@@ -53,9 +53,11 @@ _PROVIDERS = {
         sources=("https://platform.claude.com/docs/",),
         t3_driver="claudeAgent", t3_effort="effort", t3_service="fastMode", t3_standard=False,
     ),
+    # Helium succeeds Hydrogen at the same rates, so each can stand in for the other.
     "google": _Provider(
-        routes={"hydrogen": ("hydrogen", "neon", "carbon"), "neon": ("neon", "carbon"),
-                "carbon": ("carbon",)},
+        routes={"helium": ("helium", "hydrogen", "neon", "carbon"),
+                "hydrogen": ("hydrogen", "helium", "neon", "carbon"),
+                "neon": ("neon", "carbon"), "carbon": ("carbon",)},
         premium=None, efforts=("low", "medium", "high", "xhigh"),
         sources=("https://aistudio.google.com/docs/", "https://antigravity.google/docs/"),
         t3_driver="antigravity", t3_effort="thought_level", t3_service=None, t3_standard=None,
@@ -149,7 +151,7 @@ def validate_model_policy(value: object) -> JSONDict:
         if identifier in seen or provider is None or not _known(model.get("family"), provider.routes):
             raise ValueError("Models need unique IDs and a family of their provider: "
                              "OpenAI Luna, Terra, Sol or Astra, Anthropic Haiku, Sonnet, Opus or Fable, "
-                             "or Google Hydrogen, Neon or Carbon")
+                             "or Google Helium, Hydrogen, Neon or Carbon")
         seen.add(identifier)
         _validate_guidance(model)
         if type(model.get("preferred", False)) is not bool:

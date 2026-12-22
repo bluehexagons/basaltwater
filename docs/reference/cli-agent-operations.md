@@ -115,8 +115,8 @@ record a departure from the task or model setting. Optional `--cost-usd`, `--sec
 `--rework-minutes`, and `--attempts` retain observed cost, latency, rework, and
 retry evidence. Unavailable billing stays unknown. `report REPOSITORY` groups
 history by task, evaluation version, exact model, effort and guidance. All four commands
-emit JSON and accept `--json`. New model IDs need project catalog edits, not
-code changes. See [model choices and adaptation](../agents/agent-subagents.md).
+emit JSON and accept `--json`. A new model ID in a supported family needs a
+project catalog edit, not a code change. See [model choices and adaptation](../agents/agent-subagents.md).
 
 ## Maintenance and task state
 

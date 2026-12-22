@@ -12,7 +12,7 @@ or unfamiliar procedure. Keep effort and guidance separate.
 
 | Assignment | OpenAI start | Claude start | Gemini start | Verify |
 | --- | --- | --- | --- | --- |
-| Classification, extraction, routine docs, named tests or scripted app checks | Luna medium | Haiku medium | Hydrogen medium | Format, omissions and exact expected results |
+| Classification, extraction, routine docs, named tests or scripted app checks | Luna medium | Haiku medium | Helium medium | Format, omissions and exact expected results |
 | Interpret screens or navigate a desktop | Terra medium | Sonnet medium | Neon medium | Target identity, state and recovery |
 | Design regression tests or implement a scoped change | Sol medium | Sonnet medium | Neon medium | A counterexample and a valid alternative |
 | Cross-cutting change or substantive review | Sol high | Opus medium, review high | Neon high, review Carbon high | Adjacent callers and failure paths |
@@ -45,15 +45,18 @@ Check other providers directly.
 
 In Claude Code, pass `selection.family` as the Agent tool's `model` alias
 and `selection.effort` as its `effort`. Set both: the session's effort does
-not carry over to another model. A `.claude/agents` definition can instead
-set a full `model` ID and `effort`. An alias in the parent's family runs the
-parent's version, and `CLAUDE_CODE_SUBAGENT_MODEL_FORCE` or an
-`availableModels` allowlist can replace the model. Check `/tasks` and record
-the ID that ran. [Subagent models](https://code.claude.com/docs/en/sub-agents#choose-a-model)
+not carry over to another model. An alias in the parent's family runs the
+parent's version. Otherwise it runs the client's current one, Opus or Sonnet
+5.6 from 2.1.354 on most providers. When `selection.model` is another
+version, such as a proven 5.5, set the full `model` ID and `effort` in a
+`.claude/agents` definition. `CLAUDE_CODE_SUBAGENT_MODEL_FORCE` or an
+`availableModels` allowlist can still replace the model. Check `/tasks` and
+record the ID that ran. [Subagent models](https://code.claude.com/docs/en/sub-agents#choose-a-model)
+· [Alias versions](https://code.claude.com/docs/en/model-config#model-aliases)
 
 Through T3, give the `claudeAgent` provider the exact ID and its `effort`
-option. Leave `fastMode` off, which bills at a higher rate, and leave
-`ultrathink` and `ultracode` unset unless requested.
+option. Leave `fastMode` off where offered, which bills at a higher rate,
+and leave `ultrathink` and `ultracode` unset unless requested.
 
 ## Launch a Gemini / Antigravity worker
 

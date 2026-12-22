@@ -699,6 +699,9 @@ class AgentModelsTests(unittest.TestCase):
             {"id": None, "values": [True]},
             {"id": "thought_level", "values": ["low", "medium", "high", "xhigh"]},
         ]}
+        helium = {"id": "gemini-helium", "options": [
+            {"id": "thought_level", "values": ["low", "medium", "high", "xhigh"]},
+        ]}
         neon = {"id": "gemini-4-neon", "options": [
             {"id": "thought_level", "values": ["low", "medium", "high", "xhigh"]},
         ]}
@@ -711,7 +714,7 @@ class AgentModelsTests(unittest.TestCase):
         orchestrator = {"id": "gemini-pro-orchestrator", "options": []}
         antigravity = {
             "providerInstanceId": "antigravity", "driverKind": "antigravity", "canRunChildTask": True,
-            "models": [hydrogen, neon, carbon, partner, orchestrator],
+            "models": [hydrogen, helium, neon, carbon, partner, orchestrator],
         }
         codex = {"driverKind": "codex", "canRunChildTask": True, "models": [{"id": "gpt-6.1-sol"}]}
         claude = {"driverKind": "claudeAgent", "canRunChildTask": True, "models": [{"id": "claude-opus-5-5"}]}
@@ -728,10 +731,10 @@ class AgentModelsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "one child-capable"):
             self._recommend("review", provider="anthropic")
         for task, model, effort in (
-            ("classification", "gemini-4-hydrogen", "medium"),
-            ("documentation", "gemini-4-hydrogen", "medium"),
-            ("bounded_test", "gemini-4-hydrogen", "medium"),
-            ("app_validation", "gemini-4-hydrogen", "medium"),
+            ("classification", "gemini-helium", "medium"),
+            ("documentation", "gemini-helium", "medium"),
+            ("bounded_test", "gemini-helium", "medium"),
+            ("app_validation", "gemini-helium", "medium"),
             ("regression_design", "gemini-4-neon", "medium"),
             ("visual_review", "gemini-4-neon", "medium"),
             ("implementation", "gemini-4-neon", "medium"),
@@ -751,6 +754,12 @@ class AgentModelsTests(unittest.TestCase):
             self.assertEqual(run_agent_command(args), 0)
         cli_result = json.loads(output.call_args.args[0])
         self.assertEqual((cli_result["provider"], cli_result["selection"]["model"]), ("google", "gemini-4-carbon"))
+
+        # An existing Hydrogen route also prefers its successor once the owner adds it.
+        policy = self._policy()
+        policy["tasks"]["classification"]["routes"]["google"]["family"] = "hydrogen"
+        self._write(self.policy_path, policy)
+        self.assertEqual(self._recommend("classification")["selection"]["model"], "gemini-helium")
 
         # Invalid thought_level option values fail validation.
         bad = copy.deepcopy(antigravity)
@@ -833,6 +842,7 @@ class AgentModelsTests(unittest.TestCase):
         self.available_path.write_text(
             "gemini-4-hydrogen-high      Gemini 4 Hydrogen (High)\n"
             "gemini-4-hydrogen-medium    Gemini 4 Hydrogen (Medium)\n"
+            "gemini-helium-medium        Gemini Helium (Medium)\n"
             "gemini-4-neon-medium        Gemini 4 Neon (Medium)\n"
             "\n"
             "gemini-4-carbon-max         Gemini 4 Carbon (Max)\n"
@@ -851,7 +861,7 @@ class AgentModelsTests(unittest.TestCase):
         result = json.loads(output.call_args.args[0])
         self.assertEqual(result["provider"], "google")
         self.assertEqual((result["selection"]["model"], result["selection"]["effort"]),
-                         ("gemini-4-hydrogen", "medium"))
+                         ("gemini-helium", "medium"))
         self.assertEqual(result["uncatalogued_models"], ["gemini-3.8-flash", "gemini-pro-orchestrator-neon"])
         self.assertIsNone(self._recommend("coding", agy_models=True)["selection"])
         with self.assertRaisesRegex(ValueError, "Google provider"):
