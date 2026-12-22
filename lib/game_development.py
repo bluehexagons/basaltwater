@@ -19,7 +19,7 @@ DEBIAN_GAME_PACKAGES = (
     "build-essential", "cmake", "ninja-build", "python3", "pkg-config",
     "gdb", "strace", "valgrind", "ccache", "clang-format", "clang-tidy", "glslang-tools",
     "xvfb", "xauth", "mesa-utils", "xdg-utils",
-    "libfreetype-dev", "libharfbuzz-dev", "libvorbis-dev", "libusb-1.0-0-dev", "libglew-dev", "libopenal-dev",
+    "libfreetype-dev", "libharfbuzz-dev", "libvorbis-dev", "libusb-1.0-0-dev", "libglew-dev",
     # Headers also supply the correct runtime variants across Debian releases,
     # including t64 transitions. SDL's actual versions remain project-owned.
     "libasound2-dev", "libdecor-0-dev", "libdrm-dev", "libegl1-mesa-dev",
@@ -38,7 +38,7 @@ NATIVE_COMMANDS = (
 )
 NATIVE_MODULES = (
     "sdl3", "sdl3-image", "sdl3-mixer", "libpng", "freetype2", "harfbuzz", "vorbisfile",
-    "libusb-1.0", "glew", "openal",
+    "libusb-1.0", "glew",
 )
 SOURCE_MODULES = {"sdl3", "sdl3-image", "sdl3-mixer"}
 _VERSION = re.compile(r"[0-9][A-Za-z0-9.+_~-]{0,63}", re.ASCII)

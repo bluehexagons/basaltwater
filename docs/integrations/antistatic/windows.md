@@ -46,7 +46,7 @@ If no base Node is installed, obtain the explicit version from the checked-out
 manifest and use it with fnm. `fnm exec` selects the runtime for one command
 without replacing the system Node or requiring shell-profile initialization.
 The game bootstrap owns its vcpkg checkout, baseline, static triplet and SDL,
-FreeType, OpenAL and other libraries. Do not globally set `VCPKG_ROOT`, triplets
+FreeType and other libraries. Do not globally set `VCPKG_ROOT`, triplets
 or CMake toolchain overrides to replace them.
 
 Before the documented `npm.cmd run test:windows` gate, verify the project's Go

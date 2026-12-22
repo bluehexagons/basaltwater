@@ -29,7 +29,7 @@ See [local setup](cachyos.md) for T3 modes and package prompts, and
 
 | Option | Capability |
 | --- | --- |
-| `--game-dev` | CMake/Ninja, Clang/format/tidy, compiler-rt/LLVM sanitizer runtime and symbolizer, glslang, GDB/strace/Valgrind/ccache; SDL3/SDL3_image, libpng, FreeType, HarfBuzz, Vorbis, libusb, GLEW, OpenAL; Xvfb/xauth/OpenGL diagnostics; Electron host libraries |
+| `--game-dev` | CMake/Ninja, Clang/format/tidy, compiler-rt/LLVM sanitizer runtime and symbolizer, glslang, GDB/strace/Valgrind/ccache; SDL3/SDL3_image, libpng, FreeType, HarfBuzz, Vorbis, libusb, GLEW; Xvfb/xauth/OpenGL diagnostics; Electron host libraries |
 | `--node` | Node/npm/pnpm when missing; existing PATH runtimes retain their original manager |
 | `--node-versions` | User-local NVM for explicit per-project Node installs; no runtime download, shell initialization, or default-version change during setup |
 | `--go`, `--godot` | Explicit Go tools and native Godot editor/runtime; project Godot/.NET requirements remain separate |

@@ -378,7 +378,7 @@ class AgentSupportTests(unittest.TestCase):
                                 "selected": None,
                                 "healthy": False,
                                 "commands": {"cmake": False, "cc": True, "gdb": "/secret/gdb", "/secret/compiler": False},
-                                "modules": {"glew": None, "openal": "1.24.2", "sdl3": "/secret/sdl", "/secret/library": None},
+                                "modules": {"glew": None, "harfbuzz": "15.2.0", "sdl3": "/secret/sdl", "/secret/library": None},
                                 "project_bootstrap_required": ["sdl3", "sdl3-image", "/secret/bootstrap"],
                                 "path": "/secret/native",
                             },
@@ -457,7 +457,7 @@ class AgentSupportTests(unittest.TestCase):
             self.assertEqual(bundle["development"]["toolchains"]["native"], {
                 "installed": True, "selected": None, "healthy": False,
                 "commands": {"cmake": False, "cc": True},
-                "modules": {"glew": None, "openal": "1.24.2"},
+                "modules": {"glew": None, "harfbuzz": "15.2.0"},
                 "project_bootstrap_required": ["sdl3", "sdl3-image"],
             })
 

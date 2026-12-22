@@ -76,7 +76,7 @@ class CachyOSDevelopmentTests(unittest.TestCase):
         with patch.object(steps.shutil, "which", return_value="/usr/bin/available"):
             packages = steps.cachyos_packages(self.config("--game-dev"))
         for package in ("cmake", "python", "pkgconf", "sdl3", "sdl3_image", "libpng", "freetype2",
-                        "harfbuzz", "libvorbis", "libusb", "glew", "openal", "gdb", "ccache",
+                        "harfbuzz", "libvorbis", "libusb", "glew", "gdb", "ccache",
                         "xorg-server-xvfb", "xorg-xauth", "gtk3", "nss",
                         "clang", "compiler-rt", "llvm", "glslang", "strace", "valgrind"):
             self.assertIn(package, packages)

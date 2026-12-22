@@ -16,8 +16,7 @@ from lib.validation import validate_filesystem_path
 # Arch packages include their development headers. Keep these aligned with
 # Antistatic's pacman bootstrap; project scripts own version requirements.
 GAME_DEV_MODULES = (
-    "sdl3", "sdl3-image", "libpng", "freetype2", "harfbuzz", "vorbisfile", "libusb-1.0",
-    "glew", "openal",
+    "sdl3", "sdl3-image", "libpng", "freetype2", "harfbuzz", "vorbisfile", "libusb-1.0", "glew",
 )
 # Antistatic's bootstrap builds these into /usr/local with its own patch. Setup
 # reports them and leaves Arch's packages out, which would hide a missing build.
@@ -26,7 +25,7 @@ PROJECT_BUILT_MODULES = ("sdl3-mixer",)
 PROJECT_MODULE_SEARCH = "--with-path=/usr/local/lib/pkgconfig"
 GAME_DEV_PACKAGES = (
     "cmake", "ninja", "python", "pkgconf", "sdl3", "sdl3_image", "libpng", "freetype2",
-    "harfbuzz", "libvorbis", "libusb", "glew", "openal", "gdb", "ccache",
+    "harfbuzz", "libvorbis", "libusb", "glew", "gdb", "ccache",
     # Development checks use distro tools; project SDK/formatter pins still
     # belong to the project. compiler-rt and llvm supply sanitizer runtimes
     # and symbolization rather than assuming the clang driver includes them.
