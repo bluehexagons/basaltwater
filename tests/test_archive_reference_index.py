@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import fcntl
+import os
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from scripts.archive_reference_index import index
 
@@ -54,3 +58,37 @@ class ReferenceIndexTests(unittest.TestCase):
             index(self.home, ["Pictures/general-photo.png"], ["docs"])
         with self.assertRaises(ValueError):
             index(self.home, [str(self.target)], ["docs/../untrusted"])
+
+    def test_scan_cannot_overlap_with_an_existing_scan(self):
+        self.write("docs/results.log", "")
+        state = self.home / ".local/state/basaltwater/development-archive"
+        state.mkdir(mode=0o700, parents=True)
+        fd = os.open(state, os.O_RDONLY | os.O_DIRECTORY)
+        self.addCleanup(os.close, fd)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with patch("scripts.archive_reference_index.subprocess.Popen") as launch:
+            with self.assertRaisesRegex(ValueError, "Another archive reference scan"):
+                index(self.home, [str(self.target)], ["docs"])
+            launch.assert_not_called()
+
+    def test_scan_dispatch_limits_threads_sets_priority_and_retains_lease(self):
+        self.write("docs/results.log", "")
+        with patch("scripts.archive_reference_index.subprocess.Popen", wraps=subprocess.Popen) as launch:
+            index(self.home, [str(self.target)], ["docs"])
+        command = launch.call_args.args[0]
+        self.assertEqual(command[command.index("--threads") + 1], "2")
+        self.assertIn("/usr/bin/timeout", command)
+        self.assertIn("/usr/bin/nice", command)
+        self.assertIn("/usr/bin/ionice", command)
+        self.assertTrue(launch.call_args.kwargs["start_new_session"])
+        self.assertEqual(len(launch.call_args.kwargs["pass_fds"]), 1)
+
+    def test_oversized_event_fails_closed_and_releases_scan_lease(self):
+        report = self.project / "reports" / "gallery.html"
+        self.write(report, f"<a href='../captures/scene%20final.png'>{'x' * 600}</a>\n")
+        with patch("scripts.archive_reference_index.MAX_EVENT", 400):
+            with self.assertRaisesRegex(ValueError, "Oversized reference scan event"):
+                index(self.home, [str(self.target)], ["repos"])
+        self.write(report, "<a href='../captures/scene%20final.png'>View</a>\n")
+        result = index(self.home, [str(self.target)], ["repos"])
+        self.assertEqual(result["references"][str(self.target)], {"exact": [str(report) + ":1"]})

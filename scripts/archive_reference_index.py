@@ -5,10 +5,12 @@ from __future__ import annotations
 import argparse
 import base64
 from collections import defaultdict
+import fcntl
 import html
 import json
 import os
 from pathlib import Path
+import signal
 import stat
 import subprocess
 import sys
@@ -27,6 +29,7 @@ TEXT_FILES = "*.{md,rst,adoc,txt,log,json,jsonl,ndjson,csv,html,yml,yaml,toml,in
 SKIP_DIRS = (".git", "node_modules", ".venv", "__pycache__", "sessions", "chat", "chat-history")
 BOUNDARY = b" \t\r\n\"'<>=,;{}[]()?`#\x00"
 MAX_EVENT = 4 * 1024**2
+SCAN_SECONDS = 180
 
 
 def _relative(value: str) -> Path:
@@ -99,12 +102,25 @@ def index(home: Path, paths: list[str], roots: list[str]) -> dict:
     globs = ["-g", TEXT_FILES, "-g", "README", "-g", "AGENTS.md", "-g", "notes", "-g", "devlog"]
     for dirname in SKIP_DIRS:
         globs.extend(("-g", f"!**/{dirname}/**"))
-    with tempfile.TemporaryFile(mode="w+b") as patterns:
+    state = home / ".local/state/basaltwater/development-archive"
+    with directory_fd(str(state), create=True, mode=0o700) as lease, tempfile.TemporaryFile(mode="w+b") as patterns:
+        info = os.fstat(lease)
+        if info.st_uid != os.geteuid() or info.st_mode & 0o077:
+            raise ValueError("Expected private archive state")
+        try:
+            fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise ValueError("Another archive reference scan is active") from exc
         patterns.write(("\n".join(sorted(spellings)) + "\n").encode())
         patterns.seek(0)
-        cmd = ["/usr/bin/rg", "--no-config", "--json", "--fixed-strings", "--ignore-case",
+        cmd = ["/usr/bin/timeout", "--kill-after=5s", f"{SCAN_SECONDS}s",
+               "/usr/bin/ionice", "-c", "2", "-n", "7", "/usr/bin/nice", "-n", "10",
+               "/usr/bin/rg", "--threads", "2", "--no-config", "--json", "--fixed-strings", "--ignore-case",
                "--hidden", "--no-ignore", "--text", *globs, "-f", "-", "--", *locations]
-        with subprocess.Popen(cmd, stdin=patterns, stdout=subprocess.PIPE) as rg:
+        # Inherit the lease through the exec chain so an interrupted parent
+        # cannot release it while its bounded scan is still running.
+        with subprocess.Popen(cmd, stdin=patterns, stdout=subprocess.PIPE,
+                              start_new_session=True, pass_fds=(lease,)) as rg:
             assert rg.stdout is not None
             try:
                 while event := rg.stdout.readline(MAX_EVENT + 1):
@@ -134,9 +150,15 @@ def index(home: Path, paths: list[str], roots: list[str]) -> dict:
                             if len(hits) < 8:
                                 hits.add(locator)
             except BaseException:
-                rg.kill()
+                try:
+                    os.killpg(rg.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
                 raise
-            if rg.wait() not in (0, 1):
+            status = rg.wait()
+            if status in (124, 137):
+                raise ValueError("Reference scan reached its time limit. Narrow the reference roots.")
+            if status not in (0, 1):
                 raise ValueError("Reference scan incomplete")
     return {"candidates": len(set(paths)), "roots": roots,
             "references": {name: {kind: sorted(hits) for kind, hits in result.items()}

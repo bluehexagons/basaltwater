@@ -139,9 +139,21 @@ Reassess dated projects deferred under an earlier completion-record
 requirement using current activity evidence.
 Checkpoint the inventory before starting the review. Record groups awaiting
 review separately from those already reviewed so an interrupted run can
-resume. Save the checked results of each shard as its work settles.
+resume. When resuming, pick up the recorded exact-file checks and safe
+candidates first. Recheck their current state before acting. Save the
+checked results of each shard as its work settles.
 
 ### Delegate reading and review discards
+
+The laptop may be doing other development work. Keep the archive workload
+serial. Run at most one Luna worker at a time. Let it finish or cancel it
+and confirm it has stopped before assigning the next shard or retrying.
+During that worker's run, Sol may do light bookkeeping. Run shared
+reference scans, repository-wide metadata passes, bulk hashing, and ZIP
+operations between workers, with only one such operation at a time. Use
+lower CPU and disk priority for bulk local commands. These limits apply
+to this task's work. Check other development only for activity relevant
+to the dated evidence group.
 
 Use read-only Codex Luna subagents for most review and all bulk text
 processing. Use the live catalog, the available Luna model, high reasoning
@@ -149,17 +161,20 @@ effort by default, and xhigh for ambiguous completion, references, or
 reproducibility. Divide the inventory into bounded shards by collection and
 project or session. Give each worker an explicit local root, assigned groups,
 the cutoff and the required result format. Workers may extract facts and
-propose dispositions. They may not write files, change evidence, launch jobs
-or send anything externally.
+propose dispositions. Have them run local reads serially, cap their own
+searches at two threads, and bound searches by time. They may not write
+files, change evidence, launch jobs or send anything externally.
 
 Require one structured result per assigned group, with status, the last
 observed activity and its provenance, known completion evidence if available,
 activity or ownership gaps, protected references, exact candidate paths,
 and any groups or inputs left unreviewed.
 Ask for compact results with links and counts instead of raw log excerpts.
-Check returned coverage against the assignments. Retry failed or incomplete
-shards with narrower inputs and carry forward any unresolved groups as
-review incomplete. Keep moving on independent verified groups. Continue
+Check returned coverage against the assignments and save it to the ledger
+after each shard. Retry a failed or incomplete shard with narrower inputs
+after its worker and commands have stopped. If the narrower pass also
+fails, checkpoint the unresolved groups as review incomplete. Keep moving
+on independent verified groups. Continue
 through the eligible inventory after the first successful archives and
 reconcile all assigned work before reporting closeout.
 
@@ -188,8 +203,13 @@ logs, reviews, galleries and output metadata that can reference its files.
 Feed a private JSON object with `files` and `roots` arrays to
 `python3 -I scripts/archive_reference_index.py INPUT`. Use exact
 home-relative evidence paths in `files` and approved home-relative
-reference directories in `roots`. Group candidates so the index can search
-the same reference roots together. Save locators and classifications only.
+reference directories in `roots`. Share one index pass for candidates that
+use the same reference roots. The scanner allows one active scan per
+account, caps ripgrep at two threads, lowers CPU and disk priority, and
+ends a scan after three minutes. Save locators and classifications only.
+If a scan fails or reports an oversized event, let that process exit
+before trying a narrower pass. Checkpoint any scope still unread after the
+retry. A partial scan cannot clear its affected candidates.
 
 An exact hit protects the referenced file. Resolve ambiguous basename hits
 using the referrer's paths and provenance or leave the affected candidate
@@ -242,7 +262,9 @@ From the trusted checkout, run
 `python3 -I scripts/archive_development.py PLAN` to preview each batch. Review
 proposed highlights and disposition counts. After rechecking activity, links
 and references, run the same command with `--apply PREVIEW_TOKEN` using the
-exact token returned for that plan. Use no other evidence deletion method.
+exact token returned for that plan. For these commands and other bulk local
+checks, use `ionice -c 2 -n 7 nice -n 10` to give development work priority.
+Use no other evidence deletion method.
 If validation fails or evidence changes, defer affected files and proceed
 with independently verified batches. Reconcile a published ZIP and its
 surviving originals before any retry.
