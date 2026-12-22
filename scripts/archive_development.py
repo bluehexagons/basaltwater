@@ -34,12 +34,21 @@ MEDIA = {".png", ".jpg", ".jpeg", ".webp", ".pfm"}
 REPORTS = {".md", ".txt", ".log", ".json", ".jsonl", ".ndjson", ".csv", ".html", ".pdf"}
 PROTECTED = re.compile(r"handoff|finding|checkpoint|deliverable|release|credential|secret|private.key", re.I)
 TEXTURE = re.compile(r"/cache/material-textures/(256|512|1024)-(?:[0-9]|1[0-3])\.rgba$")
+ARCHIVE_NAME = re.compile(r"\d{4}-\d\d-\d\d-[a-f0-9]{16}\.zip")
 
 
 @dataclass(frozen=True)
 class Item:
     name: str
     action: str
+    info: os.stat_result
+
+
+@dataclass(frozen=True)
+class PriorHighlight:
+    name: str
+    archive: str
+    sha256: str
     info: os.stat_result
 
 
@@ -95,15 +104,100 @@ def _check_group(root: Path, selected: set[Path], mounts: dict[str, str], cutoff
                     raise ValueError("Recent activity elsewhere in this run or project")
 
 
-def _inspect(home: Path, plan: dict) -> tuple[list[Item], str]:
+def _zip_index(bundle: zipfile.ZipFile) -> dict:
+    names = bundle.namelist()
+    if len(names) > 25_002 or len(set(names)) != len(names):
+        raise ValueError("Unexpected prior archive members")
+    if not {"README.md", "manifest.json"} <= set(names):
+        raise ValueError("Missing prior archive README or manifest")
+    if any(bundle.getinfo(name).file_size > 16 * 1024**2 for name in ("README.md", "manifest.json")):
+        raise ValueError("Oversized prior archive index")
+    if not bundle.read("README.md").decode().strip():
+        raise ValueError("Missing prior archive progress notes")
+    records = json.loads(bundle.read("manifest.json"), object_pairs_hook=_unique)
+    if not isinstance(records, dict):
+        raise ValueError("Invalid prior archive manifest")
+    expected = {"README.md", "manifest.json"}
+    for source, record in records.items():
+        _group(source)
+        if not isinstance(record, dict) or record.get("action") not in ("highlight", "archive", "discard"):
+            raise ValueError("Invalid prior archive disposition")
+        if record["action"] != "discard":
+            expected.add(f"{record['action']}/{source}")
+    if expected != set(names):
+        raise ValueError("Prior archive members do not match its manifest")
+    return records
+
+
+def _same_file(before: os.stat_result, after: os.stat_result) -> bool:
+    return os.path.samestat(before, after) and before.st_ctime_ns == after.st_ctime_ns
+
+
+def _prior_highlights(home: Path, supplied: dict, required: set[Path],
+                      mounts: dict[str, str]) -> list[PriorHighlight]:
+    by_archive: dict[str, list[str]] = {}
+    groups = set()
+    for source, archive in supplied.items():
+        group = _group(source)
+        if group not in required or group in groups or not isinstance(archive, str) or not ARCHIVE_NAME.fullmatch(archive):
+            raise ValueError("Expected one prior highlight from a published ZIP for each discard-only project")
+        groups.add(group)
+        by_archive.setdefault(archive, []).append(source)
+    if groups != required:
+        raise ValueError("Each run or project needs a reviewed highlight")
+    if not supplied:
+        return []
+
+    root = home / "Archives" / "development"
+    if not _local(str(root), mounts) or str(root) in mounts or str(root.parent) in mounts:
+        raise ValueError("Prior highlights require local archives")
+    proofs = []
+    with directory_fd(str(root)) as directory:
+        info = os.fstat(directory)
+        if info.st_uid != os.geteuid() or info.st_mode & 0o077:
+            raise ValueError("Expected a private archive directory")
+        for archive, sources in sorted(by_archive.items()):
+            if str(root / archive) in mounts:
+                raise ValueError("Refusing a mounted prior archive")
+            fd = os.open(archive, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+            with os.fdopen(fd, "rb") as stream:
+                info = os.fstat(fd)
+                if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                        or info.st_mode & 0o077 or info.st_nlink != 1):
+                    raise ValueError("Expected an account-private prior archive")
+                with zipfile.ZipFile(stream) as bundle:
+                    records = _zip_index(bundle)
+                    for source in sorted(sources):
+                        record = records.get(source, {})
+                        if record.get("action") != "highlight" or os.path.lexists(home / source):
+                            raise ValueError("Prior highlight missing or its original still exists")
+                        member = f"highlight/{source}"
+                        digest = record.get("sha256")
+                        if (not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest)
+                                or bundle.getinfo(member).file_size != record.get("bytes")):
+                            raise ValueError("Invalid prior highlight metadata")
+                        with bundle.open(member) as content:
+                            if _digest(content) != digest:
+                                raise ValueError("Prior highlight checksum mismatch")
+                        proofs.append(PriorHighlight(source, archive, digest, info))
+                if not _same_file(info, os.stat(archive, dir_fd=directory, follow_symlinks=False)):
+                    raise ValueError("Prior archive changed during verification")
+    return proofs
+
+
+def _inspect(home: Path, plan: dict) -> tuple[list[Item], str, list[PriorHighlight]]:
     files = plan.get("files")
-    if (set(plan) != {"notes", "files"} or not isinstance(files, dict) or not 1 <= len(files) <= 25000
+    supplied = plan.get("prior_highlights", {})
+    if (set(plan) - {"notes", "files", "prior_highlights"}
+            or not isinstance(files, dict) or not 1 <= len(files) <= 25000
+            or not isinstance(supplied, dict) or len(supplied) > len(files)
             or not isinstance(plan.get("notes"), str) or not plan["notes"].strip()):
         raise ValueError("Expected progress notes and 1 to 25000 reviewed files")
     mounts = _mounts()
     cutoff = time.time() - AGE
     groups: set[Path] = set()
     highlights: set[Path] = set()
+    retained_groups: set[Path] = set()
     repositories: set[Path] = set()
     items = []
     identities = []
@@ -116,6 +210,8 @@ def _inspect(home: Path, plan: dict) -> tuple[list[Item], str]:
             raise ValueError("Reports must be archived")
         if action == "highlight":
             highlights.add(group)
+        if action != "discard":
+            retained_groups.add(group)
         groups.add(group)
         if group.parts[0] == "repos":
             repositories.add(home / group.parts[0] / group.parts[1])
@@ -131,8 +227,10 @@ def _inspect(home: Path, plan: dict) -> tuple[list[Item], str]:
             raise ValueError("Evidence is recent, linked or not owned by this account")
         items.append(Item(name, action, info))
         identities.append((name, info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns))
-    if groups != highlights:
+    required = groups - highlights
+    if required & retained_groups or any(group.parts[0] != "repos" for group in required):
         raise ValueError("Each run or project needs a reviewed highlight")
+    proofs = _prior_highlights(home, supplied, required, mounts)
     for repo in repositories:
         result = subprocess.run(["/usr/bin/git", "-c", "core.fsmonitor=false", "-C", str(repo),
                                  "ls-files", "--", "local-artifacts/projects"],
@@ -145,8 +243,12 @@ def _inspect(home: Path, plan: dict) -> tuple[list[Item], str]:
         if any(os.path.lexists(p / ".git") for p in (home / group).parents if p != boundary and p.is_relative_to(boundary)):
             raise ValueError("Nested checkout in evidence")
         _check_group(home / group, selected, mounts, cutoff, desktop=group.parts[0] == "Pictures")
-    token = hashlib.sha256(json.dumps([plan, identities], sort_keys=True).encode()).hexdigest()
-    return items, token
+    inputs = [plan, identities]
+    if proofs:
+        inputs.append([(p.name, p.archive, p.sha256, p.info.st_dev, p.info.st_ino,
+                        p.info.st_size, p.info.st_mtime_ns, p.info.st_ctime_ns) for p in proofs])
+    token = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
+    return items, token, proofs
 
 
 def _digest(stream, output=None) -> str:
@@ -158,14 +260,19 @@ def _digest(stream, output=None) -> str:
     return digest.hexdigest()
 
 
-def _write(home: Path, items: list[Item], notes: str, temporary: BinaryIO) -> None:
+def _write(home: Path, items: list[Item], notes: str, temporary: BinaryIO,
+           proofs: list[PriorHighlight]) -> None:
     records = {}
+    by_group = {_group(proof.name): proof for proof in proofs}
     with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=3) as bundle:
         for item in items:
             path = home / item.name
             record = {"action": item.action, "bytes": item.info.st_size, "mtime_ns": item.info.st_mtime_ns}
             records[item.name] = record
             if item.action == "discard":
+                if proof := by_group.get(_group(item.name)):
+                    record["prior_highlight"] = {"archive": proof.archive, "path": proof.name,
+                                                 "sha256": proof.sha256}
                 continue
             with directory_fd(str(path.parent)) as parent:
                 fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
@@ -187,11 +294,14 @@ def _write(home: Path, items: list[Item], notes: str, temporary: BinaryIO) -> No
 
 
 def maintain(home: Path, plan: dict, *, apply: str | None = None) -> dict:
-    items, token = _inspect(home, plan)
+    items, token, proofs = _inspect(home, plan)
     total = sum(i.info.st_size for i in items)
     retained = sum(i.info.st_size for i in items if i.action != "discard")
     result = {"preview": token, "files": len(items), "source_bytes": total,
-              "archive_input_bytes": retained, "discard_files": sum(i.action == "discard" for i in items)}
+              "archive_input_bytes": retained, "discard_files": sum(i.action == "discard" for i in items),
+              "discard_bytes": total - retained,
+              "source_allocated_bytes": sum(i.info.st_blocks * 512 for i in items),
+              "discard_allocated_bytes": sum(i.info.st_blocks * 512 for i in items if i.action == "discard")}
     if apply is None:
         return result
     if apply != token:
@@ -214,7 +324,7 @@ def maintain(home: Path, plan: dict, *, apply: str | None = None) -> dict:
             # at the temporary pathname must never authorize removal.
             with temporary.open("x+b") as stream:
                 os.fchmod(stream.fileno(), 0o600)
-                _write(home, items, plan["notes"], stream)
+                _write(home, items, plan["notes"], stream, proofs)
                 stream.flush()
                 os.fsync(stream.fileno())
                 verified = os.fstat(stream.fileno())
@@ -229,18 +339,24 @@ def maintain(home: Path, plan: dict, *, apply: str | None = None) -> dict:
                 published = final.lstat()
                 if not os.path.samestat(verified, published) or published.st_mtime_ns != verified.st_mtime_ns:
                     raise ValueError("Published archive no longer matches verification")
+        prior_by_group = {_group(proof.name): proof for proof in proofs}
         for item in items:
             path = home / item.name
+            proof = prior_by_group.get(_group(item.name)) if prior_by_group else None
 
             def changed() -> bool:
-                current = final.lstat()
-                return (not os.path.samestat(published, current)
-                        or current.st_ctime_ns != published.st_ctime_ns
-                        or path.lstat().st_ctime_ns != item.info.st_ctime_ns)
+                try:
+                    return (not _same_file(published, final.lstat())
+                            or not _same_file(item.info, path.lstat())
+                            or bool(proof and not _same_file(proof.info, os.stat(
+                                proof.archive, dir_fd=directory, follow_symlinks=False))))
+                except FileNotFoundError:
+                    return True
 
             if not remove_checked_path(str(path), item.info, uid=os.geteuid(), in_use=changed):
                 raise ValueError(f"Cleanup interrupted. Verified archive retained at {final}")
-    return {**result, "archive": str(final), "archive_bytes": published.st_size}
+    return {**result, "archive": str(final), "archive_bytes": published.st_size,
+            "archive_allocated_bytes": published.st_blocks * 512}
 
 
 def _unique(pairs: list[tuple]) -> dict:

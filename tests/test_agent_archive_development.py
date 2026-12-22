@@ -181,3 +181,81 @@ class ArchiveTests(unittest.TestCase):
             self.assertEqual(len(self.preview()), 64)
         with self.assertRaises(ValueError):
             archive._group(group + "/captures/256-2.rgba")
+
+    def archive_project_highlight(self):
+        group = "repos/example/local-artifacts/projects/2026-02-01-demo"
+        highlight = group + "/captures/menu.png"
+        discarded = group + "/captures/frame.png"
+        (self.home / highlight).parent.mkdir(parents=True)
+        (self.root / "menu.png").rename(self.home / highlight)
+        (self.root / "frame.png").rename(self.home / discarded)
+        self.enterContext(patch.object(archive.subprocess, "run",
+                                      return_value=SimpleNamespace(stdout=b"", stderr=b"")))
+        self.plan["files"] = {highlight: "highlight"}
+        prior = Path(archive.maintain(self.home, self.plan, apply=self.preview())["archive"])
+        self.plan["files"] = {discarded: "discard"}
+        self.plan["prior_highlights"] = {highlight: prior.name}
+        return prior, highlight, discarded
+
+    def test_verified_prior_highlight_allows_discard_only_project(self):
+        prior, highlight, source = self.archive_project_highlight()
+        result = archive.maintain(self.home, self.plan, apply=self.preview())
+        self.assertEqual(result["discard_files"], 1)
+        self.assertEqual(result["discard_bytes"], len(b"frame.png"))
+        self.assertFalse((self.home / source).exists())
+        self.assertTrue(prior.is_file())
+        with zipfile.ZipFile(result["archive"]) as bundle:
+            self.assertEqual(set(bundle.namelist()), {"README.md", "manifest.json"})
+            proof = json.loads(bundle.read("manifest.json"))[source]["prior_highlight"]
+            self.assertEqual((proof["archive"], proof["path"]), (prior.name, highlight))
+
+    def test_prior_highlight_cannot_authorize_another_group_or_retained_files(self):
+        _, _, source = self.archive_project_highlight()
+        self.plan["files"][source] = "archive"
+        with self.assertRaisesRegex(ValueError, "highlight"):
+            self.preview()
+        self.plan["files"] = {str((self.root / "report.md").relative_to(self.home)): "archive"}
+        with self.assertRaisesRegex(ValueError, "highlight"):
+            self.preview()
+
+    def test_prior_archive_drift_invalidates_preview(self):
+        prior, _, source = self.archive_project_highlight()
+        token = self.preview()
+        replacement = prior.with_name("replacement.zip")
+        replacement.write_bytes(prior.read_bytes())
+        replacement.chmod(0o600)
+        replacement.replace(prior)
+        with self.assertRaisesRegex(ValueError, "changed"):
+            archive.maintain(self.home, self.plan, apply=token)
+        self.assertTrue((self.home / source).is_file())
+
+    def test_prior_highlight_hash_and_privacy_are_checked(self):
+        prior, highlight, source = self.archive_project_highlight()
+        prior.chmod(0o644)
+        with self.assertRaisesRegex(ValueError, "private"):
+            self.preview()
+        prior.chmod(0o600)
+        with zipfile.ZipFile(prior) as bundle:
+            notes = bundle.read("README.md")
+            manifest = bundle.read("manifest.json")
+        with zipfile.ZipFile(prior, "w") as bundle:
+            bundle.writestr("README.md", notes)
+            bundle.writestr("manifest.json", manifest)
+            bundle.writestr("highlight/" + highlight, b"other!!!")
+        with self.assertRaisesRegex(ValueError, "checksum"):
+            self.preview()
+        self.assertTrue((self.home / source).is_file())
+
+    def test_prior_archive_change_during_cleanup_preserves_sources(self):
+        prior, _, source = self.archive_project_highlight()
+        token = self.preview()
+        remove = archive.remove_checked_path
+
+        def replace(*args, **kwargs):
+            prior.chmod(0o400)
+            return remove(*args, **kwargs)
+
+        with patch.object(archive, "remove_checked_path", side_effect=replace):
+            with self.assertRaisesRegex(ValueError, "Cleanup interrupted"):
+                archive.maintain(self.home, self.plan, apply=token)
+        self.assertTrue((self.home / source).is_file())

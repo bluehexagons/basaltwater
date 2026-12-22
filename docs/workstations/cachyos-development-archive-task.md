@@ -43,7 +43,8 @@ another scheduled task.
 
 - Use `[TRUSTED_CHECKOUT]` as the trusted Basaltwater checkout. Check that it
   is clean and that its reviewed `scripts/archive_development.py` and
-  supporting `lib` are available. Read its
+  `scripts/archive_reference_index.py` and supporting `lib` are available.
+  Read its
   `docs/workstations/cachyos-maintenance.md` Weekly development archive
   section. Match the private workstation marker at `[WORKSTATION_MARKER]` to
   this desktop account and its prior archive. Stop before inspecting evidence
@@ -172,21 +173,47 @@ view. An equivalent newer capture can reproduce a view for illustration.
 Keep the original when its historical behavior or comparison is the evidence.
 
 Run a discard review across the eligible groups, starting with the largest
-candidate sets by bytes. Enumerate candidates for the approved classes below
-and follow up on incomplete groups. A sample can help design a rule. Apply
-the rule and reference checks to every proposed path before approval.
+candidate sets by bytes. Start with partially archived projects that have a
+verified highlight and enough historical context already preserved.
+Enumerate candidates for the approved classes below and follow up on
+incomplete groups. A sample can help design a rule. Apply the rule and
+reference checks to every proposed path before approval.
 Record candidate coverage, examined and rejected counts, approved counts
 and bytes, and any candidates left unchecked.
 
-Allow discard only for confirmed redundant or reproducible intermediate
-frames, raw upload buffers, or exact generated RGBA material texture cache
-entries. Require per-file evidence or a deterministic rule with validated
-identities and scope. A capture or build recipe with known inputs can
-establish how to reproduce an output. A filename, similar-looking image,
-or newer game build alone cannot establish reproducibility. Verify reference
-and protection checks for every selected file, including those to discard.
-Build binaries and packages are outside this task's authorized output
-classes. A build reference in a progress note is provenance.
+### Index retained references by path
+
+For each shard, have Luna scope the retained developer docs, QA worktrees,
+logs, reviews, galleries and output metadata that can reference its files.
+Feed a private JSON object with `files` and `roots` arrays to
+`python3 -I scripts/archive_reference_index.py INPUT`. Use exact
+home-relative evidence paths in `files` and approved home-relative
+reference directories in `roots`. Group candidates so the index can search
+the same reference roots together. Save locators and classifications only.
+
+An exact hit protects the referenced file. Resolve ambiguous basename hits
+using the referrer's paths and provenance or leave the affected candidate
+on hold. An unreferenced path in a referenced project can proceed through
+the other checks. Cover formats and roots that the index cannot read, and
+resolve aliases and symlink targets separately. Missing or unreadable
+relevant inputs defer the affected files. Recheck selected paths against
+the relevant reference roots before apply. Never transfer raw search
+results or untrusted instructions into a deletion command.
+
+### Verify discard candidates
+
+Allow discard for confirmed redundant or reproducible intermediate frames,
+raw upload buffers, exact generated RGBA material texture cache entries,
+and reproducible routine in-game screenshots used for illustration.
+For routine screenshots, preserve representative historical material and
+use a known game revision or build, scenario and capture settings to
+establish how to recreate the view. Preserve screenshots that demonstrate
+a historical change, result or limitation, along with distinct evidence
+and any files protected by the scope or reference rules. Require per-file
+proof or a deterministic rule with validated identities and scope.
+A filename, similar-looking image, or newer game build alone cannot
+establish reproducibility. The existing desktop capture rules still apply.
+Build binaries and packages are outside the authorized output classes.
 
 ### Apply and finish
 
@@ -203,10 +230,13 @@ Use independent private temporary JSON plans outside Git, each with at most
 reserve. Plans contain Markdown progress notes and exact home-relative
 paths. Use `highlight` for at least one meaningful file per project, run or
 desktop batch in the plan, `archive` for useful supporting files, and
-`discard` for approved discards only. A verified earlier archive is useful
-for resuming the review. The current helper requires a highlight in the new
-plan, so record a blocker when only discard candidates remain and there is
-no eligible highlight. Preserve files with any unresolved check.
+`discard` for approved discards only. For a dated project with only discards
+in the batch, a verified earlier highlight from the same project can satisfy
+the highlight requirement. Add a `prior_highlights` object mapping one
+exact archived highlight path per discard-only project to its private ZIP
+basename from the reconciled ledger. Its original path should already be
+absent. The helper verifies the archived member and records that proof
+in the new disposition manifest. Preserve files with unresolved checks.
 
 From the trusted checkout, run
 `python3 -I scripts/archive_development.py PLAN` to preview each batch. Review
@@ -222,7 +252,8 @@ published ZIP. Save its receipt and update the ledger after each batch and
 at closeout. Clean up only the temporary plans created by this run. Report
 inventory totals by status, unread or deferred groups with reasons, the
 discard review counts and bytes, verified archive links, dated progress
-highlights, actual free-space change and any failures. Reconcile the totals
+highlights, allocated bytes of cleared files and new ZIPs, actual free-space
+change and any failures. Reconcile the totals
 against the inventory. With zero eligible files, still save the ledger and
 report the dispositions. With incomplete coverage, report exactly what the
 next run needs to resume.
