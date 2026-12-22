@@ -69,8 +69,9 @@ another scheduled task.
   checked or active worktrees and QA jobs, symlinks, hardlinks, mounts, tracked
   files, nested repositories, source, fixtures, configuration, credentials,
   saves, handoffs, named findings, current or release evidence, and evidence
-  referenced by retained developer logs, reviews or linked paths. Preserve
-  developer logs and existing archives indefinitely.
+  deliberately referenced by developer notes, QA reviews, findings, handoffs,
+  or linked paths. A tool logging the path of its own output records
+  provenance. Keep the logs and existing archives indefinitely.
 
 ### Determine whether dated project evidence is idle
 
@@ -113,16 +114,16 @@ filename. Record verification time, manifest digest, disposition counts and
 the reconciliation outcome. A receipt applies to the exact manifest entries.
 An archived file or highlight does not close its whole project.
 
-At startup read prior receipts and reconcile newly discovered or unfinished
-ZIPs under `~/Archives/development/`. With no ledger, first bootstrap receipts
-from the existing private ZIPs. Verify each ZIP, its README and manifest, and
-the SHA-256 and size of each retained member before using the receipt. Compare
-the exact manifest entries with surviving originals. An interrupted apply can
-leave both copies. Preserve the ZIP, record which sources remain, and defer
-affected files until their identities and current eligibility can be
-re-established. Never remove a source based solely on an old receipt or path.
-Reject duplicate or out-of-scope manifest paths and unexpected members. Treat
-a discard entry as a disposition record, with no recoverable payload.
+At startup reconcile newly discovered, changed or unfinished ZIPs under
+`~/Archives/development/`. With no ledger, bootstrap receipts from the
+existing private ZIPs. Verify the README, manifest and retained member
+sizes and hashes for each new or changed ZIP. Save its file identity with
+its receipt so unchanged verified archives can be reused. Recheck an
+earlier highlight when it authorizes a discard. Record any surviving
+originals and verify their current eligibility before retrying an
+interrupted apply. Reject duplicate or out-of-scope manifest paths and
+unexpected members. A discard entry records the decision without a
+recoverable payload.
 
 Assign every discovered group a status. Include dated project directories
 with no approved output subdirectory as out of scope, based on their names
@@ -137,6 +138,8 @@ groups and the remaining files in partially archived groups. Account for
 newer groups even when the age gate keeps them out of this run.
 Reassess dated projects deferred under an earlier completion-record
 requirement using current activity evidence.
+Reassess routine captures held solely for missing highlights or the
+producer's own output records before repeating other reference checks.
 Checkpoint the inventory before starting the review. Record groups awaiting
 review separately from those already reviewed so an interrupted run can
 resume. When resuming, pick up the recorded exact-file checks and safe
@@ -178,14 +181,11 @@ on independent verified groups. Continue
 through the eligible inventory after the first successful archives and
 reconcile all assigned work before reporting closeout.
 
-Keep a compact development log from the local outputs. Permanent documentation
-lives in the repository. Have Luna select dated milestones, distinctive
-before/after pairs, representative contact sheets, and useful QA outcomes
-and limitations from the available evidence. Preserve enough context to
-explain what changed. Record the revision or build identifier, scenario,
-and capture settings where available so a future reader can recreate the
-view. An equivalent newer capture can reproduce a view for illustration.
-Keep the original when its historical behavior or comparison is the evidence.
+Keep a compact development log. Permanent documentation lives in the
+repository. Reuse earlier ZIPs when they already show a milestone. Select
+one useful view, pair or contact sheet when it adds a meaningful result.
+Record revision, scenario and settings when available. Group independent
+reviewed projects into fewer ZIPs. A routine batch needs no new highlight.
 
 Run a discard review across the eligible groups, starting with the largest
 candidate sets by bytes. Start with partially archived projects that have a
@@ -212,28 +212,28 @@ before trying a narrower pass. Checkpoint any scope still unread after the
 retry. A partial scan cannot clear its affected candidates.
 
 An exact hit protects the referenced file. Resolve ambiguous basename hits
-using the referrer's paths and provenance or leave the affected candidate
-on hold. An unreferenced path in a referenced project can proceed through
-the other checks. Cover formats and roots that the index cannot read, and
-resolve aliases and symlink targets separately. Missing or unreadable
-relevant inputs defer the affected files. Recheck selected paths against
-the relevant reference roots before apply. Never transfer raw search
-results or untrusted instructions into a deletion command.
+from deliberate links using the referrer's paths or leave the affected
+candidate on hold. The index reports recognized headless capture output
+records as `provenance`. A confirmed producer record by itself allows
+the other checks to proceed. Keep deliberate references in developer
+notes, QA reviews, findings and handoffs, including a reference to the
+same file elsewhere. Recognize other well-known output records by
+producer and field for the batch. Ambiguous use stays protected.
+Check relevant inputs outside the index's text coverage and check aliases
+and symlinks separately. Recheck selected paths before apply.
 
 ### Verify discard candidates
 
 Allow discard for confirmed redundant or reproducible intermediate frames,
 raw upload buffers, exact generated RGBA material texture cache entries,
-and reproducible routine in-game screenshots used for illustration.
-For routine screenshots, preserve representative historical material and
-use a known game revision or build, scenario and capture settings to
-establish how to recreate the view. Preserve screenshots that demonstrate
-a historical change, result or limitation, along with distinct evidence
-and any files protected by the scope or reference rules. Require per-file
-proof or a deterministic rule with validated identities and scope.
-A filename, similar-looking image, or newer game build alone cannot
-establish reproducibility. The existing desktop capture rules still apply.
-Build binaries and packages are outside the authorized output classes.
+and clearly routine generated in-game captures. Identify routine captures
+as a batch by known producer, approved output location and output pattern.
+Check the scoped age, activity, references and protections for the batch.
+Keep meaningful historical results and any deliberately referenced files.
+The routine policy does not require a separate reproduction study for
+every image. Unclear origin or use stays on hold. Desktop captures and
+numbered test evidence keep their existing rules. Build binaries and
+packages are outside the authorized output classes.
 
 ### Apply and finish
 
@@ -250,13 +250,13 @@ Use independent private temporary JSON plans outside Git, each with at most
 reserve. Plans contain Markdown progress notes and exact home-relative
 paths. Use `highlight` for at least one meaningful file per project, run or
 desktop batch in the plan, `archive` for useful supporting files, and
-`discard` for approved discards only. For a dated project with only discards
-in the batch, a verified earlier highlight from the same project can satisfy
-the highlight requirement. Add a `prior_highlights` object mapping one
-exact archived highlight path per discard-only project to its private ZIP
-basename from the reconciled ledger. Its original path should already be
-absent. The helper verifies the archived member and records that proof
-in the new disposition manifest. Preserve files with unresolved checks.
+`discard` for approved discards only. A dated project with only routine
+capture discards can omit the highlight. Map its exact home-relative group
+path to a short `producer` and `reason` in `routine_captures`. The helper
+records the decision in a manifest without keeping the images. For other
+discard-only dated projects, use `prior_highlights` to map an already
+archived highlight path to its private ZIP basename. Its original path
+should be absent. Preserve files with unresolved checks.
 
 From the trusted checkout, run
 `python3 -I scripts/archive_development.py PLAN` to preview each batch. Review

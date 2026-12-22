@@ -259,3 +259,53 @@ class ArchiveTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Cleanup interrupted"):
                 archive.maintain(self.home, self.plan, apply=token)
         self.assertTrue((self.home / source).is_file())
+
+    def routine_plan(self):
+        group = "repos/example/local-artifacts/projects/2026-02-01-demo"
+        source = group + "/captures/frame.png"
+        (self.home / source).parent.mkdir(parents=True)
+        (self.root / "frame.png").rename(self.home / source)
+        self.enterContext(patch.object(archive.subprocess, "run",
+                                      return_value=SimpleNamespace(stdout=b"", stderr=b"")))
+        review = {"producer": "menu capture script", "reason": "routine preview frames"}
+        self.plan = {"notes": "Cleared stale routine outputs", "files": {source: "discard"},
+                     "routine_captures": {group: review}}
+        return group, source, review
+
+    def test_routine_captures_can_clear_without_an_archive_highlight(self):
+        _, source, review = self.routine_plan()
+        preview = archive.maintain(self.home, self.plan)
+        self.assertEqual(preview["discard_files"], 1)
+        self.assertFalse((self.home / "Archives").exists())
+        result = archive.maintain(self.home, self.plan, apply=preview["preview"])
+        self.assertFalse((self.home / source).exists())
+        with zipfile.ZipFile(result["archive"]) as bundle:
+            self.assertEqual(set(bundle.namelist()), {"README.md", "manifest.json"})
+            record = json.loads(bundle.read("manifest.json"))[source]
+            self.assertEqual(record["routine_capture"], review)
+            self.assertNotIn("sha256", record)
+
+    def test_routine_capture_exception_rejects_undeclared_or_nonmedia_sources(self):
+        group, source, review = self.routine_plan()
+        with patch.dict(self.plan, routine_captures={group + "-other": review}):
+            with self.assertRaisesRegex(ValueError, "must match"):
+                self.preview()
+        self.plan["files"][source] = "archive"
+        with self.assertRaisesRegex(ValueError, "only dated project media"):
+            self.preview()
+        buffer = group + "/tmp/uploads-1.bin"
+        (self.home / buffer).parent.mkdir()
+        (self.home / source).rename(self.home / buffer)
+        self.plan["files"] = {buffer: "discard"}
+        with self.assertRaisesRegex(ValueError, "only dated project media"):
+            self.preview()
+
+    def test_routine_capture_plan_still_rejects_recent_or_active_projects(self):
+        _, source, _ = self.routine_plan()
+        self.busy.return_value = True
+        with self.assertRaisesRegex(ValueError, "in use"):
+            self.preview()
+        self.busy.return_value = False
+        (self.home / source).touch()
+        with self.assertRaisesRegex(ValueError, "recent"):
+            self.preview()

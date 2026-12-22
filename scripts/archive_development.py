@@ -188,16 +188,24 @@ def _prior_highlights(home: Path, supplied: dict, required: set[Path],
 def _inspect(home: Path, plan: dict) -> tuple[list[Item], str, list[PriorHighlight]]:
     files = plan.get("files")
     supplied = plan.get("prior_highlights", {})
-    if (set(plan) - {"notes", "files", "prior_highlights"}
+    routine = plan.get("routine_captures", {})
+    if (set(plan) - {"notes", "files", "prior_highlights", "routine_captures"}
             or not isinstance(files, dict) or not 1 <= len(files) <= 25000
             or not isinstance(supplied, dict) or len(supplied) > len(files)
+            or not isinstance(routine, dict) or len(routine) > len(files)
             or not isinstance(plan.get("notes"), str) or not plan["notes"].strip()):
         raise ValueError("Expected progress notes and 1 to 25000 reviewed files")
+    if any(not isinstance(record, dict) or set(record) != {"producer", "reason"}
+           or any(not isinstance(value, str) or not value.strip() or len(value) > 300
+                  for value in record.values())
+           for record in routine.values()):
+        raise ValueError("Expected a reviewed producer and reason for each routine capture project")
     mounts = _mounts()
     cutoff = time.time() - AGE
     groups: set[Path] = set()
     highlights: set[Path] = set()
     retained_groups: set[Path] = set()
+    routine_groups: set[Path] = set()
     repositories: set[Path] = set()
     items = []
     identities = []
@@ -208,6 +216,10 @@ def _inspect(home: Path, plan: dict) -> tuple[list[Item], str, list[PriorHighlig
             raise ValueError("Unknown disposition")
         if action == "discard" and path.suffix.lower() not in MEDIA | {".bin", ".rgba"}:
             raise ValueError("Reports must be archived")
+        if group.as_posix() in routine:
+            if group.parts[0] != "repos" or action != "discard" or path.suffix.lower() not in MEDIA:
+                raise ValueError("Routine capture batches must contain only dated project media discards")
+            routine_groups.add(group)
         if action == "highlight":
             highlights.add(group)
         if action != "discard":
@@ -227,7 +239,9 @@ def _inspect(home: Path, plan: dict) -> tuple[list[Item], str, list[PriorHighlig
             raise ValueError("Evidence is recent, linked or not owned by this account")
         items.append(Item(name, action, info))
         identities.append((name, info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns))
-    required = groups - highlights
+    if {group.as_posix() for group in routine_groups} != set(routine):
+        raise ValueError("Routine capture declarations must match selected projects")
+    required = groups - highlights - routine_groups
     if required & retained_groups or any(group.parts[0] != "repos" for group in required):
         raise ValueError("Each run or project needs a reviewed highlight")
     proofs = _prior_highlights(home, supplied, required, mounts)
@@ -261,7 +275,7 @@ def _digest(stream, output=None) -> str:
 
 
 def _write(home: Path, items: list[Item], notes: str, temporary: BinaryIO,
-           proofs: list[PriorHighlight]) -> None:
+           proofs: list[PriorHighlight], routine: dict) -> None:
     records = {}
     by_group = {_group(proof.name): proof for proof in proofs}
     with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=3) as bundle:
@@ -270,9 +284,12 @@ def _write(home: Path, items: list[Item], notes: str, temporary: BinaryIO,
             record = {"action": item.action, "bytes": item.info.st_size, "mtime_ns": item.info.st_mtime_ns}
             records[item.name] = record
             if item.action == "discard":
-                if proof := by_group.get(_group(item.name)):
+                group = _group(item.name)
+                if proof := by_group.get(group):
                     record["prior_highlight"] = {"archive": proof.archive, "path": proof.name,
                                                  "sha256": proof.sha256}
+                if review := routine.get(group.as_posix()):
+                    record["routine_capture"] = review
                 continue
             with directory_fd(str(path.parent)) as parent:
                 fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
@@ -324,7 +341,7 @@ def maintain(home: Path, plan: dict, *, apply: str | None = None) -> dict:
             # at the temporary pathname must never authorize removal.
             with temporary.open("x+b") as stream:
                 os.fchmod(stream.fileno(), 0o600)
-                _write(home, items, plan["notes"], stream, proofs)
+                _write(home, items, plan["notes"], stream, proofs, plan.get("routine_captures", {}))
                 stream.flush()
                 os.fsync(stream.fileno())
                 verified = os.fstat(stream.fileno())

@@ -30,6 +30,8 @@ SKIP_DIRS = (".git", "node_modules", ".venv", "__pycache__", "sessions", "chat",
 BOUNDARY = b" \t\r\n\"'<>=,;{}[]()?`#\x00"
 MAX_EVENT = 4 * 1024**2
 SCAN_SECONDS = 180
+CAPTURE_RECEIPT = ".capture.json"
+CAPTURE_STDOUT = ".stdout.log"
 
 
 def _relative(value: str) -> Path:
@@ -73,6 +75,70 @@ def _targets(home: Path, referrer: Path, token: str, candidates: set[Path]) -> t
     return candidates, "ambiguous"
 
 
+def _capture_result(record, target: Path) -> bool:
+    return (isinstance(record, dict) and record.get("type") == "headless-screenshot-result"
+            and record.get("status") == "ok" and record.get("path") == str(target))
+
+
+def _mentions_capture(value, target: Path) -> bool:
+    text = html.unescape(unquote(json.dumps(value, ensure_ascii=False)))
+    return target.name.casefold() in text.casefold()
+
+
+def _own_capture_receipt(target: Path) -> bool:
+    receipt = target.with_name(target.name + CAPTURE_RECEIPT)
+    try:
+        with directory_fd(str(receipt.parent)) as parent:
+            fd = os.open(receipt.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+            with os.fdopen(fd, "rb") as stream:
+                info = os.fstat(fd)
+                if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                        or info.st_nlink != 1 or info.st_size > 1024**2):
+                    return False
+                raw = stream.read(1024**2 + 1)
+                if len(raw) > 1024**2 or os.fstat(fd).st_ctime_ns != info.st_ctime_ns:
+                    return False
+        record = json.loads(raw, object_pairs_hook=_unique)
+        if (not isinstance(record, dict) or record.get("schemaVersion") != 1
+                or not isinstance(record.get("requested"), dict)
+                or not _capture_result(record.get("result"), target)):
+            return False
+        del record["result"]["path"]
+        return not _mentions_capture(record, target)
+    except (OSError, ValueError):
+        return False
+
+
+def _is_provenance(home: Path, referrer: Path, line: bytes, token: str, target: Path,
+                   receipts: dict[Path, bool], *, exact: bool) -> bool:
+    if target.relative_to(home).parts[0] != "repos" or referrer.parent != target.parent:
+        return False
+    suffix = referrer.name.removeprefix(target.name)
+    if suffix not in (CAPTURE_RECEIPT, CAPTURE_STDOUT) or referrer.name != target.name + suffix:
+        return False
+    if target not in receipts:
+        receipts[target] = _own_capture_receipt(target)
+    if not receipts[target]:
+        return False
+    if suffix == CAPTURE_RECEIPT:
+        return exact
+    text = os.fsdecode(line).strip()
+    if not exact:
+        # The producer also logs its own separate run profile. Its directory
+        # name shares the PNG basename but the path names a different output.
+        return token.startswith(f"{target}.user-data/") and text == f"filesystem file: {token}"
+    if text == f"filesystem file: {target}":
+        return True
+    try:
+        record = json.loads(text, object_pairs_hook=_unique)
+    except ValueError:
+        return False
+    if not _capture_result(record, target):
+        return False
+    del record["path"]
+    return not _mentions_capture(record, target)
+
+
 def index(home: Path, paths: list[str], roots: list[str]) -> dict:
     if not 1 <= len(paths) <= 25000 or not 1 <= len(roots) <= 128:
         raise ValueError("Expected 1 to 25000 evidence paths and 1 to 128 reference roots")
@@ -99,6 +165,7 @@ def index(home: Path, paths: list[str], roots: list[str]) -> dict:
     # Store only locators and classification. Raw log contents stay in the
     # pipe and never become ledger entries.
     references: dict[str, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
+    receipts: dict[Path, bool] = {}
     globs = ["-g", TEXT_FILES, "-g", "README", "-g", "AGENTS.md", "-g", "notes", "-g", "devlog"]
     for dirname in SKIP_DIRS:
         globs.extend(("-g", f"!**/{dirname}/**"))
@@ -144,9 +211,12 @@ def index(home: Path, paths: list[str], roots: list[str]) -> dict:
                         else:
                             targets, certainty = _targets(home, referrer, token, candidates)
                         for target in targets:
+                            producer = _is_provenance(home, referrer, line, token, target, receipts,
+                                                      exact=certainty == "exact")
+                            kind = "provenance" if producer else certainty
                             # Keep a bounded set of examples. One hit is enough
-                            # to require review of the candidate.
-                            hits = references[target.relative_to(home).as_posix()][certainty]
+                            # to report a classification for the candidate.
+                            hits = references[target.relative_to(home).as_posix()][kind]
                             if len(hits) < 8:
                                 hits.add(locator)
             except BaseException:

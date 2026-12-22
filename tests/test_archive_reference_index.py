@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import fcntl
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -92,3 +93,30 @@ class ReferenceIndexTests(unittest.TestCase):
         self.write(report, "<a href='../captures/scene%20final.png'>View</a>\n")
         result = index(self.home, [str(self.target)], ["repos"])
         self.assertEqual(result["references"][str(self.target)], {"exact": [str(report) + ":1"]})
+
+    def test_producer_output_is_separate_from_an_authored_reference(self):
+        target = str(self.home / self.target)
+        receipt = str(self.target) + ".capture.json"
+        stdout = str(self.target) + ".stdout.log"
+        record = {"type": "headless-screenshot-result", "status": "ok", "path": target}
+        self.write(receipt, json.dumps({"schemaVersion": 1, "requested": {}, "result": record}))
+        self.write(stdout, f"filesystem file: {target}\nfilesystem file: {target}.user-data/fs.json\n"
+                           + json.dumps(record))
+        self.write("docs/QA.md", f"[Keep for the QA result](<{target}>)\n")
+        result = index(self.home, [str(self.target)], ["repos", "docs"])
+        self.assertEqual(result["references"][str(self.target)], {
+            "exact": ["docs/QA.md:1"],
+            "provenance": [receipt + ":1", stdout + ":1", stdout + ":2", stdout + ":3"],
+        })
+
+    def test_capture_input_and_unrecognized_logs_remain_references(self):
+        target = str(self.home / self.target)
+        self.write(str(self.target) + ".capture.json", json.dumps({
+            "schemaVersion": 1, "requested": {"input": target},
+            "result": {"type": "headless-screenshot-result", "status": "ok", "path": target},
+        }))
+        self.write(str(self.target) + ".stdout.log", f"filesystem file: {target}\n")
+        result = index(self.home, [str(self.target)], ["repos"])
+        self.assertEqual(result["references"][str(self.target)], {
+            "exact": [str(self.target) + ".capture.json:1", str(self.target) + ".stdout.log:1"],
+        })
