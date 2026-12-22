@@ -200,7 +200,17 @@ def validate_cachyos_config(config: SetupConfig) -> None:
             raise ValueError("--agent-workspace must be an absolute path")
 
 
-def preflight_cachyos(config: SetupConfig) -> None:
+def _no_new_privs() -> bool:
+    """Detect the inherited Linux flag that keeps sudo from elevating."""
+    try:
+        with open("/proc/self/status", "rb") as status:
+            return any(line.partition(b":")[2].strip() == b"1"
+                       for line in status if line.startswith(b"NoNewPrivs:"))
+    except OSError:
+        return False
+
+
+def preflight_cachyos(config: SetupConfig, *, requires_sudo: bool = True) -> None:
     """Read-only checks; dry-run plans can also be generated on the CI host."""
     validate_cachyos_config(config)
     config.validate_agent_provider_selection()
@@ -236,6 +246,11 @@ def preflight_cachyos(config: SetupConfig) -> None:
         if os.path.realpath(codex_home) != os.path.realpath(os.path.join(account.pw_dir, ".codex")):
             raise ValueError("agent_cachyos manages Codex in ~/.codex; a custom CODEX_HOME is not supported. "
                              "Use --no-agent-tool codex to leave that installation unmanaged.")
+    if requires_sudo and _no_new_privs():
+        raise ValueError(
+            "This session has NoNewPrivs=1, so sudo cannot run the required Pacman upgrade. "
+            "Open Konsole from KDE outside T3 Code and rerun the same command as the desktop user, without sudo."
+        )
     if config.install_node_versions:
         from common.cachyos_development import nvm_script
 

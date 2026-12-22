@@ -12,7 +12,7 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import mock_open, patch
 
 import basaltwater
 import remote_setup
@@ -275,6 +275,7 @@ class CachyOSSetupTests(unittest.TestCase):
                                         "SSH_TTY": "/dev/pts/1", "CODEX_HOME": ""}), \
                 patch("lib.machine_state.detect_machine_type", return_value="hardware"), \
                 patch("lib.cachyos.shutil.which", return_value="/usr/bin/mock"), \
+                patch("lib.cachyos.open", mock_open(read_data=b"NoNewPrivs:\t0\n"), create=True), \
                 patch("common.cachyos_software.preflight_software") as software, \
                 patch("common.cachyos_ssh.preflight") as ssh, \
                 patch("common.cachyos_firewall.access_sources", return_value=["192.168.1.0/24"]), \
@@ -294,6 +295,28 @@ class CachyOSSetupTests(unittest.TestCase):
         software.assert_called_once_with(config)
         ssh.assert_called_once_with(config)
         firewall.assert_called_once_with(config)
+
+    def test_preflight_rejects_no_new_privileges_for_package_upgrade(self):
+        with tempfile.TemporaryDirectory() as home, \
+                patch("lib.cachyos.is_cachyos", return_value=True), \
+                patch("lib.cachyos.platform.machine", return_value="x86_64"), \
+                patch("lib.cachyos.pwd.getpwnam", return_value=SimpleNamespace(pw_uid=1000, pw_dir=home)), \
+                patch("lib.cachyos.os.geteuid", return_value=1000), \
+                patch("lib.cachyos.os.path.expanduser", return_value=home), \
+                patch.dict(os.environ, {"CODEX_HOME": ""}), \
+                patch("lib.machine_state.detect_machine_type", return_value="hardware"), \
+                patch("lib.cachyos.shutil.which", return_value="/usr/bin/mock"), \
+                patch("lib.cachyos.open", mock_open(read_data=b"Name:\tpython\nNoNewPrivs:\t1\n"),
+                      create=True) as status, \
+                patch("common.cachyos_software.preflight_software") as software:
+            with self.assertRaisesRegex(ValueError, "NoNewPrivs=1.*sudo.*Konsole"):
+                preflight_cachyos(self.config("--no-ssh"))
+            status.assert_called_once_with("/proc/self/status", "rb")
+            software.assert_not_called()
+
+            status.reset_mock()
+            preflight_cachyos(self.config("--no-ssh", "--dry-run"))
+            status.assert_not_called()
 
     def test_package_upgrade_syncs_and_upgrades_in_one_transaction(self):
         current_python = f"{sys.version_info.major}.{sys.version_info.minor}\n"

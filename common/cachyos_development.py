@@ -110,7 +110,7 @@ def prepare_project_node_versions() -> Path:
     account = pwd.getpwuid(os.getuid())
     config = SetupConfig(host="localhost", username=account.pw_name,
                          system_type="agent_cachyos", install_node_versions=True)
-    preflight_cachyos(config)
+    preflight_cachyos(config, requires_sudo=False)
     print("Preparing user-local NVM for this project install")
     install_cachyos_node_versions(config)
     return nvm_script(Path(account.pw_dir))

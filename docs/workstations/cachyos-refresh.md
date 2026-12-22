@@ -159,11 +159,19 @@ setup selection. Version/commit channels remain pinned, just as with
 The dry run displays the saved command and setup plan without fetching source,
 upgrading, installing, or changing the saved selection.
 
-`refresh` may run in a local or remote T3 terminal. CachyOS keeps the interactive
-terminal for package-review and sudo prompts. Selected T3 startup, reload and
-mode changes run independently after every setup step, saved result and
-notification finishes. Use the printed journal command to check the worker's
-outcome even after the transient units unload. In web mode, the journal reports
+`refresh` may run in a local or remote T3 terminal that permits `sudo`. If
+preflight reports `NoNewPrivs=1` or `sudo` reports that the “no new privileges”
+flag is set, open Konsole from KDE outside T3 Code and rerun `basaltw refresh`
+as the same desktop user, without `sudo`. Include any flags from the failed
+attempt. The flag is inherited by child processes, so a new shell in the same
+restricted session inherits it too. `basaltw refresh --dry-run` still works
+there because it only previews the plan.
+
+CachyOS keeps the interactive terminal for package-review and sudo prompts.
+Selected T3 startup, reload and mode changes run independently after every
+setup step, saved result and notification finishes. Use the printed journal
+command to check the worker's outcome even after the transient units unload.
+In web mode, the journal reports
 successful activation and HTTP readiness. In desktop mode, the command reads
 from the start of the unit journal because application logs follow the handoff.
 The worker becomes the launched app and stays active for its lifetime. The
