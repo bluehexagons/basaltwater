@@ -14,7 +14,8 @@ function Read-NativeCliSetup { return $script:saved }
 function powershell.exe { $script:Forwarded = @($args); $global:LASTEXITCODE = 0 }
 $code = Invoke-NativeCli @('refresh','--dry-run','--imagemagick','--renderdoc','--obs-studio','--jq','--material-maker','--blender')
 Assert-True ($code -eq 0 -and '-Plan' -in $script:Forwarded) 'Utility preview failed'
-$info = (& { $null = Invoke-NativeCli @('info','--json') } 6>&1 | Out-String) | ConvertFrom-Json
+# Out-String wraps long records in Windows PowerShell and can split a JSON name.
+$info = & { $null = Invoke-NativeCli @('info','--json') } 6>&1 | ForEach-Object { "$_" } | ConvertFrom-Json
 foreach ($option in @('ImageMagick','RenderDoc','ObsStudio','Jq','MaterialMaker','Blender')) {
     Assert-True ("-$option" -in $script:Forwarded -and $info.$option) "CLI dropped $option"
 }
