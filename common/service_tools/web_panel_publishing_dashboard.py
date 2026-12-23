@@ -6,9 +6,9 @@ from common.service_tools.web_panel_publishing_activity import WORKFLOW_STATUS_P
 from common.service_tools.web_panel_publishing_branches import policy_label
 from common.service_tools.web_panel_publishing_components import _disclose, _escape, _hidden, _link, _panel, _status, _time
 from common.service_tools.web_panel_publishing_playtest import itch_page
-from lib.publishing_branches import previous_branch
-from lib.publishing_release_workflow import STAGES, _stage, workspace_route_available
-from lib.publishing_rollouts import EDITIONS, git_build_source
+from lib.publishing.branches import previous_branch
+from lib.publishing.release_workflow import STAGES, _stage, workspace_route_available
+from lib.publishing.rollouts import EDITIONS, git_build_source
 
 
 def _action(group, item, primary=False):

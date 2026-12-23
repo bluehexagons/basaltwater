@@ -92,7 +92,7 @@ class TestAgentEnvironment(unittest.TestCase):
             patch.object(agent_workspace, "_repository_root", return_value=self.directory),
             patch.object(user_paths, "effective_home", return_value=self.directory),
             patch.object(agent_environment.subprocess, "run", side_effect=AssertionError("Unexpected process")),
-            patch("lib.publishing_auth.credential_paths", side_effect=AssertionError("Authentication inspection")),
+            patch("lib.publishing.auth.credential_paths", side_effect=AssertionError("Authentication inspection")),
         ):
             self.assertEqual(discover(), {"status": "absent"})
             plan.write_text(json.dumps({"version": 2, "builds": {"linux": {"archive": "private-file.zip"}},
@@ -123,7 +123,7 @@ class TestAgentEnvironment(unittest.TestCase):
             patch.object(agent_workspace, "_worktree_record", return_value={"branch": "main", "head": "a" * 40, "dirty": False}),
             patch.object(agent_environment.shutil, "which", side_effect=lambda name: "/bin/" + name if name in ("butler", "steamcmd") else None),
             patch.object(agent_environment.subprocess, "run") as execute,
-            patch("lib.publishing_auth.credential_paths", side_effect=AssertionError("Authentication inspection")),
+            patch("lib.publishing.auth.credential_paths", side_effect=AssertionError("Authentication inspection")),
             patch("http.client.HTTPSConnection", side_effect=AssertionError("Provider request")),
             redirect_stdout(output := StringIO()),
         ):

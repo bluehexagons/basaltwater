@@ -6,12 +6,12 @@ import json
 import unittest
 from unittest.mock import patch
 
-from lib.publishing_release_workflow import confirm_stage_previous, confirm_stage_steam
-from lib.publishing_rollouts import RolloutError, pending_previous_branch, pending_steam_branches
-from lib.publishing_steam import SteamRefused
-from lib.publishing_store import now
-from lib.publishing_switches import request_switch, switch_waiting
-from lib.publishing_worker import _dispatch
+from lib.publishing.release_workflow import confirm_stage_previous, confirm_stage_steam
+from lib.publishing.rollouts import RolloutError, pending_previous_branch, pending_steam_branches
+from lib.publishing.steam import SteamRefused
+from lib.publishing.store import now
+from lib.publishing.switches import request_switch, switch_waiting
+from lib.publishing.worker import _dispatch
 from tests import test_publishing_release_workflow as fixtures
 
 
@@ -31,11 +31,11 @@ class SteamSwitchTests(unittest.TestCase):
     def setUp(self):
         fixtures.ReleaseWorkflowTests.setUp(self)
         self.version_plan()
-        self.key = self.enterContext(patch("lib.publishing_rollouts.api_key_saved", return_value=True))
-        self.enterContext(patch("lib.publishing_switches.api_key_saved", return_value=True))
-        self.enterContext(patch("lib.publishing_switches.time.sleep"))
-        self.enterContext(patch("lib.publishing_steam.request", side_effect=self.steam))
-        self.enterContext(patch("lib.publishing_switches.request", side_effect=self.steam))
+        self.key = self.enterContext(patch("lib.publishing.rollouts.api_key_saved", return_value=True))
+        self.enterContext(patch("lib.publishing.switches.api_key_saved", return_value=True))
+        self.enterContext(patch("lib.publishing.switches.time.sleep"))
+        self.enterContext(patch("lib.publishing.steam.request", side_effect=self.steam))
+        self.enterContext(patch("lib.publishing.switches.request", side_effect=self.steam))
         self.live = {"public": "900", "testing": "800", "v1.2.x": "0", "previous": "700"}
         self.sent = []
         self.refuse = self.lose = self.reads_fail = None
@@ -103,8 +103,8 @@ class SteamSwitchTests(unittest.TestCase):
             return {"state": "uploaded", "receipt": "905", "finished": now()}
 
         with (patch.object(self.manager, "verify_snapshot"),
-              patch("lib.publishing_worker.upload_command", return_value=["mock-upload"]),
-              patch("lib.publishing_worker.execute", side_effect=upload_result)):
+              patch("lib.publishing.worker.upload_command", return_value=["mock-upload"]),
+              patch("lib.publishing.worker.execute", side_effect=upload_result)):
             _dispatch(self.manager)
         self.assertCountEqual(self.sent, [("testing", "905"), ("v1.2.x", "905")])
         self.assertFalse(pending_steam_branches(self.details(workspace)))
@@ -220,7 +220,7 @@ class SteamSwitchTests(unittest.TestCase):
         self.assertNotIn("switches", self.details(workspace)["rollout"])
         switch_waiting(self.manager)
         self.assertEqual(self.sent, [])
-        with patch("lib.publishing_switches.api_key_saved", return_value=False), self.assertRaisesRegex(RolloutError, "API key"):
+        with patch("lib.publishing.switches.api_key_saved", return_value=False), self.assertRaisesRegex(RolloutError, "API key"):
             self.ask(workspace, "testing")
 
     def test_a_failed_upload_stops_the_switch(self):

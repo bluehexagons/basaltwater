@@ -7,7 +7,7 @@ from urllib.parse import parse_qs, urlencode
 
 from common.service_tools.web_panel_credentials import GITHUB_SIGN_IN_LINK
 from common.service_tools.web_panel_publishing_branches import policy_label
-from lib.publishing_branches import previous_branch
+from lib.publishing.branches import previous_branch
 from common.service_tools.web_panel_publishing_components import (
     _catalog, _checkbox, _destination, _disclose, _escape, _fieldset, _github_repository_field, _hidden, _input, _itch_channel_help,
     _panel, _screen_intro, _select, _setup_steps,
@@ -19,17 +19,17 @@ from common.service_tools import web_panel_publishing_quick_setup as quick_setup
 from common.service_tools.web_panel_publishing_workflow import href as release_href
 from lib.agent_git_settings import GitSettingsError
 from lib.agent_github import GitHubRepositoryLookupError
-from lib.publishing_github import PUBLISHING_PLAN_PATH, GitHubSignInRequired, ReleaseImportError, ReleasePending, release_choices
-from lib.publishing_plan import read_plan, review_plan
-from lib.publishing_project_import import DiscoveryError, github_repository, itch_game, list_itch_games
-from lib.publishing_release_storage import archive_default, release_mount
-from lib.publishing_release_workflow import _stage, workspace_route_available
-from lib.publishing_rollouts import (
+from lib.publishing.github import PUBLISHING_PLAN_PATH, GitHubSignInRequired, ReleaseImportError, ReleasePending, release_choices
+from lib.publishing.plan import read_plan, review_plan
+from lib.publishing.project_import import DiscoveryError, github_repository, itch_game, list_itch_games
+from lib.publishing.release_storage import archive_default, release_mount
+from lib.publishing.release_workflow import _stage, workspace_route_available
+from lib.publishing.rollouts import (
     EDITIONS, MAX_ITCH_CHANNELS, RolloutError, destination_matches_repository, github_group, import_github_group,
     link_github_destination, link_github_itch_channels,
 )
-from lib.publishing_steam import api_key_saved, partner_apps
-from lib.publishing_store import digest, identifier
+from lib.publishing.steam import api_key_saved, partner_apps
+from lib.publishing.store import digest, identifier
 
 
 PATH = "/publishing/github-project"

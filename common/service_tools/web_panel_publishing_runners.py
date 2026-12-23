@@ -6,8 +6,8 @@ from common.service_tools.web_panel_publishing_components import (
     _checkbox, _disclose, _escape, _hidden, _input, _link, _panel, _select, _status, _time,
 )
 from common.service_tools.web_panel_publishing_navigation import href
-from lib.publishing_release_workflow import workspace_route_available
-from lib.publishing_runners import ACTIVE, pool_for, revision, route_state
+from lib.publishing.release_workflow import workspace_route_available
+from lib.publishing.runners import ACTIVE, pool_for, revision, route_state
 
 
 _STATES = {

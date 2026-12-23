@@ -14,11 +14,11 @@ from common.service_tools.web_panel_publishing_components import (
 from common.service_tools.web_panel_publishing_navigation import record_href
 from common.service_tools.web_panel_publishing_rollouts import rollout_href
 from common.service_tools.web_panel_publishing_workflow import href as release_href
-from lib.publishing import editor_link, project_revision
-from lib.publishing_itch import failed_check, status_build_id
-from lib.publishing_platforms import itch_browser_channel
-from lib.publishing_steam import BETA_REVIEW_SECONDS
-from lib.publishing_store import digest
+from lib.publishing.workflow import editor_link, project_revision
+from lib.publishing.itch import failed_check, status_build_id
+from lib.publishing.platforms import itch_browser_channel
+from lib.publishing.steam import BETA_REVIEW_SECONDS
+from lib.publishing.store import digest
 
 
 _STEAM_BRANCH_CACHE_SECONDS = 86400

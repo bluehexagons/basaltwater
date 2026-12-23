@@ -11,10 +11,10 @@ import stat
 from threading import Lock, Thread
 import time
 
-from lib.publishing_archive import _load_archive_record
-from lib.publishing_artifacts import load_completion
-from lib.publishing_build_reports import read_report
-from lib.publishing_github import GitHubRetry, recent_workflow_runs
+from lib.publishing.archive import _load_archive_record
+from lib.publishing.artifacts import load_completion
+from lib.publishing.build_reports import read_report
+from lib.publishing.github import GitHubRetry, recent_workflow_runs
 from lib.setup_directories import directory_fd
 
 

@@ -10,8 +10,8 @@ import stat
 import zipfile
 
 from lib.atomic_io import read_regular_file
-from lib.publishing_artifacts import MAX_BYTES, MAX_FILES
-from lib.publishing_github import MAX_ARCHIVE_BYTES, read_release_tar, release_zip_entries
+from lib.publishing.artifacts import MAX_BYTES, MAX_FILES
+from lib.publishing.github import MAX_ARCHIVE_BYTES, read_release_tar, release_zip_entries
 from lib.setup_directories import directory_fd
 from lib.validation import validate_filesystem_path
 

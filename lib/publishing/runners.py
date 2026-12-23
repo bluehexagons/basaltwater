@@ -8,9 +8,9 @@ import http.client
 import json
 
 from lib.atomic_io import parse_json
-from lib.publishing_github import API_HOST, _github_token, _metadata, workflow_filename
-from lib.publishing_rollouts import _find
-from lib.publishing_store import PublishingBusy, digest, file_lock, identifier, now, safe_text
+from lib.publishing.github import API_HOST, _github_token, _metadata, workflow_filename
+from lib.publishing.rollouts import _find
+from lib.publishing.store import PublishingBusy, digest, file_lock, identifier, now, safe_text
 from lib.release_management import validate_release_tag
 from lib.validation import validate_git_ref_name, validate_github_runner_labels, validate_github_runner_repository
 

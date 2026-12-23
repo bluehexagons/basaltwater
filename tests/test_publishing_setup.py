@@ -23,9 +23,9 @@ from lib.build_role_setup import setup_config_with_saved_build_roles
 from lib.config import SetupConfig
 from lib.interactive_setup import prompt_for_missing_passwords, prompt_for_web_panel_password
 from lib.proxmox.vm import _render_user_data
-from lib.publishing_github import ReleaseImportError
-from lib.publishing_release_storage import ARCHIVE_DIRECTORY
-from lib.publishing_store import file_lock
+from lib.publishing.github import ReleaseImportError
+from lib.publishing.release_storage import ARCHIVE_DIRECTORY
+from lib.publishing.store import file_lock
 from lib.release_management import GitHubReleaseUnavailable
 from lib.setup_report import SetupReport
 from lib.setup_common import _normalize_provisioned_target
@@ -377,7 +377,7 @@ class PublishingSetupTests(unittest.TestCase):
             with patch.object(steps, "is_dry_run", return_value=False), \
                     patch.object(steps.pwd, "getpwnam", return_value=account), \
                     patch("common.storage_steps.assert_declared_storage_mount") as verify, \
-                    patch("lib.publishing_handoff.mount_id", side_effect=mount_id), \
+                    patch("lib.publishing.handoff.mount_id", side_effect=mount_id), \
                     patch.object(steps.os, "fstat", side_effect=ownership), \
                     patch.object(steps.os, "fchown") as chown, patch.object(steps, "run") as run:
                 with self.assertRaisesRegex(ReleaseImportError, "Mount the configured"):

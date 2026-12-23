@@ -9,7 +9,7 @@ import re
 from common.service_tools.web_panel_publishing_components import (
     _disclose, _escape, _fact, _fieldset, _hidden, _input, _link, _record, _record_start, _select, _status, _time, draft_options,
 )
-from lib.publishing import editor_link
+from lib.publishing.workflow import editor_link
 
 
 _DRAFT_STATES = {"needs-review": "Needs review", "changes-requested": "Changes requested", "approved": "Approved",

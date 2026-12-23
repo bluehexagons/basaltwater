@@ -10,8 +10,8 @@ import stat
 import time
 
 from lib.atomic_io import read_json_file, write_json_atomic
-from lib.publishing_archive import _archive_destination
-from lib.publishing_store import identifier
+from lib.publishing.archive import _archive_destination
+from lib.publishing.store import identifier
 from lib.release_management import validate_release_tag
 
 REPORT = ".publishing-build-status.json"
@@ -47,7 +47,7 @@ def read_report(fd: int, name: str = REPORT, *, incoming: bool = False) -> dict 
 
 
 def store_report(report: dict, destination: Path, gid: int, disk: int) -> None:
-    from lib.publishing_handoff import mount_id
+    from lib.publishing.handoff import mount_id
 
     with _archive_destination(str(destination / report["stream"]), gid) as target_fd:
         if mount_id(target_fd) != disk:

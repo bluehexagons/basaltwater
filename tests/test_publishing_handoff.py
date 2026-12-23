@@ -19,12 +19,12 @@ from common import publishing_handoff_steps as setup
 from lib.arg_parser import create_setup_argument_parser
 from lib.atomic_io import read_json_file, write_json_atomic
 from lib.config import SetupConfig
-from lib.publishing import Publishing
-from lib.publishing_archive import ARCHIVE_RECORD, load_archive
-from lib.publishing_build_recipe import build_and_complete, build_and_submit
-from lib.publishing_build_reports import REPORT
-from lib.publishing_cli import add_publishing_subparser, run_publishing_command
-from lib.publishing_handoff import STATE_DIR, receive_inbox, submit_export
+from lib.publishing.workflow import Publishing
+from lib.publishing.archive import ARCHIVE_RECORD, load_archive
+from lib.publishing.build_recipe import build_and_complete, build_and_submit
+from lib.publishing.build_reports import REPORT
+from lib.publishing.cli import add_publishing_subparser, run_publishing_command
+from lib.publishing.handoff import STATE_DIR, receive_inbox, submit_export
 from lib.remote_utils import CommandTimeoutError
 from plugins.post_setup import build_post_setup_steps
 
@@ -44,7 +44,7 @@ class PublishingHandoffTests(unittest.TestCase):
         self.releases.chmod(0o2750)
 
     def submit(self, version):
-        with patch("lib.publishing_handoff.filesystem", return_value="cifs"):
+        with patch("lib.publishing.handoff.filesystem", return_value="cifs"):
             return submit_export(str(self.export), str(self.inbox), "game-linux", version)
 
     def receive(self, expected_mount="/"):
@@ -67,9 +67,9 @@ class PublishingHandoffTests(unittest.TestCase):
         self.assertEqual(publishing.status()["runs"], [])
 
     def test_recipe_reports_success_and_waits_for_receiver_to_accept_bytes(self):
-        with patch("lib.publishing_build_recipe.filesystem", return_value="cifs"), \
-                patch("lib.publishing_handoff.filesystem", return_value="cifs"), \
-                patch("lib.publishing_build_recipe.run_streamed", return_value=0), redirect_stderr(StringIO()):
+        with patch("lib.publishing.build_recipe.filesystem", return_value="cifs"), \
+                patch("lib.publishing.handoff.filesystem", return_value="cifs"), \
+                patch("lib.publishing.build_recipe.run_streamed", return_value=0), redirect_stderr(StringIO()):
             result = build_and_submit(str(self.export), str(self.inbox), "game-linux", "v1", ["./build"], timeout=60)
         root = self.releases / "game-linux"
         report = read_json_file(str(self.inbox / f"build-status-{result['build_job']}.json"))
@@ -86,43 +86,43 @@ class PublishingHandoffTests(unittest.TestCase):
         self.assertEqual(read_json_file(str(root / REPORT))["state"], "received")
 
     def test_receiver_retries_terminal_reports_and_receipts_after_storage_error(self):
-        with patch("lib.publishing_build_recipe.filesystem", return_value="cifs"), \
-                patch("lib.publishing_handoff.filesystem", return_value="cifs"), redirect_stderr(StringIO()):
-            with patch("lib.publishing_build_recipe.run_streamed", return_value=17):
+        with patch("lib.publishing.build_recipe.filesystem", return_value="cifs"), \
+                patch("lib.publishing.handoff.filesystem", return_value="cifs"), redirect_stderr(StringIO()):
+            with patch("lib.publishing.build_recipe.run_streamed", return_value=17):
                 with self.assertRaisesRegex(ValueError, "exited with status 17"):
                     build_and_submit(str(self.export), str(self.inbox), "game-linux", "v1", ["./build"], timeout=60)
-            with patch("lib.publishing_build_reports.store_report", side_effect=OSError("disk full")):
+            with patch("lib.publishing.build_reports.store_report", side_effect=OSError("disk full")):
                 self.assertEqual(self.receive(), 0)
             self.assertEqual(len(list(self.state.glob("build-status-*.json"))), 1)
             self.assertEqual(self.receive(), 0)
             root = self.releases / "game-linux"
             self.assertEqual(read_json_file(str(root / REPORT))["state"], "failed")
-            with patch("lib.publishing_build_recipe.run_streamed", return_value=0):
+            with patch("lib.publishing.build_recipe.run_streamed", return_value=0):
                 result = build_and_submit(str(self.export), str(self.inbox), "game-linux", "v2", ["./build"], timeout=60)
             self.assertTrue(result["submission"].startswith("build-submission-"))
-            with patch("lib.publishing_build_reports.store_report", side_effect=OSError("disk full")):
+            with patch("lib.publishing.build_reports.store_report", side_effect=OSError("disk full")):
                 self.assertEqual(self.receive(), 1)
             self.assertFalse((self.state / result["submission"]).exists())
             self.assertEqual(len(list(self.state.glob("build-outcome-*.json"))), 1)
             self.assertEqual(load_archive(str(root))[0], "v2")
-            with patch("lib.publishing_handoff._store_submission", side_effect=AssertionError("ZIP was already accepted")):
+            with patch("lib.publishing.handoff._store_submission", side_effect=AssertionError("ZIP was already accepted")):
                 self.assertEqual(self.receive(), 0)
             self.assertEqual(read_json_file(str(root / REPORT))["state"], "received")
 
     def test_failed_recipe_and_rejected_handoff_preserve_the_previous_completed_zip(self):
         self.submit("v1")
         self.assertEqual(self.receive(), 1)
-        with patch("lib.publishing_build_recipe.filesystem", return_value="cifs"), redirect_stderr(StringIO()), \
-                patch("lib.publishing_build_recipe.run_streamed", return_value=17):
+        with patch("lib.publishing.build_recipe.filesystem", return_value="cifs"), redirect_stderr(StringIO()), \
+                patch("lib.publishing.build_recipe.run_streamed", return_value=17):
             with self.assertRaisesRegex(ValueError, "exited with status 17"):
                 build_and_submit(str(self.export), str(self.inbox), "game-linux", "v2", ["./build"], timeout=60)
         self.assertEqual(self.receive(), 0)
         root = self.releases / "game-linux"
         self.assertEqual(read_json_file(str(root / REPORT))["state"], "failed")
         self.assertEqual(load_archive(str(root))[0], "v1")
-        with patch("lib.publishing_build_recipe.filesystem", return_value="cifs"), \
-                patch("lib.publishing_handoff.filesystem", return_value="cifs"), \
-                patch("lib.publishing_build_recipe.run_streamed", return_value=0), redirect_stderr(StringIO()):
+        with patch("lib.publishing.build_recipe.filesystem", return_value="cifs"), \
+                patch("lib.publishing.handoff.filesystem", return_value="cifs"), \
+                patch("lib.publishing.build_recipe.run_streamed", return_value=0), redirect_stderr(StringIO()):
             result = build_and_submit(str(self.export), str(self.inbox), "game-linux", "v3", ["./build"], timeout=60)
             (self.inbox / result["submission"] / "v3.zip").write_bytes(b"bad archive")
             self.assertEqual(self.receive(), 0)
@@ -144,12 +144,12 @@ class PublishingHandoffTests(unittest.TestCase):
 
     def test_local_recipe_records_only_successful_exports(self):
         record = ".basaltwater/publishing-complete.json"
-        with redirect_stderr(StringIO()), patch("lib.publishing_build_recipe.run_streamed", return_value=0):
+        with redirect_stderr(StringIO()), patch("lib.publishing.build_recipe.run_streamed", return_value=0):
             result = build_and_complete(str(self.root), "export", "v1", ["./build"], record=record, timeout=60)
         path = self.root / (record + ".build-status.json")
         report = read_json_file(str(path))
         self.assertEqual((report["state"], report["job"]), ("completed", result["build_job"]))
-        with redirect_stderr(StringIO()), patch("lib.publishing_build_recipe.run_streamed", return_value=2):
+        with redirect_stderr(StringIO()), patch("lib.publishing.build_recipe.run_streamed", return_value=2):
             with self.assertRaisesRegex(ValueError, "exited with status 2"):
                 build_and_complete(str(self.root), "export", "v2", ["./build"], record=record, timeout=60)
         self.assertEqual(read_json_file(str(path))["state"], "failed")
@@ -162,7 +162,7 @@ class PublishingHandoffTests(unittest.TestCase):
                 build_and_complete(str(self.root), "export", "v2", ["./second"], record=record, timeout=60)
             return 0
 
-        with redirect_stderr(StringIO()), patch("lib.publishing_build_recipe.run_streamed", side_effect=competing_build) as spawn:
+        with redirect_stderr(StringIO()), patch("lib.publishing.build_recipe.run_streamed", side_effect=competing_build) as spawn:
             build_and_complete(str(self.root), "export", "v1", ["./first"], record=record, timeout=60)
         spawn.assert_called_once()
         self.assertEqual(read_json_file(str(self.root / record))["build_id"], "v1")
@@ -175,7 +175,7 @@ class PublishingHandoffTests(unittest.TestCase):
         for why, status, issue in ((17, 1, "build_failed"), (CommandTimeoutError("private-argument", 60), 124, "wait_timeout")):
             result = {"side_effect": why} if isinstance(why, Exception) else {"return_value": why}
             with self.subTest(issue=issue), redirect_stderr(StringIO()), redirect_stdout(StringIO()) as output, \
-                    patch("lib.publishing_build_recipe.run_streamed", **result) as spawn:
+                    patch("lib.publishing.build_recipe.run_streamed", **result) as spawn:
                 args = parser.parse_args(argv)
                 self.assertTrue(args.json)
                 self.assertEqual(run_publishing_command(args), status)
@@ -195,13 +195,13 @@ class PublishingHandoffTests(unittest.TestCase):
         publishing.save_project("linux", "", "butler", "owner/game:linux", archive_root=str(self.releases / "game-linux"))
         job = publishing.schedule("linux", 5)
         for poll_at in range(int(job["next_at"]) + 1, int(job["next_at"]) + 1201, 300):
-            with patch("lib.publishing.now", return_value=poll_at):
+            with patch("lib.publishing.workflow.now", return_value=poll_at):
                 publishing.tick()
         current = publishing.status()["jobs"][0]
         self.assertEqual((current["state"], current["failures"]), ("enabled", 0))
         self.submit("v1")
         self.assertEqual(self.receive(), 1)
-        with patch("lib.publishing.now", return_value=current["next_at"] + 1):
+        with patch("lib.publishing.workflow.now", return_value=current["next_at"] + 1):
             publishing.tick()
         self.assertEqual(publishing.status()["artifacts"][0]["build_id"], "v1")
         self.assertEqual(publishing.status()["runs"], [])
@@ -229,7 +229,7 @@ class PublishingHandoffTests(unittest.TestCase):
     def test_interrupted_intake_retries_without_exposing_a_partial_release(self):
         request = self.submit("v1")
         (self.inbox / (".submission-" + "0" * 32)).mkdir()
-        with patch("lib.publishing_handoff._write_archive_record", side_effect=OSError("disk full")), \
+        with patch("lib.publishing.handoff._write_archive_record", side_effect=OSError("disk full")), \
                 redirect_stderr(StringIO()):
             self.assertEqual(self.receive(), 0)
         self.assertTrue((self.state / request["submission"]).is_dir())

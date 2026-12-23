@@ -4,12 +4,12 @@ from __future__ import annotations
 
 from json import loads
 
-from lib.publishing_branches import version_lines
-from lib.publishing_browser_play import browser_setups
-from lib.publishing_itch import rollout_channel_status
-from lib.publishing_playtest import PlaytestBuilds
-from lib.publishing_release_workflow import STAGES, _stage, changed_stages, default_issue, next_stage, open_stage, release_finished, started_stages
-from lib.publishing_rollouts import ACTIVE, SUCCESS, _find
+from lib.publishing.branches import version_lines
+from lib.publishing.browser_play import browser_setups
+from lib.publishing.itch import rollout_channel_status
+from lib.publishing.playtest import PlaytestBuilds
+from lib.publishing.release_workflow import STAGES, _stage, changed_stages, default_issue, next_stage, open_stage, release_finished, started_stages
+from lib.publishing.rollouts import ACTIVE, SUCCESS, _find
 
 
 def _observation(db, member, run, switch, builds):

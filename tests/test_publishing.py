@@ -9,10 +9,10 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from lib.publishing import Publishing
-from lib.publishing_artifacts import complete_record
-from lib.publishing_auth import environment, login_view
-from lib.publishing_worker import receipt, upload_command, work
+from lib.publishing.workflow import Publishing
+from lib.publishing.artifacts import complete_record
+from lib.publishing.auth import environment, login_view
+from lib.publishing.worker import receipt, upload_command, work
 
 
 class PublishingTests(unittest.TestCase):
@@ -69,7 +69,7 @@ class PublishingTests(unittest.TestCase):
         with self.publisher.store.transaction() as db:
             run["state"] = "running"
             self.publisher.store.put(db, "runs", run)
-        with patch("lib.publishing_worker.os.geteuid", return_value=1000):
+        with patch("lib.publishing.worker.os.geteuid", return_value=1000):
             work(self.publisher)
         self.assertEqual(self.publisher.upload(first["id"])["state"], "unknown")
 
@@ -124,7 +124,7 @@ class PublishingTests(unittest.TestCase):
     def test_post_handoff_and_expiry_not_automatic_success(self):
         draft = self.publisher.draft("game", "en", "News", "Hello", publish_at=100, late_minutes=1)
         self.approve(draft)
-        with patch("lib.publishing.now", return_value=120):
+        with patch("lib.publishing.workflow.now", return_value=120):
             payload = self.publisher.export(draft["id"], dispatch=True)
         self.assertFalse(payload["published"])
         self.assertEqual(payload["delivery"], "human-editor-handoff")
@@ -134,7 +134,7 @@ class PublishingTests(unittest.TestCase):
         self.assertEqual(result["state"], "operator-confirmed")
         late = self.publisher.draft("game", "en", "Late", "Late post", publish_at=100, late_minutes=1)
         self.approve(late)
-        with patch("lib.publishing.now", return_value=200):
+        with patch("lib.publishing.workflow.now", return_value=200):
             self.publisher.tick()
         stored = next(row for row in self.publisher.status()["drafts"] if row["id"] == late["id"])
         self.assertEqual(stored["state"], "window-expired")
@@ -163,7 +163,7 @@ class PublishingTests(unittest.TestCase):
         complete_record(str(self.repo), "build", "v1.2.3-rc.1", steam["record"])
         artifact = self.publisher.prepare("steam")
         run = self.publisher.upload(artifact["id"])
-        with patch("lib.publishing_worker.executable", return_value="/fake/steamcmd"):
+        with patch("lib.publishing.worker.executable", return_value="/fake/steamcmd"):
             command = upload_command(self.publisher, run, artifact)
         vdf = Path(command[-2]).read_text()
         self.assertIn(f'"Desc" "v1.2.3-rc.1 ({run["id"]})"', vdf)
@@ -176,7 +176,7 @@ class PublishingTests(unittest.TestCase):
         artifact = self.publisher.prepare("steam")
         run = self.publisher.upload(artifact["id"])
         artifact.pop("build_id")
-        with patch("lib.publishing_worker.executable", return_value="/fake/steamcmd"):
+        with patch("lib.publishing.worker.executable", return_value="/fake/steamcmd"):
             for version in ({}, {"build_id": 'v1.2.3"\n'}):
                 with self.subTest(version=version):
                     command = upload_command(self.publisher, run, {**artifact, **version})

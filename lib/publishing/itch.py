@@ -8,11 +8,11 @@ from pathlib import Path
 import re
 import subprocess
 
-from lib.publishing import Publishing, project_revision, target
-from lib.publishing_archive import archive_backed, stage_archive
-from lib.publishing_auth import credential_paths, environment, executable
-from lib.publishing_release_storage import RetainedArchiveError
-from lib.publishing_store import PublishingBusy, file_lock, now, private_directory, safe_text
+from lib.publishing.workflow import Publishing, project_revision, target
+from lib.publishing.archive import archive_backed, stage_archive
+from lib.publishing.auth import credential_paths, environment, executable
+from lib.publishing.release_storage import RetainedArchiveError
+from lib.publishing.store import PublishingBusy, file_lock, now, private_directory, safe_text
 from lib.streamed_process import run_captured, run_streamed
 
 _POLL_INTERVALS = (15, 30, 60, 120, 240)

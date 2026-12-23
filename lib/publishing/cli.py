@@ -10,14 +10,14 @@ import sys
 import time
 
 from lib.atomic_io import read_json_file
-from lib.publishing import PROVIDERS, Publishing
-from lib.publishing_archive import complete_archive, transfer_archive
-from lib.publishing_artifacts import complete_record
-from lib.publishing_auth import PublishingAuth, credential_paths, environment, executable
-from lib.publishing_build_recipe import BuildRecipeFailure
-from lib.publishing_github import ReleaseImportError
-from lib.publishing_store import file_lock, private_directory
-from lib.publishing_worker import work
+from lib.publishing.workflow import PROVIDERS, Publishing
+from lib.publishing.archive import complete_archive, transfer_archive
+from lib.publishing.artifacts import complete_record
+from lib.publishing.auth import PublishingAuth, credential_paths, environment, executable
+from lib.publishing.build_recipe import BuildRecipeFailure
+from lib.publishing.github import ReleaseImportError
+from lib.publishing.store import file_lock, private_directory
+from lib.publishing.worker import work
 from lib.tool_results import failure, from_report, success, write_result
 from lib.validators import validate_steam_account_name
 
@@ -183,12 +183,12 @@ def run_publishing_command(args: argparse.Namespace) -> int:
             stage = "archive_transfer"
             result = transfer_archive(args.source, args.destination, group=args.group)
         elif name == "submit":
-            from lib.publishing_handoff import submit_export
+            from lib.publishing.handoff import submit_export
 
             stage = "submit"
             result = submit_export(args.export, args.inbox, args.stream, args.version)
         elif name in {"build", "build-local"}:
-            from lib.publishing_build_recipe import build_and_complete, build_and_submit
+            from lib.publishing.build_recipe import build_and_complete, build_and_submit
 
             if name == "build-local":
                 result = build_and_complete(args.repository, args.export, args.version, args.recipe,
@@ -196,13 +196,13 @@ def run_publishing_command(args: argparse.Namespace) -> int:
             else:
                 result = build_and_submit(args.export, args.inbox, args.stream, args.version, args.recipe, timeout=args.timeout)
         elif name == "inbox-receive":
-            from lib.publishing_handoff import receive_inbox
+            from lib.publishing.handoff import receive_inbox
 
             stage = "receive"
             result = {"received": receive_inbox(args.incoming, args.releases, args.group, expected_mount=args.mount)}
         elif name == "prepare":
             if args.tag or args.asset or args.latest:
-                from lib.publishing_preparation import queue_preparation
+                from lib.publishing.preparation import queue_preparation
 
                 preparation = queue_preparation(publisher, args.project, tag=args.tag, asset=args.asset, latest=args.latest)
                 stage = "start_worker"
@@ -270,11 +270,11 @@ def run_publishing_command(args: argparse.Namespace) -> int:
         elif name == "release":
             result = publisher.create_release(args.run, args.branch)
         elif name == "beta-prepare":
-            from lib.publishing_steam import prepare_beta
+            from lib.publishing.steam import prepare_beta
 
             result = prepare_beta(publisher, args.run, args.branch)
         elif name == "beta-promote":
-            from lib.publishing_steam import queue_beta
+            from lib.publishing.steam import queue_beta
 
             result = _run_view(queue_beta(publisher, args.release))
             admitted = result["job"]

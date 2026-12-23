@@ -15,9 +15,9 @@ from typing import BinaryIO
 from zipfile import BadZipFile
 
 from lib.atomic_io import read_json_file, write_json_atomic
-from lib.publishing_artifacts import MAX_BYTES, MAX_FILES, checked_directory, scan
-from lib.publishing_github import MAX_ARCHIVE_BYTES, ReleaseImportError, asset_name, extract_release_archive, extract_zip
-from lib.publishing_store import digest, private_directory
+from lib.publishing.artifacts import MAX_BYTES, MAX_FILES, checked_directory, scan
+from lib.publishing.github import MAX_ARCHIVE_BYTES, ReleaseImportError, asset_name, extract_release_archive, extract_zip
+from lib.publishing.store import digest, private_directory
 from lib.release_management import validate_release_sha256_digest, validate_release_tag
 from lib.setup_directories import directory_fd
 from lib.validation import validate_filesystem_path, validate_no_control_characters
@@ -277,7 +277,7 @@ def unpack_archive(source: dict, workspace: Path):
 @contextmanager
 def unpack_retained_release(storage: dict, source: dict, workspace: Path, *,
                             max_files: int = MAX_FILES, max_bytes: int = MAX_BYTES):
-    from lib.publishing_release_storage import RetainedArchiveError, open_release_archive
+    from lib.publishing.release_storage import RetainedArchiveError, open_release_archive
 
     clear_workspace(workspace)
     private_directory(workspace)

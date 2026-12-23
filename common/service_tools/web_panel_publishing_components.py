@@ -9,9 +9,9 @@ from urllib.parse import quote
 
 from common.service_tools.web_panel_credentials import GITHUB_REPOSITORIES
 from common.service_tools.web_panel_publishing_navigation import href, record_href
-from lib.publishing import steam_depots
-from lib.publishing_itch import rollout_channel_status
-from lib.publishing_rollouts import SUCCESS
+from lib.publishing.workflow import steam_depots
+from lib.publishing.itch import rollout_channel_status
+from lib.publishing.rollouts import SUCCESS
 
 
 _PROVIDERS = {"butler": "itch.io", "steamcmd": "Steam"}

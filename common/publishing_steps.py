@@ -13,7 +13,7 @@ import stat
 from common.common_steps import _run_as_login_user
 from lib.config import SetupConfig
 from lib.maintenance_systemd import configure_maintenance_timer
-from lib.publishing_config import publishing_archive_mount, validate_publishing_tools
+from lib.publishing.config import publishing_archive_mount, validate_publishing_tools
 from lib.release_management import detect_release_arch, load_json_state, write_json_state
 from lib.remote_utils import get_user_home, is_dry_run, run
 from lib.validation import validate_filesystem_path
@@ -143,8 +143,8 @@ def install_publishing_tools(config: SetupConfig) -> None:
 
 
 def _prepare_archive_directory(mount: str, account: pwd.struct_passwd) -> None:
-    from lib.publishing_handoff import mount_id
-    from lib.publishing_release_storage import ARCHIVE_DIRECTORY, archive_mount_directory
+    from lib.publishing.handoff import mount_id
+    from lib.publishing.release_storage import ARCHIVE_DIRECTORY, archive_mount_directory
 
     with archive_mount_directory(mount) as (root_fd, disk):
         parent = os.fstat(root_fd)
@@ -190,7 +190,7 @@ def configure_publishing_storage(config: SetupConfig) -> None:
     run(
         ["/usr/sbin/runuser", "-u", account.pw_name, "--", "/usr/bin/python3", "-I", "-B", "-c",
          "import sys; sys.path.insert(0, sys.argv[1]); "
-         "from lib.publishing_release_storage import configure_archive_default; configure_archive_default(*sys.argv[2:])",
+         "from lib.publishing.release_storage import configure_archive_default; configure_archive_default(*sys.argv[2:])",
          source, account.pw_dir, mount or ""],
         cwd="/", timeout=30, display_cmd=f"Set default publishing archive storage for {config.username}",
     )

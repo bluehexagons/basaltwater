@@ -11,20 +11,20 @@ import re
 import shutil
 import zipfile
 
-from lib.publishing import Publishing, project_revision, steam_depots
-from lib.publishing_archive import clear_workspace, retained_archives, unpack_retained_release, unwrap_release
-from lib.publishing_artifacts import MAX_BYTES, MAX_FILES, scan
-from lib.publishing_github import (
+from lib.publishing.workflow import Publishing, project_revision, steam_depots
+from lib.publishing.archive import clear_workspace, retained_archives, unpack_retained_release, unwrap_release
+from lib.publishing.artifacts import MAX_BYTES, MAX_FILES, scan
+from lib.publishing.github import (
     ArchiveSelectionChanged, GitHubRetry, ReleaseImportError, ReleasePending, _release_request, download_release,
     expand_asset_pattern, extract_release_archive, redownload_release, release_asset_name, release_asset_pattern, resolve_depot_archives,
     resolve_release, suggest_asset_pattern,
 )
-from lib.publishing_itch import work_check, work_preview
-from lib.publishing_provenance import release_provenance, verify_archive
-from lib.publishing_release_storage import (
+from lib.publishing.itch import work_check, work_preview
+from lib.publishing.provenance import release_provenance, verify_archive
+from lib.publishing.release_storage import (
     ArchiveMountPending, clean_release_archives, queue_archive_cleanup, release_storage, retained_name,
 )
-from lib.publishing_store import digest, file_lock, identifier, now, private_directory
+from lib.publishing.store import digest, file_lock, identifier, now, private_directory
 from lib.release_management import validate_release_tag
 
 
@@ -336,8 +336,8 @@ def allow_separate_preparation_worker(publishing: Publishing) -> None:
 
 
 def work_preparations(publishing: Publishing) -> None:
-    from lib.publishing_release_workflow import upload_prepared
-    from lib.publishing_steam_preview import work_steam_preview
+    from lib.publishing.release_workflow import upload_prepared
+    from lib.publishing.steam_preview import work_steam_preview
 
     root = private_directory(publishing.store.root)
     with publishing.store.transaction() as db:

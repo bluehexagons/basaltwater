@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from lib.publishing import Publishing, destination_revision
-from lib.publishing_release_workflow import ITCH_TRACKS, STAGES, _stage
-from lib.publishing_rollouts import EDITIONS, MAX_ITCH_CHANNELS, RolloutError, _require, destination_matches_group, save_track
-from lib.publishing_store import digest
+from lib.publishing.workflow import Publishing, destination_revision
+from lib.publishing.release_workflow import ITCH_TRACKS, STAGES, _stage
+from lib.publishing.rollouts import EDITIONS, MAX_ITCH_CHANNELS, RolloutError, _require, destination_matches_group, save_track
+from lib.publishing.store import digest
 
 
 def _has_channels(track: dict) -> bool:

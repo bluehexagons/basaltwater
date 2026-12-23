@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from common.service_tools.web_panel_publishing_components import _escape
-from lib.publishing_rollouts import EDITIONS
+from lib.publishing.rollouts import EDITIONS
 
 
 def itch_page(target: str) -> str:

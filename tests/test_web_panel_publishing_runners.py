@@ -8,8 +8,8 @@ from unittest.mock import patch
 
 from common.service_tools.web_panel_features import PanelFeatures
 from common.service_tools.web_panel_service import WebPanelHandler
-from lib.publishing_rollouts import import_github_group
-from lib.publishing_runners import dispatch_waiting, pool_for, revision
+from lib.publishing.rollouts import import_github_group
+from lib.publishing.runners import dispatch_waiting, pool_for, revision
 from tests import test_web_panel_publishing as panel_tests
 from tests.test_publishing_runners import runner
 
@@ -24,9 +24,9 @@ class RunnerPanelTests(unittest.TestCase):
         self.enterContext(patch.object(WebPanelHandler, "_trusted_panel_proxy", return_value=True))
         self.group = import_github_group(self.publisher, "studio/game", 42, True)
         self.url = "/publishing?view=runners&group=" + self.group["id"]
-        self.token = self.enterContext(patch("lib.publishing_runners._github_token", return_value="fixture"))
-        self.metadata = self.enterContext(patch("lib.publishing_runners._metadata", side_effect=self.read))
-        self.send = self.enterContext(patch("lib.publishing_runners._send", return_value=("queued", 123)))
+        self.token = self.enterContext(patch("lib.publishing.runners._github_token", return_value="fixture"))
+        self.metadata = self.enterContext(patch("lib.publishing.runners._metadata", side_effect=self.read))
+        self.send = self.enterContext(patch("lib.publishing.runners._send", return_value=("queued", 123)))
         self.busy = False
 
     def read(self, path, token, timeout):
@@ -95,14 +95,14 @@ class RunnerPanelTests(unittest.TestCase):
         self.post("cancel", job=key).send_header.assert_any_call("Location", self.url + "#build-requests")
         self.assertIn("Cancelled", self.page())
         self.assertNotIn("Queue position 2", self.page())
-        with patch("lib.publishing_runners.now", return_value=2**32):
-            with patch("lib.publishing_runners._metadata", side_effect=TimeoutError("private diagnostic")):
+        with patch("lib.publishing.runners.now", return_value=2**32):
+            with patch("lib.publishing.runners._metadata", side_effect=TimeoutError("private diagnostic")):
                 dispatch_waiting(self.publisher)
         self.assertIn("retry automatically", self.page())
         self.assertNotIn("private diagnostic", self.page())
         self.send.assert_not_called()
         self.busy = False
-        with patch("lib.publishing_runners.now", return_value=2**32 + 100):
+        with patch("lib.publishing.runners.now", return_value=2**32 + 100):
             dispatch_waiting(self.publisher)
         self.assertEqual(self.send.call_args.args[1]["version"], "v2")
         self.assertIn("Queued on GitHub", self.page())

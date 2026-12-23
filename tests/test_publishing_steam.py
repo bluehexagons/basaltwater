@@ -5,8 +5,8 @@ from __future__ import annotations
 import unittest
 from unittest.mock import MagicMock, patch
 
-from lib import publishing_steam as steam
-from lib.publishing_worker import work
+from lib.publishing import steam
+from lib.publishing.worker import work
 from tests import test_publishing as fixtures
 
 
@@ -47,7 +47,7 @@ class SteamPromotionTests(unittest.TestCase):
     def test_beta_requires_fresh_observation_and_verifies_readback(self):
         release = steam.prepare_beta(self.publisher, self.upload["id"], "test")
         run = steam.queue_beta(self.publisher, release["id"])
-        with patch("lib.publishing_worker.os.geteuid", return_value=1000):
+        with patch("lib.publishing.worker.os.geteuid", return_value=1000):
             work(self.publisher)
         self.assertEqual(self.get("runs", run)["state"], "promoted")
         self.assertEqual(self.get("releases", release)["state"], "verified")
@@ -63,7 +63,7 @@ class SteamPromotionTests(unittest.TestCase):
                 raise RuntimeError("Fixture database write failure")
             return put(db, kind, value)
 
-        with patch("lib.publishing_worker.os.geteuid", return_value=1000):
+        with patch("lib.publishing.worker.os.geteuid", return_value=1000):
             with patch.object(self.publisher.store, "put", side_effect=interrupt):
                 work(self.publisher)
             self.assertEqual(self.get("runs", run)["state"], "running")
@@ -83,7 +83,7 @@ class SteamPromotionTests(unittest.TestCase):
             self.publisher.store.put(db, "releases", {**release, "state": "verified", "finished": 123,
                                                      "live_check": {"build_id": "456", "at": 123}})
         self.calls.clear()
-        with patch("lib.publishing_worker.os.geteuid", return_value=1000):
+        with patch("lib.publishing.worker.os.geteuid", return_value=1000):
             work(self.publisher)
         self.assertEqual(self.get("runs", run)["state"], "promoted")
         self.assertEqual(self.get("runs", run)["finished"], 123)
@@ -94,7 +94,7 @@ class SteamPromotionTests(unittest.TestCase):
         self.live = "456"
         release = steam.prepare_beta(self.publisher, self.upload["id"], "test")
         run = steam.queue_beta(self.publisher, release["id"])
-        with patch("lib.publishing_worker.os.geteuid", return_value=1000):
+        with patch("lib.publishing.worker.os.geteuid", return_value=1000):
             work(self.publisher)
         self.assertEqual(self.get("runs", run)["state"], "promoted")
         self.assertEqual(self.get("releases", release)["live_check"]["build_id"], "456")
@@ -110,7 +110,7 @@ class SteamPromotionTests(unittest.TestCase):
                 raise TimeoutError()
             return answer
 
-        with patch.object(steam, "request", side_effect=lose_response), patch("lib.publishing_worker.os.geteuid", return_value=1000):
+        with patch.object(steam, "request", side_effect=lose_response), patch("lib.publishing.worker.os.geteuid", return_value=1000):
             work(self.publisher)
         self.assertEqual(self.get("runs", run)["state"], "promoted")
         self.assertEqual(sum(method == "SetAppBuildLive" for method, _ in self.calls), 1)
@@ -127,7 +127,7 @@ class SteamPromotionTests(unittest.TestCase):
                 raise TimeoutError()
             return self.api(publisher, method, fields, **kwargs)
 
-        with patch.object(steam, "request", side_effect=lose_before_observation), patch("lib.publishing_worker.os.geteuid", return_value=1000):
+        with patch.object(steam, "request", side_effect=lose_before_observation), patch("lib.publishing.worker.os.geteuid", return_value=1000):
             work(self.publisher)
         self.assertEqual(self.get("runs", later)["state"], "preflight-failed")
         another = steam.prepare_beta(self.publisher, self.upload["id"], "test")
@@ -160,7 +160,7 @@ class SteamPromotionTests(unittest.TestCase):
         with patch.object(steam, "app_branches", return_value=steam.branches(betas)):
             release = steam.prepare_beta(self.publisher, self.upload["id"], "test")
         run = steam.queue_beta(self.publisher, release["id"])
-        with patch("lib.publishing_worker.os.geteuid", return_value=1000):
+        with patch("lib.publishing.worker.os.geteuid", return_value=1000):
             work(self.publisher)
         self.assertEqual(self.get("runs", run)["state"], "preflight-failed")
         self.assertFalse(any(method == "SetAppBuildLive" for method, _ in self.calls))
@@ -169,7 +169,7 @@ class SteamPromotionTests(unittest.TestCase):
         release = steam.prepare_beta(self.publisher, self.upload["id"], "test")
         run = steam.queue_beta(self.publisher, release["id"])
         self.assertEqual(steam.queue_beta(self.publisher, release["id"])["id"], run["id"])
-        with patch("lib.publishing_worker.os.geteuid", return_value=1000):
+        with patch("lib.publishing.worker.os.geteuid", return_value=1000):
             work(self.publisher)
         with patch.object(steam, "now", return_value=release["observed_at"] + 301):
             self.assertEqual(steam.queue_beta(self.publisher, release["id"])["id"], run["id"])
@@ -186,7 +186,7 @@ class SteamPromotionTests(unittest.TestCase):
             return response
 
         with patch.object(steam, "request", side_effect=change_after_observation), \
-                patch("lib.publishing_worker.os.geteuid", return_value=1000):
+                patch("lib.publishing.worker.os.geteuid", return_value=1000):
             work(self.publisher)
         self.assertEqual(self.get("runs", run)["state"], "preflight-failed")
         self.assertFalse(any(method == "SetAppBuildLive" for method, _ in self.calls))
@@ -204,7 +204,7 @@ class SteamPromotionTests(unittest.TestCase):
 
         with patch.object(steam, "request", side_effect=delay_observation), \
                 patch.object(steam, "now", side_effect=lambda: current[0]), \
-                patch("lib.publishing_worker.os.geteuid", return_value=1000):
+                patch("lib.publishing.worker.os.geteuid", return_value=1000):
             work(self.publisher)
         self.assertEqual(self.get("runs", run)["state"], "preflight-failed")
         self.assertFalse(any(method == "SetAppBuildLive" for method, _ in self.calls))
@@ -213,7 +213,7 @@ class SteamPromotionTests(unittest.TestCase):
         release = steam.prepare_beta(self.publisher, self.upload["id"], "test")
         run = steam.queue_beta(self.publisher, release["id"])
         self.live = "101"
-        with patch("lib.publishing_worker.os.geteuid", return_value=1000):
+        with patch("lib.publishing.worker.os.geteuid", return_value=1000):
             work(self.publisher)
         self.assertEqual(self.get("runs", run)["state"], "preflight-failed")
         self.assertEqual(self.get("releases", release)["state"], "preflight-failed")
@@ -236,7 +236,7 @@ class SteamPromotionTests(unittest.TestCase):
         with self.publisher.store.transaction() as db:
             run["state"] = "running"
             self.publisher.store.put(db, "runs", run)
-        with patch("lib.publishing_worker.os.geteuid", return_value=1000):
+        with patch("lib.publishing.worker.os.geteuid", return_value=1000):
             work(self.publisher)
         self.assertEqual(self.get("releases", release)["state"], "unknown")
         with self.assertRaises(ValueError):
@@ -246,7 +246,7 @@ class SteamPromotionTests(unittest.TestCase):
         self.assertFalse(any(method == "SetAppBuildLive" for method, _ in self.calls))
 
     def test_api_key_private_not_in_status_and_logout_removes_it(self):
-        from lib.publishing_auth import PublishingAuth
+        from lib.publishing.auth import PublishingAuth
 
         steam.set_api_key_from_panel(self.publisher, "a" * 32)
         key = self.publisher.store.root / "steam-api.key"

@@ -5,7 +5,7 @@ from __future__ import annotations
 import shutil
 
 from common.service_tools.web_panel_publishing_components import _escape, _link, _status
-from lib.publishing_release_storage import archive_mount_directory
+from lib.publishing.release_storage import archive_mount_directory
 
 
 def readiness(manager, proposal, *, passed: bool = True):

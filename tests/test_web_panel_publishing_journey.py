@@ -9,8 +9,8 @@ from unittest.mock import patch
 
 from common.service_tools import web_panel_publishing_workflow as flow
 from common.service_tools.web_panel_service import WebPanelHandler
-from lib.publishing_plan import parse_plan, review_plan
-from lib.publishing_rollouts import import_github_group
+from lib.publishing.plan import parse_plan, review_plan
+from lib.publishing.rollouts import import_github_group
 from tests import test_publishing_release_workflow as releases
 from tests import test_web_panel_publishing as panel
 
@@ -44,7 +44,7 @@ class JourneyTests(unittest.TestCase):
         token = review_plan(self.manager, self.group, tracks, self.tools, steam_username="operator")
         review_plan(self.manager, self.group, tracks, self.tools, steam_username="operator", expected=token)
         self.enterContext(patch.object(flow, "release_catalog", return_value=[self.release]))
-        self.enterContext(patch("lib.publishing_release_workflow.release_catalog", return_value=[self.release]))
+        self.enterContext(patch("lib.publishing.release_workflow.release_catalog", return_value=[self.release]))
         self.worker = self.enterContext(patch.object(self.manager, "start_worker"))
 
     def post(self, **fields):

@@ -20,7 +20,7 @@ from lib.config import (
 )
 from lib.kiosk_config import parse_kiosk_destination
 from lib.notifications import NOTIFICATION_LEVELS
-from lib.publishing_config import PUBLISHING_TOOLS
+from lib.publishing.config import PUBLISHING_TOOLS
 from lib.software_options import SOFTWARE_OPTIONS
 from lib.validation import validate_network_port, validate_vm_storage_name
 

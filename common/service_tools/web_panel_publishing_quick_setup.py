@@ -7,20 +7,20 @@ import re
 
 from common.service_tools.web_panel_credentials import GITHUB_SIGN_IN_LINK
 from common.service_tools.web_panel_publishing_branches import policy_label, version_fields
-from lib.publishing_branches import previous_branch
+from lib.publishing.branches import previous_branch
 from common.service_tools.web_panel_publishing_components import _catalog, _checkbox, _disclose, _escape, _hidden, _input, _panel, _select, _setup_steps
 from common.service_tools.web_panel_publishing_import import _button, _notice, _safe_address
 from common.service_tools.web_panel_publishing_layout import destination_row, rows
 from common.service_tools.web_panel_publishing_navigation import record_href
 from common.service_tools.web_panel_publishing_workflow import href
-from lib.publishing_github import GitHubSignInRequired, ReleaseImportError, RepositoryFileMissing, suggest_asset_pattern
-from lib.publishing_plan import parse_plan, read_plan, review_plan
-from lib.publishing_platforms import archive_role
-from lib.publishing_project_import import list_itch_games
-from lib.publishing_release_workflow import release_catalog
-from lib.publishing_rollouts import EDITIONS, RolloutError
-from lib.publishing_steam import partner_apps, testing_branches
-from lib.publishing_store import digest
+from lib.publishing.github import GitHubSignInRequired, ReleaseImportError, RepositoryFileMissing, suggest_asset_pattern
+from lib.publishing.plan import parse_plan, read_plan, review_plan
+from lib.publishing.platforms import archive_role
+from lib.publishing.project_import import list_itch_games
+from lib.publishing.release_workflow import release_catalog
+from lib.publishing.rollouts import EDITIONS, RolloutError
+from lib.publishing.steam import partner_apps, testing_branches
+from lib.publishing.store import digest
 
 PLATFORMS = {"web": "Browser play", "windows": "Windows", "linux": "Linux", "mac": "macOS", "android": "Android"}
 ROLES = {prefix + key: label for prefix in ("", "demo-") for key, label in PLATFORMS.items()}

@@ -28,7 +28,7 @@ from lib.validation import (
     validate_network_port,
 )
 from lib.validators import validate_host
-from lib.publishing_languages import parse_publishing
+from lib.publishing.languages import parse_publishing
 
 MANIFEST_FILENAME = "basaltwater.json"
 SUPPORTED_VERSION = 1

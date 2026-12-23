@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 from lib.atomic_io import parse_json
-from lib.publishing import MAX_STEAM_DEPOTS, Publishing, steam_depots, target
-from lib.publishing_branches import owns_version_branch, previous_branch, previous_policy, valid_branch, version_policy
-from lib.publishing_github import release_asset_pattern, repository_publishing_plan
-from lib.publishing_platforms import itch_browser_channel
-from lib.publishing_project_import import itch_game
-from lib.publishing_release_storage import archive_default
-from lib.publishing_rollouts import EDITIONS, MAX_ITCH_CHANNELS, RolloutError, github_group, save_track
-from lib.publishing_store import digest, identifier, safe_text
+from lib.publishing.workflow import MAX_STEAM_DEPOTS, Publishing, steam_depots, target
+from lib.publishing.branches import owns_version_branch, previous_branch, previous_policy, valid_branch, version_policy
+from lib.publishing.github import release_asset_pattern, repository_publishing_plan
+from lib.publishing.platforms import itch_browser_channel
+from lib.publishing.project_import import itch_game
+from lib.publishing.release_storage import archive_default
+from lib.publishing.rollouts import EDITIONS, MAX_ITCH_CHANNELS, RolloutError, github_group, save_track
+from lib.publishing.store import digest, identifier, safe_text
 from lib.validators import validate_steam_account_name
 
 

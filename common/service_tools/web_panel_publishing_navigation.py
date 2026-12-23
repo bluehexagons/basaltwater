@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from urllib.parse import parse_qs, urlencode
 
-from lib.publishing_store import identifier
+from lib.publishing.store import identifier
 
 
 MAIN = "/publishing"

@@ -7,16 +7,16 @@ from __future__ import annotations
 
 import time
 
-from lib.publishing import Publishing
-from lib.publishing_release_workflow import check_switch, confirm_stage_previous, confirm_stage_steam
-from lib.publishing_rollouts import (
+from lib.publishing.workflow import Publishing
+from lib.publishing.release_workflow import check_switch, confirm_stage_previous, confirm_stage_steam
+from lib.publishing.rollouts import (
     ACTIVE, RolloutError, _find, _require, confirm_previous, confirm_steam, rollout_details, settle_switch, steam_member,
     steam_ready, switchable_branches, wait_for_switches,
 )
-from lib.publishing_steam import (
+from lib.publishing.steam import (
     STEAM_ERRORS, SteamRefused, _unresolved_beta, api_key_saved, app_branches, beta_branch, request, verify_live_build,
 )
-from lib.publishing_store import PublishingBusy, file_lock
+from lib.publishing.store import PublishingBusy, file_lock
 
 # Steam can take a moment to report a branch it just changed.
 READBACK_DELAYS = (0, 2, 5)

@@ -19,7 +19,7 @@ from common.service_tools import web_panel_credentials as view
 from common.service_tools import web_panel_service as panel
 from common.service_tools.web_panel_features import PanelFeatures
 from lib import agent_git_settings as settings
-from lib.publishing_auth import credential_paths
+from lib.publishing.auth import credential_paths
 
 
 class GitSettingsTests(unittest.TestCase):

@@ -17,13 +17,13 @@ import urllib.parse
 
 from lib.gogs_repository import normalize_repository_url
 from lib.project_manifest import load_manifest
-from lib.publishing_archive import ArchivePending, archive_backed, archive_directory, load_archive, retained_archives, unpack_archive
-from lib.publishing_artifacts import checked_directory, load_completion, relative_path, scan, snapshot
-from lib.publishing_branches import valid_branch
-from lib.publishing_github import ReleaseImportError, release_asset_pattern, workflow_filename
-from lib.publishing_languages import language_tag, parse_publishing
-from lib.publishing_release_storage import archive_default, queue_archive_cleanup, release_mount
-from lib.publishing_store import PublishingStore, digest, file_lock, identifier, now, private_directory, safe_text
+from lib.publishing.archive import ArchivePending, archive_backed, archive_directory, load_archive, retained_archives, unpack_archive
+from lib.publishing.artifacts import checked_directory, load_completion, relative_path, scan, snapshot
+from lib.publishing.branches import valid_branch
+from lib.publishing.github import ReleaseImportError, release_asset_pattern, workflow_filename
+from lib.publishing.languages import language_tag, parse_publishing
+from lib.publishing.release_storage import archive_default, queue_archive_cleanup, release_mount
+from lib.publishing.store import PublishingStore, digest, file_lock, identifier, now, private_directory, safe_text
 from lib.validation import validate_github_runner_repository
 from lib.validators import validate_steam_account_name
 
@@ -135,7 +135,7 @@ class Publishing:
         self.home = self.store.home
 
     def _tools(self) -> list[dict]:
-        from lib.publishing_auth import native_session_present
+        from lib.publishing.auth import native_session_present
 
         tools = []
         for name in PROVIDERS:
@@ -231,7 +231,7 @@ class Publishing:
             if previous.get("archived"):
                 project["archived"] = True
             if previous:
-                from lib.publishing_rollouts import validate_linked_destination_edit
+                from lib.publishing.rollouts import validate_linked_destination_edit
 
                 validate_linked_destination_edit(db, previous, project)
             if service == "steamcmd":
@@ -857,8 +857,8 @@ class Publishing:
 
     def tick(self) -> None:
         """Called by the panel's existing scheduler owner, never an LLM task."""
-        from lib.publishing_preparation import queue_github_check
-        from lib import publishing_discovery, publishing_runners
+        from lib.publishing.preparation import queue_github_check
+        from lib.publishing import discovery as publishing_discovery, runners as publishing_runners
 
         with self.store.transaction() as db:
             tick_time = now()
@@ -952,6 +952,6 @@ class Publishing:
 
     def start_worker(self, *, queue: str = "dispatch") -> None:
         """Detached workers survive a panel restart; leases prevent duplicates."""
-        subprocess.Popen([sys.executable, "-m", "lib.publishing_worker", "--home", str(self.home), "--queue", queue],
+        subprocess.Popen([sys.executable, "-m", "lib.publishing.worker", "--home", str(self.home), "--queue", queue],
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                         start_new_session=True, cwd=str(Path(__file__).resolve().parent.parent), close_fds=True)
+                         start_new_session=True, cwd=str(Path(__file__).resolve().parents[2]), close_fds=True)

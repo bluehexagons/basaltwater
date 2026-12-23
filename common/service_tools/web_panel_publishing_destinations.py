@@ -7,7 +7,7 @@ from common.service_tools.web_panel_publishing_components import (
     _hidden, _input, _itch_channel_help, _link, _panel, _screen_intro, _select, _source_label, _status, _time,
 )
 from common.service_tools.web_panel_publishing_navigation import record_href
-from lib.publishing import destination_revision, editor_link
+from lib.publishing.workflow import destination_revision, editor_link
 
 
 IMPORT_PATH = "/publishing/import"

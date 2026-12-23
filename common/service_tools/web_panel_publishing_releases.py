@@ -12,12 +12,12 @@ from common.service_tools.web_panel_publishing_components import (
 )
 from common.service_tools.web_panel_publishing_layout import render_screen
 from common.service_tools.web_panel_publishing_navigation import href
-from lib.publishing import project_revision, steam_depots
-from lib.publishing_github import GitHubSignInRequired, ReleaseImportError, expand_asset_pattern, release_archive_choices, suggest_asset_pattern
-from lib.publishing_itch import list_channels
-from lib.publishing_platforms import suggest_itch_archive
-from lib.publishing_preparation import require_single_itch_track
-from lib.publishing_store import identifier, now
+from lib.publishing.workflow import project_revision, steam_depots
+from lib.publishing.github import GitHubSignInRequired, ReleaseImportError, expand_asset_pattern, release_archive_choices, suggest_asset_pattern
+from lib.publishing.itch import list_channels
+from lib.publishing.platforms import suggest_itch_archive
+from lib.publishing.preparation import require_single_itch_track
+from lib.publishing.store import identifier, now
 
 ACTION = "/actions/publishing/browse-releases"
 ITCH_CHANNELS_ACTION = "/actions/publishing/itch-channels"

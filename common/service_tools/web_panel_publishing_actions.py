@@ -6,13 +6,13 @@ from collections.abc import Callable
 from datetime import datetime, timezone
 
 from lib.diagnostic_redaction import redact_diagnostic_text
-from lib.publishing import DestinationExists, target
-from lib.publishing_itch import allow_retry_from_panel, queue_check, queue_preview
-from lib import publishing_runners
-from lib.publishing_steam import check_unknown_beta, prepare_beta, queue_beta, refresh_branches, set_api_key_from_panel
-from lib.publishing_steam_preview import queue_steam_preview
-from lib.publishing_store import identifier
-from lib.publishing_switches import request_switch
+from lib.publishing.workflow import DestinationExists, target
+from lib.publishing.itch import allow_retry_from_panel, queue_check, queue_preview
+from lib.publishing import runners as publishing_runners
+from lib.publishing.steam import check_unknown_beta, prepare_beta, queue_beta, refresh_branches, set_api_key_from_panel
+from lib.publishing.steam_preview import queue_steam_preview
+from lib.publishing.store import identifier
+from lib.publishing.switches import request_switch
 from lib.validators import validate_steam_account_name
 
 
@@ -69,8 +69,8 @@ def utc_instant(value: str) -> float:
 
 
 def _destination_error(values: dict[str, str], exc: Exception, validate_source: Callable[[dict[str, str]], None]) -> str:
-    from lib.publishing_project_import import DiscoveryError
-    from lib.publishing_rollouts import RolloutError
+    from lib.publishing.project_import import DiscoveryError
+    from lib.publishing.rollouts import RolloutError
 
     if isinstance(exc, (DestinationExists, DiscoveryError, RolloutError)):
         return str(exc)
@@ -124,7 +124,7 @@ def _settings_draft(action, values):
             value = ""
         draft[key] = value
     if action == "track-testing":
-        from lib.publishing_project_import import itch_game
+        from lib.publishing.project_import import itch_game
 
         for key in ("itch_full", "itch_demo"):
             if draft.get(key):
@@ -137,7 +137,7 @@ def _settings_draft(action, values):
 
 def save_feedback(action: str, values: dict[str, str], exc: Exception, validate_source: Callable[[dict[str, str]], None]) -> dict:
     """Redisplay editable fields only. A failed create must never turn into an edit."""
-    from lib.publishing_rollouts import RolloutError
+    from lib.publishing.rollouts import RolloutError
 
     if action in {"draft", "writing-task"}:
         return _writing_feedback(action, values)
@@ -165,10 +165,10 @@ def save_feedback(action: str, values: dict[str, str], exc: Exception, validate_
 
 
 def _testing_lookup(manager, values, tools, scope):
-    from lib.publishing_project_import import list_itch_games
-    from lib.publishing_release_workflow import testing_defaults, testing_revision
-    from lib.publishing_rollouts import RolloutError
-    from lib.publishing_steam import testing_branches
+    from lib.publishing.project_import import list_itch_games
+    from lib.publishing.release_workflow import testing_defaults, testing_revision
+    from lib.publishing.rollouts import RolloutError
+    from lib.publishing.steam import testing_branches
 
     with manager.store.transaction() as db:
         group = manager.store.get(db, "publishing_groups", values["group"])
@@ -193,12 +193,12 @@ def _testing_lookup(manager, values, tools, scope):
 
 
 def _rollout_action(state, action: str, values: dict[str, str], principal: str) -> dict:
-    from lib import publishing_rollouts as rollouts
+    from lib.publishing import rollouts
 
     manager = state.publishing
     tools = state.features().tools
     if action == "group-releases":
-        from lib.publishing_discovery import configure
+        from lib.publishing.discovery import configure
 
         configure(manager, values["group"], values["revision"], values["mode"])
         return {"fragment": "publishing-project-" + values["group"]}
@@ -215,7 +215,7 @@ def _rollout_action(state, action: str, values: dict[str, str], principal: str) 
         rollouts.remove_group(manager, values["group"], values["revision"])
         return {"fragment": "projects"}
     if action == "track-testing":
-        from lib.publishing_release_workflow import create_testing_tracks
+        from lib.publishing.release_workflow import create_testing_tracks
         from lib.release_management import validate_release_tag
 
         tag = validate_release_tag(values["tag"]) if values.get("tag") else ""
@@ -227,7 +227,7 @@ def _rollout_action(state, action: str, values: dict[str, str], principal: str) 
             return {"picker": values["group"], "tag": tag, "scope": scope}
         return {"fragment": "publishing-track-" + tracks[0]["id"]}
     if action == "track-itch":
-        from lib.publishing_itch_first import create_itch_tracks
+        from lib.publishing.itch_first import create_itch_tracks
         from lib.release_management import validate_release_tag
 
         tag = validate_release_tag(values["tag"]) if values.get("tag") else ""
@@ -287,7 +287,7 @@ def _rollout_action(state, action: str, values: dict[str, str], principal: str) 
 
 
 def _save_destination(manager, values: dict[str, str]) -> dict:
-    from lib.publishing_project_import import github_repository, suggest_destination
+    from lib.publishing.project_import import github_repository, suggest_destination
 
     github = github_repository(values["github_repository"]) if values.get("github_repository") else ""
     key = values.get("id", "").strip()
@@ -329,7 +329,7 @@ def publishing_action(state, action: str, values: dict[str, str]) -> dict | None
     if action == "beta-promote" and values.get("confirmation") != "yes":
         raise ValueError("Confirm the build and branch before switching it")
     if action in {"destination-archive", "destination-restore", "destination-remove"}:
-        from lib.publishing_rollouts import RolloutError, manage_destination
+        from lib.publishing.rollouts import RolloutError, manage_destination
 
         if action == "destination-remove" and values.get("confirmation") != "yes":
             raise RolloutError("Confirm permanent removal of this destination.")
@@ -374,7 +374,7 @@ def publishing_action(state, action: str, values: dict[str, str]) -> dict | None
     elif action == "project":
         return _save_destination(manager, values)
     elif action == "prepare":
-        from lib.publishing_preparation import queue_preparation
+        from lib.publishing.preparation import queue_preparation
 
         pin, asset = "", values.get("asset", "")
         if "archive" in values:
@@ -388,7 +388,7 @@ def publishing_action(state, action: str, values: dict[str, str]) -> dict | None
         manager.start_worker(queue="preparation")
         return {"fragment": "preparation-" + request["id"]}
     elif action == "prepare-depots":
-        from lib.publishing_preparation import queue_preparation
+        from lib.publishing.preparation import queue_preparation
 
         request = queue_preparation(manager, values["project"], tag=values["tag"], expected_revision=values["revision"],
                                     depots={key.removeprefix("depot_"): value for key, value in values.items() if key.startswith("depot_")},
@@ -396,7 +396,7 @@ def publishing_action(state, action: str, values: dict[str, str]) -> dict | None
         manager.start_worker(queue="preparation")
         return {"fragment": "preparation-" + request["id"]}
     elif action == "prepare-retry":
-        from lib.publishing_preparation import retry_preparation
+        from lib.publishing.preparation import retry_preparation
 
         request = retry_preparation(manager, values["preparation"])
         manager.start_worker(queue="preparation")
@@ -417,19 +417,19 @@ def publishing_action(state, action: str, values: dict[str, str]) -> dict | None
             manager.start_worker()
         return {"run": run["id"]}
     elif action == "artifact-restore":
-        from lib.publishing_preparation import queue_archive_restore
+        from lib.publishing.preparation import queue_archive_restore
 
         request = queue_archive_restore(manager, values["artifact"])
         manager.start_worker(queue="preparation")
         return {"fragment": "preparation-" + request["id"]}
     elif action == "artifact-remove":
-        from lib.publishing_storage_plan import StoragePlanError
+        from lib.publishing.storage_plan import StoragePlanError
 
         if not values.get("artifact"):
             raise StoragePlanError("Select at least one build to preview cleanup.")
         return {"storage_selection": values["artifact"].split()}
     elif action == "storage-remove":
-        from lib.publishing_storage_plan import remove_selected, StoragePlanError
+        from lib.publishing.storage_plan import remove_selected, StoragePlanError
 
         if values.get("confirmation") != "yes":
             raise StoragePlanError("Preview the cleanup and confirm the exact selection.")
@@ -442,8 +442,8 @@ def publishing_action(state, action: str, values: dict[str, str]) -> dict | None
         manager.reconcile_from_panel(values["run"], values["outcome"], values["receipt"], principal)
         return {"run": values["run"]}
     elif action == "itch-browser-play":
-        from lib.publishing_browser_play import confirm_browser_play
-        from lib.publishing_rollouts import RolloutError
+        from lib.publishing.browser_play import confirm_browser_play
+        from lib.publishing.rollouts import RolloutError
 
         if values.get("confirmation") != "yes":
             raise RolloutError("Play the game on itch.io and check the confirmation box first.")

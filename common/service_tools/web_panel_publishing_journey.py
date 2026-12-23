@@ -7,14 +7,14 @@ from common.service_tools.web_panel_publishing_layout import destination_row, ro
 from common.service_tools.web_panel_publishing_readiness import readiness
 from common.service_tools.web_panel_publishing_rollouts import rollout_href
 from common.service_tools.web_panel_storage_usage import _size
-from lib.publishing_archive import load_archive
-from lib.publishing_artifacts import load_completion
-from lib.publishing_branches import previous_branch
-from lib.publishing_itch import rollout_channel_status
-from lib.publishing_release_workflow import STAGES, prepare_issue
-from lib.publishing_rollouts import EDITIONS, SUCCESS, UNCERTAIN, pending_steam_branches, ready_uploads, steam_ready
-from lib.publishing_steam import api_key_saved
-from lib.publishing_store import now
+from lib.publishing.archive import load_archive
+from lib.publishing.artifacts import load_completion
+from lib.publishing.branches import previous_branch
+from lib.publishing.itch import rollout_channel_status
+from lib.publishing.release_workflow import STAGES, prepare_issue
+from lib.publishing.rollouts import EDITIONS, SUCCESS, UNCERTAIN, pending_steam_branches, ready_uploads, steam_ready
+from lib.publishing.steam import api_key_saved
+from lib.publishing.store import now
 
 
 def _next_step(view):

@@ -7,11 +7,11 @@ import json
 from pathlib import Path
 import shutil
 
-from lib.publishing import Publishing, project_revision
-from lib.publishing_archive import archive_backed, clear_workspace, stage_archive
-from lib.publishing_auth import credential_paths, environment, executable
-from lib.publishing_release_storage import RetainedArchiveError
-from lib.publishing_store import PublishingBusy, file_lock, now, private_directory
+from lib.publishing.workflow import Publishing, project_revision
+from lib.publishing.archive import archive_backed, clear_workspace, stage_archive
+from lib.publishing.auth import credential_paths, environment, executable
+from lib.publishing.release_storage import RetainedArchiveError
+from lib.publishing.store import PublishingBusy, file_lock, now, private_directory
 from lib.streamed_process import run_streamed
 
 
@@ -33,7 +33,7 @@ def queue_steam_preview(publishing: Publishing, artifact_id: str) -> None:
 
 
 def _run_steam_preview(publishing: Publishing, project: dict, artifact: dict, lease: int) -> bool:
-    from lib.publishing_worker import read_steam_build_log, steam_build_command, steam_build_result
+    from lib.publishing.worker import read_steam_build_log, steam_build_command, steam_build_result
 
     directory = publishing.store.root / "archive-work" / "steam-preview"
     clear_workspace(directory)

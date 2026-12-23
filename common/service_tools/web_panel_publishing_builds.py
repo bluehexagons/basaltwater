@@ -137,7 +137,7 @@ def _artifact(activity: PublishingActivity, artifact: dict, form, tools, *, secu
         content += "".join(_fact("Depot " + depot, _escape(archive["asset"])) for depot, archive in source["depots"].items())
     content += '</dl>'
     if service == "butler" and "web_entry" in artifact:
-        from lib.publishing_platforms import itch_browser_channel
+        from lib.publishing.platforms import itch_browser_channel
 
         if itch_browser_channel(project["target"]):
             content += _web_build_check(artifact["web_entry"], _link("destination settings", "destination-settings", destination=project["id"]))

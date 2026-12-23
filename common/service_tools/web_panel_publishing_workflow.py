@@ -19,23 +19,23 @@ from common.service_tools.web_panel_publishing_route import STYLE as ROUTE_STYLE
 from common.service_tools.web_panel_publishing_dashboard import comparison
 from common.service_tools.web_panel_publishing_readiness import readiness
 from common.service_tools.web_panel_publishing_journey import rehearsal, timeline, upload_warnings
-from lib.publishing_platforms import archive_role
-from lib.publishing_browser_play import browser_setups, setup_for
-from lib.publishing_dashboard import dashboard
-from lib.publishing_github import GitHubSignInRequired, ReleaseImportError
-from lib.publishing_itch import failed_check, rollout_channel_status, status_build_id
-from lib.publishing_release_workflow import (
+from lib.publishing.platforms import archive_role
+from lib.publishing.browser_play import browser_setups, setup_for
+from lib.publishing.dashboard import dashboard
+from lib.publishing.github import GitHubSignInRequired, ReleaseImportError
+from lib.publishing.itch import failed_check, rollout_channel_status, status_build_id
+from lib.publishing.release_workflow import (
     SCOPES, STAGES, check_stage_channels, confirm_stage_previous, confirm_stage_steam, hold_stage, prepare_issue, prepare_stage, release_catalog,
     release_group, release_preview, release_scopes, resume_upload, stage_itch_uploads, stage_of, start_release, upload_prepared, upload_stage,
     workspace_details,
 )
-from lib.publishing_rollouts import (
+from lib.publishing.rollouts import (
     EDITIONS, MAX_ITCH_CHANNELS, SUCCESS, UNCERTAIN, RolloutError, allow_rollout_itch_retry, can_reprepare, check_rollout_channel, git_build_source,
     pending_previous_branch, pending_steam_branches, ready_uploads, restore_rollout_archive, retry_rollout_preparation, steam_member, steam_ready, switchable_branches,
 )
-from lib.publishing_store import identifier
-from lib.publishing_steam import STEAM_ERRORS, PreviousBuildMismatch, api_key_saved, previous_build, verify_live_build
-from lib.publishing_switches import request_switch
+from lib.publishing.store import identifier
+from lib.publishing.steam import STEAM_ERRORS, PreviousBuildMismatch, api_key_saved, previous_build, verify_live_build
+from lib.publishing.switches import request_switch
 from lib.release_management import validate_release_tag
 
 PATH = "/publishing/release"

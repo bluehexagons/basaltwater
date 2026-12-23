@@ -9,10 +9,10 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 from lib.agent_tasks import AgentTasks
-from lib.publishing_auth import PublishingAuth, credential_paths, executable
-from lib.publishing_itch import queue_check, work_check
-from lib.publishing_store import PublishingBusy, file_lock
-from lib.publishing_worker import execute, work
+from lib.publishing.auth import PublishingAuth, credential_paths, executable
+from lib.publishing.itch import queue_check, work_check
+from lib.publishing.store import PublishingBusy, file_lock
+from lib.publishing.worker import execute, work
 from tests import test_publishing as fixtures
 
 
@@ -85,9 +85,9 @@ class PublishingRuntimeTests(unittest.TestCase):
         selector = MagicMock()
         selector.get_map.return_value = {}
         selector.select.return_value = [(SimpleNamespace(fd=42, fileobj=process.stdout), 1)]
-        with patch("lib.publishing_worker.subprocess.Popen") as popen, patch("lib.publishing_worker.selectors.DefaultSelector") as select, \
-                patch("lib.publishing_worker.os.read", return_value=b'SECRET\n{"type":"result","value":{"buildId":42}}\n'), \
-                patch("lib.publishing_worker.os.killpg"), patch.dict(os.environ, {"BUTLER_API_KEY": "SECRET", "LD_PRELOAD": "SECRET"}):
+        with patch("lib.publishing.worker.subprocess.Popen") as popen, patch("lib.publishing.worker.selectors.DefaultSelector") as select, \
+                patch("lib.publishing.worker.os.read", return_value=b'SECRET\n{"type":"result","value":{"buildId":42}}\n'), \
+                patch("lib.publishing.worker.os.killpg"), patch.dict(os.environ, {"BUTLER_API_KEY": "SECRET", "LD_PRELOAD": "SECRET"}):
             popen.return_value.__enter__.return_value = process
             select.return_value.__enter__.return_value = selector
             result = execute(self.publisher, run, ["/fake/butler"], lease_fd=99)
@@ -107,8 +107,8 @@ class PublishingRuntimeTests(unittest.TestCase):
         process = MagicMock()
         process.poll.return_value = None
         process.wait.return_value = 0
-        with patch("lib.publishing_worker.subprocess.Popen") as popen, patch("lib.publishing_worker.os.killpg") as kill, \
-                patch("lib.publishing_worker.selectors.DefaultSelector"):
+        with patch("lib.publishing.worker.subprocess.Popen") as popen, patch("lib.publishing.worker.os.killpg") as kill, \
+                patch("lib.publishing.worker.selectors.DefaultSelector"):
             popen.return_value.__enter__.return_value = process
             result = execute(self.publisher, run, ["/fake/butler"])
         self.assertEqual(result["state"], "unknown")
@@ -127,7 +127,7 @@ class PublishingRuntimeTests(unittest.TestCase):
         with self.publisher.store.transaction() as db:
             self.publisher.store.put(db, "runs", {**first, "state": "running"})
 
-        with patch("lib.publishing_worker.os.geteuid", return_value=1000), patch("lib.publishing_worker.execute") as native:
+        with patch("lib.publishing.worker.os.geteuid", return_value=1000), patch("lib.publishing.worker.execute") as native:
             with file_lock(root / "butler.lock"):
                 work(self.publisher, queue="dispatch")
                 records = {run["id"]: run for run in self.publisher.status()["runs"]}
@@ -162,11 +162,11 @@ class PublishingRuntimeTests(unittest.TestCase):
             yield from [b"x" * 4095 + b"\n"] * 17
             yield b""
 
-        with patch("lib.publishing_worker.os.geteuid", return_value=1000), \
-                patch("lib.publishing_worker.upload_command", return_value=["/fake/butler"]), \
-                patch("lib.publishing_worker.subprocess.Popen") as popen, \
-                patch("lib.publishing_worker.selectors.DefaultSelector") as select, \
-                patch("lib.publishing_worker.os.read", side_effect=chunks()), patch("lib.publishing_worker.os.killpg"):
+        with patch("lib.publishing.worker.os.geteuid", return_value=1000), \
+                patch("lib.publishing.worker.upload_command", return_value=["/fake/butler"]), \
+                patch("lib.publishing.worker.subprocess.Popen") as popen, \
+                patch("lib.publishing.worker.selectors.DefaultSelector") as select, \
+                patch("lib.publishing.worker.os.read", side_effect=chunks()), patch("lib.publishing.worker.os.killpg"):
             popen.return_value.__enter__.return_value = process
             select.return_value.__enter__.return_value = selector
             work(self.publisher, queue="dispatch")
@@ -186,9 +186,9 @@ class PublishingRuntimeTests(unittest.TestCase):
             selector.select.return_value = [(SimpleNamespace(fd=42, fileobj=process.stdout), 1)]
             lines = [b'{"type":"buildCreated","buildId":%d,"channel":"linux"}\n' % build_id for build_id in assigned]
             lines.append(b'{"type":"result","value":{"buildId":43,"channel":"linux"}}\n')
-            with self.subTest(assigned=assigned), patch("lib.publishing_worker.subprocess.Popen") as popen, \
-                    patch("lib.publishing_worker.selectors.DefaultSelector") as select, \
-                    patch("lib.publishing_worker.os.read", return_value=b"".join(lines)), patch("lib.publishing_worker.os.killpg"):
+            with self.subTest(assigned=assigned), patch("lib.publishing.worker.subprocess.Popen") as popen, \
+                    patch("lib.publishing.worker.selectors.DefaultSelector") as select, \
+                    patch("lib.publishing.worker.os.read", return_value=b"".join(lines)), patch("lib.publishing.worker.os.killpg"):
                 popen.return_value.__enter__.return_value = process
                 select.return_value.__enter__.return_value = selector
                 result = execute(self.publisher, run, ["/fake/butler"])
@@ -208,7 +208,7 @@ class PublishingRuntimeTests(unittest.TestCase):
             queue_check(publishing, original["id"])
             return {"state": "observed", "result": "current", "head_build_id": "42"}
 
-        with patch("lib.publishing_itch._observe", side_effect=reconcile_during_check):
+        with patch("lib.publishing.itch._observe", side_effect=reconcile_during_check):
             self.assertTrue(work_check(self.publisher))
         reconciled = self.publisher.status()["runs"][0]
         self.assertEqual((reconciled["state"], reconciled["receipt"]), ("operator-confirmed", "99"))
@@ -217,26 +217,26 @@ class PublishingRuntimeTests(unittest.TestCase):
 
     def test_uploaded_itch_build_is_followed_until_processing_finishes(self):
         run = self.publisher.upload(self.publisher.prepare("game")["id"])
-        with patch("lib.publishing_worker.os.geteuid", return_value=1000), \
-                patch("lib.publishing_worker.upload_command", return_value=["/fake/butler"]), \
-                patch("lib.publishing_worker.execute", return_value={"state": "uploaded", "receipt": "42"}):
+        with patch("lib.publishing.worker.os.geteuid", return_value=1000), \
+                patch("lib.publishing.worker.upload_command", return_value=["/fake/butler"]), \
+                patch("lib.publishing.worker.execute", return_value={"state": "uploaded", "receipt": "42"}):
             work(self.publisher, queue="dispatch")
         self.assertTrue(self.publisher.status()["runs"][0]["itch_check"]["automatic"])
         answers = [{"state": "observed", "result": "processing"}, {"state": "observed", "result": "current", "head_build_id": "42"}]
-        with patch("lib.publishing_itch._observe", side_effect=answers) as observe:
+        with patch("lib.publishing.itch._observe", side_effect=answers) as observe:
             self.assertTrue(work_check(self.publisher))
             waiting = self.publisher.status()["runs"][0]
             self.assertEqual((waiting["state"], waiting["itch_check"]["state"], waiting["itch_observation"]["result"]),
                              ("uploaded", "queued", "processing"))
             self.assertFalse(work_check(self.publisher))
             due = waiting["itch_check"]["next_at"]
-            with patch.object(self.publisher, "start_worker") as start, patch("lib.publishing.now", return_value=due - 1):
+            with patch.object(self.publisher, "start_worker") as start, patch("lib.publishing.workflow.now", return_value=due - 1):
                 self.publisher.tick()
                 start.assert_not_called()
-            with patch.object(self.publisher, "start_worker") as start, patch("lib.publishing.now", return_value=due):
+            with patch.object(self.publisher, "start_worker") as start, patch("lib.publishing.workflow.now", return_value=due):
                 self.publisher.tick()
                 start.assert_called_once_with(queue="preparation")
-            with patch("lib.publishing_itch.now", return_value=due):
+            with patch("lib.publishing.itch.now", return_value=due):
                 self.assertTrue(work_check(self.publisher))
                 self.assertFalse(work_check(self.publisher))
         self.assertEqual([call.args[2] for call in observe.call_args_list], ["42", "42"])
@@ -249,8 +249,8 @@ class PublishingRuntimeTests(unittest.TestCase):
         run.update(state="uploaded", receipt="42", itch_check={"state": "queued", "requested": 500, "automatic": True})
         with self.publisher.store.transaction() as db:
             self.publisher.store.put(db, "runs", run)
-        with patch("lib.publishing_itch.now", return_value=1400), \
-                patch("lib.publishing_itch._observe", return_value={"state": "observed", "result": "processing"}) as observe:
+        with patch("lib.publishing.itch.now", return_value=1400), \
+                patch("lib.publishing.itch._observe", return_value={"state": "observed", "result": "processing"}) as observe:
             self.assertTrue(work_check(self.publisher))
             self.assertFalse(work_check(self.publisher))
             observe.assert_called_once()
@@ -265,13 +265,13 @@ class PublishingRuntimeTests(unittest.TestCase):
         run.update(state="uploaded", receipt="42", itch_check={"state": "queued", "requested": 500, "automatic": True})
         with self.publisher.store.transaction() as db:
             self.publisher.store.put(db, "runs", run)
-        with patch("lib.publishing_itch.now", return_value=1400), \
-                patch("lib.publishing_itch._observe", side_effect=PublishingBusy("Fixture uploader still running")):
+        with patch("lib.publishing.itch.now", return_value=1400), \
+                patch("lib.publishing.itch._observe", side_effect=PublishingBusy("Fixture uploader still running")):
             self.assertTrue(work_check(self.publisher))
             self.assertFalse(work_check(self.publisher))
         self.assertNotIn("attempt", self.publisher.status()["runs"][0]["itch_check"])
-        with patch("lib.publishing_itch.now", return_value=1415), \
-                patch("lib.publishing_itch._observe", return_value={"state": "observed", "result": "processing"}):
+        with patch("lib.publishing.itch.now", return_value=1415), \
+                patch("lib.publishing.itch._observe", return_value={"state": "observed", "result": "processing"}):
             self.assertTrue(work_check(self.publisher))
         checked = self.publisher.status()["runs"][0]["itch_check"]
         self.assertEqual((checked["state"], checked["attempt"], checked["window_started"]), ("queued", 1, 1415))
@@ -279,9 +279,9 @@ class PublishingRuntimeTests(unittest.TestCase):
     def test_unstartable_upload_can_be_explicitly_approved_again(self):
         artifact = self.publisher.prepare("game")
         run = self.publisher.upload(artifact["id"])
-        with patch("lib.publishing_worker.os.geteuid", return_value=1000), \
-                patch("lib.publishing_worker.upload_command", return_value=["/fake/butler"]), \
-                patch("lib.publishing_worker.subprocess.Popen", side_effect=FileNotFoundError("PRIVATE PATH")):
+        with patch("lib.publishing.worker.os.geteuid", return_value=1000), \
+                patch("lib.publishing.worker.upload_command", return_value=["/fake/butler"]), \
+                patch("lib.publishing.worker.subprocess.Popen", side_effect=FileNotFoundError("PRIVATE PATH")):
             work(self.publisher, queue="dispatch")
         failed, = self.publisher.status()["runs"]
         self.assertEqual(failed["state"], "preflight-failed")
@@ -292,9 +292,9 @@ class PublishingRuntimeTests(unittest.TestCase):
     def test_missing_butler_session_leaves_the_exact_build_available_for_a_fresh_approval(self):
         artifact = self.publisher.prepare("game")
         run = self.publisher.upload(artifact["id"])
-        with patch("lib.publishing_worker.os.geteuid", return_value=1000), \
-                patch("lib.publishing_worker.executable", return_value="/fake/butler"), \
-                patch("lib.publishing_worker.execute") as native:
+        with patch("lib.publishing.worker.os.geteuid", return_value=1000), \
+                patch("lib.publishing.worker.executable", return_value="/fake/butler"), \
+                patch("lib.publishing.worker.execute") as native:
             work(self.publisher, queue="dispatch")
         native.assert_not_called()
         failed, = self.publisher.status()["runs"]
@@ -309,7 +309,7 @@ class PublishingRuntimeTests(unittest.TestCase):
         lock = self.publisher.store.root / "butler.lock"
         lock.touch()
         lock.chmod(0o644)
-        with patch("lib.publishing_worker.os.geteuid", return_value=1000), patch("lib.publishing_worker.execute") as native:
+        with patch("lib.publishing.worker.os.geteuid", return_value=1000), patch("lib.publishing.worker.execute") as native:
             work(self.publisher, queue="dispatch")
         native.assert_not_called()
         failed, = self.publisher.status()["runs"]
@@ -340,9 +340,9 @@ class PublishingRuntimeTests(unittest.TestCase):
             selector = MagicMock()
             selector.get_map.return_value = {}
             selector.select.return_value = [(SimpleNamespace(fd=42, fileobj=process.stdout), 1)]
-            with self.subTest(output=output), patch("lib.publishing_worker.subprocess.Popen") as popen, \
-                    patch("lib.publishing_worker.selectors.DefaultSelector") as select, \
-                    patch("lib.publishing_worker.os.read", return_value=output), patch("lib.publishing_worker.os.killpg"):
+            with self.subTest(output=output), patch("lib.publishing.worker.subprocess.Popen") as popen, \
+                    patch("lib.publishing.worker.selectors.DefaultSelector") as select, \
+                    patch("lib.publishing.worker.os.read", return_value=output), patch("lib.publishing.worker.os.killpg"):
                 popen.return_value.__enter__.return_value = process
                 select.return_value.__enter__.return_value = selector
                 outcome = execute(self.publisher, run, command)
@@ -366,9 +366,9 @@ class PublishingRuntimeTests(unittest.TestCase):
             (script.parent / "output" / "cache").write_text("Native build cache")
             return {"state": "uploaded", "receipt": "456"}
 
-        with patch("lib.publishing_worker.os.geteuid", return_value=1000), \
-                patch("lib.publishing_worker.executable", return_value="/fake/steamcmd"), \
-                patch("lib.publishing_worker.execute", side_effect=finish) as execute:
+        with patch("lib.publishing.worker.os.geteuid", return_value=1000), \
+                patch("lib.publishing.worker.executable", return_value="/fake/steamcmd"), \
+                patch("lib.publishing.worker.execute", side_effect=finish) as execute:
             work(self.publisher, queue="dispatch")
         execute.assert_called_once()
         self.assertFalse(workdir.exists())
@@ -379,18 +379,18 @@ class PublishingRuntimeTests(unittest.TestCase):
         self.publisher.schedule("game", 60)
         artifact = self.publisher.prepare("game")
         self.publisher.upload(artifact["id"])
-        with patch("lib.publishing_worker.os.geteuid", return_value=1000), patch("lib.publishing_worker.upload_command", return_value=["/fake/butler"]), \
-                patch("lib.publishing_worker.execute", return_value={"state": "unknown", "needs_login": True}):
+        with patch("lib.publishing.worker.os.geteuid", return_value=1000), patch("lib.publishing.worker.upload_command", return_value=["/fake/butler"]), \
+                patch("lib.publishing.worker.execute", return_value={"state": "unknown", "needs_login": True}):
             work(self.publisher)
         self.assertEqual(self.publisher.status()["jobs"][0]["state"], "paused")
 
     def test_failed_login_spawn_closes_pty_and_provider_lock(self):
         master, slave = os.pipe()
         auth = PublishingAuth(self.publisher)
-        with patch("lib.publishing_auth.os.geteuid", return_value=1000), patch("lib.publishing_auth.executable", return_value="/fake/butler"), \
-                patch("lib.publishing_auth.pty.openpty", return_value=(master, slave)), \
-                patch("lib.publishing_auth.termios.tcgetattr", return_value=[0, 0, 0, 0, 0, 0, []]), \
-                patch("lib.publishing_auth.termios.tcsetattr"), patch("lib.publishing_auth.subprocess.Popen", side_effect=OSError("unavailable")):
+        with patch("lib.publishing.auth.os.geteuid", return_value=1000), patch("lib.publishing.auth.executable", return_value="/fake/butler"), \
+                patch("lib.publishing.auth.pty.openpty", return_value=(master, slave)), \
+                patch("lib.publishing.auth.termios.tcgetattr", return_value=[0, 0, 0, 0, 0, 0, []]), \
+                patch("lib.publishing.auth.termios.tcsetattr"), patch("lib.publishing.auth.subprocess.Popen", side_effect=OSError("unavailable")):
             with self.assertRaises(OSError):
                 auth.begin("butler")
         for fd in (master, slave):
@@ -422,7 +422,7 @@ class PublishingRuntimeTests(unittest.TestCase):
                 lease = MagicMock()
                 lease.__exit__.side_effect = lambda *_: self.assertEqual(session["state"], "running")
                 with self.subTest(provider=provider, present=present), \
-                        patch.object(auth, "_kill"), patch("lib.publishing_auth.selectors.DefaultSelector"):
+                        patch.object(auth, "_kill"), patch("lib.publishing.auth.selectors.DefaultSelector"):
                     auth._run(session, lease)
                 with self.publisher.store.transaction() as db:
                     account = self.publisher.store.get(db, "accounts", provider)
@@ -436,7 +436,7 @@ class PublishingRuntimeTests(unittest.TestCase):
     def test_stale_page_cannot_send_a_password_to_the_next_steam_prompt(self):
         auth = PublishingAuth(self.publisher)
         auth._sessions = {"fixture": {"id": "fixture", "state": "running", "challenge": "guard", "master": 123}}
-        with patch("lib.publishing_auth.os.write") as write:
+        with patch("lib.publishing.auth.os.write") as write:
             with self.assertRaisesRegex(ValueError, "not waiting for this input"):
                 auth.respond("fixture", "password", "synthetic password")
             write.assert_not_called()

@@ -9,11 +9,11 @@ from common.service_tools.web_panel_publishing_components import (
 from common.service_tools.web_panel_publishing_import import _button, _notice, _safe_address
 from common.service_tools.web_panel_publishing_layout import STYLE, render_screen
 from common.service_tools.web_panel_publishing_workflow import href
-from lib.publishing_project_import import list_itch_games
-from lib.publishing_steam import partner_apps, testing_branches
+from lib.publishing.project_import import list_itch_games
+from lib.publishing.steam import partner_apps, testing_branches
 from lib.diagnostic_redaction import redact_diagnostic_text
-from lib.publishing_git_project import git_project_stages, review_git_project
-from lib.publishing_rollouts import RolloutError, git_build_source
+from lib.publishing.git_project import git_project_stages, review_git_project
+from lib.publishing.rollouts import RolloutError, git_build_source
 
 ACTION = "/actions/publishing/git-project"
 FIELDS = {"step", "location", "title", "archive_root", "itch_live", "itch_test", "channel", "app", "depot", "beta",

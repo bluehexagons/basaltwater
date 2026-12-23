@@ -6,7 +6,7 @@ from urllib.parse import urlencode
 
 from common.service_tools.web_panel_publishing_components import _escape, _link, _run_href
 from common.service_tools.web_panel_publishing_navigation import href as screen_href, record_href
-from lib.publishing_browser_play import setup_for
+from lib.publishing.browser_play import setup_for
 
 
 WORKFLOW_STATUS_PATH = "/publishing/workflow-status"

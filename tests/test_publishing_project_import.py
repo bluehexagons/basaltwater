@@ -11,11 +11,11 @@ import unittest
 from unittest.mock import Mock, patch
 
 from lib.git_credentials import MANAGED_GIT_CONFIG, MANAGED_GIT_RELATIVE_DIR
-from lib import publishing_steam as steam
-from lib.publishing import project_revision
-from lib.publishing_auth import credential_paths
-from lib.publishing_preparation import work_preparations
-from lib.publishing_project_import import DiscoveryError, gogs_default_branch, itch_game
+from lib.publishing import steam
+from lib.publishing.workflow import project_revision
+from lib.publishing.auth import credential_paths
+from lib.publishing.preparation import work_preparations
+from lib.publishing.project_import import DiscoveryError, gogs_default_branch, itch_game
 from tests import test_web_panel_publishing as panel_tests
 from tests.test_publishing_github_ci import archive_bytes, release
 
@@ -56,10 +56,10 @@ class ProjectImportTests(unittest.TestCase):
             self.assertEqual(path, "/repos/example/game/releases/assets/42" if download else "/repos/example/game/releases/latest")
             yield BytesIO(payload if download else json.dumps(metadata).encode())
 
-        with patch("lib.publishing_project_import.http.client.HTTPSConnection", return_value=catalog) as connection, \
-                patch("lib.publishing_itch.executable", return_value="/fixture/butler"), \
-                patch("lib.publishing_itch.run_captured", return_value=subprocess.CompletedProcess([], 0, json.dumps(status))) as run, \
-                patch("lib.publishing_github._response", side_effect=github_response), \
+        with patch("lib.publishing.project_import.http.client.HTTPSConnection", return_value=catalog) as connection, \
+                patch("lib.publishing.itch.executable", return_value="/fixture/butler"), \
+                patch("lib.publishing.itch.run_captured", return_value=subprocess.CompletedProcess([], 0, json.dumps(status))) as run, \
+                patch("lib.publishing.github._response", side_effect=github_response), \
                 patch.object(self.state.publishing, "start_worker") as worker:
             start = self.handler("/publishing/import")
             start.do_GET()
@@ -160,7 +160,7 @@ class ProjectImportTests(unittest.TestCase):
         config.write_text('[credential "https://git.example.test"]\n\tusername = fixture\n')
         config.chmod(0o600)
         reachable = subprocess.CompletedProcess([], 0, "ref: refs/heads/trunk\tHEAD\n")
-        from lib.publishing_project_import import run_captured
+        from lib.publishing.project_import import run_captured
 
         def run(command, **kwargs):
             if "ls-remote" in command:
@@ -170,7 +170,7 @@ class ProjectImportTests(unittest.TestCase):
                 return reachable
             return run_captured(command, **kwargs)
 
-        with patch("lib.publishing_project_import.run_captured", side_effect=run) as commands:
+        with patch("lib.publishing.project_import.run_captured", side_effect=run) as commands:
             with self.assertRaisesRegex(DiscoveryError, "Configure HTTPS trust"):
                 gogs_default_branch(home, "https://other.example.test/owner/game")
             self.assertEqual(commands.call_count, 1)

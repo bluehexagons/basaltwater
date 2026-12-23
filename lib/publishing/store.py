@@ -148,7 +148,7 @@ class PublishingStore:
 
     def snapshot(self, *, include_uploads: bool = False, run_id: str = "", artifact_id: str = "",
                  preparation_id: str = "", all_destinations: bool = False, writing: bool = False, draft_id: str = "") -> dict:
-        from lib.publishing_release_storage import archive_default
+        from lib.publishing.release_storage import archive_default
 
         with self.transaction() as db:
             result = {"github_archive_default": archive_default(db)}
@@ -291,7 +291,7 @@ class PublishingStore:
     def upload_reservations(db, artifacts: list[dict], projects: dict[str, dict], *,
                             include_scheduled: bool = False) -> dict[str, dict]:
         """Read the reservations an approval would encounter, even outside recent history."""
-        from lib.publishing import upload_identity
+        from lib.publishing.workflow import upload_identity
 
         keys = {}
         for artifact in artifacts:

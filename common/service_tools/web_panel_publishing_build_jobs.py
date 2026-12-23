@@ -6,8 +6,8 @@ from pathlib import Path
 import time
 
 from common.service_tools.web_panel_publishing_components import _escape, _link, _record, _time
-from lib.publishing_build_reports import ACTIVE, STALE_AFTER
-from lib.publishing_build_status import BuildSource, project_build_sources
+from lib.publishing.build_reports import ACTIVE, STALE_AFTER
+from lib.publishing.build_status import BuildSource, project_build_sources
 
 
 BUILD_STATUS_PATH = "/publishing/build-status"

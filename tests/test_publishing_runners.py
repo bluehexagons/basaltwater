@@ -7,11 +7,11 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from lib.publishing import Publishing
-from lib.publishing_rollouts import archive_group, import_github_group, removal_review
-from lib.publishing_runners import LEASE, RunnerError, dispatch_waiting, operate, pool_for, revision, route_state
-from lib.publishing_store import PublishingBusy, digest, file_lock
-from lib.publishing_worker import work
+from lib.publishing.workflow import Publishing
+from lib.publishing.rollouts import archive_group, import_github_group, removal_review
+from lib.publishing.runners import LEASE, RunnerError, dispatch_waiting, operate, pool_for, revision, route_state
+from lib.publishing.store import PublishingBusy, digest, file_lock
+from lib.publishing.worker import work
 
 
 def runner(key):
@@ -31,9 +31,9 @@ class PublishingRunnerTests(unittest.TestCase):
         self.runners = [runner(1), runner(2)]
         self.runs = []
         self.workflow = {"path": ".github/workflows/export.yml", "state": "active"}
-        self.enterContext(patch("lib.publishing_runners._github_token", return_value="fixture"))
-        self.enterContext(patch("lib.publishing_runners._metadata", side_effect=self.read))
-        self.https = self.enterContext(patch("lib.publishing_runners.http.client.HTTPSConnection"))
+        self.enterContext(patch("lib.publishing.runners._github_token", return_value="fixture"))
+        self.enterContext(patch("lib.publishing.runners._metadata", side_effect=self.read))
+        self.https = self.enterContext(patch("lib.publishing.runners.http.client.HTTPSConnection"))
         self.response = self.https.return_value.getresponse.return_value
         self.response.status = 200
         self.response.read.return_value = b'{"workflow_run_id": 77}'
@@ -117,7 +117,7 @@ class PublishingRunnerTests(unittest.TestCase):
         self.https.assert_not_called()
 
     def retry(self):
-        with patch("lib.publishing_runners.now", return_value=self.pool()["next_at"] + 1):
+        with patch("lib.publishing.runners.now", return_value=self.pool()["next_at"] + 1):
             dispatch_waiting(self.manager)
 
     def test_tick_recovers_oldest_first_after_restart_and_stops_when_empty(self):
@@ -127,7 +127,7 @@ class PublishingRunnerTests(unittest.TestCase):
         with patch.object(self.manager, "start_worker") as start:
             self.manager.tick()
             start.assert_not_called()
-            with patch("lib.publishing.now", return_value=self.pool()["next_at"]):
+            with patch("lib.publishing.workflow.now", return_value=self.pool()["next_at"]):
                 self.manager.tick()
             start.assert_called_once_with(queue="runners")
             start.reset_mock()
@@ -141,11 +141,11 @@ class PublishingRunnerTests(unittest.TestCase):
             with file_lock(self.manager.store.root / f"runners-{self.key}.lock"):
                 dispatch_waiting(self.manager)
                 self.https.assert_not_called()
-            with patch("lib.publishing_worker.os.geteuid", return_value=0):
+            with patch("lib.publishing.worker.os.geteuid", return_value=0):
                 with self.assertRaisesRegex(RuntimeError, "non-root"):
                     work(self.manager, queue="runners")
             self.https.assert_not_called()
-            with patch("lib.publishing_worker.os.geteuid", return_value=1000):
+            with patch("lib.publishing.worker.os.geteuid", return_value=1000):
                 work(self.manager, queue="runners")
             self.assertEqual([j["state"] for j in self.pool()["jobs"]], ["waiting", "waiting", "queued"])
             self.runs = [{"id": 77, "status": "in_progress"}]
@@ -192,7 +192,7 @@ class PublishingRunnerTests(unittest.TestCase):
         archive_group(self.manager, self.key, digest(self.group), archived=True)
         self.retry()
         archive_group(self.manager, self.key, digest({**self.group, "archived": True}), archived=False)
-        with patch("lib.publishing_runners._metadata", side_effect=TimeoutError("private diagnostic")):
+        with patch("lib.publishing.runners._metadata", side_effect=TimeoutError("private diagnostic")):
             for delay in (60, 120, 240, 480, 900, 900):
                 instant = self.pool()["next_at"] + 1
                 self.retry()
@@ -231,7 +231,7 @@ class PublishingRunnerTests(unittest.TestCase):
                 archive_group(self.manager, self.key, digest(self.group), archived=True)
             return self.read(path, token, timeout=timeout)
 
-        with patch("lib.publishing_runners._metadata", side_effect=archive_during_lookup):
+        with patch("lib.publishing.runners._metadata", side_effect=archive_during_lookup):
             self.retry()
         self.https.assert_not_called()
         self.assertEqual(self.pool()["jobs"][0]["state"], "waiting")
@@ -244,7 +244,7 @@ class PublishingRunnerTests(unittest.TestCase):
         self.submit("build", workflow="mac.yml", version="v1")
         self.assertEqual(self.pool()["jobs"][0]["runner"], 2)
         self.assertEqual(self.pool()["jobs"][1]["state"], "waiting")
-        with patch("lib.publishing_runners.MAX_WAITING", 1), self.assertRaisesRegex(RunnerError, "waiting builds"):
+        with patch("lib.publishing.runners.MAX_WAITING", 1), self.assertRaisesRegex(RunnerError, "waiting builds"):
             self.build("v2")
 
     def test_reserve_before_send_and_require_explicit_recovery(self):

@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from common.service_tools.web_panel_publishing_components import _escape, _link, _status
 from common.service_tools.web_panel_storage_usage import _size
-from lib.publishing_release_workflow import STAGES
-from lib.publishing_rollouts import ACTIVE, EDITIONS, SUCCESS, UNCERTAIN, pending_steam_branches, steam_ready
+from lib.publishing.release_workflow import STAGES
+from lib.publishing.rollouts import ACTIVE, EDITIONS, SUCCESS, UNCERTAIN, pending_steam_branches, steam_ready
 
 STYLE = """
 .release-route { list-style:none; margin:0; padding:0; counter-reset:route; }

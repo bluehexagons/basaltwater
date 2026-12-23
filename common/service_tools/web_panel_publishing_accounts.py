@@ -5,7 +5,7 @@ from __future__ import annotations
 from common.service_tools.web_panel_publishing_components import (
     _PROVIDERS, _disclose, _escape, _hidden, _input, _panel, _publishing_form, _status, _time,
 )
-from lib.publishing_steam import api_key_saved
+from lib.publishing.steam import api_key_saved
 
 
 ACCOUNT_STATUS_PATH = "/publishing/account-status"

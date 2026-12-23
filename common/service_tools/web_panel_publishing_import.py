@@ -11,19 +11,19 @@ from common.service_tools.web_panel_publishing_components import (
 )
 from common.service_tools.web_panel_publishing_destinations import IMPORT_PATH
 from common.service_tools.web_panel_publishing_layout import render_screen
-from lib.publishing import DestinationExists, target
-from lib.publishing_archive import archive_directory
-from lib.publishing_artifacts import checked_directory
-from lib.publishing_github import (
+from lib.publishing.workflow import DestinationExists, target
+from lib.publishing.archive import archive_directory
+from lib.publishing.artifacts import checked_directory
+from lib.publishing.github import (
     GitHubSignInRequired, ReleaseImportError, ReleasePending, release_asset_pattern, release_choices, suggest_asset_pattern,
     workflow_filename,
 )
-from lib.publishing_itch import list_channels
-from lib.publishing_project_import import (
+from lib.publishing.itch import list_channels
+from lib.publishing.project_import import (
     DiscoveryError, github_repository, gogs_default_branch, gogs_repository, itch_game, list_itch_games, suggest_destination,
 )
-from lib.publishing_release_storage import archive_default, release_mount
-from lib.publishing_store import identifier, safe_text
+from lib.publishing.release_storage import archive_default, release_mount
+from lib.publishing.store import identifier, safe_text
 
 ACTION = "/actions/publishing/import"
 ID_CHANGED = "The suggested destination ID changed. Review the destination again."

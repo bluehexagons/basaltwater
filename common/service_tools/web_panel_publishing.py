@@ -29,10 +29,10 @@ from common.service_tools.web_panel_publishing_runners import render_runners
 from common.service_tools.web_panel_publishing_storage import render_storage
 from common.service_tools.web_panel_publishing_writing import render_writing
 from common.service_tools.web_panel_templates import render_notice
-from lib.publishing_dashboard import dashboard
-from lib.publishing_browser_play import browser_setups, browser_upload
-from lib.publishing_rollouts import destination_removable, project_organization, removal_review, steam_upload_context
-from lib.publishing_steam import api_key_saved
+from lib.publishing.dashboard import dashboard
+from lib.publishing.browser_play import browser_setups, browser_upload
+from lib.publishing.rollouts import destination_removable, project_organization, removal_review, steam_upload_context
+from lib.publishing.steam import api_key_saved
 
 
 def publishing_save_feedback(action: str, values: dict[str, str], exc: Exception) -> dict:

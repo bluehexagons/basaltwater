@@ -19,21 +19,21 @@ from common.service_tools.web_panel_publishing_dashboard import (
 from common.service_tools.web_panel_publishing_layout import render_screen
 from common.service_tools.web_panel_publishing_navigation import record_href
 from common.service_tools.web_panel_publishing_releases import archive_size_label, github_release_error
-from lib.publishing import destination_revision
-from lib.publishing_branches import previous_branch
-from lib.publishing_browser_play import browser_setups
-from lib.publishing_github import BROWSE_ASSETS_PER_RELEASE, ReleaseImportError, expand_asset_pattern, published_release_archives
-from lib.publishing_itch_first import itch_first_options, itch_first_revision
-from lib.publishing_itch import failed_check, rollout_channel_status, status_build_id
-from lib.publishing_platforms import suggest_itch_archive
-from lib.publishing_release_workflow import STAGES, _stage, testing_defaults, testing_revision, workspace_route_available
-from lib.publishing_rollouts import (
+from lib.publishing.workflow import destination_revision
+from lib.publishing.branches import previous_branch
+from lib.publishing.browser_play import browser_setups
+from lib.publishing.github import BROWSE_ASSETS_PER_RELEASE, ReleaseImportError, expand_asset_pattern, published_release_archives
+from lib.publishing.itch_first import itch_first_options, itch_first_revision
+from lib.publishing.itch import failed_check, rollout_channel_status, status_build_id
+from lib.publishing.platforms import suggest_itch_archive
+from lib.publishing.release_workflow import STAGES, _stage, testing_defaults, testing_revision, workspace_route_available
+from lib.publishing.rollouts import (
     ACTIVE, EDITIONS, MAX_ITCH_CHANNELS, SUCCESS, UNCERTAIN, RolloutError, can_reprepare, destination_matches_group,
     find_track_rollouts, next_release_tracks, ready_uploads, review_token, rollout_archive_fields, rollout_source, rollout_sources,
     pending_previous_branch, pending_steam_branches, steam_member, steam_ready, switchable_branches, track_release_context,
 )
-from lib.publishing_steam import api_key_saved
-from lib.publishing_store import digest
+from lib.publishing.steam import api_key_saved
+from lib.publishing.store import digest
 from lib.release_management import validate_release_tag
 
 

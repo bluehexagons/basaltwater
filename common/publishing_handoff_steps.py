@@ -10,8 +10,8 @@ from common.storage_steps import assert_declared_storage_mount
 from lib.config import SetupConfig
 from lib.machine_state import can_manage_system_services
 from lib.orchestrator_bootstrap import SYSTEM_LAUNCHER_DIR, install_launcher
-from lib.publishing_archive import _archive_destination
-from lib.publishing_handoff_config import STATE_DIR, inbox_paths
+from lib.publishing.archive import _archive_destination
+from lib.publishing.handoff_config import STATE_DIR, inbox_paths
 from lib.remote_utils import is_dry_run, run
 from lib.setup_directories import directory_fd
 from lib.unit_transaction import replace_units, snapshot_unit_file

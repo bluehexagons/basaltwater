@@ -28,8 +28,8 @@ import zlib
 
 from lib.agent_github import environment, github_cli_failure
 from lib.atomic_io import parse_json
-from lib.publishing_artifacts import MAX_BYTES, MAX_FILES, relative_path, validate_artifact_name
-from lib.publishing_store import digest, safe_text
+from lib.publishing.artifacts import MAX_BYTES, MAX_FILES, relative_path, validate_artifact_name
+from lib.publishing.store import digest, safe_text
 from lib.release_management import validate_release_sha256_digest, validate_release_tag
 from lib.streamed_process import run_captured
 from lib.validation import validate_github_runner_repository, validate_github_token

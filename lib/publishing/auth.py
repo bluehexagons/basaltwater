@@ -21,8 +21,8 @@ from typing import BinaryIO
 import urllib.parse
 
 from lib.atomic_io import write_text_atomic
-from lib.publishing import Publishing, provider
-from lib.publishing_store import file_lock, now, private_directory, private_file
+from lib.publishing.workflow import Publishing, provider
+from lib.publishing.store import file_lock, now, private_directory, private_file
 from lib.setup_directories import directory_fd
 from lib.streamed_process import run_captured
 from lib.validators import validate_steam_account_name

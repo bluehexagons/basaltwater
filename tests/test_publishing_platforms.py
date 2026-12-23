@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import unittest
 
-from lib.publishing_platforms import itch_browser_channel, suggest_itch_archive
+from lib.publishing.platforms import itch_browser_channel, suggest_itch_archive
 
 
 class PublishingPlatformTests(unittest.TestCase):

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from common.service_tools.web_panel_publishing_components import _checkbox, _escape, _hidden, _link, _panel, _status, _time
 from common.service_tools.web_panel_storage_usage import _size
-from lib.publishing_storage_plan import estimate, inventory, plan, StoragePlanError
+from lib.publishing.storage_plan import estimate, inventory, plan, StoragePlanError
 
 
 def _summary(savings):

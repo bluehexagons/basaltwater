@@ -28,14 +28,14 @@ from common.service_tools import web_panel_publishing_import as publishing_impor
 from common.service_tools import web_panel_publishing_releases as publishing_releases
 from common.service_tools import web_panel_publishing_rollouts as publishing_rollouts
 from common.service_tools import web_panel_publishing_navigation as publishing_navigation
-from lib.publishing_rollouts import MAX_ITCH_CHANNELS, RolloutError, rollout_details
-from lib.publishing_preparation import ReleaseTrackChanged
-from lib.publishing_runners import FIELDS as RUNNER_FIELDS, RunnerError
-from lib.publishing_github import GitHubSignInRequired
+from lib.publishing.rollouts import MAX_ITCH_CHANNELS, RolloutError, rollout_details
+from lib.publishing.preparation import ReleaseTrackChanged
+from lib.publishing.runners import FIELDS as RUNNER_FIELDS, RunnerError
+from lib.publishing.github import GitHubSignInRequired
 from lib.diagnostic_redaction import redact_diagnostic_text
-from lib.publishing_steam import BetaReviewExpired
-from lib.publishing_store import PublishingBusy, identifier
-from lib.publishing_storage_plan import StoragePlanError
+from lib.publishing.steam import BetaReviewExpired
+from lib.publishing.store import PublishingBusy, identifier
+from lib.publishing.storage_plan import StoragePlanError
 from common.service_tools.web_panel_styles import PAGE_STYLE
 
 if TYPE_CHECKING:
@@ -43,7 +43,7 @@ if TYPE_CHECKING:
 
 
 def open_itch_editor(handler: WebPanelHandler, query: str) -> None:
-    from lib.publishing_browser_play import editor_url
+    from lib.publishing.browser_play import editor_url
 
     if not handler._require_https_operator() or not handler._secure_publishing_discovery():
         return
@@ -335,7 +335,7 @@ def handle_publishing_lookup(handler: WebPanelHandler, path: str, values: dict[s
         return
     try:
         if catalog:
-            from lib.publishing_steam import partner_apps
+            from lib.publishing.steam import partner_apps
 
             if "steamcmd" not in handler.state.features().tools:
                 raise ValueError("SteamCMD is not installed.")

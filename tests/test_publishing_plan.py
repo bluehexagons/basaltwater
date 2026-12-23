@@ -10,9 +10,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from lib.publishing import Publishing
-from lib.publishing_plan import parse_plan, read_plan, review_plan
-from lib.publishing_rollouts import RolloutError, import_github_group, save_group, save_track
+from lib.publishing.workflow import Publishing
+from lib.publishing.plan import parse_plan, read_plan, review_plan
+from lib.publishing.rollouts import RolloutError, import_github_group, save_group, save_track
 
 
 def plan_bytes(*tracks):
@@ -51,7 +51,7 @@ class PublishingPlanTests(unittest.TestCase):
             self.assertEqual(timeout, 7)
             yield BytesIO(raw)
 
-        with patch("lib.publishing_github._release_token", return_value="fixture-token"), patch("lib.publishing_github._response", side_effect=respond):
+        with patch("lib.publishing.github._release_token", return_value="fixture-token"), patch("lib.publishing.github._response", side_effect=respond):
             group, tracks = read_plan(self.publisher, self.group["id"])
         before = self.rows("projects")
         review = review_plan(self.publisher, group, tracks, self.tools)

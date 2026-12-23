@@ -18,16 +18,16 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
-from lib.publishing_artifacts import complete_record
-from lib.publishing_cli import add_publishing_subparser, run_publishing_command
-from lib.publishing_github import (
+from lib.publishing.artifacts import complete_record
+from lib.publishing.cli import add_publishing_subparser, run_publishing_command
+from lib.publishing.github import (
     GitHubRetry, GitHubSignInRequired, ReleaseImportError, _github_token, _response, extract_zip,
     release_archive_choices, verified_login,
 )
-from lib.publishing_itch import channel_observation, queue_check
-from lib.publishing_preparation import _import_github, queue_preparation, retry_preparation, work_preparation
-from lib.publishing_store import file_lock, private_directory
-from lib.publishing_worker import receipt, work
+from lib.publishing.itch import channel_observation, queue_check
+from lib.publishing.preparation import _import_github, queue_preparation, retry_preparation, work_preparation
+from lib.publishing.store import file_lock, private_directory
+from lib.publishing.worker import receipt, work
 from tests import test_publishing as fixtures
 
 
@@ -36,8 +36,8 @@ class PreparationTests(unittest.TestCase):
 
     def setUp(self):
         fixtures.PublishingTests.setUp(self)
-        self.enterContext(patch("lib.publishing_worker.os.geteuid", return_value=1000))
-        self.enterContext(patch("lib.publishing_preparation.release_provenance", return_value={}))
+        self.enterContext(patch("lib.publishing.worker.os.geteuid", return_value=1000))
+        self.enterContext(patch("lib.publishing.preparation.release_provenance", return_value={}))
 
     def setup_github(self, *, private=False, asset=""):
         self.publisher.save_project("remote", "", "butler", "owner/game:test",
@@ -54,7 +54,7 @@ class PreparationTests(unittest.TestCase):
             calls.append((path, accept, token))
             yield BytesIO(payload if download else json.dumps(release).encode())
 
-        return calls, patch("lib.publishing_github._response", side_effect=response)
+        return calls, patch("lib.publishing.github._response", side_effect=response)
 
     def test_mounted_export_queues_and_prepares_without_storefront_dispatch(self):
         share = self.home / "mount"
@@ -65,7 +65,7 @@ class PreparationTests(unittest.TestCase):
         self.publisher.save_project("builder", "", "butler", "owner/game:web", build_root=str(share), record="build.json")
         request = queue_preparation(self.publisher, "builder")
         self.assertEqual(queue_preparation(self.publisher, "builder")["id"], request["id"])
-        with patch("lib.publishing_worker.upload_command") as send:
+        with patch("lib.publishing.worker.upload_command") as send:
             work(self.publisher)
         send.assert_not_called()
         status = self.publisher.status()
@@ -73,7 +73,7 @@ class PreparationTests(unittest.TestCase):
         self.assertEqual(status["artifacts"][0]["build_id"], "v1.2.3")
         self.assertEqual(status["runs"], [])
         self.publisher.schedule("builder", 60)
-        with patch("lib.publishing.snapshot") as snapshot:
+        with patch("lib.publishing.workflow.snapshot") as snapshot:
             self.publisher.tick()
         snapshot.assert_not_called()
 
@@ -85,7 +85,7 @@ class PreparationTests(unittest.TestCase):
         with zipfile.ZipFile(payload, "w") as archive:
             archive.writestr(executable, "game files")
         calls, response = self.mock_release(payload.getvalue(), prerelease=True)
-        with response, patch("lib.publishing_github._github_token", return_value="fixture-token"):
+        with response, patch("lib.publishing.github._github_token", return_value="fixture-token"):
             for _ in range(2):
                 queue_preparation(self.publisher, "remote", tag="v1.2.3", asset="game.zip")
                 work(self.publisher)
@@ -106,7 +106,7 @@ class PreparationTests(unittest.TestCase):
         with zipfile.ZipFile(payload, "w") as archive:
             archive.writestr("index.html", "Packaged game")
         calls, response = self.mock_release(payload.getvalue())
-        with response, patch("lib.publishing_github._github_token", return_value="vm-login-token") as credentials:
+        with response, patch("lib.publishing.github._github_token", return_value="vm-login-token") as credentials:
             request = queue_preparation(self.publisher, "remote", latest=True)
             self.assertEqual(queue_preparation(self.publisher, "remote", latest=True), request)
             work(self.publisher, queue="preparation")
@@ -124,10 +124,10 @@ class PreparationTests(unittest.TestCase):
         self.assertEqual(status["runs"], [])
 
     def test_github_access_without_saved_cli_login(self):
-        from lib.publishing_github import release_choices
+        from lib.publishing.github import release_choices
 
         calls, response = self.mock_release(b"fixture")
-        with response, patch("lib.publishing_github._github_token", side_effect=ReleaseImportError("Sign in to GitHub")):
+        with response, patch("lib.publishing.github._github_token", side_effect=ReleaseImportError("Sign in to GitHub")):
             self.assertEqual(release_choices(self.publisher.home, "example/game", private=False, prerelease=False),
                              ("v1.2.3", ["game.zip"]))
             with self.assertRaisesRegex(ReleaseImportError, "Sign in to GitHub"):
@@ -138,8 +138,8 @@ class PreparationTests(unittest.TestCase):
         release = {"tag_name": "v2", "draft": False, "prerelease": False, "assets": [
             {"name": "game.zip", "state": "uploaded", "id": 42, "size": 123, "digest": "sha256:" + "a" * 64}]}
 
-        with patch("lib.publishing_github._github_token", return_value="expired-token"), \
-             patch("lib.publishing_github.http.client.HTTPSConnection") as connection:
+        with patch("lib.publishing.github._github_token", return_value="expired-token"), \
+             patch("lib.publishing.github.http.client.HTTPSConnection") as connection:
             client = connection.return_value
             client.getresponse.side_effect = [SimpleNamespace(status=401)] * 3 + [
                 SimpleNamespace(status=200, read=BytesIO(json.dumps([release]).encode()).read),
@@ -168,8 +168,8 @@ class PreparationTests(unittest.TestCase):
             {"name": "game.zip", "state": "uploaded", "id": 42, "size": len(payload.getvalue()),
              "digest": "sha256:" + hashlib.sha256(payload.getvalue()).hexdigest()}]}
         payload.seek(0)
-        with patch("lib.publishing_github._github_token", side_effect=["old-token", "new-token"]), \
-                patch("lib.publishing_github.http.client.HTTPSConnection") as connection:
+        with patch("lib.publishing.github._github_token", side_effect=["old-token", "new-token"]), \
+                patch("lib.publishing.github.http.client.HTTPSConnection") as connection:
             client = connection.return_value
             client.getresponse.side_effect = [
                 SimpleNamespace(status=200, read=BytesIO(json.dumps(release).encode()).read),
@@ -188,13 +188,13 @@ class PreparationTests(unittest.TestCase):
     def test_github_connection_and_sso_errors_are_distinct_from_a_rejected_login(self):
         for failure, message in ((socket.gaierror("private diagnostic"), "resolve a GitHub hostname"),
                                  (ssl.SSLCertVerificationError("private diagnostic"), "clock and CA certificates")):
-            with self.subTest(failure=failure), patch("lib.publishing_github.http.client.HTTPSConnection") as connect:
+            with self.subTest(failure=failure), patch("lib.publishing.github.http.client.HTTPSConnection") as connect:
                 connect.return_value.request.side_effect = failure
                 with self.assertRaisesRegex(GitHubRetry, message) as caught, _response("/user", "application/json", "token"):
                     self.fail("Network failure was ignored")
                 self.assertNotIn("private diagnostic", str(caught.exception))
         for status in (403, 404):
-            with self.subTest(status=status), patch("lib.publishing_github.http.client.HTTPSConnection") as connect:
+            with self.subTest(status=status), patch("lib.publishing.github.http.client.HTTPSConnection") as connect:
                 headers = {"X-GitHub-SSO": "required; url=https://github.com/sso?private=diagnostic"}
                 connect.return_value.getresponse.return_value = SimpleNamespace(
                     status=status, getheader=headers.get, read=lambda _: b"")
@@ -205,8 +205,8 @@ class PreparationTests(unittest.TestCase):
 
     def test_cli_token_refresh_connectivity_failures_should_be_retried(self):
         result = subprocess.CompletedProcess([], 1, "", "Post: tls: x509: private diagnostic")
-        with patch("lib.publishing_github.shutil.which", return_value="/usr/bin/gh"), \
-                patch("lib.publishing_github.run_captured", return_value=result), \
+        with patch("lib.publishing.github.shutil.which", return_value="/usr/bin/gh"), \
+                patch("lib.publishing.github.run_captured", return_value=result), \
                 self.assertRaisesRegex(GitHubRetry, "clock and CA certificates") as caught:
             _github_token(self.publisher.home)
         self.assertNotIn("private diagnostic", str(caught.exception))
@@ -251,7 +251,7 @@ class PreparationTests(unittest.TestCase):
             archive.writestr("index.html", "Packaged game")
         calls, response = self.mock_release(payload.getvalue())
         request = queue_preparation(self.publisher, "remote", latest=True)
-        with response, patch("lib.publishing_preparation.download_release", side_effect=KeyboardInterrupt):
+        with response, patch("lib.publishing.preparation.download_release", side_effect=KeyboardInterrupt):
             with self.assertRaises(KeyboardInterrupt):
                 work_preparation(self.publisher)
         # Restart recovery keeps the same request and pins the resolved tag.
@@ -272,7 +272,7 @@ class PreparationTests(unittest.TestCase):
         add_publishing_subparser(parser.add_subparsers())
         args = parser.parse_args(["publish", "prepare", "remote", "--latest"])
         output = StringIO()
-        with patch("lib.publishing_cli.Publishing", return_value=self.publisher), \
+        with patch("lib.publishing.cli.Publishing", return_value=self.publisher), \
                 patch.object(self.publisher, "start_worker") as start, redirect_stdout(output):
             self.assertEqual(run_publishing_command(args), 0)
         start.assert_called_once_with(queue="preparation")
@@ -314,7 +314,7 @@ class PreparationTests(unittest.TestCase):
 
     def test_github_redirect_carries_no_token_and_rejects_other_hosts(self):
         for host in ("release-assets.githubusercontent.com", "untrusted.example"):
-            with self.subTest(host=host), patch("lib.publishing_github.http.client.HTTPSConnection") as connect:
+            with self.subTest(host=host), patch("lib.publishing.github.http.client.HTTPSConnection") as connect:
                 connect.return_value.getresponse.side_effect = [
                     SimpleNamespace(status=302, getheader=lambda *_: "https://" + host + "/asset?signature=fixture"),
                     SimpleNamespace(status=200),
@@ -332,7 +332,7 @@ class PreparationTests(unittest.TestCase):
 
     def test_same_api_redirects_work_for_renamed_repository_metadata_and_downloads(self):
         for download in (False, True):
-            with self.subTest(download=download), patch("lib.publishing_github.http.client.HTTPSConnection") as connect:
+            with self.subTest(download=download), patch("lib.publishing.github.http.client.HTTPSConnection") as connect:
                 client = connect.return_value
                 canonical = SimpleNamespace(status=301, getheader=lambda *_: "/repositories/123/releases/assets/456")
                 cdn = SimpleNamespace(status=302, getheader=lambda *_: "https://release-assets.githubusercontent.com/archive?signature=fixture")
@@ -372,8 +372,8 @@ class PreparationTests(unittest.TestCase):
             work(self.publisher, queue="preparation")
         run = self.publisher.upload(request["id"], principal="operator")
         with file_lock(root / "preparation-worker.lock"), \
-                patch("lib.publishing_worker.upload_command", return_value=["/fake/butler"]), \
-                patch("lib.publishing_worker.execute", return_value={"state": "uploaded", "receipt": "42"}):
+                patch("lib.publishing.worker.upload_command", return_value=["/fake/butler"]), \
+                patch("lib.publishing.worker.execute", return_value={"state": "uploaded", "receipt": "42"}):
             work(self.publisher, queue="dispatch")
         self.assertEqual(self.publisher.status()["runs"][0]["id"], run["id"])
         self.assertEqual(self.publisher.status()["runs"][0]["state"], "uploaded")
@@ -418,7 +418,7 @@ class PreparationTests(unittest.TestCase):
         artifact = self.publisher.prepare("game")
         self.publisher.upload(artifact["id"], principal="operator")
         Path(artifact["snapshot"], "game.bin").write_text("Changed after approval")
-        with patch("lib.publishing_worker.upload_command") as command, patch("lib.publishing_worker.execute") as execute:
+        with patch("lib.publishing.worker.upload_command") as command, patch("lib.publishing.worker.execute") as execute:
             work(self.publisher)
         command.assert_not_called()
         execute.assert_not_called()
@@ -467,9 +467,9 @@ class PreparationTests(unittest.TestCase):
         credentials.touch(mode=0o600)
         output = json.dumps({"type": "result", "value": {"target": "owner/game", "channels": [
             {"name": "linux", "head": {"id": 42, "state": "completed", "userVersion": "FIXTURE_RAW_OUTPUT"}}]}})
-        with patch("lib.publishing_itch.executable", return_value="/fake/butler"), \
-                patch("lib.publishing_itch.run_captured", return_value=subprocess.CompletedProcess([], 0, output)) as native, \
-                patch("lib.publishing_worker.execute") as upload:
+        with patch("lib.publishing.itch.executable", return_value="/fake/butler"), \
+                patch("lib.publishing.itch.run_captured", return_value=subprocess.CompletedProcess([], 0, output)) as native, \
+                patch("lib.publishing.worker.execute") as upload:
             work(self.publisher, queue="preparation")
         upload.assert_not_called()
         self.assertEqual(native.call_args.args[0], ["/fake/butler", "-i", str(credentials), "--json", "status", "owner/game:linux"])
@@ -479,7 +479,7 @@ class PreparationTests(unittest.TestCase):
         self.assertEqual(observed["itch_observation"]["result"], "current")
         self.assertNotIn("FIXTURE_RAW_OUTPUT", str(observed))
         queue_check(self.publisher, run["id"])
-        with file_lock(self.publisher.store.root / "butler.lock"), patch("lib.publishing_itch.executable") as executable:
+        with file_lock(self.publisher.store.root / "butler.lock"), patch("lib.publishing.itch.executable") as executable:
             work(self.publisher, queue="preparation")
         executable.assert_not_called()
         deferred = self.publisher.status()["runs"][0]
@@ -492,8 +492,8 @@ class PreparationTests(unittest.TestCase):
         (self.output / "game.bin").write_text("Next version")
         self.complete()
         second = self.publisher.upload(self.publisher.prepare("game")["id"])
-        with patch("lib.publishing_worker.upload_command", return_value=["/fake/butler"]) as command, \
-                patch("lib.publishing_worker.execute", return_value={"state": "unknown"}) as execute:
+        with patch("lib.publishing.worker.upload_command", return_value=["/fake/butler"]) as command, \
+                patch("lib.publishing.worker.execute", return_value={"state": "unknown"}) as execute:
             work(self.publisher)
         command.assert_called_once()
         execute.assert_called_once()

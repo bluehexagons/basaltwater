@@ -18,15 +18,15 @@ from uuid import uuid4
 from zipfile import ZIP_DEFLATED, LargeZipFile, ZipFile, ZipInfo
 
 from lib.atomic_io import read_json_file, write_json_atomic
-from lib.publishing_archive import (
+from lib.publishing.archive import (
     ARCHIVE_RECORD, _TRANSFER_PART, _archive_destination, _load_archive_record, _read_archive, _receive_archive,
     _write_archive_record,
 )
-from lib.publishing_artifacts import checked_directory, scan
-from lib.publishing_build_reports import queue_outcome, receive_reports, validate_report
-from lib.publishing_github import MAX_ARCHIVE_BYTES, MAX_METADATA_BYTES, ReleaseImportError
-from lib.publishing_handoff_config import STATE_DIR, inbox_paths
-from lib.publishing_store import identifier
+from lib.publishing.artifacts import checked_directory, scan
+from lib.publishing.build_reports import queue_outcome, receive_reports, validate_report
+from lib.publishing.github import MAX_ARCHIVE_BYTES, MAX_METADATA_BYTES, ReleaseImportError
+from lib.publishing.handoff_config import STATE_DIR, inbox_paths
+from lib.publishing.store import identifier
 from lib.release_management import validate_release_tag
 from lib.setup_directories import directory_fd
 

@@ -919,8 +919,8 @@ class SetupConfig:
         )
         validate_syncthing_settings(self, loading_saved_config=_loading_saved_config)
         selected_godot_bundles = list(dict.fromkeys(self.godot_bundles or []))
-        from lib.publishing_config import validate_publishing_tools
-        from lib.publishing_handoff_config import validate_publishing_inbox
+        from lib.publishing.config import validate_publishing_tools
+        from lib.publishing.handoff_config import validate_publishing_inbox
 
         self.publishing_tools = validate_publishing_tools(self.publishing_tools) or None
         if self.publishing_client and self.system_type in {"server_proxmox", "server_wsl", "agent_cachyos",

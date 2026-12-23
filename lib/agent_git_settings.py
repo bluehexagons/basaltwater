@@ -17,7 +17,7 @@ import threading
 
 from lib.agent_github import ACTIVE_LOGIN, GitHubLogin, repositories, repository_info
 from lib.atomic_io import write_text_atomic
-from lib.publishing_github import GitHubRetry, GitHubSignInRequired, verified_login
+from lib.publishing.github import GitHubRetry, GitHubSignInRequired, verified_login
 from lib.setup_directories import directory_fd
 from lib.validation import (
     validate_filesystem_path, validate_git_author_email, validate_git_author_name,

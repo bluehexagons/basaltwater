@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from lib.publishing_release_workflow import release_catalog
-from lib.publishing_rollouts import RolloutError, _find, _reviewed_group
-from lib.publishing_store import file_lock, now
+from lib.publishing.release_workflow import release_catalog
+from lib.publishing.rollouts import RolloutError, _find, _reviewed_group
+from lib.publishing.store import file_lock, now
 
 INTERVAL = 3600
 LEASE = "release-discovery.lock"

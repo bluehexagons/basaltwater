@@ -9,12 +9,12 @@ import secrets
 
 from lib.atomic_io import read_regular_file
 from lib.manifest_assets import inspect_assets
-from lib.publishing_branches import previous_branch, version_target
-from lib.publishing_github import expand_asset_pattern, release_asset_name
-from lib.publishing_plan import PLAN_MAX_BYTES, parse_plan
-from lib.publishing_platforms import itch_browser_channel
-from lib.publishing_project_import import itch_game
-from lib.publishing_release_workflow import STAGES, _stage
+from lib.publishing.branches import previous_branch, version_target
+from lib.publishing.github import expand_asset_pattern, release_asset_name
+from lib.publishing.plan import PLAN_MAX_BYTES, parse_plan
+from lib.publishing.platforms import itch_browser_channel
+from lib.publishing.project_import import itch_game
+from lib.publishing.release_workflow import STAGES, _stage
 from lib.release_management import validate_release_tag
 from lib.setup_directories import check_directory_path, directory_fd
 from lib.validation import validate_filesystem_path

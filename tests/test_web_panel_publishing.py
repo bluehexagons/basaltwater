@@ -25,20 +25,20 @@ from common.service_tools import web_panel_publishing as view
 from common.service_tools import web_panel_publishing_git as git_projects
 from common.service_tools import web_panel_publishing_github as github_projects
 from common.service_tools.web_panel_features import PanelFeatures
-from lib.publishing import Publishing, project_revision, upload_identity
-from lib.publishing_archive import complete_archive
-from lib.publishing_artifacts import complete_record
-from lib.publishing_auth import PublishingAuth, credential_paths
-from lib.publishing_build_status import project_build_sources
-from lib.publishing_git_project import review_git_project
-from lib.publishing_github import GitHubSignInRequired, ReleaseImportError
-from lib.publishing_itch import queue_check, work_check
-from lib.publishing_plan import parse_plan, review_plan
-from lib.publishing_preparation import work_preparations
-from lib.publishing_rollouts import approve_rollout, confirm_steam, import_github_group, remove_track, review_token, rollout_details, save_group, save_track, start_rollout
-from lib.publishing_steam import set_api_key_from_panel
-from lib.publishing_store import digest, file_lock
-from lib.publishing_worker import work
+from lib.publishing.workflow import Publishing, project_revision, upload_identity
+from lib.publishing.archive import complete_archive
+from lib.publishing.artifacts import complete_record
+from lib.publishing.auth import PublishingAuth, credential_paths
+from lib.publishing.build_status import project_build_sources
+from lib.publishing.git_project import review_git_project
+from lib.publishing.github import GitHubSignInRequired, ReleaseImportError
+from lib.publishing.itch import queue_check, work_check
+from lib.publishing.plan import parse_plan, review_plan
+from lib.publishing.preparation import work_preparations
+from lib.publishing.rollouts import approve_rollout, confirm_steam, import_github_group, remove_track, review_token, rollout_details, save_group, save_track, start_rollout
+from lib.publishing.steam import set_api_key_from_panel
+from lib.publishing.store import digest, file_lock
+from lib.publishing.worker import work
 from tests import test_publishing as fixtures
 from tests.test_publishing_github_ci import archive_bytes, release
 from tests.test_publishing_release_workflow import release_fixture
@@ -52,8 +52,8 @@ class PublishingPanelTests(unittest.TestCase):
         fixtures.PublishingTests.setUp(self)
         # A real worker is a detached process that outlives the test and its folder.
         self.enterContext(patch.object(Publishing, "start_worker"))
-        self.enterContext(patch("lib.publishing_github._github_token", side_effect=ReleaseImportError("Fixture is signed out")))
-        self.enterContext(patch("lib.publishing_preparation.release_provenance", return_value={}))
+        self.enterContext(patch("lib.publishing.github._github_token", side_effect=ReleaseImportError("Fixture is signed out")))
+        self.enterContext(patch("lib.publishing.preparation.release_provenance", return_value={}))
         self.state = panel.WebPanelState({"host": "vm.example.test", "username": "operator", "system_type": "agent_vm",
             "features": {}, "services": [], "access": [], "panel_url": "https://vm.example.test/"}, agent_home=str(self.home))
         self.assertEqual(self.state.publishing.home, self.home)
@@ -217,14 +217,14 @@ class PublishingPanelTests(unittest.TestCase):
         def respond(path, accept, token, *, download=False, timeout=30):
             yield BytesIO(files[path.rsplit("/", 1)[1]] if download else json.dumps(metadata).encode())
 
-        self.enterContext(patch("lib.publishing_github._response", side_effect=respond))
+        self.enterContext(patch("lib.publishing.github._response", side_effect=respond))
         self.enterContext(patch.object(self.state.publishing, "start_worker"))
         self.enterContext(patch.object(flow, "api_key_saved", return_value=True))
-        self.enterContext(patch("lib.publishing_switches.api_key_saved", return_value=True))
+        self.enterContext(patch("lib.publishing.switches.api_key_saved", return_value=True))
         live = {"public": {"buildid": 12}, "canary": {"buildid": 13}, "v1.10.x": {"buildid": 0}}
-        self.enterContext(patch("lib.publishing_steam.request", return_value={"betas": live}))
-        self.enterContext(patch("lib.publishing_worker.executable", return_value="/fixture/steamcmd"))
-        upload = self.enterContext(patch("lib.publishing_worker.execute", return_value={"state": "uploaded", "receipt": "456"}))
+        self.enterContext(patch("lib.publishing.steam.request", return_value={"betas": live}))
+        self.enterContext(patch("lib.publishing.worker.executable", return_value="/fixture/steamcmd"))
+        upload = self.enterContext(patch("lib.publishing.worker.execute", return_value={"state": "uploaded", "receipt": "456"}))
         project = group["id"]
         proposal = flow.release_preview(self.publisher, project, tools, "all", flow.release_catalog(self.publisher, project, tag)[0])
         record = flow.start_release(self.publisher, proposal, proposal["id"], tools)
@@ -319,10 +319,10 @@ class PublishingPanelTests(unittest.TestCase):
         flow = panel.publishing_workflow
         self.enterContext(patch.object(flow, "release_catalog", return_value=catalog))
         self.enterContext(patch.object(flow, "api_key_saved", return_value=True))
-        self.enterContext(patch("lib.publishing_switches.api_key_saved", return_value=True))
+        self.enterContext(patch("lib.publishing.switches.api_key_saved", return_value=True))
         observed = {"betas": {"public": {"buildid": 12}, "qa": {"buildid": 13, "reqpassword": True},
                               "v1.1.x": {"buildid": 11}, "other": {"buildid": 10}}}
-        lookup = self.enterContext(patch("lib.publishing_steam.request", return_value=observed))
+        lookup = self.enterContext(patch("lib.publishing.steam.request", return_value=observed))
         page = self.handler(saved._send.call_args.kwargs["headers"]["Location"])
         page.do_GET()
         html = page._send.call_args.args[1]
@@ -523,7 +523,7 @@ class PublishingPanelTests(unittest.TestCase):
         selection = {"view": "project-settings", "group_id": group["id"]}
         fields = self._testing_fields(view.render_publishing(self.state, panel._PAGE_STYLE, **selection))
         self.assertNotIn("Add Testing track", view.render_publishing(self.state, panel._PAGE_STYLE, read_only=True, **selection))
-        with patch("lib.publishing_steam.testing_branches", return_value=[("qa", "qa")]) as lookup:
+        with patch("lib.publishing.steam.testing_branches", return_value=[("qa", "qa")]) as lookup:
             choices = self.add_testing(fields, lookup="beta_full")._send.call_args.args
             self.assertEqual(choices[0], 200)
             self.assertIn('list="testing-choices"', choices[1])
@@ -691,12 +691,12 @@ class PublishingPanelTests(unittest.TestCase):
 
     def test_beta_lookup_excludes_default_and_preserves_git_and_github_forms(self):
         from common.service_tools import web_panel_publishing_git as git
-        from lib.publishing_steam import testing_branches
+        from lib.publishing.steam import testing_branches
 
         group = import_github_group(self.publisher, "Studio/Game", 123, True)
         branches = {"betas": {"public": {"buildid": 12}, "release": {"buildid": 12, "isdefault": True},
                               "friends": {"buildid": 13, "reqpassword": True}}}
-        with patch("lib.publishing_steam.request", return_value=branches) as lookup:
+        with patch("lib.publishing.steam.request", return_value=branches) as lookup:
             self.assertEqual(testing_branches(self.publisher, "100"), [("friends", "friends · password required")])
             with self.assertRaises(ValueError):
                 testing_branches(self.publisher, "invalid")
@@ -720,12 +720,12 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertIn("Prerelease · v3-rc", links)
 
     def test_release_notification_posts_do_not_prepare_or_query_github_in_the_request(self):
-        from lib.publishing_discovery import discover
+        from lib.publishing.discovery import discover
 
         self.enterContext(patch.object(panel.WebPanelHandler, "_trusted_panel_proxy", return_value=True))
         group = import_github_group(self.publisher, "Studio/Game", 123, True)
         with patch.object(self.state.publishing, "start_worker") as worker, patch(
-                "lib.publishing_discovery.release_catalog", return_value=[release_fixture()]) as lookup:
+                "lib.publishing.discovery.release_catalog", return_value=[release_fixture()]) as lookup:
             fields = {"csrf": self.state.csrf_token, "group": group["id"], "revision": digest(group), "mode": "enable"}
             request = self.handler("/actions/publishing/group-releases", fields)
             request.do_POST()
@@ -745,7 +745,7 @@ class PublishingPanelTests(unittest.TestCase):
 
     def test_preflight_links_to_sign_in_storage_and_missing_archive_fixes(self):
         from common.service_tools.web_panel_publishing_readiness import readiness
-        from lib.publishing_github import ReleaseArchives
+        from lib.publishing.github import ReleaseArchives
 
         project = {**self.project, "github_storage": "/missing"}
         proposal = {"entries": {"live": [{"rows": [{"project": project, "size": 123}]}]}, "blocked": False}
@@ -983,7 +983,7 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertEqual(groups(), [])
 
     def test_project_removal_rechecks_activity_at_submission(self):
-        from lib.publishing_rollouts import removal_review, remove_group
+        from lib.publishing.rollouts import removal_review, remove_group
 
         group = save_group(self.publisher, "In progress")
         save_track(self.publisher, group["id"], "Testing", "", "", ["game"])
@@ -1099,8 +1099,8 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertNotIn("Save track", page)
         fields = {"csrf": self.state.csrf_token, "project": "github", "track": track["id"]}
         metadata = release(archive_bytes("Fixture build"), tag="v2", asset="game.zip")
-        with patch("lib.publishing_github._release_token", return_value=""), patch(
-            "lib.publishing_github._metadata", return_value=[metadata]
+        with patch("lib.publishing.github._release_token", return_value=""), patch(
+            "lib.publishing.github._metadata", return_value=[metadata]
         ):
             picker = self.handler("/actions/publishing/browse-releases", fields)
             picker.do_POST()
@@ -1155,8 +1155,8 @@ class PublishingPanelTests(unittest.TestCase):
         pending = release(payload, asset="win-v2.0.zip", asset_id=43)["assets"][0]
         incomplete["assets"].append({**pending, "state": "starter"})
 
-        with patch("lib.publishing_github._release_token", return_value=""), patch(
-            "lib.publishing_github._metadata", return_value=[release(payload, tag="draft", draft=True), incomplete, ready]
+        with patch("lib.publishing.github._release_token", return_value=""), patch(
+            "lib.publishing.github._metadata", return_value=[release(payload, tag="draft", draft=True), incomplete, ready]
         ) as metadata:
             insecure = self.handler(browse, fields, proto="http")
             insecure.do_POST()
@@ -1202,7 +1202,7 @@ class PublishingPanelTests(unittest.TestCase):
                        "source_revision": re.search(r'name="source_revision" value="([a-f0-9]+)"', page).group(1)}
         self.assertEqual(self.publisher.status()["preparations"], [])
         save_itch("client-{tag}.zip")
-        with patch.object(self.state.publishing, "start_worker") as worker, patch("lib.publishing_github._metadata") as metadata:
+        with patch.object(self.state.publishing, "start_worker") as worker, patch("lib.publishing.github._metadata") as metadata:
             stale = self.handler("/actions/publishing/rollout-start", preparation)
             stale.do_POST()
             status, page = stale._send.call_args.args[:2]
@@ -1261,8 +1261,8 @@ class PublishingPanelTests(unittest.TestCase):
             self.assertEqual(status, panel.HTTPStatus.OK)
             return page
 
-        with patch("lib.publishing_github._release_token", return_value=""), patch(
-            "lib.publishing_github._metadata", side_effect=lambda path, *args, **kwargs: release_v1 if "/tags/" in path else [release_v1]
+        with patch("lib.publishing.github._release_token", return_value=""), patch(
+            "lib.publishing.github._metadata", side_effect=lambda path, *args, **kwargs: release_v1 if "/tags/" in path else [release_v1]
         ):
             page = browse()
             self.assertNotIn("Choose archives for v1", page)
@@ -1321,8 +1321,8 @@ class PublishingPanelTests(unittest.TestCase):
         metadata["assets"] += release(payload, asset="game-linux-v1.2.zip", asset_id=43)["assets"]
         browse_path = panel.publishing_rollouts.RELEASES_ACTION
         csrf = {"csrf": self.state.csrf_token, "track": track["id"]}
-        with patch("lib.publishing_github._release_token", return_value=""), patch(
-            "lib.publishing_github._metadata", side_effect=lambda path, *args, **kwargs: metadata if "/tags/" in path else [metadata]
+        with patch("lib.publishing.github._release_token", return_value=""), patch(
+            "lib.publishing.github._metadata", side_effect=lambda path, *args, **kwargs: metadata if "/tags/" in path else [metadata]
         ), patch.object(self.state.publishing, "start_worker") as worker:
             browse = self.handler(browse_path, csrf)
             browse.do_POST()
@@ -1400,9 +1400,9 @@ class PublishingPanelTests(unittest.TestCase):
                 archive.writestr("readme.txt", "fixture")
             payload = data.getvalue()
             metadata = release(payload, tag="v1", asset=project + ".zip")
-            with patch("lib.publishing_github._release_token", return_value=""), patch(
-                "lib.publishing_github._metadata", return_value=metadata
-            ), patch("lib.publishing_preparation.download_release", side_effect=lambda source, token, output: output.write_bytes(payload)):
+            with patch("lib.publishing.github._release_token", return_value=""), patch(
+                "lib.publishing.github._metadata", return_value=metadata
+            ), patch("lib.publishing.preparation.download_release", side_effect=lambda source, token, output: output.write_bytes(payload)):
                 work_preparations(self.publisher)
             details = rollout_details(self.publisher, rollout["id"])
             member, = details["members"]
@@ -1433,7 +1433,7 @@ class PublishingPanelTests(unittest.TestCase):
         payload = archive_bytes("fixture")
         metadata = release(payload, asset="game-win.zip", tag="v1")
         metadata["assets"] += release(payload, asset="game-demo-win.zip", asset_id=43)["assets"]
-        with patch("lib.publishing_github._release_token", return_value=""), patch("lib.publishing_github._metadata", return_value=metadata):
+        with patch("lib.publishing.github._release_token", return_value=""), patch("lib.publishing.github._metadata", return_value=metadata):
             page = panel.publishing_rollouts.render_track_releases(self.state, "", demo["id"], tag="v1")
         choice = re.search(r'value="([a-f0-9]{64}\|game-demo-win\.zip)" selected', page).group(1)
         context = panel.publishing_rollouts.track_release_context(self.publisher, demo["id"], tools)
@@ -1474,7 +1474,7 @@ class PublishingPanelTests(unittest.TestCase):
             return handler._send.call_args
 
         with patch.object(panel.WebPanelHandler, "_trusted_panel_proxy", return_value=True), patch(
-            "lib.publishing_plan.repository_publishing_plan", side_effect=lambda *args, **kwargs: json.dumps(spec).encode()
+            "lib.publishing.plan.repository_publishing_plan", side_effect=lambda *args, **kwargs: json.dumps(spec).encode()
         ) as fetch:
             denied = self.handler(url, proto="http")
             denied.do_GET()
@@ -1524,9 +1524,9 @@ class PublishingPanelTests(unittest.TestCase):
         metadata = release(payload, asset="game-v2.zip", tag="v2")
         details = rollout_details(self.publisher, rollout["id"])
         self.assertIn("Check Default archives", panel.publishing_rollouts.render_status(self.state, details, secure=True))
-        with patch("lib.publishing_github._release_token", return_value=""), \
-                patch("lib.publishing_github._metadata", return_value=metadata), \
-                patch("lib.publishing_preparation.download_release", side_effect=lambda source, token, output: output.write_bytes(payload)):
+        with patch("lib.publishing.github._release_token", return_value=""), \
+                patch("lib.publishing.github._metadata", return_value=metadata), \
+                patch("lib.publishing.preparation.download_release", side_effect=lambda source, token, output: output.write_bytes(payload)):
             work_preparations(self.publisher)
         details = rollout_details(self.publisher, rollout["id"])
         approved = approve_rollout(self.publisher, rollout["id"], review_token(details), "operator", tools)
@@ -1548,8 +1548,8 @@ class PublishingPanelTests(unittest.TestCase):
 
         browse = panel.publishing_rollouts.RELEASES_ACTION
         fields = {"csrf": self.state.csrf_token, "track": default["id"]}
-        with patch("lib.publishing_github._release_token", return_value=""), patch(
-            "lib.publishing_github._metadata", return_value=metadata
+        with patch("lib.publishing.github._release_token", return_value=""), patch(
+            "lib.publishing.github._metadata", return_value=metadata
         ) as lookup:
             picker = self.handler(browse, {**fields, "tag": "v2"})
             picker.do_POST()
@@ -1566,15 +1566,15 @@ class PublishingPanelTests(unittest.TestCase):
         handoff = handler._send.call_args.args[1].partition("Continue to another track")[2]
         self.assertIn(f'href="{next_url}">Open Default rollout', handoff)
         self.assertNotIn("Check Default archives", handoff)
-        with patch("lib.publishing_github._metadata") as lookup:
+        with patch("lib.publishing.github._metadata") as lookup:
             picker = self.handler(browse, {**fields, "tag": "v2"})
             picker.do_POST()
             lookup.assert_not_called()
         page = picker._send.call_args.args[1]
         self.assertIn(f'href="{next_url}">Open rollout for v2', page)
         self.assertNotIn("Prepare v2", page)
-        with patch("lib.publishing_github._release_token", return_value=""), patch(
-            "lib.publishing_github._metadata", return_value=[metadata]
+        with patch("lib.publishing.github._release_token", return_value=""), patch(
+            "lib.publishing.github._metadata", return_value=[metadata]
         ):
             picker = self.handler(browse, fields)
             picker.do_POST()
@@ -1582,8 +1582,8 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertEqual(len(self.publisher.status()["runs"]), 2)
 
         self.publisher.save_project("web", "", "butler", "owner/game:web", github_asset="other-{tag}.zip", **source)
-        with patch("lib.publishing_github._release_token", return_value=""), patch(
-            "lib.publishing_github._metadata", return_value=metadata
+        with patch("lib.publishing.github._release_token", return_value=""), patch(
+            "lib.publishing.github._metadata", return_value=metadata
         ) as lookup:
             picker = self.handler(browse, {**fields, "tag": "v2"})
             picker.do_POST()
@@ -1633,7 +1633,7 @@ class PublishingPanelTests(unittest.TestCase):
             valid.send_header.assert_any_call("Location", url)
             worker.assert_called_once_with(queue="preparation")
         self.assertIn("Checking itch.io processing", get_rollout())
-        with patch("lib.publishing_itch._observe", return_value={"state": "observed", "result": "current", "head_build_id": "456"}):
+        with patch("lib.publishing.itch._observe", return_value={"state": "observed", "result": "current", "head_build_id": "456"}):
             self.assertTrue(work_check(self.publisher))
         page = get_rollout()
         self.assertIn("Current at last itch.io check", page)
@@ -1679,7 +1679,7 @@ class PublishingPanelTests(unittest.TestCase):
                 run = self.publisher.store.get(db, "runs", run_id)
                 self.publisher.store.put(db, "runs", {**run, "state": "uploaded", "receipt": receipt})
         queue_check(self.publisher, itch)
-        with patch("lib.publishing_itch._observe", return_value={"state": "observed", "result": "failed", "head_build_id": "455"}):
+        with patch("lib.publishing.itch._observe", return_value={"state": "observed", "result": "failed", "head_build_id": "455"}):
             self.assertTrue(work_check(self.publisher))
         with self.publisher.store.transaction() as db:
             failed = self.publisher.store.get(db, "runs", itch)
@@ -1743,7 +1743,7 @@ class PublishingPanelTests(unittest.TestCase):
 
         beta = {"betas": {"public": {"buildid": 100}, "qa": {"buildid": 200, "reqpassword": True},
                           "primary": {"buildid": 100, "isdefault": True}}}
-        with patch("lib.publishing_steam.request", return_value=beta) as request:
+        with patch("lib.publishing.steam.request", return_value=beta) as request:
             denied = self.handler("/actions/publishing/steam-branches", {"csrf": self.state.csrf_token, "run": upload["id"]})
             denied.headers.replace_header("X-Basaltwater-User", "other")
             denied.do_POST()
@@ -1752,7 +1752,7 @@ class PublishingPanelTests(unittest.TestCase):
             self.assertEqual(post("steam-branches", run=upload["id"]), f'/publishing?run={upload["id"]}#run-{upload["id"]}')
             request.assert_called_once_with(self.state.publishing, "GetAppBetas", {"appid": "123"})
         handler = self.handler("/publishing?run=" + upload["id"])
-        with patch("lib.publishing_steam.request", side_effect=AssertionError("GET network")):
+        with patch("lib.publishing.steam.request", side_effect=AssertionError("GET network")):
             handler.do_GET()
         page = handler._send.call_args.args[1]
         picker = re.search(r'<select name="branch"[^>]*>(.*?)</select>', page).group(1)
@@ -1773,14 +1773,14 @@ class PublishingPanelTests(unittest.TestCase):
 
         with self.publisher.store.transaction() as db:
             self.publisher.store.put(db, "runs", {**upload, "id": "next-upload", "state": "uploaded", "receipt": "457"})
-        with patch("lib.publishing_steam.request", side_effect=AssertionError("GET network")):
+        with patch("lib.publishing.steam.request", side_effect=AssertionError("GET network")):
             page = view.render_publishing(self.state, panel._PAGE_STYLE, run_id="next-upload")
         next_upload = page.partition('id="run-next-upload"')[2].partition('id="run-' + upload["id"])[0]
         self.assertIn('name="run" value="next-upload"', next_upload)
         self.assertIn('<option value="qa">qa · BuildID 200 · Password required</option>', next_upload)
         self.assertNotIn('value="public"', next_upload)
 
-        with patch("lib.publishing_steam.request", side_effect=[{"builds": [{"buildid": 456}]}, beta]):
+        with patch("lib.publishing.steam.request", side_effect=[{"builds": [{"buildid": 456}]}, beta]):
             release_id = post("beta-prepare", run=upload["id"], branch="qa").removeprefix("/publishing?view=releases#release-")
         page = view.render_publishing(self.state, panel._PAGE_STYLE, run_id=upload["id"])
         self.assertIn(f'href="/publishing?view=releases#release-{release_id}">Open beta review · qa', page)
@@ -1793,7 +1793,7 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertIn(f'href="/publishing?view=releases#release-{release_id}">View beta promotion status · qa', page)
         releases = view.render_publishing(self.state, panel._PAGE_STYLE, view="releases")
         self.assertIn('>View promotion progress</a>', releases)
-        with patch("lib.publishing_steam.request", side_effect=[{"builds": [{"buildid": 456}]}, beta]):
+        with patch("lib.publishing.steam.request", side_effect=[{"builds": [{"buildid": 456}]}, beta]):
             followup_id = post("beta-prepare", run=upload["id"], branch="qa").removeprefix("/publishing?view=releases#release-")
         with self.publisher.store.transaction() as db:
             promote = next(item for item in self.publisher.store.records(db, "runs") if item["operation"] == "promote-beta")
@@ -1832,7 +1832,7 @@ class PublishingPanelTests(unittest.TestCase):
         unresolved = page.partition(f'id="release-{release_id}"')[2].partition('</details>')[0]
         self.assertIn(f'href="/publishing?run={promote["id"]}#run-{promote["id"]}">Record the outcome manually', unresolved)
 
-        with patch("lib.publishing_steam.request", side_effect=TimeoutError):
+        with patch("lib.publishing.steam.request", side_effect=TimeoutError):
             failed = self.handler("/actions/publishing/steam-beta-check", {"csrf": self.state.csrf_token, "release": release_id})
             failed.do_POST()
         status, page = failed._send.call_args.args[:2]
@@ -1840,7 +1840,7 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertIn(f'data-publishing-card="release-{release_id}" open', page)
 
         beta["betas"]["qa"]["buildid"] = 456
-        with patch("lib.publishing_steam.request", return_value=beta) as request:
+        with patch("lib.publishing.steam.request", return_value=beta) as request:
             self.assertEqual(post("steam-beta-check", release=release_id), "/publishing?view=releases#release-" + release_id)
             request.assert_called_once_with(self.state.publishing, "GetAppBetas", {"appid": "123"})
         with self.publisher.store.transaction() as db:
@@ -1853,11 +1853,11 @@ class PublishingPanelTests(unittest.TestCase):
         with self.publisher.store.transaction() as db:
             self.publisher.store.put(db, "runs", {**upload, "state": "uploaded", "receipt": "456"})
         set_api_key_from_panel(self.publisher, "a" * 32)
-        from lib.publishing_steam import prepare_beta
+        from lib.publishing.steam import prepare_beta
 
         betas = {"betas": {"public": {"buildid": 100}, "qa": {"buildid": 200, "reqpassword": True}}}
         builds = {"builds": [{"buildid": 456}]}
-        with patch("lib.publishing_steam.request", side_effect=[builds, betas]), patch("lib.publishing_steam.now", return_value=1):
+        with patch("lib.publishing.steam.request", side_effect=[builds, betas]), patch("lib.publishing.steam.now", return_value=1):
             expired = prepare_beta(self.publisher, upload["id"], "qa")
         self.state.publishing_auth.views = lambda: []
         page = view.render_publishing(self.state, panel._PAGE_STYLE, view="releases")
@@ -1866,7 +1866,7 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertNotIn("Approve BuildID 456 for qa", page)
         approve = self.handler("/actions/publishing/beta-promote", {"csrf": self.state.csrf_token,
                                "release": expired["id"], "confirmation": "yes"})
-        with patch("lib.publishing_steam.request") as request:
+        with patch("lib.publishing.steam.request") as request:
             approve.do_POST()
             request.assert_not_called()
         self.assertEqual(approve._send.call_args.args[0], panel.HTTPStatus.UNPROCESSABLE_ENTITY)
@@ -1880,7 +1880,7 @@ class PublishingPanelTests(unittest.TestCase):
         betas["betas"]["qa"]["buildid"] = 300
         refresh = self.handler("/actions/publishing/beta-prepare", {"csrf": self.state.csrf_token,
                                "run": upload["id"], "branch": "qa"})
-        with patch("lib.publishing_steam.request", side_effect=[builds, betas]) as request:
+        with patch("lib.publishing.steam.request", side_effect=[builds, betas]) as request:
             refresh.do_POST()
         refresh.send_response.assert_called_once_with(panel.HTTPStatus.SEE_OTHER)
         self.assertEqual([call.args[1] for call in request.call_args_list], ["GetAppBuilds", "GetAppBetas"])
@@ -1970,7 +1970,7 @@ class PublishingPanelTests(unittest.TestCase):
         self.state.publishing_auth.views.assert_not_called()
 
     def test_workflow_status_shows_the_final_prepared_build_without_account_data(self):
-        from lib.publishing_preparation import queue_preparation
+        from lib.publishing.preparation import queue_preparation
 
         request = queue_preparation(self.publisher, "game")
         self.state.publishing_auth.views = Mock(side_effect=AssertionError("loaded interactive sessions"))
@@ -2042,7 +2042,7 @@ class PublishingPanelTests(unittest.TestCase):
                 metadata = newer if path.endswith("/latest") and requests.count(path) > 1 else original
                 yield BytesIO(json.dumps(metadata).encode())
 
-        with patch("lib.publishing_github._response", side_effect=response), \
+        with patch("lib.publishing.github._response", side_effect=response), \
                 patch.object(self.state.publishing, "start_worker") as worker:
             post = self.handler("/actions/publishing/prepare", {"csrf": self.state.csrf_token,
                                 "project": "github", "latest": "yes"})
@@ -2053,7 +2053,7 @@ class PublishingPanelTests(unittest.TestCase):
             self.assertIn("Retry this archive selection", view.render_publishing(self.state, panel._PAGE_STYLE, view="builds"))
             self.assertEqual(self.publisher.status()["runs"], [])
             fields = {"csrf": self.state.csrf_token, "preparation": failed["id"]}
-            with patch("lib.publishing_preparation.retry_preparation", side_effect=ValueError):
+            with patch("lib.publishing.preparation.retry_preparation", side_effect=ValueError):
                 retry = self.handler("/actions/publishing/prepare-retry", fields)
                 retry.do_POST()
                 status, body = retry._send.call_args.args[:2]
@@ -2213,7 +2213,7 @@ class PublishingPanelTests(unittest.TestCase):
         with patch.object(self.state.publishing, "_tools", return_value=providers):
             body = view.render_publishing(self.state, panel._PAGE_STYLE, view="accounts")
             self.assertNotIn("Remove saved session", body)
-            with patch("lib.publishing_steam._api_key", return_value="fixture"):
+            with patch("lib.publishing.steam._api_key", return_value="fixture"):
                 for body in (view.render_publishing(self.state, panel._PAGE_STYLE, view="accounts"),
                              view.render_publishing_account_status(self.state)):
                     self.assertEqual(body.count("Remove saved session"), 1)
@@ -2241,8 +2241,8 @@ class PublishingPanelTests(unittest.TestCase):
             self.assertEqual(options["env"]["CI"], "1")
             return subprocess.CompletedProcess(command, returncode, output)
 
-        with patch("lib.publishing_auth.executable", return_value="/fixture/butler"), \
-                patch("lib.publishing_auth.run_captured", side_effect=verify) as launch:
+        with patch("lib.publishing.auth.executable", return_value="/fixture/butler"), \
+                patch("lib.publishing.auth.run_captured", side_effect=verify) as launch:
             for fields, proto in (({**params, "csrf": "wrong"}, "https"), (params, "http")):
                 handler = self.handler(path, fields, proto)
                 handler.do_POST()
@@ -2512,8 +2512,8 @@ class PublishingPanelTests(unittest.TestCase):
         path = "/actions/publishing/browse-releases"
         payload = archive_bytes("Fixture build")
         metadata = release(payload, tag="v2", asset="windows-v2.zip")
-        with patch("lib.publishing_github._github_token", return_value="fixture-token"), \
-                patch("lib.publishing_github._metadata", return_value=[metadata, release(payload, tag="draft", draft=True)]) as fetch:
+        with patch("lib.publishing.github._github_token", return_value="fixture-token"), \
+                patch("lib.publishing.github._metadata", return_value=[metadata, release(payload, tag="draft", draft=True)]) as fetch:
             denied = self.handler(path, values, proto="http")
             denied.do_POST()
             self.assertEqual(denied._send.call_args.args[0], panel.HTTPStatus.FORBIDDEN)
@@ -2562,7 +2562,7 @@ class PublishingPanelTests(unittest.TestCase):
         metadata = release(payload, tag="v1.0-rc1", prerelease=True)
         metadata["assets"] = [release(payload, asset=name, asset_id=index)["assets"][0] for index, name in enumerate(assets, 1)]
 
-        with patch("lib.publishing_github._metadata", return_value=[metadata]):
+        with patch("lib.publishing.github._metadata", return_value=[metadata]):
             handler = self.handler(path, values)
             handler.do_POST()
         recent = handler._send.call_args.args[1]
@@ -2570,7 +2570,7 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertNotIn("windows.zip", recent)
 
         lookup = {**values, "tag": "v1.0-rc1"}
-        with patch("lib.publishing_github._metadata", return_value=metadata) as fetch:
+        with patch("lib.publishing.github._metadata", return_value=metadata) as fetch:
             denied = self.handler(path, lookup, proto="http")
             denied.do_POST()
             self.assertEqual(denied._send.call_args.args[0], panel.HTTPStatus.FORBIDDEN)
@@ -2596,7 +2596,7 @@ class PublishingPanelTests(unittest.TestCase):
                          {"124": "windows.zip", "125": "linux.tar.gz"})
         self.assertEqual(snapshot["runs"], [])
 
-        with patch("lib.publishing_github._metadata", return_value={**metadata, "draft": True}):
+        with patch("lib.publishing.github._metadata", return_value={**metadata, "draft": True}):
             handler = self.handler(path, lookup)
             handler.do_POST()
         draft = handler._send.call_args.args[1]
@@ -2609,7 +2609,7 @@ class PublishingPanelTests(unittest.TestCase):
         path = "/actions/publishing/steam-catalog"
         values = {"csrf": self.state.csrf_token}
         response = {"applist": {"apps": {"app": [{"appid": 650, "app_name": "Fixture & Friends", "app_type": "game"}]}}}
-        with patch("lib.publishing_steam.http.client.HTTPSConnection") as connect:
+        with patch("lib.publishing.steam.http.client.HTTPSConnection") as connect:
             self.handler(path, values, proto="http").do_POST()
             connect.assert_not_called()
             connection = connect.return_value
@@ -2709,10 +2709,10 @@ class PublishingPanelTests(unittest.TestCase):
             on_output(json.dumps({"type": "result", "value": comparison}))
             return 0
 
-        with patch("lib.publishing_itch.executable", return_value="/fixture/butler"), \
-                patch("lib.publishing_itch.run_captured", return_value=subprocess.CompletedProcess(
+        with patch("lib.publishing.itch.executable", return_value="/fixture/butler"), \
+                patch("lib.publishing.itch.run_captured", return_value=subprocess.CompletedProcess(
                     [], 0, json.dumps({"type": "result", "value": overview}))), \
-                patch("lib.publishing_itch.run_streamed", side_effect=native_preview) as native, \
+                patch("lib.publishing.itch.run_streamed", side_effect=native_preview) as native, \
                 patch.object(manager, "start_worker"):
             handler = self.handler("/actions/publishing/itch-channels", {"csrf": csrf, "project": "game"})
             handler.do_POST()
@@ -2776,8 +2776,8 @@ class PublishingPanelTests(unittest.TestCase):
                   "Successfully finished AppID 123 build (BuildID 456)."], "", "failed"),
                 ([timestamped], "[2026-01-02 03:04:05]: Successfully finished AppID 123 build (BuildID 456).", "failed")):
             with self.subTest(lines=lines, log=log), patch.object(manager, "start_worker") as start, \
-                    patch("lib.publishing_steam_preview.executable", return_value="/fixture/steamcmd"), \
-                    patch("lib.publishing_steam_preview.run_streamed", side_effect=preview):
+                    patch("lib.publishing.steam_preview.executable", return_value="/fixture/steamcmd"), \
+                    patch("lib.publishing.steam_preview.run_streamed", side_effect=preview):
                 handler = self.handler(action, values)
                 handler.do_POST()
                 handler.send_header.assert_any_call("Location", f"/publishing?build={artifact_id}#build-{artifact_id}")
@@ -2792,7 +2792,7 @@ class PublishingPanelTests(unittest.TestCase):
 
         lock = self.publisher.store.root / "steamcmd.lock"
         lock.chmod(0o644)
-        with patch.object(manager, "start_worker"), patch("lib.publishing_steam_preview.run_streamed") as native:
+        with patch.object(manager, "start_worker"), patch("lib.publishing.steam_preview.run_streamed") as native:
             self.handler(action, values).do_POST()
             work_preparations(manager)
             native.assert_not_called()
@@ -2837,7 +2837,7 @@ class PublishingPanelTests(unittest.TestCase):
         first, second = archive_bytes("First build"), archive_bytes("Second build")
         metadata = release(first, tag="v1.2.0", asset="game-1.2.0-web.zip")
         fields = {"csrf": self.state.csrf_token, "project": project["id"]}
-        with patch("lib.publishing_github._metadata", return_value=[metadata]):
+        with patch("lib.publishing.github._metadata", return_value=[metadata]):
             picker = self.handler("/actions/publishing/browse-releases", fields)
             picker.do_POST()
         page = picker._send.call_args.args[1]
@@ -2846,8 +2846,8 @@ class PublishingPanelTests(unittest.TestCase):
         selection = {**fields, "tag": "v1.2.0", "archive": exact_choice, "remember": "versioned",
                      "revision": project_revision(project)}
 
-        with patch("lib.publishing_github._metadata", return_value=metadata), \
-                patch("lib.publishing_preparation.download_release", side_effect=lambda source, token, output: output.write_bytes(first)):
+        with patch("lib.publishing.github._metadata", return_value=metadata), \
+                patch("lib.publishing.preparation.download_release", side_effect=lambda source, token, output: output.write_bytes(first)):
             handler = self.handler("/actions/publishing/prepare", selection)
             handler.do_POST()
             handler.send_response.assert_called_once_with(panel.HTTPStatus.SEE_OTHER)
@@ -2861,8 +2861,8 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertEqual(snapshot["runs"], [])
 
         metadata = release(second, tag="v1.3.0", asset="game-1.3.0-web.zip", asset_id=43)
-        with patch("lib.publishing_github._metadata", return_value=metadata), \
-                patch("lib.publishing_preparation.download_release", side_effect=lambda source, token, output: output.write_bytes(second)):
+        with patch("lib.publishing.github._metadata", return_value=metadata), \
+                patch("lib.publishing.preparation.download_release", side_effect=lambda source, token, output: output.write_bytes(second)):
             handler = self.handler("/actions/publishing/prepare", {**fields, "latest": "yes", "revision": saved["revision"]})
             handler.do_POST()
             handler.send_response.assert_called_once_with(panel.HTTPStatus.SEE_OTHER)
@@ -2949,14 +2949,14 @@ class PublishingPanelTests(unittest.TestCase):
         def mount_id(fd):
             return int(Path(os.readlink(f"/proc/self/fd/{fd}")).is_relative_to(mount))
 
-        with patch("lib.publishing_handoff.mount_id", side_effect=mount_id), \
-                patch("lib.publishing_github._response", side_effect=fetch):
+        with patch("lib.publishing.handoff.mount_id", side_effect=mount_id), \
+                patch("lib.publishing.github._response", side_effect=fetch):
             work_preparations(self.publisher)
             artifact, = self.publisher.status()["artifacts"]
             archive, = (mount / ".basaltwater-github-archives").iterdir()
             archive.unlink()
             run = self.publisher.upload(artifact["id"], principal="operator")
-            with patch("lib.publishing_worker.upload_command") as upload:
+            with patch("lib.publishing.worker.upload_command") as upload:
                 work(self.publisher, queue="dispatch")
             upload.assert_not_called()
             page = view.render_publishing(self.state, panel._PAGE_STYLE, artifact_id=artifact["id"])
@@ -3009,8 +3009,8 @@ class PublishingPanelTests(unittest.TestCase):
         def mount_id(fd):
             return int(Path(os.readlink(f"/proc/self/fd/{fd}")).is_relative_to(mount))
 
-        with patch("lib.publishing_handoff.mount_id", side_effect=mount_id), \
-                patch("lib.publishing_github._response", side_effect=fetch), \
+        with patch("lib.publishing.handoff.mount_id", side_effect=mount_id), \
+                patch("lib.publishing.github._response", side_effect=fetch), \
                 patch.object(self.state.publishing, "start_worker") as worker:
             rollout = start_rollout(self.publisher, track["id"], digest(track), "v2.1", tools)
             work_preparations(self.publisher)
@@ -3019,7 +3019,7 @@ class PublishingPanelTests(unittest.TestCase):
             approve_rollout(self.publisher, rollout["id"], review_token(details), "operator", tools)
             archive, = (mount / ".basaltwater-github-archives").iterdir()
             archive.unlink()
-            with patch("lib.publishing_worker.upload_command") as upload:
+            with patch("lib.publishing.worker.upload_command") as upload:
                 work(self.publisher, queue="dispatch")
             upload.assert_not_called()
             url = panel.publishing_rollouts.rollout_href(rollout["id"])
@@ -3083,7 +3083,7 @@ class PublishingPanelTests(unittest.TestCase):
             return view.render_publishing(self.state, "", run_id=selected["id"])
 
         with patch.object(self.state.publishing, "start_worker") as worker, patch(
-                "lib.publishing_browser_play.list_itch_games") as catalog:
+                "lib.publishing.browser_play.list_itch_games") as catalog:
             self.assertIn(f'#browser-{run["id"]}">Finish browser setup', view.render_publishing(self.state, ""))
             self.assertIn("This file will be played in the browser", history(run))
             self.assertNotIn(path, view.render_publishing(self.state, "", read_only=True, run_id=run["id"]))
@@ -3129,7 +3129,7 @@ class PublishingPanelTests(unittest.TestCase):
         key.parent.mkdir(parents=True, exist_ok=True)
         key.write_text("fixture-itch-key\n")
         key.chmod(0o600)
-        with patch("lib.publishing_project_import.http.client.HTTPSConnection") as connection:
+        with patch("lib.publishing.project_import.http.client.HTTPSConnection") as connection:
             for url, proto, expected in [(path, "http", 403), (path + "&run=extra", "https", 400),
                                          ("/publishing/itch-editor?run=missing", "https", 400)]:
                 request = self.handler(url, proto=proto)
@@ -3212,7 +3212,7 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertNotIn("Check all itch.io uploads", pending)
         self.assertIn("Publish to Default", pending)
         self.assertNotIn("Suggested next", pending)
-        with patch("lib.publishing_itch._observe", side_effect=[
+        with patch("lib.publishing.itch._observe", side_effect=[
             {"state": "failed", "message": "Check <account>."},
             {"state": "observed", "result": "current", "head_build_id": "123"},
         ]):
@@ -3318,7 +3318,7 @@ class PublishingPanelTests(unittest.TestCase):
         self.assertIn('action="/actions/publishing/itch-status#run-' + run["id"] + '"', page)
         path = "/actions/publishing/itch-status"
         with patch.object(self.state.publishing, "start_worker") as start, \
-                patch("lib.publishing_itch.run_captured", side_effect=AssertionError("request ran Butler")):
+                patch("lib.publishing.itch.run_captured", side_effect=AssertionError("request ran Butler")):
             handler = self.handler(path, {"csrf": "invalid", "run": run["id"]})
             handler.do_POST()
             self.assertEqual(handler._send.call_args.args[0].value, 403)
@@ -3369,8 +3369,8 @@ class PublishingPanelTests(unittest.TestCase):
     def test_sign_in_failure_links_to_the_account_and_the_exact_build_for_fresh_approval(self):
         artifact = self.publisher.prepare("game")
         run = self.publisher.upload(artifact["id"], principal="operator")
-        with patch("lib.publishing_worker.executable", return_value="/fake/butler"), \
-                patch("lib.publishing.shutil.which", return_value="/fake/tool"):
+        with patch("lib.publishing.worker.executable", return_value="/fake/butler"), \
+                patch("lib.publishing.workflow.shutil.which", return_value="/fake/tool"):
             work(self.publisher, queue="dispatch")
             page = view.render_publishing(self.state, panel._PAGE_STYLE, run_id=run["id"])
             accounts = view.render_publishing(self.state, panel._PAGE_STYLE, view="accounts")
@@ -3451,7 +3451,7 @@ class PublishingPanelTests(unittest.TestCase):
             handler.do_POST()
             self.assertEqual(handler.send_response.call_args.args[0].value, 303)
             start.assert_called_once_with(queue="preparation")
-        with patch("lib.publishing_itch._observe", return_value={"state": "observed", "result": "current", "head_build_id": "42"}) as observe:
+        with patch("lib.publishing.itch._observe", return_value={"state": "observed", "result": "current", "head_build_id": "42"}) as observe:
             self.assertTrue(work_check(self.publisher))
         self.assertEqual(observe.call_args.args[2], "42")
         saved = self.publisher.status()["runs"][0]
@@ -3478,7 +3478,7 @@ class PublishingPanelTests(unittest.TestCase):
         unobserved.do_POST()
         self.assertEqual(unobserved._send.call_args.args[0].value, 422)
         failure = {"state": "observed", "result": "failed", "head_build_id": "41"}
-        with patch("lib.publishing_itch._observe", return_value=failure):
+        with patch("lib.publishing.itch._observe", return_value=failure):
             queue_check(self.publisher, run["id"])
             self.assertTrue(work_check(self.publisher))
             first_check = self.publisher.status()["runs"][0]["itch_observation"]

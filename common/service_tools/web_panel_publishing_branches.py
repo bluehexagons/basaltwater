@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from common.service_tools.web_panel_publishing_components import _disclose, _escape, _input, _link, _panel, _select, _status
 from common.service_tools.web_panel_publishing_layout import destination_row, rows
-from lib.publishing_branches import VERSION_BRANCHES, previous_branch, version_lines, version_target
-from lib.publishing_steam import STEAM_ERRORS, app_branches
+from lib.publishing.branches import VERSION_BRANCHES, previous_branch, version_lines, version_target
+from lib.publishing.steam import STEAM_ERRORS, app_branches
 
 
 def version_fields(values: dict, suffix: str = "") -> str:

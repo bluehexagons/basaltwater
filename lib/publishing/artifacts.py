@@ -9,7 +9,7 @@ import shutil
 import stat
 
 from lib.atomic_io import read_json_file, write_json_atomic
-from lib.publishing_store import digest, private_directory
+from lib.publishing.store import digest, private_directory
 from lib.release_management import validate_release_tag
 from lib.validation import validate_filesystem_path
 

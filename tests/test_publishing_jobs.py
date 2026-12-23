@@ -11,13 +11,13 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from lib.publishing import Publishing, project_revision
-from lib.publishing_auth import PublishingAuth
-from lib.publishing_cli import add_publishing_subparser, run_publishing_command
-from lib.publishing_discovery import configure, discover
-from lib.publishing_rollouts import archive_group, import_github_group
-from lib.publishing_store import digest
-from lib.publishing_worker import work
+from lib.publishing.workflow import Publishing, project_revision
+from lib.publishing.auth import PublishingAuth
+from lib.publishing.cli import add_publishing_subparser, run_publishing_command
+from lib.publishing.discovery import configure, discover
+from lib.publishing.rollouts import archive_group, import_github_group
+from lib.publishing.store import digest
+from lib.publishing.worker import work
 from tests import test_publishing as fixtures
 
 
@@ -43,17 +43,17 @@ class PublishingJobTests(unittest.TestCase):
         key = group["id"]
         catalog = [("v3", True, {"archive": {}}), ("v2", False, {}), ("v1", False, {"archive": {}})]
         with patch.object(self.publisher, "start_worker") as worker, patch(
-                "lib.publishing_discovery.release_catalog", return_value=catalog) as lookup:
+                "lib.publishing.discovery.release_catalog", return_value=catalog) as lookup:
             self.publisher.tick()
             worker.assert_not_called()
             configure(self.publisher, key, digest(group), "enable")
             worker.assert_called_once_with(queue="discovery")
             lookup.assert_not_called()
-            with patch("lib.publishing_worker.os.geteuid", return_value=0):
+            with patch("lib.publishing.worker.os.geteuid", return_value=0):
                 with self.assertRaisesRegex(RuntimeError, "non-root"):
                     work(self.publisher, queue="discovery")
             lookup.assert_not_called()
-            with patch("lib.publishing_worker.os.geteuid", return_value=1000):
+            with patch("lib.publishing.worker.os.geteuid", return_value=1000):
                 work(self.publisher, queue="discovery")
             watch = self.saved("publishing_watches", key)
             self.assertEqual((watch["tag"], watch["prerelease"]), ("v1", "v3"))
@@ -61,7 +61,7 @@ class PublishingJobTests(unittest.TestCase):
             discover(self.publisher)
             lookup.assert_called_once()
             worker.reset_mock()
-            with patch("lib.publishing.now", return_value=watch["next_at"]):
+            with patch("lib.publishing.workflow.now", return_value=watch["next_at"]):
                 self.publisher.tick()
                 worker.assert_called_once_with(queue="discovery")
                 worker.reset_mock()
@@ -75,7 +75,7 @@ class PublishingJobTests(unittest.TestCase):
     def test_one_time_check_stays_off_and_an_inflight_check_cannot_undo_disable(self):
         group = import_github_group(self.publisher, "example/game", 42, True)
         key = group["id"]
-        with patch.object(self.publisher, "start_worker"), patch("lib.publishing_discovery.release_catalog") as lookup:
+        with patch.object(self.publisher, "start_worker"), patch("lib.publishing.discovery.release_catalog") as lookup:
             configure(self.publisher, key, digest(group), "check")
             lookup.side_effect = ValueError("private diagnostic")
             discover(self.publisher)
@@ -127,14 +127,14 @@ class PublishingJobTests(unittest.TestCase):
             job.update(failures=3, last_error="Inspect the source")
             self.publisher.store.put(db, "jobs", job)
         current_project = self.publisher.save_project("game", str(self.repo), "butler", "owner/game:new-channel")
-        with patch("lib.publishing.now", return_value=100):
+        with patch("lib.publishing.workflow.now", return_value=100):
             edited = self.publisher.edit_schedule(job["id"], 30)
         self.assertEqual(edited["state"], "paused")
         self.assertEqual(edited["project_revision"], job["project_revision"])
         self.assertEqual(edited["failures"], 3)
         self.assertEqual(edited["last_error"], "Inspect the source")
         self.assertEqual(edited["next_at"], 1900)
-        with patch("lib.publishing.now", return_value=200):
+        with patch("lib.publishing.workflow.now", return_value=200):
             self.publisher.job_action(job["id"], "resume")
         resumed = self.saved("jobs", job["id"])
         self.assertEqual(resumed["state"], "enabled")
@@ -196,8 +196,8 @@ class PublishingJobTests(unittest.TestCase):
     def test_worker_cancels_even_current_legacy_queue_without_native_dispatch(self):
         job = self.publisher.schedule("game", 60)
         run = self.legacy_queue(job)
-        with patch("lib.publishing_worker.os.geteuid", return_value=1000), \
-                patch("lib.publishing_worker.upload_command") as command, patch("lib.publishing_worker.execute") as execute:
+        with patch("lib.publishing.worker.os.geteuid", return_value=1000), \
+                patch("lib.publishing.worker.upload_command") as command, patch("lib.publishing.worker.execute") as execute:
             work(self.publisher)
         command.assert_not_called()
         execute.assert_not_called()
@@ -223,9 +223,9 @@ class PublishingJobTests(unittest.TestCase):
             self.assertEqual(replacement["state"], "enabled")
             return {"state": "unknown", "needs_login": True}
 
-        with patch("lib.publishing_worker.os.geteuid", return_value=1000), \
-                patch("lib.publishing_worker.upload_command", return_value=["/fake/butler"]), \
-                patch("lib.publishing_worker.execute", side_effect=failure_during_removal):
+        with patch("lib.publishing.worker.os.geteuid", return_value=1000), \
+                patch("lib.publishing.worker.upload_command", return_value=["/fake/butler"]), \
+                patch("lib.publishing.worker.execute", side_effect=failure_during_removal):
             work(self.publisher)
         self.assertEqual(self.saved("jobs", job["id"])["state"], "removed")
         self.assertEqual(self.saved("runs", run["id"])["state"], "unknown")
@@ -249,7 +249,7 @@ class PublishingJobTests(unittest.TestCase):
         for options, expected in ((["edit", "--interval", "30"], 0), (["edit"], 2),
                                   (["resume", "--interval", "30"], 2), (["remove"], 0)):
             args = parser.parse_args(["publish", "job", job["id"], *options])
-            with self.subTest(options=options), patch("lib.publishing_cli.Publishing", return_value=self.publisher), redirect_stdout(StringIO()):
+            with self.subTest(options=options), patch("lib.publishing.cli.Publishing", return_value=self.publisher), redirect_stdout(StringIO()):
                 self.assertEqual(run_publishing_command(args), expected)
         saved = self.saved("jobs", job["id"])
         self.assertEqual(saved["interval"], 1800)
@@ -264,9 +264,9 @@ class PublishingJobTests(unittest.TestCase):
                 self.assertEqual(run_publishing_command(parser.parse_args(["publish", *argv])), expected)
             return json.loads(output.getvalue())
 
-        with patch("lib.publishing_cli.Publishing", return_value=self.publisher), \
+        with patch("lib.publishing.cli.Publishing", return_value=self.publisher), \
                 patch.object(self.publisher, "start_worker") as start, \
-                patch("lib.publishing_cli.time.monotonic", side_effect=[0, 1]):
+                patch("lib.publishing.cli.time.monotonic", side_effect=[0, 1]):
             prepared = run(0, "prepare", "game")
             waited = run(124, "upload", prepared["id"], "--wait", "--timeout", "1")
             self.assertEqual(waited["issue"], "wait_timeout")
@@ -290,11 +290,11 @@ class PublishingJobTests(unittest.TestCase):
                 credentials.chmod(0o600)
             return SimpleNamespace(returncode=0)
 
-        with patch("lib.publishing_cli.Publishing", return_value=self.publisher), \
-                patch("lib.publishing_cli.os.geteuid", return_value=1000), \
+        with patch("lib.publishing.cli.Publishing", return_value=self.publisher), \
+                patch("lib.publishing.cli.os.geteuid", return_value=1000), \
                 patch("sys.stdin.isatty", return_value=True), \
-                patch("lib.publishing_cli.executable", return_value="/fixture/butler"), \
-                patch("lib.publishing_cli.subprocess.run", side_effect=native_login) as launch:
+                patch("lib.publishing.cli.executable", return_value="/fixture/butler"), \
+                patch("lib.publishing.cli.subprocess.run", side_effect=native_login) as launch:
             for save_credentials in (False, True):
                 output = StringIO()
                 with self.subTest(save_credentials=save_credentials), patch.object(output, "isatty", return_value=True), redirect_stdout(output):

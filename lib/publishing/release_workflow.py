@@ -2,18 +2,18 @@
 
 from __future__ import annotations
 
-from lib.publishing import PROVIDERS, Publishing, destination_revision, target
-from lib.publishing_branches import previous_branch, version_target
-from lib.publishing_github import expand_asset_pattern, published_release_archives
-from lib.publishing_itch import failed_check, queue_check, status_build_id
-from lib.publishing_platforms import itch_browser_channel, suggest_itch_archive
-from lib.publishing_playtest import PlaytestBuilds
-from lib.publishing_project_import import itch_game
-from lib.publishing_rollouts import (
+from lib.publishing.workflow import PROVIDERS, Publishing, destination_revision, target
+from lib.publishing.branches import previous_branch, version_target
+from lib.publishing.github import expand_asset_pattern, published_release_archives
+from lib.publishing.itch import failed_check, queue_check, status_build_id
+from lib.publishing.platforms import itch_browser_channel, suggest_itch_archive
+from lib.publishing.playtest import PlaytestBuilds
+from lib.publishing.project_import import itch_game
+from lib.publishing.rollouts import (
     ACTIVE, BUSY_UPLOAD, EDITIONS, SUCCESS, RolloutError, _find, _require, _source_revisions, _track_sources, approve_rollout, destination_matches_group, github_group,
     confirm_previous, confirm_steam, ready_uploads, replaced_uploads, review_token, rollout_archive_fields, rollout_complete, rollout_details, save_track, start_rollout,
 )
-from lib.publishing_store import digest, now
+from lib.publishing.store import digest, now
 from lib.release_management import validate_release_tag
 
 SCOPES = {"all": "Full game + demo", **EDITIONS}

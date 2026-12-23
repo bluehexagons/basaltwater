@@ -328,7 +328,7 @@ def validate_vm_storage_settings(
         )
 
     if getattr(config, "publishing_storage", None) is not None:
-        from lib.publishing_config import publishing_archive_mount
+        from lib.publishing.config import publishing_archive_mount
 
         publishing_archive_mount(config)
 

@@ -121,8 +121,8 @@ _LAZY_IMPORTS: dict[str, tuple[str, str | None]] = {
     "run_project_manifest_command": ("lib.manifest_init", "run_project_manifest_command"),
     "add_node_subparser": ("lib.node_toolchain", "add_node_subparser"),
     "run_node_command": ("lib.node_toolchain", "run_node_command"),
-    "add_publishing_subparser": ("lib.publishing_cli", "add_publishing_subparser"),
-    "run_publishing_command": ("lib.publishing_cli", "run_publishing_command"),
+    "add_publishing_subparser": ("lib.publishing.cli", "add_publishing_subparser"),
+    "run_publishing_command": ("lib.publishing.cli", "run_publishing_command"),
     "run_completion_setup": ("lib.completions", "run_completion_setup"),
     "run_cleanup": ("lib.config_cleanup", "run_cleanup"),
     "WEB_PANEL_DEFAULT_PORT_SENTINEL": ("lib.config", "WEB_PANEL_DEFAULT_PORT_SENTINEL"),
@@ -2783,7 +2783,7 @@ def run_shares_command(args: argparse.Namespace) -> int:
 
     try:
         _apply_share_updates(cached_config, args)
-        from lib.publishing_handoff_config import validate_publishing_inbox
+        from lib.publishing.handoff_config import validate_publishing_inbox
 
         validate_publishing_inbox(cached_config.publishing_inbox, samba=True, shares=cached_config.samba_shares,
                                   system_type=cached_config.system_type)

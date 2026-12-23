@@ -14,14 +14,14 @@ import unittest
 from unittest.mock import patch
 from zipfile import ZipFile, ZipInfo
 
-from lib import publishing_steam as steam
-from lib.publishing_archive import ARCHIVE_RECORD, complete_archive, load_archive, transfer_archive, unpack_archive
-from lib.publishing_artifacts import scan
-from lib.publishing_auth import credential_paths
-from lib.publishing_cli import add_publishing_subparser, run_publishing_command
-from lib.publishing_preparation import queue_preparation
-from lib.publishing_store import file_lock, private_directory
-from lib.publishing_worker import work
+from lib.publishing import steam
+from lib.publishing.archive import ARCHIVE_RECORD, complete_archive, load_archive, transfer_archive, unpack_archive
+from lib.publishing.artifacts import scan
+from lib.publishing.auth import credential_paths
+from lib.publishing.cli import add_publishing_subparser, run_publishing_command
+from lib.publishing.preparation import queue_preparation
+from lib.publishing.store import file_lock, private_directory
+from lib.publishing.worker import work
 from tests import test_publishing as fixtures
 
 
@@ -31,7 +31,7 @@ class PublishingArchiveTests(unittest.TestCase):
     def setUp(self):
         fixtures.PublishingTests.setUp(self)
         # Simulate a non-root worker without changing the archive's filesystem identity.
-        worker_os = self.enterContext(patch("lib.publishing_worker.os", wraps=os))
+        worker_os = self.enterContext(patch("lib.publishing.worker.os", wraps=os))
         worker_os.geteuid.return_value = 1000
         self.share = self.home / "read-only-share"
         self.share.mkdir()
@@ -81,8 +81,8 @@ class PublishingArchiveTests(unittest.TestCase):
                 self.assertNotIn("SetLive", app.read_text())
             return {"state": "uploaded", "receipt": "456"}
 
-        with patch("lib.publishing_worker.executable", return_value="/fake/publisher"), \
-                patch("lib.publishing_worker.execute", side_effect=upload) as execute:
+        with patch("lib.publishing.worker.executable", return_value="/fake/publisher"), \
+                patch("lib.publishing.worker.execute", side_effect=upload) as execute:
             work(self.publisher, queue="dispatch")
         self.assertEqual(execute.call_count, 2)
         self.assertEqual(list(self.workspace.iterdir()), [])
@@ -113,7 +113,7 @@ class PublishingArchiveTests(unittest.TestCase):
         path = self.share / "game-v1.zip"
         original = path.read_bytes()
         path.write_bytes(original.replace(b"Version one", b"Version two"))
-        with patch("lib.publishing_worker.execute") as execute:
+        with patch("lib.publishing.worker.execute") as execute:
             work(self.publisher, queue="dispatch")
         execute.assert_not_called()
         with self.publisher.store.transaction() as db:
@@ -138,8 +138,8 @@ class PublishingArchiveTests(unittest.TestCase):
             with unpack_archive(source, workspace) as payload:
                 yield payload
 
-        with patch("lib.publishing_archive.unpack_archive", side_effect=cancel_before_unpack), \
-                patch("lib.publishing_worker.upload_command") as command:
+        with patch("lib.publishing.archive.unpack_archive", side_effect=cancel_before_unpack), \
+                patch("lib.publishing.worker.upload_command") as command:
             work(self.publisher, queue="dispatch")
         command.assert_not_called()
         self.assertEqual(self.publisher.status()["runs"][0]["state"], "cancelled")
@@ -156,7 +156,7 @@ class PublishingArchiveTests(unittest.TestCase):
             self.publisher.save_project("game", str(self.repo), "butler", "owner/game:changed")
             return entries
 
-        with patch("lib.publishing.scan", side_effect=copy_then_change_project), \
+        with patch("lib.publishing.workflow.scan", side_effect=copy_then_change_project), \
                 self.assertRaisesRegex(ValueError, "Project changed after preparation"):
             self.publisher.prepare_itch_promotion(source["id"], "next")
         self.assertEqual(list((self.publisher.store.root / "artifacts").iterdir()), [Path(source["snapshot"])])
@@ -175,11 +175,11 @@ class PublishingArchiveTests(unittest.TestCase):
         self.complete_archive("v1", "Version one")
         self.publisher.prepare("shared")
         job = self.publisher.schedule("shared", 60)
-        with patch("lib.publishing.unpack_archive") as unpack:
+        with patch("lib.publishing.workflow.unpack_archive") as unpack:
             self.publisher.tick()
         unpack.assert_not_called()
         self.complete_archive("v2", "Version two")
-        with patch("lib.publishing.now", return_value=job["next_at"] + 3601):
+        with patch("lib.publishing.workflow.now", return_value=job["next_at"] + 3601):
             self.publisher.tick()
         self.assertEqual({artifact["build_id"] for artifact in self.publisher.status()["artifacts"]}, {"v1", "v2"})
         self.assertEqual(self.publisher.status()["runs"], [])
@@ -204,7 +204,7 @@ class PublishingArchiveTests(unittest.TestCase):
         parser = argparse.ArgumentParser()
         add_publishing_subparser(parser.add_subparsers())
         args = parser.parse_args(["publish", "prepare", "shared"])
-        with patch("lib.publishing_cli.Publishing", return_value=self.publisher), redirect_stdout(output):
+        with patch("lib.publishing.cli.Publishing", return_value=self.publisher), redirect_stdout(output):
             self.assertNotEqual(run_publishing_command(args), 0)
         self.assertIn("No completed shared ZIP was found", json.loads(output.getvalue())["error"])
 
@@ -222,7 +222,7 @@ class PublishingArchiveTests(unittest.TestCase):
         source = self.complete_archive("v1", "Game")
         target = self.home / "releases" / "web"
         group = grp.getgrgid(os.getgid()).gr_name
-        with patch("lib.publishing_archive.write_json_atomic", side_effect=OSError("write interrupted")):
+        with patch("lib.publishing.archive.write_json_atomic", side_effect=OSError("write interrupted")):
             with self.assertRaises(OSError):
                 transfer_archive(str(self.share), str(target), group=group)
         archive = target / source["archive"]

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from common.service_tools.web_panel_publishing_components import _checkbox, _escape, _hidden, _status, _time
 from common.service_tools.web_panel_publishing_playtest import itch_page
-from lib.publishing_browser_play import setup_for
+from lib.publishing.browser_play import setup_for
 
 
 def setup_card(run, setups, form, *, rollout=""):

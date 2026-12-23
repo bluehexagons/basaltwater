@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import defaultdict
 import json
 
-from lib.publishing_store import digest, identifier
+from lib.publishing.store import digest, identifier
 
 
 class StoragePlanError(ValueError):

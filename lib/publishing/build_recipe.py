@@ -12,12 +12,12 @@ import time
 from uuid import uuid4
 
 from lib.atomic_io import write_json_atomic
-from lib.publishing_archive import archive_directory
-from lib.publishing_artifacts import checked_directory, complete_record, relative_path
-from lib.publishing_build_reports import ACTIVE, write_latest_report
-from lib.publishing_github import ReleaseImportError
-from lib.publishing_handoff import filesystem, submit_export
-from lib.publishing_store import file_lock, identifier
+from lib.publishing.archive import archive_directory
+from lib.publishing.artifacts import checked_directory, complete_record, relative_path
+from lib.publishing.build_reports import ACTIVE, write_latest_report
+from lib.publishing.github import ReleaseImportError
+from lib.publishing.handoff import filesystem, submit_export
+from lib.publishing.store import file_lock, identifier
 from lib.release_management import validate_release_tag
 from lib.remote_utils import CommandTimeoutError
 from lib.setup_directories import directory_fd

@@ -8,20 +8,20 @@ import unittest
 from itertools import permutations
 from unittest.mock import patch
 
-from lib.publishing import Publishing
-from lib.publishing_dashboard import dashboard
-from lib.publishing_itch_first import create_itch_tracks, itch_first_options, itch_first_revision
-from lib.publishing_plan import parse_plan, review_plan
-from lib.publishing_release_workflow import (
+from lib.publishing.workflow import Publishing
+from lib.publishing.dashboard import dashboard
+from lib.publishing.itch_first import create_itch_tracks, itch_first_options, itch_first_revision
+from lib.publishing.plan import parse_plan, review_plan
+from lib.publishing.release_workflow import (
     STAGES, check_stage_channels, confirm_stage_previous, confirm_stage_steam, hold_stage, prepare_stage, release_preview, resume_upload,
     stage_itch_uploads, start_release, upload_prepared, upload_stage, workspace_details,
 )
-from lib.publishing_rollouts import (
+from lib.publishing.rollouts import (
     RolloutError, approve_rollout, confirm_steam, import_github_group, pending_previous_branch, pending_steam_branches, ready_uploads,
     review_token, save_track,
 )
-from lib.publishing_steam import PreviousBuildMismatch, previous_build, verify_live_build
-from lib.publishing_store import digest
+from lib.publishing.steam import PreviousBuildMismatch, previous_build, verify_live_build
+from lib.publishing.store import digest
 
 
 def release_fixture(repository="Studio/Game", tag="v1.2.3"):
@@ -65,7 +65,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
         return start_release(self.manager, preview, preview["id"], self.tools, stage=stage, repeat=repeat)
 
     def open(self, workspace, stage, release=None):
-        with patch("lib.publishing_release_workflow.release_catalog", return_value=[release or self.release]):
+        with patch("lib.publishing.release_workflow.release_catalog", return_value=[release or self.release]):
             prepare_stage(self.manager, self.group["id"], workspace["id"], stage, self.tools)
 
     def one_click(self, stage="testing", *, scope="all", repeat=""):
@@ -179,7 +179,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.prepare(workspace)
         self.settle()
         self.finish(workspace)
-        with patch("lib.publishing_release_workflow.release_catalog", return_value=[self.release]):
+        with patch("lib.publishing.release_workflow.release_catalog", return_value=[self.release]):
             prepare_stage(self.manager, self.group["id"], workspace["id"], "live", self.tools, upload_as="operator")
         self.prepare(workspace, "live")
         self.assertTrue(self.settle())
@@ -495,7 +495,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
 
     def test_previous_branch_readback_requires_the_outgoing_default_build(self):
         branches = {"public": {"buildid": "12"}, "previous": {"buildid": "11"}}
-        with patch("lib.publishing_steam.request", return_value={"betas": branches}):
+        with patch("lib.publishing.steam.request", return_value={"betas": branches}):
             for build, kept in (("0", "11"), ("12", "0"), ("12", "11"), ("13", "13"), ("13", "0")):
                 branches["public"]["buildid"], branches["previous"]["buildid"] = build, kept
                 with self.subTest(build=build, kept=kept):
@@ -752,7 +752,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertFalse(summary["changed"])
         self.assertFalse(summary["promote"])
         self.assertEqual(self.read(workspace)["outdated"], {"live"})
-        with patch("lib.publishing_release_workflow.release_catalog") as lookup:
+        with patch("lib.publishing.release_workflow.release_catalog") as lookup:
             with self.assertRaisesRegex(RolloutError, "Default settings changed"):
                 prepare_stage(self.manager, group, workspace["id"], "live", self.tools)
             lookup.assert_not_called()
@@ -852,7 +852,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
 
     def test_steam_readback_checks_the_exact_application_branch_and_build(self):
         branches = {"betas": {"public": {"buildid": "123"}, "testing": {"buildid": "456"}}}
-        with patch("lib.publishing_steam.request", return_value=branches) as request:
+        with patch("lib.publishing.steam.request", return_value=branches) as request:
             self.assertTrue(verify_live_build(self.manager, "100", "default", "123"))
             self.assertFalse(verify_live_build(self.manager, "100", "default", "456"))
             self.assertTrue(verify_live_build(self.manager, "100", "testing", "456"))

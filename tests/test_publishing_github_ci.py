@@ -16,16 +16,16 @@ import unittest
 from unittest.mock import Mock, patch
 import zipfile
 
-from lib.publishing import Publishing
-from lib.publishing_auth import PublishingAuth, credential_paths
-from lib.publishing_github import GitHubRetry, GitHubSignInRequired, ReleaseImportError, extract_release_archive, release_archive_choices, suggest_asset_pattern
-from lib.publishing_itch import queue_preview
-from lib.publishing_preparation import queue_archive_restore, queue_preparation, retry_preparation, work_preparations
-from lib.publishing_provenance import release_provenance, verify_archive
-from lib.publishing_release_storage import ARCHIVE_DIRECTORY, configure_archive_default
-from lib.publishing_steam_preview import queue_steam_preview
-from lib.publishing_store import file_lock, now
-from lib.publishing_worker import work
+from lib.publishing.workflow import Publishing
+from lib.publishing.auth import PublishingAuth, credential_paths
+from lib.publishing.github import GitHubRetry, GitHubSignInRequired, ReleaseImportError, extract_release_archive, release_archive_choices, suggest_asset_pattern
+from lib.publishing.itch import queue_preview
+from lib.publishing.preparation import queue_archive_restore, queue_preparation, retry_preparation, work_preparations
+from lib.publishing.provenance import release_provenance, verify_archive
+from lib.publishing.release_storage import ARCHIVE_DIRECTORY, configure_archive_default
+from lib.publishing.steam_preview import queue_steam_preview
+from lib.publishing.store import file_lock, now
+from lib.publishing.worker import work
 
 
 def archive_bytes(content: str) -> bytes:
@@ -46,8 +46,8 @@ class GitHubCITests(unittest.TestCase):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.publisher = Publishing(str(self.home))
         self.enterContext(patch.object(self.publisher, "start_worker"))
-        self.enterContext(patch("lib.publishing_worker.os.geteuid", return_value=1000))
-        self.enterContext(patch("lib.publishing_preparation.release_provenance", return_value={}))
+        self.enterContext(patch("lib.publishing.worker.os.geteuid", return_value=1000))
+        self.enterContext(patch("lib.publishing.preparation.release_provenance", return_value={}))
 
     def configure(self, *, project_id="remote", **options):
         self.publisher.save_project(project_id, "", "butler", "owner/game:test",
@@ -58,7 +58,7 @@ class GitHubCITests(unittest.TestCase):
         def respond(path, accept, token, *, download=False, timeout=30):
             yield BytesIO(payload if download else json.dumps(metadata).encode())
 
-        return patch("lib.publishing_github._response", side_effect=respond)
+        return patch("lib.publishing.github._response", side_effect=respond)
 
     def poll(self, job):
         with self.publisher.store.transaction() as db:
@@ -126,7 +126,7 @@ class GitHubCITests(unittest.TestCase):
                                     extra_depots="125", github_repository="example/game",
                                     github_depot_assets="124=linux.zip\n125=windows.zip")
         queue_preparation(self.publisher, "steam", latest=True)
-        with self.response(metadata, first), patch("lib.publishing_preparation.download_release", side_effect=OSError):
+        with self.response(metadata, first), patch("lib.publishing.preparation.download_release", side_effect=OSError):
             work_preparations(self.publisher)
         failed, = self.publisher.status()["preparations"]
         retry = retry_preparation(self.publisher, failed["id"])
@@ -134,7 +134,7 @@ class GitHubCITests(unittest.TestCase):
         self.assertEqual(set(retry["source"]["depots"]), {"124", "125"})
 
         metadata["assets"][1]["id"] = 44
-        with self.response(metadata, first), patch("lib.publishing_preparation.download_release") as download:
+        with self.response(metadata, first), patch("lib.publishing.preparation.download_release") as download:
             work_preparations(self.publisher)
         download.assert_not_called()
         snapshot = self.publisher.status()
@@ -175,8 +175,8 @@ class GitHubCITests(unittest.TestCase):
                 def mount_id(fd):
                     return int(Path(os.readlink(f"/proc/self/fd/{fd}")).is_relative_to(mount))
 
-                with patch("lib.publishing_github._response", side_effect=respond), \
-                        patch("lib.publishing_handoff.mount_id", side_effect=mount_id):
+                with patch("lib.publishing.github._response", side_effect=respond), \
+                        patch("lib.publishing.handoff.mount_id", side_effect=mount_id):
                     work_preparations(self.publisher)
                     status = self.publisher.status()
                     artifact = next(item for item in status["artifacts"] if item["project"] == saved["id"])
@@ -200,8 +200,8 @@ class GitHubCITests(unittest.TestCase):
                         on_output(f'Successfully finished AppID {saved["target"]} build preview.')
                         return 0
 
-                    with patch("lib.publishing_steam_preview.executable", return_value="/fixture/steamcmd"), \
-                            patch("lib.publishing_steam_preview.run_streamed", side_effect=check_preview) as preview:
+                    with patch("lib.publishing.steam_preview.executable", return_value="/fixture/steamcmd"), \
+                            patch("lib.publishing.steam_preview.run_streamed", side_effect=check_preview) as preview:
                         if layout == "retained":
                             missing = artifact["depot_archives"]["125"]
                             (mount / ARCHIVE_DIRECTORY / (missing["id"] + ".archive")).unlink()
@@ -229,8 +229,8 @@ class GitHubCITests(unittest.TestCase):
                         return {"state": "uploaded", "receipt": "456"}
 
                     run = self.publisher.upload(artifact["id"], principal="operator")
-                    with patch("lib.publishing_worker.executable", return_value="/fixture/steamcmd"), \
-                            patch("lib.publishing_worker.execute", side_effect=check_command) as execute:
+                    with patch("lib.publishing.worker.executable", return_value="/fixture/steamcmd"), \
+                            patch("lib.publishing.worker.execute", side_effect=check_command) as execute:
                         work(self.publisher, queue="dispatch")
                     execute.assert_called_once()
                     with self.publisher.store.transaction() as db:
@@ -293,7 +293,7 @@ class GitHubCITests(unittest.TestCase):
                   for depot, item in zip(("124", "125"), choice["archives"])}
         revision = self.publisher.status()["projects"][0]["revision"]
         queue_preparation(self.publisher, "multi", tag=choice["tag"], expected_revision=revision, depots=values)
-        with self.response(metadata, payload), patch("lib.publishing_preparation.MAX_BYTES", 10):
+        with self.response(metadata, payload), patch("lib.publishing.preparation.MAX_BYTES", 10):
             work_preparations(self.publisher)
         status = self.publisher.status()
         self.assertIn("size limit", status["preparations"][0]["message"])
@@ -306,11 +306,11 @@ class GitHubCITests(unittest.TestCase):
         source = {"repository": "example/game", "tag": "v1", "sha256": checksum}
         project = {"github_workflow": "release.yml"}
         run = {"id": 42, "head_branch": "v1", "head_sha": commit, "conclusion": "success"}
-        with patch("lib.publishing_provenance._metadata",
+        with patch("lib.publishing.provenance._metadata",
                    side_effect=[{"sha": commit}, {"total_count": 1, "workflow_runs": [run]}]) as metadata:
             self.assertEqual(release_provenance(self.home, source, project, "token"), {"commit": commit, "matched_run": 42})
         self.assertIn("head_sha=" + commit, metadata.call_args.args[0])
-        with patch("lib.publishing_provenance._metadata",
+        with patch("lib.publishing.provenance._metadata",
                    side_effect=[{"sha": commit}, {"total_count": 2, "workflow_runs": [run, run]}]):
             self.assertEqual(release_provenance(self.home, source, project, ""), {"commit": commit})
         result = [{"verificationResult": {"signature": {"certificate": {
@@ -319,8 +319,8 @@ class GitHubCITests(unittest.TestCase):
             "statement": {"subject": [{"digest": {"sha256": checksum}}],
                           "predicate": {"runDetails": {"metadata": {"invocationId": "https://elsewhere.example.test"}}}}}}]
         with patch.dict(os.environ, {"GH_TOKEN": "ambient-token", "GH_CONFIG_DIR": "/other"}), \
-                patch("lib.publishing_provenance.shutil.which", return_value="/fixture/gh"), \
-                patch("lib.publishing_provenance.run_captured", return_value=subprocess.CompletedProcess([], 0, json.dumps(result))) as gh:
+                patch("lib.publishing.provenance.shutil.which", return_value="/fixture/gh"), \
+                patch("lib.publishing.provenance.run_captured", return_value=subprocess.CompletedProcess([], 0, json.dumps(result))) as gh:
             self.assertEqual(verify_archive(self.home, self.home / "archive.zip", source, commit, "release.yml"),
                              ["42/attempts/2"])
             self.assertIn("example/game/.github/workflows/release.yml", gh.call_args.args[0])
@@ -333,8 +333,8 @@ class GitHubCITests(unittest.TestCase):
     def test_required_provenance_retries_tag_lookup_with_current_login(self):
         source = {"repository": "example/game", "tag": "v1"}
         project = {"github_attest": True, "github_private": True}
-        with patch("lib.publishing_provenance._metadata", side_effect=[GitHubSignInRequired(), {"sha": "a" * 40}]) as metadata, \
-                patch("lib.publishing_github._github_token", return_value="fresh-token"):
+        with patch("lib.publishing.provenance._metadata", side_effect=[GitHubSignInRequired(), {"sha": "a" * 40}]) as metadata, \
+                patch("lib.publishing.github._github_token", return_value="fresh-token"):
             self.assertEqual(release_provenance(self.home, source, project, "old-token"), {"commit": "a" * 40})
         self.assertEqual([call.args[1] for call in metadata.call_args_list], ["old-token", "fresh-token"])
 
@@ -346,8 +346,8 @@ class GitHubCITests(unittest.TestCase):
             ('unknown command "attestation" for "gh"', ReleaseImportError, "Update GitHub CLI"),
             ("No attestations found", ReleaseImportError, "could not be verified"),
         ):
-            with self.subTest(diagnostic=diagnostic), patch("lib.publishing_provenance.shutil.which", return_value="/fixture/gh"), \
-                    patch("lib.publishing_provenance.run_captured", return_value=subprocess.CompletedProcess(
+            with self.subTest(diagnostic=diagnostic), patch("lib.publishing.provenance.shutil.which", return_value="/fixture/gh"), \
+                    patch("lib.publishing.provenance.run_captured", return_value=subprocess.CompletedProcess(
                         [], 1, "private-stdout", diagnostic + " private-stderr")), self.assertRaisesRegex(error, message) as caught:
                 verify_archive(self.home, self.home / "archive.zip", source, "a" * 40, "release.yml")
             self.assertIs(type(caught.exception), error)
@@ -361,8 +361,8 @@ class GitHubCITests(unittest.TestCase):
             self.publisher.schedule("remote", 60, source="completed")
         payload = archive_bytes("Signed artifact")
         with self.response(release(payload), payload), \
-                patch("lib.publishing_preparation.release_provenance", return_value={"commit": "a" * 40}), \
-                patch("lib.publishing_preparation.verify_archive", side_effect=[ReleaseImportError("No verified attestation"), ["42/attempts/2"]]):
+                patch("lib.publishing.preparation.release_provenance", return_value={"commit": "a" * 40}), \
+                patch("lib.publishing.preparation.verify_archive", side_effect=[ReleaseImportError("No verified attestation"), ["42/attempts/2"]]):
             queue_preparation(self.publisher, "remote", latest=True)
             work_preparations(self.publisher)
             self.assertEqual(self.publisher.status()["artifacts"], [])
@@ -371,7 +371,7 @@ class GitHubCITests(unittest.TestCase):
         artifact, = self.publisher.status()["artifacts"]
         self.assertEqual(artifact["github_provenance"]["verified"], {"archive": ["42/attempts/2"]})
         with self.response(release(payload), payload) as response, \
-                patch("lib.publishing_preparation.release_provenance", return_value={"commit": "b" * 40}):
+                patch("lib.publishing.preparation.release_provenance", return_value={"commit": "b" * 40}):
             moved = queue_preparation(self.publisher, "remote", latest=True)
             work_preparations(self.publisher)
         response.assert_called_once()
@@ -460,7 +460,7 @@ class GitHubCITests(unittest.TestCase):
                         self.publisher.job_action(job["id"], "pause")
                     yield BytesIO(payload if download else json.dumps(metadata).encode())
 
-                with patch("lib.publishing_github._response", side_effect=respond):
+                with patch("lib.publishing.github._response", side_effect=respond):
                     self.poll(job)
                 status = self.publisher.status()
                 saved_job = next(item for item in status["jobs"] if item["id"] == job["id"])
@@ -501,7 +501,7 @@ class GitHubCITests(unittest.TestCase):
         response.getheader.side_effect = headers.get
         connection = Mock()
         connection.getresponse.return_value = response
-        with patch("lib.publishing_github.http.client.HTTPSConnection", return_value=connection), \
+        with patch("lib.publishing.github.http.client.HTTPSConnection", return_value=connection), \
                 patch("time.time", return_value=timestamp):
             self.poll(job)
             schedule, = self.publisher.status()["jobs"]
@@ -539,8 +539,8 @@ class GitHubCITests(unittest.TestCase):
             self.poll(job)
         artifact, = self.publisher.status()["artifacts"]
         self.publisher.upload(artifact["id"], principal="operator")
-        with patch("lib.publishing_worker.upload_command", return_value=["mock-butler"]), \
-                patch("lib.publishing_worker.execute", return_value={"state": "unknown", "needs_login": True}):
+        with patch("lib.publishing.worker.upload_command", return_value=["mock-butler"]), \
+                patch("lib.publishing.worker.execute", return_value={"state": "unknown", "needs_login": True}):
             work(self.publisher, queue="dispatch")
         newer = archive_bytes("Next build while signed out")
         with self.response(release(newer, tag="v1.2.4", asset_id=43), newer):
@@ -562,7 +562,7 @@ class GitHubCITests(unittest.TestCase):
         self.publisher.save_project("promote", "", "butler", "owner/game:web",
                                     github_repository="example/game", github_asset="game.zip")
         payload = archive_bytes("Reviewed build")
-        with patch("lib.publishing_handoff.mount_id", side_effect=mount_id), self.response(release(payload), payload) as fetch:
+        with patch("lib.publishing.handoff.mount_id", side_effect=mount_id), self.response(release(payload), payload) as fetch:
             queue_preparation(self.publisher, "remote", latest=True)
             work_preparations(self.publisher)
             artifact, = self.publisher.status()["artifacts"]
@@ -575,7 +575,7 @@ class GitHubCITests(unittest.TestCase):
             self.assertTrue(retained.exists())
             run = self.publisher.upload(promoted["id"], principal="panel-admin")
             retained.write_bytes(b"changed")
-            with patch("lib.publishing_worker.upload_command") as command:
+            with patch("lib.publishing.worker.upload_command") as command:
                 work(self.publisher, queue="dispatch")
             command.assert_not_called()
             self.assertEqual(self.publisher.status()["runs"][0]["state"], "preflight-failed")
@@ -589,8 +589,8 @@ class GitHubCITests(unittest.TestCase):
                 self.assertEqual((snapshot / "index.html").read_text(), "Reviewed build")
                 return ["mock-butler"]
 
-            with patch("lib.publishing_worker.upload_command", side_effect=upload_command), \
-                    patch("lib.publishing_worker.execute", return_value={"state": "succeeded", "finished": now()}) as native:
+            with patch("lib.publishing.worker.upload_command", side_effect=upload_command), \
+                    patch("lib.publishing.worker.execute", return_value={"state": "succeeded", "finished": now()}) as native:
                 work(self.publisher, queue="dispatch")
             native.assert_called_once()
             self.assertFalse((self.publisher.store.root / "archive-work/butler").exists())
@@ -599,7 +599,7 @@ class GitHubCITests(unittest.TestCase):
             work_preparations(self.publisher)
             self.assertTrue(retained.exists())
             mounted = True
-            with patch("lib.publishing_release_storage.now", return_value=now() + 300):
+            with patch("lib.publishing.release_storage.now", return_value=now() + 300):
                 work_preparations(self.publisher)
             self.assertFalse(retained.exists())
         self.assertEqual(fetch.call_count, 2)
@@ -628,7 +628,7 @@ class GitHubCITests(unittest.TestCase):
         self.configure(github_storage=str(mount))
         job = self.publisher.schedule("remote", 5, source="github")
         payload = archive_bytes("Build following mount outage")
-        with patch("lib.publishing_handoff.mount_id", side_effect=mount_id), self.response(release(payload), payload) as fetch:
+        with patch("lib.publishing.handoff.mount_id", side_effect=mount_id), self.response(release(payload), payload) as fetch:
             self.poll(job)
             mount.mkdir()
             for _ in range(3):
@@ -666,7 +666,7 @@ class GitHubCITests(unittest.TestCase):
         def mount_id(fd):
             return int(Path(os.readlink(f"/proc/self/fd/{fd}")).is_relative_to(mount))
 
-        with patch("lib.publishing_handoff.mount_id", side_effect=mount_id):
+        with patch("lib.publishing.handoff.mount_id", side_effect=mount_id):
             configure_archive_default(str(self.home), str(mount))
             self.configure()
             self.configure(project_id="custom")
@@ -711,7 +711,7 @@ class GitHubCITests(unittest.TestCase):
 
         self.configure(github_storage=str(mount))
         payload = archive_bytes("Build reviewed by publisher")
-        with patch("lib.publishing_handoff.mount_id", side_effect=mount_id):
+        with patch("lib.publishing.handoff.mount_id", side_effect=mount_id):
             with self.response(release(payload), payload):
                 queue_preparation(self.publisher, "remote", latest=True)
                 work_preparations(self.publisher)
@@ -719,7 +719,7 @@ class GitHubCITests(unittest.TestCase):
             archive, = (mount / ".basaltwater-github-archives").iterdir()
             archive.unlink()
             self.publisher.upload(artifact["id"], principal="operator")
-            with patch("lib.publishing_worker.upload_command") as upload:
+            with patch("lib.publishing.worker.upload_command") as upload:
                 work(self.publisher, queue="dispatch")
             upload.assert_not_called()
             self.assertTrue(self.publisher.status()["artifacts"][0]["archive_needs_restore"])
@@ -758,14 +758,14 @@ class GitHubCITests(unittest.TestCase):
         def mount_id(fd):
             return int(Path(os.readlink(f"/proc/self/fd/{fd}")).is_relative_to(mount))
 
-        with patch("lib.publishing_handoff.mount_id", side_effect=mount_id), self.response(release(payload), payload):
+        with patch("lib.publishing.handoff.mount_id", side_effect=mount_id), self.response(release(payload), payload):
             queue_preparation(self.publisher, "remote", latest=True)
             work_preparations(self.publisher)
             artifact, = self.publisher.status()["artifacts"]
             archive, = (mount / ARCHIVE_DIRECTORY).iterdir()
             archive.unlink()
             queue_preview(self.publisher, artifact["id"])
-            with patch("lib.publishing_itch.run_streamed") as native:
+            with patch("lib.publishing.itch.run_streamed") as native:
                 work_preparations(self.publisher)
             native.assert_not_called()
             failed, = self.publisher.status()["artifacts"]

@@ -5,7 +5,7 @@ from __future__ import annotations
 import unittest
 
 from lib.project_manifest import parse_manifest
-from lib.publishing_languages import parse_publishing
+from lib.publishing.languages import parse_publishing
 
 
 class LanguagesTests(unittest.TestCase):

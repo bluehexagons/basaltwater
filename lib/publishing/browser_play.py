@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from lib.publishing_itch import rollout_channel_status
-from lib.publishing_platforms import itch_browser_channel
-from lib.publishing_playtest import itch_uploads
-from lib.publishing_project_import import DiscoveryError, list_itch_games
-from lib.publishing_rollouts import SUCCESS, RolloutError, _require
-from lib.publishing_store import digest, now, safe_text
+from lib.publishing.itch import rollout_channel_status
+from lib.publishing.platforms import itch_browser_channel
+from lib.publishing.playtest import itch_uploads
+from lib.publishing.project_import import DiscoveryError, list_itch_games
+from lib.publishing.rollouts import SUCCESS, RolloutError, _require
+from lib.publishing.store import digest, now, safe_text
 
 
 def browser_upload(run: dict) -> bool:

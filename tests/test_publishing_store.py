@@ -16,7 +16,7 @@ class PublishingStoreTests(unittest.TestCase):
         fixtures.PublishingTests.setUp(self)
 
     def test_connect_errors_use_sanitized_recovery_surface(self):
-        with patch("lib.publishing_store.sqlite3.connect", side_effect=sqlite3.OperationalError("SECRET driver error")):
+        with patch("lib.publishing.store.sqlite3.connect", side_effect=sqlite3.OperationalError("SECRET driver error")):
             with self.assertRaises(RuntimeError) as error:
                 self.publisher.status()
         self.assertNotIn("SECRET", str(error.exception))

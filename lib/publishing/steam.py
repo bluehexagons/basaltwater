@@ -9,10 +9,10 @@ import re
 import urllib.parse
 
 from lib.atomic_io import write_text_atomic
-from lib.publishing import Publishing, project_build_config, project_revision, target
-from lib.publishing_archive import archive_backed
-from lib.publishing_branches import valid_branch
-from lib.publishing_store import digest, file_lock, now, private_directory, private_file, safe_text
+from lib.publishing.workflow import Publishing, project_build_config, project_revision, target
+from lib.publishing.archive import archive_backed
+from lib.publishing.branches import valid_branch
+from lib.publishing.store import digest, file_lock, now, private_directory, private_file, safe_text
 
 MAX_RESPONSE = 1024 * 1024
 BETA_REVIEW_SECONDS = 300

@@ -11,7 +11,7 @@ from urllib.parse import quote, urlencode
 
 from lib.agent_github import environment, github_cli_failure
 from lib.atomic_io import parse_json
-from lib.publishing_github import GitHubRetry, GitHubSignInRequired, ReleaseImportError, _metadata, _release_request
+from lib.publishing.github import GitHubRetry, GitHubSignInRequired, ReleaseImportError, _metadata, _release_request
 from lib.streamed_process import run_captured
 
 _COMMIT = re.compile(r"[0-9a-f]{40}")

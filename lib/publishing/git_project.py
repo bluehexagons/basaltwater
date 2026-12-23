@@ -7,13 +7,13 @@ import re
 from urllib.parse import urlsplit
 
 from lib.git_credentials import normalize_git_https_origin
-from lib.publishing import Publishing, target
-from lib.publishing_archive import archive_directory
-from lib.publishing_artifacts import checked_directory
-from lib.publishing_plan import steam_build_account
-from lib.publishing_project_import import itch_game
-from lib.publishing_rollouts import RolloutError, save_track
-from lib.publishing_store import digest, safe_text
+from lib.publishing.workflow import Publishing, target
+from lib.publishing.archive import archive_directory
+from lib.publishing.artifacts import checked_directory
+from lib.publishing.plan import steam_build_account
+from lib.publishing.project_import import itch_game
+from lib.publishing.rollouts import RolloutError, save_track
+from lib.publishing.store import digest, safe_text
 
 
 def _source(location: str, folder: str) -> dict:

@@ -6,19 +6,19 @@ from contextlib import nullcontext
 import json
 import re
 
-from lib.publishing import Publishing, destination_revision, project_revision, provider, steam_depots, target
-from lib.publishing_archive import retained_archives
-from lib.publishing_branches import (
+from lib.publishing.workflow import Publishing, destination_revision, project_revision, provider, steam_depots, target
+from lib.publishing.archive import retained_archives
+from lib.publishing.branches import (
     owns_version_branch, previous_branch, previous_policy, valid_branch, version_policy, version_target,
 )
-from lib.publishing_build_status import BuildSource, project_build_sources
-from lib.publishing_github import ReleaseImportError, published_release_archives, release_asset_name
-from lib.publishing_itch import allow_retry_from_panel, queue_check, rollout_channel_status, status_build_id
-from lib.publishing_platforms import itch_browser_channel
-from lib.publishing_playtest import PlaytestBuilds, RecordedBuild
-from lib.publishing_preparation import _queue_preparation, queue_archive_restore, queue_rollout_preparation, remember_archive_selection
-from lib.publishing_steam import api_key_saved
-from lib.publishing_store import PublishingBusy, digest, identifier, now, safe_text
+from lib.publishing.build_status import BuildSource, project_build_sources
+from lib.publishing.github import ReleaseImportError, published_release_archives, release_asset_name
+from lib.publishing.itch import allow_retry_from_panel, queue_check, rollout_channel_status, status_build_id
+from lib.publishing.platforms import itch_browser_channel
+from lib.publishing.playtest import PlaytestBuilds, RecordedBuild
+from lib.publishing.preparation import _queue_preparation, queue_archive_restore, queue_rollout_preparation, remember_archive_selection
+from lib.publishing.steam import api_key_saved
+from lib.publishing.store import PublishingBusy, digest, identifier, now, safe_text
 from lib.release_management import validate_release_tag
 from lib.validation import validate_github_runner_repository
 

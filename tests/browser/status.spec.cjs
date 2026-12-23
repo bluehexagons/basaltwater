@@ -39,17 +39,17 @@ from common.service_tools import web_panel_publishing_import as importer
 from common.service_tools.web_panel_publishing_releases import render_releases
 from common.service_tools.web_panel_publishing_rollouts import render_rollout, render_status, render_track_releases
 from common.service_tools.web_panel_service import _PAGE_STYLE
-from lib.publishing import Publishing
-from lib.publishing_artifacts import complete_record
-from lib.publishing_auth import login_view
-from lib.publishing_build_status import project_build_sources
-from lib.publishing_github import GitHubSignInRequired
-from lib.publishing_itch import work_check
-from lib.publishing_preparation import queue_preparation, work_preparations
-from lib.publishing_rollouts import allow_rollout_itch_retry, approve_rollout, check_rollout_channel, confirm_steam, github_group, import_github_group, link_github_destination, restore_rollout_archive, review_token, rollout_details, save_group, save_track, start_rollout
-from lib.publishing_store import digest
-from lib.publishing_steam import prepare_beta, refresh_branches, set_api_key_from_panel
-from lib.publishing_worker import work
+from lib.publishing.workflow import Publishing
+from lib.publishing.artifacts import complete_record
+from lib.publishing.auth import login_view
+from lib.publishing.build_status import project_build_sources
+from lib.publishing.github import GitHubSignInRequired
+from lib.publishing.itch import work_check
+from lib.publishing.preparation import queue_preparation, work_preparations
+from lib.publishing.rollouts import allow_rollout_itch_retry, approve_rollout, check_rollout_channel, confirm_steam, github_group, import_github_group, link_github_destination, restore_rollout_archive, review_token, rollout_details, save_group, save_track, start_rollout
+from lib.publishing.store import digest
+from lib.publishing.steam import prepare_beta, refresh_branches, set_api_key_from_panel
+from lib.publishing.worker import work
 from tempfile import TemporaryDirectory
 from tests.test_publishing_github_ci import archive_bytes, release
 from urllib.parse import parse_qsl
@@ -128,7 +128,7 @@ with TemporaryDirectory() as directory:
                                     publisher.store.put(db, "runs", run)
                     if mode in {"rollout-itch-failed", "rollout-itch-retry"}:
                         check_rollout_channel(publisher, rollout["id"], "qa", tools)
-                        with patch("lib.publishing_itch._observe", return_value={"state": "observed", "result": "failed",
+                        with patch("lib.publishing.itch._observe", return_value={"state": "observed", "result": "failed",
                                                                                 "head_build_id": "455"}):
                             work_check(publisher)
                         if mode == "rollout-itch-retry":
@@ -138,7 +138,7 @@ with TemporaryDirectory() as directory:
                     if mode in {"rollout-checking", "rollout-steam", "rollout-recorded"}:
                         check_rollout_channel(publisher, rollout["id"], fields.get("destination", "qa"), tools)
                     if mode in {"rollout-steam", "rollout-recorded"}:
-                        with patch("lib.publishing_itch._observe", return_value={"state": "observed", "result": "current",
+                        with patch("lib.publishing.itch._observe", return_value={"state": "observed", "result": "current",
                                                                                 "head_build_id": "456"}):
                             work_check(publisher)
                     if mode == "rollout-recorded":
@@ -295,7 +295,7 @@ with TemporaryDirectory() as directory:
         elif mode.startswith("combined-"):
             from common.service_tools import web_panel_publishing_workflow as workflow
             from common.service_tools import web_panel_publishing_quick_setup as setup
-            from lib.publishing_github import RepositoryFileMissing
+            from lib.publishing.github import RepositoryFileMissing
             from tests.test_publishing_release_workflow import release_fixture
             fields = dict(parse_qsl(sys.stdin.read(), keep_blank_values=True))
             fields.pop("csrf", None)
@@ -349,10 +349,10 @@ with TemporaryDirectory() as directory:
                         tools = state.features().tools
                         rollout = start_rollout(publisher, testing["id"], digest(testing), "v1.2.3", tools)
                         with (
-                            patch("lib.publishing_github._metadata", return_value=ready),
-                            patch("lib.publishing_github._release_token", return_value=""),
-                            patch("lib.publishing_preparation.release_provenance", return_value={}),
-                            patch("lib.publishing_preparation.download_release",
+                            patch("lib.publishing.github._metadata", return_value=ready),
+                            patch("lib.publishing.github._release_token", return_value=""),
+                            patch("lib.publishing.preparation.release_provenance", return_value={}),
+                            patch("lib.publishing.preparation.download_release",
                                   side_effect=lambda source, token, output: output.write_bytes(payload)),
                         ):
                             work_preparations(publisher)
@@ -374,15 +374,15 @@ with TemporaryDirectory() as directory:
                         if mode == "github-project-track-resumed":
                             print(render_rollout(state, _PAGE_STYLE, rollout_details(publisher, rollout["id"]), secure=True))
                         else:
-                            with patch("lib.publishing_github._metadata", side_effect=AssertionError("Local resume should be offline")):
+                            with patch("lib.publishing.github._metadata", side_effect=AssertionError("Local resume should be offline")):
                                 print(render_track_releases(state, _PAGE_STYLE, track["id"], tag=fields["tag"]))
                     elif mode in {"github-project-track-releases", "github-project-track-rejected"}:
                         incomplete = {"tag_name": "v2.0.0-rc.1", "draft": False, "prerelease": True, "assets": []}
                         tag = fields.get("tag", "")
                         rejected = mode == "github-project-track-rejected"
-                        with patch("lib.publishing_github._metadata", return_value=ready if tag else [incomplete, ready],
+                        with patch("lib.publishing.github._metadata", return_value=ready if tag else [incomplete, ready],
                                    side_effect=GitHubSignInRequired("GitHub rejected the VM’s login.") if rejected else None), \
-                             patch("lib.publishing_github._release_token", return_value="fixture-token"):
+                             patch("lib.publishing.github._release_token", return_value="fixture-token"):
                             print(render_track_releases(state, _PAGE_STYLE, fields["track"], tag=tag))
                     else:
                         rollout = start_rollout(publisher, fields["track"], fields["revision"], fields["version"],
@@ -438,16 +438,16 @@ with TemporaryDirectory() as directory:
             if mode.endswith("-project"):
                 print(render_publishing(state, _PAGE_STYLE, view="project", group_id=group["id"]))
             elif mode.endswith("-picker"):
-                with patch("lib.publishing_github._metadata", return_value=[metadata]):
+                with patch("lib.publishing.github._metadata", return_value=[metadata]):
                     print(render_releases(state, _PAGE_STYLE, fields["project"], track_id=fields["track"]))
             else:
                 with patch.object(publisher.store, "new_id", return_value="fixture-preparation"), patch.object(publisher, "start_worker"):
                     publishing_action(state, "prepare", fields)
                 if mode.endswith("-ready"):
                     with (
-                        patch("lib.publishing_github._metadata", return_value=metadata),
-                        patch("lib.publishing_preparation.release_provenance", return_value={}),
-                        patch("lib.publishing_preparation.download_release", side_effect=lambda source, token, output: output.write_bytes(payload)),
+                        patch("lib.publishing.github._metadata", return_value=metadata),
+                        patch("lib.publishing.preparation.release_provenance", return_value={}),
+                        patch("lib.publishing.preparation.download_release", side_effect=lambda source, token, output: output.write_bytes(payload)),
                     ):
                         work_preparations(publisher)
                 assert publisher.status()["runs"] == []
@@ -472,7 +472,7 @@ with TemporaryDirectory() as directory:
             else:
                 outcome = OSError() if mode == "release-picker-failed" else None
                 specific = mode.endswith("-specific")
-                with patch("lib.publishing_github._metadata", return_value=listed[0] if specific else listed, side_effect=outcome):
+                with patch("lib.publishing.github._metadata", return_value=listed[0] if specific else listed, side_effect=outcome):
                     print(render_releases(state, _PAGE_STYLE, "web", tag="v2-rc1" if specific else ""))
         elif mode.startswith(("itch-preview", "steam-preview")):
             steam = mode.startswith("steam-preview")
@@ -552,7 +552,7 @@ with TemporaryDirectory() as directory:
                         with publisher.store.transaction() as db:
                             publisher.store.put(db, "runs", {**run, "state": "uploaded", "receipt": "42"})
                     elif mode == "upload-needs-login":
-                        with patch("lib.publishing_worker.executable", return_value="/fake/butler"):
+                        with patch("lib.publishing.worker.executable", return_value="/fake/butler"):
                             work(publisher, queue="dispatch")
             if mode == "upload-review" and selection.get("artifact_id") == "repeated-build":
                 # Preparing the same version reuses its existing snapshot.
@@ -604,7 +604,7 @@ with TemporaryDirectory() as directory:
                         "project_config": web, "receipt": "42",
                         "itch_observation": {"result": "current", "head_build_id": "42", "at": 3}})
             branch_response = {"betas": {"public": {"buildid": 100}, "qa": {"buildid": 200, "reqpassword": True}}}
-            with patch("lib.publishing_steam.request", side_effect=[branch_response, {"builds": [{"buildid": 456}]}, branch_response]), \
+            with patch("lib.publishing.steam.request", side_effect=[branch_response, {"builds": [{"buildid": 456}]}, branch_response]), \
                  patch.object(publisher.store, "new_id", return_value="steam-promotion"):
                 if mode != "steam-beta-start":
                     refresh_branches(publisher, run["id"])

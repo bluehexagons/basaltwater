@@ -16,15 +16,15 @@ import subprocess
 import time
 
 from lib.atomic_io import write_text_atomic
-from lib.publishing import PROVIDERS, Publishing, steam_depots
-from lib.publishing_archive import archive_backed, clear_workspace, stage_archive
-from lib.publishing_auth import credential_paths, environment, executable
-from lib.publishing_github import ReleaseImportError
-from lib.publishing_itch import assigned_build_id, follow_uploaded_build
-from lib.publishing_preparation import allow_separate_preparation_worker, work_preparations
-from lib.publishing_release_storage import RetainedArchiveError
-from lib.publishing_store import PublishingBusy, file_lock, now, private_directory
-from lib.publishing_switches import switch_waiting
+from lib.publishing.workflow import PROVIDERS, Publishing, steam_depots
+from lib.publishing.archive import archive_backed, clear_workspace, stage_archive
+from lib.publishing.auth import credential_paths, environment, executable
+from lib.publishing.github import ReleaseImportError
+from lib.publishing.itch import assigned_build_id, follow_uploaded_build
+from lib.publishing.preparation import allow_separate_preparation_worker, work_preparations
+from lib.publishing.release_storage import RetainedArchiveError
+from lib.publishing.store import PublishingBusy, file_lock, now, private_directory
+from lib.publishing.switches import switch_waiting
 from lib.release_management import validate_release_tag
 
 
@@ -232,11 +232,11 @@ def work(publishing: Publishing, *, queue: str = "all") -> None:
     if queue in {"preparation", "all"}:
         work_preparations(publishing)
     if queue in {"discovery", "all"}:
-        from lib.publishing_discovery import discover
+        from lib.publishing.discovery import discover
 
         discover(publishing)
     if queue in {"runners", "all"}:
-        from lib.publishing_runners import dispatch_waiting
+        from lib.publishing.runners import dispatch_waiting
 
         dispatch_waiting(publishing)
 
@@ -359,7 +359,7 @@ def _dispatch(publishing: Publishing) -> None:
                             failure = "Check authentication, tool installation and configuration"
                             try:
                                 if run["operation"] == "promote-beta":
-                                    from lib.publishing_steam import beta_branch
+                                    from lib.publishing.steam import beta_branch
 
                                     beta_branch(publishing.store.get(db, "releases", run["release"])["branch"])
                                     command = []
@@ -400,7 +400,7 @@ def _dispatch(publishing: Publishing) -> None:
                             publishing.store.put(db, "runs", run)
                         try:
                             if run["operation"] == "promote-beta":
-                                from lib.publishing_steam import execute_beta
+                                from lib.publishing.steam import execute_beta
 
                                 outcome = execute_beta(publishing, run)
                             else:

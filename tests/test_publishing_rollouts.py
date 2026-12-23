@@ -7,17 +7,17 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
-from lib.publishing import Publishing
-from lib.publishing_artifacts import complete_record
-from lib.publishing_auth import credential_paths
-from lib.publishing_preparation import queue_preparation, work_preparations
-from lib.publishing_rollouts import (
+from lib.publishing.workflow import Publishing
+from lib.publishing.artifacts import complete_record
+from lib.publishing.auth import credential_paths
+from lib.publishing.preparation import queue_preparation, work_preparations
+from lib.publishing.rollouts import (
     RolloutError, approve_rollout, confirm_previous, confirm_steam, import_github_group, link_github_destination, project_organization,
     ready_uploads, retry_rollout_preparation,
     review_token, rollout_complete, rollout_details, save_group, save_track, start_rollout, steam_ready,
 )
-from lib.publishing_store import digest
-from lib.publishing_worker import work
+from lib.publishing.store import digest
+from lib.publishing.worker import work
 
 
 class RolloutTests(unittest.TestCase):
@@ -219,9 +219,9 @@ class RolloutTests(unittest.TestCase):
         identity.write_text("disposable test credential")
         identity.chmod(0o600)
         with (
-            patch("lib.publishing_worker.os.geteuid", return_value=1000),
-            patch("lib.publishing_worker.executable", return_value="/fixture/butler"),
-            patch("lib.publishing_worker.execute", return_value={"state": "uploaded", "receipt": "44"}) as execute,
+            patch("lib.publishing.worker.os.geteuid", return_value=1000),
+            patch("lib.publishing.worker.executable", return_value="/fixture/butler"),
+            patch("lib.publishing.worker.execute", return_value={"state": "uploaded", "receipt": "44"}) as execute,
         ):
             work(self.manager, queue="dispatch")
         self.assertEqual(execute.call_count, 2)
@@ -275,7 +275,7 @@ class RolloutTests(unittest.TestCase):
             self.manager.save_project(key, "", provider, target,
                                       github_repository="studio/game", github_asset=asset,
                                       **({"depot": "124", "username": "operator"} if key == "steam" else {}))
-        with patch("lib.publishing_preparation.resolve_release", side_effect=ValueError("Fixture download omitted")) as resolve:
+        with patch("lib.publishing.preparation.resolve_release", side_effect=ValueError("Fixture download omitted")) as resolve:
             self.start()
             work_preparations(self.manager)
         self.assertEqual({(args[1], args[2], args[3]) for args, _ in resolve.call_args_list},

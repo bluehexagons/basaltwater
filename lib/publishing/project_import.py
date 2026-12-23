@@ -14,9 +14,9 @@ from urllib.parse import urlsplit
 from lib.atomic_io import parse_json
 from lib.git_credentials import MANAGED_GIT_CONFIG, MANAGED_GIT_CREDENTIALS, MANAGED_GIT_RELATIVE_DIR
 from lib.gogs_repository import normalize_repository_url
-from lib.publishing import Publishing, target
-from lib.publishing_auth import butler_api_key, credential_paths, environment
-from lib.publishing_store import file_lock, private_directory, private_file, safe_text
+from lib.publishing.workflow import Publishing, target
+from lib.publishing.auth import butler_api_key, credential_paths, environment
+from lib.publishing.store import file_lock, private_directory, private_file, safe_text
 from lib.streamed_process import run_captured
 from lib.validation import validate_github_runner_repository
 

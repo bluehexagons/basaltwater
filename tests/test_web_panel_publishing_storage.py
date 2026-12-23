@@ -8,9 +8,9 @@ import unittest
 from unittest.mock import patch
 
 from common.service_tools.web_panel_service import WebPanelHandler
-from lib.publishing_artifacts import complete_record
-from lib.publishing_release_storage import clean_release_archives
-from lib.publishing_storage_plan import inventory, plan, remove_selected, StoragePlanError
+from lib.publishing.artifacts import complete_record
+from lib.publishing.release_storage import clean_release_archives
+from lib.publishing.storage_plan import inventory, plan, remove_selected, StoragePlanError
 from tests import test_web_panel_publishing as panel
 
 

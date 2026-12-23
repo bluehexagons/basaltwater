@@ -106,11 +106,11 @@ from common.service_tools import web_panel_publishing_git as publishing_git
 from common.service_tools import web_panel_publishing_github as publishing_github
 from common.service_tools import web_panel_publishing_workflow as publishing_workflow
 from common.service_tools import web_panel_publishing_navigation as publishing_navigation
-from lib.publishing import MAX_STEAM_DEPOTS, Publishing
-from lib.publishing_rollouts import MAX_ITCH_CHANNELS, RolloutError, github_group, rollout_details
-from lib.publishing_auth import PublishingAuth
-from lib.publishing_build_status import PublishingBuildStatus
-from lib.publishing_store import identifier
+from lib.publishing.workflow import MAX_STEAM_DEPOTS, Publishing
+from lib.publishing.rollouts import MAX_ITCH_CHANNELS, RolloutError, github_group, rollout_details
+from lib.publishing.auth import PublishingAuth
+from lib.publishing.build_status import PublishingBuildStatus
+from lib.publishing.store import identifier
 from common.service_tools.web_panel_maintenance import (
     inbox_action, maintenance_action, render_inbox, render_maintenance,
 )

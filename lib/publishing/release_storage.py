@@ -9,8 +9,8 @@ from pathlib import Path
 import shutil
 import stat
 
-from lib.publishing_github import ReleaseImportError
-from lib.publishing_store import PublishingStore, identifier, now, private_directory
+from lib.publishing.github import ReleaseImportError
+from lib.publishing.store import PublishingStore, identifier, now, private_directory
 from lib.setup_directories import directory_fd
 from lib.validation import validate_filesystem_path
 
@@ -36,7 +36,7 @@ def release_mount(value: str) -> str:
 
 @contextmanager
 def archive_mount_directory(mount: str):
-    from lib.publishing_handoff import mount_id
+    from lib.publishing.handoff import mount_id
 
     root = Path(release_mount(mount))
     with ExitStack() as descriptors:
@@ -53,7 +53,7 @@ def archive_mount_directory(mount: str):
 
 @contextmanager
 def release_storage(mount: str, *, create: bool = False, missing_ok: bool = False):
-    from lib.publishing_handoff import mount_id
+    from lib.publishing.handoff import mount_id
 
     try:
         with archive_mount_directory(mount) as (root_fd, current_mount):
