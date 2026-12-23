@@ -108,6 +108,11 @@ Applications are hosted below the `/sites/USERNAME/NAME/` prefix. Use relative
 asset and data URLs or configure the build tool with that base; root-relative
 paths such as `/assets/app.js` resolve outside the publication.
 
+As on a deployed site, `/about` finds `about.html` or `about.htm`, and missing
+pages use the publication's own `404.html` or `404.htm`. Root-relative links in
+that page work after deployment but leave the publication here. Client-route
+fallback (`spa`) applies only to deployed sites.
+
 Specify the name, project, or output when detection is not sufficient:
 
 ```bash

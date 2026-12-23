@@ -14,7 +14,7 @@ import shutil
 import stat
 import tempfile
 import time
-from typing import Optional, Sequence
+from typing import NamedTuple, Optional, Sequence
 
 from lib.types import Deployments, StrList, PathPair
 from lib.atomic_io import fsync_tree, remove_file_durable, write_bytes_atomic, write_json_atomic
@@ -30,6 +30,14 @@ NGINX_SITES_AVAILABLE_DIR = "/etc/nginx/sites-available"
 NGINX_SITES_ENABLED_DIR = "/etc/nginx/sites-enabled"
 PRESERVED_SITE_PREFIXES = ("antistatic_", "gogs_", "webhook_")
 GENERATED_CONFIG_MARKER = "# Managed by basaltwater deployment nginx generator"
+_HSTS = "max-age=63072000; includeSubDomains"
+_IMMUTABLE = "public, max-age=31536000, immutable"
+# Debian's list omits both. Browsers refuse module scripts without a JavaScript type.
+_MIME_TYPES = """    include /etc/nginx/mime.types;
+    types {
+        application/javascript mjs;
+        application/manifest+json webmanifest;
+    }"""
 
 
 class NginxPauseRecoveryRequired(RuntimeError):
@@ -389,26 +397,45 @@ def generate_self_signed_cert(
     return (cert_file, key_file)
 
 
-def _make_cache_maps(domain_slug: str) -> tuple[str, str, str]:
-    """Let assets revalidate across releases, including fixed-name JS and sprites."""
+class _StaticVariables(NamedTuple):
+    """Per-site Nginx variables shared by every static location."""
+
+    cache_control: str
+    hsts: str
+    spa_entry: str
+
+
+def _make_static_maps(domain_slug: str) -> tuple[str, _StaticVariables]:
+    """Define cache, HSTS and SPA fallback behavior for one site's static files."""
     # Keep identifiers valid and short enough for Nginx's default hash buckets.
     # Hash the original slug so replacing punctuation cannot alias site names.
-    domain_slug = hashlib.sha256(domain_slug.encode("utf-8")).hexdigest()[:16]
-    expires_var = f"$assets_expires_{domain_slug}"
-    cc_var = f"$assets_cc_{domain_slug}"
-    
+    token = hashlib.sha256(domain_slug.encode("utf-8")).hexdigest()[:16]
+    names = _StaticVariables(f"$assets_cc_{token}", f"$static_hsts_{token}", f"$spa_entry_{token}")
+
+    # Pages and fixed-name assets revalidate so a release is visible at once.
+    # Only names that change with their content are kept without asking again:
+    # framework build directories, and hex digests of eight or more characters
+    # containing both letters and digits (which excludes dates and most words).
+    # A missing script or style must stay a 404. Answering it with the SPA page
+    # makes browsers report a MIME error after a release removes old chunks.
     maps = fr"""
-map $uri {expires_var} {{
-    default                    off;
-    ~*\.(jpg|jpeg|png|gif|webp|svg|ico|mp4|webm|ogg|mov|avi|flv|wmv|woff|woff2|ttf|eot|otf|css|js|pdf|txt|xml|json)$  -1;
+map $uri {names.cache_control} {{
+    default "no-cache";
+    "~/(?:_astro|_nuxt|_next/static|_app/immutable)/" "{_IMMUTABLE}";
+    "~*[.-](?=[a-f]*[0-9])(?=[0-9]*[a-f])[0-9a-f]{{8,64}}(?:\.chunk)?\.(?:js|mjs|css|woff2?|png|jpe?g|gif|webp|avif|svg)$" "{_IMMUTABLE}";
 }}
 
-map $uri {cc_var} {{
-    default                    "";
-    ~*\.(jpg|jpeg|png|gif|webp|svg|ico|mp4|webm|ogg|mov|avi|flv|wmv|woff|woff2|ttf|eot|otf|css|js|pdf|txt|xml|json)$  "public, must-revalidate";
+map $scheme {names.hsts} {{
+    default "";
+    https "{_HSTS}";
+}}
+
+map $uri {names.spa_entry} {{
+    default index.html;
+    "~*\.(?:js|mjs|css|map|wasm|woff2?|ttf|otf)$" .missing-asset;
 }}
 """
-    return maps, expires_var, cc_var
+    return maps, names
 
 
 def _make_proxy_location(path: str, port: int, comment: str, enable_websocket: bool = False,
@@ -485,8 +512,8 @@ map "$realip_remote_addr:$http_x_forwarded_proto" {variable} {{
 
 
 def _make_static_location(path: str, serve_path: str, index_file: str, try_files: str, comment: str,
-                         expires_var: Optional[str] = None, cc_var: Optional[str] = None) -> str:
-    """Generate a static file serving location block."""
+                         variables: _StaticVariables, not_found_name: str) -> str:
+    """Serve static files, using the site's own 404.html or 404.htm when it has one."""
     directive = "root" if path == "/" else "alias"
     prefix = "/" if path == "/" else path.rstrip("/") + "/"
     directory = serve_path.rstrip("/") + "/"
@@ -495,26 +522,34 @@ def _make_static_location(path: str, serve_path: str, index_file: str, try_files
     }}
 
 """
-    
-    content = [
-        f"        {directive} {directory};",
-        f"        index {index_file};",
-        "        autoindex off;",
-        "        disable_symlinks on;",
-        "        charset utf-8;",
-        f"        try_files {try_files};"
-    ]
+    # One add_header hides every inherited one, so repeat the baseline here.
+    headers = f"""        add_header X-Content-Type-Options "nosniff" always;
+        add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+        add_header Strict-Transport-Security {variables.hsts} always;"""
 
-    if expires_var:
-        content.append(f"        expires {expires_var};")
-    if cc_var:
-        content.append(f"        add_header Cache-Control {cc_var};")
-
-    body = "\n".join(content)
-    
+    # Named locations accept root but not alias; root suits subpaths too because
+    # the 404 filename is resolved without the site's URL prefix.
     return redirect + f"""    {comment}
     location {prefix} {{
-{body}
+        {directive} {directory};
+        index {index_file};
+        autoindex off;
+        disable_symlinks on;
+        charset utf-8;
+        try_files {try_files};
+        error_page 404 {not_found_name};
+        add_header Cache-Control {variables.cache_control};
+{headers}
+    }}
+
+    location {not_found_name} {{
+        internal;
+        root {directory};
+        disable_symlinks on;
+        charset utf-8;
+        try_files /404.html /404.htm =404;
+        add_header Cache-Control "no-cache" always;
+{headers}
     }}"""
 
 
@@ -555,7 +590,7 @@ def _make_godot_location(path: str, serve_path: str) -> str:
         add_header Cache-Control "no-cache" always;
         add_header Cross-Origin-Opener-Policy "same-origin" always;
         add_header Cross-Origin-Embedder-Policy "require-corp" always;
-        add_header Strict-Transport-Security "max-age=63072000; includeSubDomains" always;
+        add_header Strict-Transport-Security "{_HSTS}" always;
     }}"""
 
 
@@ -577,11 +612,11 @@ def generate_merged_nginx_config(
     redirect_policy = '\n    absolute_redirect off;' if not enable_https_redirect else ''
     
     domain_slug = _config_name_for_domain(domain)
-    cache_maps, expires_var, cc_var = _make_cache_maps(domain_slug)
+    maps, static_variables = _make_static_maps(domain_slug)
     forwarded_proto = "$scheme"
     if not enable_https_redirect:
         proto_map, forwarded_proto = _make_tunnel_proto_map(domain_slug)
-        cache_maps += proto_map
+        maps += proto_map
     enable_path_redirect = enable_https_redirect
     
     sorted_deployments = sorted(deployments, key=lambda d: len(d['path']), reverse=True)
@@ -592,7 +627,7 @@ def generate_merged_nginx_config(
         root /var/www/letsencrypt;
     }""")
     
-    for dep in sorted_deployments:
+    for index, dep in enumerate(sorted_deployments):
         path = dep['path']
         validate_nginx_path(path)
         location_path = path.rstrip('/') if path != '/' else '/'
@@ -623,18 +658,17 @@ def generate_merged_nginx_config(
             if project_type == 'node' or (
                 project_type == 'static' and dep.get('spa') is True
             ):
-                 # Assume SPA
-                 if location_path == '/':
-                     try_files = "$uri $uri.html $uri/ /index.html"
-                 else:
-                     try_files = f"$uri $uri.html $uri/ {location_path}/index.html"
+                # Client-side routes load the entry page; missing code stays a 404.
+                prefix = "/" if location_path == "/" else f"{location_path}/"
+                try_files = f"$uri $uri.html $uri/ {prefix}{static_variables.spa_entry} =404"
             
             locations.append(_make_static_location(
                 location_path, serve_path, index_file, try_files, f"# Static site for {path}",
-                expires_var=expires_var, cc_var=cc_var
+                static_variables, f"@not_found_{index}",
             ))
 
-    locations.append("""    location ~ /\\. {
+    # Hidden files stay private, except the public /.well-known/ namespace.
+    locations.append("""    location ~ "/\\.(?!well-known/)" {
         deny all;
         access_log off;
         log_not_found off;
@@ -656,6 +690,7 @@ def generate_merged_nginx_config(
     listen [::]:80{default_server};
 
     {server_name_directive}{symlink_policy}{redirect_policy}
+{_MIME_TYPES}
 {http_content}
 }}
 
@@ -665,6 +700,7 @@ server {{
     http2 on;
 
     {server_name_directive}{symlink_policy}
+{_MIME_TYPES}
 
     ssl_certificate {cert_file};
     ssl_certificate_key {key_file};
@@ -672,13 +708,13 @@ server {{
     ssl_prefer_server_ciphers on;
     ssl_ciphers {SSL_CIPHERS};
 
-    add_header Strict-Transport-Security "max-age=63072000; includeSubDomains" always;
+    add_header Strict-Transport-Security "{_HSTS}" always;
 
 {chr(10).join(locations)}
 }}
 """
     
-    return "\n".join([GENERATED_CONFIG_MARKER, cache_maps, main_config])
+    return "\n".join([GENERATED_CONFIG_MARKER, maps, main_config])
 
 
 def _write_nginx_sites_for_groups(

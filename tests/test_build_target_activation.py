@@ -308,7 +308,7 @@ class TargetReleaseActivationTests(unittest.TestCase):
         self.assertTrue(routes["/api"]["preserve_path"])
         self.assertEqual(self.publish.call_args.kwargs["managed_domains"], {"shop.example"})
         rendered = generate_merged_nginx_config("shop.example", groups["shop.example"], enable_https_redirect=False)
-        self.assertIn("try_files $uri $uri.html $uri/ /index.html;", rendered)
+        self.assertRegex(rendered, r"try_files \$uri \$uri\.html \$uri/ /\$spa_entry_\w+ =404;")
         self.assertIn("location /api/ {", rendered)
         self.assertIn("proxy_pass http://127.0.0.1:8123;", rendered)
         self.assertIn("location /neighbor/ {", rendered)

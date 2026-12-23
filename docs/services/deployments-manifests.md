@@ -152,7 +152,9 @@ to load directly. It defaults to `false`. When enabled, root sites fall back to
 `/index.html`, and a static component mounted at `/dashboard` falls back to
 `/dashboard/index.html`. This option is accepted only on `type: "static"`;
 ordinary static sites keep returning 404 for missing paths, and Godot exports
-always keep their missing-file 404 behavior. Longer sibling routes, such as a
+always keep their missing-file 404 behavior. A missing script, style, source
+map, font or WebAssembly file also stays a 404 with `spa` enabled, so an old
+browser tab does not receive HTML in place of code after a release. Longer sibling routes, such as a
 service mounted at `/v1`, continue to use their own proxy location.
 `build` may be one command,
 an array of commands, or omitted when the checked-in output is ready to serve.
@@ -164,9 +166,34 @@ secrets in a committed manifest.
 Static subpaths redirect to a trailing slash, retain query parameters, and use
 directory-bounded locations so `/guide/` cannot also match `/guide-other`.
 With `--cloudflare`, origin redirects remain relative to preserve public HTTPS.
-Generated asset cache headers require revalidation: fixed JavaScript and image
-filenames must update with each release. Previously cached immutable responses
-may still need a browser reload and Cloudflare cache purge at cutover.
+
+#### Missing pages
+
+Include `404.html` or `404.htm` at the top of `output` to replace the plain
+Nginx error page. No manifest field is needed. Each static component uses its
+own file and keeps the 404 status. The page is served at whatever address was
+requested, so start its links and assets with `/` (or the component's `path`).
+
+#### Addresses, caching and headers
+
+- `/about` serves `about.html` or, without `spa`, `about.htm`.
+- Files under `/.well-known/` are public. Other dotfiles return 403. ACME
+  challenges stay reserved for certificate renewal.
+- Pages and fixed asset names send `Cache-Control: no-cache`: browsers may keep
+  a copy but check it before use, so a release appears at once.
+- Content-addressed files are kept for a year without checking. These are files
+  under `_astro/`, `_nuxt/`, `_next/static/` or `_app/immutable/`, and names
+  with a hexadecimal digest such as `main.3f2a9c1b.js`. Never reuse those names
+  for different content. Other hash styles are safe but revalidate.
+- Responses include `X-Content-Type-Options: nosniff` and
+  `Referrer-Policy: strict-origin-when-cross-origin`. HTTPS served by Nginx also
+  sends HSTS. Behind Cloudflare Tunnel configure HSTS at Cloudflare. Framing is
+  allowed; set a `frame-ancestors` policy at your edge if a site needs one.
+
+Cloudflare can replace these cache rules. Set the zone's **Browser Cache TTL** to
+**Respect Existing Headers**, or browsers may hold replaced styles and scripts
+for that whole period. Responses cached under an older policy may still need a
+browser reload and a Cloudflare cache purge at cutover.
 
 ### Godot web application
 

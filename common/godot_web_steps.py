@@ -475,6 +475,11 @@ def render_nginx_config(
         return 404;
     }'''
 
+    site_headers = """        add_header Cross-Origin-Opener-Policy $site_coop always;
+        add_header Cross-Origin-Embedder-Policy $site_coep always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Cache-Control "no-cache" always;"""
+
     return f"""{_NGINX_MARKER}
 server {{
     listen {GODOT_WEB_HTTPS_PORT} ssl;
@@ -497,6 +502,18 @@ server {{
     gzip_vary on;
     gzip_types application/wasm application/octet-stream;
 
+    # Keep these outside the location: a matching "if" there disables try_files.
+    set $site_coop "";
+    set $site_coep "";
+    set $site_path "";
+    if ($uri ~ "^(/sites/[a-z_][a-z0-9_-]*/[a-z0-9][a-z0-9_-]*)(?:/|$)") {{
+        set $site_path $1;
+    }}
+    if (-f "{GODOT_WEB_ROOT}$site_path/{GODOT_PROFILE_FILE}") {{
+        set $site_coop "same-origin";
+        set $site_coep "require-corp";
+    }}
+
     location = / {{
         try_files /index.html =404;
     }}
@@ -505,21 +522,16 @@ server {{
 
     location /sites/ {{
         autoindex on;
-        set $site_coop "";
-        set $site_coep "";
-        set $site_profile_file "";
-        if ($uri ~ "^/sites/([a-z_][a-z0-9_-]*/[a-z0-9][a-z0-9_-]*)(?:/|$)") {{
-            set $site_profile_file "$document_root/sites/$1/{GODOT_PROFILE_FILE}";
-        }}
-        if (-f $site_profile_file) {{
-            set $site_coop "same-origin";
-            set $site_coep "require-corp";
-        }}
-        try_files $uri $uri/ =404;
-        add_header Cross-Origin-Opener-Policy $site_coop always;
-        add_header Cross-Origin-Embedder-Policy $site_coep always;
-        add_header X-Content-Type-Options "nosniff" always;
-        add_header Cache-Control "no-cache" always;
+        try_files $uri $uri.html $uri.htm $uri/ =404;
+        error_page 404 @site_not_found;
+{site_headers}
+    }}
+
+    # Match deployed static sites, which can supply their own 404 page.
+    location @site_not_found {{
+        internal;
+        try_files $site_path/404.html $site_path/404.htm =404;
+{site_headers}
     }}
 
     location = /basaltwater-ca.crt {{

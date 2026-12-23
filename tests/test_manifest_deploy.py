@@ -568,10 +568,8 @@ class TestNginxIntegration(unittest.TestCase):
                 directives = block.split("}", 1)[0]
                 self.assertIn(serving, directives)
                 self.assertIn("disable_symlinks on;", directives)
-        self.assertIn("try_files $uri $uri.html $uri/ /index.html;", cfg)
-        self.assertIn(
-            "try_files $uri $uri.html $uri/ /dashboard/index.html;", cfg,
-        )
+        for prefix in ("/", "/dashboard/"):
+            self.assertRegex(cfg, rf"try_files \$uri \$uri\.html \$uri/ {prefix}\$spa_entry_\w+ =404;")
         self.assertIn("location /v1/ {", cfg)
         self.assertIn("proxy_pass http://127.0.0.1:8090;", cfg)
         self.assertLess(

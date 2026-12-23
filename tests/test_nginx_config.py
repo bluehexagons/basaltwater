@@ -18,9 +18,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 from lib.nginx_config import (
     certificate_is_usable,
     get_ssl_cert_path,
-    _make_cache_maps,
     _make_proxy_location,
     _make_static_location,
+    _make_static_maps,
     _reconcile_deployment_sites,
     create_nginx_sites_for_groups,
     GENERATED_CONFIG_MARKER,
@@ -143,38 +143,24 @@ class TestCertificateIsUsable(unittest.TestCase):
                 self.assertEqual(mock_run.call_count, 2)
 
 
-class TestMakeCacheMaps(unittest.TestCase):
-    def test_returns_maps_and_vars(self):
-        maps, expires_var, cc_var = _make_cache_maps('example_com')
-        self.assertTrue(expires_var.startswith('$assets_expires_'))
-        self.assertTrue(cc_var.startswith('$assets_cc_'))
-        self.assertIn('map', maps)
-        self.assertIn('css', maps)
-        self.assertIn('js', maps)
-        self.assertNotIn('immutable', maps)
-        self.assertIn('must-revalidate', maps)
-        self.assertNotIn('1y', maps)
-
-    def test_hyphenated_site_uses_valid_variable_identifiers(self):
-        maps, expires_var, cc_var = _make_cache_maps('app-beta_example_com')
-        for variable in (expires_var, cc_var):
-            self.assertRegex(variable, r'^\$[A-Za-z_][A-Za-z0-9_]*$')
-            self.assertIn(f'map $uri {variable} {{', maps)
+class TestMakeStaticMaps(unittest.TestCase):
+    def test_site_names_use_short_valid_variable_identifiers(self):
+        long_slug = '_'.join(('a' * 63, 'b' * 63, 'c' * 63, 'd' * 61))
+        for slug in ('example_com', 'app-beta_example_com', long_slug):
+            with self.subTest(slug=slug):
+                maps, variables = _make_static_maps(slug)
+                self.assertTrue(variables.cache_control.startswith('$assets_cc_'))
+                for variable in variables:
+                    self.assertRegex(variable, r'^\$[A-Za-z_][A-Za-z0-9_]*$')
+                    self.assertLessEqual(len(variable), 40)
+                    self.assertRegex(maps, rf'(?m)^map \$(?:uri|scheme) {re.escape(variable)} {{$')
 
     def test_punctuation_does_not_alias_other_site_names(self):
         variables = [
-            _make_cache_maps(slug)[1:]
+            _make_static_maps(slug)[1]
             for slug in ('a-b_c', 'a_b-c', 'a_b_c', 'a_2d_b_c', 'default')
         ]
         self.assertEqual(len(set(variables)), len(variables))
-
-    def test_long_site_names_use_short_variable_identifiers(self):
-        slug = '_'.join(('a' * 63, 'b' * 63, 'c' * 63, 'd' * 61))
-        maps, expires_var, cc_var = _make_cache_maps(slug)
-        for variable in (expires_var, cc_var):
-            self.assertRegex(variable, r'^\$[A-Za-z_][A-Za-z0-9_]*$')
-            self.assertLessEqual(len(variable), 40)
-            self.assertIn(f'map $uri {variable} {{', maps)
 
 
 class TestMakeProxyLocation(unittest.TestCase):
@@ -205,20 +191,24 @@ class TestMakeProxyLocation(unittest.TestCase):
 
 
 class TestMakeStaticLocation(unittest.TestCase):
+    @staticmethod
+    def render(*args):
+        return _make_static_location(*args, _make_static_maps('example_com')[1], '@not_found_0')
+
     def test_root_static(self):
-        result = _make_static_location('/', '/var/www/html', 'index.html', '$uri =404', '# Static')
+        result = self.render('/', '/var/www/html', 'index.html', '$uri =404', '# Static')
         self.assertIn('root /var/www/html', result)
         self.assertIn('location /', result)
 
     def test_subpath_static(self):
-        result = _make_static_location('/blog', '/var/www/blog/', 'index.html', '$uri =404', '# Blog')
+        result = self.render('/blog', '/var/www/blog/', 'index.html', '$uri =404', '# Blog')
         self.assertIn('alias /var/www/blog/', result)
         self.assertIn('location /blog/ {', result)
         self.assertIn('location = /blog {', result)
         self.assertIn('return 301 /blog/$is_args$args;', result)
 
     def test_subpath_normalizes_location_and_alias_without_matching_siblings(self):
-        result = _make_static_location('/docs/', '/var/www/guide/html', 'index.html index.htm', '$uri =404', '# Guide')
+        result = self.render('/docs/', '/var/www/guide/html', 'index.html index.htm', '$uri =404', '# Guide')
         self.assertIn('location /docs/ {', result)
         self.assertIn('alias /var/www/guide/html/;', result)
         self.assertIn('location = /docs {', result)
@@ -239,13 +229,14 @@ class TestGenerateMergedNginxConfig(unittest.TestCase):
                 config = generate_merged_nginx_config(
                     domain, deployments, enable_https_redirect=redirects,
                 )
-                definitions = re.findall(r'^map \$uri (\$\S+) \{', config, re.MULTILINE)
-                self.assertEqual(len(definitions), 2)
+                definitions = re.findall(r'^map \$(?:uri|scheme) (\$\S+) \{', config, re.MULTILINE)
+                self.assertEqual(len(definitions), 3)
                 for variable in definitions:
                     self.assertRegex(variable, r'^\$[A-Za-z_][A-Za-z0-9_]*$')
-                references = re.findall(r'(?:expires|add_header Cache-Control) (\$\S+);', config)
+                references = re.findall(r'add_header \S+ (\$\S+?)(?: always)?;', config)
                 self.assertGreaterEqual(len(references), 4)
-                self.assertEqual(set(references), set(definitions))
+                self.assertEqual(len(set(references)), 2)
+                self.assertLessEqual(set(references), set(definitions))
                 self.assertIn(f'server_name {domain};', config)
 
     def test_basic_static_config(self):
@@ -277,10 +268,8 @@ class TestGenerateMergedNginxConfig(unittest.TestCase):
         }])
 
         self.assertIn('try_files $uri $uri.html $uri.htm $uri/ =404;', ordinary)
-        self.assertIn('try_files $uri $uri.html $uri/ /index.html;', explicit_spa)
-        self.assertIn(
-            'try_files $uri $uri.html $uri/ /app/index.html;', node,
-        )
+        self.assertRegex(explicit_spa, r'try_files \$uri \$uri\.html \$uri/ /\$spa_entry_\w+ =404;')
+        self.assertRegex(node, r'try_files \$uri \$uri\.html \$uri/ /app/\$spa_entry_\w+ =404;')
 
     def test_godot_static_route_keeps_missing_file_404_behavior(self):
         config = generate_merged_nginx_config('example.com', [{
@@ -352,7 +341,7 @@ class TestGenerateMergedNginxConfig(unittest.TestCase):
                     'example.com', deployments, enable_https_redirect=redirects,
                 )
                 self.assertIn('location ^~ /.well-known/acme-challenge/ {', config)
-                self.assertIn('location ~ /\\. {', config)
+                self.assertIn('location ~ "/\\.(?!well-known/)" {', config)
                 for block in config.split('server {')[1:]:
                     self.assertIn('location ^~ /.well-known/acme-challenge/ {', block)
                     self.assertIn('root /var/www/letsencrypt;', block)
@@ -381,8 +370,7 @@ class TestGenerateMergedNginxConfig(unittest.TestCase):
         config = generate_merged_nginx_config('example.com', deployments)
         self.assertIn('return 301 https://$host$request_uri', config)
         # ACME challenge must remain reachable on plaintext HTTP for renewals.
-        http_block_end = config.find('}', config.find('listen 80'))
-        http_block = config[: http_block_end]
+        http_block = config.split('listen 443 ssl', 1)[0]
         self.assertIn('acme-challenge', http_block)
 
     def test_cloudflare_tunnel_disables_http_https_redirect(self):
@@ -436,10 +424,8 @@ class TestGenerateMergedNginxConfig(unittest.TestCase):
                 self.assertTrue(proxy_locations)
                 self.assertTrue(static_locations)
                 for location in proxy_locations:
-                    self.assertNotIn('expires ', location)
-                    self.assertNotIn('add_header Cache-Control ', location)
+                    self.assertNotIn('add_header ', location)
                 for location in static_locations:
-                    self.assertIn('expires ', location)
                     self.assertIn('add_header Cache-Control ', location)
 
     def test_hsts_header_present(self):
