@@ -12,8 +12,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from lib.build_protocol import DEFAULT_LIMITS, parse_build_request
-from lib.build_source import (
+from lib.builds.protocol import DEFAULT_LIMITS, parse_build_request
+from lib.builds.source import (
     MAGIC,
     MAX_PROJECT_NPM_CONFIG_BYTES,
     SourceLimits,
@@ -473,7 +473,7 @@ class BuildSourceTest(unittest.TestCase):
                 return b"#" * size
             return original_read(descriptor, size)
 
-        with patch("lib.build_source.os.read", side_effect=growing_read):
+        with patch("lib.builds.source.os.read", side_effect=growing_read):
             with self.assertRaisesRegex(ValueError, "byte limit"):
                 self.create()
         self.assertEqual(npm_reads, [MAX_PROJECT_NPM_CONFIG_BYTES + 1])
@@ -481,7 +481,7 @@ class BuildSourceTest(unittest.TestCase):
 
     def test_committed_npm_bytes_are_validated_independently_of_worktree_checks(self):
         self.prepare_npm_config(b"_authToken=secret-canary\n")
-        with patch("lib.build_source._check_clean_repository"), self.assertRaisesRegex(
+        with patch("lib.builds.source._check_clean_repository"), self.assertRaisesRegex(
             ValueError, "unsafe project configuration",
         ):
             self.create()

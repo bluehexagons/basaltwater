@@ -12,7 +12,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from lib import build_storage_maintenance, managed_storage, storage_pressure
+from lib import managed_storage, storage_pressure
+from lib.builds import storage_maintenance as build_storage_maintenance
 from lib.deployment import DeploymentOrchestrator
 from lib.maintenance_defaults import build_node_restore_marker
 
@@ -42,7 +43,7 @@ class BuildRuntimeCleanupTests(unittest.TestCase):
         config = self.directory / "target.json"
         config.touch()
         self.enterContext(patch("common.service_tools.build_target.DEFAULT_CONFIG", str(config)))
-        self.lease = self.enterContext(patch("lib.build_target_maintenance.target_maintenance", side_effect=nullcontext))
+        self.lease = self.enterContext(patch("lib.builds.target_maintenance.target_maintenance", side_effect=nullcontext))
         self.verify = self.enterContext(patch.object(build_storage_maintenance, "converted_build_accounts",
                                                      return_value={"build-converted", "build-custom"}))
         self.enterContext(patch.object(managed_storage, "BUILD_HOMES", str(self.directory)))
@@ -105,11 +106,11 @@ class ConversionProofTests(unittest.TestCase):
                                  max_records=32, max_bytes=10,
                                  policy={"applications": {"web": {"deployment_root": release_root, "project": "site"}}})
             metadata = json.dumps({"git_url": "https://basaltwater.invalid/site.git", "commit_hash": "a" * 40}).encode()
-            with patch("lib.build_conversion._load", return_value=snapshot), \
+            with patch("lib.builds.conversion._load", return_value=snapshot), \
                  patch("common.service_tools.build_target.load_config", return_value=configuration), \
-                 patch("lib.build_target_artifacts.BuildTargetArtifactStore"), \
-                 patch("lib.build_target_activation.TargetReleaseActivator") as activator, \
-                 patch("lib.build_target_maintenance.read_protected", return_value=metadata) as read:
+                 patch("lib.builds.target_artifacts.BuildTargetArtifactStore"), \
+                 patch("lib.builds.target_activation.TargetReleaseActivator") as activator, \
+                 patch("lib.builds.target_maintenance.read_protected", return_value=metadata) as read:
                 activator.return_value._load.return_value = {"applications": {"web": record}}
                 self.assertEqual(build_storage_maintenance.converted_build_accounts(), {"build-site"})
                 check = activator.return_value.check_expected_releases

@@ -1,6 +1,6 @@
 # Shared build source snapshots
 
-`lib.build_source` freezes a clean tracked Git commit for a shared build. It
+`lib.builds.source` freezes a clean tracked Git commit for a shared build. It
 does not select a worker, connect over SSH, read build configuration, or admit a
 job. The controller uses the returned source identity in the
 [`build_protocol` request](build-contracts.md#build-requests).
@@ -59,7 +59,7 @@ from the verified bundle under its unprivileged build UID; extraction itself
 never runs Git or interprets Git metadata as configuration. The caller must
 securely hand ownership/access for the published directory and bundle to that
 UID; this API does not change ownership.
-`lib.build_git.prepare_history()` performs that unprivileged materialization
+`lib.builds.git.prepare_history()` performs that unprivileged materialization
 inside the supervised service: local unbundle, pinned HEAD and tag installation,
 index reset, then a clean-tree check. It does not fetch or run checkout hooks.
 Version commands can inspect the retained commits and tags without historical

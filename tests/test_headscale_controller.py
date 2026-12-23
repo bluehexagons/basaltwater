@@ -33,7 +33,7 @@ class ControllerTests(unittest.TestCase):
         self.stack.enter_context(redirect_stdout(io.StringIO()))
         self.load = self.stack.enter_context(patch("basaltwater.load_setup_command", return_value=self.cached))
         self.stack.enter_context(patch("basaltwater.prompt_for_missing_passwords"))
-        self.enroll = self.stack.enter_context(patch("lib.build_enrollment_cli.prepare_cli_build_enrollments"))
+        self.enroll = self.stack.enter_context(patch("lib.builds.enrollment_cli.prepare_cli_build_enrollments"))
         self.remote = self.stack.enter_context(patch("basaltwater.run_remote_setup", return_value=0))
         self.save = self.stack.enter_context(patch("basaltwater.save_setup_command"))
         self.credentials = self.stack.enter_context(patch("basaltwater.store_cli_credentials"))

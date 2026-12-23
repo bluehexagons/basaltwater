@@ -78,7 +78,7 @@ class TestManagedSSHGroupSyntax(unittest.TestCase):
     def test_both_roles_union_and_sequential_migration_do_not_grant_unmigrated_access(self):
         from common import build_host_steps as host, build_target_steps as target
         from common import build_ssh_admission as admission
-        from lib.build_protocol import encode_document
+        from lib.builds.protocol import encode_document
 
         host_name, target_name = host._transport_username("alice"), target._username("alice")
         host_content = admission_content("build-host", [host_name])
@@ -738,7 +738,7 @@ class TestBuildHostSSHRecovery(unittest.TestCase):
             self.assertEqual(self.path.read_bytes(), before)
 
     def test_modified_missing_or_proposed_admission_fails_closed(self):
-        from lib.build_protocol import encode_document
+        from lib.builds.protocol import encode_document
 
         self.host.configure_build_host(self.config)
         self.config.build_host_enrollment = self.enrollment(("alice", "bob"))
@@ -764,7 +764,7 @@ class TestBuildHostSSHRecovery(unittest.TestCase):
 
     def test_malformed_peer_marker_and_unsafe_policy_still_reject(self):
         from common import build_target_steps as target
-        from lib.build_protocol import encode_document
+        from lib.builds.protocol import encode_document
 
         self.interrupt_tools()
         peer = self.fixture.base / "peer-marker"
@@ -792,7 +792,7 @@ class TestBuildHostSSHRecovery(unittest.TestCase):
                 self.path.chmod(0o600)
 
     def test_malformed_host_marker_and_admission_transition_cannot_defer(self):
-        from lib.build_protocol import encode_document
+        from lib.builds.protocol import encode_document
 
         self.interrupt_tools()
         marker = self.marker()

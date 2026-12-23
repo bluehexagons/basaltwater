@@ -4,15 +4,15 @@ from __future__ import annotations
 
 import unittest
 
-from lib.build_host_policy import (
+from lib.builds.host_policy import (
     MAX_PRINCIPALS,
     MAX_PROJECTS_PER_PRINCIPAL,
     authorize_build_request,
     capabilities_for_principal,
     parse_build_host_policy,
 )
-from lib.build_manifest import DEBIAN_PLATFORM
-from lib.build_protocol import DEFAULT_LIMITS
+from lib.builds.manifest import DEBIAN_PLATFORM
+from lib.builds.protocol import DEFAULT_LIMITS
 
 
 def grant(*, runtimes: list[str] | None = None,

@@ -19,12 +19,12 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from lib import build_runner_lease as runner
-from lib import build_nested
-from lib.build_client import BuildHostClient
-from lib.build_host_service import BuildHostService
-from lib.build_jobs import BuildJobStore
-from lib.build_protocol import encode_document, request_digest
+from lib.builds import runner_lease as runner
+from lib.builds import nested as build_nested
+from lib.builds.client import BuildHostClient
+from lib.builds.host_service import BuildHostService
+from lib.builds.jobs import BuildJobStore
+from lib.builds.protocol import encode_document, request_digest
 from tests.test_build_host_service import build_policy, build_request, header
 from tests.test_build_client import build_request as client_request
 
@@ -301,7 +301,7 @@ class KernelHandoffTests(unittest.TestCase):
         self.enterContext(patch.object(runner, "_peer", return_value=(os.getpid(), 0, 0)))
         self.enterContext(patch.object(runner.os, "geteuid", return_value=0))
         self.enterContext(patch.object(runner.pwd, "getpwnam", return_value=SimpleNamespace(pw_uid=0)))
-        self.enterContext(patch("lib.build_coordinator.open_slot", side_effect=lambda: os.open(self.path, os.O_RDWR)))
+        self.enterContext(patch("lib.builds.coordinator.open_slot", side_effect=lambda: os.open(self.path, os.O_RDWR)))
         self.broker = runner.GuardianBroker(self.lock, self.parent, self.worker.pid)
         self.stop = threading.Event()
         self.errors = []

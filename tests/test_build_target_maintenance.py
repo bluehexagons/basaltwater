@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from lib import build_target_maintenance as maintenance
+from lib.builds import target_maintenance as maintenance
 
 
 @contextmanager

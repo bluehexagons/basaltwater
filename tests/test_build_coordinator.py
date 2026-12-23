@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from lib import build_coordinator as coordinator
+from lib.builds import coordinator
 from lib.setup_directories import directory_fd
 
 
@@ -135,8 +135,8 @@ class CoordinatorTests(unittest.TestCase):
         scratch.mkdir(mode=0o700)
         roots = {"scratch": str(scratch), "state": str(self.root / "state")}
         with patch("common.service_tools.build_host.load_config", return_value={"roots": roots}), \
-             patch("lib.build_jobs.BuildJobStore") as jobs, \
-             patch("lib.build_worker._private_root") as private, \
+             patch("lib.builds.jobs.BuildJobStore") as jobs, \
+             patch("lib.builds.worker._private_root") as private, \
              directory_fd(str(scratch)) as descriptor:
             store = jobs.return_value
             store.worker.side_effect = nullcontext

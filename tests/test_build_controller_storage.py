@@ -5,8 +5,8 @@ from __future__ import annotations
 import unittest
 from unittest.mock import patch
 
-from lib import build_controller_storage as storage
-from lib.build_setup_history import maintain_completed_setup
+from lib.builds import controller_storage as storage
+from lib.builds.setup_history import maintain_completed_setup
 from tests import test_build_setup_history as history_tests
 
 

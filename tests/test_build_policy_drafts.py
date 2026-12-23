@@ -16,9 +16,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from lib.build_setup_sources import PreparedSource
-from lib import build_enrollment, build_enrollment_cli
-from lib.build_setup_sources import _plans
+from lib.builds.setup_sources import PreparedSource
+from lib.builds import enrollment as build_enrollment, enrollment_cli as build_enrollment_cli
+from lib.builds.setup_sources import _plans
 from lib.config import SetupConfig
 from lib.deployment import DeploymentOrchestrator
 from lib.manifest_serving import runtime_from_component

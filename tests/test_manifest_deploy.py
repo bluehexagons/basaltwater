@@ -26,8 +26,8 @@ from unittest.mock import MagicMock, mock_open, patch
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
 from lib.deployment import DeploymentOrchestrator
-from lib.build_artifacts import create_artifact, unpack_artifact
-from lib.build_protocol import DEFAULT_LIMITS, request_digest
+from lib.builds.artifacts import create_artifact, unpack_artifact
+from lib.builds.protocol import DEFAULT_LIMITS, request_digest
 from lib.local_http import open_loopback
 from lib.nginx_config import generate_merged_nginx_config
 from lib.operation_state import OperationStateError, OperationStateStore

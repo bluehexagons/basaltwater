@@ -8,7 +8,7 @@ import re
 import stat
 from typing import Iterator
 
-from lib.build_protocol import decode_document
+from lib.builds.protocol import decode_document
 from lib.validation import validate_filesystem_path, validate_no_control_characters
 
 

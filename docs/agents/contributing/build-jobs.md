@@ -1,6 +1,6 @@
 # Durable on-demand build jobs
 
-`lib.build_jobs.BuildJobStore` is the local durable queue and single worker
+`lib.builds.jobs.BuildJobStore` is the local durable queue and single worker
 lease for on-demand build requests. It stores build intent independently of a
 transport connection so a caller can recover a lost response by querying or
 resubmitting the same request ID. It does not provide SSH, setup integration,
@@ -55,7 +55,7 @@ with store.worker() as lease:
 ```
 
 `submit(request, *, owner)` parses the complete version-1 build request using
-`lib.build_protocol`, computes its canonical request digest, and durably saves
+`lib.builds.protocol`, computes its canonical request digest, and durably saves
 it before returning the public receipt. A globally unique request ID is bound
 to that owner and digest for the lifetime of the store. The same owner and
 identical request replay the same record, including after a lost reply or a

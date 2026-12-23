@@ -344,7 +344,7 @@ import sys
 
 source = "/opt/basaltwater"
 sys.path.insert(0, source)
-from lib.build_coordinator import maintenance
+from lib.builds.coordinator import maintenance
 from lib.project_build_tools import BUILD_NODE_HOME, BUILD_NVM_DIR
 
 with maintenance():
@@ -429,7 +429,7 @@ Use those original absolute paths, including after an archive rename.
 Run from the controller checkout, without sudo, as the owner of that workspace:
 
 ```bash
-python3 -B -m lib.build_setup_history \
+python3 -B -m lib.builds.setup_history \
   --journal /absolute/workspace/build-setups/HOST-HASH/setup.json \
   --attempt ATTEMPT_ID
 ```
@@ -437,7 +437,7 @@ python3 -B -m lib.build_setup_history \
 Review the identities and copy the returned revision into a separate request:
 
 ```bash
-python3 -B -m lib.build_setup_history \
+python3 -B -m lib.builds.setup_history \
   --journal /absolute/workspace/build-setups/HOST-HASH/setup.json \
   --attempt ATTEMPT_ID --archive --expected-revision SHA256
 ```
@@ -457,10 +457,10 @@ Run as the workspace owner using the original journal and attempt ID, before
 or after archival:
 
 ```bash
-python3 -B -m lib.build_controller_storage \
+python3 -B -m lib.builds.controller_storage \
   --journal /absolute/workspace/build-setups/HOST-HASH/setup.json \
   --attempt ATTEMPT_ID
-python3 -B -m lib.build_controller_storage \
+python3 -B -m lib.builds.controller_storage \
   --journal /absolute/workspace/build-setups/HOST-HASH/setup.json \
   --attempt ATTEMPT_ID --apply --expected-revision SHA256
 ```
@@ -501,7 +501,7 @@ For an unfinished controller setup, inspection is separate from completed-histor
 archival:
 
 ```bash
-python3 -B -m lib.build_setup_recovery \
+python3 -B -m lib.builds.setup_recovery \
   --journal /absolute/workspace/build-setups/HOST-HASH/setup.json
 ```
 

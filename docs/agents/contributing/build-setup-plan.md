@@ -1,7 +1,7 @@
 # Pure controller delivery planning
 
-`lib.build_setup_plan.prepare_delivery_plan()` converts one caller-pinned
-`Manifest` and source identity into a `lib.build_delivery.DeliveryPlan`. It is
+`lib.builds.setup_plan.prepare_delivery_plan()` converts one caller-pinned
+`Manifest` and source identity into a `lib.builds.delivery.DeliveryPlan`. It is
 called by the [public `--build-on` controller](build-setup.md).
 The controller owns source preparation, saved selection,
 authenticated clients, durable delivery and recovery.

@@ -15,8 +15,8 @@ import sys
 import unittest
 from unittest.mock import patch
 
-from lib import build_setup_history as history
-from lib.build_protocol import encode_document
+from lib.builds import setup_history as history
+from lib.builds.protocol import encode_document
 from lib.concurrency import resource_lock, resource_lock_path
 from lib.operation_state import OperationStateStore
 from tests.test_build_delivery import BuildDeliveryFixture
@@ -260,7 +260,7 @@ class BuildSetupHistoryTests(BuildDeliveryFixture, unittest.TestCase):
         # TMPDIR intentionally cannot redirect a production root lock.
         runner = ("import runpy, sys; import lib.concurrency as concurrency; "
                   "concurrency.ROOT_LOCK_DIRECTORY = sys.argv.pop(1); "
-                  "runpy.run_module('lib.build_setup_history', run_name='__main__')")
+                  "runpy.run_module('lib.builds.setup_history', run_name='__main__')")
         command = [sys.executable, "-B", "-c", runner, str(self.root_locks), "--journal", str(self.journal),
                    "--attempt", self.attempt.name]
         options = {"capture_output": True, "stdin": subprocess.DEVNULL, "timeout": 10,

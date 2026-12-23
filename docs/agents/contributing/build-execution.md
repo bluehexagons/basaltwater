@@ -1,6 +1,6 @@
 # Debian build execution adapter
 
-`lib.build_execution` is the internal systemd adapter used by the
+`lib.builds.execution` is the internal systemd adapter used by the
 [on-demand build worker](build-worker.md), separate from request admission,
 durable job state, source preparation and artifact publication. Managed
 [enrollment](build-host-setup.md) and the [`--build-on` controller](build-setup.md)

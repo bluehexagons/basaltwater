@@ -1,7 +1,7 @@
 # Build request and artifact contracts
 
 The shared build-host implementation starts with two internal interfaces:
-`lib.build_protocol` validates version-1 documents and `lib.build_artifacts`
+`lib.builds.protocol` validates version-1 documents and `lib.builds.artifacts`
 packages and verifies selected outputs. The [target admission store](build-admission.md)
 records deployment intent, and `DeploymentOrchestrator.deploy_prebuilt()` uses the
 existing activation transaction for verified bundles. The [durable job store](build-jobs.md)
@@ -35,7 +35,7 @@ runtime environment values, secret bindings and deployment credentials are
 excluded from this request. Build inputs are visible to build code; never insert
 runtime secrets. Commands are data until an authorized worker executes them
 under its unprivileged identity.
-`lib.build_manifest` selects and revalidates those inputs against the pinned
+`lib.builds.manifest` selects and revalidates those inputs against the pinned
 manifest. Explicit `build_runtimes`, including `[]`, overrides shared source
 marker inference. Otherwise the controller freezes the inferred tools from the
 pinned checkout and the worker repeats that inference on verified source.

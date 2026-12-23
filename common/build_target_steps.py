@@ -16,9 +16,9 @@ from common.build_host_steps import _get_account, _get_group, _public_ed25519_ke
 from common.build_ssh_admission import admission_content
 from common.service_tools import build_target as entrypoint
 from lib.atomic_io import remove_file_durable, write_bytes_atomic
-from lib.build_protocol import decode_document, encode_document
-from lib.build_target_maintenance import read_protected, set_serving, target_lease, trusted_path
-from lib.build_target_policy import MAX_POLICY_BYTES, parse_target_policy
+from lib.builds.protocol import decode_document, encode_document
+from lib.builds.target_maintenance import read_protected, set_serving, target_lease, trusted_path
+from lib.builds.target_policy import MAX_POLICY_BYTES, parse_target_policy
 from lib.maintenance_defaults import APT_LOCK_OPTIONS
 from lib.remote_utils import is_dry_run, is_package_installed, run
 from lib.setup_directories import directory_fd

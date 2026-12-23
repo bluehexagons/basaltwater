@@ -1,6 +1,6 @@
 # Controller remote-build setup
 
-`lib.build_setup.run_build_setup(config, *, apply_setup)` composes a saved
+`lib.builds.setup.run_build_setup(config, *, apply_setup)` composes a saved
 builder, pinned sources, minimal target enrollment, delivery and final artifact
 profile setup. The public `run_remote_setup` selected-builder branch calls it
 under the controller's existing setup-target lock. Without a selected builder,
@@ -14,13 +14,13 @@ invalid target enrollment therefore leave the saved setup and guests untouched.
 Source preparation and live builder/target checks still run at execution; this
 early configuration check does not establish source or host readiness.
 
-`lib.build_enrollment_cli.prepare_cli_build_enrollments()` runs once before
+`lib.builds.enrollment_cli.prepare_cli_build_enrollments()` runs once before
 provisioning, credentials or saved-state changes, after patch merging. Builder
 `--build-project` and initial target `--build-on` without enrollment compile
 pinned sources into existing decoded enrollment fields. `--build-target-auto`
 explicitly regenerates target grants from the merged deployment set. Temporary
 inputs are always removed; saved deployments reuse their enrollment snapshot.
-The CLI and optional draft script share `lib.build_enrollment.generate_enrollments`,
+The CLI and optional draft script share `lib.builds.enrollment.generate_enrollments`,
 the existing source preparation, ordinary root/identity helpers, strict policy
 parsers and delivery planner. Generated flags are controller-only inputs, not
 new target configuration fields. Additive updates preserve unrelated authority
@@ -235,12 +235,12 @@ and final-profile checks.
 
 ## Offline unfinished-setup inspection
 
-`lib.build_setup_recovery.inspect_build_setup_recovery(journal_path) -> dict`
+`lib.builds.setup_recovery.inspect_build_setup_recovery(journal_path) -> dict`
 projects only local metadata for an existing unfinished controller setup. Use a
 canonical absolute `setup.json` path in its original protected host directory:
 
 ```bash
-python3 -B -m lib.build_setup_recovery --journal /absolute/workspace/build-setups/HOST-HASH/setup.json
+python3 -B -m lib.builds.setup_recovery --journal /absolute/workspace/build-setups/HOST-HASH/setup.json
 ```
 
 The `-B` startup flag (or startup `PYTHONDONTWRITEBYTECODE=1`) is required for a

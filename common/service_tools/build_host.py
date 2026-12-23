@@ -73,7 +73,7 @@ def _positive(value: object, maximum: int, label: str, *, minimum: int = 1) -> i
 
 def parse_config(value: object) -> dict:
     """Validate administrator configuration, keeping all paths out of requests."""
-    from lib.build_host_policy import parse_build_host_policy
+    from lib.builds.host_policy import parse_build_host_policy
     from lib.validation import validate_filesystem_path
 
     if not isinstance(value, dict) or set(value) != {
@@ -110,9 +110,9 @@ def parse_config(value: object) -> dict:
 
 def load_config(path: str = DEFAULT_CONFIG) -> dict:
     """Read a private, no-follow root-owned configuration and trusted roots."""
-    from lib.build_host_policy import MAX_POLICY_BYTES
-    from lib.build_protocol import decode_document
-    from lib.build_worker import _private_root
+    from lib.builds.host_policy import MAX_POLICY_BYTES
+    from lib.builds.protocol import decode_document
+    from lib.builds.worker import _private_root
 
     maximum = MAX_POLICY_BYTES + 65536
     with _private_root(os.path.dirname(path)) as (_parent, directory):
@@ -202,7 +202,7 @@ def observe_tools() -> dict[str, str]:
 
 def authorizer(config: dict, *, config_path: str):
     """Re-read policy before each launch and expose only allowed installed tools."""
-    from lib.build_host_policy import authorize_build_request
+    from lib.builds.host_policy import authorize_build_request
 
     def authorize(owner: str, request: dict) -> dict[str, str]:
         current = load_config(config_path)
@@ -236,10 +236,10 @@ def connection_deadline(seconds: int = CONNECTION_SECONDS) -> Iterator[None]:
 
 def run_worker(config: dict, *, config_path: str, once: bool = False) -> None:
     """Keep accepted work independent of any controller's SSH connection."""
-    from lib.build_jobs import BuildJobStore
-    from lib.build_worker import run_next
-    from lib.build_coordinator import CoordinatorBusy, clear_slot, host_slot, mark_slot
-    from lib.build_nested import NestedRequests
+    from lib.builds.jobs import BuildJobStore
+    from lib.builds.worker import run_next
+    from lib.builds.coordinator import CoordinatorBusy, clear_slot, host_slot, mark_slot
+    from lib.builds.nested import NestedRequests
 
     store = BuildJobStore(os.path.join(config["roots"]["state"], "jobs.json"))
     authorize = authorizer(config, config_path=config_path)
@@ -309,10 +309,10 @@ def run_worker(config: dict, *, config_path: str, once: bool = False) -> None:
 
 def serve(config: dict, *, principal: str, config_path: str) -> None:
     """Compose authenticated transport with protected input and job stores."""
-    from lib.build_host_service import BuildHostService
-    from lib.build_inputs import BuildInputStore
-    from lib.build_jobs import BuildJobStore
-    from lib.build_nested import NestedRequests
+    from lib.builds.host_service import BuildHostService
+    from lib.builds.inputs import BuildInputStore
+    from lib.builds.jobs import BuildJobStore
+    from lib.builds.nested import NestedRequests
 
     store = BuildJobStore(os.path.join(config["roots"]["state"], "jobs.json"))
     inputs = BuildInputStore(config["roots"]["inputs"], max_records=config["max_records"],
@@ -328,9 +328,9 @@ def serve(config: dict, *, principal: str, config_path: str) -> None:
 
 
 def _retention_store(config: dict, *, jobs=None):
-    from lib.build_inputs import BuildInputStore
-    from lib.build_jobs import BuildJobStore
-    from lib.build_retention import BuildRetentionStore
+    from lib.builds.inputs import BuildInputStore
+    from lib.builds.jobs import BuildJobStore
+    from lib.builds.retention import BuildRetentionStore
 
     roots = config["roots"]
     return BuildRetentionStore(
@@ -405,7 +405,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.serve:
             serve(config, principal=args.principal, config_path=args.config)
         elif args.inspect_capacity:
-            from lib.build_capacity import inspect_build_capacity
+            from lib.builds.capacity import inspect_build_capacity
 
             options = {} if args.request_id is None else {"request_id": args.request_id}
             try:

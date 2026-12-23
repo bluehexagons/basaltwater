@@ -2220,7 +2220,7 @@ def run_setup_command(args: argparse.Namespace) -> int:
         return 1
 
     try:
-        from lib.build_role_setup import setup_config_with_saved_build_roles
+        from lib.builds.role_setup import setup_config_with_saved_build_roles
         from lib.headscale.config import merge_headscale_settings
 
         cached_config = load_setup_command(_provisioning_cache_target(args.host))
@@ -2316,7 +2316,7 @@ def run_setup_command(args: argparse.Namespace) -> int:
         return 1
 
     try:
-        from lib.build_enrollment_cli import prepare_cli_build_enrollments
+        from lib.builds.enrollment_cli import prepare_cli_build_enrollments
 
         validate_final_selection(config, workspace=getattr(args, "workspace", None))
         prepare_cli_build_enrollments(config, args)
@@ -2731,7 +2731,7 @@ def run_patch_command(args: argparse.Namespace) -> int:
             merged_config.validate_agent_provider_selection()
         if getattr(args, "web_panel_port", None) is WEB_PANEL_DEFAULT_PORT_SENTINEL:
             merged_config.web_panel_port = 443 if merged_config.enable_ssl else 80
-        from lib.build_enrollment_cli import prepare_cli_build_enrollments
+        from lib.builds.enrollment_cli import prepare_cli_build_enrollments
 
         validate_final_selection(merged_config, workspace=getattr(args, "workspace", None))
         prepare_cli_build_enrollments(merged_config, args)

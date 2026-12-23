@@ -18,16 +18,16 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from lib.build_artifacts import MAGIC
-from lib.build_enrollment import DEFAULT_POLICY_LIMITS
-from lib.build_protocol import MAX_DESCRIPTOR_BYTES
-from lib.build_selection import SSHEndpoint
-from lib.build_storage_preflight import (
+from lib.builds.artifacts import MAGIC
+from lib.builds.enrollment import DEFAULT_POLICY_LIMITS
+from lib.builds.protocol import MAX_DESCRIPTOR_BYTES
+from lib.builds.selection import SSHEndpoint
+from lib.builds.storage_preflight import (
     BUILDER_WORKER_STATUS, BUILDER_WORKER_UNIT, INODE_RESERVE, RESERVE, SETUP_FREE_MINIMUM,
     TARGET_CAPACITY, TARGET_RECOVERY, StorageRequest,
     check_observations, preflight_delivery_storage, probe, require_unadmitted_request,
 )
-from lib.build_target_artifacts import BuildTargetArtifactStore
+from lib.builds.target_artifacts import BuildTargetArtifactStore
 
 
 class StoragePreflightTests(unittest.TestCase):
@@ -108,8 +108,8 @@ class StoragePreflightTests(unittest.TestCase):
         selected = SimpleNamespace(endpoint=SimpleNamespace(host="builder.example"))
         config = SimpleNamespace(username="deploy", dry_run=False, build_target_enrollment=dict(policy=dict(applications=dict(
             web=dict(deployment_root="/srv/apps/web")))))
-        with patch("lib.build_storage_preflight.probe", return_value=([], None)) as observe, \
-             patch("lib.build_storage_preflight.os.stat", return_value=SimpleNamespace(st_size=700)):
+        with patch("lib.builds.storage_preflight.probe", return_value=([], None)) as observe, \
+             patch("lib.builds.storage_preflight.os.stat", return_value=SimpleNamespace(st_size=700)):
             preflight_delivery_storage(config, selected, endpoint, [plan, plan])
         reservation = BuildTargetArtifactStore._reservation(1024 + len(MAGIC) + 8 + MAX_DESCRIPTOR_BYTES, 1024)
         target, builder = observe.call_args_list
@@ -152,8 +152,8 @@ class StoragePreflightTests(unittest.TestCase):
                         for index in range(6)}
         config = SimpleNamespace(username="deploy", dry_run=True,
                                  build_target_enrollment=dict(policy=dict(applications=applications)))
-        with patch("lib.build_storage_preflight.probe", side_effect=observe), \
-             patch("lib.build_storage_preflight.os.stat", return_value=SimpleNamespace(st_size=700)):
+        with patch("lib.builds.storage_preflight.probe", side_effect=observe), \
+             patch("lib.builds.storage_preflight.os.stat", return_value=SimpleNamespace(st_size=700)):
             for entries, required, inodes in (
                 (65536, 6272 * 1024**2 + 13 * 65536, 469856),
                 (32768, 4608 * 1024**2 + 12 * 65536, 240480),
@@ -174,7 +174,7 @@ class StoragePreflightTests(unittest.TestCase):
         endpoint = SSHEndpoint("target.example", "unused", "/private/key", "/private/pins", "deploy")
         requests = [StorageRequest("/var/www", 1024, 20), StorageRequest("/var/www")]
         row = dict(self.row("/var/www", free=1), free_inodes=5)
-        with patch("lib.build_storage_preflight.subprocess.run", return_value=SimpleNamespace(
+        with patch("lib.builds.storage_preflight.subprocess.run", return_value=SimpleNamespace(
                 stdout=json.dumps([row]).encode())) as run:
             with self.assertRaisesRegex(ValueError, "target delivery") as refusal:
                 probe(endpoint, requests, phase="target delivery", role="target", setup_user="deploy")
@@ -202,7 +202,7 @@ class StoragePreflightTests(unittest.TestCase):
                    self.row("/var/www", free=1), self.row("/tmp", device=2)]
         enough = [dict(self.row("/srv/app"), mount="/srv"), self.row("/var/www"), initial[2]]
         response = lambda rows: SimpleNamespace(stdout=json.dumps(rows).encode())
-        with patch("lib.build_storage_preflight.subprocess.run", side_effect=[
+        with patch("lib.builds.storage_preflight.subprocess.run", side_effect=[
             response(initial), SimpleNamespace(returncode=0), response(enough),
         ]) as run:
             rows, logical = probe(endpoint, paths, phase="target delivery", role="target", setup_user="deploy", recover=True)
@@ -222,7 +222,7 @@ class StoragePreflightTests(unittest.TestCase):
         endpoint = SSHEndpoint("target.example", "unused", "/private/key", "/private/pins", "deploy")
         paths = [StorageRequest("/var/www", 1024, 20)]
         physical = SimpleNamespace(stdout=json.dumps([self.row("/var/www")]).encode())
-        with patch("lib.build_storage_preflight.subprocess.run", return_value=physical) as run:
+        with patch("lib.builds.storage_preflight.subprocess.run", return_value=physical) as run:
             probe(endpoint, paths, phase="target delivery", role="target", recover=True)
         run.assert_called_once()
 
@@ -232,7 +232,7 @@ class StoragePreflightTests(unittest.TestCase):
         first = SimpleNamespace(stdout=json.dumps([self.row("/var/www", free=1)]).encode())
         second = SimpleNamespace(stdout=json.dumps([self.row("/var/www", free=10)]).encode())
         for status in (os.EX_OK, os.EX_UNAVAILABLE, os.EX_TEMPFAIL):
-            with self.subTest(status=status), patch("lib.build_storage_preflight.subprocess.run", side_effect=[
+            with self.subTest(status=status), patch("lib.builds.storage_preflight.subprocess.run", side_effect=[
                 first, SimpleNamespace(returncode=status), second,
             ]) as run:
                 with self.assertRaisesRegex(ValueError, r"Insufficient storage.*has 10 B"):
@@ -242,7 +242,7 @@ class StoragePreflightTests(unittest.TestCase):
     def test_target_recovery_does_not_proceed_after_unconfirmed_completion(self):
         endpoint = SSHEndpoint("target.example", "unused", "/private/key", "/private/pins", "deploy")
         physical = SimpleNamespace(stdout=json.dumps([self.row("/var/www", free=1)]).encode())
-        with patch("lib.build_storage_preflight.subprocess.run", side_effect=[
+        with patch("lib.builds.storage_preflight.subprocess.run", side_effect=[
             physical, subprocess.TimeoutExpired("private command", 620),
         ]) as run:
             with self.assertRaisesRegex(ValueError, "Could not confirm target storage cleanup finished"):
@@ -279,7 +279,7 @@ class StoragePreflightTests(unittest.TestCase):
              patch("lib.managed_storage.filesystem", side_effect=volumes.__getitem__), \
              patch("lib.managed_storage._cleanup_preflight_pressure") as cleanup, \
              patch("common.service_tools.build_target.load_config", return_value={"roots": {"artifacts": artifact_root}}), \
-             patch("lib.build_storage_maintenance.reclaim_target_for_setup") as reclaim:
+             patch("lib.builds.storage_maintenance.reclaim_target_for_setup") as reclaim:
             with self.assertRaises(SystemExit) as result:
                 exec(compile(TARGET_RECOVERY, "<target-recovery>", "exec"), {})
         self.assertEqual(result.exception.code, os.EX_OK)
@@ -310,8 +310,8 @@ class StoragePreflightTests(unittest.TestCase):
                  patch("lib.managed_storage.storage_lock") as storage_lock, \
                  patch("lib.managed_storage.filesystem", return_value=volume), \
                  patch("common.service_tools.build_target.load_config", return_value={"roots": {"artifacts": root}}), \
-                 patch("lib.build_storage_maintenance.reclaim_target_for_setup", reclaim), \
-                 patch("lib.build_storage_maintenance.maintain_target", return_value={"candidates": []}) as collect:
+                 patch("lib.builds.storage_maintenance.reclaim_target_for_setup", reclaim), \
+                 patch("lib.builds.storage_maintenance.maintain_target", return_value={"candidates": []}) as collect:
                 with self.assertRaises(SystemExit) as result:
                     exec(compile(TARGET_RECOVERY, "<target-recovery>", "exec"), {})
                 self.assertEqual(result.exception.code, os.EX_OK)
@@ -325,7 +325,7 @@ class StoragePreflightTests(unittest.TestCase):
     def test_builder_storage_ssh_failure_reports_endpoint_and_omits_subprocess_data(self):
         endpoint = SSHEndpoint("builder.example", "unused", "/private/key", "/private/pins", "deploy")
         failure = subprocess.CalledProcessError(255, ["private-command"], stderr=b"private-remote-output")
-        with patch("lib.build_storage_preflight.subprocess.run", side_effect=failure), \
+        with patch("lib.builds.storage_preflight.subprocess.run", side_effect=failure), \
              self.assertRaisesRegex(ValueError, r"builder admission on builder\.example over pinned root SSH") as caught:
             probe(endpoint, [StorageRequest("/var/lib/store", inodes=10)], phase="builder admission", role="host")
         self.assertNotIn("private-", str(caught.exception))
@@ -335,8 +335,8 @@ class StoragePreflightTests(unittest.TestCase):
                                enrolled_public_key="selected public key")
         requests = [StorageRequest("/var/lib/store", inodes=10)]
         row = self.row("/var/lib/store")
-        with patch("lib.build_storage_preflight.reuse_strict_root_connection", return_value=nullcontext()) as reuse, \
-             patch("lib.build_storage_preflight.subprocess.run", return_value=SimpleNamespace(
+        with patch("lib.builds.storage_preflight.reuse_strict_root_connection", return_value=nullcontext()) as reuse, \
+             patch("lib.builds.storage_preflight.subprocess.run", return_value=SimpleNamespace(
                  stdout=json.dumps([row]).encode())):
             probe(endpoint, requests, phase="builder admission", role="host")
         reuse.assert_called_once_with(endpoint.host, identity_file=endpoint.identity_file,
@@ -350,7 +350,7 @@ class StoragePreflightTests(unittest.TestCase):
         capacity = {"schema": 1, "inputs": {"byte_headroom": 969 * 1024**2, "slot_headroom": 113,
                                             "slot_ceiling": 128},
                     "jobs": {"record_headroom": 4081, "draining": False}}
-        with patch("lib.build_storage_preflight.subprocess.run", side_effect=[
+        with patch("lib.builds.storage_preflight.subprocess.run", side_effect=[
             physical, SimpleNamespace(stdout=b"busy\n"), SimpleNamespace(stdout=json.dumps(capacity).encode()),
         ]) as run:
             with self.assertRaisesRegex(ValueError, "needs 24.00 GB of logical admission headroom"):
@@ -374,7 +374,7 @@ class StoragePreflightTests(unittest.TestCase):
                 "jobs": {"record_headroom": job_slots, "draining": False},
             }
             with self.subTest(limit=limit, job_slots=job_slots), patch(
-                "lib.build_storage_preflight.subprocess.run",
+                "lib.builds.storage_preflight.subprocess.run",
                 side_effect=[physical, SimpleNamespace(stdout=b"ready\n"),
                              SimpleNamespace(stdout=json.dumps(capacity).encode())],
             ):
@@ -398,7 +398,7 @@ class StoragePreflightTests(unittest.TestCase):
         for status, message in ((b"stopped", "managed build worker is stopped"),
                                 (b"drained", "builder is drained"),
                                 (b"interrupted", "interrupted build lease requires recovery")):
-            with self.subTest(status=status), patch("lib.build_storage_preflight.subprocess.run", side_effect=[
+            with self.subTest(status=status), patch("lib.builds.storage_preflight.subprocess.run", side_effect=[
                 physical, SimpleNamespace(stdout=status + b"\n"),
             ]) as run, self.assertRaisesRegex(ValueError, message):
                 probe(endpoint, [StorageRequest(path)], phase="builder admission", role="host", builder_admission=(1, 1))
@@ -413,8 +413,8 @@ class StoragePreflightTests(unittest.TestCase):
             observed = SimpleNamespace(returncode=0, stdout="LoadState=loaded\nActiveState=active\nSubState=running\n")
             with patch.object(sys, "argv", ["-c", BUILDER_WORKER_UNIT]), patch.object(sys, "path", sys.path[:]), \
                  patch("subprocess.run", return_value=observed), \
-                 patch("lib.build_coordinator.open_slot", side_effect=lambda: os.open(slot, os.O_RDONLY)), \
-                 patch("lib.build_coordinator.drained", return_value=False) as drained:
+                 patch("lib.builds.coordinator.open_slot", side_effect=lambda: os.open(slot, os.O_RDONLY)), \
+                 patch("lib.builds.coordinator.drained", return_value=False) as drained:
                 for state in ("busy", "interrupted", "drained", "ready", "stopped"):
                     with self.subTest(state=state), slot.open("rb") as held, redirect_stdout(io.StringIO()) as output:
                         if state == "busy":
@@ -440,7 +440,7 @@ class StoragePreflightTests(unittest.TestCase):
             (8 * 1024**3, 129, "needs up to 1.50 GB of logical artifact headroom"),
             (9 * 1024**3, 129, None),
         ):
-            with self.subTest(refusal=refusal), patch("lib.build_storage_preflight.subprocess.run", side_effect=[
+            with self.subTest(refusal=refusal), patch("lib.builds.storage_preflight.subprocess.run", side_effect=[
                 physical, SimpleNamespace(stdout=json.dumps(usage).encode()),
             ]) as run:
                 enrollment = dict(max_bytes=byte_limit, max_records=record_limit)
@@ -468,7 +468,7 @@ class StoragePreflightTests(unittest.TestCase):
         enrollment = {"max_bytes": cap, "max_records": 128}
         for charged in (cap - required, cap - required + 1):
             recovered = quota | {"retained_bytes": charged, "payload_records": 28}
-            with self.subTest(charged=charged), patch("lib.build_storage_preflight.subprocess.run", side_effect=[
+            with self.subTest(charged=charged), patch("lib.builds.storage_preflight.subprocess.run", side_effect=[
                 physical, SimpleNamespace(stdout=json.dumps(quota).encode()), SimpleNamespace(returncode=os.EX_OK),
                 physical, SimpleNamespace(stdout=json.dumps(recovered).encode()),
             ]) as run:
@@ -523,7 +523,7 @@ class StoragePreflightTests(unittest.TestCase):
             with patch.object(sys, "argv", ["-c", root]), patch.object(sys, "path", sys.path[:]), \
                  patch.dict(os.environ, clear=True), patch("os.geteuid", side_effect=chain([0], repeat(uid))), \
                  patch.object(Path, "lstat", runtime_path), patch("runpy.run_path", return_value=runtime), \
-                 patch("lib.build_target_maintenance.target_lease", return_value=nullcontext()) as lease, \
+                 patch("lib.builds.target_maintenance.target_lease", return_value=nullcontext()) as lease, \
                  redirect_stdout(io.StringIO()) as output:
                 exec(compile(TARGET_CAPACITY, "<target-capacity>", "exec"), {})
             lease.assert_called_once_with(installer=True)
@@ -539,7 +539,7 @@ class StoragePreflightTests(unittest.TestCase):
         for request, may_retry in ((empty, True), (empty | {"input_retained": True}, False),
                                    (empty | {"job_retained": True}, False), ({}, False),
                                    (empty | {"request_id": "b" * 32}, False)):
-            with self.subTest(request=request), patch("lib.build_storage_preflight.subprocess.run", return_value=
+            with self.subTest(request=request), patch("lib.builds.storage_preflight.subprocess.run", return_value=
                     SimpleNamespace(stdout=json.dumps({"schema": 1, "request": request}).encode())) as run:
                 if may_retry:
                     require_unadmitted_request(endpoint, request_id)

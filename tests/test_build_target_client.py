@@ -10,11 +10,11 @@ import threading
 import unittest
 from unittest.mock import Mock, patch
 
-from lib import build_client, build_target_client
-from lib.build_admission import MAX_OPERATIONS, DeploymentAdmissionStore
-from lib.build_manifest import DEBIAN_PLATFORM
-from lib.build_protocol import DEFAULT_LIMITS, request_digest
-from lib.build_target_client import (
+from lib.builds import client as build_client, target_client as build_target_client
+from lib.builds.admission import MAX_OPERATIONS, DeploymentAdmissionStore
+from lib.builds.manifest import DEBIAN_PLATFORM
+from lib.builds.protocol import DEFAULT_LIMITS, request_digest
+from lib.builds.target_client import (
     BuildTargetClient,
     REMOTE_COMMAND,
     TargetOperationUnconfirmed,
@@ -22,7 +22,7 @@ from lib.build_target_client import (
     TargetRemoteError,
     TargetTransportError,
 )
-from lib.build_target_service import BuildTargetService, MAX_HEADER_LINE_BYTES, MAX_RESPONSE_LINE_BYTES
+from lib.builds.target_service import BuildTargetService, MAX_HEADER_LINE_BYTES, MAX_RESPONSE_LINE_BYTES
 from tests.test_build_client import FakePopen, build_request, error, success, write_all
 
 

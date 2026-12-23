@@ -380,7 +380,7 @@ class LegacyRunnerGuardTests(unittest.TestCase):
             steps.reject_active_legacy_runner(stop_idle=True, unit_dir=self.unit_dir)
         with patch.dict(state, DropInPaths="/etc/systemd/system/custom.conf"), self.assertRaisesRegex(RuntimeError, "Cannot verify job locking"):
             steps.reject_active_legacy_runner(stop_idle=True, unit_dir=self.unit_dir)
-        with queue.open("rb") as job, patch("lib.build_coordinator.WAIT_SECONDS", 0):
+        with queue.open("rb") as job, patch("lib.builds.coordinator.WAIT_SECONDS", 0):
             fcntl.flock(job, fcntl.LOCK_EX | fcntl.LOCK_NB)
             with self.assertRaisesRegex(RuntimeError, "still busy"):
                 steps.reject_active_legacy_runner(stop_idle=True, unit_dir=self.unit_dir)
@@ -388,8 +388,8 @@ class LegacyRunnerGuardTests(unittest.TestCase):
 
 class ConfigurationTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.enterContext(patch("lib.build_coordinator.ensure_coordinator"))
-        self.enterContext(patch("lib.build_coordinator.maintenance", side_effect=nullcontext))
+        self.enterContext(patch("lib.builds.coordinator.ensure_coordinator"))
+        self.enterContext(patch("lib.builds.coordinator.maintenance", side_effect=nullcontext))
         self.enterContext(patch.object(steps, "reject_active_legacy_runner"))
 
     def test_setup_holds_shared_maintenance_during_runner_publication(self) -> None:
@@ -403,8 +403,8 @@ class ConfigurationTests(unittest.TestCase):
 
         with patch.object(steps, "is_dry_run", return_value=False), \
              patch.object(steps, "check_runner_platform"), \
-             patch("lib.build_coordinator.ensure_coordinator", side_effect=lambda: events.append("ensure")), \
-             patch("lib.build_coordinator.maintenance", side_effect=maintenance), \
+             patch("lib.builds.coordinator.ensure_coordinator", side_effect=lambda: events.append("ensure")), \
+             patch("lib.builds.coordinator.maintenance", side_effect=maintenance), \
              patch.object(steps, "configure_maintenance_timer", return_value=True) as timer, \
              patch.object(steps, "_setup_github_runner", side_effect=lambda _: events.append("publish")):
             steps.setup_github_runner(config())
@@ -943,8 +943,8 @@ class InstallationTests(unittest.TestCase):
         self.enterContext(patch.object(steps, "check_runner_platform"))
         self.latest = self.enterContext(patch.object(steps, "_latest_runner_release", return_value=RELEASE))
         self.enterContext(patch.object(steps, "configure_maintenance_timer", return_value=True))
-        self.enterContext(patch("lib.build_coordinator.ensure_coordinator"))
-        self.enterContext(patch("lib.build_coordinator.maintenance", side_effect=nullcontext))
+        self.enterContext(patch("lib.builds.coordinator.ensure_coordinator"))
+        self.enterContext(patch("lib.builds.coordinator.maintenance", side_effect=nullcontext))
         self.enterContext(patch.object(steps, "reject_active_legacy_runner"))
         self.enterContext(patch.object(steps, "runner_lock", side_effect=nullcontext))
         self.enterContext(patch.object(gate, "check_installation"))
@@ -1222,14 +1222,14 @@ class InstallationTests(unittest.TestCase):
                 self.assertEqual(list(self.runtime.iterdir()), [])
 
     def test_scheduled_update_skips_busy_capacity_and_preserves_credentials_on_retry(self) -> None:
-        from lib.build_coordinator import CoordinatorBusy
+        from lib.builds.coordinator import CoordinatorBusy
 
         steps.setup_github_runner(config(ci_registration_payload=True))
         self.make_outdated()
-        with patch("lib.build_coordinator.host_slot", side_effect=CoordinatorBusy("busy")):
+        with patch("lib.builds.coordinator.host_slot", side_effect=CoordinatorBusy("busy")):
             steps.update_github_runners()
         self.assertEqual(Path(steps.APP, "bin/Runner.Listener").read_bytes(), b"old listener")
-        with patch("lib.build_coordinator.host_slot", return_value=nullcontext()), \
+        with patch("lib.builds.coordinator.host_slot", return_value=nullcontext()), \
                 patch.object(steps, "_legacy_runner_state",
                              return_value={"ActiveState": "active", "SubState": "running", "MainPID": "321"}), \
                 patch.object(steps.time, "sleep"), \
@@ -1262,7 +1262,7 @@ class InstallationTests(unittest.TestCase):
                 return run(command, **options)
 
             with (self.subTest(failure=failure), self.assertRaisesRegex(RuntimeError, "start"),
-                  patch("lib.build_coordinator.host_slot", return_value=nullcontext()),
+                  patch("lib.builds.coordinator.host_slot", return_value=nullcontext()),
                   patch.object(steps, "_legacy_runner_state", side_effect=statuses),
                   patch.object(steps, "_legacy_runner_idle", return_value=True),
                   patch.object(steps.time, "sleep"), patch.object(steps, "run", side_effect=systemctl)):
@@ -1294,7 +1294,7 @@ class InstallationTests(unittest.TestCase):
             return run(command, **options)
 
         with (self.assertRaisesRegex(RuntimeError, "fixture start failed"),
-              patch("lib.build_coordinator.host_slot", return_value=nullcontext()),
+              patch("lib.builds.coordinator.host_slot", return_value=nullcontext()),
               patch.object(steps, "_legacy_runner_state", side_effect=lambda service: next(statuses) if service == SERVICE else stopped),
               patch.object(steps, "_legacy_runner_idle", return_value=True),
               patch.object(steps.time, "sleep"), patch.object(steps, "run", side_effect=systemctl) as commands):

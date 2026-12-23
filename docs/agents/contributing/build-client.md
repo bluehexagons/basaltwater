@@ -1,6 +1,6 @@
 # Internal build-host SSH client
 
-`lib.build_client.BuildHostClient` is the controller-side transport for the
+`lib.builds.client.BuildHostClient` is the controller-side transport for the
 typed `basaltwater-build-v1` service described in
 [build-host service](build-host-service.md) and
 [build contracts](build-contracts.md). The public
@@ -13,7 +13,7 @@ Create a client with an explicit SSH destination, key, pinned known-hosts file,
 port, and finite deadline:
 
 ```python
-from lib.build_client import BuildHostClient
+from lib.builds.client import BuildHostClient
 
 with BuildHostClient(
     host="builder.example.net",
@@ -126,7 +126,7 @@ do not contact a build host or run SSH against a VM.
 ## Internal transport reuse
 
 Managed Actions ancestry and a local destination cause `submit()` to request
-an exact-request proof from `lib.build_runner_lease`. The schema-1 submit
+an exact-request proof from `lib.builds.runner_lease`. The schema-1 submit
 header then includes optional `runner_lease`. Discovery walks actual process
 ancestry and the root-installed `Runner.Worker` path. A same-host guardian
 failure happens before SSH starts; remote builders and ordinary controller

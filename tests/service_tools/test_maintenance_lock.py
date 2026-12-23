@@ -11,7 +11,8 @@ import unittest
 from unittest.mock import patch
 
 from lib.maintenance_lock import maintenance_lock
-from lib import maintenance_lock as scheduled, build_coordinator as coordinator
+from lib import maintenance_lock as scheduled
+from lib.builds import coordinator
 from lib.setup_directories import directory_fd
 
 

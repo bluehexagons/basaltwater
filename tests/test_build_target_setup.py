@@ -15,7 +15,7 @@ import unittest
 from unittest.mock import patch
 
 from common import build_target_steps as setup
-from lib import build_target_maintenance as maintenance
+from lib.builds import target_maintenance as maintenance
 from lib.maintenance_defaults import APT_LOCK_OPTIONS
 from tests.test_build_target_entrypoint import target_policy
 from tests.test_build_target_maintenance import root_view

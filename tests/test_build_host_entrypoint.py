@@ -14,9 +14,9 @@ import unittest
 from unittest.mock import Mock, patch
 
 from common.service_tools import build_host
-from lib import build_capacity
-from lib.build_manifest import DEBIAN_PLATFORM
-from lib.build_protocol import DEFAULT_LIMITS
+from lib.builds import capacity as build_capacity
+from lib.builds.manifest import DEBIAN_PLATFORM
+from lib.builds.protocol import DEFAULT_LIMITS
 
 
 def config() -> dict:
@@ -96,7 +96,7 @@ class BuildHostEntrypointTest(unittest.TestCase):
                                  "st_mtime_ns", "st_ctime_ns")
                 })
 
-            with patch("lib.build_worker._private_root", side_effect=private_root), \
+            with patch("lib.builds.worker._private_root", side_effect=private_root), \
                  patch.object(build_host, "require_build_account"), \
                  patch.object(build_host.os, "fstat", side_effect=trusted_owner):
                 self.assertEqual(build_host.load_config(str(path))["uid"], 999)
@@ -241,12 +241,12 @@ class BuildHostEntrypointTest(unittest.TestCase):
 
     def test_worker_once_uses_exact_roots_and_no_connection_lifetime(self):
         configured = config()
-        with patch("lib.build_jobs.BuildJobStore") as store, \
-             patch("lib.build_coordinator.host_slot", return_value=nullcontext(73)) as slot, \
-             patch("lib.build_coordinator.clear_slot") as clear, \
-             patch("lib.build_coordinator.mark_slot") as mark, \
-             patch("lib.build_nested.NestedRequests") as nested, \
-             patch("lib.build_worker.run_next") as run, \
+        with patch("lib.builds.jobs.BuildJobStore") as store, \
+             patch("lib.builds.coordinator.host_slot", return_value=nullcontext(73)) as slot, \
+             patch("lib.builds.coordinator.clear_slot") as clear, \
+             patch("lib.builds.coordinator.mark_slot") as mark, \
+             patch("lib.builds.nested.NestedRequests") as nested, \
+             patch("lib.builds.worker.run_next") as run, \
              patch.object(build_host, "_retention_store") as retention, \
              patch.object(build_host, "authorizer", return_value=Mock()) as authorization, \
              patch.object(build_host.time, "sleep") as sleep:
@@ -274,11 +274,11 @@ class BuildHostEntrypointTest(unittest.TestCase):
             sleep.assert_not_called()
 
     def test_idle_worker_limits_settlement_and_skips_busy_terminal_inputs(self):
-        with patch("lib.build_jobs.BuildJobStore"), \
-             patch("lib.build_coordinator.host_slot", return_value=nullcontext(73)) as slot, \
-             patch("lib.build_coordinator.mark_slot") as mark, \
-             patch("lib.build_nested.NestedRequests") as nested, \
-             patch("lib.build_worker.run_next", return_value=None), \
+        with patch("lib.builds.jobs.BuildJobStore"), \
+             patch("lib.builds.coordinator.host_slot", return_value=nullcontext(73)) as slot, \
+             patch("lib.builds.coordinator.mark_slot") as mark, \
+             patch("lib.builds.nested.NestedRequests") as nested, \
+             patch("lib.builds.worker.run_next", return_value=None), \
              patch.object(build_host, "authorizer"), \
              patch.object(build_host, "_retention_store") as retention:
             nested.return_value.run_pending.return_value = False
@@ -306,12 +306,12 @@ class BuildHostEntrypointTest(unittest.TestCase):
                 self.assertNotIn("SSH_AUTH_SOCK", call.kwargs["env"])
 
     def test_worker_leaves_jobs_queued_when_shared_capacity_is_busy(self):
-        from lib.build_coordinator import CoordinatorBusy
+        from lib.builds.coordinator import CoordinatorBusy
 
-        with patch("lib.build_jobs.BuildJobStore"), \
-             patch("lib.build_worker.run_next") as run, \
+        with patch("lib.builds.jobs.BuildJobStore"), \
+             patch("lib.builds.worker.run_next") as run, \
              patch.object(build_host, "authorizer"), \
-             patch("lib.build_coordinator.host_slot", side_effect=CoordinatorBusy("busy")):
+             patch("lib.builds.coordinator.host_slot", side_effect=CoordinatorBusy("busy")):
             build_host.run_worker(config(), config_path="/private/config", once=True)
         run.assert_not_called()
 
@@ -500,9 +500,9 @@ class BuildHostEntrypointTest(unittest.TestCase):
 
     def test_retention_composes_trusted_config_without_worker_launch_or_transport(self):
         configured = config()
-        with patch("lib.build_jobs.BuildJobStore") as jobs, \
-             patch("lib.build_inputs.BuildInputStore") as inputs, \
-             patch("lib.build_retention.BuildRetentionStore") as retention:
+        with patch("lib.builds.jobs.BuildJobStore") as jobs, \
+             patch("lib.builds.inputs.BuildInputStore") as inputs, \
+             patch("lib.builds.retention.BuildRetentionStore") as retention:
             result = build_host.retain_terminal(configured, request_id="a" * 32, expected_revision=None)
             retention.assert_called_once_with(inputs=inputs.return_value, jobs=jobs.return_value,
                                                scratch_root=configured["roots"]["scratch"],

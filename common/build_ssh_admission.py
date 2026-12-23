@@ -12,7 +12,7 @@ import stat
 from types import ModuleType
 from typing import TYPE_CHECKING, Any
 
-from lib.build_target_maintenance import read_protected, trusted_path
+from lib.builds.target_maintenance import read_protected, trusted_path
 from lib.setup_directories import directory_fd
 from lib.validators import validate_username
 
@@ -28,7 +28,7 @@ def build_host_recovery_groups(config: SetupConfig) -> list[str] | None:
     installer still owns reconciliation under its drain and worker lease.
     """
     from common import build_host_steps as host
-    from lib.build_protocol import encode_document
+    from lib.builds.protocol import encode_document
 
     if (getattr(config, "is_build_server", False) is not True
             or getattr(config, "disable_build_host", False) is not False

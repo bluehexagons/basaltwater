@@ -7,9 +7,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from lib.build_protocol import encode_document
-from lib.build_target_activation import TargetReleaseActivator
-from lib.build_target_routing import TargetRouting, load_target_routing, save_target_routing
+from lib.builds.protocol import encode_document
+from lib.builds.target_activation import TargetReleaseActivator
+from lib.builds.target_routing import TargetRouting, load_target_routing, save_target_routing
 from lib.config import SetupConfig
 
 
@@ -19,7 +19,7 @@ class TargetRoutingTests(unittest.TestCase):
         self.root = Path(directory)
         self.root.chmod(0o700)
         self.config = SetupConfig(host="target.example", username="deploy", system_type="server_web")
-        self.enterContext(patch("lib.build_conversion._load", return_value=None))
+        self.enterContext(patch("lib.builds.conversion._load", return_value=None))
 
     def test_default_and_administrator_configuration_round_trip(self):
         self.assertEqual(load_target_routing(str(self.root)), TargetRouting())
@@ -69,7 +69,7 @@ class TargetRoutingTests(unittest.TestCase):
         self.config.enable_cloudflare = True
         self.config.enable_ssl = True
         save_target_routing(activator.root, self.config)
-        with patch("lib.build_target_activation.create_nginx_sites_for_groups") as nginx, \
+        with patch("lib.builds.target_activation.create_nginx_sites_for_groups") as nginx, \
              patch("deploy.network_steps.configure_public_udp") as udp, \
              patch("web.ssl_steps.install_certbot") as certbot, \
              patch("web.ssl_steps.setup_ssl_for_deployments") as ssl:
@@ -88,7 +88,7 @@ class TargetRoutingTests(unittest.TestCase):
         self.config.enable_ssl = True
         self.config.ssl_email = "admin@example.com"
         save_target_routing(activator.root, self.config)
-        with patch("lib.build_target_activation.create_nginx_sites_for_groups") as nginx, \
+        with patch("lib.builds.target_activation.create_nginx_sites_for_groups") as nginx, \
              patch("deploy.network_steps.configure_public_udp"), \
              patch("web.ssl_steps.install_certbot") as certbot, \
              patch("web.ssl_steps.setup_ssl_for_deployments") as ssl:

@@ -11,7 +11,7 @@ import shlex
 import tempfile
 
 from lib.atomic_io import read_json_file, read_regular_file, write_json_atomic
-from lib.build_manifest import CI_STAGES
+from lib.builds.manifest import CI_STAGES
 from lib.node_project import select_package_manager
 from lib.project_manifest import MANIFEST_FILENAME, load_manifest, parse_manifest
 from lib.t3_project import check_t3_worktree

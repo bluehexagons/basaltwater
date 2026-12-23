@@ -782,7 +782,7 @@ def main() -> int:
         # storage -> maintenance -> admission -> artifact; builder collection
         # uses its existing worker -> input -> payload -> job lock order.
         if args.payloads:
-            from lib.build_storage_maintenance import maintain_roles
+            from lib.builds.storage_maintenance import maintain_roles
 
             result["roles"] = maintain_roles(apply=args.apply, budget=args.payload_budget_mib * MIB,
                 target=args.target_mib * MIB, min_age=args.payload_min_age_hours * 3600,

@@ -33,7 +33,7 @@ the process never replays it automatically. Its service should stop on failure,
 leaving the claim and evidence available to an administrator.
 
 The worker reconciles retained nested runner intents before ordinary FIFO
-work. `lib.build_nested.NestedRequests` stores exact SSH-owner/request proofs in
+work. `lib.builds.nested.NestedRequests` stores exact SSH-owner/request proofs in
 a root-private `0700` sibling `<state-root>-runner-leases`, with single-link
 `0600` records and at most `max_records` retained intents. Registration and
 worker scans share its stable lock; normal FIFO claims exclude every matching
@@ -41,7 +41,7 @@ nested identity. Failed/colliding admission grants no scheduling or cancellation
 authority over a different owner or request digest. Evidence is retained for
 explicit inspection, including failed uploads.
 
-`lib.build_runner_lease` exchanges the guardian's actual coordinator flock and
+`lib.builds.runner_lease` exchanges the guardian's actual coordinator flock and
 parent pidfd through a local `SOCK_SEQPACKET` socket. Peer credentials, managed
 service cgroup, actual ancestry, exact request digest and a random token bind
 the handoff. The worker checks the canonical inode and its held flock.
@@ -117,7 +117,7 @@ previous `sys.dont_write_bytecode` value on success, failure or interruption;
 worker, serve and retention modes keep their existing bytecode behavior.
 
 The trusted Python API is
-`lib.build_capacity.inspect_build_capacity(config, *, request_id=None)`.
+`lib.builds.capacity.inspect_build_capacity(config, *, request_id=None)`.
 Pass the configuration returned by `load_config()`; only `roots`, `max_records`
 and `max_bytes` are consumed and the mapping is unchanged. It returns detached
 JSON-compatible aggregates, capped at 64 KiB, without paths, owners, request

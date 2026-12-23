@@ -12,11 +12,11 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from lib import build_selection as selection
-from lib.build_client import BuildHostClient
-from lib.build_manifest import DEBIAN_PLATFORM
-from lib.build_protocol import DEFAULT_LIMITS, MAX_ARTIFACT_BYTES
-from lib.build_target_client import BuildTargetClient
+from lib.builds import selection
+from lib.builds.client import BuildHostClient
+from lib.builds.manifest import DEBIAN_PLATFORM
+from lib.builds.protocol import DEFAULT_LIMITS, MAX_ARTIFACT_BYTES
+from lib.builds.target_client import BuildTargetClient
 from lib.cache import get_cache_path_for_host
 from lib.config import SetupConfig
 from lib.state_read import StateReadError

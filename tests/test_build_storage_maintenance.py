@@ -7,8 +7,8 @@ import os
 import unittest
 from unittest.mock import patch
 
-from lib import build_storage_maintenance as maintenance
-from lib.build_capacity import inspect_build_capacity
+from lib.builds import storage_maintenance as maintenance
+from lib.builds.capacity import inspect_build_capacity
 from tests import test_build_retention as retention_tests
 from tests import test_build_target_artifacts as artifact_tests
 
@@ -21,7 +21,7 @@ class BuilderCollectionTests(unittest.TestCase):
         self.config = dict(roots={key: str(path) for key, path in self.fixture.roots.items()},
                            max_records=128, max_bytes=self.fixture.inputs.max_bytes)
         self.enterContext(patch("common.service_tools.build_host.load_config", return_value=self.config))
-        self.enterContext(patch("lib.build_capacity._require_root"))
+        self.enterContext(patch("lib.builds.capacity._require_root"))
 
     def collect(self, **options):
         return maintenance.maintain_builder(apply=options.pop("apply", False), budget=0, target=0,
@@ -86,11 +86,11 @@ class TargetCollectionTests(unittest.TestCase):
         self.installed = {"web": dict(operation_id=current["operation_id"], generation=current["generation"],
                                       artifact_sha256=f.artifact_sha256)}
         self.enterContext(patch("common.service_tools.build_target.load_config", return_value=self.config))
-        self.enterContext(patch("lib.build_target_maintenance.target_maintenance", side_effect=nullcontext))
-        self.enterContext(patch("lib.build_target_activation.TargetReleaseActivator._load",
+        self.enterContext(patch("lib.builds.target_maintenance.target_maintenance", side_effect=nullcontext))
+        self.enterContext(patch("lib.builds.target_activation.TargetReleaseActivator._load",
                                 return_value={"applications": self.installed}))
         self.enterContext(patch.object(maintenance.OperationStateStore, "load", return_value=None))
-        self.enterContext(patch("lib.build_conversion._load", return_value=None))
+        self.enterContext(patch("lib.builds.conversion._load", return_value=None))
         self.enterContext(patch.object(maintenance, "storage_lock", side_effect=lambda **_: nullcontext()))
 
     def complete_release(self):
@@ -125,9 +125,9 @@ class TargetCollectionTests(unittest.TestCase):
         self.collect(apply=True)
 
     def test_lease_contention_and_unfinished_conversion_defer(self):
-        with patch("lib.build_conversion._load", return_value=dict(state="captured")), self.assertRaises(RuntimeError):
+        with patch("lib.builds.conversion._load", return_value=dict(state="captured")), self.assertRaises(RuntimeError):
             self.collect(apply=True)
-        with patch("lib.build_target_maintenance.target_maintenance", side_effect=RuntimeError("active")), self.assertRaises(RuntimeError):
+        with patch("lib.builds.target_maintenance.target_maintenance", side_effect=RuntimeError("active")), self.assertRaises(RuntimeError):
             self.collect(apply=True)
         self.assertTrue((self.fixture.staging_root / (self.records[0]["operation_id"] + ".bundle")).exists())
 
@@ -210,7 +210,7 @@ class TargetCollectionTests(unittest.TestCase):
                 raise OSError("lost completion")
             return unlink(path, *args, **kwargs)
 
-        with patch("lib.build_target_artifacts.os.unlink", side_effect=crash), self.assertRaises(OSError):
+        with patch("lib.builds.target_artifacts.os.unlink", side_effect=crash), self.assertRaises(OSError):
             self.collect(apply=True)
         self.assertEqual(self.collect(apply=True)["candidates"][0]["reason"], "retirement_requires_exact_retry")
         with self.assertRaisesRegex(ValueError, "revision"):

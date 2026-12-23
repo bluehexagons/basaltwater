@@ -1,6 +1,6 @@
 # Authenticated builder input admission
 
-`lib.build_inputs.BuildInputStore` stages one already-authorized build request
+`lib.builds.inputs.BuildInputStore` stages one already-authorized build request
 for the internal worker. It authenticates no caller, grants no project access,
 and provides no transport, CLI, service, or request deadline. A typed transport
 must authenticate and authorize first, keep ownership separate from request
@@ -23,10 +23,10 @@ status = store.admit(
 )
 ```
 
-The request is parsed with `lib.build_protocol.parse_build_request()` and bound
+The request is parsed with `lib.builds.protocol.parse_build_request()` and bound
 to its canonical full-request digest. `source_size` must be a positive integer
 no greater than `DEFAULT_SOURCE_LIMITS.max_snapshot_bytes` from
-`lib.build_source`. The store reserves, before reading the stream, the sum of
+`lib.builds.source`. The store reserves, before reading the stream, the sum of
 the source size, requested scratch capacity, requested artifact capacity,
 `MAX_DESCRIPTOR_BYTES`, 1024 bytes of intent overhead, and requested log
 capacity.
@@ -37,7 +37,7 @@ size, and retention reservation. It does not retain commands or environment
 values. Then it writes one exclusive `<request-id>.part` file in bounded
 chunks, checks exact length, EOF, and the pinned source SHA-256, syncs the file,
 sets it to `0400`, and publishes `<request-id>.source` with Linux no-replace
-rename. That exact `.source` path is what `lib.build_worker` opens. The
+rename. That exact `.source` path is what `lib.builds.worker` opens. The
 published file is synced and rechecked before `BuildJobStore.submit()` is
 called.
 

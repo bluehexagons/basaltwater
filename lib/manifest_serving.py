@@ -8,7 +8,7 @@ import shlex
 from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
-from lib.build_protocol import encode_document, validate_artifact_path
+from lib.builds.protocol import encode_document, validate_artifact_path
 from lib.validation import (
     validate_filesystem_path, validate_no_control_characters,
     validate_systemd_exec_command,

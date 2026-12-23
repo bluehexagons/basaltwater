@@ -12,8 +12,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from lib import build_setup_routes
-from lib.build_selection import SSHEndpoint
+from lib.builds import setup_routes as build_setup_routes
+from lib.builds.selection import SSHEndpoint
 from lib.nginx_config import generate_merged_nginx_config
 
 

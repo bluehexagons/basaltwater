@@ -7,8 +7,8 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from lib.build_jobs import BuildJobStore
-from lib.build_payloads import payload_lease
+from lib.builds.jobs import BuildJobStore
+from lib.builds.payloads import payload_lease
 
 
 class BuildPayloadTests(unittest.TestCase):

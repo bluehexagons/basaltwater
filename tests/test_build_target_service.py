@@ -10,16 +10,16 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from lib.build_admission import DeploymentAdmissionStore
-from lib.build_manifest import DEBIAN_PLATFORM
-from lib.build_protocol import (
+from lib.builds.admission import DeploymentAdmissionStore
+from lib.builds.manifest import DEBIAN_PLATFORM
+from lib.builds.protocol import (
     DEFAULT_LIMITS,
     MAX_ARTIFACT_BYTES,
     MAX_DESCRIPTOR_BYTES,
     request_digest,
 )
-from lib.build_target_artifacts import TargetArtifactCapacityError
-from lib.build_target_service import (
+from lib.builds.target_artifacts import TargetArtifactCapacityError
+from lib.builds.target_service import (
     BuildTargetService,
     MAX_ARTIFACT_BUNDLE_BYTES,
     MAX_HEADER_LINE_BYTES,

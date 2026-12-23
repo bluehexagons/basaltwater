@@ -14,13 +14,13 @@ from types import MappingProxyType, SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from lib import build_capacity
-from lib.build_artifacts import MAGIC
-from lib.build_inputs import BuildInputStore, _AUTOMATIC_SETTLEMENT_TEMP
-from lib.build_jobs import MAX_OPERATIONS, MAX_STORE_BYTES, BuildJobStore
-from lib.build_payloads import payload_lease
-from lib.build_protocol import encode_document
-from lib.build_retention import BuildRetentionStore
+from lib.builds import capacity as build_capacity
+from lib.builds.artifacts import MAGIC
+from lib.builds.inputs import BuildInputStore, _AUTOMATIC_SETTLEMENT_TEMP
+from lib.builds.jobs import MAX_OPERATIONS, MAX_STORE_BYTES, BuildJobStore
+from lib.builds.payloads import payload_lease
+from lib.builds.protocol import encode_document
+from lib.builds.retention import BuildRetentionStore
 from tests.test_build_inputs import build_request
 from tests.test_build_host_service import build_artifact
 
@@ -46,7 +46,7 @@ class BuildCapacityTests(unittest.TestCase):
         self.inputs = BuildInputStore(self.roots["inputs"], max_records=4,
                                      max_bytes=self.config["max_bytes"])
         self.jobs = BuildJobStore(self.roots["state"] / "jobs.json", clock=lambda: 1000.0)
-        for target in ("lib.build_capacity._require_root", "lib.build_retention._require_root"):
+        for target in ("lib.builds.capacity._require_root", "lib.builds.retention._require_root"):
             guard = patch(target)
             guard.start()
             self.addCleanup(guard.stop)
@@ -387,14 +387,14 @@ class BuildCapacityTests(unittest.TestCase):
         self.inputs.max_bytes = self.config["max_bytes"] = self.reservation * 8
         for number in range(2, 9):
             self.admit({**self.request, "request_id": f"{number:032x}"})
-        with patch("lib.build_jobs.MAX_OPERATIONS", 8), patch.object(build_capacity, "MAX_OPERATIONS", 8):
+        with patch("lib.builds.jobs.MAX_OPERATIONS", 8), patch.object(build_capacity, "MAX_OPERATIONS", 8):
             jobs = self.inspect()["jobs"]
             self.assertEqual((jobs["replay_records"], jobs["record_ceiling"], jobs["record_headroom"]), (8, 8, 0))
         ledger_bytes = (self.roots["state"] / "jobs.json").stat().st_size
-        with patch("lib.build_jobs.MAX_STORE_BYTES", ledger_bytes), \
+        with patch("lib.builds.jobs.MAX_STORE_BYTES", ledger_bytes), \
              patch.object(build_capacity, "MAX_STORE_BYTES", ledger_bytes):
             self.assertEqual(self.inspect()["jobs"]["metadata_byte_headroom"], 0)
-        with patch("lib.build_jobs.MAX_STORE_BYTES", ledger_bytes - 1):
+        with patch("lib.builds.jobs.MAX_STORE_BYTES", ledger_bytes - 1):
             self.assert_unavailable_unchanged()
         self.config["max_bytes"] = self.reservation * 8 - 1
         self.assert_unavailable_unchanged()

@@ -13,14 +13,14 @@ import unittest
 from unittest.mock import MagicMock, patch
 import uuid
 
-from lib.build_manifest import DEBIAN_PLATFORM, validate_manifest_request
-from lib.build_admission import DeploymentAdmissionStore
-from lib.build_artifacts import create_artifact
-from lib.build_protocol import DEFAULT_LIMITS, encode_document
-from lib.build_target_activation import TargetReleaseActivator, parse_expected_releases
-from lib.build_target_artifacts import BuildTargetArtifactStore
-from lib.build_target_policy import authorize_target_deployment
-from lib.build_target_routing import save_target_routing
+from lib.builds.manifest import DEBIAN_PLATFORM, validate_manifest_request
+from lib.builds.admission import DeploymentAdmissionStore
+from lib.builds.artifacts import create_artifact
+from lib.builds.protocol import DEFAULT_LIMITS, encode_document
+from lib.builds.target_activation import TargetReleaseActivator, parse_expected_releases
+from lib.builds.target_artifacts import BuildTargetArtifactStore
+from lib.builds.target_policy import authorize_target_deployment
+from lib.builds.target_routing import save_target_routing
 from lib.config import SetupConfig
 from lib.deployment import DeploymentOrchestrator
 from lib.nginx_config import generate_merged_nginx_config
@@ -33,7 +33,7 @@ class TargetReleaseActivationTests(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
-        self.enterContext(patch("lib.build_conversion._load", return_value=None))
+        self.enterContext(patch("lib.builds.conversion._load", return_value=None))
         self.state = self.root / "state"
         self.verify = self.root / "verify"
         self.apps = self.root / "apps"
@@ -51,10 +51,10 @@ class TargetReleaseActivationTests(unittest.TestCase):
         self.activator = TargetReleaseActivator(str(self.state), str(self.verify), open_artifact=open_artifact)
         self.real_deploy_prebuilt = DeploymentOrchestrator.deploy_prebuilt
         self.deploy = self.enterContext(patch(
-            "lib.build_target_activation.DeploymentOrchestrator.deploy_prebuilt",
+            "lib.builds.target_activation.DeploymentOrchestrator.deploy_prebuilt",
             autospec=True, side_effect=self.deploy_prebuilt,
         ))
-        self.publish = self.enterContext(patch("lib.build_target_activation.create_nginx_sites_for_groups"))
+        self.publish = self.enterContext(patch("lib.builds.target_activation.create_nginx_sites_for_groups"))
         self.udp = self.enterContext(patch("deploy.network_steps.configure_public_udp"))
 
     def inputs(self, app="shop", *, route="/", domain="shop.example", service=False, with_api=False):
@@ -401,7 +401,7 @@ class TargetReleaseActivationTests(unittest.TestCase):
         before = self.evidence()
         for field, changed in (("operation_id", "e" * 32), ("generation", 2),
                                ("artifact_sha256", "e" * 64), ("application", "missing")):
-            with self.subTest(field=field), patch("lib.build_target_activation.OperationStateStore") as operation:
+            with self.subTest(field=field), patch("lib.builds.target_activation.OperationStateStore") as operation:
                 stale = dict(second, **{field: changed})
                 with self.assertRaisesRegex(ValueError, "controller"):
                     self.activator.reconcile_installed(expected_releases=[first, stale])
@@ -426,7 +426,7 @@ class TargetReleaseActivationTests(unittest.TestCase):
         }.items():
             invalid.extend([dict(valid, **{field: value})] for value in values)
         with patch.object(self.activator, "_load") as load, patch(
-            "lib.build_target_activation.OperationStateStore",
+            "lib.builds.target_activation.OperationStateStore",
         ) as operation:
             for value in invalid:
                 with self.subTest(value=value), self.assertRaisesRegex(ValueError, "[Ee]xpected"):
@@ -617,7 +617,7 @@ class TargetReleaseActivationTests(unittest.TestCase):
         self.opened.clear()
         self.deploy.reset_mock()
         self.publish.reset_mock()
-        with patch("lib.build_target_activation.incomplete_conversion_domains", return_value={"shop.example"}):
+        with patch("lib.builds.target_activation.incomplete_conversion_domains", return_value={"shop.example"}):
             for check in (self.activator.check_expected_releases, self.activator.reconcile_installed):
                 with self.assertRaisesRegex(ValueError, "Complete all existing routes"):
                     check(expected_releases=[expected], admissions=admissions)
@@ -669,7 +669,7 @@ class TargetReleaseActivationTests(unittest.TestCase):
 
     def test_large_installed_descriptor_is_refused_before_release_changes(self):
         bindings, request = self.inputs()
-        with patch("lib.build_target_activation.MAX_REGISTRY_BYTES", 1024**2 + 64):
+        with patch("lib.builds.target_activation.MAX_REGISTRY_BYTES", 1024**2 + 64):
             with self.assertRaises(ValueError):
                 self.activate(bindings, request)
         self.deploy.assert_not_called()

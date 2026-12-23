@@ -10,10 +10,10 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from lib.build_admission import DeploymentAdmissionStore
-from lib.build_artifacts import create_artifact
-from lib.build_protocol import request_digest
-from lib.build_target_artifacts import BuildTargetArtifactStore
+from lib.builds.admission import DeploymentAdmissionStore
+from lib.builds.artifacts import create_artifact
+from lib.builds.protocol import request_digest
+from lib.builds.target_artifacts import BuildTargetArtifactStore
 from tests.test_build_protocol import build_request
 
 

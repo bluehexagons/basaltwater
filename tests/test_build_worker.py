@@ -12,11 +12,11 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from lib import build_jobs, build_source, build_worker
-from lib.build_execution import BuildExecutionResult
-from lib.build_jobs import BuildJobStore
-from lib.build_manifest import DEBIAN_PLATFORM, request_from_manifest
-from lib.build_protocol import DEFAULT_LIMITS
+from lib.builds import jobs as build_jobs, source as build_source, worker as build_worker
+from lib.builds.execution import BuildExecutionResult
+from lib.builds.jobs import BuildJobStore
+from lib.builds.manifest import DEBIAN_PLATFORM, request_from_manifest
+from lib.builds.protocol import DEFAULT_LIMITS
 from lib.project_manifest import parse_manifest
 
 

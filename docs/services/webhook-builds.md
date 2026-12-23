@@ -65,7 +65,7 @@ automatically retry them. Read the redacted `reason` in
 `/var/lib/basaltwater-build-webhooks/receipts/REQUEST_ID.json` as root. The
 journal of `basaltwater-build-webhook-admission.service` gives the same reason
 and the request ID. After verifying cleanup and retained core evidence,
-a root-local operator can call `lib.build_webhook_service.admit_event` with the
+a root-local operator can call `lib.builds.webhook_service.admit_event` with the
 retained signed envelope, current settings/configuration and `recover=True`
 under the ordinary `host_slot`. This permits one exact core replay only when
 preparation completed; core admission verifies source/request identities and

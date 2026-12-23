@@ -54,8 +54,8 @@ class DebianRefreshTests(unittest.TestCase):
         }))
         self.run = stack.enter_context(patch.object(refresh, "run", return_value=subprocess.CompletedProcess([], 0)))
         self.receipt = stack.enter_context(patch.object(refresh, "write_refresh_source_metadata"))
-        from lib.build_coordinator import reject_active_legacy_worker
-        self.worker_guard = stack.enter_context(patch("lib.build_coordinator.reject_active_legacy_worker",
+        from lib.builds.coordinator import reject_active_legacy_worker
+        self.worker_guard = stack.enter_context(patch("lib.builds.coordinator.reject_active_legacy_worker",
                                                       side_effect=lambda: reject_active_legacy_worker(self.root)))
 
     def invoke(self, *, dry_run=False):
@@ -65,7 +65,7 @@ class DebianRefreshTests(unittest.TestCase):
         unit = self.root / "etc/systemd/system/basaltwater-build-host.service"
         unit.parent.mkdir(parents=True)
         unit.write_text("old worker")
-        with patch("lib.build_coordinator.run", return_value=subprocess.CompletedProcess(
+        with patch("lib.builds.coordinator.run", return_value=subprocess.CompletedProcess(
             [], 0, "LoadState=loaded\nActiveState=activating\n", "",
         )):
             self.assertEqual(self.invoke(), 1)

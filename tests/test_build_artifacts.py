@@ -11,9 +11,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from lib import build_artifacts
-from lib.build_artifacts import MAGIC, create_artifact, unpack_artifact
-from lib.build_protocol import encode_document
+from lib.builds import artifacts as build_artifacts
+from lib.builds.artifacts import MAGIC, create_artifact, unpack_artifact
+from lib.builds.protocol import encode_document
 from tests.test_build_protocol import build_request
 
 

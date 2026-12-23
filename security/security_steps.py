@@ -924,7 +924,7 @@ def refresh_transport_ssh_admission(role: str, usernames: list[str]) -> None:
     On an unhardened host record intent in the role inventory only; ordinary
     SSH semantics are left to the administrator until hardening is selected.
     """
-    from lib.build_target_maintenance import read_protected
+    from lib.builds.target_maintenance import read_protected
 
     admission_content(role, usernames)
     if read_protected(_SSHD_DROPIN_FILE, mode=0o600, maximum=1024 * 1024) is None:
@@ -934,7 +934,7 @@ def refresh_transport_ssh_admission(role: str, usernames: list[str]) -> None:
 
 
 def _refresh_transport_ssh_admission_locked(role: str, usernames: list[str]) -> None:
-    from lib.build_target_maintenance import read_protected
+    from lib.builds.target_maintenance import read_protected
     from common.build_host_steps import _write_file
 
     existing = read_protected(_SSHD_DROPIN_FILE, mode=0o600, maximum=1024 * 1024)
@@ -1151,7 +1151,7 @@ Match all
 def _apply_ssh_hardening(config: SetupConfig, sshd_path: str, hardening_content: str) -> None:
     recovery_groups = build_host_recovery_groups(config)
     if recovery_groups is not None:
-        from lib.build_target_maintenance import read_protected
+        from lib.builds.target_maintenance import read_protected
 
         existing_policy = read_protected(_SSHD_DROPIN_FILE, mode=0o600, maximum=1024 * 1024)
         if (existing_policy is None or not existing_policy.startswith(

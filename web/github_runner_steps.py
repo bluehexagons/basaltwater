@@ -92,7 +92,7 @@ trap - EXIT HUP INT TERM
 
 def render_unit(paths: RunnerPaths | None = None) -> str:
     paths = paths or _paths()
-    from lib.build_coordinator import GROUP, LOCK
+    from lib.builds.coordinator import GROUP, LOCK
 
     queue = LOCK
     APP, DATA, HOME, HOOK = paths.app, paths.data, paths.home, paths.hook
@@ -160,7 +160,7 @@ def _account() -> pwd.struct_passwd:
 
 
 def _prepare_queue() -> None:
-    from lib.build_coordinator import ensure_coordinator
+    from lib.builds.coordinator import ensure_coordinator
 
     ensure_coordinator()
 
@@ -724,7 +724,7 @@ def _verify_legacy_job_lock(paths: RunnerPaths, state: dict[str, str], unit: Pat
 
 
 def _stop_idle_legacy_runners(runners: list[RunnerPaths], unit_dir: Path) -> None:
-    from lib.build_coordinator import WAIT_SECONDS
+    from lib.builds.coordinator import WAIT_SECONDS
 
     queue_path = DATA + "/queue.lock"
     try:
@@ -781,7 +781,7 @@ def _stop_idle_legacy_runners(runners: list[RunnerPaths], unit_dir: Path) -> Non
 
 def reject_active_legacy_runner(*, stop_idle: bool = False, unit_dir: Path = Path("/etc/systemd/system")) -> None:
     """Keep legacy runner jobs out of runtime replacement."""
-    from lib.build_coordinator import LOCK
+    from lib.builds.coordinator import LOCK
 
     runners = []
     busy = []
@@ -804,7 +804,7 @@ def reject_active_legacy_runner(*, stop_idle: bool = False, unit_dir: Path = Pat
 
 def update_github_runners() -> None:
     """Refresh enabled runners when shared capacity is idle."""
-    from lib.build_coordinator import CoordinatorBusy, host_slot
+    from lib.builds.coordinator import CoordinatorBusy, host_slot
     from lib.github_runner_gate import check_installation
 
     with runner_lock():
@@ -862,7 +862,7 @@ def update_github_runners() -> None:
 
 def setup_github_runner(config: SetupConfig) -> None:
     """Drain shared capacity before changing any runner installation."""
-    from lib.build_coordinator import ensure_coordinator, maintenance
+    from lib.builds.coordinator import ensure_coordinator, maintenance
 
     if getattr(config, "disable_github_runner", False):
         if is_dry_run():

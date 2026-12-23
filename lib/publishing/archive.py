@@ -174,7 +174,7 @@ def load_archive(directory: str) -> tuple[str, dict]:
 
 
 def _copy_archive(source_fd: int, target_fd: int, record: dict, *, gid: int, mode: int) -> None:
-    from lib.build_inputs import _rename_noreplace
+    from lib.builds.inputs import _rename_noreplace
 
     flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW
     try:

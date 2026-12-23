@@ -7,9 +7,9 @@ import hashlib
 import unittest
 from unittest.mock import patch
 
-from lib import build_protocol
+from lib.builds import protocol as build_protocol
 
-from lib.build_protocol import (
+from lib.builds.protocol import (
     DEFAULT_LIMITS,
     decode_document,
     encode_document,

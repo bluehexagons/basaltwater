@@ -1,6 +1,6 @@
 # Target deployment admission store
 
-`lib.build_admission.DeploymentAdmissionStore` is a backend contract for a
+`lib.builds.admission.DeploymentAdmissionStore` is a backend contract for a
 target that receives an externally built artifact. It durably reserves target
 intent before a build is acknowledged, assigns a per-application desired
 generation, and serializes the final activation callback with the generation

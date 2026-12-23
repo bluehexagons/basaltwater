@@ -14,17 +14,17 @@ import threading
 import unittest
 from unittest.mock import patch
 
-import lib.build_inputs as build_inputs
-import lib.build_jobs as build_jobs
-import lib.build_retention as build_retention
-from lib.build_artifacts import MAGIC
-from lib.build_inputs import BuildInputStore
-from lib.build_host_service import BuildHostService
-from lib.build_jobs import BuildJobStore
-from lib.build_manifest import DEBIAN_PLATFORM
-from lib.build_payloads import payload_lease
-from lib.build_protocol import MAX_DESCRIPTOR_BYTES, encode_document, request_digest
-from lib.build_retention import BuildRetentionStore, FILE_CHARGE_FLOOR
+import lib.builds.inputs as build_inputs
+import lib.builds.jobs as build_jobs
+import lib.builds.retention as build_retention
+from lib.builds.artifacts import MAGIC
+from lib.builds.inputs import BuildInputStore
+from lib.builds.host_service import BuildHostService
+from lib.builds.jobs import BuildJobStore
+from lib.builds.manifest import DEBIAN_PLATFORM
+from lib.builds.payloads import payload_lease
+from lib.builds.protocol import MAX_DESCRIPTOR_BYTES, encode_document, request_digest
+from lib.builds.retention import BuildRetentionStore, FILE_CHARGE_FLOOR
 from tests.test_build_inputs import CountingStream, InterruptingStream, build_request
 
 
@@ -932,7 +932,7 @@ class BuildRetentionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "cannot be pruned"):
             self.admit(second)
         self.inputs.max_records = 128
-        with patch("lib.build_jobs.MAX_OPERATIONS", 1):
+        with patch("lib.builds.jobs.MAX_OPERATIONS", 1):
             with self.assertRaisesRegex(ValueError, "cannot be pruned"):
                 self.admit(second)
         self.assertTrue((self.roots["inputs"] / ("b" * 32 + ".source")).exists())
@@ -1487,7 +1487,7 @@ class BuildRetentionTests(unittest.TestCase):
             self.assertEqual(self.admit(), terminal)
         self.prune(first, ("source",))
         self.inputs.max_records = 128
-        with patch("lib.build_jobs.MAX_OPERATIONS", 1):
+        with patch("lib.builds.jobs.MAX_OPERATIONS", 1):
             with self.assertRaisesRegex(ValueError, "cannot be pruned"):
                 self.admit({**self.request, "request_id": "b" * 32})
 

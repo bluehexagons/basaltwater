@@ -754,7 +754,7 @@ class TargetRestartLockTests(unittest.TestCase):
                 patch.object(scheduled, "SETUP_LOCK_FILE", str(Path(root) / "setup.lock")),
                 patch.object(setup_reboot.os, "geteuid", return_value=0),
                 patch.object(scheduled.os, "fstat", return_value=MagicMock(st_mode=0o100600, st_uid=0)),
-                patch("lib.build_coordinator.LOCK", str(Path(root) / "no-coordinator")),
+                patch("lib.builds.coordinator.LOCK", str(Path(root) / "no-coordinator")),
                 patch.object(setup_reboot, "can_restart_system", return_value=True),
                 patch.object(setup_reboot, "_local_restart_status", return_value="needed-proxmox"),
                 patch("lib.proxmox.preflight.check_proxmox_update_safety",

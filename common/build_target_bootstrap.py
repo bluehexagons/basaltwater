@@ -6,9 +6,9 @@ import os
 from typing import TYPE_CHECKING
 
 from common.build_target_steps import configure_build_target
-from lib.build_target_maintenance import target_maintenance
-from lib.build_conversion import capture_conversion
-from lib.build_target_routing import save_target_routing
+from lib.builds.target_maintenance import target_maintenance
+from lib.builds.conversion import capture_conversion
+from lib.builds.target_routing import save_target_routing
 from lib.machine_state import STATE_DIR
 from lib.operation_state import OperationStateStore
 from lib.remote_utils import is_dry_run

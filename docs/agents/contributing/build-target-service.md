@@ -1,6 +1,6 @@
 # Typed target deployment dispatcher
 
-`lib.build_target_service.BuildTargetService` is one internal request
+`lib.builds.target_service.BuildTargetService` is one internal request
 dispatcher for target deployments using externally built artifacts. The protected
 [SSH entrypoint](build-target-entrypoint.md) supplies the authenticated principal,
 maintenance ownership and connection deadline. Managed enrollment and the

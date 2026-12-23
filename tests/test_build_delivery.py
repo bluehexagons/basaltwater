@@ -13,12 +13,12 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from lib.build_artifacts import MAGIC
-from lib.build_client import ArtifactPublicationUncertain, BuildHostClient, BuildHostRemoteError, BuildSubmissionUnconfirmed
-from lib.build_delivery import BuildDeliveryController, DeliveryPlan, DeliveryRecoveryRequired, MAX_PLANS
-from lib.build_manifest import DEBIAN_PLATFORM
-from lib.build_protocol import DEFAULT_LIMITS, MAX_DESCRIPTOR_BYTES, encode_document, request_digest
-from lib.build_target_client import BuildTargetClient, TargetConnectionError, TargetOperationUnconfirmed
+from lib.builds.artifacts import MAGIC
+from lib.builds.client import ArtifactPublicationUncertain, BuildHostClient, BuildHostRemoteError, BuildSubmissionUnconfirmed
+from lib.builds.delivery import BuildDeliveryController, DeliveryPlan, DeliveryRecoveryRequired, MAX_PLANS
+from lib.builds.manifest import DEBIAN_PLATFORM
+from lib.builds.protocol import DEFAULT_LIMITS, MAX_DESCRIPTOR_BYTES, encode_document, request_digest
+from lib.builds.target_client import BuildTargetClient, TargetConnectionError, TargetOperationUnconfirmed
 from lib.operation_state import OperationStateStore
 
 
@@ -60,12 +60,12 @@ class BuildDeliveryFixture:
         # Exercise actual descriptor/checksum verification; replace only Linux
         # native no-replace publication with a temporary-filesystem test adapter.
         for patcher in (
-            patch("lib.build_artifacts._publish_tree", side_effect=self.publish_tree),
+            patch("lib.builds.artifacts._publish_tree", side_effect=self.publish_tree),
             patch("subprocess.Popen", side_effect=AssertionError("Native process forbidden")),
         ):
             patcher.start()
             self.addCleanup(patcher.stop)
-        capacity = patch("lib.build_delivery.os.fstatvfs", return_value=SimpleNamespace(
+        capacity = patch("lib.builds.delivery.os.fstatvfs", return_value=SimpleNamespace(
             f_frsize=4096, f_bsize=4096, f_bavail=256 * 1024**2,
             f_favail=10**9, f_files=10**9,
         ))

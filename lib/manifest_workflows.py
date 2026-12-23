@@ -10,8 +10,8 @@ import shutil
 import sys
 import time
 
-from lib.build_manifest import CI_STAGES, manifest_components, required_tools
-from lib.build_protocol import parse_build_components
+from lib.builds.manifest import CI_STAGES, manifest_components, required_tools
+from lib.builds.protocol import parse_build_components
 from lib.project_manifest import Manifest, load_manifest, resolve_public_udp
 from lib.setup_directories import check_directory_path, directory_fd
 from lib.streamed_process import run_streamed

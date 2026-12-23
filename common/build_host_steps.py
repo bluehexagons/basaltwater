@@ -14,8 +14,8 @@ import stat
 from typing import TYPE_CHECKING, Any
 
 from common.build_ssh_admission import admission_content
-from lib.build_host_policy import MAX_POLICY_BYTES, parse_build_host_policy
-from lib.build_protocol import decode_document, encode_document
+from lib.builds.host_policy import MAX_POLICY_BYTES, parse_build_host_policy
+from lib.builds.protocol import decode_document, encode_document
 from lib.maintenance_defaults import APT_LOCK_OPTIONS
 from lib.remote_utils import is_dry_run, is_package_installed, run
 from lib.setup_directories import directory_fd
@@ -1273,7 +1273,7 @@ def _disable_build_host(config: SetupConfig) -> None:
     _preflight_disable(marker)
     _verify_unit_source()
 
-    from lib.build_jobs import BuildJobStore
+    from lib.builds.jobs import BuildJobStore
     from lib.unit_transaction import remove_units
 
     store = BuildJobStore(os.path.join(ROOTS["state"], "jobs.json"))
@@ -1398,7 +1398,7 @@ def _configure_build_host(config: SetupConfig) -> None:
             raise ValueError("Managed build-host configuration directory must be root-owned 0700")
     _ensure_runtime_directories()
 
-    job_store_type = __import__("lib.build_jobs", fromlist=["BuildJobStore"]).BuildJobStore
+    job_store_type = __import__("lib.builds.jobs", fromlist=["BuildJobStore"]).BuildJobStore
     store = job_store_type(os.path.join(ROOTS["state"], "jobs.json"))
     prior_draining, _running = _store_snapshot(store)
     was_disabled = marker["disabled"]
@@ -1458,7 +1458,7 @@ def _configure_build_host(config: SetupConfig) -> None:
 
 def configure_build_host(config: SetupConfig) -> None:
     """Reconcile the managed worker while all build producers are drained."""
-    from lib.build_coordinator import ensure_coordinator, maintenance
+    from lib.builds.coordinator import ensure_coordinator, maintenance
 
     if (bool(getattr(config, "dry_run", False)) or is_dry_run()
             or not (getattr(config, "build_host_enrollment", None)

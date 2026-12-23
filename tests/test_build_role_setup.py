@@ -16,7 +16,7 @@ from unittest.mock import patch
 import basaltwater
 from lib import setup_common
 from lib.arg_parser import create_setup_argument_parser
-from lib.build_role_setup import setup_config_with_saved_build_roles
+from lib.builds.role_setup import setup_config_with_saved_build_roles
 from lib.cache import load_setup_command, save_setup_command
 from lib.config import SetupConfig
 from lib.github_runner_config import runner_repositories
@@ -150,9 +150,9 @@ class SavedBuildRoleSetupTests(unittest.TestCase):
         self.assertEqual(saved.ci_allowed_users, ["trusted-user"])
 
     def test_resource_update_keeps_restricted_projects_and_other_principals(self):
-        with patch("lib.build_enrollment_cli._local_path", return_value="/unused/key"), \
-             patch("lib.build_enrollment_cli._check_private_identity"), \
-             patch("lib.build_enrollment_cli._public_companion", return_value=self.cached.build_host_enrollment["keys"]["alice"]):
+        with patch("lib.builds.enrollment_cli._local_path", return_value="/unused/key"), \
+             patch("lib.builds.enrollment_cli._check_private_identity"), \
+             patch("lib.builds.enrollment_cli._public_companion", return_value=self.cached.build_host_enrollment["keys"]["alice"]):
             saved = self.rerun("--build-limit", "memory_bytes", str(512 * 1024**2))
         principals = saved.build_host_enrollment["policy"]["principals"]
         self.assertEqual(set(principals["alice"]["projects"]), {"site"})

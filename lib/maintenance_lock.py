@@ -32,7 +32,7 @@ def retain_reboot_drain(*, external: bool = False) -> None:
     """Persist reboot intent while maintenance owns idle build capacity."""
     if _BUILD_SLOT.get() is None:
         return  # This machine has no installed build coordinator.
-    from lib.build_coordinator import _directory
+    from lib.builds.coordinator import _directory
 
     boot_id = _local_boot_id()
     with _directory() as directory:
@@ -53,7 +53,7 @@ def recover_reboot_drain(*, cancel: bool = False) -> bool:
     Caller owns the setup lock. Cancellation must confirm shutdown -c before
     calling with cancel=True. Same-boot intent otherwise remains drained.
     """
-    from lib.build_coordinator import LOCK, _directory, open_slot
+    from lib.builds.coordinator import LOCK, _directory, open_slot
 
     if not os.path.lexists(LOCK):
         return False
@@ -141,7 +141,7 @@ def maintenance_lock(*, build_slot: bool = True, wait_seconds: int = 0) -> Itera
         else:
             # Package updates and automatic restarts must also respect jobs
             # accepted outside setup, including Actions workers and webhooks.
-            from lib.build_coordinator import LOCK, CoordinatorBusy, host_slot
+            from lib.builds.coordinator import LOCK, CoordinatorBusy, host_slot
 
             with ExitStack() as stack:
                 token = None

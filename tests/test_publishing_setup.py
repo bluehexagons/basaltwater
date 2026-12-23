@@ -19,7 +19,7 @@ from common import web_panel_steps
 from common.service_tools import auto_update_godot as updater
 from common.service_tools import web_panel_features
 from lib.arg_parser import create_setup_argument_parser
-from lib.build_role_setup import setup_config_with_saved_build_roles
+from lib.builds.role_setup import setup_config_with_saved_build_roles
 from lib.config import SetupConfig
 from lib.interactive_setup import prompt_for_missing_passwords, prompt_for_web_panel_password
 from lib.proxmox.vm import _render_user_data

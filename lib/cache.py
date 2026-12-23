@@ -15,7 +15,7 @@ from lib.state_read import StateReadError, read_state_object
 from lib.config import RetiredSetupConfigError, SetupConfig, _normalize_nested_specs
 from lib.concurrency import resource_lock
 from lib.atomic_io import DEFAULT_JSON_MAX_BYTES, remove_file_durable, write_json_atomic
-from lib.build_setup_state import BuildSetupRecoveryRequired, require_no_pending_build_setup
+from lib.builds.setup_state import BuildSetupRecoveryRequired, require_no_pending_build_setup
 from lib.nginx_validation import validate_nginx_path
 from lib.deploy_utils import parse_deploy_spec
 from lib.validators import validate_host, validate_username

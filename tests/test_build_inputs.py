@@ -11,10 +11,10 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from lib.build_inputs import BuildInputStore
-from lib.build_jobs import BuildJobStore
-from lib.build_protocol import DEFAULT_LIMITS, MAX_DESCRIPTOR_BYTES
-from lib.build_source import DEFAULT_SOURCE_LIMITS
+from lib.builds.inputs import BuildInputStore
+from lib.builds.jobs import BuildJobStore
+from lib.builds.protocol import DEFAULT_LIMITS, MAX_DESCRIPTOR_BYTES
+from lib.builds.source import DEFAULT_SOURCE_LIMITS
 
 
 def build_request(request_id: str, payload: bytes, *, command: str = "build --release") -> dict:

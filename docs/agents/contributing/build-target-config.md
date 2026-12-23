@@ -12,7 +12,7 @@ mapping with `common.build_target_steps.parse_build_target_enrollment()`.
 That parser is loaded only when a policy is present; ordinary setup does not
 load typed enrollment validation.
 
-The envelope shape is `{schema: 1, policy: <lib.build_target_policy>, keys:
+The envelope shape is `{schema: 1, policy: <lib.builds.target_policy>, keys:
 {principal: canonical_ed25519_public_key}, max_records, max_bytes}`. The parsed
 mapping is saved in setup cache and transported as hidden
 `--build-target-enrollment-json JSON`; the local filename is never forwarded.

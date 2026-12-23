@@ -35,9 +35,9 @@ from lib.deploy_utils import (
     should_redeploy
 )
 from lib.systemd_service import cleanup_service, create_managed_service
-from lib.build_artifacts import unpack_artifact
-from lib.build_protocol import parse_build_request, request_digest
-from lib.build_runtime import validate_prebuilt_runtime
+from lib.builds.artifacts import unpack_artifact
+from lib.builds.protocol import parse_build_request, request_digest
+from lib.builds.runtime import validate_prebuilt_runtime
 from lib.project_manifest import (
     Component,
     Manifest,

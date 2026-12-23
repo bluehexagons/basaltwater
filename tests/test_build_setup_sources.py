@@ -14,11 +14,11 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from lib import build_setup_sources as sources
-from lib import build_source_credentials as credentials
-from lib.build_enrollment import generate_enrollments
-from lib.build_setup_plan import prepare_delivery_plan
-from lib.build_source import SourceLimits, unpack_source_snapshot
+from lib.builds import setup_sources as sources
+from lib.builds import source_credentials as credentials
+from lib.builds.enrollment import generate_enrollments
+from lib.builds.setup_plan import prepare_delivery_plan
+from lib.builds.source import SourceLimits, unpack_source_snapshot
 from lib.manifest_serving import runtime_from_component
 from lib.project_manifest import parse_manifest
 from tests.test_build_policy_drafts import KEY

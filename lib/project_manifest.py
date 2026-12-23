@@ -19,7 +19,7 @@ from typing import Optional
 
 from lib.types import StrDict, StrList
 from lib.atomic_io import read_json_file
-from lib.build_protocol import validate_artifact_path
+from lib.builds.protocol import validate_artifact_path
 from lib.validation import (
     validate_environment_variable_name,
     validate_filesystem_path,

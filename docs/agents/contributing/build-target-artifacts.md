@@ -1,6 +1,6 @@
 # Target artifact staging store
 
-`lib.build_target_artifacts.BuildTargetArtifactStore` is an internal bounded
+`lib.builds.target_artifacts.BuildTargetArtifactStore` is an internal bounded
 backend for retaining a verified externally built bundle on a deployment
 target. It does not implement transport, setup or command enablement. The
 caller must reserve a `DeploymentAdmissionStore` operation before staging.

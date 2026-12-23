@@ -1,6 +1,6 @@
 # Target deployment policy
 
-`lib.build_target_policy` supplies pure authorization and projection helpers to
+`lib.builds.target_policy` supplies pure authorization and projection helpers to
 the [typed target service](build-target-service.md). The installed SSH
 entrypoint composes that service with admission, artifact verification, runtime
 validation and activation. These helpers perform no I/O themselves. Ordinary

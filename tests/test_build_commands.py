@@ -4,7 +4,7 @@ import subprocess
 import unittest
 from unittest.mock import patch
 
-from lib import build_commands as commands
+from lib.builds import commands
 from lib.remote_utils import CommandTimeoutError
 from lib.command_display import redacted_saved_args, redacted_setup_parts
 

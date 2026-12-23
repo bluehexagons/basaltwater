@@ -12,12 +12,12 @@ from unittest.mock import patch
 import uuid
 
 from common import build_target_refresh as refresh
-from lib import build_target_maintenance as maintenance
-from lib.build_admission import DeploymentAdmissionStore
-from lib.build_manifest import DEBIAN_PLATFORM
-from lib.build_protocol import DEFAULT_LIMITS, encode_document
-from lib.build_target_activation import TargetReleaseActivator
-from lib.build_target_policy import authorize_target_deployment
+from lib.builds import target_maintenance as maintenance
+from lib.builds.admission import DeploymentAdmissionStore
+from lib.builds.manifest import DEBIAN_PLATFORM
+from lib.builds.protocol import DEFAULT_LIMITS, encode_document
+from lib.builds.target_activation import TargetReleaseActivator
+from lib.builds.target_policy import authorize_target_deployment
 from lib.config import SetupConfig
 from tests.test_build_target_maintenance import root_view
 
@@ -279,7 +279,7 @@ class BuildTargetRefreshTests(unittest.TestCase):
         """Real private evidence and coordination, with all deployment I/O mocked."""
         with tempfile.TemporaryDirectory() as directory, root_view(), patch.object(
             maintenance, "LOCK_PATH", str(Path(directory) / ".maintenance.lock"),
-        ), patch("lib.build_conversion.SNAPSHOT", str(Path(directory) / "conversion.json")):
+        ), patch("lib.builds.conversion.SNAPSHOT", str(Path(directory) / "conversion.json")):
             root = Path(directory)
             root.chmod(0o700)
             roots = {}
@@ -327,9 +327,9 @@ class BuildTargetRefreshTests(unittest.TestCase):
             deployments = [{"dest_path": str(root / "apps" / "shop"), "domain": "shop.example", "path": "/",
                             "project_type": "static", "needs_proxy": False,
                             "serve_path": str(root / "apps" / "shop" / "dist"), "backend_port": None, "spa": False}]
-            with patch("lib.build_target_activation.DeploymentOrchestrator.deploy_prebuilt",
+            with patch("lib.builds.target_activation.DeploymentOrchestrator.deploy_prebuilt",
                        return_value=deployments) as deploy, patch(
-                "lib.build_target_activation.create_nginx_sites_for_groups",
+                "lib.builds.target_activation.create_nginx_sites_for_groups",
             ) as nginx:
                 receipt = admissions.activate(
                     reservation["operation_id"], 1, request, "d" * 64, owner="controller",
@@ -429,8 +429,8 @@ class BuildTargetRefreshTests(unittest.TestCase):
                 path.mkdir(mode=0o700)
                 roots[name] = str(path)
             self.load.return_value["roots"] = roots
-            with patch("lib.build_target_activation.DeploymentOrchestrator.deploy_prebuilt") as deploy, patch(
-                "lib.build_target_activation.create_nginx_sites_for_groups",
+            with patch("lib.builds.target_activation.DeploymentOrchestrator.deploy_prebuilt") as deploy, patch(
+                "lib.builds.target_activation.create_nginx_sites_for_groups",
             ) as nginx:
                 with self.assertRaisesRegex(RuntimeError, "controller") as raised:
                     refresh.reconcile_artifact_deployments(self.config)

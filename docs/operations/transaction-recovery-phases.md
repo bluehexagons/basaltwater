@@ -49,7 +49,7 @@ For an unfinished selected-builder setup, inspect its local metadata without
 contacting the builder or target:
 
 ```bash
-python3 -B -m lib.build_setup_recovery --journal /absolute/path/to/setup.json
+python3 -B -m lib.builds.setup_recovery --journal /absolute/path/to/setup.json
 ```
 
 Run this from the controller's installed environment as the evidence owner.

@@ -1,14 +1,14 @@
 # Internal target SSH client
 
-`lib.build_target_client.BuildTargetClient` sends typed controller requests to
-`lib.build_target_service.BuildTargetService` using the exact forced command
+`lib.builds.target_client.BuildTargetClient` sends typed controller requests to
+`lib.builds.target_service.BuildTargetService` using the exact forced command
 `basaltwater-target-v1`. It is an internal library; enrollment, installer,
 controller selection and command-line wiring are separate slices.
 
 ## Explicit construction and API
 
 ```python
-from lib.build_target_client import BuildTargetClient
+from lib.builds.target_client import BuildTargetClient
 
 with BuildTargetClient(
     host="target.example.net",

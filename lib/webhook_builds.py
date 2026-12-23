@@ -98,7 +98,7 @@ def authenticate_event(body: bytes, *, signature: str, delivery: str,
                        event: str, secret: str, repositories: list[str],
                        branches: list[str]) -> dict:
     """Select only an authenticated literal repository/ref/commit, without I/O."""
-    from lib.build_protocol import decode_document
+    from lib.builds.protocol import decode_document
 
     if not isinstance(body, bytes) or not 1 <= len(body) <= MAX_EVENT_BYTES:
         raise ValueError("Webhook event is empty or oversized")

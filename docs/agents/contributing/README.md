@@ -19,7 +19,7 @@ limited to the Python version check.
 
 | Owner | Responsibility |
 | --- | --- |
-| `basaltw setup` | Validate configuration. Stage ordinary target builds or coordinate an explicitly selected saved builder through `lib.build_setup`. |
+| `basaltw setup` | Validate configuration. Stage ordinary target builds or coordinate an explicitly selected saved builder through `lib.builds.setup`. |
 | `plugins/` | Compose setup through builders and capability extensions. |
 | `remote_setup.py` | Apply target changes through the plugin plan, including `plugins/post_setup.py`. |
 | `bootstrap` / `self-setup` | Configure the local orchestration host via `lib/orchestrator_bootstrap.py`. Installer options before `--setup` or `--local-setup` go here. |

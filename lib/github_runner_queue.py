@@ -11,7 +11,7 @@ import subprocess
 import sys
 import time
 
-from lib.build_coordinator import WAIT_SECONDS, clear_slot, drained, mark_slot, open_slot
+from lib.builds.coordinator import WAIT_SECONDS, clear_slot, drained, mark_slot, open_slot
 from lib.github_runner_config import GATE, QUEUE_LOCK
 
 
@@ -46,7 +46,7 @@ def _runner_cgroup_idle() -> bool:
 
 def hold_job_slot(lock: int, worker: int, ready: int, worker_pid: int) -> int:
     """Retain the flock through parent termination and nested build cleanup."""
-    from lib.build_runner_lease import GuardianBroker
+    from lib.builds.runner_lease import GuardianBroker
 
     broker = None
     def interrupted(_signal, _frame):

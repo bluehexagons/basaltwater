@@ -11,8 +11,8 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 
-from lib.build_client import BuildHostClient, BuildHostConnectionError
-from lib.build_target_client import BuildTargetClient, TargetConnectionError
+from lib.builds.client import BuildHostClient, BuildHostConnectionError
+from lib.builds.target_client import BuildTargetClient, TargetConnectionError
 from lib.ssh_control_session import SSHControlError, SSHControlSession
 from lib.ssh_utils import build_ssh_command, reuse_strict_root_connection, strict_ssh_transport
 

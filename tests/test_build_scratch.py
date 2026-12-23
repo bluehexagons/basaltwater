@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from lib import build_scratch as scratch
+from lib.builds import scratch
 
 
 REQUEST_ID = "a" * 32

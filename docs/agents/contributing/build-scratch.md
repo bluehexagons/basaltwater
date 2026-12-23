@@ -1,6 +1,6 @@
 # Debian build scratch backend
 
-`lib.build_scratch` supplies bounded mounted scratch to the on-demand
+`lib.builds.scratch` supplies bounded mounted scratch to the on-demand
 [build worker](build-worker.md). It provides one root-worker-only API:
 
 ```python

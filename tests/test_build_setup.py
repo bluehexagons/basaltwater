@@ -21,16 +21,17 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, call, patch
 
-from lib import build_setup, setup_common
-from lib.build_admission import DeploymentAdmissionStore
-from lib.build_delivery import (
+from lib import setup_common
+from lib.builds import setup as build_setup
+from lib.builds.admission import DeploymentAdmissionStore
+from lib.builds.delivery import (
     ApplicationDeliveryReceipt, BuildDeliveryController, BuildFailure, DeliveryReceipt, DeliveryRecoveryRequired,
 )
-from lib.build_protocol import encode_document, request_digest
-from lib.build_selection import BuilderSelection, SSHEndpoint
-from lib.build_setup_recovery import inspect_build_setup_recovery
-from lib.build_setup_sources import PreparedSource
-from lib.build_target_client import TargetConnectionError
+from lib.builds.protocol import encode_document, request_digest
+from lib.builds.selection import BuilderSelection, SSHEndpoint
+from lib.builds.setup_recovery import inspect_build_setup_recovery
+from lib.builds.setup_sources import PreparedSource
+from lib.builds.target_client import TargetConnectionError
 from lib.config import SetupConfig
 from lib.operation_state import OperationStateStore
 from lib.project_manifest import parse_manifest

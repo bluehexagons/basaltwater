@@ -8,7 +8,7 @@ import secrets
 
 from common.build_host_steps import _ensure_directory, _read_file, _write_file
 from lib.atomic_io import write_json_atomic
-from lib.build_webhook_service import ACCOUNT, CONFIG, DATA, ENTRY, INBOX, PORT, PREPARING, RECEIPTS, TOKEN, load_settings
+from lib.builds.webhook_service import ACCOUNT, CONFIG, DATA, ENTRY, INBOX, PORT, PREPARING, RECEIPTS, TOKEN, load_settings
 from lib.remote_utils import is_dry_run, run
 from lib.setup_directories import directory_fd
 from lib.unit_transaction import remove_units, replace_units
@@ -38,7 +38,7 @@ def reject_legacy_build_services() -> None:
 
 
 def render_unit(*, receive: bool) -> str:
-    from lib.build_coordinator import LOCK
+    from lib.builds.coordinator import LOCK
     identity = f"User={ACCOUNT}\nGroup={ACCOUNT}\n" if receive else "User=root\nGroup=root\n"
     writable = INBOX if receive else DATA + " /var/lib/basaltwater/build-host " + LOCK
     return f"""{MARKER}
@@ -95,7 +95,7 @@ def configure_webhook_builds(config) -> None:
 
             create_nginx_sites_for_groups({}, managed_domains={previous["domain"]}, site_owner="webhook")
         return
-    from lib.build_coordinator import ensure_coordinator, maintenance
+    from lib.builds.coordinator import ensure_coordinator, maintenance
 
     ensure_coordinator()
     with maintenance():

@@ -1,6 +1,6 @@
 # Build-host service dispatcher
 
-`lib.build_host_service.BuildHostService` dispatches one bounded request for a
+`lib.builds.host_service.BuildHostService` dispatches one bounded request for a
 principal already authenticated by a trusted transport such as an SSH forced
 command. It owns protocol validation, current project-grant checks, owner-scoped
 job operations, and private log/artifact reads. It does not authenticate a
@@ -133,7 +133,7 @@ being reported as completed work.
   payload bytes. Status still reports historical success and artifact identity.
 
 Log and artifact reads hold shared nonblocking per-job protection from
-`lib.build_payloads` before opening bytes through response streaming, flush and
+`lib.builds.payloads` before opening bytes through response streaming, flush and
 cleanup. Owner and current project checks precede protection and are repeated
 with a fresh job snapshot after acquisition. Exclusive root-local pruning/release
 and shared reads report busy safely; the service projects this as fixed

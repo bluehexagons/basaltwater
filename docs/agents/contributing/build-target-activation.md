@@ -1,6 +1,6 @@
 # Admitted target release activation
 
-`lib.build_target_activation.TargetReleaseActivator` is an internal callback
+`lib.builds.target_activation.TargetReleaseActivator` is an internal callback
 for `DeploymentAdmissionStore.activate()`. It is not an exposed server or a
 replacement for authentication, current target policy, generation and expiry
 checks. Its caller must already hold admission ownership. The artifact accessor

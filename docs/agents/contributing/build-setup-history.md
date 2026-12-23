@@ -1,6 +1,6 @@
 # Completed controller setup history
 
-`lib.build_setup_history` explicitly archives one completed controller attempt
+`lib.builds.setup_history` explicitly archives one completed controller attempt
 without deleting its sources, artifacts or receipts. This frees an active
 attempt slot under the 32-attempt limit; it does **not** free disk space or
 builder/target record slots. There is no automatic collection or remote action.
@@ -18,7 +18,7 @@ setup guard even though the profile may already have succeeded remotely.
 Inspect the original host journal and attempt ID from the completed setup:
 
 ```bash
-python3 -B -m lib.build_setup_history \
+python3 -B -m lib.builds.setup_history \
   --journal /absolute/workspace/build-setups/HOST-HASH/setup.json \
   --attempt ATTEMPT_ID
 ```
@@ -27,7 +27,7 @@ Review the bounded JSON identities and copy its `revision` into an explicit
 archive request:
 
 ```bash
-python3 -B -m lib.build_setup_history \
+python3 -B -m lib.builds.setup_history \
   --journal /absolute/workspace/build-setups/HOST-HASH/setup.json \
   --attempt ATTEMPT_ID --archive --expected-revision SHA256
 ```

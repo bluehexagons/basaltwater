@@ -9,9 +9,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from lib import build_runtime
-from lib.build_manifest import DEBIAN_PLATFORM
-from lib.build_runtime import validate_prebuilt_runtime
+from lib.builds import runtime as build_runtime
+from lib.builds.manifest import DEBIAN_PLATFORM
+from lib.builds.runtime import validate_prebuilt_runtime
 from lib.project_manifest import parse_manifest
 
 

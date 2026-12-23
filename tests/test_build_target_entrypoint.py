@@ -16,9 +16,9 @@ import unittest
 from unittest.mock import ANY, Mock, patch
 
 from common.service_tools import build_target
-from lib import build_target_maintenance
-from lib.build_manifest import DEBIAN_PLATFORM
-from lib.build_protocol import MAX_ARTIFACT_BYTES
+from lib.builds import target_maintenance as build_target_maintenance
+from lib.builds.manifest import DEBIAN_PLATFORM
+from lib.builds.protocol import MAX_ARTIFACT_BYTES
 
 
 def target_policy(
@@ -323,7 +323,7 @@ class BuildTargetEntrypointTests(unittest.TestCase):
         configured = build_target.parse_config(config())
         input_bytes = BytesIO(b"header\n")
         admissions, artifact_store, activator, service = Mock(), Mock(), Mock(), Mock()
-        artifact_module = ModuleType("lib.build_target_artifacts")
+        artifact_module = ModuleType("lib.builds.target_artifacts")
         artifact_module.BuildTargetArtifactStore = Mock(return_value=artifact_store)
         protocol_streams = []
 
@@ -346,10 +346,10 @@ class BuildTargetEntrypointTests(unittest.TestCase):
         stdin = BinaryStreams(input_bytes)
         events = []
         with stdio_channels() as channels, \
-             patch.dict(sys.modules, {"lib.build_target_artifacts": artifact_module}), \
-             patch("lib.build_admission.DeploymentAdmissionStore", return_value=admissions) as admission_factory, \
-             patch("lib.build_target_activation.TargetReleaseActivator", activation_factory), \
-             patch("lib.build_target_service.BuildTargetService", service_factory), \
+             patch.dict(sys.modules, {"lib.builds.target_artifacts": artifact_module}), \
+             patch("lib.builds.admission.DeploymentAdmissionStore", return_value=admissions) as admission_factory, \
+             patch("lib.builds.target_activation.TargetReleaseActivator", activation_factory), \
+             patch("lib.builds.target_service.BuildTargetService", service_factory), \
              patch.object(build_target, "connection_deadline", wraps=build_target.connection_deadline) as deadline, \
              patch.object(build_target.signal, "signal", return_value="old"), \
              patch.object(build_target.signal, "alarm", side_effect=lambda seconds: events.append(seconds)), \
@@ -391,7 +391,7 @@ class BuildTargetEntrypointTests(unittest.TestCase):
             self.assertIn(diagnostic, diagnostic_bytes)
 
     def test_serve_failure_restores_stdout_and_closes_protocol_under_deadline(self) -> None:
-        artifact_module = ModuleType("lib.build_target_artifacts")
+        artifact_module = ModuleType("lib.builds.target_artifacts")
         artifact_module.BuildTargetArtifactStore = Mock()
         for phase in ("composition", "response", "interruption"):
             with self.subTest(phase=phase), stdio_channels() as channels:
@@ -416,11 +416,11 @@ class BuildTargetEntrypointTests(unittest.TestCase):
                 failure = (OSError if phase == "composition" else
                            KeyboardInterrupt if phase == "interruption" else BrokenPipeError)
                 real_fdopen = os.fdopen
-                with patch.dict(sys.modules, {"lib.build_target_artifacts": artifact_module}), \
-                     patch("lib.build_admission.DeploymentAdmissionStore",
+                with patch.dict(sys.modules, {"lib.builds.target_artifacts": artifact_module}), \
+                     patch("lib.builds.admission.DeploymentAdmissionStore",
                            side_effect=OSError("setup failed") if phase == "composition" else None), \
-                     patch("lib.build_target_activation.TargetReleaseActivator"), \
-                     patch("lib.build_target_service.BuildTargetService") as service, \
+                     patch("lib.builds.target_activation.TargetReleaseActivator"), \
+                     patch("lib.builds.target_service.BuildTargetService") as service, \
                      patch.object(build_target.os, "fdopen", wraps=real_fdopen) as fdopen, \
                      patch.object(build_target.signal, "signal", return_value="old") as handler, \
                      patch.object(build_target.signal, "alarm", side_effect=events.append), \

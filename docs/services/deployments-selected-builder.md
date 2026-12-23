@@ -364,7 +364,7 @@ For a bounded offline view of an unfinished controller build setup, use its
 original absolute journal path:
 
 ```bash
-python3 -B -m lib.build_setup_recovery --journal /absolute/workspace/build-setups/HOST-HASH/setup.json
+python3 -B -m lib.builds.setup_recovery --journal /absolute/workspace/build-setups/HOST-HASH/setup.json
 ```
 
 Keep `-B` (or set `PYTHONDONTWRITEBYTECODE=1` at startup): ordinary Python package

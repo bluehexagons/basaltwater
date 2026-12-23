@@ -12,7 +12,7 @@ import subprocess
 
 from lib.agent_storage_inventory import inspect_storage, _mounts
 from lib.atomic_io import write_json_atomic
-from lib.build_target_maintenance import trusted_path
+from lib.builds.target_maintenance import trusted_path
 from lib.cleanup_paths import process_uses_path, remove_checked_path
 from lib.maintenance_defaults import BASALTWATER_TMP_DIRS, build_node_restore_marker
 from lib.setup_directories import directory_fd
@@ -147,8 +147,8 @@ def _kept_versions(root: Path, versions: list[Path]) -> set[str]:
 
 def clean_build_versions(*, target: int, apply: bool, requirements: dict[str, dict] | None = None) -> list[dict]:
     from common.service_tools.build_target import DEFAULT_CONFIG
-    from lib.build_storage_maintenance import converted_build_accounts
-    from lib.build_target_maintenance import target_maintenance
+    from lib.builds.storage_maintenance import converted_build_accounts
+    from lib.builds.target_maintenance import target_maintenance
     from lib.managed_storage import BUILD_HOMES, accounts, filesystem, needs_reclamation
 
     builders = [account for account in accounts([]) if account.pw_name.startswith("build-")

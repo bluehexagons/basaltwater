@@ -39,7 +39,7 @@ Look here before writing a small helper; a private copy drifts from the others.
 | Home of the running account, containment | `lib.user_paths` |
 | Home of the setup user | `lib.remote_utils.get_user_home()` |
 | Saved SSH user and key of a host | `lib.cache.saved_ssh_login()` |
-| Build IDs, digests, owners and slugs | `lib.build_values` |
+| Build IDs, digests, owners and slugs | `lib.builds.values` |
 | Sizes, times and checks in Proxmox output | `lib.proxmox.format` |
 
 ## Capability helpers

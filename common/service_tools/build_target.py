@@ -78,7 +78,7 @@ def _overlap(left: str, right: str) -> bool:
 
 def parse_config(value: object) -> dict:
     """Validate detached target policy, private roots and storage ceilings."""
-    from lib.build_target_policy import parse_target_policy
+    from lib.builds.target_policy import parse_target_policy
     from lib.validation import validate_filesystem_path
 
     if not isinstance(value, dict) or set(value) != {
@@ -162,8 +162,8 @@ def _file_identity(info: os.stat_result) -> tuple[int, ...]:
 
 def load_config(path: str = DEFAULT_CONFIG) -> dict:
     """Read the bounded root-owned configuration and validate all storage roots."""
-    from lib.build_target_policy import MAX_POLICY_BYTES
-    from lib.build_protocol import decode_document
+    from lib.builds.target_policy import MAX_POLICY_BYTES
+    from lib.builds.protocol import decode_document
     from lib.validation import validate_filesystem_path
 
     validate_filesystem_path(path)
@@ -275,10 +275,10 @@ def serve(config: dict, *, principal: str, config_path: str) -> None:
     input_stream = sys.stdin.buffer
     with connection_deadline():
         with _protocol_stdout() as output_stream:
-            from lib.build_admission import DeploymentAdmissionStore
-            from lib.build_target_activation import TargetReleaseActivator
-            from lib.build_target_artifacts import BuildTargetArtifactStore
-            from lib.build_target_service import BuildTargetService
+            from lib.builds.admission import DeploymentAdmissionStore
+            from lib.builds.target_activation import TargetReleaseActivator
+            from lib.builds.target_artifacts import BuildTargetArtifactStore
+            from lib.builds.target_service import BuildTargetService
 
             roots = config["roots"]
             admissions = DeploymentAdmissionStore(os.path.join(roots["admission"], "admissions.json"))
@@ -334,7 +334,7 @@ def main(argv: list[str] | None = None) -> int:
         _trusted_libraries(root)
         sys.path.insert(0, str(root))
         require_platform()
-        from lib.build_target_maintenance import target_lease
+        from lib.builds.target_maintenance import target_lease
 
         # The shared lease begins before the first configuration read and is
         # retained through the complete typed operation and response. Requests

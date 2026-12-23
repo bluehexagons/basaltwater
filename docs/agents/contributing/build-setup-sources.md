@@ -1,6 +1,6 @@
 # Controller setup source preparation
 
-`lib.build_setup_sources` prepares pinned inputs for the public build-on setup
+`lib.builds.setup_sources` prepares pinned inputs for the public build-on setup
 controller. It does not connect that controller, run builds, write deployment
 caches, select a provider, or contact a target or builder. The parent controller
 owns planning, delivery, credentials and the directory lifecycle.
@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from tempfile import TemporaryDirectory
 
-from lib.build_setup_sources import prepare_setup_sources
+from lib.builds.setup_sources import prepare_setup_sources
 
 with TemporaryDirectory() as destination:
     prepared = prepare_setup_sources(

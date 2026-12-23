@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from lib import build_git
+from lib.builds import git as build_git
 
 
 class BuildGitTests(unittest.TestCase):

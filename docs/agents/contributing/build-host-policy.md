@@ -5,7 +5,7 @@ at SSH admission and worker launch. Managed [enrollment](build-host-setup.md)
 and [controller selection](build-selection.md) use this contract. Standard
 deployments retain their existing flow.
 
-`lib.build_host_policy.parse_build_host_policy()` accepts a decoded mapping or
+`lib.builds.host_policy.parse_build_host_policy()` accepts a decoded mapping or
 raw JSON bytes and returns a normalized, detached version-1 policy:
 
 ```json

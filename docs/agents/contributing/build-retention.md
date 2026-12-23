@@ -1,6 +1,6 @@
 # Terminal builder settlement, pruning and rotation
 
-`lib.build_retention.BuildRetentionStore` replaces a terminal input's unused
+`lib.builds.retention.BuildRetentionStore` replaces a terminal input's unused
 worst-case reservation charge with its verified conservative retained charge.
 Settlement preserves all payloads. After settlement, explicit `prune_terminal()`
 can delete selected source and log payloads. A separate `release_bundle()`
@@ -125,7 +125,7 @@ reads remain available during hashing. A busy worker, log reader or artifact
 download refuses maintenance immediately. All protection is held through final
 verification and metadata save.
 
-`lib.build_payloads.payload_lease()` uses Linux OFD record locks on the existing
+`lib.builds.payloads.payload_lease()` uses Linux OFD record locks on the existing
 stable worker-lock inode, independent of its worker `flock`. A request ID hashes
 to one byte offset in a 56-bit space; a collision only causes conservative
 contention. Locking does not write or grow the file and adds no lock-file or

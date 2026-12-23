@@ -14,10 +14,10 @@ from unittest.mock import patch
 
 from common.build_host_steps import parse_build_host_enrollment
 from common.build_target_steps import parse_build_target_enrollment
-from lib.build_manifest import DEBIAN_PLATFORM, request_from_manifest
-from lib.build_protocol import DEFAULT_LIMITS
-from lib.build_setup_plan import prepare_delivery_plan
-from lib.build_target_policy import authorize_target_deployment
+from lib.builds.manifest import DEBIAN_PLATFORM, request_from_manifest
+from lib.builds.protocol import DEFAULT_LIMITS
+from lib.builds.setup_plan import prepare_delivery_plan
+from lib.builds.target_policy import authorize_target_deployment
 from lib.deployment import DeploymentOrchestrator
 from lib.project_manifest import parse_manifest
 

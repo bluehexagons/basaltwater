@@ -17,10 +17,10 @@ import threading
 import unittest
 from unittest.mock import Mock, patch
 
-from lib import build_webhook_service as service
-from lib.build_enrollment import generate_general_builder_enrollment
-from lib.build_jobs import BuildJobStore
-from lib.build_setup_sources import PreparedSource
+from lib.builds import webhook_service as service
+from lib.builds.enrollment import generate_general_builder_enrollment
+from lib.builds.jobs import BuildJobStore
+from lib.builds.setup_sources import PreparedSource
 from lib.config import SetupConfig
 from lib.project_manifest import parse_manifest
 from lib.webhook_builds import WEBHOOK_PATH
@@ -107,7 +107,7 @@ class WebhookTests(unittest.TestCase):
         self.assertEqual(list(self.preparing.iterdir()), [])
 
     def test_failed_receipt_update_preserves_source_cleanup_uncertainty(self):
-        from lib.build_setup_sources import SourceCleanupUncertain
+        from lib.builds.setup_sources import SourceCleanupUncertain
 
         self.prepare.side_effect = SourceCleanupUncertain("inspect processes")
         write = service.write_json_atomic
@@ -152,7 +152,7 @@ class WebhookTests(unittest.TestCase):
              patch.object(service, "RECEIPTS", str(self.receipts)), \
              patch.object(service, "load_settings", return_value=SETTINGS), \
              patch("common.service_tools.build_host.load_config", return_value=self.host), \
-             patch("lib.build_coordinator.host_slot", side_effect=slot), \
+             patch("lib.builds.coordinator.host_slot", side_effect=slot), \
              patch.object(service, "admit_event", side_effect=admit):
             service.process_once()
 
@@ -165,7 +165,7 @@ class WebhookTests(unittest.TestCase):
         self.assertEqual(list(self.receipts.iterdir()), [])
 
     def test_uncertain_source_cleanup_propagates_through_capacity_and_retains_push(self):
-        from lib.build_setup_sources import SourceCleanupUncertain
+        from lib.builds.setup_sources import SourceCleanupUncertain
 
         service.retain_event(envelope(), SETTINGS, inbox=str(self.inbox))
         uncertain = []
@@ -213,7 +213,7 @@ class WebhookTests(unittest.TestCase):
                     first = self.admit(event)
                     self.host["max_bytes"] = 64 * 1024**3
                 else:
-                    with patch("lib.build_jobs.BuildJobStore", side_effect=lambda *args:
+                    with patch("lib.builds.jobs.BuildJobStore", side_effect=lambda *args:
                                BuildJobStore(*args, max_queue_length=1)):
                         first = self.admit(event)
                 self.assertEqual(first["state"], "retry_pending")

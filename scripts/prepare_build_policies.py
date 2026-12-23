@@ -17,10 +17,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from common.build_host_steps import parse_build_host_enrollment
 from common.build_target_steps import parse_build_target_enrollment
-from lib.build_enrollment import DEFAULT_POLICY_LIMITS, generate_enrollments
-from lib.build_selection import _public_companion
-from lib.build_setup import _private_directory
-from lib.build_setup_sources import prepare_setup_sources
+from lib.builds.enrollment import DEFAULT_POLICY_LIMITS, generate_enrollments
+from lib.builds.selection import _public_companion
+from lib.builds.setup import _private_directory
+from lib.builds.setup_sources import prepare_setup_sources
 from lib.setup_directories import directory_fd
 from lib.validation import validate_filesystem_path
 from lib.workspace import get_workspace_dir

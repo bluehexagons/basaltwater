@@ -5,9 +5,9 @@ from __future__ import annotations
 import copy
 import unittest
 
-from lib.build_manifest import DEBIAN_PLATFORM
-from lib.build_protocol import DEFAULT_LIMITS
-from lib.build_target_policy import (
+from lib.builds.manifest import DEBIAN_PLATFORM
+from lib.builds.protocol import DEFAULT_LIMITS
+from lib.builds.target_policy import (
     MAX_POLICY_BYTES,
     authorize_target_deployment,
     capabilities_for_principal,

@@ -154,7 +154,7 @@ def _reject_special_entries(directory: str, names: list[str]) -> list[str]:
 
 
 def _stage_directory(source: Path, destination: Path) -> None:
-    from lib.build_inputs import _rename_noreplace
+    from lib.builds.inputs import _rename_noreplace
 
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".godot-assets-", dir=destination.parent) as temporary:

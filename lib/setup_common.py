@@ -80,7 +80,7 @@ from lib.validation import (
     validate_positive_integer,
 )
 from lib.cache import get_cache_path_for_host
-from lib.build_setup_state import BuildSetupRecoveryRequired, require_no_pending_build_setup
+from lib.builds.setup_state import BuildSetupRecoveryRequired, require_no_pending_build_setup
 from lib.concurrency import ResourceBusyError, resource_lock
 from lib.installation_info import write_setup_snapshot_metadata
 from lib.notifications import validate_notification_args
@@ -1511,7 +1511,7 @@ def prepare_validated_runtime_config(
     if not config.dry_run and not recovering_build_setup:
         require_no_pending_build_setup(config.host, workspace=workspace)
     if config.build_on is not None:
-        from lib.build_setup import validate_build_setup_selection
+        from lib.builds.setup import validate_build_setup_selection
 
         validate_build_setup_selection(config)
     runtime_config = prepare_runtime_config(config, workspace)
@@ -1604,9 +1604,9 @@ def run_remote_setup(config: SetupConfig, *, after_setup: Callable[[SetupConfig]
     validate_kiosk_settings(config)
     def profile(config: SetupConfig) -> int:
         if config.build_on is not None:
-            from lib.build_client import BuildClientError
-            from lib.build_setup import run_build_setup
-            from lib.build_setup_sources import SourceCleanupUncertain
+            from lib.builds.client import BuildClientError
+            from lib.builds.setup import run_build_setup
+            from lib.builds.setup_sources import SourceCleanupUncertain
             from lib.state_read import StateReadError
 
             try:
@@ -1676,7 +1676,7 @@ def _run_remote_setup_locked(config: SetupConfig, *, expected_releases: object =
                              client_preparation: bool = False) -> int:
     expected_json = None
     if expected_releases is not None:
-        from lib.build_protocol import encode_document
+        from lib.builds.protocol import encode_document
 
         if not config.artifact_deployments or config.build_target_enrollment is not None or config.disable_build_target:
             raise ValueError("Expected releases require artifact profile replay without enrollment changes")

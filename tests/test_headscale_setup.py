@@ -125,7 +125,7 @@ class SetupTests(unittest.TestCase):
         before = self.config.to_dict()
         with patch("lib.setup_common.resource_lock", side_effect=AssertionError("lock")), \
                 patch("lib.setup_common._run_remote_setup_locked", side_effect=AssertionError("transport")), \
-                patch("lib.build_setup.run_build_setup", side_effect=AssertionError("builder")):
+                patch("lib.builds.setup.run_build_setup", side_effect=AssertionError("builder")):
             self.assertEqual(0, run_remote_setup(self.config))
         self.credentials.assert_not_called()
         self.enroll.assert_not_called()

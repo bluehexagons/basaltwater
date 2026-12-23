@@ -10,12 +10,12 @@ import os
 from typing import TYPE_CHECKING, Any
 
 from common.service_tools.build_target import load_config, require_platform
-from lib.build_admission import DeploymentAdmissionStore
-from lib.build_target_activation import TargetReleaseActivator, parse_expected_releases
-from lib.build_target_artifacts import BuildTargetArtifactStore
-from lib.build_target_maintenance import target_maintenance
-from lib.build_target_routing import routing_for_config
-from lib.build_conversion import finish_conversion
+from lib.builds.admission import DeploymentAdmissionStore
+from lib.builds.target_activation import TargetReleaseActivator, parse_expected_releases
+from lib.builds.target_artifacts import BuildTargetArtifactStore
+from lib.builds.target_maintenance import target_maintenance
+from lib.builds.target_routing import routing_for_config
+from lib.builds.conversion import finish_conversion
 from lib.machine_state import can_manage_system_services
 from lib.remote_utils import is_dry_run
 

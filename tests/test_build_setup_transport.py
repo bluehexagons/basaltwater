@@ -15,14 +15,19 @@ import unittest
 from unittest.mock import patch
 
 import basaltwater
-from lib import build_enrollment_cli, build_selection, build_setup, setup_common
-from lib.build_client import BuildHostConnectionError, BuildHostRemoteError, BuildSubmissionUnconfirmed
-from lib.build_delivery import ApplicationDeliveryReceipt, BuildDeliveryController, DeliveryReceipt
-from lib.build_protocol import request_digest
-from lib.build_selection import SSHEndpoint
-from lib.build_setup_history import _success as validate_setup_success
-from lib.build_setup_sources import PreparedSource, _plans
-from lib.build_setup_state import require_no_pending_build_setup
+from lib import setup_common
+from lib.builds import (
+    enrollment_cli as build_enrollment_cli,
+    selection as build_selection,
+    setup as build_setup,
+)
+from lib.builds.client import BuildHostConnectionError, BuildHostRemoteError, BuildSubmissionUnconfirmed
+from lib.builds.delivery import ApplicationDeliveryReceipt, BuildDeliveryController, DeliveryReceipt
+from lib.builds.protocol import request_digest
+from lib.builds.selection import SSHEndpoint
+from lib.builds.setup_history import _success as validate_setup_success
+from lib.builds.setup_sources import PreparedSource, _plans
+from lib.builds.setup_state import require_no_pending_build_setup
 from lib.cache import get_cache_path_for_host, load_setup_command, save_setup_command
 from lib.config import SetupConfig
 from lib.operation_state import OperationStateStore
@@ -297,7 +302,7 @@ class SavedBuilderPatchTransportTests(unittest.TestCase):
                                            sleeper=lambda _delay: None).deliver(plans)
 
         self.delivery.return_value.deliver.side_effect = build_failure
-        with patch("lib.build_delivery._check_workspace_capacity"):
+        with patch("lib.builds.delivery._check_workspace_capacity"):
             self.assertEqual(basaltwater.run_setup_command(self.parser.parse_args(command)), 1)
         if interrupted_submission:
             self.assertIn("stopped (outcome unconfirmed, service code rejected)", sys.stdout.getvalue())
@@ -851,7 +856,7 @@ class BuildSetupTransportTests(unittest.TestCase):
 
         with patch.object(setup_common, "resource_lock", side_effect=lock), \
              patch.object(setup_common, "_run_remote_setup_locked") as primitive, \
-             patch("lib.build_setup.run_build_setup", side_effect=build) as build_call:
+             patch("lib.builds.setup.run_build_setup", side_effect=build) as build_call:
             self.assertEqual(setup_common.run_remote_setup(self.config(build_on="builder")), 0)
         primitive.assert_not_called()
         build_call.assert_called_once()
@@ -860,7 +865,7 @@ class BuildSetupTransportTests(unittest.TestCase):
     def test_standard_setup_and_dry_run_selection_keep_their_boundaries(self):
         with patch.object(setup_common, "resource_lock") as lock, \
              patch.object(setup_common, "_run_remote_setup_locked", return_value=0) as primitive, \
-             patch("lib.build_setup.run_build_setup", return_value=0) as build:
+             patch("lib.builds.setup.run_build_setup", return_value=0) as build:
             ordinary = self.config()
             self.assertEqual(setup_common.run_remote_setup(ordinary), 0)
             primitive.assert_called_once_with(ordinary)
@@ -873,7 +878,7 @@ class BuildSetupTransportTests(unittest.TestCase):
 
     def test_selected_builder_failure_never_enters_standard_setup(self):
         with patch.object(setup_common, "resource_lock"), \
-             patch("lib.build_setup.run_build_setup", side_effect=ValueError("missing builder")), \
+             patch("lib.builds.setup.run_build_setup", side_effect=ValueError("missing builder")), \
              patch("sys.stdout", new_callable=io.StringIO) as stdout, \
              patch.object(setup_common, "_run_remote_setup_locked") as primitive:
             self.assertEqual(setup_common.run_remote_setup(self.config(build_on="missing")), 1)

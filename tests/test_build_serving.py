@@ -10,11 +10,11 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 from lib.atomic_io import rename_path_durable
-from lib.build_artifacts import create_artifact
-from lib.build_manifest import request_from_manifest
-from lib.build_setup_plan import prepare_delivery_plan
-from lib.build_target_activation import _bindings_manifest, _runtime_collisions
-from lib.build_target_policy import authorize_target_deployment, parse_target_policy, capabilities_for_principal
+from lib.builds.artifacts import create_artifact
+from lib.builds.manifest import request_from_manifest
+from lib.builds.setup_plan import prepare_delivery_plan
+from lib.builds.target_activation import _bindings_manifest, _runtime_collisions
+from lib.builds.target_policy import authorize_target_deployment, parse_target_policy, capabilities_for_principal
 from lib.deployment import DeploymentOrchestrator
 from lib.manifest_serving import parse_runtime, runtime_from_component
 from lib.project_manifest import artifact_paths, parse_manifest

@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from lib.build_enrollment import generate_general_builder_enrollment
+from lib.builds.enrollment import generate_general_builder_enrollment
 from lib.config import SetupConfig
 from lib.nginx_config import create_nginx_sites_for_groups
 from web.ssl_steps import setup_ssl_for_deployments
@@ -34,8 +34,8 @@ class WebhookSetupTests(unittest.TestCase):
         self.enterContext(patch.object(setup.pwd, "getpwnam", return_value=account))
         self.enterContext(patch.object(setup.os, "getgrouplist", return_value=[234]))
         self.enterContext(patch.object(setup.os, "fchown"))
-        self.enterContext(patch("lib.build_coordinator.ensure_coordinator"))
-        self.enterContext(patch("lib.build_coordinator.maintenance", side_effect=nullcontext))
+        self.enterContext(patch("lib.builds.coordinator.ensure_coordinator"))
+        self.enterContext(patch("lib.builds.coordinator.maintenance", side_effect=nullcontext))
         self.write = self.enterContext(patch.object(setup, "write_json_atomic"))
         self.token = self.enterContext(patch.object(setup, "_write_file"))
         self.replace = self.enterContext(patch.object(setup, "replace_units"))
@@ -138,7 +138,7 @@ class WebhookSetupTests(unittest.TestCase):
         self.replace.assert_not_called()
 
     def test_units_keep_fetch_credentials_and_job_store_out_of_receiver_writes(self):
-        from lib.build_coordinator import LOCK
+        from lib.builds.coordinator import LOCK
 
         receiver = setup.render_unit(receive=True)
         admission = setup.render_unit(receive=False)

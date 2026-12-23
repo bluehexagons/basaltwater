@@ -634,7 +634,7 @@ def _run_setup_args(argv: list[str]) -> int:
 @guarded_setup
 def _run_configured_setup(config: SetupConfig, args: argparse.Namespace) -> int:
     """Exclude all build producers before any setup package or service change."""
-    from lib.build_coordinator import LOCK, ensure_coordinator, maintenance
+    from lib.builds.coordinator import LOCK, ensure_coordinator, maintenance
 
     selected = (config.is_build_server or config.enable_github_runner
                 or config.system_type == "server_github_runner")

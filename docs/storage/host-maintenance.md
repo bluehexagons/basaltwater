@@ -207,7 +207,7 @@ An interrupted target retirement appears with `retirement_requires_exact_retry`.
 After reviewing the operation and preview revision, finish that exact retirement:
 
 ```bash
-sudo python3 -B -m lib.build_storage_maintenance \
+sudo python3 -B -m lib.builds.storage_maintenance \
   --retry-target OPERATION_ID --expected-revision SHA256
 ```
 

@@ -11,8 +11,8 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from lib import build_client
-from lib.build_client import (
+from lib.builds import client as build_client
+from lib.builds.client import (
     ArtifactPublicationUncertain,
     BuildHostClient,
     BuildHostProtocolError,
@@ -21,10 +21,10 @@ from lib.build_client import (
     BuildSubmissionUnconfirmed,
     REMOTE_COMMAND,
 )
-from lib.build_manifest import DEBIAN_PLATFORM
-from lib.build_protocol import DEFAULT_LIMITS
-from lib.build_source import MAX_SNAPSHOT_BYTES
-from lib.build_host_service import MAX_HEADER_LINE_BYTES, MAX_LOG_CHUNK_BYTES, MAX_RESPONSE_LINE_BYTES
+from lib.builds.manifest import DEBIAN_PLATFORM
+from lib.builds.protocol import DEFAULT_LIMITS
+from lib.builds.source import MAX_SNAPSHOT_BYTES
+from lib.builds.host_service import MAX_HEADER_LINE_BYTES, MAX_LOG_CHUNK_BYTES, MAX_RESPONSE_LINE_BYTES
 
 
 def build_request(request_id: str = "a" * 32, *, snapshot_sha256: str = "2" * 64) -> dict:

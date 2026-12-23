@@ -13,7 +13,7 @@ if not sys.flags.isolated or os.geteuid() != 0:
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from lib.maintenance_lock import maintenance_lock, recover_reboot_drain
-from lib.build_coordinator import arm_interrupted_lease_recovery
+from lib.builds.coordinator import arm_interrupted_lease_recovery
 
 
 def main() -> int:

@@ -13,11 +13,11 @@ import unittest
 from unittest.mock import Mock, patch
 
 from lib import runtime_bindings as bindings
-from lib.build_admission import DeploymentAdmissionStore
-from lib.build_setup_plan import prepare_delivery_plan
-from lib.build_target_activation import _bindings_manifest
-from lib.build_target_policy import authorize_target_deployment, capabilities_for_principal
-from lib.build_target_service import BuildTargetService
+from lib.builds.admission import DeploymentAdmissionStore
+from lib.builds.setup_plan import prepare_delivery_plan
+from lib.builds.target_activation import _bindings_manifest
+from lib.builds.target_policy import authorize_target_deployment, capabilities_for_principal
+from lib.builds.target_service import BuildTargetService
 from lib.manifest_serving import parse_runtime, runtime_from_component
 from lib.project_manifest import parse_manifest
 from lib.systemd_service import generate_managed_service

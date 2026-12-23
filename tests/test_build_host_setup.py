@@ -16,10 +16,10 @@ import unittest
 from unittest.mock import patch
 
 from common import build_host_steps as setup
-from lib.build_host_policy import parse_build_host_policy
-from lib.build_manifest import DEBIAN_PLATFORM
+from lib.builds.host_policy import parse_build_host_policy
+from lib.builds.manifest import DEBIAN_PLATFORM
 from lib.maintenance_defaults import APT_LOCK_OPTIONS
-from lib.build_protocol import DEFAULT_LIMITS, encode_document
+from lib.builds.protocol import DEFAULT_LIMITS, encode_document
 from tests.test_build_target_maintenance import root_view
 from tests.test_ssh_hardening import transport_ssh_fixture
 
@@ -180,8 +180,8 @@ class BuildHostEnrollmentTests(unittest.TestCase):
 
 class BuildHostSetupUnitTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.enterContext(patch("lib.build_coordinator.ensure_coordinator"))
-        self.enterContext(patch("lib.build_coordinator.maintenance", side_effect=nullcontext))
+        self.enterContext(patch("lib.builds.coordinator.ensure_coordinator"))
+        self.enterContext(patch("lib.builds.coordinator.maintenance", side_effect=nullcontext))
         self.enterContext(patch("common.service_tools.build_host.require_platform"))
 
     def test_enable_and_disable_hold_shared_maintenance_during_reconciliation(self) -> None:
@@ -197,8 +197,8 @@ class BuildHostSetupUnitTests(unittest.TestCase):
             with self.subTest(disable=disable), \
                  patch("lib.machine_state.can_manage_system_services", return_value=True), \
                  patch.object(setup, "is_dry_run", return_value=False), \
-                 patch("lib.build_coordinator.ensure_coordinator", side_effect=lambda: events.append("ensure")), \
-                 patch("lib.build_coordinator.maintenance", side_effect=maintenance), \
+                 patch("lib.builds.coordinator.ensure_coordinator", side_effect=lambda: events.append("ensure")), \
+                 patch("lib.builds.coordinator.maintenance", side_effect=maintenance), \
                  patch.object(setup, "_configure_build_host", side_effect=lambda _: events.append("reconcile")):
                 setup.configure_build_host(setup_config(disable_build_host=disable))
             self.assertEqual(events, ["ensure", "drained", "reconcile", "released"])
@@ -605,8 +605,8 @@ class BuildHostSetupUnitTests(unittest.TestCase):
 
 class BuildHostLifecycleTests(unittest.TestCase):
     def setUp(self):
-        self.enterContext(patch("lib.build_coordinator.ensure_coordinator"))
-        self.enterContext(patch("lib.build_coordinator.maintenance", side_effect=nullcontext))
+        self.enterContext(patch("lib.builds.coordinator.ensure_coordinator"))
+        self.enterContext(patch("lib.builds.coordinator.maintenance", side_effect=nullcontext))
         self.enterContext(patch("common.service_tools.build_host.require_platform"))
         self.refresh_ssh = self.enterContext(patch("security.security_steps.refresh_transport_ssh_admission"))
 
@@ -694,7 +694,7 @@ class BuildHostLifecycleTests(unittest.TestCase):
                      patch.object(setup, "is_dry_run", return_value=False), \
                      patch.object(setup, "_preflight_disable"), \
                      patch.object(setup, "_verify_unit_source"), \
-                     patch("lib.build_jobs.BuildJobStore", return_value=fake_store), \
+                     patch("lib.builds.jobs.BuildJobStore", return_value=fake_store), \
                      patch.object(setup, "_write_marker", side_effect=lambda value: marker_writes.append(copy.deepcopy(value))), \
                      patch.object(setup, "_remove_file") as remove_file, \
                      patch.object(setup, "_reconcile_sudoers") as revoke_sudo, \
@@ -731,7 +731,7 @@ class BuildHostLifecycleTests(unittest.TestCase):
                      patch.object(setup, "is_dry_run", return_value=False), \
                      patch.object(setup, "_preflight_disable"), \
                      patch.object(setup, "_verify_unit_source"), \
-                     patch("lib.build_jobs.BuildJobStore", return_value=fake_store), \
+                     patch("lib.builds.jobs.BuildJobStore", return_value=fake_store), \
                      patch("lib.unit_transaction.remove_units") as remove_units, \
                      self.assertRaisesRegex(RuntimeError, "drain is retained"):
                     setup.configure_build_host(setup_config(build_host_enrollment=None,
@@ -753,7 +753,7 @@ class BuildHostLifecycleTests(unittest.TestCase):
                      patch.object(setup, "is_dry_run", return_value=False), \
                      patch.object(setup, "_preflight_disable"), \
                      patch.object(setup, "_verify_unit_source"), \
-                     patch("lib.build_jobs.BuildJobStore", return_value=fake_store), \
+                     patch("lib.builds.jobs.BuildJobStore", return_value=fake_store), \
                      patch("lib.unit_transaction.remove_units") as remove_units, \
                      self.assertRaisesRegex(RuntimeError, "retained running claim"):
                     setup.configure_build_host(setup_config(build_host_enrollment=None,
@@ -801,7 +801,7 @@ class BuildHostLifecycleTests(unittest.TestCase):
                     stack.enter_context(patch.object(
                         setup, "_write_marker", side_effect=lambda value: marker_writes.append(copy.deepcopy(value)),
                     ))
-                    stack.enter_context(patch("lib.build_jobs.BuildJobStore", return_value=store))
+                    stack.enter_context(patch("lib.builds.jobs.BuildJobStore", return_value=store))
                     replace_units = stack.enter_context(patch(
                         "lib.unit_transaction.replace_units",
                         side_effect=lambda _units, activate, deactivate, prepare: prepare(),
@@ -887,7 +887,7 @@ class BuildHostLifecycleTests(unittest.TestCase):
                 stack.enter_context(patch.object(setup, "_read_file", return_value=None))
                 prepare = stack.enter_context(patch.object(setup, "_prepare_enrollment"))
                 install_packages = stack.enter_context(patch.object(setup, "_install_packages"))
-                stack.enter_context(patch("lib.build_jobs.BuildJobStore", return_value=store))
+                stack.enter_context(patch("lib.builds.jobs.BuildJobStore", return_value=store))
                 replace_units = stack.enter_context(patch("lib.unit_transaction.replace_units"))
                 with self.assertRaisesRegex(RuntimeError, "worker is active"):
                     setup.configure_build_host(config)
@@ -925,7 +925,7 @@ class BuildHostLifecycleTests(unittest.TestCase):
                 reconcile_sudo = stack.enter_context(patch.object(setup, "_reconcile_sudoers"))
                 reconcile_key = stack.enter_context(patch.object(setup, "_reconcile_authorized_key"))
                 write_file = stack.enter_context(patch.object(setup, "_write_file"))
-                stack.enter_context(patch("lib.build_jobs.BuildJobStore", return_value=store))
+                stack.enter_context(patch("lib.builds.jobs.BuildJobStore", return_value=store))
                 replace_units = stack.enter_context(patch("lib.unit_transaction.replace_units"))
                 with self.assertRaisesRegex(RuntimeError, "retained running claim"):
                     setup.configure_build_host(setup_config())
@@ -955,8 +955,8 @@ class BuildHostTransportIntegrationTests(unittest.TestCase):
         self.store = FakeStore()
         stack = ExitStack()
         self.addCleanup(stack.close)
-        stack.enter_context(patch("lib.build_coordinator.ensure_coordinator"))
-        stack.enter_context(patch("lib.build_coordinator.maintenance", side_effect=nullcontext))
+        stack.enter_context(patch("lib.builds.coordinator.ensure_coordinator"))
+        stack.enter_context(patch("lib.builds.coordinator.maintenance", side_effect=nullcontext))
         stack.enter_context(root_view())
         real_scandir = os.scandir
 
@@ -1012,7 +1012,7 @@ class BuildHostTransportIntegrationTests(unittest.TestCase):
         stack.enter_context(patch.object(setup.os, "getgrouplist", side_effect=lambda _name, gid: [gid]))
         stack.enter_context(patch.object(setup, "is_package_installed", return_value=True))
         self.run = stack.enter_context(patch.object(setup, "run", side_effect=self.native))
-        stack.enter_context(patch("lib.build_jobs.BuildJobStore", return_value=self.store))
+        stack.enter_context(patch("lib.builds.jobs.BuildJobStore", return_value=self.store))
 
         def replace(units, *, activate, deactivate, prepare):
             prepare()

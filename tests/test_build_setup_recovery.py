@@ -20,15 +20,15 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from lib import build_setup_recovery as recovery
-from lib.build_admission import DeploymentAdmissionStore
-from lib.build_artifacts import unpack_artifact
-from lib.build_client import ArtifactPublicationUncertain
-from lib.build_delivery import DeliveryRecoveryRequired
-from lib.build_setup import RENEW_STAGE_RESERVATIONS
-from lib.build_setup_state import BuildSetupRecoveryRequired, require_no_pending_build_setup
-from lib.build_target_client import TargetConnectionError
-from lib.build_protocol import encode_document
+from lib.builds import setup_recovery as recovery
+from lib.builds.admission import DeploymentAdmissionStore
+from lib.builds.artifacts import unpack_artifact
+from lib.builds.client import ArtifactPublicationUncertain
+from lib.builds.delivery import DeliveryRecoveryRequired
+from lib.builds.setup import RENEW_STAGE_RESERVATIONS
+from lib.builds.setup_state import BuildSetupRecoveryRequired, require_no_pending_build_setup
+from lib.builds.target_client import TargetConnectionError
+from lib.builds.protocol import encode_document
 from lib.operation_state import OperationStateStore
 from tests.test_build_delivery import BuildDeliveryFixture
 
@@ -245,7 +245,7 @@ class BuildSetupRecoveryTests(BuildDeliveryFixture, unittest.TestCase):
             return descriptor
 
         self.builder.download_artifact.side_effect = download
-        with patch("lib.build_delivery.unpack_artifact", side_effect=unpack), \
+        with patch("lib.builds.delivery.unpack_artifact", side_effect=unpack), \
                 self.assertRaises(DeliveryRecoveryRequired) as error:
             self.controller.deliver(self.plans)
         self.assertTrue(error.exception.staging_retryable)
@@ -263,7 +263,7 @@ class BuildSetupRecoveryTests(BuildDeliveryFixture, unittest.TestCase):
         self.builder.download_artifact.reset_mock()
         if interruption == "after unpack":
             (retained / "server").write_bytes(b"untrusted retained tree")
-        with patch("lib.build_delivery.unpack_artifact", wraps=unpack_artifact) as verify:
+        with patch("lib.builds.delivery.unpack_artifact", wraps=unpack_artifact) as verify:
             receipt = self.controller.deliver(plans, resume=marker)
         verify.assert_called_once()
         if interruption == "after unpack":
@@ -354,8 +354,8 @@ class BuildSetupRecoveryTests(BuildDeliveryFixture, unittest.TestCase):
                  patch("common.service_tools.build_target.load_config", return_value={
                      "roots": {"admission": str(admission_root), "releases": str(self.root)}}), \
                  patch("lib.maintenance_lock.maintenance_lock", return_value=nullcontext(True)), \
-                 patch("lib.build_target_maintenance.target_maintenance", return_value=nullcontext()), \
-                 patch("lib.build_admission.DeploymentAdmissionStore", return_value=ledger):
+                 patch("lib.builds.target_maintenance.target_maintenance", return_value=nullcontext()), \
+                 patch("lib.builds.admission.DeploymentAdmissionStore", return_value=ledger):
                 exec(compile(RENEW_STAGE_RESERVATIONS, "<renew-stage>", "exec"),
                      {"__builtins__": vars(builtins) | {"__import__": import_remote}})
 
@@ -454,7 +454,7 @@ class BuildSetupRecoveryTests(BuildDeliveryFixture, unittest.TestCase):
                 stack.enter_context(patch.object(os, name, side_effect=AssertionError("Mutation forbidden")))
             for name in ("builtins.open", "io.open", "os.scandir", "os.listdir",
                          "subprocess.Popen", "subprocess.run", "socket.socket", "socket.getaddrinfo",
-                         "lib.build_client.BuildHostClient.__init__", "lib.build_target_client.BuildTargetClient.__init__",
+                         "lib.builds.client.BuildHostClient.__init__", "lib.builds.target_client.BuildTargetClient.__init__",
                          "lib.operation_state.OperationStateStore.__init__", "lib.operation_state.OperationStateStore.ownership",
                          "lib.operation_state.OperationStateStore.acquire"):
                 stack.enter_context(patch(name, side_effect=AssertionError("Effect forbidden")))
@@ -708,7 +708,7 @@ class BuildSetupRecoveryTests(BuildDeliveryFixture, unittest.TestCase):
                 for args, code in ((["--journal", str(self.journal)], 0),
                                    (["--journal", str(self.root / "private-secret" / "missing" / "setup.json")], 2),
                                    (["--private-secret-argument"], 2)):
-                    result = subprocess.run([sys.executable, "-B", "-m", "lib.build_setup_recovery", *args],
+                    result = subprocess.run([sys.executable, "-B", "-m", "lib.builds.setup_recovery", *args],
                                             cwd=cold, env=environment, capture_output=True, timeout=20, check=False)
                     self.assertEqual(result.returncode, code, result.stderr)
                     self.assertLessEqual(len(result.stdout) + len(result.stderr), recovery.MAX_REPORT_BYTES)
@@ -719,14 +719,14 @@ class BuildSetupRecoveryTests(BuildDeliveryFixture, unittest.TestCase):
                     else:
                         self.assertEqual(json.loads(result.stderr)["schema_version"], 1)
                 self.assertEqual(snapshot(cold), before)
-                result = subprocess.run([sys.executable, "-m", "lib.build_setup_recovery", "--journal", str(self.journal)],
+                result = subprocess.run([sys.executable, "-m", "lib.builds.setup_recovery", "--journal", str(self.journal)],
                                         cwd=cold, env={**environment, "PYTHONDONTWRITEBYTECODE": "1"},
                                         capture_output=True, timeout=20, check=False)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(json.loads(result.stdout), self.inspect())
                 self.assertEqual(snapshot(cold), before)
                 # Ordinary package import honestly uses Python's cache behavior.
-                imported = subprocess.run([sys.executable, "-c", "import lib.build_setup_recovery"], cwd=cold,
+                imported = subprocess.run([sys.executable, "-c", "import lib.builds.setup_recovery"], cwd=cold,
                                           env=environment, capture_output=True, timeout=20, check=False)
                 self.assertEqual(imported.returncode, 0, imported.stderr)
                 self.assertTrue(list(cold.rglob("*.pyc")))

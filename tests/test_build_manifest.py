@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from lib.build_manifest import (
+from lib.builds.manifest import (
     DEBIAN_PLATFORM, check_tool_readiness, request_from_manifest,
     required_tools, validate_manifest_request,
 )
@@ -150,7 +150,7 @@ class BuildManifestTests(unittest.TestCase):
                 project_build_tools.source_runtimes(source)
 
     def test_ci_only_project_uses_pinned_commands_and_descriptor_only_bundle(self):
-        from lib.build_artifacts import create_artifact, unpack_artifact
+        from lib.builds.artifacts import create_artifact, unpack_artifact
 
         manifest = parse_manifest({"version": 1, "build_runtimes": [], "components": [], "ci": {
             "build": [{"argv": ["python3", "-c", "print('one argument')"],

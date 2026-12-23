@@ -41,7 +41,7 @@ class PatchCommandTest(unittest.TestCase):
         with (
             patch("basaltwater.load_setup_command", return_value=copy.deepcopy(saved)),
             patch("basaltwater._execute_patch_config", return_value=0) as execute,
-            patch("lib.build_enrollment_cli.prepare_cli_build_enrollments"),
+            patch("lib.builds.enrollment_cli.prepare_cli_build_enrollments"),
             redirect_stdout(output),
         ):
             self.assertEqual(basaltwater.run_patch_command(args), 0, output.getvalue())

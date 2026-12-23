@@ -9,9 +9,9 @@ import threading
 import unittest
 from unittest.mock import Mock, patch
 
-import lib.build_admission as build_admission
-from lib.build_admission import DeploymentAdmissionStore
-from lib.build_protocol import DEFAULT_LIMITS
+import lib.builds.admission as build_admission
+from lib.builds.admission import DeploymentAdmissionStore
+from lib.builds.protocol import DEFAULT_LIMITS
 
 
 def build_request(request_id: str = "a" * 32, *, project: str = "sample") -> dict:
@@ -306,7 +306,7 @@ class BuildAdmissionTests(unittest.TestCase):
         self.assertEqual(self.path.read_bytes(), unsupported)
 
         self.path.write_bytes(original)
-        with patch("lib.build_admission.read_json_file", side_effect=OSError("state lookup failed")):
+        with patch("lib.builds.admission.read_json_file", side_effect=OSError("state lookup failed")):
             with self.assertRaisesRegex(OSError, "state lookup failed"):
                 self.store.status(record["operation_id"], owner="controller")
         self.assertEqual(self.path.read_bytes(), original)

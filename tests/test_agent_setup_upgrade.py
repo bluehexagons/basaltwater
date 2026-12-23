@@ -61,7 +61,7 @@ class SetupUpgradeTests(unittest.TestCase):
             with self.subTest(coordinator=installed):
                 if installed:
                     (self.root / "var/lib/basaltwater-build-coordinator").mkdir(parents=True)
-                with patch("lib.build_coordinator.run", return_value=subprocess.CompletedProcess(
+                with patch("lib.builds.coordinator.run", return_value=subprocess.CompletedProcess(
                     [], 0, "LoadState=loaded\nActiveState=active\n", "",
                 )), patch.object(setup_common, "_activate_local_runtime") as activate:
                     with self.assertRaisesRegex(RuntimeError, "legacy managed build-host"):
@@ -118,12 +118,12 @@ class SetupUpgradeTests(unittest.TestCase):
             yield
             events.append("retained")
 
-        with patch("lib.build_coordinator.maintenance", side_effect=maintenance), \
+        with patch("lib.builds.coordinator.maintenance", side_effect=maintenance), \
              patch.object(setup_common, "_activate_local_runtime", side_effect=lambda _: events.append("activate")), \
              patch.object(setup_upgrade, "repair_syncthing_state_access", side_effect=lambda _: events.append("repair")):
             setup_upgrade.prepare_target_runtime(str(self.source), "agent")
         self.assertEqual(events, ["drain", "activate", "repair", "retained"])
-        with patch("lib.build_coordinator.maintenance", side_effect=RuntimeError("active build")), \
+        with patch("lib.builds.coordinator.maintenance", side_effect=RuntimeError("active build")), \
              patch.object(setup_common, "_activate_local_runtime") as activate:
             with self.assertRaisesRegex(RuntimeError, "active build"):
                 setup_upgrade.prepare_target_runtime(str(self.source), "agent")

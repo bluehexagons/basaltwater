@@ -1,6 +1,6 @@
 # Internal build worker compositor
 
-`lib.build_worker.run_next()` composes the existing durable job, source,
+`lib.builds.worker.run_next()` composes the existing durable job, source,
 manifest, scratch, execution, artifact, and release adapters for one request.
 It is a root-only internal API. It does not add a service, CLI, SSH dispatcher,
 caller authentication, source upload, admission policy, activation, or host

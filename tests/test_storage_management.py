@@ -246,7 +246,7 @@ class StorageManagementTests(unittest.TestCase):
              patch.object(storage, "filesystem", return_value=dict(path="/", mount="/", free_bytes=10 * 1024**3,
                  free_inodes=100000, inodes_supported=True)), \
              patch.object(storage, "maintain", return_value=dict(accounts=[], shortfalls=[])), \
-             patch("lib.build_storage_maintenance.maintain_roles", side_effect=roles), \
+             patch("lib.builds.storage_maintenance.maintain_roles", side_effect=roles), \
              patch("sys.stdout", new_callable=io.StringIO):
             self.assertEqual(storage.main(), 1)
 
@@ -304,7 +304,7 @@ class StorageManagementTests(unittest.TestCase):
                 storage.os, "geteuid", return_value=0), patch.object(storage, "accounts", return_value=[]), patch.object(
                 storage, "storage_lock", return_value=nullcontext()), patch.object(storage, "filesystem", side_effect=capacity), patch.object(
                 storage, "maintain", return_value=dict(accounts=[], shortfalls=[dict(path="/", remaining_inodes=9999)])), patch(
-                "lib.build_storage_maintenance.maintain_roles", side_effect=roles), patch("sys.stdout", new_callable=io.StringIO) as output:
+                "lib.builds.storage_maintenance.maintain_roles", side_effect=roles), patch("sys.stdout", new_callable=io.StringIO) as output:
             self.assertEqual(storage.main(), 0)
         result = json.loads(output.getvalue())
         self.assertEqual(result["shortfalls"], [])

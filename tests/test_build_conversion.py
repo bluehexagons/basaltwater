@@ -10,8 +10,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from lib import build_conversion as conversion
-from lib.build_target_activation import TargetReleaseActivator
+from lib.builds import conversion
+from lib.builds.target_activation import TargetReleaseActivator
 from lib.nginx_config import generate_merged_nginx_config
 from tests.test_build_target_setup import enrollment
 from tests.test_build_target_maintenance import root_view
@@ -95,8 +95,8 @@ class ConversionTests(unittest.TestCase):
         conversion.capture_conversion(self.enrollment)
         installed = {"shop": {"deployments": [home]}, "other": {"deployments": [separate]}}
         activator = SimpleNamespace(root=str(self.root), _groups=TargetReleaseActivator._groups, _listeners=lambda _: [])
-        with patch("lib.build_target_activation.load_target_routing", return_value=SimpleNamespace(
-                cloudflare=True, ssl=False)), patch("lib.build_target_activation.create_nginx_sites_for_groups") as publish:
+        with patch("lib.builds.target_activation.load_target_routing", return_value=SimpleNamespace(
+                cloudflare=True, ssl=False)), patch("lib.builds.target_activation.create_nginx_sites_for_groups") as publish:
             TargetReleaseActivator._publish(activator, {"applications": installed}, old_groups={})
             publish.assert_called_once_with({"other.example": [separate]}, managed_domains={"other.example"},
                                             enable_https_redirect=False)

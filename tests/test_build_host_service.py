@@ -10,16 +10,16 @@ import unittest
 from io import BytesIO
 from unittest.mock import Mock, patch
 
-from lib.build_host_service import (
+from lib.builds.host_service import (
     BuildHostService,
     MAX_HEADER_LINE_BYTES,
     MAX_LOG_CHUNK_BYTES,
     MAX_RESPONSE_LINE_BYTES,
 )
-from lib.build_jobs import BuildJobStore
-from lib.build_payloads import payload_lease
-from lib.build_manifest import DEBIAN_PLATFORM
-from lib.build_protocol import DEFAULT_LIMITS, request_digest
+from lib.builds.jobs import BuildJobStore
+from lib.builds.payloads import payload_lease
+from lib.builds.manifest import DEBIAN_PLATFORM
+from lib.builds.protocol import DEFAULT_LIMITS, request_digest
 
 
 def build_request(request_id: str = "a" * 32, *, project: str = "site") -> dict:
@@ -397,7 +397,7 @@ class BuildHostServiceTests(unittest.TestCase):
     def test_filesystem_and_source_admission_permission_errors_are_unavailable(self) -> None:
         request = build_request()
         self.jobs.submit(request, owner="alice@example")
-        with patch("lib.build_host_service._open_private_file",
+        with patch("lib.builds.host_service._open_private_file",
                    side_effect=PermissionError(errno.EACCES, "private log")):
             log_response, _payload, _line = self.exchange(header(
                 "log", request_id=request["request_id"], offset=0, max_bytes=64,
@@ -410,7 +410,7 @@ class BuildHostServiceTests(unittest.TestCase):
         self._complete_job(
             artifact_request, digest=hashlib.sha256(artifact).hexdigest(), size=len(artifact),
         )
-        with patch("lib.build_host_service._open_private_file",
+        with patch("lib.builds.host_service._open_private_file",
                    side_effect=PermissionError(errno.EPERM, "private artifact")):
             artifact_response, _payload, _line = self.exchange(header(
                 "artifact", request_id=artifact_request["request_id"],
@@ -496,7 +496,7 @@ class BuildHostServiceTests(unittest.TestCase):
                 assert_busy()
                 super().flush()
 
-        import lib.build_host_service as service_module
+        import lib.builds.host_service as service_module
         real_open = service_module._open_private_file
 
         def protected_open(*args, **kwargs):
@@ -528,7 +528,7 @@ class BuildHostServiceTests(unittest.TestCase):
         path = self.artifacts_root / (request["request_id"] + ".bundle")
         path.write_bytes(content)
         path.chmod(0o600)
-        import lib.build_host_service as service_module
+        import lib.builds.host_service as service_module
         real_open = service_module._open_private_file
         real_artifact = self.service._open_artifact
         descriptors = []
@@ -548,7 +548,7 @@ class BuildHostServiceTests(unittest.TestCase):
             with patch.object(service_module, "_open_private_file", side_effect=opened), \
                  patch.object(self.service, "_open_artifact", side_effect=artifact):
                 target = "os.pread" if stage == "hash" else "_fixed_response"
-                with patch("lib.build_host_service." + target, side_effect=KeyboardInterrupt):
+                with patch("lib.builds.host_service." + target, side_effect=KeyboardInterrupt):
                     with self.assertRaises(KeyboardInterrupt):
                         self.service.handle(header("artifact", request_id=request["request_id"]),
                                             principal="alice@example", input_stream=BytesIO(),
@@ -567,7 +567,7 @@ class BuildHostServiceTests(unittest.TestCase):
                                               offset=0, max_bytes=32))
         self.assertEqual(response, {"schema": 1, "ok": False, "error": "unavailable", "payload_bytes": 0})
         self.policy = build_policy(project="revoked")
-        with patch("lib.build_host_service.payload_lease") as protection:
+        with patch("lib.builds.host_service.payload_lease") as protection:
             for action in ("log", "artifact"):
                 fields = {"offset": 0, "max_bytes": 32} if action == "log" else {}
                 response, _, _ = self.exchange(header(action, request_id=request["request_id"], **fields))
@@ -575,7 +575,7 @@ class BuildHostServiceTests(unittest.TestCase):
             protection.assert_not_called()
 
     def test_interruption_while_checking_open_root_closes_its_descriptor(self):
-        import lib.build_host_service as service_module
+        import lib.builds.host_service as service_module
         descriptors = []
         real_fstat = os.fstat
 

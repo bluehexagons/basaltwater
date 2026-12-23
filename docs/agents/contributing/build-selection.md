@@ -1,6 +1,6 @@
 # Controller saved builder and target selection
 
-`lib.build_selection` resolves saved `--build-on` intent and controller-local
+`lib.builds.selection` resolves saved `--build-on` intent and controller-local
 SSH endpoints. It performs bounded reads and metadata checks only. It does not
 start SSH, contact a host, build, deploy, change setup state, create trust files,
 or wire the CLI. Standard build-on-target behavior remains unchanged.
@@ -39,8 +39,8 @@ fresh `SSHConnectionKwargs` typed dictionary containing the five SSH constructor
 arguments. Supply an explicit finite `timeout` separately:
 
 ```python
-from lib.build_client import BuildHostClient
-from lib.build_selection import resolve_saved_builder
+from lib.builds.client import BuildHostClient
+from lib.builds.selection import resolve_saved_builder
 
 selected = resolve_saved_builder("builds", workspace="/home/controller/workspace")
 with BuildHostClient(**selected.endpoint.connection_kwargs(), timeout=300) as client:

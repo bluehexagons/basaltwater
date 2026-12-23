@@ -12,7 +12,7 @@ import stat
 import subprocess
 
 from lib.state_read import read_state_object
-from lib.build_target_maintenance import target_lease
+from lib.builds.target_maintenance import target_lease
 from lib.operation_state import OperationStateStore
 from lib.runtime_source import ensure_source_directory
 from lib.validation import validate_filesystem_path
@@ -128,7 +128,7 @@ def prepare_target_runtime(source: str, username: str, *, bootstrap_build_target
         raise ValueError("Invalid setup username")
     runtime = Path(setup_common.REMOTE_INSTALL_DIR)
     root = runtime.parent.parent
-    from lib.build_coordinator import DIRECTORY, maintenance, reject_active_legacy_worker
+    from lib.builds.coordinator import DIRECTORY, maintenance, reject_active_legacy_worker
     from web.github_runner_steps import reject_active_legacy_runner
     from web.webhook_build_steps import reject_legacy_build_services
 

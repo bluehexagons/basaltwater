@@ -77,10 +77,10 @@ REQUIRED_WHEEL_PATHS = (
     "sync/service_tools/scrub_runner.py",
     "web/config/nginx.conf.template",
     "common/service_tools/build_webhooks.py",
-    "lib/build_webhook_service.py",
+    "lib/builds/webhook_service.py",
     "lib/webhook_builds.py",
-    "lib/build_coordinator.py",
-    "lib/build_commands.py",
+    "lib/builds/coordinator.py",
+    "lib/builds/commands.py",
     "lib/nginx_validation.py",
     "web/webhook_build_steps.py",
 )
@@ -396,8 +396,8 @@ def _smoke_installed_wheel(
                 "remote_setup, security, smb, sync, web; "
                 "import sync.service_tools.scrub_par2; "
                 "import sync.service_tools.storage_ops; "
-                "import lib.build_webhook_service, lib.webhook_builds, lib.build_coordinator"
-                "; import lib.build_commands, lib.nginx_validation, web.webhook_build_steps"
+                "import lib.builds.webhook_service, lib.webhook_builds, lib.builds.coordinator"
+                "; import lib.builds.commands, lib.nginx_validation, web.webhook_build_steps"
                 "; from desktop.pointer_gestures import validate as validate_gesture, plan_summary"
                 "; gesture = dict(action='input', kind='touch', observation_id='0'*32, geometry=[640,480], "
                 "frames=[dict(at_ms=0,contacts=[dict(id=0,x=100,y=100),dict(id=1,x=200,y=100)]),dict(at_ms=20,contacts=[])])"

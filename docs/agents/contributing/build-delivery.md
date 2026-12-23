@@ -1,6 +1,6 @@
 # Internal controller delivery compositor
 
-`lib.build_delivery` composes the existing trusted [builder client](build-client.md)
+`lib.builds.delivery` composes the existing trusted [builder client](build-client.md)
 and [target client](build-target-client.md). It accepts prepared pinned inputs;
 the [public `--build-on` controller](build-setup.md) supplies them after source
 preparation, credential selection and target bootstrap. This library owns
@@ -17,7 +17,7 @@ on the target, alternative builder selection or automatic remote cancellation.
 ## Exact API
 
 ```python
-from lib.build_delivery import (
+from lib.builds.delivery import (
     ApplicationDeliveryReceipt,
     BuildDeliveryController,
     DeliveryPlan,

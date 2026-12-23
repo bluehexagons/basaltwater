@@ -217,8 +217,8 @@ class TestPluginRegistry(unittest.TestCase):
 
     def test_managed_build_enrollment_selects_only_the_shared_worker(self):
         from common.build_host_steps import configure_build_host
-        from lib.build_manifest import DEBIAN_PLATFORM
-        from lib.build_protocol import DEFAULT_LIMITS
+        from lib.builds.manifest import DEBIAN_PLATFORM
+        from lib.builds.protocol import DEFAULT_LIMITS
 
         wire_key = b"\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20" + bytes(32)
         enrollment = {

@@ -1,7 +1,7 @@
 # Prebuilt runtime validation
 
 `DeploymentOrchestrator.deploy_prebuilt()` calls
-`lib.build_runtime.validate_prebuilt_runtime()` after verifying and extracting
+`lib.builds.runtime.validate_prebuilt_runtime()` after verifying and extracting
 the artifact into its private staging directory, before entering the shared
 activation transaction. A refusal therefore occurs before the deployment lock,
 durable activation marker, service changes, or release replacement. This guard

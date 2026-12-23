@@ -143,7 +143,7 @@ access. The entrypoint independently checks the fixed protocol command.
 
 ## Coordination, updates and disable
 
-`lib.build_target_maintenance.target_lease()` opens the stable root-owned,
+`lib.builds.target_maintenance.target_lease()` opens the stable root-owned,
 single-link lock without following symlinks. Every entrypoint request holds a
 nonblocking shared flock **before its first configuration load through its
 response**. Setup takes a nonblocking exclusive flock before role mutations.
@@ -151,7 +151,7 @@ An active request causes enable/update/disable to refuse without modifying the
 installation. Incoming requests during setup also refuse immediately. Setup
 does not stop, cancel or wait for active requests.
 
-The public `lib.build_target_maintenance.target_maintenance()` context manager
+The public `lib.builds.target_maintenance.target_maintenance()` context manager
 gives the local administrative refresh wrapper in `common.build_target_refresh`
 the same nonblocking exclusive ownership. It enters **before** loading target
 configuration and retains ownership through reconciliation and its response.

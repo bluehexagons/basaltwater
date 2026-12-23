@@ -96,7 +96,7 @@ def preflight_setup(config: SetupConfig, *, workspace: str | None = None) -> Non
 
 def print_setup_plan(config: SetupConfig) -> int:
     if config.build_on:
-        from lib.build_setup import validate_build_setup_selection
+        from lib.builds.setup import validate_build_setup_selection
 
         validate_build_setup_selection(config, require_enrollment=False)
     print("[DRY RUN] Validate local Headscale selection and management authority")

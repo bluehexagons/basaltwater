@@ -29,7 +29,7 @@ def multiple(**overrides) -> SetupConfig:
 
 class MultipleConfigurationTests(unittest.TestCase):
     def test_queue_preparation_uses_shared_coordinator(self) -> None:
-        with patch("lib.build_coordinator.ensure_coordinator") as ensure:
+        with patch("lib.builds.coordinator.ensure_coordinator") as ensure:
             steps._prepare_queue()
         ensure.assert_called_once_with()
 

@@ -279,7 +279,7 @@ def _apply_refresh(
     config: SetupConfig, arguments: list[str], *, expected_revision: str,
 ) -> int:
     """Hold the setup lock across source activation and target reconciliation."""
-    from lib.build_coordinator import LOCK, maintenance, reject_active_legacy_worker
+    from lib.builds.coordinator import LOCK, maintenance, reject_active_legacy_worker
 
     with maintenance_lock(build_slot=False) as acquired:
         if not acquired:

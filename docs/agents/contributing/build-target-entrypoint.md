@@ -18,7 +18,7 @@ adds the repository root to `sys.path` or imports project modules. Launch it
 with `/usr/bin/python3 -I`. It does not probe or install target toolchains.
 
 Before the first configuration read, `main()` takes the protected, nonblocking
-shared lease from `lib.build_target_maintenance.target_lease()`. It holds that
+shared lease from `lib.builds.target_maintenance.target_lease()`. It holds that
 lease until the complete typed operation and response finish. The fixed lock
 is `/etc/basaltwater/build-target/.maintenance.lock`, regardless of `--config`;
 an alternate configuration cannot bypass enrollment coordination. The installer

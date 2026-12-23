@@ -10,13 +10,13 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from lib.build_artifacts import MAGIC
-from lib.build_capacity import inspect_build_capacity
-from lib.build_inputs import BuildInputStore
-from lib.build_jobs import BuildJobStore
-from lib.build_payloads import payload_lease
-from lib.build_protocol import encode_document
-from lib.build_retention import HISTORY_RETENTION_SECONDS, BuildRetentionStore
+from lib.builds.artifacts import MAGIC
+from lib.builds.capacity import inspect_build_capacity
+from lib.builds.inputs import BuildInputStore
+from lib.builds.jobs import BuildJobStore
+from lib.builds.payloads import payload_lease
+from lib.builds.protocol import encode_document
+from lib.builds.retention import HISTORY_RETENTION_SECONDS, BuildRetentionStore
 from tests.test_build_host_service import build_artifact
 from tests.test_build_inputs import CountingStream, build_request
 
@@ -35,7 +35,7 @@ class BuildHistoryRotationTests(unittest.TestCase):
         self.new = build_request("b" * 32, self.payload)
         self.config = {"roots": {name: str(path) for name, path in self.roots.items()},
                        "max_records": 1, "max_bytes": 64 * 1024**3}
-        for module in ("lib.build_capacity", "lib.build_retention"):
+        for module in ("lib.builds.capacity", "lib.builds.retention"):
             guard = patch(f"{module}._require_root")
             guard.start()
             self.addCleanup(guard.stop)
@@ -54,7 +54,7 @@ class BuildHistoryRotationTests(unittest.TestCase):
                                  source_size=len(self.payload), jobs=self.jobs)
 
     def rotate(self):
-        with patch("lib.build_retention.time.time", return_value=self.now):
+        with patch("lib.builds.retention.time.time", return_value=self.now):
             self.retention.rotate_expired()
 
     def capacity(self):
@@ -126,7 +126,7 @@ class BuildHistoryRotationTests(unittest.TestCase):
                 raise OSError("interrupted after archive commit")
             return unlink(name, **kwargs)
 
-        with patch("lib.build_retention.os.unlink", side_effect=fail_input_removal):
+        with patch("lib.builds.retention.os.unlink", side_effect=fail_input_removal):
             self.rotate()
         self.reopen()
         report = self.capacity()

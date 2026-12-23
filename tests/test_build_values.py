@@ -4,7 +4,7 @@ import os
 import tempfile
 import unittest
 
-from lib.build_values import (
+from lib.builds.values import (
     REVISION_PATTERN, SHA256_PATTERN, bounded_integer, build_owner, exact_record, file_identity,
     hexadecimal, timestamp,
 )

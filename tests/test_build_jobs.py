@@ -11,9 +11,9 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-import lib.build_jobs as build_jobs
-from lib.build_jobs import BuildJobStore
-from lib.build_protocol import DEFAULT_LIMITS, encode_document, request_digest
+import lib.builds.jobs as build_jobs
+from lib.builds.jobs import BuildJobStore
+from lib.builds.protocol import DEFAULT_LIMITS, encode_document, request_digest
 
 
 def build_request(request_id: str = "a" * 32, *, project: str = "sample") -> dict:
