@@ -481,7 +481,8 @@ class SecretService:
             raise SecretError(f"{entry['name']} needs approval before this thread can replace it")
         if entry["kind"] != given["kind"]:
             raise SecretError(f"{entry['name']} is a {entry['kind']}. Save the new kind under another name")
-        if given.get("group") or given.get("no_group"):
+        group = given.get("group")
+        if (group and group != entry["group"]) or (given.get("no_group") and entry["group"]):
             raise SecretError("Only the owner can move a secret between groups")
         attributes = self._attributes(given.get("attributes") or {}, entry["attributes"])
         level = self._agent_level(given.get("level"), "")

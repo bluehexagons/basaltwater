@@ -286,6 +286,21 @@ class AgentSecretTests(SecretCase):
         self.refused("holds several groups", "save", name="agent/unclear", kind="value", generate=True, description="Example")
         self.assertEqual(self.save("agent/web", group="example-web")["group"], "example-web")
 
+    def test_replacing_a_value_can_restate_its_group(self):
+        self.own("group", name="example-lab", level="guarded")
+        self.add("example-lab/token", group="example-lab")
+        self.grant("example-lab", target="group")
+        self.save("agent/apart", no_group=True)
+        self.save("agent/lab", group="example-lab")
+
+        apart = self.save("agent/apart", value="updated", replace=True, no_group=True)
+        lab = self.save("agent/lab", value="updated", replace=True, group="example-lab")
+        self.assertEqual((apart["group"], apart["replaced"]), ("", True))
+        self.assertEqual((lab["group"], lab["replaced"]), ("example-lab", True))
+        for name, grouping in (("agent/apart", {"group": "example-lab"}), ("agent/lab", {"no_group": True})):
+            self.refused("Only the owner can move", "save", name=name, kind="value", description="Example",
+                         generate=True, replace=True, **grouping)
+
     def test_archiving_proposals_go_to_the_owner(self):
         identifier = self.add()
         self.save()
