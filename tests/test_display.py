@@ -78,7 +78,10 @@ class TestAgentDisplay(unittest.TestCase):
 
 class TestRdpDisplay(unittest.TestCase):
     def test_blender_summary_identifies_the_source(self) -> None:
-        for profile, official in (("agent_vm", True), ("agent_cachyos", False)):
+        for profile, summary in (
+            ("agent_vm", "Software: Blender (latest official release)\n"),
+            ("agent_cachyos", "Software: Blender\n"),
+        ):
             with self.subTest(profile=profile):
                 config = SetupConfig(
                     host="localhost", username="agent", system_type=profile,
@@ -86,8 +89,7 @@ class TestRdpDisplay(unittest.TestCase):
                 )
                 with redirect_stdout(io.StringIO()) as output:
                     print_setup_summary(config)
-                self.assertIn("Software: Blender\n", output.getvalue())
-                self.assertEqual("Blender source: latest official release" in output.getvalue(), official)
+                self.assertIn(summary, output.getvalue())
 
     def test_setup_summary_redacts_notification_credentials(self) -> None:
         token = "a" * 43

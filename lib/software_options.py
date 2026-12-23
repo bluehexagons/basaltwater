@@ -19,6 +19,7 @@ class SoftwareOption:
     cachyos: bool = True  # Accepted by the agent_cachyos profile.
     cachyos_only: bool = False
     opt_out: bool = True  # Provides --no-FLAG to clear a saved choice.
+    debian_source: str = ""  # Shown in the summary when the build is not obvious.
 
 
 def _cachyos_only(flag: str, field: str, label: str, description: str) -> SoftwareOption:
@@ -89,6 +90,7 @@ SOFTWARE_OPTIONS = (
     SoftwareOption(
         "--blender", "install_blender", "Blender",
         "Install the latest official Blender on Debian x86_64, or the native CachyOS package (graphical or headless use)",
+        debian_source="latest official release",
     ),
     _cachyos_only("--kdenlive", "install_kdenlive", "Kdenlive", "Install the native CachyOS Kdenlive package"),
     SoftwareOption(
@@ -107,6 +109,7 @@ SOFTWARE_OPTIONS = (
     SoftwareOption(
         "--musescore", "install_musescore", "MuseScore",
         "Install MuseScore for score and MIDI inspection (Debian musescore3 or native CachyOS musescore package)",
+        debian_source="Debian APT package",
     ),
     _cachyos_only("--ardour", "install_ardour", "Ardour", "Install the native CachyOS Ardour package"),
     _cachyos_only("--lmms", "install_lmms", "LMMS", "Install the native CachyOS LMMS package"),

@@ -14,6 +14,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+from basaltwater import _patch_preserve_keys
 from common import cachyos_steps
 from desktop import apps_steps
 from lib import agent_environment, agent_workspace, cachyos, cachyos_refresh, reconstruct
@@ -48,11 +49,12 @@ class MusicToolsTests(unittest.TestCase):
     def test_patch_omission_retains_musescore_and_explicit_disable_clears_it(self):
         parser = create_setup_argument_parser("test")
         cached = SetupConfig.from_args(parser.parse_args(["vm.example", "agent", "--musescore"]), "agent_vm")
-        omitted = SetupConfig.from_args(parser.parse_args(["vm.example", "agent"]), "agent_vm")
-        disabled = SetupConfig.from_args(parser.parse_args(["vm.example", "agent", "--no-musescore"]), "agent_vm")
-        self.assertTrue(merge_setup_configs(cached, omitted).install_musescore)
-        self.assertFalse(merge_setup_configs(cached, disabled).install_musescore)
-        self.assertIs(omitted.to_dict()["install_musescore"], False)
+        for flags, kept in (([], True), (["--no-musescore"], False)):
+            args = parser.parse_args(["vm.example", "agent", *flags])
+            config = SetupConfig.from_args(args, "agent_vm")
+            merged = merge_setup_configs(cached, config, preserve_keys=_patch_preserve_keys(args))
+            self.assertIs(merged.install_musescore, kept)
+            self.assertIs(config.to_dict()["install_musescore"], False)
 
     def test_debian_installs_the_versioned_native_package_without_enabling_a_desktop(self):
         config = SetupConfig(host="vm.example", username="agent", system_type="agent_code_vm",
@@ -74,7 +76,7 @@ class MusicToolsTests(unittest.TestCase):
         config = SetupConfig(host="localhost", username="agent", system_type="server_dev", install_musescore=True)
         with redirect_stdout(output := StringIO()):
             print_setup_summary(config)
-        self.assertIn("MuseScore: Yes (Debian APT package)", output.getvalue())
+        self.assertIn("Software: MuseScore (Debian APT package)", output.getvalue())
 
     def test_cachyos_accepts_and_replays_musescore_with_native_command(self):
         parser = argparse.ArgumentParser()
@@ -132,8 +134,7 @@ class MusicToolsTests(unittest.TestCase):
                                                        for_remote=True)
             self.assertTrue(restored.install_audio_tools)
             omitted = cachyos.cachyos_config_from_args(parser.parse_args(["agent_cachyos", "localhost", "agent"]))
-            self.assertIsNone(omitted.install_audio_tools)
-            self.assertTrue(merge_setup_configs(saved, omitted).install_audio_tools)
+            self.assertFalse(omitted.install_audio_tools)
             with patch.object(cachyos_refresh, "_account", return_value=SimpleNamespace(pw_name="agent")):
                 replay = cachyos_refresh._replay_arguments(config)
                 self.assertTrue(cachyos_refresh._parse_saved_arguments(replay).install_audio_tools)

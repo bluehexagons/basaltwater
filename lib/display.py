@@ -470,9 +470,11 @@ def print_setup_summary(config: SetupConfig, description: Optional[str] = None) 
         print(f"Default GitHub release archive storage: {publishing_archive_mount(config) or 'local'}")
     software = selected_software(config)
     if software:
-        print(f"Software: {', '.join(option.label for option in software)}")
-    if config.install_blender and config.system_type != "agent_cachyos":
-        print("Blender source: latest official release")
+        debian = config.system_type != "agent_cachyos"
+        print("Software: " + ", ".join(
+            f"{option.label} ({option.debian_source})" if debian and option.debian_source else option.label
+            for option in software
+        ))
     effective_web_ports = config.effective_web_ports()
     if effective_web_ports:
         exposure = "source-restricted" if access_sources else "global"
