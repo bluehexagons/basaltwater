@@ -111,7 +111,7 @@ same scope and protected categories.
 
 Run this separate retention pass once per weekly run, serially alongside
 evidence batches. This task is authorized to apply the trusted helper's
-30-day policy to local T3-owned Codex sessions. Preserve T3's saved
+seven-full-day policy to local T3-owned Codex sessions. Preserve T3's saved
 conversations. Exact Codex resume history for removed sessions is permanently
 lost. A future T3 continuation may require a portable restart.
 
@@ -120,8 +120,10 @@ private temporary directory outside Git and run
 `python3 -I scripts/cleanup_codex_sessions.py --plan PLAN` followed by the
 same helper with `--apply PLAN`. Run apply even for an empty preview so the
 helper can reconcile unfinished deletion receipts. Use only this helper for
-this pass. It checks whole dependency groups, protects active and pending
-work, orders forks and spawned children before their sources, and rechecks
+this pass. When its preview shows the largest actionable recovery, apply it
+first. Keep the apply command's handle and wait for its result before
+starting bulk evidence work. It checks whole dependency groups, protects
+active and pending work, orders forks and spawned children before their sources, and rechecks
 the exact group before invoking Codex. A stale transfer with no destination
 or run does not require waking or manually retiring a thread. Do not edit
 T3 or Codex state. If the helper reports a schema, version or other blocker,

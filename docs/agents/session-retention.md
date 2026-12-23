@@ -94,8 +94,8 @@ bounded portion of the saved conversation.
 
 The opt-in [weekly workstation task](../workstations/cachyos-development-archive-task.md#idle-native-codex-sessions)
 uses `scripts/cleanup_codex_sessions.py` for local T3-owned Codex history
-with 30 days of inactivity. It groups native and T3 dependencies, preserves
-groups with changing or unverified members, and invokes Codex on each
+with seven full days of inactivity. It groups native and T3 dependencies,
+preserves groups with changing or unverified members, and invokes Codex on each
 approved group in dependency order. The helper reads indexed state and
 rollout headers only. The private journal records attempts and outcomes, and
 the next application reconciles interrupted calls. An incompatible deletion

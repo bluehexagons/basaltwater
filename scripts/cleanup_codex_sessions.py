@@ -25,7 +25,7 @@ if __package__ in {None, ""}:
 from lib.validation import validate_filesystem_path
 
 
-RETENTION = timedelta(days=30)
+RETENTION = timedelta(days=7)
 ROLLOUT = re.compile(r"rollout-.*-([0-9a-f-]{36})\.jsonl(\.zst)?$")
 TERMINAL_RUNS = {"completed", "interrupted", "failed", "cancelled", "rolled_back"}
 
