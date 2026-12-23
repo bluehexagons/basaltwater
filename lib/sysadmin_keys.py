@@ -7,22 +7,8 @@ import sys
 from typing import Optional
 
 from lib.sysadmin_process import run_command
-from lib.cache import load_setup_command
+from lib.cache import saved_ssh_login
 from lib.ssh_utils import build_ssh_command
-
-
-def _resolve_credentials(
-    host: str,
-    username: Optional[str],
-    ssh_key: Optional[str],
-) -> tuple[str, Optional[str]]:
-    config = load_setup_command(host)
-    if config:
-        if not username:
-            username = config.username
-        if not ssh_key:
-            ssh_key = config.ssh_key
-    return username or "root", ssh_key
 
 
 _INSTALL_KEY_SCRIPT = """\
@@ -59,7 +45,7 @@ def run_key_push(
         print(f"Error: public key file is empty: {pubkey_path}", file=sys.stderr)
         return 1
 
-    username, ssh_key = _resolve_credentials(host, username, ssh_key)
+    username, ssh_key = saved_ssh_login(host, username, ssh_key)
 
     # Single-quote the key in the remote script; escape any single quotes in it
     escaped_key = pubkey.replace("'", "'\\''")

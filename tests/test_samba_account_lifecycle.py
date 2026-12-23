@@ -61,7 +61,7 @@ class LocalIdentityTests(unittest.TestCase):
         directory = self.enterContext(tempfile.TemporaryDirectory())
         self.path = Path(directory) / "passwd"
         self.enterContext(patch.object(lifecycle, "PASSWD_FILE", str(self.path)))
-        self.stamp = self.enterContext(patch.object(lifecycle, "_stamp", return_value=(1,)))
+        self.stamp = self.enterContext(patch.object(lifecycle, "protected_file_stamp", return_value=(1,)))
         self.lookup = self.enterContext(patch.object(lifecycle.pwd, "getpwnam", return_value=identity()))
         self.enterContext(patch("smb.unix_accounts.os.getgrouplist", return_value=[1000]))
 
@@ -125,7 +125,7 @@ class LifecycleExecutionTests(unittest.TestCase):
         write_json_atomic(self.config, self.saved)
         self.enterContext(patch.object(lifecycle, "SETUP_CONFIG_FILE", self.config))
         self.enterContext(patch("lib.atomic_io.os.fchown"))
-        self.stamp = self.enterContext(patch.object(lifecycle, "_stamp", return_value=(1,)))
+        self.stamp = self.enterContext(patch.object(lifecycle, "protected_file_stamp", return_value=(1,)))
         self.identities = self.enterContext(patch.object(lifecycle, "_identity", return_value=identity()))
         self.enterContext(patch("smb.unix_accounts.os.getgrouplist", return_value=[1000]))
         self.local = self.enterContext(patch.object(lifecycle, "_local_accounts", return_value=[{"username": "alice", "uid": 1000}]))

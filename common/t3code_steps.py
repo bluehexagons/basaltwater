@@ -39,6 +39,7 @@ from lib.auth_failure_bans import (
     configure_nginx_auth_failure_ban,
     remove_nginx_auth_failure_ban,
 )
+from lib.command_results import command_error
 from lib.config import SetupConfig
 from lib.local_http import open_loopback
 from lib.machine_state import can_manage_system_services
@@ -2185,7 +2186,7 @@ def _configure_t3_https(
             capture_output=True,
         )
         if result.returncode != 0:
-            detail = (result.stderr or result.stdout or "HTTPS forward failed").strip()
+            detail = command_error(result, "HTTPS forward failed")
             raise RuntimeError(f"Could not configure HTTPS T3 endpoint: {detail}")
         try:
             payload = json.loads(result.stdout)

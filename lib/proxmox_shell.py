@@ -12,7 +12,6 @@ The shell is fully driver-agnostic: tests construct one with a custom
 
 from __future__ import annotations
 
-import shlex
 from dataclasses import dataclass, field
 from typing import Callable, Optional
 
@@ -20,6 +19,7 @@ from lib.validation import validate_positive_integer
 from lib.proxmox_backup import (
     DEFAULT_BACKUP_TIMEOUT, ProxmoxBackupError, create_backup, list_backups,
 )
+from lib.proxmox_format import format_bytes, format_check, format_time
 from lib.proxmox_guest import ProvisionError, probe_proxmox_cluster, probe_proxmox_host
 from lib.proxmox_migrate import (
     DEFAULT_MIGRATION_TIMEOUT, DEFAULT_SHUTDOWN_TIMEOUT, ProxmoxMigrateError, migrate_guest,
@@ -37,17 +37,6 @@ from lib.proxmox_hosts import (
 )
 
 
-def _shell_fmt_bytes(b: int) -> str:
-    if b >= 1024 ** 3:
-        return f"{b / 1024 ** 3:.1f}G"
-    if b >= 1024 ** 2:
-        return f"{b / 1024 ** 2:.0f}M"
-    return f"{b / 1024:.0f}K"
-
-
-def _shell_fmt_ts(ts: int) -> str:
-    from datetime import datetime, timezone
-    return datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%d %H:%M")
 from lib.proxmox_manage import (
     ContainerInfo,
     HealthReport,
@@ -68,10 +57,7 @@ from lib.proxmox_manage import (
     stop_container,
     unlock_guest,
 )
-
-
-InputFn = Callable[[str], str]
-OutputFn = Callable[[str], None]
+from lib.shell_dispatch import CommandDispatcher, Handler, InputFn, OutputFn
 
 
 HELP_TEXT = """\
@@ -157,19 +143,13 @@ def _format_health(report: HealthReport) -> str:
         f"  Type:    {report.guest_type or 'unknown'}",
         f"  Status:  {report.status}",
         f"  IP:      {report.ip or 'n/a'}",
-        f"  Ping:    {_tristate(report.pingable)}",
-        f"  SSH:22:  {_tristate(report.ssh_open)}",
+        f"  Ping:    {format_check(report.pingable)}",
+        f"  SSH:22:  {format_check(report.ssh_open)}",
         f"  Result:  {state}",
     ]
     for note in report.notes:
         lines.append(f"  Note:    {note}")
     return "\n".join(lines)
-
-
-def _tristate(value: Optional[bool]) -> str:
-    if value is None:
-        return "skipped"
-    return "ok" if value else "fail"
 
 
 def _format_host_details(host: ProxmoxHost) -> str:
@@ -237,7 +217,7 @@ class ShellState:
     history: list[str] = field(default_factory=list)
 
 
-class ProxmoxShell:
+class ProxmoxShell(CommandDispatcher):
     """Small REPL wrapper around the Proxmox management helpers."""
 
     def __init__(
@@ -285,26 +265,10 @@ class ProxmoxShell:
             except ValueError as exc:
                 self._output(f"Error: {exc}")
 
-    def dispatch(self, line: str) -> None:
-        """Parse and execute a single shell command line."""
-        try:
-            tokens = shlex.split(line)
-        except ValueError as exc:
-            raise ValueError(f"Could not parse command: {exc}")
-        if not tokens:
-            return
-        cmd, *args = tokens
-        handler = self._handlers().get(cmd)
-        if handler is None:
-            raise ValueError(
-                f"Unknown command '{cmd}'. Type 'help' for the command list."
-            )
-        handler(args)
-
     # ------------------------------------------------------------------
     # Internal helpers
 
-    def _handlers(self) -> dict[str, Callable[[list[str]], None]]:
+    def _handlers(self) -> dict[str, Handler]:
         return {
             "help": self._cmd_help,
             "hosts": self._cmd_hosts,
@@ -749,8 +713,8 @@ class ProxmoxShell:
             return
         self._output(f"  Backups for VMID {vmid}:")
         for b in backups:
-            size_str = _shell_fmt_bytes(b.size) if b.size else "-"
-            date_str = _shell_fmt_ts(b.ctime) if b.ctime else "-"
+            size_str = format_bytes(b.size) if b.size else "-"
+            date_str = format_time(b.ctime) if b.ctime else "-"
             desc = f"  {b.notes}" if b.notes else ""
             self._output(f"    {date_str}  {size_str:<10}  {b.filename}{desc}")
 

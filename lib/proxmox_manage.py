@@ -30,6 +30,7 @@ from dataclasses import dataclass, field
 from typing import Optional
 import urllib.parse
 
+from lib.command_results import command_error
 from lib.proxmox_hosts import ProxmoxHost
 from lib.proxmox_guest import ProvisionError, _proxmox_ssh_command, _ssh_opts, _ssh_run
 from lib.proxmox_lifecycle import parse_guest_startup
@@ -253,7 +254,7 @@ def _get_guest_status(host: ProxmoxHost, vmid: int) -> tuple[str, str]:
         tool = "qm" if guest_type == "vm" else "pct"
         raise ProxmoxManageError(
             f"{tool} status {vmid} failed on {host.address}: "
-            f"{(result.stderr or result.stdout or '').strip() or 'unknown error'}"
+            f"{command_error(result)}"
         )
     return guest_type, _parse_status_output(result.stdout)
 
@@ -360,13 +361,13 @@ def list_containers(
     if pct_result.returncode != 0:
         raise ProxmoxManageError(
             f"pct list failed on {host.address}: "
-            f"{(pct_result.stderr or pct_result.stdout or '').strip() or 'no output'}"
+            f"{command_error(pct_result, 'no output')}"
         )
     qm_result = _run_on_host(host, "qm list")
     if qm_result.returncode != 0:
         raise ProxmoxManageError(
             f"qm list failed on {host.address}: "
-            f"{(qm_result.stderr or qm_result.stdout or '').strip() or 'no output'}"
+            f"{command_error(qm_result, 'no output')}"
         )
     rows_by_vmid: dict[int, ContainerInfo] = {
         row.vmid: row for row in _parse_pct_list(pct_result.stdout)
@@ -467,7 +468,7 @@ def get_guest_stats(host: ProxmoxHost, vmid: int) -> GuestStats:
         tool = "qm" if guest_type == "vm" else "pct"
         raise ProxmoxManageError(
             f"{tool} status {vmid} --verbose failed on {host.address}: "
-            f"{(result.stderr or result.stdout or '').strip() or 'unknown error'}"
+            f"{command_error(result)}"
         )
     values: dict[str, str] = {}
     for line in (result.stdout or "").splitlines():
@@ -583,7 +584,7 @@ def reboot_guest(
     if result.returncode != 0:
         raise ProxmoxManageError(
             f"{cmd} failed on {host.address}: "
-            f"{(result.stderr or result.stdout or '').strip() or 'unknown error'}"
+            f"{command_error(result)}"
         )
 
 
@@ -601,7 +602,7 @@ def suspend_guest(host: ProxmoxHost, vmid: int) -> None:
     if result.returncode != 0:
         raise ProxmoxManageError(
             f"{cmd} failed on {host.address}: "
-            f"{(result.stderr or result.stdout or '').strip() or 'unknown error'}"
+            f"{command_error(result)}"
         )
 
 
@@ -622,7 +623,7 @@ def resume_guest(host: ProxmoxHost, vmid: int) -> None:
     if result.returncode != 0:
         raise ProxmoxManageError(
             f"{cmd} failed on {host.address}: "
-            f"{(result.stderr or result.stdout or '').strip() or 'unknown error'}"
+            f"{command_error(result)}"
         )
 
 
@@ -683,7 +684,7 @@ def get_container_config(
         tool = "qm" if guest_type == "vm" else "pct"
         raise ProxmoxManageError(
             f"{tool} config {vmid} failed on {host.address}: "
-            f"{(result.stderr or result.stdout or '').strip() or 'no output'}"
+            f"{command_error(result, 'no output')}"
         )
     config: dict[str, str] = {}
     for line in (result.stdout or "").splitlines():
@@ -780,7 +781,7 @@ def get_container_pending(
         tool = "qm" if guest_type == "vm" else "pct"
         raise ProxmoxManageError(
             f"{tool} pending {vmid} failed on {host.address}: "
-            f"{(result.stderr or result.stdout or '').strip() or 'no output'}"
+            f"{command_error(result, 'no output')}"
         )
     pending: dict[str, str] = {}
     for line in (result.stdout or "").splitlines():
@@ -831,7 +832,7 @@ def reconfigure_container(
         tool = "qm" if guest_type == "vm" else "pct"
         raise ProxmoxManageError(
             f"{tool} set {vmid} failed on {host.address}: "
-            f"{(result.stderr or result.stdout or '').strip() or 'unknown error'}"
+            f"{command_error(result)}"
         )
 
 
@@ -919,7 +920,7 @@ def resize_container_disk(
     if result.returncode != 0:
         raise ProxmoxManageError(
             f"{label} failed on {host.address}; completion may be uncertain: "
-            f"{(result.stderr or result.stdout or '').strip() or 'unknown error'}. {recovery}"
+            f"{command_error(result)}. {recovery}"
         )
 
 
@@ -946,7 +947,7 @@ def unlock_guest(
         tool = "qm" if guest_type == "vm" else "pct"
         raise ProxmoxManageError(
             f"{tool} unlock {vmid} failed on {host.address}: "
-            f"{(result.stderr or result.stdout or '').strip() or 'unknown error'}"
+            f"{command_error(result)}"
         )
 
 
@@ -999,7 +1000,7 @@ def list_snapshots(
     if result.returncode != 0:
         raise ProxmoxManageError(
             f"listsnapshot {vmid} failed on {host.address}: "
-            f"{(result.stderr or result.stdout or '').strip() or 'unknown error'}"
+            f"{command_error(result)}"
         )
     return sorted(_parse_listsnapshot(result.stdout), key=lambda s: s.name)
 
@@ -1030,7 +1031,7 @@ def snapshot_guest(
         tool = "qm" if guest_type == "vm" else "pct"
         raise ProxmoxManageError(
             f"{tool} snapshot {vmid} {name!r} failed on {host.address}: "
-            f"{(result.stderr or result.stdout or '').strip() or 'unknown error'}"
+            f"{command_error(result)}"
         )
 
 
@@ -1054,7 +1055,7 @@ def rollback_guest(
         tool = "qm" if guest_type == "vm" else "pct"
         raise ProxmoxManageError(
             f"{tool} rollback {vmid} {name!r} failed on {host.address}: "
-            f"{(result.stderr or result.stdout or '').strip() or 'unknown error'}"
+            f"{command_error(result)}"
         )
 
 
@@ -1078,7 +1079,7 @@ def delete_snapshot(
         tool = "qm" if guest_type == "vm" else "pct"
         raise ProxmoxManageError(
             f"{tool} delsnapshot {vmid} {name!r} failed on {host.address}: "
-            f"{(result.stderr or result.stdout or '').strip() or 'unknown error'}"
+            f"{command_error(result)}"
         )
 
 

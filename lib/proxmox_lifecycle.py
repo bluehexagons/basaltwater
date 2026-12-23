@@ -6,6 +6,7 @@ import shlex
 from subprocess import CompletedProcess
 from typing import TYPE_CHECKING, Callable
 
+from lib.command_results import command_error
 from lib.proxmox_guest import ProvisionError
 from lib.setup_rules.virtual_machines import validate_guest_lifecycle_settings
 
@@ -96,7 +97,7 @@ def reconcile_guest_lifecycle(
     def read_config() -> dict[str, str]:
         result = ssh_run(node_ip, user, ssh_opts, f"{tool} config {vmid}", dry_run=False)
         if result.returncode != 0:
-            detail = (result.stderr or result.stdout or "").strip() or "unknown error"
+            detail = command_error(result)
             raise ProvisionError(f"Could not inspect guest {vmid} lifecycle settings: {detail}")
         return {
             key.strip(): value.strip()
@@ -127,7 +128,7 @@ def reconcile_guest_lifecycle(
     ])
     result = ssh_run(node_ip, user, ssh_opts, command, dry_run=False)
     if result.returncode != 0:
-        detail = (result.stderr or result.stdout or "").strip() or "unknown error"
+        detail = command_error(result)
         raise ProvisionError(f"Could not configure guest {vmid} lifecycle settings: {detail}")
     observed = read_config()
     if not all(matches(observed, key, value) for key, value in options.items()):

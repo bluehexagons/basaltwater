@@ -9,6 +9,7 @@ import time
 from dataclasses import dataclass
 from typing import Optional
 
+from lib.command_results import command_error
 from lib.config import SetupConfig
 from lib.proxmox_network_transition import (
     ProxmoxNetworkPlan,
@@ -204,7 +205,7 @@ def _abort_transition(
         if last_result.returncode == 0:
             return
     assert last_result is not None
-    detail = (last_result.stderr or last_result.stdout or "SSH unavailable").strip()
+    detail = command_error(last_result, "SSH unavailable")
     print(f"  ⚠ Could not roll back the network transition: {detail}")
 
 
@@ -251,7 +252,7 @@ def finish_network_transition(config: SetupConfig, setup_returncode: int) -> int
             "prepared",
         )
         if result.returncode != 0:
-            detail = (result.stderr or result.stdout or "SSH unavailable").strip()
+            detail = command_error(result, "SSH unavailable")
             print(f"  ✗ SSH identity verification failed for {target}: {detail}")
             _abort_transition(config, transition_id, verified_hosts)
             return 1
@@ -283,7 +284,7 @@ def finish_network_transition(config: SetupConfig, setup_returncode: int) -> int
                 "prepared",
             )
             if result.returncode != 0:
-                detail = (result.stderr or result.stdout or "SSH unavailable").strip()
+                detail = command_error(result, "SSH unavailable")
                 print(
                     f"  ✗ SSH identity check failed at {target} after the Proxmox "
                     f"metadata update: {detail}"
@@ -294,7 +295,7 @@ def finish_network_transition(config: SetupConfig, setup_returncode: int) -> int
     commit_command = _transition_action_command("--commit-transition", transition_id)
     commit_result = _wait_for_transition_ssh(config, targets[0], commit_command)
     if commit_result.returncode != 0:
-        detail = (commit_result.stderr or commit_result.stdout or "unknown error").strip()
+        detail = command_error(commit_result)
         print(f"  ✗ New address is reachable, but persistence failed: {detail}")
         _rollback_handoff(config, proxmox_plan, transition_id, verified_hosts)
         return 1
@@ -308,7 +309,7 @@ def finish_network_transition(config: SetupConfig, setup_returncode: int) -> int
             "committed",
         )
         if result.returncode != 0:
-            detail = (result.stderr or result.stdout or "SSH unavailable").strip()
+            detail = command_error(result, "SSH unavailable")
             print(f"  ✗ SSH became unavailable at {target} after persistence: {detail}")
             _rollback_handoff(config, proxmox_plan, transition_id, verified_hosts)
             return 1
@@ -319,11 +320,7 @@ def finish_network_transition(config: SetupConfig, setup_returncode: int) -> int
     # response from a route that has just moved.
     finalize_result = _wait_for_transition_ssh(config, config.host, finalize_command)
     if finalize_result.returncode != 0:
-        detail = (
-            finalize_result.stderr
-            or finalize_result.stdout
-            or "SSH unavailable"
-        ).strip()
+        detail = command_error(finalize_result, "SSH unavailable")
         print(f"  ✗ Could not finalize the verified network transition: {detail}")
         _rollback_handoff(config, proxmox_plan, transition_id, verified_hosts)
         return 1

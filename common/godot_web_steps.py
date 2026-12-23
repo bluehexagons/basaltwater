@@ -18,6 +18,7 @@ from collections.abc import Mapping, Sequence
 from common.agent_steps import install_managed_agent_skills
 from lib.agent_skill_bundles import BASE_AGENT_SKILL_NAMES
 from lib.atomic_io import write_text_atomic
+from lib.command_results import command_error
 from lib.config import GODOT_WEB_HTTPS_PORT
 from lib.nginx_config import certificate_matches_identity
 from lib.remote_utils import install_package, is_package_installed, is_service_active, run
@@ -868,7 +869,7 @@ def _configure_web_policy(
             capture_output=True,
         )
     if result.returncode != 0:
-        detail = (result.stderr or result.stdout or "forward reconciliation failed").strip()
+        detail = command_error(result, "forward reconciliation failed")
         raise RuntimeError(f"Could not reconcile HTTPS forwards: {detail}")
     try:
         payload = json.loads(result.stdout)

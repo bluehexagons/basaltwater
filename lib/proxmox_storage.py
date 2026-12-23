@@ -12,6 +12,7 @@ import shlex
 import subprocess
 from dataclasses import dataclass
 
+from lib.command_results import command_error
 from lib.proxmox_guest import _ssh_opts, _ssh_run
 from lib.proxmox_hosts import ProxmoxHost
 from lib.validation import validate_proxmox_storage_name
@@ -414,7 +415,7 @@ def delete_volume(
     if result.returncode != 0:
         raise ProxmoxStorageError(
             f"pvesm free {volid!r} failed on {host.address}: "
-            f"{(result.stderr or result.stdout or '').strip() or 'unknown error'}"
+            f"{command_error(result)}"
         )
 
 

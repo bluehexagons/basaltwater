@@ -21,6 +21,7 @@ from lib.remote_utils import run, is_package_installed
 from lib.setup_directories import directory_fd
 from lib.ufw_ingress import verify_live_ufw_ingress
 from lib.setup_rules.storage import validate_samba_share_specs
+from lib.systemd_values import quote_unit_value
 from lib.validators import validate_username
 from smb.unix_accounts import is_share_identity
 
@@ -619,11 +620,7 @@ def reconcile_samba_shares(
     dropin = "/etc/systemd/system/smbd.service.d/basaltwater-storage.conf"
     with _validated_smb_config(SMB_CONF_PATH, previous_content, desired_content) as changed:
         if paths:
-            quoted = [
-                '"' + path.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%") + '"'
-                for path in paths
-            ]
-            content = "[Unit]\nRequiresMountsFor=" + " ".join(quoted) + "\n"
+            content = "[Unit]\nRequiresMountsFor=" + " ".join(map(quote_unit_value, paths)) + "\n"
             run("install -d -m 0755 /etc/systemd/system/smbd.service.d")
             run(f"printf %s {shlex.quote(content)} > {shlex.quote(dropin)}")
         else:

@@ -33,7 +33,7 @@ import secrets
 import shlex
 import time
 from dataclasses import dataclass
-from typing import Any, Optional, cast
+from typing import Optional, cast
 
 from lib.cloud_images import (
     CloudImage,
@@ -43,6 +43,7 @@ from lib.cloud_images import (
     parse_image_argument,
     resolve_cloud_image,
 )
+from lib.command_results import command_error
 from lib.config import SetupConfig
 from lib.proxmox_guest import (
     GuestAlreadyExists,
@@ -399,7 +400,7 @@ def _json_command(
     """Run a Proxmox JSON command or raise a capacity-inspection error."""
     result = _ssh_run(node_ip, user, ssh_opts, command, dry_run=False)
     if result.returncode != 0:
-        detail = (result.stderr or result.stdout or "").strip() or "unknown error"
+        detail = command_error(result)
         raise ProvisionError(f"{command} failed: {detail}")
     try:
         return json.loads(result.stdout or "")
@@ -462,7 +463,7 @@ def _running_guest_memory(
             dry_run=False,
         )
         if result.returncode != 0:
-            detail = (result.stderr or result.stdout or "").strip() or "unknown error"
+            detail = command_error(result)
             raise ProvisionError(
                 f"Could not inspect memory for running {guest_type} guest "
                 f"{vmid}: {detail}"
@@ -664,7 +665,7 @@ def _preflight_data_disk_capacity(
             dry_run=False,
         )
         if result.returncode != 0:
-            detail = (result.stderr or result.stdout or "").strip() or "unknown error"
+            detail = command_error(result)
             raise ProvisionError(
                 f"Could not inspect free capacity for storage pool '{pool}': {detail}"
             )
@@ -788,7 +789,7 @@ def _list_existing_vms(
 
     result = _ssh_run(node_ip, user, ssh_opts, "qm list", dry_run=False)
     if result.returncode != 0:
-        detail = (result.stderr or result.stdout or "").strip() or "unknown error"
+        detail = command_error(result)
         raise ProvisionError(f"Failed to query VMs on {node_ip}: {detail}")
     vmids: list[int] = []
     for line in (result.stdout or "").splitlines()[1:]:
@@ -803,16 +804,10 @@ def _list_existing_vms(
     for vmid in vmids:
         cfg = _ssh_run(node_ip, user, ssh_opts, f"qm config {vmid}", dry_run=False)
         if cfg.returncode != 0:
-            detail = (cfg.stderr or cfg.stdout or "").strip() or "unknown error"
+            detail = command_error(cfg)
             raise ProvisionError(f"Failed to inspect VM {vmid} on {node_ip}: {detail}")
         existing.append(_parse_existing_vm(vmid, cfg.stdout or ""))
     return existing
-
-
-def _command_error(result: Any) -> str:
-    """Return what a failed Proxmox command printed."""
-
-    return (result.stderr or result.stdout or "").strip() or "unknown error"
 
 
 @dataclass(frozen=True)
@@ -1101,7 +1096,7 @@ def _required_power_action(
     status = _ssh_run(node_ip, user, ssh_opts, f"qm status {vm.vmid}", dry_run=False)
     if status.returncode != 0:
         raise ProvisionError(
-            f"Could not verify VM {vm.vmid} on {node_ip}: {_command_error(status)}"
+            f"Could not verify VM {vm.vmid} on {node_ip}: {command_error(status)}"
         )
     status_text = (status.stdout or "").strip()
     if status_text == "status: stopped" and start_existing:
@@ -1154,7 +1149,7 @@ def _admit_memory(
         if inspected.returncode != 0:
             raise ProvisionError(
                 f"Could not inspect memory before starting VM {vm.vmid}: "
-                f"{_command_error(inspected)}"
+                f"{command_error(inspected)}"
             )
         try:
             allocation = parse_guest_memory_config(
@@ -1226,14 +1221,14 @@ def _attach_missing_disks(
         if attach.returncode != 0:
             raise ProvisionError(
                 f"Could not attach VM data disk '{name}' at "
-                f"{device}: {_command_error(attach)}"
+                f"{device}: {command_error(attach)}"
             )
         attached.append(f"{name} ({device})")
 
     verify = _ssh_run(node_ip, user, ssh_opts, f"qm config {vm.vmid}", dry_run=False)
     if verify.returncode != 0:
         raise ProvisionError(
-            f"Could not verify attached disks on VM {vm.vmid}: {_command_error(verify)}"
+            f"Could not verify attached disks on VM {vm.vmid}: {command_error(verify)}"
         )
     observed = _parse_existing_vm(vm.vmid, verify.stdout or "")
     managed_disks = _existing_managed_disks(observed, hardware)
@@ -1260,7 +1255,7 @@ def _apply_vm_changes(
         )
         if update.returncode != 0:
             raise ProvisionError(
-                f"Failed to reconcile VM {vm.vmid} provider settings: {_command_error(update)}"
+                f"Failed to reconcile VM {vm.vmid} provider settings: {command_error(update)}"
             )
     for change in changes.disks:
         updated_value = _disk_hardware_value(change.value, **change.options)
@@ -1271,7 +1266,7 @@ def _apply_vm_changes(
         )
         if update.returncode != 0:
             raise ProvisionError(
-                f"Failed to reconcile VM {vm.vmid} disk {change.device}: {_command_error(update)}"
+                f"Failed to reconcile VM {vm.vmid} disk {change.device}: {command_error(update)}"
             )
     if set_options or changes.disks:
         verify = _ssh_run(node_ip, user, ssh_opts, f"qm config {vm.vmid}", dry_run=False)
@@ -1291,7 +1286,7 @@ def _power_on_vm(
     result = _ssh_run(node_ip, user, ssh_opts, f"qm {action} {vm.vmid}", dry_run=False)
     if result.returncode != 0:
         raise ProvisionError(
-            f"Failed to {action} VM {vm.vmid} on {node_ip}: {_command_error(result)}"
+            f"Failed to {action} VM {vm.vmid} on {node_ip}: {command_error(result)}"
         )
     _wait_for_guest_ssh(
         target_ip, node_ip, user, ssh_opts, timeout=300, dry_run=False, label="VM",
@@ -1551,7 +1546,7 @@ def verify_vm_rebind_source_stopped(
         dry_run=False,
     )
     if status.returncode != 0:
-        detail = (status.stderr or status.stdout or "").strip() or "unknown error"
+        detail = command_error(status)
         raise ProvisionError(
             f"Could not verify source VM {source.vmid} on {node_ip}: {detail}"
         )
@@ -1736,7 +1731,7 @@ def _download_image_to_host(
         if path_result.returncode != 0 or not remote_path or not remote_path.startswith("/"):
             raise ProvisionError(
                 f"Could not resolve image storage path for {image_ref}: "
-                f"{(path_result.stderr or path_result.stdout or '').strip() or 'pvesm path failed'}"
+                f"{command_error(path_result, 'pvesm path failed')}"
             )
     validate_filesystem_path(remote_path)
     remote_dir = remote_path.rsplit("/", 1)[0]
@@ -1751,7 +1746,7 @@ def _download_image_to_host(
     if mkdir_result.returncode != 0:
         raise ProvisionError(
             f"Failed to prepare image storage path on {node_ip}: "
-            f"{(mkdir_result.stderr or mkdir_result.stdout or '').strip() or 'mkdir failed'}"
+            f"{command_error(mkdir_result, 'mkdir failed')}"
         )
     quoted_path = shlex.quote(remote_path)
     fetch = (
@@ -1783,7 +1778,7 @@ def _download_image_to_host(
     if result.returncode != 0:
         raise ProvisionError(
             f"Failed to stage cloud image on {node_ip}: "
-            f"{(result.stderr or result.stdout or '').strip() or 'unknown error'}"
+            f"{command_error(result)}"
         )
     print("  ✓ SHA-512 verified")
 
@@ -1902,7 +1897,7 @@ def _upload_user_data(
     if path_result.returncode != 0 or not remote_path or not remote_path.startswith("/"):
         raise ProvisionError(
             f"Could not resolve snippet storage path for {snippet_ref}: "
-            f"{(path_result.stderr or path_result.stdout or '').strip() or 'pvesm path failed'}"
+            f"{command_error(path_result, 'pvesm path failed')}"
         )
     snippets_dir = remote_path.rsplit("/", 1)[0]
     mkdir_result = _ssh_run(
@@ -1911,7 +1906,7 @@ def _upload_user_data(
     if mkdir_result.returncode != 0:
         raise ProvisionError(
             f"Failed to prepare snippet storage path on {node_ip}: "
-            f"{(mkdir_result.stderr or mkdir_result.stdout or '').strip() or 'mkdir failed'}"
+            f"{command_error(mkdir_result, 'mkdir failed')}"
         )
     proc = _ssh_run(
         node_ip,
@@ -2043,7 +2038,7 @@ def _create_vm(
     if result.returncode != 0:
         raise ProvisionError(
             f"qm create {vmid} failed: "
-            f"{(result.stderr or result.stdout or '').strip() or 'unknown error'}"
+            f"{command_error(result)}"
         )
     created = True
 
@@ -2076,7 +2071,7 @@ def _create_vm(
             _destroy_vm_best_effort(vmid, node_ip, user, ssh_opts)
         raise ProvisionError(
             f"qm set for VM {vmid} failed: "
-            f"{(set_result.stderr or set_result.stdout or '').strip() or 'unknown error'}"
+            f"{command_error(set_result)}"
         )
 
     if dry_run:
@@ -2130,7 +2125,7 @@ def _create_vm(
                 _destroy_vm_best_effort(vmid, node_ip, user, ssh_opts)
             raise ProvisionError(
                 f"Could not attach VM data disk '{disk.name}' at scsi{index}: "
-                f"{(attach_result.stderr or attach_result.stdout or '').strip() or 'unknown error'}"
+                f"{command_error(attach_result)}"
             )
 
     if data_disk_specs and not dry_run:
@@ -2164,7 +2159,7 @@ def _create_vm(
             _destroy_vm_best_effort(vmid, node_ip, user, ssh_opts)
         raise ProvisionError(
             f"qm start {vmid} failed: "
-            f"{(start_result.stderr or start_result.stdout or '').strip() or 'unknown error'}"
+            f"{command_error(start_result)}"
         )
 
     print(f"  ✓ VM {vmid} created and started ({hostname}, {target_ip})")

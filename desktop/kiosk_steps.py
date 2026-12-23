@@ -21,6 +21,7 @@ from lib.machine_state import can_manage_system_services, resolve_machine_type
 from lib.maintenance_defaults import APT_DPKG_OPTIONS, APT_LOCK_OPTIONS
 from lib.remote_utils import is_dry_run, read_os_release, run
 from lib.setup_directories import check_directory_path, directory_fd
+from lib.systemd_values import quote_exec_argument
 from lib.unit_transaction import inspect_unit_state, remove_units, replace_units, snapshot_unit_file
 from lib.validation import validate_filesystem_path, validate_package_name
 
@@ -236,7 +237,7 @@ def _install_account() -> None:
 
 def _word(value: str) -> str:
     validate_filesystem_path(value)
-    return '"' + value.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%").replace("$", "$$") + '"'
+    return quote_exec_argument(value)
 
 
 def render_configuration(

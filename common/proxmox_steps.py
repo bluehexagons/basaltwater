@@ -6,6 +6,7 @@ import json
 import shlex
 from typing import TYPE_CHECKING, Any
 
+from lib.command_results import command_error
 from lib.proxmox_memory import (
     DEFAULT_BALLOON_TARGET_PERCENT,
     SWAPON_STATUS_COMMAND,
@@ -86,7 +87,7 @@ def preflight_proxmox(config: SetupConfig) -> None:
         raise RuntimeError(
             "Proxmox repository refresh failed; check signatures, network access, "
             "and subscription validity for enabled enterprise repositories: "
-            + (refreshed.stderr or refreshed.stdout or "unknown APT error").strip()
+            + command_error(refreshed, "unknown APT error")
         )
     check_proxmox_upgrade_candidate()
     print("  ✓ Supported Proxmox installation and repository access verified")
@@ -119,7 +120,7 @@ def upgrade_proxmox_packages(config: SetupConfig) -> None:
         check=False, capture_output=True, timeout=4 * 60 * 60,
     )
     if result.returncode != 0:
-        detail = (result.stderr or result.stdout or "unknown APT error").strip()
+        detail = command_error(result, "unknown APT error")
         raise RuntimeError("Proxmox package upgrade failed: " + detail[-2000:])
     check_proxmox_installation()
     check_proxmox_upgrade_candidate(require_current=True)

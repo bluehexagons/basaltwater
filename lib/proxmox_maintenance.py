@@ -8,6 +8,7 @@ import subprocess
 from dataclasses import asdict, dataclass, field
 from typing import Callable, Optional
 
+from lib.command_results import command_error
 from lib.proxmox_hosts import ProxmoxHost
 from lib.proxmox_manage import ContainerInfo
 from lib.proxmox_memory import (
@@ -183,7 +184,7 @@ def _run(host: ProxmoxHost, command: str) -> subprocess.CompletedProcess[str]:
 
 
 def _failure_detail(result: subprocess.CompletedProcess[str]) -> str:
-    return (result.stderr or result.stdout or "").strip() or f"exit {result.returncode}"
+    return command_error(result, f"exit {result.returncode}")
 
 
 def _format_task(task: dict[str, object]) -> str:

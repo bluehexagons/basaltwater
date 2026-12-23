@@ -16,8 +16,9 @@ from lib.config import SetupConfig
 from lib.machine_state import can_manage_system_services
 from lib.operation_state import OperationStateError, OperationStateStore, RECOVERY_GUIDANCE
 from lib.remote_utils import is_dry_run, run
+from lib.systemd_values import quote_unit_value
 from lib.unit_transaction import replace_units, snapshot_unit_file
-from lib.validation import validate_filesystem_path, validate_no_control_characters
+from lib.validation import validate_filesystem_path
 from lib.validators import validate_username
 
 
@@ -32,11 +33,6 @@ class _LegacyWorkerHeld(RuntimeError):
 
     def __init__(self) -> None:
         super().__init__("Stop the legacy panel/task worker before migrating its scheduler; it cannot block new claims")
-
-
-def _quote(value: str) -> str:
-    validate_no_control_characters(value, "Task worker systemd value")
-    return '"' + value.replace("%", "%%").replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
 def render_task_worker(account: pwd.struct_passwd, *, revision: str) -> str:
@@ -62,8 +58,8 @@ Group={account.pw_gid}
 # Match the panel's journal access without changing login-account groups.
 SupplementaryGroups=systemd-journal
 WorkingDirectory={working_directory}
-Environment={_quote('HOME=' + account.pw_dir)}
-Environment={_quote('CODEX_HOME=' + account.pw_dir + '/.codex')}
+Environment={quote_unit_value('HOME=' + account.pw_dir)}
+Environment={quote_unit_value('CODEX_HOME=' + account.pw_dir + '/.codex')}
 Environment=XDG_RUNTIME_DIR=/run/user/{account.pw_uid}
 Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{account.pw_uid}/bus
 ExecStart=/usr/bin/python3 /opt/basaltwater/basaltwater.py agent tasks worker

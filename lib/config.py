@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import ipaddress
-import json
 import os
 import re
 import socket
@@ -61,16 +60,6 @@ class RetiredSetupConfigError(ValueError):
     """Saved configuration requires the retired intermediate upgrade path."""
 
 
-def _strict_json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    """Decode one JSON object while rejecting ambiguous duplicate keys."""
-    result: dict[str, object] = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError(f"Duplicate JSON key: {key}")
-        result[key] = value
-    return result
-
-
 def _reject_private_key_material(value: object) -> None:
     """Reject private-key PEM blocks anywhere in transported JSON strings."""
     if isinstance(value, str):
@@ -86,9 +75,11 @@ def _reject_private_key_material(value: object) -> None:
 
 def _decode_build_enrollment(value: str, role: str) -> JSONDict:
     """Parse a public build enrollment envelope without policy validation."""
+    from lib.atomic_io import parse_json
+
     try:
-        decoded = json.loads(value, object_pairs_hook=_strict_json_object)
-    except (json.JSONDecodeError, UnicodeDecodeError, ValueError) as exc:
+        decoded = parse_json(value)
+    except ValueError as exc:
         raise ValueError(f"Invalid build {role} policy JSON: {exc}") from exc
     if not isinstance(decoded, dict):
         raise ValueError(f"Build {role} policy JSON must be an object")

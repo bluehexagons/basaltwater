@@ -16,6 +16,7 @@ import sys
 from urllib.parse import quote, urlsplit, urlunsplit
 
 from lib.atomic_io import write_text_atomic
+from lib.command_results import command_error
 from lib.config import SetupConfig
 from lib.credentials import get_runtime_credential
 from lib.git_credentials import (
@@ -107,7 +108,7 @@ def _remove_managed_include(
 ) -> None:
     result = _run_git(account, "--global", "--fixed-value", "--unset-all", "include.path", include_path)
     if result.returncode not in {0, 1, 5}:
-        detail = (result.stderr or result.stdout or "git config failed").strip()
+        detail = command_error(result, "git config failed")
         raise RuntimeError(f"Could not reconcile managed Git config include: {detail}")
 
 
@@ -118,7 +119,7 @@ def _install_managed_include(
     _remove_managed_include(account, include_path)
     result = _run_git(account, "--global", "--add", "include.path", include_path)
     if result.returncode != 0:
-        detail = (result.stderr or result.stdout or "git config failed").strip()
+        detail = command_error(result, "git config failed")
         raise RuntimeError(f"Could not install managed Git config include: {detail}")
 
 

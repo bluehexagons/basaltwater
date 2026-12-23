@@ -38,6 +38,7 @@ if SOURCE_ROOT not in sys.path:
 from common.service_tools import godot_web_publish, static_web_publish
 from lib.atomic_io import read_json_file
 from lib.cli_parser import FastArgumentParser
+from lib.command_results import command_error
 from lib.local_http import (
     has_corp_isolation_headers,
     http_status_is_healthy,
@@ -54,6 +55,7 @@ from lib.validation import (
 )
 from lib.remote_utils import CommandTimeoutError, run as run_command
 from lib.node_project import NodePackageManager, select_package_manager
+from lib.systemd_values import quote_exec_argument, quote_unit_value
 from lib.t3_preview import add_t3_preview_arguments, preview_navigation_path, run_t3_preview_command
 from lib.tool_results import add_json_option, exception_issue, failure, from_report, success, write_result
 from lib.ufw_ingress import verify_live_ufw_ingress
@@ -828,7 +830,7 @@ def _run_checked(command: list[str], label: str) -> subprocess.CompletedProcess[
     except RuntimeError as exc:
         raise RuntimeError(f"{label}: {exc}") from exc
     if result.returncode != 0:
-        detail = (result.stderr or result.stdout or label).strip()
+        detail = command_error(result, label)
         raise RuntimeError(f"{label}: {detail}")
     return result
 
@@ -1987,12 +1989,6 @@ def _resolve_preview_executable(
     return [resolved, *command[1:]]
 
 
-def _systemd_quote(value: str) -> str:
-    if any(ord(character) < 32 or ord(character) == 127 for character in value):
-        raise ValueError("Systemd value contains control characters")
-    return '"' + value.replace("%", "%%").replace("\\", "\\\\").replace('"', '\\"') + '"'
-
-
 def _systemd_working_directory(project: str) -> str:
     """WorkingDirectory takes a literal path, not a quoted argv item."""
     validate_filesystem_path(project)
@@ -2021,8 +2017,8 @@ Type=simple
 User={account.pw_name}
 Group={group_name}
 WorkingDirectory={_systemd_working_directory(project)}
-Environment={_systemd_quote('HOME=' + account.pw_dir)}
-ExecStart={_systemd_quote(launcher)}
+Environment={quote_unit_value('HOME=' + account.pw_dir)}
+ExecStart={quote_exec_argument(launcher)}
 Restart=on-failure
 RestartSec=2
 TimeoutStopSec=10

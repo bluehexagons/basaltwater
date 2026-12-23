@@ -27,6 +27,21 @@ Identity validators match the complete input, reject control-character suffixes,
 and accept ASCII IPv4 digits only. Hostnames may have one terminal DNS root dot;
 repeated terminal dots and names longer than 253 characters are rejected.
 
+## Shared helpers
+
+Look here before writing a small helper; a private copy drifts from the others.
+
+| Need | Use |
+| --- | --- |
+| Error text of a failed command | `lib.command_results.command_error()` |
+| Literal text in a systemd unit | `lib.systemd_values.quote_unit_value()`, `quote_exec_argument()` for commands |
+| JSON without duplicate keys | `lib.atomic_io.parse_json()`, `read_json_file()` |
+| Home of the running account, containment | `lib.user_paths` |
+| Home of the setup user | `lib.remote_utils.get_user_home()` |
+| Saved SSH user and key of a host | `lib.cache.saved_ssh_login()` |
+| Build IDs, digests, owners and slugs | `lib.build_values` |
+| Sizes, times and checks in Proxmox output | `lib.proxmox_format` |
+
 ## Capability helpers
 
 ```python

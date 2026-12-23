@@ -10,7 +10,7 @@ import shlex
 import stat
 import subprocess
 
-from lib.atomic_io import write_text_atomic
+from lib.atomic_io import parse_json, write_text_atomic
 from lib.concurrency import resource_lock
 from lib.state_read import StateReadError
 from lib.config import SetupConfig
@@ -90,15 +90,6 @@ def _credential_key(service: str, destination: str | None, username: str) -> Cre
     return service, destination, username
 
 
-def _unique_json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    result: dict[str, object] = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("Duplicate credential store key")
-        result[key] = value
-    return result
-
-
 def _decode_workspace_credentials(payload: object) -> dict[CredentialKey, str]:
     if not isinstance(payload, dict):
         raise ValueError("Credential store must contain a JSON object")
@@ -153,11 +144,11 @@ def _load_workspace_credentials_unlocked(workspace: str | None = None) -> dict[C
             content = file_obj.read(MAX_CREDENTIAL_STORE_BYTES + 1)
             if len(content) > MAX_CREDENTIAL_STORE_BYTES:
                 raise ValueError("credential store exceeds 1 MiB")
-            payload = json.loads(content.decode("utf-8"), object_pairs_hook=_unique_json_object)
+            payload = parse_json(content)
             credentials = _decode_workspace_credentials(payload)
             if stat.S_IMODE(info.st_mode) != 0o600:
                 os.fchmod(file_obj.fileno(), 0o600)
-    except (OSError, ValueError, RecursionError) as exc:
+    except (OSError, ValueError) as exc:
         raise StateReadError(credentials_path, "unsafe, unreadable, or malformed credential store") from exc
 
     return credentials

@@ -15,6 +15,7 @@ import stat
 import subprocess
 from typing import Any
 
+from lib.atomic_io import parse_json
 from lib.build_values import ID_PATTERN
 from lib.setup_directories import directory_fd
 from lib.validation import validate_filesystem_path
@@ -297,15 +298,6 @@ def _replace_marker(request_fd: int, marker: dict[str, Any]) -> None:
     os.fsync(request_fd)
 
 
-def _marker_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    result: dict[str, Any] = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("Duplicate scratch identity key")
-        result[key] = value
-    return result
-
-
 def _read_marker(request_fd: int) -> dict[str, Any]:
     descriptor = os.open(_MARKER_NAME, os.O_RDONLY | _FILE_NOFOLLOW | os.O_NONBLOCK,
                          dir_fd=request_fd)
@@ -316,8 +308,8 @@ def _read_marker(request_fd: int) -> dict[str, Any]:
         if len(raw) > _MARKER_LIMIT:
             raise ValueError("Scratch identity marker is oversized")
         try:
-            marker = json.loads(raw, object_pairs_hook=_marker_object)
-        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+            marker = parse_json(raw)
+        except ValueError as exc:
             raise ValueError("Scratch identity marker is malformed") from exc
         if not isinstance(marker, dict):
             raise ValueError("Scratch identity marker is invalid")

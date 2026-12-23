@@ -13,6 +13,7 @@ from typing import Optional
 from lib import user_paths
 from lib.types import JSONDict
 from lib.atomic_io import read_json_file, write_json_atomic
+from lib.command_results import command_error
 from lib.tool_results import exception_issue, exit_status, failure, success, write_result
 from lib.validation import validate_filesystem_path
 
@@ -94,7 +95,7 @@ def _git(
         timeout=timeout,
     )
     if check and result.returncode != 0:
-        detail = (result.stderr or result.stdout or "Git command failed").strip()
+        detail = command_error(result, "Git command failed")
         raise RuntimeError(detail)
     return result
 

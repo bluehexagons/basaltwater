@@ -12,7 +12,7 @@ import re
 import stat
 from typing import Any
 
-from common.build_host_steps import _public_ed25519_key
+from common.build_host_steps import _get_account, _get_group, _public_ed25519_key
 from common.build_ssh_admission import admission_content
 from common.service_tools import build_target as entrypoint
 from lib.atomic_io import remove_file_durable, write_bytes_atomic
@@ -192,23 +192,9 @@ def _create_deployment_parents(paths: list[str]) -> None:
             os.fsync(parent_fd)
 
 
-def _account(username: str):
-    try:
-        return pwd.getpwnam(username)
-    except KeyError:
-        return None
-
-
-def _group(username: str):
-    try:
-        return grp.getgrnam(username)
-    except KeyError:
-        return None
-
-
 def _identity(principal: str, expected: dict | None = None) -> dict:
     username = _username(principal)
-    account, group = _account(username), _group(username)
+    account, group = _get_account(username), _get_group(username)
     if (account is None or group is None or account.pw_name != username
             or account.pw_uid <= 0 or account.pw_gid <= 0 or group.gr_name != username
             or group.gr_gid != account.pw_gid or group.gr_mem
@@ -339,7 +325,7 @@ def _preflight(marker: dict | None, desired: set[str]) -> None:
             raise ValueError("Refusing unmarked target configuration files")
     for principal in principals | desired:
         if principal not in principals:
-            if (_account(_username(principal)) is not None or _group(_username(principal)) is not None
+            if (_get_account(_username(principal)) is not None or _get_group(_username(principal)) is not None
                     or os.path.lexists(_home(principal))
                     or any(os.path.lexists(path) for path in _file_paths(principal))):
                 raise ValueError("Refusing unmarked target principal resources")

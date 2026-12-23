@@ -60,6 +60,13 @@ def protected_path(path: str, *, directory: bool = False) -> None:
             raise ValueError(f"Unsafe privileged path: {candidate}")
 
 
+def protected_file_stamp(path: str) -> tuple[int, ...]:
+    """Return what changes when a protected file is edited or replaced."""
+    protected_path(path)
+    info = os.stat(path, follow_symlinks=False)
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
 def validate_policy(value: object) -> dict:
     required = {"version", "machine", "origin", "requester_uid", "ttl_seconds", "services", "reboot"}
     optional = {"commands", "max_review_seconds", "max_runtime_seconds", "scripts", "secrets", "software"}

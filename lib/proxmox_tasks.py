@@ -8,6 +8,7 @@ import shlex
 import subprocess
 from typing import Protocol
 
+from lib.command_results import command_error
 from lib.validation import validate_positive_integer
 
 
@@ -45,7 +46,7 @@ def read_task_exit_status(upid: str, run: _TaskRunner) -> str:
     ])
     result = run(f"timeout --kill-after=10s 30s {status_command}", timeout=50)
     if result.returncode != 0:
-        raise ValueError((result.stderr or result.stdout or "no output").strip())
+        raise ValueError(command_error(result, "no output"))
     task = json.loads(result.stdout)
     if not isinstance(task, dict) or task.get("upid") != upid:
         raise ValueError("missing or mismatched task status")
@@ -95,7 +96,7 @@ def resize_vm_disk(
     if result.returncode != 0:
         raise ProxmoxTaskError(
             f"{label} failed; completion may be uncertain: "
-            f"{(result.stderr or result.stdout or '').strip() or 'unknown error'}. {recovery}"
+            f"{command_error(result)}. {recovery}"
         )
     try:
         upid = parse_guest_task_id(result.stdout or "", "resize", vmid)

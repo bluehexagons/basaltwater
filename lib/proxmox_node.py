@@ -14,6 +14,7 @@ import shlex
 import time
 from typing import Optional, cast
 
+from lib.command_results import command_error
 from lib.config import SetupConfig
 from lib.maintenance_defaults import DEFAULT_SETUP_TMPDIR
 from lib.proxmox_guest import (
@@ -126,7 +127,7 @@ def _find_containers_by_ip(
     if dry_run:
         return []
     if result.returncode != 0:
-        detail = (result.stderr or result.stdout or "").strip() or "unknown error"
+        detail = command_error(result)
         raise ProvisionError(f"Failed to query containers on {node_ip}: {detail}")
     if not result.stdout.strip():
         return []
@@ -143,9 +144,7 @@ def _find_containers_by_ip(
             dry_run=dry_run
         )
         if config_result.returncode != 0:
-            detail = (
-                config_result.stderr or config_result.stdout or ""
-            ).strip() or "unknown error"
+            detail = command_error(config_result)
             raise ProvisionError(
                 f"Failed to inspect container {vmid} on {node_ip}: {detail}"
             )

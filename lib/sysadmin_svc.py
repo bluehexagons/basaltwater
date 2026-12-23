@@ -8,24 +8,10 @@ import sys
 from typing import Optional
 
 from lib.sysadmin_process import run_command
-from lib.cache import load_setup_command
+from lib.cache import saved_ssh_login
 from lib.ssh_utils import build_ssh_command
 
 VALID_ACTIONS = ("status", "restart", "start", "stop", "enable", "disable", "reload")
-
-
-def _resolve_credentials(
-    host: str,
-    username: Optional[str],
-    ssh_key: Optional[str],
-) -> tuple[str, Optional[str]]:
-    config = load_setup_command(host)
-    if config:
-        if not username:
-            username = config.username
-        if not ssh_key:
-            ssh_key = config.ssh_key
-    return username or "root", ssh_key
 
 
 def run_svc(
@@ -39,7 +25,7 @@ def run_svc(
         print(f"Error: unknown action {action!r}. Choose from: {', '.join(VALID_ACTIONS)}", file=sys.stderr)
         return 1
 
-    username, ssh_key = _resolve_credentials(host, username, ssh_key)
+    username, ssh_key = saved_ssh_login(host, username, ssh_key)
 
     # status is non-privileged; others need sudo
     if action == "status":
@@ -70,7 +56,7 @@ def run_logs(
     username: Optional[str] = None,
     ssh_key: Optional[str] = None,
 ) -> int:
-    username, ssh_key = _resolve_credentials(host, username, ssh_key)
+    username, ssh_key = saved_ssh_login(host, username, ssh_key)
 
     parts = ["journalctl", "-u", shlex.quote(unit), "--no-pager", f"-n", str(lines)]
     if follow:

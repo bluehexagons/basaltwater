@@ -12,6 +12,7 @@ import sys
 from typing import TYPE_CHECKING, Optional
 
 from lib.lazy_imports import lazy_names
+from lib.proxmox_format import format_bytes, format_check, format_time
 
 if TYPE_CHECKING:
     from lib.proxmox_hosts import ProxmoxHost
@@ -1076,8 +1077,8 @@ def _cmd_health(args: argparse.Namespace, workspace: Optional[str]) -> int:
     print(f"VMID {report.vmid} on {host.name} ({host.address}):")
     print(f"  status:  {report.status}")
     print(f"  ip:      {report.ip or 'n/a'}")
-    print(f"  ping:    {_tristate(report.pingable)}")
-    print(f"  ssh:22:  {_tristate(report.ssh_open)}")
+    print(f"  ping:    {format_check(report.pingable)}")
+    print(f"  ssh:22:  {format_check(report.ssh_open)}")
     print(f"  result:  {'HEALTHY' if report.healthy else 'UNHEALTHY'}")
     for note in report.notes:
         print(f"  note:    {note}")
@@ -1405,8 +1406,8 @@ def _cmd_backups_list(args: argparse.Namespace, workspace: Optional[str]) -> int
         return 0
     print(f"Backups for VMID {args.vmid} on {host.name}:")
     for b in backups:
-        size_str = _fmt_bytes(b.size) if b.size else "-"
-        date_str = _fmt_timestamp(b.ctime) if b.ctime else "-"
+        size_str = format_bytes(b.size) if b.size else "-"
+        date_str = format_time(b.ctime) if b.ctime else "-"
         desc = f"  {b.notes}" if b.notes else ""
         print(f"  {date_str}  {size_str:<10}  {b.filename}{desc}")
     return 0
@@ -1492,19 +1493,6 @@ def _cmd_clean_disks(args: argparse.Namespace, workspace: Optional[str]) -> int:
             print(f"  Error deleting {vol.volid}: {exc}")
             errors += 1
     return 1 if errors else 0
-
-
-def _fmt_bytes(b: int) -> str:
-    if b >= 1024 ** 3:
-        return f"{b / 1024 ** 3:.1f} GiB"
-    if b >= 1024 ** 2:
-        return f"{b / 1024 ** 2:.0f} MiB"
-    return f"{b / 1024:.0f} KiB"
-
-
-def _fmt_timestamp(ts: int) -> str:
-    from datetime import datetime, timezone
-    return datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%d %H:%M")
 
 
 def _cmd_unlock(args: argparse.Namespace, workspace: Optional[str]) -> int:
@@ -1604,12 +1592,6 @@ def _cmd_notifications_test_webhook(
     prefix = "Would send" if args.dry_run else "Sent"
     print(f"{prefix} Proxmox test notification via endpoint '{args.endpoint_name}'.")
     return 0
-
-
-def _tristate(value: Optional[bool]) -> str:
-    if value is None:
-        return "skipped"
-    return "ok" if value else "fail"
 
 
 __all__ = [

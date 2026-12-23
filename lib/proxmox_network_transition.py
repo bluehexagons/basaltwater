@@ -9,6 +9,7 @@ import socket
 from dataclasses import dataclass
 from typing import Optional
 
+from lib.command_results import command_error
 from lib.config import SetupConfig
 from lib.proxmox_guest import _ssh_opts, _ssh_run
 from lib.types import StrList
@@ -148,7 +149,7 @@ def prepare_proxmox_network_plan(
     if list_result.returncode != 0:
         raise RuntimeError(
             f"Could not list {guest_kind} guests on Proxmox node {node}: "
-            f"{(list_result.stderr or list_result.stdout or '').strip() or 'command failed'}"
+            f"{command_error(list_result, 'command failed')}"
         )
 
     previous_ips = _resolved_host_ips(previous_host)
@@ -179,11 +180,7 @@ def prepare_proxmox_network_plan(
             dry_run=False,
         )
         if config_result.returncode != 0:
-            detail = (
-                config_result.stderr
-                or config_result.stdout
-                or "command failed"
-            ).strip()
+            detail = command_error(config_result, "command failed")
             raise RuntimeError(
                 f"Could not inspect Proxmox {guest_kind} {vmid} while checking "
                 f"network conflicts: {detail}"
@@ -245,7 +242,7 @@ def _read_plan_value(plan: ProxmoxNetworkPlan) -> str:
     if result.returncode != 0:
         raise RuntimeError(
             f"Could not verify Proxmox {plan.guest_kind} {plan.vmid} network metadata: "
-            f"{(result.stderr or result.stdout or '').strip() or 'command failed'}"
+            f"{command_error(result, 'command failed')}"
         )
     value = _config_value(result.stdout or "", plan.option)
     if value is None:
@@ -279,7 +276,7 @@ def _apply_plan_value(
     if result.returncode != 0:
         raise RuntimeError(
             f"Could not update Proxmox {plan.guest_kind} {plan.vmid} network metadata: "
-            f"{(result.stderr or result.stdout or '').strip() or 'command failed'}"
+            f"{command_error(result, 'command failed')}"
         )
     stored = _read_plan_value(plan)
     if not _assignments_equal(stored, value):

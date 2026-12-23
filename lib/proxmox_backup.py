@@ -11,6 +11,7 @@ import time
 from dataclasses import dataclass
 from typing import Optional
 
+from lib.command_results import command_error
 from lib.proxmox_guest import _proxmox_ssh_command, _ssh_opts, _ssh_run
 from lib.proxmox_hosts import ProxmoxHost
 from lib.proxmox_tasks import parse_guest_task_id, read_task_exit_status
@@ -112,7 +113,7 @@ def _backup_storages(host: ProxmoxHost) -> list[str]:
 def _inventory(result: subprocess.CompletedProcess[str], label: str) -> list[dict]:
     """Require a complete JSON inventory instead of reporting errors as empty."""
     if result.returncode != 0:
-        detail = (result.stderr or result.stdout or "").strip() or "unknown error"
+        detail = command_error(result)
         raise ProxmoxBackupError(f"Could not list {label}: {detail}")
     try:
         data = json.loads(result.stdout)
@@ -381,7 +382,7 @@ def create_backup(
     if result.returncode != 0:
         raise ProxmoxBackupError(
             f"vzdump {vmid} failed on {host.address}: "
-            f"{(result.stderr or result.stdout or '').strip() or 'unknown error'}"
+            f"{command_error(result)}"
         )
     try:
         upid = parse_guest_task_id(result.stdout or "", "vzdump", vmid)

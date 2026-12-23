@@ -7,6 +7,8 @@ import math
 import subprocess
 from dataclasses import dataclass, field
 
+from lib.command_results import command_error
+from lib.proxmox_format import format_bytes
 from lib.proxmox_guest import _ssh_opts, _ssh_run
 from lib.proxmox_hosts import ProxmoxHost
 from lib.validators import validate_host
@@ -62,7 +64,7 @@ def _read(host: ProxmoxHost, cmd: str, label: str) -> str:
     except OSError as exc:
         raise ProxmoxSummaryError(f"Could not read {label} from {host.address}: {exc}") from exc
     if result.returncode != 0:
-        detail = (result.stderr or result.stdout or "").strip() or "no error output"
+        detail = command_error(result, "no error output")
         raise ProxmoxSummaryError(f"Could not read {label} from {host.address}: {detail}")
     return result.stdout
 
@@ -184,16 +186,16 @@ def format_node_summary(summary: NodeSummary) -> str:
         f"  CPU:     {_bar(summary.cpu_usage)}  "
         f"{summary.cpu_usage * 100:.1f}%  ({summary.cpu_count} cores)",
         f"  Memory:  {_bar(summary.memory_used / max(1, summary.memory_total))}  "
-        f"{_fmt_bytes(summary.memory_used)} / {_fmt_bytes(summary.memory_total)}",
+        f"{format_bytes(summary.memory_used)} / {format_bytes(summary.memory_total)}",
     ]
     if summary.swap_total > 0:
         lines.append(
             f"  Swap:    {_bar(summary.swap_used / max(1, summary.swap_total))}  "
-            f"{_fmt_bytes(summary.swap_used)} / {_fmt_bytes(summary.swap_total)}"
+            f"{format_bytes(summary.swap_used)} / {format_bytes(summary.swap_total)}"
         )
     lines.append(
         f"  Root FS: {_bar(summary.disk_used / max(1, summary.disk_total))}  "
-        f"{_fmt_bytes(summary.disk_used)} / {_fmt_bytes(summary.disk_total)}"
+        f"{format_bytes(summary.disk_used)} / {format_bytes(summary.disk_total)}"
     )
     if summary.load_avg:
         load_str = "  ".join(f"{v:.2f}" for v in summary.load_avg[:3])
@@ -210,14 +212,6 @@ def format_node_summary(summary: NodeSummary) -> str:
 def _bar(fraction: float, width: int = 20) -> str:
     filled = round(max(0.0, min(1.0, fraction)) * width)
     return f"[{'#' * filled}{'.' * (width - filled)}]"
-
-
-def _fmt_bytes(b: int) -> str:
-    if b >= 1024 ** 3:
-        return f"{b / 1024 ** 3:.1f} GiB"
-    if b >= 1024 ** 2:
-        return f"{b / 1024 ** 2:.0f} MiB"
-    return f"{b / 1024:.0f} KiB"
 
 
 __all__ = [

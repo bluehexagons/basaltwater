@@ -13,6 +13,7 @@ if __package__ in {None, ""}:
     # Make the package available to the isolated login-user invocation.
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from lib.command_results import command_error
 from lib.github_api import github_git_url, run_github_git
 from lib.validation import validate_filesystem_path
 
@@ -40,7 +41,7 @@ def main() -> int:
     with redirect_stderr(sys.stdout):
         result = clone_github_repository(args.url, args.destination, subprocess.run)
     if result.returncode:
-        print((result.stderr or result.stdout or "clone failed").strip(), file=sys.stderr)
+        print(command_error(result, "clone failed"), file=sys.stderr)
     return result.returncode
 
 

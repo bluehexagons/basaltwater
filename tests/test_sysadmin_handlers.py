@@ -37,7 +37,7 @@ class TestSysadminDeadlines(unittest.TestCase):
         run.assert_called_once_with(["ssh"], check=False, capture_output=True, text=True, timeout=7)
 
     def test_log_follow_is_explicitly_unbounded_but_snapshot_is_not(self):
-        with patch.object(sysadmin_svc, "_resolve_credentials", return_value=("agent", None)), patch.object(sysadmin_svc, "build_ssh_command", return_value=["ssh"]), patch.object(sysadmin_svc, "run_command", return_value=completed(124)) as run, patch.object(sysadmin_svc.os, "execvp") as execute:
+        with patch.object(sysadmin_svc, "saved_ssh_login", return_value=("agent", None)), patch.object(sysadmin_svc, "build_ssh_command", return_value=["ssh"]), patch.object(sysadmin_svc, "run_command", return_value=completed(124)) as run, patch.object(sysadmin_svc.os, "execvp") as execute:
             self.assertEqual(sysadmin_svc.run_logs("server", "demo"), 124)
             run.assert_called_once_with(["ssh"], timeout=120)
             execute.assert_not_called()
@@ -217,7 +217,7 @@ class TestSysadminKeys(unittest.TestCase):
             with open(pubkey_path, "w", encoding="utf-8") as key_file:
                 key_file.write("ssh-ed25519 AAAA user's-key\n")
 
-            with patch.object(sysadmin_keys, "load_setup_command", return_value=SimpleNamespace(username="saved", ssh_key="/tmp/auth")), patch.object(sysadmin_keys, "build_ssh_command", return_value=["ssh", "server"]) as build, patch.object(sysadmin_keys, "run_command", return_value=completed(0)) as run:
+            with patch("lib.cache.load_setup_command", return_value=SimpleNamespace(username="saved", ssh_key="/tmp/auth")), patch.object(sysadmin_keys, "build_ssh_command", return_value=["ssh", "server"]) as build, patch.object(sysadmin_keys, "run_command", return_value=completed(0)) as run:
                 result = sysadmin_keys.run_key_push("server", pubkey_path=pubkey_path)
 
         self.assertEqual(result, 0)

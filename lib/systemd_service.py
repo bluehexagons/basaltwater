@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Optional
 
+from lib.systemd_values import quote_unit_value
 from lib.unit_transaction import remove_units, replace_units
 from lib.validation import (
     validate_environment_variable_name,
@@ -49,8 +50,7 @@ def _systemd_environment_line(key: str, value: str) -> str:
     """Render a validated environment value for a systemd unit line."""
     validate_environment_variable_name(key)
     validate_no_control_characters(value, f"systemd environment value for {key}")
-    escaped = value.replace("\\", "\\\\").replace('"', '\\"').replace('%', '%%')
-    return f'Environment="{key}={escaped}"'
+    return f"Environment={quote_unit_value(f'{key}={value}')}"
 
 
 def generate_managed_service(name: str, exec_start: str, working_dir: str,

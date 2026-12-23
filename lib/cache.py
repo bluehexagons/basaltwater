@@ -539,6 +539,17 @@ def load_setup_command(host: str, *, require_unique: bool = False) -> Optional[S
     return None
 
 
+def saved_ssh_login(
+    host: str, username: Optional[str], ssh_key: Optional[str],
+) -> tuple[str, Optional[str]]:
+    """Fill an SSH user and key the operator left out from the host's saved setup."""
+    config = load_setup_command(host)
+    if config:
+        username = username or config.username
+        ssh_key = ssh_key or config.ssh_key
+    return username or "root", ssh_key
+
+
 def load_unique_setup_reference(reference: str, *, workspace: str | None = None) -> SetupConfig | None:
     """Decode just the unique case-insensitive host, name or tag match."""
     needle = reference.casefold()

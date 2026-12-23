@@ -37,6 +37,7 @@ from lib.antigravity import (
     parse_version as parse_antigravity_version,
     version_tuple as antigravity_version_tuple,
 )
+from lib.command_results import command_error
 from lib.config import SetupConfig
 from lib.github_api import github_git_url
 from lib.github_clone import github_clone_command
@@ -77,7 +78,7 @@ def _chown_path(config: SetupConfig, path: str) -> None:
         capture_output=True,
     )
     if result.returncode != 0:
-        detail = (result.stderr or result.stdout or "ownership change failed").strip()
+        detail = command_error(result, "ownership change failed")
         raise RuntimeError(f"Could not set ownership for {path}: {detail}")
 
 
@@ -120,9 +121,7 @@ def _chown_user_directory_chain(
             capture_output=True,
         )
         if result.returncode != 0:
-            detail = (
-                result.stderr or result.stdout or "ownership change failed"
-            ).strip()
+            detail = command_error(result, "ownership change failed")
             raise RuntimeError(f"Could not set ownership for {current}: {detail}")
 
 
@@ -421,7 +420,7 @@ def _configure_git_default_branch(config: SetupConfig) -> None:
         print("  Existing Git default branch retained")
         return
     if existing.returncode not in {0, 1}:
-        detail = (existing.stderr or existing.stdout or "git config failed").strip()
+        detail = command_error(existing, "git config failed")
         raise RuntimeError(f"Could not inspect target Git default branch: {detail}")
 
     configured = _run_as_login_user(
@@ -432,9 +431,7 @@ def _configure_git_default_branch(config: SetupConfig) -> None:
         capture_output=True,
     )
     if configured.returncode != 0:
-        detail = (
-            configured.stderr or configured.stdout or "git config failed"
-        ).strip()
+        detail = command_error(configured, "git config failed")
         raise RuntimeError(f"Could not configure target Git default branch: {detail}")
     print("  Configured new Git repositories to use main")
 
@@ -458,7 +455,7 @@ def install_git_lfs_for_agent_repositories(config: SetupConfig) -> None:
         capture_output=True,
     )
     if result.returncode != 0:
-        detail = (result.stderr or result.stdout or "initialization failed").strip()
+        detail = command_error(result, "initialization failed")
         raise RuntimeError(f"Git LFS user initialization failed: {detail}")
 
     verification = _run_as_login_user(
@@ -1326,7 +1323,7 @@ def _configured_git_identity_value(config: SetupConfig, key: str) -> str | None:
     if result.returncode == 1:
         return None
     if result.returncode != 0:
-        detail = (result.stderr or result.stdout or "git config failed").strip()
+        detail = command_error(result, "git config failed")
         raise RuntimeError(f"Could not inspect target Git identity: {detail}")
     value = (result.stdout or "").rstrip("\r\n")
     return value or None
@@ -1344,7 +1341,7 @@ def _github_git_identity(config: SetupConfig) -> dict[str, str]:
         capture_output=True,
     )
     if result.returncode != 0:
-        detail = (result.stderr or result.stdout or "GitHub API request failed").strip()
+        detail = command_error(result, "GitHub API request failed")
         raise RuntimeError(
             "Git credentials were copied, but a Git author identity could not be "
             f"resolved: {detail}"
@@ -1394,7 +1391,7 @@ def _set_git_identity_value(config: SetupConfig, key: str, value: str) -> None:
         capture_output=True,
     )
     if result.returncode != 0:
-        detail = (result.stderr or result.stdout or "git config failed").strip()
+        detail = command_error(result, "git config failed")
         raise RuntimeError(f"Could not configure target Git identity: {detail}")
 
 
@@ -1672,7 +1669,7 @@ def clone_agent_repositories(config: SetupConfig) -> None:
                 check=False, capture_output=True,
             )
         if result.returncode != 0:
-            detail = (result.stderr or result.stdout or "clone failed").strip()
+            detail = command_error(result, "clone failed")
             raise RuntimeError(f"Failed to clone {git_url}: {detail}")
         print(f"  Cloned {git_url} to {destination}")
 

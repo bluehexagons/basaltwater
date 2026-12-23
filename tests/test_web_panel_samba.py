@@ -52,7 +52,7 @@ class SambaAccountInspectionTests(unittest.TestCase):
         details = details if details is not None else "Unix username: alice\nAccount Flags: [U ]\nUser SID: S-1-5-21-1-2-3-1000\nFull Name: PRIVATE\n"
         self.inspection = self.enterContext(patch.object(accounts, "_inspect", side_effect=[
             "standalone server\n", "tdbsam\n", "/var/lib/samba/private\n", listing, details]))
-        self.enterContext(patch.object(accounts, "_stamp", return_value=(1, 2, 3, 4, 5)))
+        self.enterContext(patch.object(accounts, "protected_file_stamp", return_value=(1, 2, 3, 4, 5)))
         self.enterContext(patch.object(accounts.pwd, "getpwnam", return_value=SimpleNamespace(pw_uid=uid, pw_gid=1000, pw_name="alice")))
 
     def test_export_projects_only_account_flags_and_identity_without_hashes(self):
@@ -72,7 +72,7 @@ class SambaAccountInspectionTests(unittest.TestCase):
             with self.subTest(uid=uid), patch.object(accounts, "_inspect", side_effect=[
                 "standalone server", "tdbsam", "/var/lib/samba/private", "alice:1000:Name\n",
                 "Unix username: alice\nAccount Flags: [U ]\nUser SID: S-1-5-21-1-2-3-1000\n"]), \
-                 patch.object(accounts, "_stamp", return_value=(1, 2, 3, 4, 5)), \
+                 patch.object(accounts, "protected_file_stamp", return_value=(1, 2, 3, 4, 5)), \
                  patch.object(accounts.pwd, "getpwnam", return_value=SimpleNamespace(pw_uid=uid)):
                 self.assertFalse(accounts._accounts()[0]["manageable"])
         self.inspect()
@@ -84,10 +84,10 @@ class SambaAccountInspectionTests(unittest.TestCase):
                         "Unix username: alice\nAccount Flags: [U ]\nAccount Flags: [DU ]\n"):
             with self.subTest(details=details), patch.object(accounts, "_inspect", side_effect=[
                 "standalone server", "tdbsam", "/var/lib/samba/private", "alice:1000:Name\n", details]), \
-                 patch.object(accounts, "_stamp", return_value=(1, 2, 3, 4, 5)):
+                 patch.object(accounts, "protected_file_stamp", return_value=(1, 2, 3, 4, 5)):
                 self.assertEqual(accounts.collect_account_snapshot({"enable_samba": True}), {"available": False})
         self.inspect()
-        with patch.object(accounts, "_stamp", side_effect=[(1,), (2,), (3,)]):
+        with patch.object(accounts, "protected_file_stamp", side_effect=[(1,), (2,), (3,)]):
             self.assertEqual(accounts.collect_account_snapshot({"enable_samba": True}), {"available": False})
 
     def test_tool_reads_are_bounded_and_timeouts_are_unavailable(self):
@@ -106,7 +106,7 @@ class SambaAccountInspectionTests(unittest.TestCase):
         def inspect(control="[U ]", sid="S-1-5-21-1-2-3-1000", database=2):
             with patch.object(accounts, "_inspect", side_effect=["standalone server", "tdbsam", "/var/lib/samba/private",
                 "alice:1000:Name\n", f"Unix username: alice\nAccount Flags: {control}\nUser SID: {sid}\n"]), \
-                 patch.object(accounts, "_stamp", side_effect=[(1,), (database,), (database,), (1,)]), \
+                 patch.object(accounts, "protected_file_stamp", side_effect=[(1,), (database,), (database,), (1,)]), \
                  patch.object(accounts.pwd, "getpwnam", return_value=SimpleNamespace(pw_uid=1000, pw_gid=1000, pw_name="alice")):
                 return accounts._accounts()[0]["revision"]
         revision = inspect()

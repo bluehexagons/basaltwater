@@ -15,6 +15,7 @@ from urllib.parse import quote
 
 from lib.agent_probe import run_probe
 from lib.atomic_io import DEFAULT_JSON_MAX_BYTES, read_json_file, rename_path_durable, write_json_atomic, write_text_atomic
+from lib.command_results import command_error
 from lib.config import SetupConfig
 from lib.maintenance_defaults import DEFAULT_SETUP_TMPDIR
 from lib.opencode_config import parse_opencode_config, register_opencode_browser
@@ -537,7 +538,7 @@ def _run_smoke_test(config: SetupConfig, *, candidate: Path | None = None, engin
             "be under memory, swap, or storage pressure"
         )
     if result.returncode != 0:
-        detail = (result.stderr or result.stdout or "browser check failed").strip()
+        detail = command_error(result, "browser check failed")
         raise RuntimeError(f"Playwright browser smoke test failed: {detail}")
     if result.stdout.strip() != "browser-ready":
         raise RuntimeError("Playwright browser smoke test did not return browser-ready")

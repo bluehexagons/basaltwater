@@ -593,7 +593,7 @@ class RuntimeActivationRecoveryTests(unittest.TestCase):
 
 class SysadminSafetyTests(unittest.TestCase):
     def test_stopped_service_returns_action_result(self) -> None:
-        with patch.object(sysadmin_svc, "_resolve_credentials", return_value=("root", None)), \
+        with patch.object(sysadmin_svc, "saved_ssh_login", return_value=("root", None)), \
              patch.object(sysadmin_svc, "build_ssh_command", return_value=["ssh"]) as build, \
              patch.object(sysadmin_svc, "run_command") as run:
             run.return_value.returncode = 0

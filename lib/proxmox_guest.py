@@ -17,6 +17,7 @@ from collections.abc import Iterator
 from typing import Any, Callable, Optional
 
 from lib.atomic_io import parse_json
+from lib.command_results import command_error
 from lib.concurrency import ResourceBusyError, resource_lock
 from lib.proxmox_hosts import ProxmoxHost, ProxmoxHostFacts, ProxmoxStoragePool
 from lib.ssh_enrollment import pin_verified_ed25519_key
@@ -1128,7 +1129,7 @@ def ensure_guest_ipv4_route(
         timeout=ssh_process_timeout(60, batch_mode=batch_mode),
     )
     if result.returncode != 0:
-        detail = (result.stderr or result.stdout or "").strip() or "unknown SSH error"
+        detail = command_error(result, "unknown SSH error")
         raise ProvisionError(
             f"Could not verify or repair the guest IPv4 route as {username}: {detail}"
         )

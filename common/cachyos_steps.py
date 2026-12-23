@@ -20,6 +20,7 @@ from lib.antigravity import DISABLE_AUTO_UPDATE, parse_version as parse_antigrav
 from lib.atomic_io import write_text_atomic
 from lib.agent_storage import codex_update_supported
 from lib.agent_skill_metadata import UNIVERSAL_SKILLS
+from lib.command_results import command_error
 from lib.config import SetupConfig
 from lib.github_api import github_git_url
 from lib.github_clone import clone_github_repository
@@ -467,7 +468,7 @@ def prepare_cachyos_workspace(config: SetupConfig) -> None:
         if github_git_url(repository):
             result = clone_github_repository(repository, str(destination), partial(_user_run, home=home))
             if result.returncode:
-                detail = (result.stderr or result.stdout or "clone failed").strip()
+                detail = command_error(result, "clone failed")
                 raise RuntimeError(f"Failed to clone {repository}: {detail}")
         else:
             _user_run(["git", "clone", "--", repository, str(destination)], home)

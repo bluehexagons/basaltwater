@@ -10,6 +10,7 @@ import subprocess
 from contextlib import ExitStack
 from typing import Any
 
+from lib.command_results import command_error
 from lib.concurrency import ResourceBusyError, resource_lock
 from lib.operation_state import OperationStateError, OperationStateStore
 from lib.proxmox_guest import ProvisionError, remote_proxmox_locks
@@ -61,7 +62,7 @@ def _run(host: ProxmoxHost, command: str, workspace: str, *, timeout: int = 120,
     if result.returncode:
         raise ProxmoxMigrateError(
             f"Command failed on {host.name}: {command}: "
-            f"{(result.stderr or result.stdout or 'unknown error').strip()[-1000:]}"
+            f"{command_error(result)[-1000:]}"
         )
     return result.stdout or ""
 

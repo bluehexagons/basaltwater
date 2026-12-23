@@ -158,7 +158,7 @@ class InstalledStateTests(unittest.TestCase):
                 failed_copy = Path(temporary)
                 raise RuntimeError("tool failed")
         self.assertFalse(failed_copy.exists())
-        with patch.object(account, "_stamp", side_effect=[(1,), (1,), (2,), (1,)]):
+        with patch.object(account, "protected_file_stamp", side_effect=[(1,), (1,), (2,), (1,)]):
             with self.assertRaisesRegex(ValueError, "changed"):
                 with account._inspection_database(str(private)):
                     self.fail("Changed databases must not reach Samba")

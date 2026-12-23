@@ -18,7 +18,7 @@ from lib.machine_state import (
     load_setup_config,
 )
 from lib.operation_state import OperationStateStore
-from lib.privilege_policy import protected_path
+from lib.privilege_policy import protected_file_stamp, protected_path
 from lib.runtime_config import RuntimeConfig
 from lib.storage_controls import CONTROLS_FILE, load_paused
 from lib.storage_routines import SPEC_FIELDS, configured_routines, routine_identity, validate_routine_action
@@ -33,15 +33,9 @@ class RoutineRejected(ValueError):
     """A fixed public reason safe to return without private tool output."""
 
 
-def _identity(path: str) -> tuple[int, ...]:
-    protected_path(path)
-    info = os.stat(path, follow_symlinks=False)
-    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
-
-
 def _revision() -> str:
-    controls = _identity(CONTROLS_FILE) if os.path.lexists(CONTROLS_FILE) else None
-    return hashlib.sha256(json.dumps([_identity(SETUP_CONFIG_FILE), controls]).encode()).hexdigest()
+    controls = protected_file_stamp(CONTROLS_FILE) if os.path.lexists(CONTROLS_FILE) else None
+    return hashlib.sha256(json.dumps([protected_file_stamp(SETUP_CONFIG_FILE), controls]).encode()).hexdigest()
 
 
 @contextmanager
@@ -55,9 +49,9 @@ def _owner(*, observe: bool = False):
     with (store.observation() if observe else store.ownership()):
         if store.load() is not None:
             raise RoutineRejected("setup_recovery_required")
-        stamp = _identity(SETUP_CONFIG_FILE)
+        stamp = protected_file_stamp(SETUP_CONFIG_FILE)
         saved = load_setup_config()
-        if saved is None or stamp != _identity(SETUP_CONFIG_FILE):
+        if saved is None or stamp != protected_file_stamp(SETUP_CONFIG_FILE):
             raise RoutineRejected("review_changed")
         yield store, saved
 

@@ -4,16 +4,16 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import pwd
 import subprocess
 
 from lib.atomic_io import write_json_atomic
 from lib.machine_state import PERSISTENT_SETUP_CONFIG_FILE as SETUP_CONFIG_FILE, load_setup_config
 from lib.privilege_execution import ENVIRONMENT
+from lib.privilege_policy import protected_file_stamp
 from lib.samba_accounts import MAX_ACCOUNTS, validate_lifecycle_snapshot
 from lib.validators import validate_username
-from smb.account_management import SMB_CONF, _accounts, _stamp, password_binding
+from smb.account_management import SMB_CONF, _accounts, password_binding
 from smb.unix_accounts import is_share_identity
 
 PASSWD_FILE = "/etc/passwd"
@@ -22,10 +22,10 @@ NORMAL_ACCOUNT = 0x10  # Samba ACB_NORMAL; newly created records start disabled.
 
 def _local_accounts() -> list[dict]:
     """Read only local non-system identities; never export GECOS or shadow data."""
-    before = _stamp(PASSWD_FILE)
+    before = protected_file_stamp(PASSWD_FILE)
     with open(PASSWD_FILE, "rb") as source:
         raw = source.read(1024 * 1024 + 1)
-    if len(raw) > 1024 * 1024 or _stamp(PASSWD_FILE) != before:
+    if len(raw) > 1024 * 1024 or protected_file_stamp(PASSWD_FILE) != before:
         raise ValueError("Local Unix account inventory changed or exceeds its limit")
     rows, names = [], set()
     for line in raw.decode("utf-8", errors="strict").splitlines():
@@ -49,7 +49,7 @@ def _local_accounts() -> list[dict]:
 
 
 def _creation_revision() -> str:
-    return hashlib.sha256(json.dumps([password_binding(), _stamp(SETUP_CONFIG_FILE)]).encode()).hexdigest()
+    return hashlib.sha256(json.dumps([password_binding(), protected_file_stamp(SETUP_CONFIG_FILE)]).encode()).hexdigest()
 
 
 def _unreferenced(saved: dict, rows: list[dict]) -> list[str]:
@@ -110,8 +110,8 @@ def change_lifecycle(value: dict, store, saved: dict, rows: list[dict]) -> None:
     from smb.password_staging import consume_password
 
     action, username = value["action"], value["username"]
-    setup_stamp = _stamp(SETUP_CONFIG_FILE)
-    if saved != load_setup_config() or setup_stamp != _stamp(SETUP_CONFIG_FILE):
+    setup_stamp = protected_file_stamp(SETUP_CONFIG_FILE)
+    if saved != load_setup_config() or setup_stamp != protected_file_stamp(SETUP_CONFIG_FILE):
         raise ValueError("Saved Samba configuration changed before execution")
     row = next((row for row in rows if row["username"] == username), None)
     identity = _identity(username)
@@ -134,7 +134,7 @@ def change_lifecycle(value: dict, store, saved: dict, rows: list[dict]) -> None:
     # A secret is consumed while its original /etc/passwd binding still holds.
     # useradd intentionally changes that file afterwards, under the setup guard.
     password = consume_password(value) if action != "remove" else None
-    if setup_stamp != _stamp(SETUP_CONFIG_FILE) or rows != _accounts():
+    if setup_stamp != protected_file_stamp(SETUP_CONFIG_FILE) or rows != _accounts():
         raise ValueError("Samba configuration or accounts changed before execution")
     record = store.begin("samba_account", "localhost", "creating_unix" if action == "create" else "changing_samba",
                          context={"action": action, "username": username, "job_id": value["job_id"],
@@ -151,7 +151,7 @@ def change_lifecycle(value: dict, store, saved: dict, rows: list[dict]) -> None:
                 raise ValueError("New Unix identity could not be verified")
             record = store.transition(record.operation_id, "changing_samba",
                                       context={**record.context, "created_uid": identity.pw_uid})
-        if identity != _identity(username) or setup_stamp != _stamp(SETUP_CONFIG_FILE):
+        if identity != _identity(username) or setup_stamp != protected_file_stamp(SETUP_CONFIG_FILE):
             raise ValueError("Unix identity or saved configuration changed")
         passdb.set_smb_config(SMB_CONF)
         database = passdb.PDB("tdbsam")
@@ -177,7 +177,7 @@ def change_lifecycle(value: dict, store, saved: dict, rows: list[dict]) -> None:
             raise ValueError("Samba account change could not be verified")
         if updated != saved:
             store.transition(record.operation_id, "saving")
-            if setup_stamp != _stamp(SETUP_CONFIG_FILE):
+            if setup_stamp != protected_file_stamp(SETUP_CONFIG_FILE):
                 raise ValueError("Saved configuration changed during Samba removal")
             write_json_atomic(SETUP_CONFIG_FILE, updated, mode=0o600, uid=0, gid=0)
         store.complete(record.operation_id)

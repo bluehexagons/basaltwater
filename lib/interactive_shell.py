@@ -12,10 +12,11 @@ without a TTY.
 
 from __future__ import annotations
 
-import shlex
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Callable, Optional
+from typing import TYPE_CHECKING, Optional
+
+from lib.shell_dispatch import CommandDispatcher, Handler, InputFn, OutputFn
 
 if TYPE_CHECKING:
     from lib.config import SetupConfig
@@ -30,8 +31,6 @@ _HISTORY_FILE = Path.home() / ".local" / "share" / "basaltwater" / "shell_histor
 _HISTORY_MAX_LINES = 1000
 _INIT_FILE = Path.home() / ".basaltwaterrc"
 
-InputFn = Callable[[str], str]
-OutputFn = Callable[[str], None]
 
 
 HELP_TEXT = """\
@@ -62,7 +61,7 @@ class ShellState:
     history: list[str] = field(default_factory=list)
 
 
-class InteractiveShell:
+class InteractiveShell(CommandDispatcher):
     """Small REPL wrapping the main basaltwater management surface."""
 
     def __init__(
@@ -111,22 +110,6 @@ class InteractiveShell:
             except ValueError as exc:
                 self._output(f"Error: {exc}")
 
-    def dispatch(self, line: str) -> None:
-        """Parse and execute a single shell command line."""
-        try:
-            tokens = shlex.split(line)
-        except ValueError as exc:
-            raise ValueError(f"Could not parse command: {exc}")
-        if not tokens:
-            return
-        cmd, *args = tokens
-        handler = self._handlers().get(cmd)
-        if handler is None:
-            raise ValueError(
-                f"Unknown command '{cmd}'. Type 'help' for the command list."
-            )
-        handler(args)
-
     # ------------------------------------------------------------------
     # Internal helpers
 
@@ -172,7 +155,7 @@ class InteractiveShell:
         except OSError:
             pass
 
-    def _handlers(self) -> dict[str, Callable[[list[str]], None]]:
+    def _handlers(self) -> dict[str, Handler]:
         return {
             "help": self._cmd_help,
             "list": self._cmd_list,

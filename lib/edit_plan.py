@@ -9,16 +9,10 @@ from pathlib import Path
 import re
 import stat
 
+from lib.atomic_io import parse_json
 from lib.media_cli import demuxer, snapshot
 from lib.streamed_process import run_captured
 from lib.validation import validate_filesystem_path, validate_no_control_characters
-
-
-def _unique(pairs: list) -> dict:
-    value = dict(pairs)
-    if len(pairs) != len(value):
-        raise ValueError("Duplicate JSON key")
-    return value
 
 
 def _fields(obj: dict, required: set, optional: tuple = ()) -> None:
@@ -70,7 +64,7 @@ def _rectangles(clip: dict, kind: str, height: int) -> None:
 
 
 def load_plan(path: Path) -> dict:
-    plan = json.loads(snapshot(str(path), 1024 * 1024).decode("utf-8"), object_pairs_hook=_unique)
+    plan = parse_json(snapshot(str(path), 1024 * 1024))
     _fields(plan, {"version", "height", "fps", "tracks"}, ("markers",))
     if (_number(plan["version"]) != 1 or _number(plan["height"]) not in (720, 1080)
             or _number(plan["fps"]) not in (24, 25, 30, 50, 60)):

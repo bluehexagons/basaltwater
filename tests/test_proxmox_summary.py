@@ -11,12 +11,12 @@ from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
+from lib.proxmox_format import format_bytes
 from lib.proxmox_hosts import ProxmoxHost
 from lib.proxmox_summary import (
     NodeSummary,
     ProxmoxSummaryError,
     _bar,
-    _fmt_bytes,
     format_node_summary,
     get_node_summary,
 )
@@ -194,10 +194,10 @@ class TestFormatNodeSummary(unittest.TestCase):
         self.assertEqual(_bar(0.5, width=4), "[##..]")
 
     def test_fmt_bytes_gib(self) -> None:
-        self.assertIn("GiB", _fmt_bytes(2 * 1024 ** 3))
+        self.assertIn("GiB", format_bytes(2 * 1024 ** 3))
 
     def test_fmt_bytes_mib(self) -> None:
-        self.assertIn("MiB", _fmt_bytes(512 * 1024 ** 2))
+        self.assertIn("MiB", format_bytes(512 * 1024 ** 2))
 
 
 if __name__ == "__main__":

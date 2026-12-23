@@ -15,8 +15,8 @@ their guests could move).
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Optional
 
+from lib.proxmox_format import format_bytes
 from lib.proxmox_hosts import ProxmoxHost
 from lib.proxmox_summary import (
     NodeSummary,
@@ -137,12 +137,12 @@ def score_candidate(
     if requested_mem > free_mem:
         fits = False
         reasons.append(
-            f"only {_fmt_bytes(free_mem)} free memory (need {_fmt_bytes(requested_mem)})"
+            f"only {format_bytes(free_mem)} free memory (need {format_bytes(requested_mem)})"
         )
     if requested_disk > free_disk:
         fits = False
         reasons.append(
-            f"only {_fmt_bytes(free_disk)} free root disk (need {_fmt_bytes(requested_disk)})"
+            f"only {format_bytes(free_disk)} free root disk (need {format_bytes(requested_disk)})"
         )
 
     if not fits:
@@ -180,7 +180,7 @@ def score_candidate(
         reasons.append(f"matches preferred tag ({', '.join(matched)})")
 
     reasons.append(
-        f"{_fmt_bytes(free_mem - requested_mem)} mem free after, "
+        f"{format_bytes(free_mem - requested_mem)} mem free after, "
         f"{cpu_headroom * 100:.0f}% cpu idle"
     )
 
@@ -321,14 +321,6 @@ def _clamp01(value: float) -> float:
     if value > 1.0:
         return 1.0
     return value
-
-
-def _fmt_bytes(b: int) -> str:
-    if b >= _GIB:
-        return f"{b / _GIB:.1f} GiB"
-    if b >= _MIB:
-        return f"{b / _MIB:.0f} MiB"
-    return f"{b / 1024:.0f} KiB"
 
 
 __all__ = [

@@ -10,6 +10,7 @@ import time
 from typing import Any
 
 from lib.atomic_io import read_json_file, write_json_atomic, write_text_atomic
+from lib.command_results import command_error
 from lib.config import SetupConfig
 from lib.remote_utils import is_dry_run, run
 from lib.validation import validate_filesystem_path, validate_vm_storage_name
@@ -195,7 +196,7 @@ def _wipefs_signatures(device_path: str) -> list[str]:
         check=False,
     )
     if result.returncode != 0:
-        detail = (result.stderr or result.stdout or "").strip() or "wipefs failed"
+        detail = command_error(result, "wipefs failed")
         raise RuntimeError(f"Could not inspect {device_path} for signatures: {detail}")
     return [line.strip() for line in (result.stdout or "").splitlines() if line.strip()]
 

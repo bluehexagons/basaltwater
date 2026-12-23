@@ -39,6 +39,7 @@ from lib.unit_transaction import UnitOwnership, remove_units, replace_units, sna
 from lib.validation import validate_filesystem_path
 from lib.validators import validate_username
 from lib.headscale_portal import managed_installed
+from lib.systemd_values import quote_unit_value
 
 
 WEB_PANEL_SERVICE_NAME = "basaltwater-web-panel"
@@ -891,12 +892,6 @@ def _write_nginx_site(content: str) -> bool:
     return changed
 
 
-def _systemd_quote(value: str) -> str:
-    if any(ord(character) < 32 or ord(character) == 127 for character in value):
-        raise ValueError("Systemd value contains control characters")
-    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
-
-
 def _is_managed_service(content: str) -> bool:
     return _SERVICE_MARKER in content or (
         "Description=basaltwater web panel" in content
@@ -978,7 +973,7 @@ def _configure_service(config: SetupConfig, home: str) -> bool:
     service_home = home if service_user == config.username else "/nonexistent"
     mount_dependency = ""
     if config.username != "root" and config.storage_mounts:
-        mount_dependency = f"RequiresMountsFor={_systemd_quote(service_home.replace('%', '%%'))}\n"
+        mount_dependency = f"RequiresMountsFor={quote_unit_value(service_home)}\n"
     service_account = pwd.getpwnam(service_user)
     web_account = pwd.getpwnam("www-data")
     isolation = ""
@@ -1000,7 +995,7 @@ SupplementaryGroups=www-data systemd-journal
 RuntimeDirectory=basaltwater-web-panel
 RuntimeDirectoryMode=0711
 UMask=0007
-Environment={_systemd_quote('HOME=' + service_home)}
+Environment={quote_unit_value('HOME=' + service_home)}
 Environment=XDG_RUNTIME_DIR=/run/user/{service_account.pw_uid}
 Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{service_account.pw_uid}/bus
 ExecStart=/usr/bin/python3 {WEB_PANEL_SCRIPT} --config {WEB_PANEL_MANIFEST} --socket {WEB_PANEL_SOCKET} --socket-group {web_account.pw_gid}

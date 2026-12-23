@@ -19,6 +19,7 @@ from common.build_ssh_admission import (
 )
 from lib.atomic_io import write_text_atomic
 from lib.audit_rules import audit_permission_syscalls
+from lib.command_results import command_error
 from lib.maintenance_systemd import configure_maintenance_timer
 from lib.kernel_restart import install_kernel_restart_hook
 from lib.config import SetupConfig
@@ -1014,7 +1015,7 @@ def _activate_ssh_service(*, changed: bool) -> None:
         if load_state == "not-found":
             continue
         if loaded.returncode != 0 or load_state != "loaded":
-            detail = (loaded.stderr or loaded.stdout or "unknown state").strip()
+            detail = command_error(loaded, "unknown state")
             raise RuntimeError(f"Cannot manage SSH unit {unit}: {detail}")
         break
     else:
@@ -1064,7 +1065,7 @@ def _activate_ssh_service(*, changed: bool) -> None:
         result = run(f"systemctl start {unit}", check=False, capture_output=True, timeout=60)
         current = settled_state()
     if result.returncode != 0 or current != "active":
-        detail = (result.stderr or result.stdout or f"service is {current}").strip()
+        detail = command_error(result, f"service is {current}")
         try:
             journal = run(
                 f"journalctl -u {unit} -n 20 --no-pager",

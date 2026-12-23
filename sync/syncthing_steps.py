@@ -22,6 +22,7 @@ from xml.etree import ElementTree
 
 from common.storage_steps import STORAGE_MARKER, assert_declared_storage_mount
 from lib.atomic_io import remove_file_durable, write_bytes_atomic, write_json_atomic, write_text_atomic
+from lib.command_results import command_error
 from lib.config import DEFAULT_SYNCTHING_ROOT, SetupConfig
 from lib.credentials import get_runtime_credential
 from lib.local_http import open_loopback
@@ -31,6 +32,7 @@ from lib.remote_utils import is_dry_run, is_package_installed, run
 from lib.setup_directories import directory_fd
 from lib.unit_transaction import inspect_unit_state, snapshot_unit_file
 from lib.setup_rules.syncthing import validate_syncthing_root
+from lib.systemd_values import quote_exec_argument, quote_unit_value
 from lib.validation import validate_filesystem_path
 from lib.vm_storage import storage_mounts
 from sync.service_tools.syncthing_guard import (
@@ -58,11 +60,6 @@ def _account(username: str) -> tuple[int, int, str]:
     return account.pw_uid, account.pw_gid, group_name
 
 
-def _systemd_quote(value: str) -> str:
-    escaped = value.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%")
-    return f'"{escaped}"'
-
-
 def _share_root(config: SetupConfig) -> str:
     return config.syncthing_root or DEFAULT_SYNCTHING_ROOT
 
@@ -70,7 +67,7 @@ def _share_root(config: SetupConfig) -> str:
 def _render_service(config: SetupConfig, group_name: str) -> str:
     share_root = _share_root(config)
     writable_lines = "\n".join(
-        f"ReadWritePaths={_systemd_quote(path)}"
+        f"ReadWritePaths={quote_unit_value(path)}"
         for path in (SYNCTHING_HOME, share_root)
     )
     return f"""[Unit]
@@ -78,14 +75,14 @@ Description=Managed Syncthing file synchronization
 Documentation=https://docs.syncthing.net/
 Wants=network-online.target
 After=network-online.target
-RequiresMountsFor={_systemd_quote(share_root)}
+RequiresMountsFor={quote_unit_value(share_root)}
 
 [Service]
 Type=simple
 User={config.username}
 Group={group_name}
 UMask=0007
-ExecStart=/usr/bin/python3 -I /opt/basaltwater/sync/service_tools/syncthing_guard.py {_systemd_quote(share_root)} {_systemd_quote(SYNCTHING_HOME)}
+ExecStart=/usr/bin/python3 -I /opt/basaltwater/sync/service_tools/syncthing_guard.py {quote_exec_argument(share_root)} {quote_exec_argument(SYNCTHING_HOME)}
 RuntimeDirectory={SYNCTHING_SERVICE_NAME}
 RuntimeDirectoryMode=0700
 Restart=on-failure
@@ -299,7 +296,7 @@ def _configure_syncthing_https(config: SetupConfig) -> str | None:
         capture_output=True,
     )
     if result.returncode != 0:
-        detail = (result.stderr or result.stdout or "HTTPS forward failed").strip()
+        detail = command_error(result, "HTTPS forward failed")
         raise RuntimeError(f"Could not configure HTTPS Syncthing endpoint: {detail}")
     try:
         payload = json.loads(result.stdout)
@@ -329,9 +326,7 @@ def _remove_syncthing_https(config: SetupConfig) -> None:
         capture_output=True,
     )
     if result.returncode != 0:
-        detail = (
-            result.stderr or result.stdout or "HTTPS forward removal failed"
-        ).strip()
+        detail = command_error(result, "HTTPS forward removal failed")
         if "HTTPS forward does not exist: syncthing" not in detail:
             raise RuntimeError(
                 f"Could not remove HTTPS Syncthing endpoint: {detail}"

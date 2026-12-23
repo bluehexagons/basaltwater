@@ -12,6 +12,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Callable, Optional, Sequence
 
+from lib.command_results import command_error
 from lib.proxmox_manage import ContainerInfo, _parse_pct_list, _parse_qm_list
 from lib.validation import validate_apt_packages
 
@@ -129,7 +130,7 @@ def _run(
 
 
 def _failure_detail(result: subprocess.CompletedProcess[str]) -> str:
-    return (result.stderr or result.stdout or "").strip() or f"exit {result.returncode}"
+    return command_error(result, f"exit {result.returncode}")
 
 
 def _privileged_command(command: Sequence[str]) -> list[str]:

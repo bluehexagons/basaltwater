@@ -9,6 +9,7 @@ from typing import Optional
 from lib.remote_utils import is_dry_run
 from lib.unit_transaction import replace_units
 from lib.systemd_service import SYSTEMD_DIR
+from lib.systemd_values import quote_exec_argument, quote_unit_value
 from lib.validation import validate_filesystem_path, validate_service_name_uniqueness
 from lib.validators import validate_username
 
@@ -20,12 +21,6 @@ def _validate_unit_value(value: str, name: str) -> None:
     """Reject values that could add unintended systemd directives."""
     if not value or any(character in value for character in ("\n", "\r", "\0")):
         raise ValueError(f"{name} must be non-empty and contain no control characters")
-
-
-def _quote_unit_value(value: str) -> str:
-    """Quote one literal word without allowing systemd specifier expansion."""
-    escaped = value.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%")
-    return f'"{escaped}"'
 
 
 def configure_maintenance_timer(
@@ -117,7 +112,7 @@ def configure_maintenance_timer(
                 raise ValueError(
                     f"Sandbox writable path must be absolute and normalized: {path}"
                 )
-            rendered_paths.append(f"ReadWritePaths={_quote_unit_value('-' + path)}")
+            rendered_paths.append(f"ReadWritePaths={quote_unit_value('-' + path)}")
         sandbox_lines = "\n".join(
             (
                 "UMask=0077",
@@ -142,10 +137,10 @@ def configure_maintenance_timer(
         if not _ENVIRONMENT_NAME_RE.fullmatch(name):
             raise ValueError(f"Invalid environment variable name: {name}")
         _validate_unit_value(value, f"environment variable {name}")
-        environment_lines += f"Environment={_quote_unit_value(f'{name}={value}')}\n"
+        environment_lines += f"Environment={quote_unit_value(f'{name}={value}')}\n"
 
     script_arguments = " ".join(
-        _quote_unit_value(argument).replace("$", "$$")
+        quote_exec_argument(argument)
         for argument in (script_path, *script_args)
     )
     python_command = "/usr/bin/python3 -I" if isolated_python else "/usr/bin/python3"
