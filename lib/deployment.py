@@ -11,7 +11,6 @@ import re
 import socket
 import sqlite3
 import stat
-import sys
 import tempfile
 from dataclasses import replace
 from datetime import datetime
@@ -43,7 +42,6 @@ from lib.project_manifest import (
     Manifest,
     artifact_paths,
     has_placeholder,
-    load_manifest,
     render_template,
 )
 from lib.validation import validate_filesystem_path

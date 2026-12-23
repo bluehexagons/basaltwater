@@ -11,7 +11,6 @@ import hashlib
 import ipaddress
 import re
 import shlex
-import time
 from typing import Optional, cast
 
 from lib.command_results import command_error

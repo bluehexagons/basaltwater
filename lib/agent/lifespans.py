@@ -9,7 +9,6 @@ import errno
 import fcntl
 import os
 import secrets
-import stat
 import subprocess
 import time
 

@@ -76,6 +76,10 @@ plan as well as argument parsing when exposing an option on another profile.
 | Area | Location |
 | --- | --- |
 | Core libraries | `lib/` |
+| Agents, tasks and workspaces | `lib/agent/` |
+| Build hosts, artifacts and targets | `lib/builds/` |
+| Headscale, Proxmox, publishing | `lib/headscale/`, `lib/proxmox/`, `lib/publishing/` |
+| Rules between setup settings | `lib/setup_rules/` |
 | User setup and CLI tools | `common/` |
 | Desktop and RDP | `desktop/` |
 | Firewall and SSH | `security/` |

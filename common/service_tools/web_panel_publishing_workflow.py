@@ -13,7 +13,7 @@ from common.service_tools.web_panel_publishing_components import (
     _screen_intro, _select, _status, _time,
 )
 from common.service_tools.web_panel_publishing_layout import STYLE as FLOW_STYLE, destination_row, render_screen, rows
-from common.service_tools.web_panel_publishing_playtest import itch_page, storefronts
+from common.service_tools.web_panel_publishing_playtest import storefronts
 from common.service_tools.web_panel_publishing_rollouts import itch_first_upload_guidance, itch_setup, testing_setup
 from common.service_tools.web_panel_publishing_route import STYLE as ROUTE_STYLE, current_route, planned_route, upload_label
 from common.service_tools.web_panel_publishing_dashboard import comparison

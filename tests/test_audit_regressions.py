@@ -22,7 +22,6 @@ from lib.state_read import StateReadError
 from lib.setup_rules.agent_git import validate_agent_repositories
 from lib.setup_rules.deployments import validate_deploy_specs
 from lib import setup_common, sysadmin_svc
-import remote_setup
 from plugins.post_setup import build_post_setup_steps
 
 

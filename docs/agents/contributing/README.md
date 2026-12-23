@@ -15,7 +15,8 @@ Follow [repository rules](../../../AGENTS.md). For operating machines see
 ## Core architecture
 
 Import helpers from their owning `lib.*` module. Keep package initialization
-limited to the Python version check.
+limited to the Python version check. Put a module in the `lib` package of its
+feature, and give a feature its own package once it has several modules.
 
 | Owner | Responsibility |
 | --- | --- |
