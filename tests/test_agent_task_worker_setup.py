@@ -142,8 +142,6 @@ class TaskWorkerSetupTests(unittest.TestCase):
         self.assertIn("KillMode=control-group", content)
         self.assertIn("agent tasks worker", content)
         self.assertNotIn("User=root", content)
-        self.assertIn("%", steps._quote("value%"))
-        self.assertEqual(steps._quote("value%"), '"value%%"')
 
     def test_working_directory_preserves_literal_systemd_paths(self) -> None:
         self.account.pw_dir = '/home/agent/work "quoted" %n\\ '

@@ -177,7 +177,7 @@ class EditTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 load_plan(self.plan)
         self.plan.write_text('{"fps":25,"fps":30}')
-        with self.assertRaisesRegex(ValueError, "Duplicate"):
+        with self.assertRaisesRegex(ValueError, "duplicate"):
             load_plan(self.plan)
         self.data["tracks"][0]["clips"][1]["at"] = 4
         self.assertEqual(self.run_edit()["effect"], "none")

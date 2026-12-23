@@ -164,6 +164,7 @@ class RoutineStateFixture(unittest.TestCase):
             patch.object(routine_management, "STATE_FILE", self.history),
             patch.object(storage_ops, "STATE_FILE", self.history),
             patch.object(routine_management, "protected_path"),
+            patch("lib.privilege_policy.protected_path"),
             patch.object(routine_management, "can_manage_system_services", return_value=True),
             patch.object(routine_management, "load_setup_config", side_effect=lambda: read_json_file(self.setup)),
             patch.object(routine_management, "write_json_atomic", side_effect=public_write),
