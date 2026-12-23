@@ -1,0 +1,54 @@
+name: Blender on each platform (manual)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: blender-qualification
+  cancel-in-progress: false
+
+jobs:
+  linux:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    container: ${{ matrix.image }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Debian 12
+            image: debian:bookworm
+            prepare: apt-get update -qq && apt-get install -y -qq --no-install-recommends python3
+          - name: Debian 13
+            image: debian:trixie
+            prepare: apt-get update -qq && apt-get install -y -qq --no-install-recommends python3
+          - name: CachyOS
+            image: cachyos/cachyos:latest
+            prepare: pacman -Syu --noconfirm --needed python
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Prepare the system
+        run: ${{ matrix.prepare }}
+
+      - name: Install Blender with setup, then render, export and inspect
+        run: python3 scripts/qualify_blender.py --disposable
+
+  windows:
+    name: Windows Server
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install, render with and upgrade Blender through WinGet
+        shell: powershell
+        run: .\windows\tests\Qualify-Blender.ps1

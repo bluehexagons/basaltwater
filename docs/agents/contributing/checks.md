@@ -59,8 +59,6 @@ Branch CI does not run the Windows tests. After you change `install.ps1`,
 gh workflow run windows-manual.yml --ref main -f suite=native
 ```
 
-- After a change to how Windows setup installs Blender, also run `suite=blender`.
-  It installs and upgrades the real package.
 - The suite stops at its first failure, which can hide later ones. Fix it and
   run the workflow again, even if your change did not cause it.
 - The runner uses Windows PowerShell 5.1 and an earlier Python than branch CI.
@@ -68,6 +66,30 @@ gh workflow run windows-manual.yml --ref main -f suite=native
 - PowerShell 7 on Linux can parse the scripts and run some fixtures. Some 5.1
   behavior differs. For example, `Out-String` wraps long lines and can split a
   JSON name. Read records with `ForEach-Object { "$_" }` before `ConvertFrom-Json`.
+
+### Check Blender on each platform
+
+After you change how setup installs Blender, or the `agent blender` checks,
+push and start the [manual Blender workflow](../../../.github/workflows/blender-manual.yml):
+
+```bash
+gh workflow run blender-manual.yml --ref main
+```
+
+Each job starts from a clean hosted system and installs the current release with
+setup's own code:
+
+- **Debian 12, Debian 13 and CachyOS** run
+  [`qualify_blender.py`](../../../scripts/qualify_blender.py) in a container. It
+  renders on the CPU, exports and imports a compressed glTF file and inspects it.
+  On Debian it also replaces the older Debian package.
+- **Windows Server** runs
+  [`Qualify-Blender.ps1`](../../../windows/tests/Qualify-Blender.ps1). It renders
+  on the CPU, repeats setup and upgrades from an earlier version.
+
+Both scripts install and remove real software, so run them only on a disposable
+machine without Blender. They do not cover a desktop window, a GPU, the Debian
+update timer or a full CachyOS setup.
 
 ### Check the minimum Python
 
