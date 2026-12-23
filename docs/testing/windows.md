@@ -19,8 +19,11 @@ existing x86-64 account. Use the
 
 The native PowerShell 5.1 suite covers PowerShell 7 and native process fixtures with
 explicit POSIX-only skips. It passed on a hosted Windows Server runner at
-`d604fe41`, including `-Blender` selection, refresh and version discovery with
-simulated packages. A real WinGet install of Blender remains untested. Use the
+`eecffbd7`, including `-Blender` selection, refresh and version discovery with
+simulated packages. The [`blender` suite](../workstations/windows-wsl.md#run-manual-windows-ci)
+passed there at the same commit. It installed Blender 5.3.1 from WinGet, repeated
+setup, rendered on the CPU and upgraded from 5.2.3, leaving one version. Windows 11,
+its administrator prompt and GPU rendering remain untested for Blender. Use the
 [native baseline](../workstations/windows-qualification.md#verified-baseline)
 to choose checks. Managed native build hosts remain proposed.
 
