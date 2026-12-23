@@ -128,7 +128,9 @@ The command copies from the Basaltwater source that runs it and prints that
 path and revision. Update the source first with `git pull` or, for a release
 install, `basaltw upgrade`. To use another checkout, run
 `python3 basaltwater.py agent skills refresh` there. An older source installs
-its older text. Name one or more skills to update only those.
+its older text, and an activated project environment can
+[supply an older `basaltw`](contributing/troubleshooting.md#different-results-after-a-refresh).
+Name one or more skills to update only those.
 
 Run it as the account that uses the agent, without `sudo`. It covers each
 provider's catalog and starts no service. A collision leaves that copy
