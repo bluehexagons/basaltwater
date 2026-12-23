@@ -56,6 +56,44 @@ usually only changes a directory entry. Neither demonstrates freed bytes.
 Report an unavailable owner-app removal operation as feedback instead of
 substituting raw filesystem deletion, SQLite edits, or internal helpers.
 
+### Inactive Codex sessions owned by T3
+
+Join exact native Codex UUIDs to T3 provider bindings before classifying a
+batch. Use the installed app's indexed metadata and current T3 owner status.
+Measure inactivity from the latest actual turn, message, or native session
+write. Settlement supports that assessment. A cleanup decision can use a
+verified idle window without a manual retirement step for each thread.
+
+Preserve sessions with active or pending work, pins, schedule bindings, or
+work that still relies on their native context. For an idle thread's current
+native binding, verify that its T3 conversation is readable and identify a
+supported way to resume from the saved context. T3 may require a portable
+restart or provider switch when a saved Codex binding fails. Keep sessions
+whose necessary context cannot be reconstructed. Leave T3 threads,
+worktrees, and durable artifacts under their existing lifecycle controls.
+
+Check both T3 lineage and Codex dependencies. T3's `t3_thread_transfer`
+status shows the context transfer and its target. Verify whether an
+unfinished transfer has a surviving destination or run. A stale transfer
+with a missing destination can be recorded for review without starting
+a replacement turn. In Codex, distinguish independent fork history from
+shared history and native spawned children. Shared history can block
+deletion. Deleting a parent can also delete spawned children. Review the
+entire affected group for activity and include any children in the exact
+batch approval before deleting a parent.
+
+Record the exact native UUIDs, observed inactivity, retained context, and
+estimated bytes in a private batch plan. Obtain approval for the batch
+or use an approved retention policy. Recheck activity, identity and
+dependencies before removal. On versions that advertise `codex delete`,
+use that native deletion control, then verify the saved files were removed
+and the T3 conversation is still readable. Deleting native history
+removes exact provider resume for that UUID. A portable continuation uses a
+bounded portion of the saved conversation.
+[Codex deletion checks](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/thread-store/src/local/delete_thread.rs) · [T3 portable handoffs](https://github.com/pingdotgg/t3code/blob/v0.1.17/docs/user/portable-handoffs.md)
+
+### Other owner apps
+
 Claude Code keeps transcripts, subagent logs and spilled tool output under
 `~/.claude/projects`, and checkpoint snapshots under `~/.claude/file-history`.
 At startup it deletes those older than `cleanupPeriodDays` (30 by default) and
@@ -91,11 +129,11 @@ downloaded runtime** in T3 Code provider settings.
 
 ## Preserve useful context and evidence
 
-Before any retention decision, export or checkpoint the selected findings,
-then record a short handoff with the project, session/task identifier, relevant
-dates, artifact paths, pending work, and next action. Keep only the context
-needed to resume or reconstruct the work, and retain the source receipt or
-other provenance where available.
+When needed context is missing from durable records, export or checkpoint
+the selected findings and record a short handoff with the project,
+session/task identifier, relevant dates, artifact paths, pending work, and
+next action. Keep the context needed to resume or reconstruct the work and
+retain the source receipt or other provenance where available.
 
 Treat screenshots and videos as timeline evidence. Preserve interesting
 captures with their project and session/task reference, capture date, nearby
