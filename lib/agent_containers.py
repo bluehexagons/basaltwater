@@ -5,8 +5,9 @@ from __future__ import annotations
 import argparse
 import os
 import re
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
+from lib.lazy_imports import lazy_names
 from lib.tool_results import add_json_option, failure, from_report, write_result
 from lib.validation import validate_filesystem_path
 
@@ -16,23 +17,11 @@ if TYPE_CHECKING:
     from lib.agent_probe import run_probe
 
 
-def __getattr__(name: str) -> Any:
-    if name == "run_probe":
-        from lib.agent_probe import run_probe as func
-
-        globals()[name] = func
-        return func
-    if name == "shutil":
-        import shutil as module
-
-        globals()[name] = module
-        return module
-    if name == "tempfile":
-        import tempfile as module
-
-        globals()[name] = module
-        return module
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+__getattr__, _lazy = lazy_names(globals(), {
+    "run_probe": ("lib.agent_probe", "run_probe"),
+    "shutil": ("shutil", None),
+    "tempfile": ("tempfile", None),
+})
 
 
 ENGINES = ("podman", "docker")
@@ -73,7 +62,7 @@ def _filesystem(graph_root: str, home: str) -> dict:
         raise ValueError("Container graph root is unavailable")
     from lib.disk_utils import filesystem_usage_percent
 
-    shutil_mod = globals().get("shutil") or __getattr__("shutil")
+    shutil_mod = _lazy("shutil")
     disk = shutil_mod.disk_usage(graph_root)
     usage_percent = filesystem_usage_percent(disk.used, disk.free)
     if disk.total <= 0 or usage_percent is None:
@@ -99,8 +88,8 @@ def inspect_container_engine(engine: str, *, home: str | None = None) -> dict:
     import json
     import stat
 
-    shutil_mod = globals().get("shutil") or __getattr__("shutil")
-    tempfile_mod = globals().get("tempfile") or __getattr__("tempfile")
+    shutil_mod = _lazy("shutil")
+    tempfile_mod = _lazy("tempfile")
     executable = shutil_mod.which(engine, path="/usr/local/bin:/usr/bin:/bin")
     if executable is None:
         result["issues"].append("engine_missing")
@@ -133,7 +122,7 @@ def inspect_container_engine(engine: str, *, home: str | None = None) -> dict:
                 return result
             # Empty config excludes credential helpers and the user's saved contexts.
             prefix = [executable, "--config", config, "--host", "unix://" + socket]
-        probe = globals().get("run_probe") or __getattr__("run_probe")
+        probe = _lazy("run_probe")
         info = probe([*prefix, "info", "--format", _PODMAN_INFO if engine == "podman" else _DOCKER_INFO])
         if info.issue:
             result["issues"].append(info.issue)

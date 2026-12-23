@@ -197,7 +197,7 @@ class CliDocumentationTests(unittest.TestCase):
             if loader in seen_loaders:
                 continue
             seen_loaders.append(loader)
-            builder = basaltwater._resolve_attr(loader) if isinstance(loader, str) else loader
+            builder = basaltwater._lazy(loader) if isinstance(loader, str) else loader
             builder(_Recorder(fresh_sub))
 
         self.assertEqual(loaded_meta, declared_meta)

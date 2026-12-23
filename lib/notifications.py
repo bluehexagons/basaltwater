@@ -11,9 +11,9 @@ import time
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from enum import StrEnum
-from importlib import import_module
 from typing import TYPE_CHECKING, Any, Literal, Optional, cast
 
+from lib.lazy_imports import lazy_names
 from lib.types import JSONDict
 
 if TYPE_CHECKING:
@@ -23,7 +23,7 @@ if TYPE_CHECKING:
     import urllib.request
     from lib.notification_trust import PanelTrustError, panel_context
 
-_LAZY_IMPORTS: dict[str, tuple[str, str | None]] = {
+_load_name, _lazy = lazy_names(globals(), {
     "ssl": ("ssl", None),
     "LAN_FIRST_USE": ("lib.notification_trust", "LAN_FIRST_USE"),
     "LAN_SUFFIX": ("lib.notification_trust", "LAN_SUFFIX"),
@@ -33,7 +33,7 @@ _LAZY_IMPORTS: dict[str, tuple[str, str | None]] = {
     "split_panel_fragment": ("lib.notification_trust", "split_panel_fragment"),
     "validate_lan_panel": ("lib.notification_trust", "validate_lan_panel"),
     "validate_panel_pin": ("lib.notification_trust", "validate_panel_pin"),
-}
+})
 DEBUG = 10
 INFO = 20
 WARNING = 30
@@ -61,21 +61,7 @@ def __getattr__(name: str) -> Any:
 
         globals()[name] = _RejectWebhookRedirects
         return _RejectWebhookRedirects
-    spec = _LAZY_IMPORTS.get(name)
-    if spec is not None:
-        module_name, attr_name = spec
-        module = import_module(module_name)
-        value = module if attr_name is None else getattr(module, attr_name)
-        globals()[name] = value
-        return value
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-
-
-def _lazy(name: str) -> Any:
-    value = globals().get(name)
-    if value is not None:
-        return value
-    return __getattr__(name)
+    return _load_name(name)
 
 
 def _log_event(logger: Logger, message: str, *, level: int, **kwargs: Any) -> None:

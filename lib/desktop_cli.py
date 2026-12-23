@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import argparse
-from importlib import import_module
 from pathlib import Path
 import subprocess
 import time
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from desktop.receipts import DesktopRequestError, confirm_input_completion
+from lib.lazy_imports import lazy_names
 from lib.tool_results import add_json_to_leaves, artifact, exception_issue, from_report, report_artifacts, write_result
 from lib.validation import validate_filesystem_path
 
@@ -19,23 +19,10 @@ if TYPE_CHECKING:
 
 _INPUT_KINDS = ("key", "keycode", "text", "click", "move", "drag", "relative", "scroll", "touch")
 _WINDOW_OPERATIONS = ("focus", "move", "resize", "maximize", "minimize", "restore", "close")
-_LAZY_MODULES = {"runtime": "desktop.session_runtime", "client": "desktop.client"}
-
-
-def __getattr__(name: str) -> Any:
-    module_name = _LAZY_MODULES.get(name)
-    if module_name is not None:
-        module = import_module(module_name)
-        globals()[name] = module
-        return module
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-
-
-def _module(name: str) -> Any:
-    module = globals().get(name)
-    if module is not None:
-        return module
-    return __getattr__(name)
+__getattr__, _lazy = lazy_names(globals(), {
+    "client": ("desktop.client", None),
+    "runtime": ("desktop.session_runtime", None),
+})
 
 
 class _NativeBackendAction(argparse.Action):
@@ -440,7 +427,7 @@ def run_desktop_command(args: argparse.Namespace) -> int:
     if args.desktop_command == "develop":
         from desktop.development import run_development_command
         return run_development_command(args)
-    runtime_mod = _module("runtime")
+    runtime_mod = _lazy("runtime")
     backend = runtime_mod
     if getattr(args, "native", False):
         from desktop import native_session
@@ -580,9 +567,9 @@ def run_desktop_command(args: argparse.Namespace) -> int:
             result = runtime_mod.set_control(args.operation, seconds=None if args.indefinite else args.seconds,
                                              human_approved=args.human_approved)
         elif command == "doctor":
-            result = backend.doctor() if backend is not runtime_mod else _module("client").doctor()
+            result = backend.doctor() if backend is not runtime_mod else _lazy("client").doctor()
         elif command == "sequence":
-            result = _module("client").run_sequence(args.path, args.generation, backend=backend)
+            result = _lazy("client").run_sequence(args.path, args.generation, backend=backend)
         else:
             current = backend.status()
             if current["state"] != "running":
@@ -602,8 +589,8 @@ def run_desktop_command(args: argparse.Namespace) -> int:
                 if command != "wait" and wait_title is None and (exclude_titles or stable_seconds):
                     raise ValueError("Window filters and stability require --wait-window")
                 if command == "wait" or wait_title is not None:
-                    _module("client").validate_window_wait_options(timeout=args.timeout, exclude_titles=exclude_titles,
-                                                                    stable_seconds=stable_seconds)
+                    _lazy("client").validate_window_wait_options(timeout=args.timeout, exclude_titles=exclude_titles,
+                                                                  stable_seconds=stable_seconds)
             if wait_title is not None:
                 if not wait_title or len(wait_title) > 512:
                     raise ValueError("Window title must be a nonempty string of at most 512 characters")
@@ -639,17 +626,17 @@ def run_desktop_command(args: argparse.Namespace) -> int:
                 result = backend.request({**payload, "generation": args.generation or current["generation"],
                     **{name: getattr(args, name) for name in ("pid", "name", "role", "root")}})
             elif command == "wait-element":
-                result = _module("client").wait_for_element(args.generation, backend=backend,
+                result = _lazy("client").wait_for_element(args.generation, backend=backend,
                     **{name: getattr(args, name) for name in ("pid", "name", "role", "state", "text", "timeout", "root")})
             elif command == "launch-status":
                 result = backend.request({**payload, "launch": args.launch, "generation": args.generation})
             elif command == "wait":
-                result = _module("client").wait_for_window(args.generation or current["generation"], backend=backend,
+                result = _lazy("client").wait_for_window(args.generation or current["generation"], backend=backend,
                     exclude_titles=exclude_titles, stable_seconds=stable_seconds,
                     **{name: getattr(args, name) for name in ("window", "title", "pid", "condition", "timeout")})
             elif command == "screenshot":
                 from desktop.observations import validate_capture_max_age
-                client_mod = _module("client")
+                client_mod = _lazy("client")
                 validate_capture_max_age(args.max_age_seconds)
                 if args.preview_width is not None:
                     from desktop.capture_preview import validate_width, with_preview
@@ -676,7 +663,7 @@ def run_desktop_command(args: argparse.Namespace) -> int:
                 if args.preview_width is not None:
                     result = with_preview(result, args.preview_width)
             else:
-                client_mod = _module("client")
+                client_mod = _lazy("client")
                 if command == "exec":
                     payload["argv"] = args.argv[1:] if args.argv[:1] == ["--"] else args.argv
                     payload["cwd"] = str(Path.cwd())

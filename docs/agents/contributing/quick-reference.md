@@ -116,6 +116,10 @@ Snapshots protect files and activation state, not arbitrary application data.
 See the [transaction safety reference](transaction-safety.md) and
 [operator recovery guide](../../operations/transaction-recovery.md).
 
+Commands load what they need on first use so that they start quickly. Declare a
+module's rarely needed names with `lib.lazy_imports.lazy_names()`; tests patch
+them like ordinary imports.
+
 Use `lib.setup_directories.directory_fd()` for privileged directory ownership
 and mode changes on service-owned paths. It opens each path component without
 following symlinks; apply `os.fchown()` and `os.fchmod()` to its descriptor.

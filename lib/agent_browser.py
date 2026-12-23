@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import argparse
-from importlib import import_module
 import os
 import re
 import sys
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from lib.browser_registration import browser_registrations, register_browser_agent, registration_status
+from lib.lazy_imports import lazy_names
 from lib.t3_preview import add_t3_preview_arguments, run_t3_preview_command
 from lib.tool_results import add_json_option, exception_issue, from_report, write_result
 from lib.validation import validate_filesystem_path
@@ -24,7 +24,7 @@ if TYPE_CHECKING:
     from lib.remote_utils import CommandTimeoutError, get_os_id, run as run_command
     from lib.service_node import SERVICE_NODE, verify_service_node
 
-_LAZY_IMPORTS: dict[str, tuple[str, str | None]] = {
+__getattr__, _lazy = lazy_names(globals(), {
     "shutil": ("shutil", None),
     "PLAYWRIGHT_ROOT": ("common.browser_automation_steps", "PLAYWRIGHT_ROOT"),
     "PLAYWRIGHT_STABLE_ROOT": ("common.browser_automation_steps", "PLAYWRIGHT_STABLE_ROOT"),
@@ -37,25 +37,7 @@ _LAZY_IMPORTS: dict[str, tuple[str, str | None]] = {
     "run_command": ("lib.remote_utils", "run"),
     "SERVICE_NODE": ("lib.service_node", "SERVICE_NODE"),
     "verify_service_node": ("lib.service_node", "verify_service_node"),
-}
-
-
-def __getattr__(name: str) -> Any:
-    spec = _LAZY_IMPORTS.get(name)
-    if spec is not None:
-        module_name, attr_name = spec
-        module = import_module(module_name)
-        value = module if attr_name is None else getattr(module, attr_name)
-        globals()[name] = value
-        return value
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-
-
-def _lazy(name: str) -> Any:
-    value = globals().get(name)
-    if value is not None:
-        return value
-    return __getattr__(name)
+})
 
 
 _PACKAGES = ("playwright", "@playwright/test", "playwright-core")

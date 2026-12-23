@@ -7,7 +7,6 @@ from collections.abc import Callable
 from dataclasses import asdict
 import errno
 import fcntl
-from importlib import import_module
 import json
 import os
 import pwd
@@ -21,7 +20,7 @@ import subprocess
 import sys
 import threading
 import time
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 import unicodedata
 
 if __name__ == "__main__" and not __package__:
@@ -33,6 +32,7 @@ from lib.privilege_policy import (
 )
 from lib.admin_actions import ADMIN_ACTIONS, ADMIN_HELPER
 from lib.data_actions import DATA_HELPER
+from lib.lazy_imports import lazy_names
 from lib.samba_accounts import PASSWORD_ACTIONS, SAMBA_ACCOUNT_HELPER
 from lib.samba_shares import SHARE_HELPER, share_label, share_name
 from lib.storage_routines import ROUTINE_HELPER
@@ -55,7 +55,7 @@ if TYPE_CHECKING:
     from smb.share_job import job_status as share_job_status, stage_share_job
     from sync.routine_job import job_status as routine_job_status, stage_routine_job
 
-_LAZY_IMPORTS: dict[str, tuple[str, str | None]] = {
+__getattr__, _lazy = lazy_names(globals(), {
     "admin_availability": ("common.service_tools.admin_job", "availability"),
     "job_status": ("common.service_tools.admin_job", "job_status"),
     "data_job_status": ("common.service_tools.data_job", "job_status"),
@@ -69,25 +69,8 @@ _LAZY_IMPORTS: dict[str, tuple[str, str | None]] = {
     "stage_share_job": ("smb.share_job", "stage_share_job"),
     "routine_job_status": ("sync.routine_job", "job_status"),
     "stage_routine_job": ("sync.routine_job", "stage_routine_job"),
-}
+})
 
-
-def __getattr__(name: str) -> Any:
-    spec = _LAZY_IMPORTS.get(name)
-    if spec is not None:
-        module_name, attr_name = spec
-        module = import_module(module_name)
-        value = module if attr_name is None else getattr(module, attr_name)
-        globals()[name] = value
-        return value
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-
-
-def _lazy(name: str) -> Any:
-    value = globals().get(name)
-    if value is not None:
-        return value
-    return __getattr__(name)
 
 ACTIVE_STATES = ("pending", "approved", "awaiting_controller", "saving", "ready", "executing", "running", "stopping")
 _REVIEW_ORDER = f"CASE WHEN state IN ({','.join(repr(state) for state in ACTIVE_STATES)}) THEN 0 ELSE 1 END, created DESC"

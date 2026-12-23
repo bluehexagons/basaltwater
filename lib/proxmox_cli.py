@@ -8,9 +8,10 @@ the management surface can grow independently of the setup/patch flow.
 from __future__ import annotations
 
 import argparse
-from importlib import import_module
 import sys
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Optional
+
+from lib.lazy_imports import lazy_names
 
 if TYPE_CHECKING:
     from lib.proxmox_hosts import ProxmoxHost
@@ -99,25 +100,11 @@ _ERROR_SOURCES: tuple[tuple[str, str], ...] = (
 )
 
 
-def __getattr__(name: str) -> Any:
-    spec = _LAZY_IMPORTS.get(name)
-    if spec is not None:
-        module_name, attr_name = spec
-        value = getattr(import_module(module_name), attr_name)
-        globals()[name] = value
-        return value
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+__getattr__, _load = lazy_names(globals(), _LAZY_IMPORTS)
 
 
 def __dir__() -> list[str]:
     return sorted({*globals(), *_LAZY_IMPORTS})
-
-
-def _load(name: str) -> Any:
-    value = globals().get(name)
-    if value is not None:
-        return value
-    return __getattr__(name)
 
 
 def _is_handled_error(exc: Exception) -> bool:

@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from importlib import import_module
 import os
 import stat
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
+
+from lib.lazy_imports import lazy_names
 
 if TYPE_CHECKING:
     import shutil
@@ -15,30 +16,12 @@ if TYPE_CHECKING:
     )
     from lib.remote_utils import run
 
-_LAZY_IMPORTS: dict[str, tuple[str, str | None]] = {
+__getattr__, _lazy = lazy_names(globals(), {
     "run": ("lib.remote_utils", "run"),
     "shutil": ("shutil", None),
     "PLAYWRIGHT_MCP_SERVER_NAME": ("common.browser_automation_steps", "PLAYWRIGHT_MCP_SERVER_NAME"),
     "PLAYWRIGHT_MCP_WRAPPER": ("common.browser_automation_steps", "PLAYWRIGHT_MCP_WRAPPER"),
-}
-
-
-def __getattr__(name: str) -> Any:
-    spec = _LAZY_IMPORTS.get(name)
-    if spec is not None:
-        module_name, attr_name = spec
-        module = import_module(module_name)
-        value = module if attr_name is None else getattr(module, attr_name)
-        globals()[name] = value
-        return value
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-
-
-def _lazy(name: str) -> Any:
-    value = globals().get(name)
-    if value is not None:
-        return value
-    return __getattr__(name)
+})
 
 
 def browser_registration(engine: str) -> tuple[str, list[str]]:
@@ -116,12 +99,12 @@ def register_browser_agent(engine: str, agent_tool: str) -> None:
     if os.stat(home).st_uid != os.geteuid():
         raise ValueError("Browser registration must run as the owner of the agent home")
     if agent_tool == "codex":
-        shutil_mod = globals().get("shutil") or __getattr__("shutil")
+        shutil_mod = _lazy("shutil")
         executable = shutil_mod.which("codex")
         if not executable:
             raise ValueError("Codex is not on PATH")
         environment = {**os.environ, "CODEX_HOME": os.path.join(home, ".codex")}
-        run_fn = globals().get("run") or __getattr__("run")
+        run_fn = _lazy("run")
         run_fn([executable, "mcp", "add", name, "--", *command], capture_output=True, timeout=30, env=environment)
     elif agent_tool == "opencode":
         from common.agent_steps import _ensure_agent_directory, _reject_symlinked_agent_destination

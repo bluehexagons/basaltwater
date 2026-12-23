@@ -9,22 +9,20 @@ import threading
 import time
 from dataclasses import dataclass, replace
 from collections.abc import Iterable
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from lib.diagnostic_redaction import redact_diagnostic_text as _redact_log_message
+from lib.lazy_imports import lazy_names
 
 if TYPE_CHECKING:
     import selectors
     from common.service_tools.web_panel_templates import NavigationItem
 
 
-def __getattr__(name: str) -> Any:
-    if name == "selectors":
-        import selectors as module
+__getattr__, _lazy = lazy_names(globals(), {
+    "selectors": ("selectors", None),
+})
 
-        globals()[name] = module
-        return module
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 SYSTEM_UNITS = {
     "nginx.service": "Web gateway",
@@ -206,7 +204,7 @@ def _command_issue(command: list[str], code: int, output: str) -> str:
 def _bounded_command(command: list[str], *, timeout: float | None = None,
                      max_bytes: int | None = None) -> tuple[str, str]:
     """Bound a fixed command's runtime and captured output; always reap it."""
-    selectors_mod = globals().get("selectors") or __getattr__("selectors")
+    selectors_mod = _lazy("selectors")
 
     output = bytearray()
     limit = _MAX_BYTES if max_bytes is None else max_bytes

@@ -9,25 +9,22 @@ import re
 import stat
 import sys
 import time
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 SOURCE_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 if SOURCE_ROOT not in sys.path:
     sys.path.insert(0, SOURCE_ROOT)
 
+from lib.lazy_imports import lazy_names
 from lib.validation import validate_positive_integer
 
 if TYPE_CHECKING:
     from lib.remote_utils import run
 
 
-def __getattr__(name: str) -> Any:
-    if name == "run":
-        from lib.remote_utils import run as func
-
-        globals()[name] = func
-        return func
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+__getattr__, _lazy = lazy_names(globals(), {
+    "run": ("lib.remote_utils", "run"),
+})
 
 
 _PROJECT_NAME_PATTERN = re.compile(
@@ -210,7 +207,7 @@ def export_site(args: argparse.Namespace, project_dir: str, staging_dir: str) ->
         "--export-debug" if args.debug else "--export-release",
         preset, export_path,
     ]
-    run_fn = globals().get("run") or __getattr__("run")
+    run_fn = _lazy("run")
     result = run_fn(
         command, check=False, stdout=sys.stderr if args.json else None,
         timeout=args.build_timeout,

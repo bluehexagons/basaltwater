@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import re
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
+from lib.lazy_imports import lazy_names
 from lib.validation import (
     validate_network_ip,
     validate_network_port,
@@ -17,13 +18,9 @@ if TYPE_CHECKING:
     from lib.machine_state import can_manage_system_services
 
 
-def __getattr__(name: str) -> Any:
-    if name == "can_manage_system_services":
-        from lib.machine_state import can_manage_system_services as func
-
-        globals()[name] = func
-        return func
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+__getattr__, _lazy = lazy_names(globals(), {
+    "can_manage_system_services": ("lib.machine_state", "can_manage_system_services"),
+})
 
 
 def validate_kiosk_url(value: str) -> str:
@@ -127,7 +124,7 @@ def validate_kiosk_settings(config: SetupConfig, complete: bool = True) -> None:
     if mode in {"web", "cli"}:
         if config.include_desktop or config.enable_rdp or config.guacamole:
             raise ValueError("--kiosk cannot be combined with a shared desktop, --desktop, --rdp, or --guacamole")
-        can_manage = globals().get("can_manage_system_services") or __getattr__("can_manage_system_services")
+        can_manage = _lazy("can_manage_system_services")
         if complete and config.machine_type != "auto" and not can_manage(config.machine_type):
             raise ValueError("--kiosk requires a machine that can manage persistent system services")
         if complete and config.machine_type not in {"auto", "hardware", "vm"}:

@@ -7,24 +7,18 @@ import re
 import stat
 from typing import TYPE_CHECKING, Any
 
+from lib.lazy_imports import lazy_names
+
 if TYPE_CHECKING:
     from importlib import metadata as importlib_metadata
     from lib.agent_probe import run_probe
     from lib.types import JSONDict
 
 
-def __getattr__(name: str) -> Any:
-    if name == "importlib_metadata":
-        from importlib import metadata as module
-
-        globals()[name] = module
-        return module
-    if name == "run_probe":
-        from lib.agent_probe import run_probe as func
-
-        globals()[name] = func
-        return func
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+__getattr__, _lazy = lazy_names(globals(), {
+    "importlib_metadata": ("importlib.metadata", None),
+    "run_probe": ("lib.agent_probe", "run_probe"),
+})
 
 
 INSTALLATION_METADATA_FILENAME = ".basaltwater-installation.json"
@@ -64,9 +58,7 @@ def _project_version(project_root: str) -> str:
     except (OSError, ValueError, UnicodeError):
         pass
 
-    metadata_module = globals().get("importlib_metadata")
-    if metadata_module is None:
-        metadata_module = __getattr__("importlib_metadata")
+    metadata_module = _lazy("importlib_metadata")
     try:
         version = metadata_module.version("basaltwater")
     except metadata_module.PackageNotFoundError:
@@ -253,9 +245,7 @@ def inspect_installation_provenance(installation_root: str) -> JSONDict:
     if os.path.exists(os.path.join(root, ".git")):
         environment = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
         environment.update({"GIT_OPTIONAL_LOCKS": "0", "LC_ALL": "C"})
-        probe = globals().get("run_probe")
-        if probe is None:
-            probe = __getattr__("run_probe")
+        probe = _lazy("run_probe")
         def git(arguments: list[str]) -> str | None:
             result = probe(["git", "-c", "core.fsmonitor=false", "-C", root, *arguments], timeout=5, env=environment)
             return result.output.strip() if result.issue is None else None

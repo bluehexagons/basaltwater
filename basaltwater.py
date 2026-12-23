@@ -64,6 +64,8 @@ if __name__ == "__main__" and "_ARGCOMPLETE" not in os.environ and (direct := _d
     if not extra:
         sys.exit(track_command(desktop_args, lambda: run_desktop_command(desktop_args)))
 
+from lib.lazy_imports import lazy_names
+
 _LAZY_IMPORTS: dict[str, tuple[str, str | None]] = {
     "getpass": ("getpass", None),
     "ipaddress": ("ipaddress", None),
@@ -198,17 +200,7 @@ _LAZY_IMPORTS: dict[str, tuple[str, str | None]] = {
 }
 
 
-def __getattr__(name: str):
-    target = _LAZY_IMPORTS.get(name)
-    if target is None:
-        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    module_name, attr_name = target
-    from importlib import import_module
-
-    module = import_module(module_name)
-    value = module if attr_name is None else getattr(module, attr_name)
-    globals()[name] = value
-    return value
+__getattr__, _lazy = lazy_names(globals(), _LAZY_IMPORTS)
 
 
 def __dir__() -> list[str]:
@@ -217,17 +209,8 @@ def __dir__() -> list[str]:
 
 def _ensure_imports(*names: str) -> None:
     """Populate requested lazy imports without overwriting active monkeypatches."""
-    namespace = globals()
     for name in names:
-        if name not in namespace:
-            __getattr__(name)
-
-
-def _resolve_attr(name: str):
-    namespace = globals()
-    if name in namespace:
-        return namespace[name]
-    return __getattr__(name)
+        _lazy(name)
 
 
 def _get_argcomplete():
@@ -396,7 +379,7 @@ _SYSADMIN_PARSER_CLASS: type[argparse.ArgumentParser] | None = None
 def _sysadmin_parser_class() -> type[argparse.ArgumentParser]:
     global _SYSADMIN_PARSER_CLASS
     if _SYSADMIN_PARSER_CLASS is None:
-        base = _resolve_attr("SysadminArgumentParser")
+        base = _lazy("SysadminArgumentParser")
 
         class _SysadminCommandParser(_CommandArgumentParser, base):  # type: ignore[valid-type, misc]
             """Combine inherited-workspace handling with sysadmin remote argv splitting."""
@@ -420,7 +403,7 @@ class _LazySubParsersAction(LazySubParsersAction):
     """Resolve string loader names via basaltwater's lazy import table."""
 
     def _resolve_loader(self, loader):
-        return _resolve_attr(loader) if isinstance(loader, str) else loader
+        return _lazy(loader) if isinstance(loader, str) else loader
 
     def _parser_class_for_loader(self, loader) -> type[argparse.ArgumentParser]:
         if loader == "add_sysadmin_subparsers":
@@ -456,7 +439,7 @@ def _attach_tailscale_completer(command_parser: argparse.ArgumentParser) -> None
 
 
 def _populate_setup_parser(setup_parser: argparse.ArgumentParser) -> None:
-    _resolve_attr("add_setup_arguments")(setup_parser, allow_steps=True, include_system_type=True)
+    _lazy("add_setup_arguments")(setup_parser, allow_steps=True, include_system_type=True)
     setup_parser.add_argument(
         "--ssh-key", dest="ssh_key", default=argparse.SUPPRESS,
         help="Controller SSH private key path (alias for --key)",
@@ -514,7 +497,7 @@ def _populate_patch_parser(patch_parser: argparse.ArgumentParser) -> None:
         default=None,
         help="Username (defaults to current user)"
     )
-    _resolve_attr("add_setup_arguments")(patch_parser, allow_steps=True, include_host=False)
+    _lazy("add_setup_arguments")(patch_parser, allow_steps=True, include_host=False)
     patch_parser.add_argument(
         "--notification-panel-ca-sha256", nargs=2, metavar=("PANEL_HOST", "HASH"),
         help="Pin the independently verified CA file hash for one saved panel without replacing other targets.",
@@ -810,7 +793,7 @@ def _add_refresh_parser(subparsers, setup_parser: argparse.ArgumentParser) -> No
 
 
 def _add_credentials_parser(subparsers) -> None:
-    credential_services = _resolve_attr("CREDENTIAL_SERVICES")
+    credential_services = _lazy("CREDENTIAL_SERVICES")
     credentials_parser = subparsers.add_parser(
         "credentials",
         help="Manage workspace credentials",
@@ -1621,7 +1604,7 @@ def _ensure_provisioning_fields() -> None:
     global _PROVISIONING_CHANGE_ARGS, _CACHED_PROVISIONING_FIELDS, _PROVISIONING_FIELD_FLAGS
     if _PROVISIONING_CHANGE_ARGS:
         return
-    lifecycle_flags = _resolve_attr("LIFECYCLE_FIELD_FLAGS")
+    lifecycle_flags = _lazy("LIFECYCLE_FIELD_FLAGS")
     _PROVISIONING_CHANGE_ARGS = (*lifecycle_flags, *_BASE_PROVISIONING_CHANGE_ARGS)
     _CACHED_PROVISIONING_FIELDS = (
         *lifecycle_flags,
@@ -2910,13 +2893,13 @@ def main() -> int:
         set_workspace_dir(args.workspace)
 
     if args.command == "batch":
-        return _resolve_attr("run_batch_command")(args)
+        return _lazy("run_batch_command")(args)
     
     if not args.command:
         parser.print_help()
         return 0
 
-    return _resolve_attr("track_command")(args, lambda: _dispatch_command(args, parser))
+    return _lazy("track_command")(args, lambda: _dispatch_command(args, parser))
 
 
 def _dispatch_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
@@ -2978,7 +2961,7 @@ def _dispatch_command(args: argparse.Namespace, parser: argparse.ArgumentParser)
     elif args.command == "deploy":
         return run_deploy_command(args)
     elif args.command == "reconstruct":
-        return _resolve_attr("run_reconstruct_command")(args.compact)
+        return _lazy("run_reconstruct_command")(args.compact)
     elif args.command == "recall":
         _ensure_imports("get_current_username", "run_recall_command", "validate_host", "validate_username")
         username = args.username if args.username else get_current_username()
@@ -2990,13 +2973,13 @@ def _dispatch_command(args: argparse.Namespace, parser: argparse.ArgumentParser)
             return 1
         return run_recall_command(args.host, username, args.ssh_key)
     elif args.command == "completions":
-        return _resolve_attr("run_completion_setup")(
+        return _lazy("run_completion_setup")(
             shell=args.shell,
             global_install=args.global_install,
             command_name=_current_command_name(),
         )
     elif args.command in {"python-tools", "admin-python"}:
-        return _resolve_attr("run_local_python_setup")(
+        return _lazy("run_local_python_setup")(
             args.shell,
             command_name=_current_command_name(),
             script_path=getattr(args, "script_path", None) or sys.argv[0],
@@ -3004,9 +2987,9 @@ def _dispatch_command(args: argparse.Namespace, parser: argparse.ArgumentParser)
     elif args.command in {"bootstrap", "self-setup"}:
         from lib.cachyos import is_cachyos
 
-        if not is_cachyos() and not args.skip_system_packages and not _resolve_attr("confirm_unsupported_environment")("local bootstrap"):
+        if not is_cachyos() and not args.skip_system_packages and not _lazy("confirm_unsupported_environment")("local bootstrap"):
             return 1
-        return _resolve_attr("run_orchestrator_bootstrap")(
+        return _lazy("run_orchestrator_bootstrap")(
             script_path=sys.argv[0],
             shell=args.shell,
             requested_user=args.bootstrap_user,
@@ -3028,39 +3011,39 @@ def _dispatch_command(args: argparse.Namespace, parser: argparse.ArgumentParser)
             return 1
         return run_tool_upgrade_command(args)
     elif args.command == "network":
-        return _resolve_attr("run_network_command")(args)
+        return _lazy("run_network_command")(args)
     elif args.command == "notify":
-        return _resolve_attr("run_notify_command")(args)
+        return _lazy("run_notify_command")(args)
     elif args.command == "local":
-        if args.local_command != "cachyos-doctor" and not _resolve_attr("confirm_unsupported_environment")("local maintenance"):
+        if args.local_command != "cachyos-doctor" and not _lazy("confirm_unsupported_environment")("local maintenance"):
             return 1
-        return _resolve_attr("run_local_command")(args)
+        return _lazy("run_local_command")(args)
     elif args.command == "desktop":
-        return _resolve_attr("run_desktop_command")(args)
+        return _lazy("run_desktop_command")(args)
     elif args.command == "firmware":
-        return _resolve_attr("run_firmware_command")(args)
+        return _lazy("run_firmware_command")(args)
     elif args.command == "proxmox":
-        return _resolve_attr("run_proxmox_command")(args)
+        return _lazy("run_proxmox_command")(args)
     elif args.command == "vm":
-        return _resolve_attr("run_vm_command")(args)
+        return _lazy("run_vm_command")(args)
     elif args.command == "maintenance":
-        return _resolve_attr("run_maintenance_command")(args)
+        return _lazy("run_maintenance_command")(args)
     elif args.command == "agent":
-        return _resolve_attr("run_agent_command")(args)
+        return _lazy("run_agent_command")(args)
     elif args.command == "gogs":
-        return _resolve_attr("run_gogs_command")(args)
+        return _lazy("run_gogs_command")(args)
     elif args.command == "homebox":
-        return _resolve_attr("run_homebox_command")(args)
+        return _lazy("run_homebox_command")(args)
     elif args.command == "kiosk":
-        return _resolve_attr("run_kiosk_command")(args)
+        return _lazy("run_kiosk_command")(args)
     elif args.command == "scrub":
-        return _resolve_attr("run_scrub_command")(args)
+        return _lazy("run_scrub_command")(args)
     elif args.command == "manifest":
-        return _resolve_attr("run_project_manifest_command")(args)
+        return _lazy("run_project_manifest_command")(args)
     elif args.command == "node":
-        return _resolve_attr("run_node_command")(args)
+        return _lazy("run_node_command")(args)
     elif args.command == "publish":
-        return _resolve_attr("run_publishing_command")(args)
+        return _lazy("run_publishing_command")(args)
     elif args.command == "headscale":
         _ensure_imports("ResourceBusyError", "ResourceLockSafetyError", "run_headscale_command")
         try:
@@ -3069,21 +3052,21 @@ def _dispatch_command(args: argparse.Namespace, parser: argparse.ArgumentParser)
             print(f"Error: {exc}")
             return 1
     elif args.command == "secrets":
-        return _resolve_attr("run_secret_control_command")(args)
+        return _lazy("run_secret_control_command")(args)
     elif args.command == "headscale-admin":
-        return _resolve_attr("run_headscale_admin_command")(args)
+        return _lazy("run_headscale_admin_command")(args)
     elif args.command == "headscale-client":
-        return _resolve_attr("run_headscale_client_command")(args)
+        return _lazy("run_headscale_client_command")(args)
     elif args.command == "headscale-manage":
-        return _resolve_attr("run_headscale_management_command")(args)
+        return _lazy("run_headscale_management_command")(args)
     elif args.command == "headscale-dns":
-        return _resolve_attr("run_headscale_dns_command")(args)
+        return _lazy("run_headscale_dns_command")(args)
     elif args.command == "headscale-maintenance":
-        return _resolve_attr("run_headscale_maintenance_command")(args)
+        return _lazy("run_headscale_maintenance_command")(args)
     elif args.command in {"mount", "umount", "health", "ssh", "push", "pull", "key", "ssh-key", "df", "fan", "svc", "logs", "upgrade", "rolling-update", "reachable", "user"}:
-        return _resolve_attr("run_sysadmin_command")(args)
+        return _lazy("run_sysadmin_command")(args)
     elif args.command == "shell":
-        return _resolve_attr("run_interactive_shell")(getattr(args, "workspace", None))
+        return _lazy("run_interactive_shell")(getattr(args, "workspace", None))
     elif args.command == "credentials":
         _ensure_imports(
             "ResourceBusyError", "ResourceLockSafetyError", "get_workspace_dir",

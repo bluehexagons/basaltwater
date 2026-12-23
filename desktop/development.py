@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 from collections.abc import Callable
 from datetime import datetime, timezone
-from importlib import import_module
 import json
 import math
 import os
@@ -17,10 +16,11 @@ import stat
 import subprocess
 import sys
 import time
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from desktop.browser_session import BROWSERS, browser_command, create_browser_profile, validate_browser_url
 from desktop.receipts import DesktopRequestError
+from lib.lazy_imports import lazy_names
 from lib.tool_results import add_json_option, artifact, exception_issue, exit_status, from_report, write_result
 from lib.validation import validate_filesystem_path, validate_no_control_characters
 
@@ -30,31 +30,13 @@ if TYPE_CHECKING:
     from lib.cachyos_doctor import _owned_socket, _probe
     from lib.remote_utils import is_dry_run
 
-_LAZY_IMPORTS: dict[str, tuple[str, str | None]] = {
+__getattr__, _lazy = lazy_names(globals(), {
     "secrets": ("secrets", None),
     "is_cachyos": ("lib.cachyos", "is_cachyos"),
     "_owned_socket": ("lib.cachyos_doctor", "_owned_socket"),
     "_probe": ("lib.cachyos_doctor", "_probe"),
     "is_dry_run": ("lib.remote_utils", "is_dry_run"),
-}
-
-
-def __getattr__(name: str) -> Any:
-    spec = _LAZY_IMPORTS.get(name)
-    if spec is not None:
-        module_name, attr_name = spec
-        module = import_module(module_name)
-        value = module if attr_name is None else getattr(module, attr_name)
-        globals()[name] = value
-        return value
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-
-
-def _lazy(name: str) -> Any:
-    value = globals().get(name)
-    if value is not None:
-        return value
-    return __getattr__(name)
+})
 
 
 LOG_LIMIT = 16 * 1024 * 1024
