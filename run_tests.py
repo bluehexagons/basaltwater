@@ -68,6 +68,7 @@ TEST_SUITE_PATTERNS: dict[str, tuple[str, ...]] = {
         "tests/test_archive_reference_index.py",
         "tests/test_browser_automation.py",
         "tests/test_cachyos_*.py",
+        "tests/test_cleanup_codex_sessions.py",
         "tests/test_device_pairing.py",
         "tests/test_git_credentials.py",
         "tests/test_maintenance_gateway.py",
