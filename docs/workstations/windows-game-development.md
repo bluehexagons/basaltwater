@@ -103,6 +103,38 @@ Setup and doctor locate `material_maker.exe` under WinGet's registered install
 location, including custom locations. Open the reported executable to verify
 editor launch and rendering.
 
+## Blender
+
+Append `-Blender` to the Windows installer, or add it to an existing
+workstation from the native CLI:
+
+```powershell
+basaltw refresh --blender --dry-run
+basaltw refresh --blender
+basaltw doctor
+```
+
+If the installed CLI predates `--blender`, use the [current Windows
+installer](windows-install.md#install) with `-Profile agent_windows -Blender`.
+
+Setup installs `BlenderFoundation.Blender`, the newest stable release in WinGet,
+for all users, so Windows can ask for administrator approval. Standard refresh
+upgrades it, including to new feature versions. An upgrade replaces the earlier
+version. For a project that needs a fixed version, unpack that version from
+[blender.org](https://download.blender.org/release/) into its own folder and run
+it from there.
+
+Blender's installer does not add it to PATH. Use the path from doctor:
+
+```powershell
+$report = basaltw.exe doctor --json | ConvertFrom-Json
+$blender = $report.Checks | Where-Object Name -eq blender
+if ($blender.State -eq 'ok') { & $blender.Command --version }
+```
+
+Doctor confirms the version. Open Blender and render a project scene to check
+the graphics driver. `basaltw agent blender` checks are available on Linux only.
+
 ## Storage
 
 For systems with a separate development drive, select its letter explicitly.

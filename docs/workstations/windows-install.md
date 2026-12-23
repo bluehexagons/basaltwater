@@ -20,6 +20,7 @@ Append optional flags to the same command:
 - `-Sunshine` adds the native Moonlight streaming host.
 - `-GameDev -ShaderTools -Godot` adds native game tools, shader validation and Godot.
 - `-MaterialMaker` adds the [Material Maker editor](windows-game-development.md#material-maker) through WinGet.
+- `-Blender` adds the latest [Blender](windows-game-development.md#blender) through WinGet.
 - `-AvTools` adds [FFmpeg and ffprobe](windows-media.md).
 - `-ImageMagick -RenderDoc -ObsStudio -Jq` adds [image, graphics, recording and JSON tools](windows-tool-selection.md#image-graphics-recording-and-json-tools).
   Each switch works independently.

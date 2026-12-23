@@ -7,15 +7,15 @@ $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 . (Join-Path $repo 'windows\OptionalTools.Common.ps1')
 . (Join-Path $repo 'windows\Cli.Common.ps1')
 $saved = [pscustomobject]@{ Source = $repo; Revision = 'a' * 40; Profile = 'agent_windows'; Phase = 'complete'
-    ImageMagick = $true; RenderDoc = $true; ObsStudio = $true; Jq = $true; MaterialMaker = $true }
+    ImageMagick = $true; RenderDoc = $true; ObsStudio = $true; Jq = $true; MaterialMaker = $true; Blender = $true }
 function Read-NativeCliSetup { return $script:saved }
 # Native processes update the global exit code. A script-local mock would
 # shadow subsequent real fixture failures when invoked by Run-NativeTests.
 function powershell.exe { $script:Forwarded = @($args); $global:LASTEXITCODE = 0 }
-$code = Invoke-NativeCli @('refresh','--dry-run','--imagemagick','--renderdoc','--obs-studio','--jq','--material-maker')
+$code = Invoke-NativeCli @('refresh','--dry-run','--imagemagick','--renderdoc','--obs-studio','--jq','--material-maker','--blender')
 Assert-True ($code -eq 0 -and '-Plan' -in $script:Forwarded) 'Utility preview failed'
 $info = (& { $null = Invoke-NativeCli @('info','--json') } 6>&1 | Out-String) | ConvertFrom-Json
-foreach ($option in @('ImageMagick','RenderDoc','ObsStudio','Jq','MaterialMaker')) {
+foreach ($option in @('ImageMagick','RenderDoc','ObsStudio','Jq','MaterialMaker','Blender')) {
     Assert-True ("-$option" -in $script:Forwarded -and $info.$option) "CLI dropped $option"
 }
 $code = Invoke-NativeCli @('refresh','--dry-run','--obs')
@@ -31,7 +31,7 @@ try {
     $script:Packages = @()
     $script:Probes = @()
     $script:Paths = @()
-    $script:Banners = @{ magick = 'Version: ImageMagick 7.1.2-37 Q16-HDRI'; jq = 'jq-1.8.2'; renderdoccmd = 'renderdoccmd x64 v1.47 built from fixture' }
+    $script:Banners = @{ magick = 'Version: ImageMagick 7.1.2-37 Q16-HDRI'; jq = 'jq-1.8.2'; renderdoccmd = 'renderdoccmd x64 v1.47 built from fixture'; blender = 'Blender 5.10.1' }
     function Get-NativeCommand($Name) { return $null }
     function Get-NativeGitBash { return $null }
     function Get-NativePowerShell7 { return $null }
@@ -67,7 +67,9 @@ try {
     }
     foreach ($path in @('Program Files\ImageMagick-7.1.2-Q16-HDRI\magick.exe','Program Files\RenderDoc\renderdoccmd.exe',
                         'Program Files\RenderDoc\renderdoc.dll','Program Files\obs-studio\bin\64bit\obs.dll',
-                        'Program Files\RenderDoc\qrenderdoc.exe','Program Files\obs-studio\bin\64bit\obs64.exe','Microsoft\WinGet\Links\jq.exe')) {
+                        'Program Files\RenderDoc\qrenderdoc.exe','Program Files\obs-studio\bin\64bit\obs64.exe','Microsoft\WinGet\Links\jq.exe',
+                        'Program Files\Blender Foundation\Blender 5.9\blender.exe','Program Files\Blender Foundation\Blender 5.10\blender.exe',
+                        'Program Files\Blender Foundation\Blender custom\blender.exe')) {
         New-Item -ItemType File -Path (Join-Path $temporary $path) -Force | Out-Null
     }
     $utilities = @(Get-NativeUtilityPackages)
@@ -78,10 +80,13 @@ try {
         }
         $planText = Invoke-NativeAgentSetup -Source $repo -AgentTool codex -RenderDoc -Jq -Plan 6>&1 | Out-String
         Assert-True ($planText -match 'BaldurKarlsson.RenderDoc' -and $planText -match 'jqlang.jq' -and
-            $planText -notmatch 'ImageMagick|OBSProject|MaterialMaker') 'Setup plan lost independent package selections'
+            $planText -notmatch 'ImageMagick|OBSProject|MaterialMaker|BlenderFoundation') 'Setup plan lost independent package selections'
         $planText = Invoke-NativeAgentSetup -Source $repo -AgentTool codex -MaterialMaker -Plan 6>&1 | Out-String
         Assert-True ($planText -match 'RodZill4\.MaterialMaker' -and
-            $planText -notmatch 'ImageMagick|BaldurKarlsson|OBSProject|jqlang') 'Material Maker plan selected unrelated packages'
+            $planText -notmatch 'ImageMagick|BaldurKarlsson|OBSProject|jqlang|BlenderFoundation') 'Material Maker plan selected unrelated packages'
+        $planText = Invoke-NativeAgentSetup -Source $repo -AgentTool codex -Blender -Plan 6>&1 | Out-String
+        Assert-True ($planText -match 'BlenderFoundation\.Blender' -and
+            $planText -notmatch 'ImageMagick|BaldurKarlsson|OBSProject|jqlang|MaterialMaker') 'Blender plan selected unrelated packages'
     }
     Assert-True (-not ($script:Packages.Count + $script:Probes.Count + $script:Paths.Count)) 'Plan applied utility changes'
     $userMaterialKey = "HKCU:\$materialProduct"
@@ -90,8 +95,12 @@ try {
     $materialMaker = Join-Path $materialLocations[$userMaterialKey] 'material_maker_1_8_windows\material_maker.exe'
     New-Item -ItemType File -Path $materialMaker -Force | Out-Null
     Install-NativeUtilities $utilities
-    Assert-True (($script:Packages -join ',') -ceq 'ImageMagick.ImageMagick,BaldurKarlsson.RenderDoc,OBSProject.OBSStudio,jqlang.jq,RodZill4.MaterialMaker') 'Unexpected WinGet IDs'
-    Assert-True (($script:Probes -join ',') -eq 'magick,renderdoccmd,jq' -and $script:Paths.Count -eq 2) 'Unexpected CLI probes or PATH additions'
+    Assert-True (($script:Packages -join ',') -ceq 'ImageMagick.ImageMagick,BaldurKarlsson.RenderDoc,OBSProject.OBSStudio,jqlang.jq,RodZill4.MaterialMaker,BlenderFoundation.Blender') 'Unexpected WinGet IDs'
+    Assert-True (($script:Probes -join ',') -eq 'magick,renderdoccmd,jq,blender' -and $script:Paths.Count -eq 2) 'Unexpected CLI probes or PATH additions'
+    $blenderRoot = Join-Path $env:ProgramFiles 'Blender Foundation'
+    Assert-True ((Get-NativeUtilityCommand blender) -eq (Join-Path $blenderRoot 'Blender 5.10\blender.exe')) 'Blender folders sorted as text or accepted an unrelated folder'
+    Remove-Item -LiteralPath (Join-Path $blenderRoot 'Blender 5.10\blender.exe')
+    Assert-True ((Get-NativeUtilityCommand blender) -eq (Join-Path $blenderRoot 'Blender 5.9\blender.exe')) 'An empty newer folder hid the installed Blender'
     $jqPackage = 'Packages\jqlang.jq_Microsoft.Winget.Source_8wekyb3d8bbwe\jq.exe'
     $userJq = Join-Path $temporary "Microsoft\WinGet\$jqPackage"
     $machineJq = Join-Path $env:ProgramFiles "WinGet\$jqPackage"
@@ -152,7 +161,7 @@ try {
     $saved.Jq = $false
     Remove-Item -LiteralPath (Join-Path $temporary 'Program Files\RenderDoc\qrenderdoc.exe')
     $report = Get-NativeWorkstationHealth $saved -TimeoutSeconds 1
-    Assert-True ('jq' -notin $report.Checks.Name -and ($script:Probes -join ',') -eq 'magick,renderdoccmd') 'Doctor checked unselected tools'
+    Assert-True ('jq' -notin $report.Checks.Name -and ($script:Probes -join ',') -eq 'magick,renderdoccmd,blender') 'Doctor checked unselected tools'
     Assert-True (($report.Checks | Where-Object Name -eq 'qrenderdoc').State -eq 'missing' -and
         ($report.Checks | Where-Object Name -eq 'obs64').State -eq 'ok') 'Doctor missed partial RenderDoc or OBS discovery'
     $check = $report.Checks | Where-Object Name -eq 'material_maker'

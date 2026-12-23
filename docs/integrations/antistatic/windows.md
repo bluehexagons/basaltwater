@@ -75,7 +75,9 @@ dialogs and filesystem behavior. Blender and `antistatic-assets` are optional
 authoring tools; ordinary game builds use committed exports. For asset work,
 install the Blender version required by that checkout at that revision,
 using Blender's official distribution, and run its guarded export/check commands.
-Do not replace that pin with the latest generic Blender package.
+Do not replace that pin with the package from
+[`-Blender`](../../workstations/windows-game-development.md#blender), which
+follows the newest release.
 The adjacent Go matchmaking checkout is optional for ordinary game builds.
 The protocol dependency installed by the game lockfile supplies its Windows
 netplay test server source; a sister clone is not needed for that gate.

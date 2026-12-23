@@ -37,6 +37,11 @@ the Material Maker editor from WinGet. `basaltw doctor` reports its executable
 path. Verify editor launch and rendering in the Windows session when needed.
 [Material Maker setup](https://github.com/bluehexagons/basaltwater/blob/main/docs/workstations/windows-game-development.md#material-maker).
 
+`-Blender` / `basaltw refresh --blender` installs the newest stable Blender from
+WinGet and keeps it current. It is not on PATH. Run the executable path that
+`basaltw doctor` reports, and use a project's own pinned copy when it has one.
+[Blender setup](https://github.com/bluehexagons/basaltwater/blob/main/docs/workstations/windows-game-development.md#blender).
+
 With `-NodeVersions`, use fnm for the reviewed project runtime and
 `fnm exec --using=VERSION -- npm.cmd ...` per command. System Node LTS may be too
 old. Keep project vcpkg/library pins and bootstrap authoritative; host tools do

@@ -386,7 +386,7 @@ function Invoke-NativeAgentSetup {
     param([Parameter(Mandatory=$true)][string]$Source,
           [string[]]$AgentTool = @(), [switch]$Node, [switch]$Python,
           [switch]$Go, [switch]$NodeVersions, [switch]$GameDev, [switch]$ShaderTools, [switch]$Godot, [switch]$Sunshine, [switch]$AvTools,
-          [switch]$ImageMagick, [switch]$RenderDoc, [switch]$ObsStudio, [switch]$Jq, [switch]$MaterialMaker,
+          [switch]$ImageMagick, [switch]$RenderDoc, [switch]$ObsStudio, [switch]$Jq, [switch]$MaterialMaker, [switch]$Blender,
           [string]$StorageRoot = '',
           [switch]$T3CodeDesktop, [switch]$SkipWingetUpgrade, [switch]$Plan)
     $selected = @('gh')
@@ -519,7 +519,7 @@ function Invoke-NativeAgentSetup {
             Install-NativeAvTools -Plan:$Plan
         }
     }
-    if ($ImageMagick -or $RenderDoc -or $ObsStudio -or $Jq -or $MaterialMaker) {
+    if ($ImageMagick -or $RenderDoc -or $ObsStudio -or $Jq -or $MaterialMaker -or $Blender) {
         . (Join-Path $Source 'windows\OptionalTools.Common.ps1')
         $utilities = @(foreach ($package in Get-NativeUtilityPackages) {
             if ($PSBoundParameters[$package.Option]) { $package }

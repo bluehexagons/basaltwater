@@ -95,12 +95,12 @@ param($Profile, [switch]$Resume, [switch]$NoUpdateSource, [switch]$NoRestartT3, 
     $before = Get-Content -LiteralPath $statePath -Raw
     $legacy = $before | ConvertFrom-Json
     Assert-True (-not ($legacy.ImageMagick -or $legacy.RenderDoc -or $legacy.ObsStudio -or $legacy.Jq -or
-        $legacy.MaterialMaker)) 'Legacy state implicitly selected utilities'
+        $legacy.MaterialMaker -or $legacy.Blender)) 'Legacy state implicitly selected utilities'
     $ordinary = & ([scriptblock]::Create($safe)) -Profile agent_windows -Claude -Antigravity -Plan 6>&1 | Out-String
     Assert-True ($ordinary -match 'Saved helper preview: gh, codex, claude, antigravity') 'Compatible preview lost saved or added providers'
-    $upgrade = & ([scriptblock]::Create($safe)) -Profile agent_windows -ImageMagick -RenderDoc -ObsStudio -Jq -MaterialMaker -Plan 6>&1 | Out-String
+    $upgrade = & ([scriptblock]::Create($safe)) -Profile agent_windows -ImageMagick -RenderDoc -ObsStudio -Jq -MaterialMaker -Blender -Plan 6>&1 | Out-String
     Assert-True ($upgrade -match 'Python: True' -and $upgrade -match 'ImageMagick: True, RenderDoc: True, OBS Studio: True, jq: True' -and
-        $upgrade -match 'Material Maker: True' -and $upgrade -notmatch 'Saved helper preview' -and
+        $upgrade -match 'Material Maker: True, Blender: True' -and $upgrade -notmatch 'Saved helper preview' -and
         (Get-Content -LiteralPath $statePath -Raw) -ceq $before) 'Upgrade preview lost selections or wrote state'
     $rejected = $false
     try { & ([scriptblock]::Create($safe)) -Profile agent_windows -NoUpdateSource -Jq -Plan 6>$null } catch { $rejected = $true }
@@ -109,18 +109,18 @@ param($Profile, [switch]$Resume, [switch]$NoUpdateSource, [switch]$NoRestartT3, 
     try { & ([scriptblock]::Create($safe)) -Profile agent_windows -NoUpdateSource -Jq 6>$null } catch { $rejected = $true }
     Assert-True ($rejected -and (Get-Content -LiteralPath $statePath -Raw) -ceq $before) 'Unsupported pinned package selection changed saved state'
     $entry = Join-Path $source 'install.ps1'
-    (Get-Content -LiteralPath $entry -Raw).Replace('param($Profile,', 'param($Profile, [switch]$ImageMagick, [switch]$RenderDoc, [switch]$ObsStudio, [switch]$Jq, [switch]$MaterialMaker,') |
+    (Get-Content -LiteralPath $entry -Raw).Replace('param($Profile,', 'param($Profile, [switch]$ImageMagick, [switch]$RenderDoc, [switch]$ObsStudio, [switch]$Jq, [switch]$MaterialMaker, [switch]$Blender,') |
         Set-Content -LiteralPath $entry -Encoding UTF8
     $webhook = 'https://panel.example.invalid/api/v1/notifications#fixture_webhook_token_012345678901'
     $otherWebhook = 'https://hooks.example.invalid/setup?groups=one,two'
     $preview = & ([scriptblock]::Create($safe)) -Profile agent_windows -NotifyWebhook $webhook,$otherWebhook -Plan 6>&1 | Out-String
     Assert-True ($preview -match 'webhook configured: True \(2 destinations' -and $preview -notmatch 'panel\.example|hooks\.example|fixture_webhook' -and
         (Get-Content -LiteralPath $statePath -Raw) -ceq $before) 'Installer preview exposed or saved the webhook'
-    $output = & ([scriptblock]::Create($apply)) -Profile agent_windows -Version $revision -Claude -Antigravity -ImageMagick -RenderDoc -ObsStudio -Jq -MaterialMaker -NotifyWebhook $webhook,$otherWebhook -NotificationLevel warning 6>&1 | Out-String
+    $output = & ([scriptblock]::Create($apply)) -Profile agent_windows -Version $revision -Claude -Antigravity -ImageMagick -RenderDoc -ObsStudio -Jq -MaterialMaker -Blender -NotifyWebhook $webhook,$otherWebhook -NotificationLevel warning 6>&1 | Out-String
     & ([scriptblock]::Create($safe)) -Profile agent_windows -NoUpdateSource
     $saved = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json
     Assert-True ($saved.ImageMagick -and $saved.RenderDoc -and $saved.ObsStudio -and $saved.Jq -and $saved.Python) 'Refresh lost saved tools or utility selections'
-    Assert-True $saved.MaterialMaker 'Refresh lost the saved Material Maker selection'
+    Assert-True ($saved.MaterialMaker -and $saved.Blender) 'Refresh lost the saved Material Maker or Blender selection'
     Assert-True (($saved.AgentTool -join ',') -ceq 'gh,codex,claude,antigravity') 'Refresh lost saved or added providers'
     . (Join-Path $source 'windows\Webhook.Common.ps1')
     $targets = @(Read-NativeWebhookTargets $saved.ProtectedWebhook)

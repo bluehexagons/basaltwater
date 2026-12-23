@@ -5,6 +5,7 @@ function Get-NativeUtilityPackages {
     [pscustomobject]@{ Option = 'ObsStudio'; Id = 'OBSProject.OBSStudio'; Commands = @('obs64') }
     [pscustomobject]@{ Option = 'Jq'; Id = 'jqlang.jq'; Commands = @('jq') }
     [pscustomobject]@{ Option = 'MaterialMaker'; Id = 'RodZill4.MaterialMaker'; Commands = @('material_maker') }
+    [pscustomobject]@{ Option = 'Blender'; Id = 'BlenderFoundation.Blender'; Commands = @('blender') }
 }
 
 function Get-NativeMaterialMakerCommand {
@@ -33,6 +34,15 @@ function Get-NativeUtilityCommand([string]$Name) {
             }
         }
         'jq' { return Get-NativePortableCommand jq }
+        'blender' {
+            # The MSI uses one folder per feature version and does not change PATH.
+            foreach ($directory in Get-ChildItem -LiteralPath (Join-Path $env:ProgramFiles 'Blender Foundation') `
+                         -Directory -Filter 'Blender *' -ErrorAction SilentlyContinue |
+                     Where-Object Name -match '\ABlender [0-9]{1,3}\.[0-9]{1,3}\z' |
+                     Sort-Object { [version]$_.Name.Substring(8) } -Descending) {
+                Join-Path $directory.FullName 'blender.exe'
+            }
+        }
         'obs64' { Join-Path $env:ProgramFiles 'obs-studio\bin\64bit\obs64.exe' }
         default { Join-Path $env:ProgramFiles "RenderDoc\$Name.exe" }
     }
@@ -87,6 +97,7 @@ function Get-NativeUtilityHealth([string]$Name, [int]$TimeoutSeconds = 30) {
         'magick' { '^Version: ImageMagick \d+\.' }
         'jq' { '^jq-\d+\.' }
         'renderdoccmd' { '^renderdoccmd (x64|x86) v\d+\.' }
+        'blender' { '^Blender \d+\.\d+\.\d+' }
     }
     $check = Invoke-NativeHealthProbe $command -Arguments '--version' -RequireOutput -TimeoutSeconds $TimeoutSeconds
     if ($check.State -eq 'ok' -and $check.Detail -notmatch $pattern) {

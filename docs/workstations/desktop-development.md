@@ -32,7 +32,8 @@ results autonomously. Human handoff is optional and applies when requested.
 Select `--blender` in a Debian workstation or standard server setup, including
 `agent_vm` for headless use. It installs the [latest official release](blender.md)
 and updates it weekly. CachyOS's `agent_cachyos` profile uses its native package
-with the same flag. See the
+with the same flag. Native Windows setup uses
+[`-Blender`](windows-game-development.md#blender). See the
 [desktop software support table](workstations.md#desktop-software-support-and-flags)
 for other applications, flags and desktop access choices. Check
 `blender --version` before using version-specific scene APIs or add-ons.

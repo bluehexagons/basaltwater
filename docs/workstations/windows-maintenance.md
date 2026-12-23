@@ -104,7 +104,7 @@ login startup. `--no-reboot` defers required Windows reboots. These options are
 not saved for subsequent runs. A source-update
 opt-out cannot be combined with an explicit source version.
 `--codex`, `--claude`, `--opencode` and `--antigravity` add coding providers.
-`--game-dev`, `--shader-tools`, `--godot`, `--material-maker`, `--sunshine`, `--node-versions`,
+`--game-dev`, `--shader-tools`, `--godot`, `--material-maker`, `--blender`, `--sunshine`, `--node-versions`,
 `--av-tools`, `--imagemagick`, `--renderdoc`, `--obs-studio`, `--jq` and
 `--storage-drive F:` (or `--storage-root PATH`) can add saved selections;
 run `basaltw refresh --help`. Storage selection requires a healthy mounted

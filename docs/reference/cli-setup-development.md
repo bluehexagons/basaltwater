@@ -28,7 +28,7 @@
 | `--sunshine` | CachyOS `agent_cachyos` only: install Sunshine and enable/start its existing user service for the graphical session; pairing and stream configuration remain interactive |
 | `--moonlight` | CachyOS `agent_cachyos` only: install the native Moonlight Qt game-stream client package |
 | `--obs` | CachyOS `agent_cachyos` only: install native OBS Studio |
-| `--blender` / `--no-blender` | Select Blender for graphical or headless use: latest official release on Debian x86_64 server/workstation profiles; native package on CachyOS `agent_cachyos`. |
+| `--blender` / `--no-blender` | Select Blender for graphical or headless use: latest official release on Debian x86_64 server/workstation profiles; native package on CachyOS `agent_cachyos`. For native Windows, see [Blender](../workstations/windows-game-development.md#blender). |
 | `--kdenlive` | CachyOS `agent_cachyos` only: install native Kdenlive |
 | `--krita` / `--no-krita` | Select Krita for painting, sprites and textures; Debian APT or native CachyOS package |
 | `--inkscape` / `--no-inkscape` | Select Inkscape for SVG/vector asset editing; Debian APT or native CachyOS package |
