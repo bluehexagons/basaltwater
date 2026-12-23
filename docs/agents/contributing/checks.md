@@ -3,31 +3,68 @@
 Start with the [development environment](README.md#standard-checks).
 Fish uses `source .venv/bin/activate.fish`.
 
-Use `make check-fast` for the edit/test loop: it runs syntax, documentation and
-package metadata checks plus the smoke suite. Select relevant tests with
-`make check-fast SUITE=web`, `make test SUITE="web network"`, or
-`make test TEST=tests.test_gogs_steps.TestGogsNginx`. `TEST_ARGS="--durations 20"`
-reports slow tests. Suite and explicit test selections combine without repeats.
-Quiet runs discard test stdout/stderr by default. `TEST_ARGS="--show-output"`
-retains the last 256 Ki characters and prints that tail on failure, with an
-omission notice when truncated. Failure tracebacks are still reported normally;
-use `make test-verbose` for live, complete test output.
-The fast target omits brand export and wheel build/install checks. See
-[CI and packaging](ci.md) for broad validation.
-Use `python3 run_tests.py --list-suites` to see concise suite names and sizes.
-`python3 scripts/test_inventory.py` validates every suite selector and pattern
-and reports structural counts without importing tests. It and the full suite
-flag duplicate class names and `test*` function or method names in the same
-scope, with both line numbers. Add `--json` for module
-ownership, legitimate overlaps, and candidate sleep/process sites for review.
-`run_tests.py --durations 30 --timings-json /tmp/test-timings.json` exports
-result counts and every test duration, including on test failure. Per-case time
-includes `setUp`, `tearDown` and cleanups; suite elapsed time also includes
-class/module fixtures and runner overhead. Discovery/import time is excluded.
-The JSON contains test IDs and counts, without captured output or tracebacks.
-Choose all affected domains; shared configuration, validators, plugin composition,
-test infrastructure, or uncertain dependencies warrant a full local run.
-Use `make check-ci` for that broad validation or when CI is unavailable.
+## Run tests
+
+| Need | Command |
+| --- | --- |
+| Edit loop with smoke tests | `make check-fast` |
+| Edit loop for one area | `make check-fast SUITE=web` |
+| Several areas, tests only | `make test SUITE="web network"` |
+| Modules that match a pattern | `make test TEST='test_publishing*'` |
+| One module, class or test | `make test TEST=tests.test_gogs_steps.TestGogsNginx` |
+| Everything before a push | [`make -j2 check-ci JOBS=4`](#run-the-full-check) |
+
+`make check-fast` also checks syntax, suite ownership, documentation and package
+metadata. It omits brand examples and the wheel build. `SUITE` and `TEST`
+selections combine without repeats. Choose every affected area. Shared
+configuration, validators, plugin composition and test infrastructure need
+the full check. `python3 run_tests.py --list-suites` shows names and sizes.
+A guessed suite name reports which modules cover that area.
+
+A failed run ends with a command that repeats the failed tests. Test output is
+discarded by default. `TEST_ARGS="--show-output"` prints its last 256 Ki
+characters on failure and says when earlier output was omitted. Use
+`make test-verbose` for live, complete output.
+
+### Use several workers
+
+`JOBS=4` runs test modules in four worker processes. It works with `check-fast`,
+`test`, `check`, `coverage` and `check-ci`. The default is one process. Choose
+a number that leaves room for other agents, services and builds on the machine.
+The runner imports every selected module first, then forks the workers. Each
+module stays in one worker, and a worker runs many modules in turn. If a
+test fails only with several workers, rerun it alone and then with `JOBS=1`
+to look for state shared between modules. Live tests and verbose output use
+one process.
+
+### Run the full check
+
+```bash
+make -j2 check-ci JOBS=4
+```
+
+This runs the static, brand and wheel checks beside the complete suite with
+coverage. On a six-core development VM it took about two minutes, compared
+with about five for plain `make check-ci`. Use the plain form on a small or
+busy machine. [CI](ci.md) runs the suite in one process, so it still
+catches state that leaks from one module to the next.
+
+### Measure and maintain the suite
+
+`make suite-check` finds test modules that no suite selects. Fast and full
+checks run it first. `python3 scripts/test_inventory.py` also reports duplicate
+names in one scope, with both line numbers, and structural counts. Add `--json`
+for module ownership, overlaps and candidate sleep or process sites to review.
+It never imports tests.
+
+`TEST_ARGS="--durations 20"` lists slow tests and modules.
+`run_tests.py --timings-json /tmp/test-timings.json` exports result counts and
+every test duration, including on test failure. Per-case time includes `setUp`,
+`tearDown` and cleanups. Suite elapsed time also includes class and module
+fixtures and runner overhead. With several workers it is wall-clock time, so it
+can be shorter than the sum of the cases. Discovery is excluded. The JSON contains test IDs and counts, without output or tracebacks.
+
+### Environment and fixture boundaries
 
 The installer suite reads and executes the published download and quick-start
 examples. When moving them, update the source paths in

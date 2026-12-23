@@ -1,15 +1,17 @@
 # Makefile for Basaltwater development tasks
-.PHONY: check check-fast check-ci test test-verbose browser-test panel-dev panel-build panel-typecheck panel-watch panel-check coverage help clean compile dev-check docs-check brand-check package-check artifact-check
+.PHONY: suite-check check check-fast check-ci test test-verbose browser-test panel-dev panel-build panel-typecheck panel-watch panel-check coverage help clean compile dev-check docs-check brand-check package-check artifact-check
 
 SUITE ?=
 TEST ?=
 TEST_ARGS ?=
+JOBS ?= 1
 TIMINGS_JSON ?=
 BROWSER_ARGS ?=
 PANEL_ARGS ?=
 PANEL_TSC = node panel-client/node_modules/typescript/bin/tsc --project panel-client
 TEST_SELECTION = $(foreach suite,$(SUITE),--suite $(suite)) $(TEST)
-FULL_CHECKS = compile docs-check brand-check package-check artifact-check
+RUN_ARGS = --jobs $(JOBS) $(TEST_ARGS)
+FULL_CHECKS = suite-check compile docs-check brand-check package-check artifact-check
 
 # Default target
 help:
@@ -23,6 +25,7 @@ help:
 	@echo "  make test TEST=name    Run specific test file (e.g., TEST=test_scrub_par2)"
 	@echo "  make test SUITE=web    Run a named suite; space-separated suites may be combined"
 	@echo "  make compile           Check all Python files compile"
+	@echo "  make suite-check       Check that every test module belongs to a suite"
 	@echo "  make dev-check         Check selected Python and development modules"
 	@echo "  make docs-check        Check CLI documentation, Markdown links and skill navigation"
 	@echo "  make brand-check       Check generated identity assets are current"
@@ -40,13 +43,14 @@ help:
 	@echo "Examples:"
 	@echo "  make check-fast              # Quick edit/test loop; no wheel build"
 	@echo "  make check-ci                # Run the same checks as branch CI"
-	@echo "  make -j2 check-ci            # Larger allocation: overlap independent checks"
+	@echo "  make -j2 check-ci JOBS=4     # Spare cores: overlap checks and run four test workers"
 	@echo "  make test                    # Concise output, shows summary only"
 	@echo "  make test-verbose            # Full test names and all output"
 	@echo "  make test TEST=test_scrub_par2"
 	@echo "  make test TEST=service_tools/test_storage_ops"
 	@echo '  make test SUITE="web network" TEST_ARGS="--durations 20"'
 	@echo '  make panel-dev PANEL_ARGS="--surface pairing"'
+	@echo "  make test TEST='test_publishing*' JOBS=4"
 	@echo "  make coverage          Run the default suite with branch coverage"
 
 # Full verification with or without coverage. CI does not repeat the suite.
@@ -55,8 +59,8 @@ check: $(FULL_CHECKS) test
 check-ci: $(FULL_CHECKS) coverage
 
 # Use smoke tests by default; explicit selections replace that default.
-check-fast: dev-check compile docs-check package-check
-	@python3 run_tests.py $(if $(strip $(TEST_SELECTION)),$(TEST_SELECTION),--suite smoke) $(TEST_ARGS)
+check-fast: dev-check suite-check compile docs-check package-check
+	@python3 run_tests.py $(if $(strip $(TEST_SELECTION)),$(TEST_SELECTION),--suite smoke) $(RUN_ARGS)
 
 docs-check:
 	@python3 scripts/check_cli_docs.py
@@ -74,7 +78,7 @@ artifact-check:
 
 # Run all tests, or combine explicit modules and domain suites.
 test: dev-check
-	@python3 run_tests.py $(TEST_SELECTION) $(TEST_ARGS)
+	@python3 run_tests.py $(TEST_SELECTION) $(RUN_ARGS)
 
 # Explicit developer-machine qualification. No payload downloads or package
 # installation, and deliberately not a dependency of check/check-ci/coverage.
@@ -98,14 +102,19 @@ panel-check:
 
 # Run the default suite with reproducible branch coverage reporting. The
 # optional dev dependency is intentionally separate from the normal check.
-coverage: dev-check
+coverage: dev-check suite-check
 	python3 -m coverage erase
-	python3 -m coverage run --branch --source=. --omit='tests/*,build/*,dist/*,.venv/*,*/__pycache__/*' run_tests.py --durations 10 $(if $(TIMINGS_JSON),--timings-json "$(TIMINGS_JSON)")
+	python3 -m coverage run run_tests.py --jobs $(JOBS) --durations 10 $(if $(TIMINGS_JSON),--timings-json "$(TIMINGS_JSON)")
+	python3 -m coverage combine --quiet
 	python3 -m coverage report --show-missing
 
 # Run all tests with verbose output
 test-verbose: dev-check
 	@python3 run_tests.py -v $(TEST_SELECTION) $(TEST_ARGS)
+
+# Catch a new test module that no suite selects before a long run.
+suite-check:
+	@python3 scripts/test_inventory.py --suites
 
 # Dependency discovery never installs packages or changes the runtime.
 dev-check:

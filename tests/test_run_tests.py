@@ -251,6 +251,97 @@ class TestRunTestsSuites(unittest.TestCase):
         self.assertNotIn("tests.test_", output)
 
 
+    def test_unknown_suite_points_to_modules_that_cover_the_area(self) -> None:
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr), self.assertRaises(SystemExit) as stopped:
+            run_tests.main(["--suite", "publishing"])
+        self.assertEqual(stopped.exception.code, 2)
+        self.assertRegex(stderr.getvalue(), r"\d+ test modules match '\*publishing\*' in core, web")
+
+    def test_quick_suite_check_rejects_an_unowned_module(self) -> None:
+        for errors, status in (([], 0), (["Unowned test module: tests.test_new"], 1)):
+            output = io.StringIO()
+            with (self.subTest(status=status), patch.object(test_inventory, "selection_errors", return_value=errors),
+                  patch.object(test_inventory, "inventory", side_effect=AssertionError("parsed tests")),
+                  contextlib.redirect_stdout(output), contextlib.redirect_stderr(output)):
+                self.assertEqual(test_inventory.main(["--suites"]), status)
+            self.assertTrue(all(error in output.getvalue() for error in errors))
+            self.assertEqual("TEST_SUITE_PATTERNS" in output.getvalue(), bool(errors))
+
+
+class TestRunTestsWorkers(unittest.TestCase):
+    """Run small fixture modules in real worker processes."""
+
+    def setUp(self) -> None:
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (self.root / "tests").mkdir()
+        for source in ("lib", "tests/expensive_support.py", "tests/__init__.py"):
+            if (run_tests._REPO_ROOT / source).exists():
+                (self.root / source).symlink_to(run_tests._REPO_ROOT / source)
+        # A copy resolves its own location, so it finds these fixtures.
+        (self.root / "run_tests.py").write_bytes((run_tests._REPO_ROOT / "run_tests.py").read_bytes())
+        self.write("good", "    def test_pass(self): pass\n    @unittest.skip('later')\n    def test_skip(self): pass\n")
+        self.write("bad", "    def test_fail(self):\n        print('captured detail')\n        for value in (1, 2):\n"
+                          "            with self.subTest(value=value): self.assertEqual(value, 1)\n")
+
+    def write(self, name: str, body: str) -> None:
+        (self.root / f"tests/test_{name}.py").write_text(f"import os, unittest\nclass Case(unittest.TestCase):\n{body}")
+
+    def run_tests(self, *arguments: str) -> tuple[int, str]:
+        process = subprocess.run([sys.executable, "run_tests.py", *arguments], cwd=self.root, text=True,
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
+        return process.returncode, process.stdout
+
+    @unittest.skipIf(os.name == "nt", "The runner needs POSIX")
+    def test_workers_and_one_process_report_the_same_results(self) -> None:
+        reports = []
+        for jobs in ("1", "2"):
+            status, output = self.run_tests("--jobs", jobs, "--show-output", "--timings-json", str(self.root / jobs))
+            self.assertEqual(status, 1, output)
+            self.assertIn("AssertionError: 2 != 1", output)
+            self.assertIn("captured detail", output)
+            self.assertIn("Tests failed: 1 failures, 0 errors, 1 skipped", output)
+            rerun = output.rpartition("python3 run_tests.py ")[2].split()
+            self.assertEqual(len(rerun), 1)
+            self.assertIn("test_bad.Case.test_fail", rerun[0])
+            self.assertEqual(self.run_tests(*rerun)[0], 1)
+            report = json.loads((self.root / jobs).read_text())
+            reports.append({key: report[key] for key in ("tests_run", "skipped", "failures", "errors", "successful")}
+                           | {"tests": sorted(test["id"].removeprefix("tests.") for test in report["tests"])})
+        self.assertEqual(reports[0], reports[1])
+        status, output = self.run_tests("-j2", "test_g*", "tests/test_good.py", "tests.test_good.Case.test_pass")
+        self.assertEqual(status, 0, output)
+        self.assertIn("2 run, 1 skipped", output)
+
+    @unittest.skipIf(os.name == "nt", "The runner needs POSIX")
+    def test_workers_import_every_module_before_running_tests(self) -> None:
+        # A lazy import under another module's mock would keep the mock.
+        (self.root / "tests/shared_helper.py").write_text("from os.path import join\n")
+        self.write("a_patches", "    def test_patch(self):\n        from unittest.mock import patch\n"
+                                "        with patch('os.path.join', None): import tests.shared_helper\n")
+        (self.root / "tests/test_b_uses.py").write_text(
+            "import unittest\nimport tests.shared_helper as helper\nclass Case(unittest.TestCase):\n"
+            "    def test_real(self): self.assertEqual(helper.join('a', 'b'), 'a/b')\n")
+        (self.root / "tests/test_bad.py").unlink()
+        for jobs in ("1", "2"):
+            status, output = self.run_tests("--jobs", jobs, "test_a_patches", "test_b_uses", "test_good")
+            self.assertEqual(status, 0, output)
+
+    @unittest.skipIf(os.name == "nt", "The runner needs POSIX")
+    def test_a_lost_worker_or_bad_selection_cannot_report_success(self) -> None:
+        self.write("exit", "    def test_exit(self): os._exit(0)\n")
+        status, output = self.run_tests("--jobs", "2")
+        self.assertEqual(status, 2, output)
+        self.assertIn("worker exited early", output)
+        self.assertNotIn("All tests passed", output)
+        for arguments, message in ((["test_absent"], "Could not resolve"), (["absent*"], "No test module matches"),
+                                   (["--verbose"], "cannot be combined"), (["--expensive", "all"], "cannot be combined")):
+            with self.subTest(arguments=arguments):
+                status, output = self.run_tests("--jobs", "2", *arguments)
+                self.assertEqual(status, 2, output)
+                self.assertIn(message, output)
+
+
 class TestRunTestsExpensivePrereqs(unittest.TestCase):
     def test_all_expands_to_known_prereq_categories(self) -> None:
         categories = run_tests._requested_prereq_categories(["all"])

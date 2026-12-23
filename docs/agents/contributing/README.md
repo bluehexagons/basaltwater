@@ -5,6 +5,7 @@ Follow [repository rules](../../../AGENTS.md). For operating machines see
 
 | Change | Guide |
 | --- | --- |
+| Command, setup option, test or panel page | [Files that change together](common-changes.md) |
 | Workflows | [Skills](../agent-skill-maintenance.md) · [Delegation and models](../agent-subagents.md) |
 | CLI, MCP or evidence | [Interface contracts](tool-interface-contracts.md) · [Helpers and validators](quick-reference.md) |
 | Setup and services | [Build and activation](build-architecture.md) · [State and systemd transactions](transaction-safety.md) |
@@ -43,6 +44,8 @@ Exercise local edits with `python3 basaltwater.py` from the root.
 [Check the launcher](troubleshooting.md#different-results-after-a-refresh)
 if `basaltw` still runs an older wheel.
 
-Use `make docs-check` for docs, `make check-fast SUITE=web` for a focused
-web check and `make check-ci` for shared changes or local CI coverage.
-[Suite selection, Windows and browser checks](checks.md)
+Use `make docs-check` for docs and `make check-fast SUITE=web` for a focused
+web check. Focused checks skip other suites, the wheel and brand examples.
+Run `make -j2 check-ci JOBS=4` before pushing to `main` or after a shared
+change. Lower `JOBS` on a small or busy machine.
+[Suite selection, workers, Windows and browser checks](checks.md)

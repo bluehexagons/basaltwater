@@ -10,6 +10,8 @@ Examples:
     ./run_tests.py -v                               # verbose
     ./run_tests.py --suite smoke                    # quick high-value checks
     ./run_tests.py --suite proxmox                  # mocked Proxmox + skipped live test
+    ./run_tests.py --jobs 4                         # full suite in four worker processes
+    ./run_tests.py 'test_publishing*'               # every module matching a pattern
     ./run_tests.py test_proxmox_manage              # one test module
     ./run_tests.py tests.test_proxmox_manage.TestHealthCheck   # one class
     ./run_tests.py --durations 20                   # show slowest tests
@@ -22,17 +24,19 @@ Examples:
         tests.test_proxmox_live                     # run a real Proxmox guest round-trip
     ./run_tests.py --expensive all                  # run everything including expensive
 
-Selectors are matched case-insensitively against test module file names; you
-can also pass a fully-qualified ``tests.module.Class.method`` selector and it
-will be loaded directly.
+Selectors are matched case-insensitively against test module file names. They
+can contain ``*``, ``?`` and ``[...]``. A fully-qualified
+``tests.module.Class.method`` selector is loaded directly.
 """
 
 from __future__ import annotations
 
 import argparse
 from collections import deque
+from fnmatch import fnmatchcase
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -317,8 +321,15 @@ def _build_parser() -> argparse.ArgumentParser:
         nargs="*",
         help=(
             "Optional test selectors: file stems (test_proxmox_manage), "
-            "module dotted paths (tests.test_proxmox_manage), or fully "
-            "qualified test ids."
+            "patterns ('test_proxmox_*'), module dotted paths "
+            "(tests.test_proxmox_manage), or fully qualified test ids."
+        ),
+    )
+    parser.add_argument(
+        "-j", "--jobs", type=int, default=1, metavar="N",
+        help=(
+            "Run test modules in N worker processes (1-32, default 1). "
+            "Leave room for other work on the machine."
         ),
     )
     parser.add_argument(
@@ -343,7 +354,6 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--suite",
         action="append",
-        choices=sorted(TEST_SUITES),
         metavar="SUITE",
         default=[],
         help=(
@@ -481,6 +491,42 @@ def _check_live_proxmox_prereqs() -> list[str]:
     from tests.test_proxmox_live import check_live_proxmox_prereqs
 
     return check_live_proxmox_prereqs()
+
+
+def _test_modules() -> list[str]:
+    """Return every test module's dotted name without importing it."""
+    return [".".join(path.relative_to(_REPO_ROOT).with_suffix("").parts)
+            for path in sorted((_REPO_ROOT / "tests").rglob("test_*.py")) if path.is_file()]
+
+
+def _unknown_suite_message(name: str) -> str:
+    """Point from a guessed area to the modules that cover it."""
+    message = f"unknown suite {name!r} (choose from {', '.join(sorted(TEST_SUITES))})"
+    word = name.casefold()
+    matches = [module for module in _test_modules() if word and word in module.casefold()]
+    if matches:
+        owners = sorted(suite for suite in TEST_SUITE_PATTERNS if set(matches) & set(TEST_SUITES[suite]))
+        message += (f". {len(matches)} test modules match '*{name}*' "
+                    f"in {', '.join(owners) or 'no suite'}. Select them with TEST='*{name}*' in make "
+                    f"or '*{name}*' here")
+    return message
+
+
+def _expand_selectors(selectors: list[str]) -> list[str]:
+    """Replace each pattern with the test modules it matches."""
+    expanded: list[str] = []
+    for selector in selectors:
+        if not any(character in selector for character in "*?["):
+            expanded.append(selector)
+            continue
+        pattern = re.sub(r"\.py$", "", selector, flags=re.IGNORECASE).replace("/", ".").replace("\\", ".").casefold()
+        matches = [module for module in _test_modules()
+                   if fnmatchcase(module.casefold(), pattern)
+                   or fnmatchcase(module.rpartition(".")[2].casefold(), pattern)]
+        if not matches:
+            raise RuntimeError(f"No test module matches {selector!r}")
+        expanded.extend(matches)
+    return list(dict.fromkeys(expanded))
 
 
 def _resolve_selector(loader: unittest.TestLoader, selector: str):
@@ -709,10 +755,114 @@ class _TestOutput(TextIOBase):
             return notice + next(chunks, "")[self._head_offset:] + "".join(chunks)
 
 
+def _failed_selectors(result: unittest.TestResult) -> list[str]:
+    """Name failed tests in the form this runner accepts."""
+    selectors = []
+    for entry in [*result.failures, *result.errors]:
+        test = entry[0] if isinstance(entry, tuple) else entry
+        name = test if isinstance(test, str) else test.id()
+        if name.startswith("unittest.loader."):
+            continue
+        # Class fixtures read "setUpClass (module.Class)" and subtests "test.id (values)".
+        if fixture := re.fullmatch(r"(?:setUp|tearDown)(?:Class|Module) \((.+)\)", name):
+            name = fixture[1]
+        selectors.append(name.partition(" ")[0])
+    return list(dict.fromkeys(selectors))
+
+
+def _run_captured(suite: unittest.TestSuite, show_output: bool) -> tuple[TimedTextTestResult, str, str]:
+    """Return the result, its failure report and any requested test output."""
+    # A character bound also bounds Unicode storage (at most four bytes
+    # per character); no temporary filesystem or warm cache is required.
+    test_output = _TestOutput(256 * 1024 if show_output else 0)
+    result_output = StringIO()
+    old_stdout, old_stderr = sys.stdout, sys.stderr
+    sys.stdout = test_output
+    sys.stderr = test_output
+    try:
+        runner = unittest.TextTestRunner(stream=result_output, verbosity=0, resultclass=TimedTextTestResult)
+        result = runner.run(suite)
+    finally:
+        sys.stdout = old_stdout
+        sys.stderr = old_stderr
+    if result.wasSuccessful():
+        return result, "", ""
+    return result, result_output.getvalue(), test_output.getvalue()
+
+
+def _print_failures(report: str, captured: str) -> None:
+    sys.stdout.write(report)
+    if captured:
+        sys.stdout.write("\nCaptured test output:\n")
+        sys.stdout.write(redact_diagnostic_text(captured))
+
+
+# Workers inherit these when they fork. Results return as plain data, so
+# failed tests travel as their ids.
+_WORKER_SUITES: list[unittest.TestSuite] = []
+_RESULT_LISTS = ("skipped", "failures", "errors", "expectedFailures", "unexpectedSuccesses")
+
+
+def _suites_by_module(suite: unittest.TestSuite) -> list[unittest.TestSuite]:
+    """Split a loaded suite without separating tests that share fixtures."""
+    modules: dict[str, unittest.TestSuite] = {}
+    for test in _iter_test_cases(suite):
+        modules.setdefault(type(test).__module__, unittest.TestSuite()).addTest(test)
+    return list(modules.values())
+
+
+def _run_worker_suite(index: int, show_output: bool) -> dict:
+    result, report, captured = _run_captured(_WORKER_SUITES[index], show_output)
+    # Workers inherit an active measurement but skip the exit hook that saves it.
+    if (module := sys.modules.get("coverage")) and (measurement := module.Coverage.current()):
+        measurement.save()
+    lists = {name: [(entry[0] if isinstance(entry, tuple) else entry).id() for entry in getattr(result, name)]
+             for name in _RESULT_LISTS}
+    return {"tests_run": result.testsRun, "durations": result.test_durations, "lists": lists,
+            "report": report, "captured": captured}
+
+
+def _run_parallel(suite: unittest.TestSuite, jobs: int, show_output: bool) -> TimedTextTestResult:
+    """Run modules from one queue and report each failure as its module ends."""
+    from concurrent.futures import ProcessPoolExecutor, as_completed
+    from concurrent.futures.process import BrokenProcessPool
+    import multiprocessing
+
+    total = TimedTextTestResult(StringIO(), True, 0)
+    started = time.perf_counter()
+    _WORKER_SUITES[:] = _suites_by_module(suite)
+    # Every test module is already imported, as in a run with one process.
+    # Importing them between tests could bind another module's active mocks.
+    executor = ProcessPoolExecutor(min(jobs, len(_WORKER_SUITES)), mp_context=multiprocessing.get_context("fork"))
+    try:
+        futures = [executor.submit(_run_worker_suite, index, show_output) for index in range(len(_WORKER_SUITES))]
+        for future in as_completed(futures):
+            try:
+                outcome = future.result()
+            except BrokenProcessPool as exc:
+                raise RuntimeError("A test worker exited early. Rerun with --jobs 1 to find the module") from exc
+            total.testsRun += outcome["tests_run"]
+            total.test_durations.extend(outcome["durations"])
+            for name, ids in outcome["lists"].items():
+                getattr(total, name).extend(ids)
+            _print_failures(outcome["report"], outcome["captured"])
+    finally:
+        executor.shutdown(wait=True, cancel_futures=True)
+    total.total_duration = time.perf_counter() - started
+    return total
+
+
 def main(argv: list[str] | None = None) -> int:
     enable_cached_argparse_gettext()
     parser = _build_parser()
     args = parser.parse_args(argv)
+    for name in args.suite:
+        if name not in TEST_SUITES:
+            parser.error(_unknown_suite_message(name))
+    if not 1 <= args.jobs <= 32:
+        parser.error("--jobs must be between 1 and 32")
+    if args.jobs > 1 and (args.verbose or args.expensive):
+        parser.error("--jobs cannot be combined with --verbose or --expensive")
 
     if args.list_suites:
         return _list_suites()
@@ -745,7 +895,7 @@ def main(argv: list[str] | None = None) -> int:
 
     loader = unittest.TestLoader()
     try:
-        suite = _build_suite(loader, args.selectors, args.suite)
+        suite = _build_suite(loader, _expand_selectors(args.selectors), args.suite)
     except RuntimeError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
@@ -757,29 +907,15 @@ def main(argv: list[str] | None = None) -> int:
     if args.verbose:
         runner = unittest.TextTestRunner(verbosity=2, resultclass=TimedTextTestResult)
         result = runner.run(suite)
-    else:
-        # A character bound also bounds Unicode storage (at most four bytes
-        # per character); no temporary filesystem or warm cache is required.
-        test_output = _TestOutput(256 * 1024 if args.show_output else 0)
-        result_output = StringIO()
-        old_stdout, old_stderr = sys.stdout, sys.stderr
-        sys.stdout = test_output
-        sys.stderr = test_output
+    elif args.jobs > 1:
         try:
-            runner = unittest.TextTestRunner(
-                stream=result_output,
-                verbosity=0,
-                resultclass=TimedTextTestResult,
-            )
-            result = runner.run(suite)
-        finally:
-            sys.stdout = old_stdout
-            sys.stderr = old_stderr
-        if not result.wasSuccessful():
-            sys.stdout.write(result_output.getvalue())
-            if args.show_output and test_output.getvalue():
-                sys.stdout.write("\nCaptured test output:\n")
-                sys.stdout.write(redact_diagnostic_text(test_output.getvalue()))
+            result = _run_parallel(suite, args.jobs, args.show_output)
+        except RuntimeError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 2
+    else:
+        result, report, captured = _run_captured(suite, args.show_output)
+        _print_failures(report, captured)
 
     _print_durations(result, args.durations)
     if timings_path is not None:
@@ -802,6 +938,10 @@ def main(argv: list[str] | None = None) -> int:
         f"✗ Tests failed: {len(result.failures)} failures, "
         f"{len(result.errors)} errors, {skipped} skipped"
     )
+    if failed := _failed_selectors(result):
+        shown = failed[:5]
+        label = "Rerun" if len(failed) == len(shown) else f"Rerun the first {len(shown)} of {len(failed)}"
+        print(f"{label}: python3 run_tests.py {' '.join(shown)}")
     return 1
 
 

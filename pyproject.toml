@@ -26,6 +26,13 @@ basaltw-media = "lib.media_cli:main"
 basaltw-edit = "lib.edit_cli:main"
 basaltw-storage = "lib.managed_storage:main"
 
+[tool.coverage.run]
+branch = true
+source = ["."]
+omit = ["tests/*", "build/*", "dist/*", ".venv/*", "*/__pycache__/*"]
+# Each test worker saves its own file. The coverage target combines them.
+parallel = true
+
 [tool.setuptools]
 py-modules = ["basaltwater", "remote_setup"]
 

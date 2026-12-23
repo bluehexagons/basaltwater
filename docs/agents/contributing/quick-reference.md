@@ -44,6 +44,9 @@ Use the helper for the operation, not a generic container check.
 
 ## Setup composition
 
+[Add an option or step](common-changes.md#add-a-setup-option-or-step) lists
+the files that change together.
+
 `PluginDefinition` registrations in `plugins/` select setup steps. Composition
 plugins own `step_builder` functions; capability plugins supply shared
 extensions or custom steps. Extend the owning plugin path rather than adding a

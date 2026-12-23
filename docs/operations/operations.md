@@ -232,6 +232,7 @@ full run without coverage. Live and external-network tests stay opt-in.
 python3 -m unittest discover -s tests
 ./run_tests.py
 ./run_tests.py --suite smoke
+./run_tests.py --jobs 4
 ./run_tests.py --list-suites
 ./run_tests.py --list-categories
 ./run_tests.py --durations 20

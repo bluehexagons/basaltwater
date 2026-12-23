@@ -96,12 +96,21 @@ def inventory(
     }
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--json", action="store_true", help="Include per-module structure and candidate cost sites")
-    args = parser.parse_args()
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument("--json", action="store_true", help="Include per-module structure and candidate cost sites")
+    output.add_argument("--suites", action="store_true", help="Only check suite ownership, without parsing tests")
+    args = parser.parse_args(argv)
     from run_tests import TEST_SUITE_PATTERNS, TEST_SUITES
 
+    if args.suites:
+        errors = selection_errors(ROOT, TEST_SUITE_PATTERNS, TEST_SUITES)
+        for error in errors:
+            print(error, file=sys.stderr)
+        print("Update TEST_SUITE_PATTERNS in run_tests.py" if errors else "Test suite check passed",
+              file=sys.stderr if errors else sys.stdout)
+        return int(bool(errors))
     report = inventory(ROOT, TEST_SUITE_PATTERNS, TEST_SUITES)
     if args.json:
         print(json.dumps(report, indent=2))

@@ -102,10 +102,13 @@ the full suite. `make check` remains available for full verification without
 coverage, and `make coverage` produces a standalone full-suite report. Fast
 selections do not narrow `check-ci` or `coverage`.
 On a larger allocation, `make -j2 check-ci` overlaps independent static/artifact
-checks with the single serial coverage run. Plain `make check-ci` stays serial.
+checks with the coverage run. Plain `make check-ci` stays serial. Local runs
+can add [test workers](checks.md#use-several-workers) with `JOBS`. Each worker
+writes its own coverage data and the target combines it. The settings
+are in `pyproject.toml`. CI keeps one test process.
 The Debian wrapper exposes `--check-jobs 1|2` (default `1`); hosted full and
 release checks select `2`, while Node compatibility stays at `1`. This is a
-native Make job limit within one invocation, not automatic test workers or
+native Make job limit within one invocation. It sets neither test workers nor
 shared admission across invocations. The operator/outer runner owns the
 allocation and concurrent runs. Use serial checks on constrained machines;
 full validation is separate from the 1 GiB basic-development workload.
