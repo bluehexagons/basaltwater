@@ -90,6 +90,7 @@ class TestAgentEnvironment(unittest.TestCase):
 
         with (
             patch.object(agent_workspace, "_repository_root", return_value=self.directory),
+            patch.object(agent_workspace, "_effective_home", return_value=self.directory),
             patch.object(agent_environment.subprocess, "run", side_effect=AssertionError("Unexpected process")),
             patch("lib.publishing_auth.credential_paths", side_effect=AssertionError("Authentication inspection")),
         ):

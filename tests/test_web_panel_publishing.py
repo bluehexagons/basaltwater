@@ -25,7 +25,7 @@ from common.service_tools import web_panel_publishing as view
 from common.service_tools import web_panel_publishing_git as git_projects
 from common.service_tools import web_panel_publishing_github as github_projects
 from common.service_tools.web_panel_features import PanelFeatures
-from lib.publishing import project_revision, upload_identity
+from lib.publishing import Publishing, project_revision, upload_identity
 from lib.publishing_archive import complete_archive
 from lib.publishing_artifacts import complete_record
 from lib.publishing_auth import PublishingAuth, credential_paths
@@ -50,6 +50,8 @@ class PublishingPanelTests(unittest.TestCase):
 
     def setUp(self):
         fixtures.PublishingTests.setUp(self)
+        # A real worker is a detached process that outlives the test and its folder.
+        self.enterContext(patch.object(Publishing, "start_worker"))
         self.enterContext(patch("lib.publishing_github._github_token", side_effect=ReleaseImportError("Fixture is signed out")))
         self.enterContext(patch("lib.publishing_preparation.release_provenance", return_value={}))
         self.state = panel.WebPanelState({"host": "vm.example.test", "username": "operator", "system_type": "agent_vm",

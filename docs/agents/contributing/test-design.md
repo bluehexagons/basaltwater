@@ -9,6 +9,13 @@ user's UID, model ownership of its temporary files consistently while retaining
 the permission and file-type checks being tested.
 Mock user-runtime locks in setup/refresh tests that do not exercise locking;
 use a temporary file descriptor when refresh needs an exec handoff.
+`run_tests.py` gives each run a private home, clears variables that lead back to
+the account's settings or logins and moves operation locks out of the shared
+directory. It restores the environment after every test and deletes the home at
+the end. `--expensive` runs keep the real account for its saved hosts and keys.
+`python3 -m unittest` has no private home, so prefer the runner. Account lookups
+through `pwd` still find the real home and need a mock. Mock the start of any
+detached process: it outlives the test and can recreate a deleted folder.
 Set required fixture directory modes explicitly rather than relying on the
 runner's umask. An unsafe ancestor can otherwise prevent a negative test from
 reaching the file or failure it intends to exercise.

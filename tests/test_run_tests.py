@@ -328,6 +328,34 @@ class TestRunTestsWorkers(unittest.TestCase):
             self.assertEqual(status, 0, output)
 
     @unittest.skipIf(os.name == "nt", "The runner needs POSIX")
+    def test_a_run_cannot_reach_the_account_that_starts_it(self) -> None:
+        account = self.root / "account"
+        account.mkdir()
+        self.write("account", """\
+    def test_1_changes(self):
+        from lib import concurrency, workspace
+        self.assertEqual(workspace.get_workspace_dir(), os.path.expanduser("~/.config/basaltwater"))
+        for name in ("GH_CONFIG_DIR", "GH_TOKEN", "XDG_STATE_HOME"): self.assertNotIn(name, os.environ)
+        workspace.ensure_workspace_dir()
+        workspace.set_workspace_dir("/fixture")
+        if os.getuid():  # Root shares one fixed lock directory with its services.
+            path = concurrency.resource_lock_path("fixture", "resource")
+            self.assertTrue(path.startswith(os.path.dirname(os.path.expanduser("~")) + "/"), path)
+        with open(os.environ["FIXTURE_REPORT"], "a") as report: print(os.path.expanduser("~"), file=report)
+    def test_2_starts_clean(self): self.assertNotIn("BASALTWATER_WORKSPACE", os.environ)
+""")
+        report = self.root / "homes"
+        with patch.dict(os.environ, {"HOME": str(account), "FIXTURE_REPORT": str(report), "GH_TOKEN": "fixture", **{
+                name: str(account / name) for name in ("BASALTWATER_WORKSPACE", "GH_CONFIG_DIR", "XDG_STATE_HOME")}}):
+            for jobs in ("1", "2"):
+                status, output = self.run_tests("--jobs", jobs, "test_account", "test_good")
+                self.assertEqual(status, 0, output)
+        self.assertEqual(list(account.iterdir()), [])
+        homes = report.read_text().splitlines()
+        self.assertEqual(len(set(homes)), 2)
+        self.assertFalse(any(Path(home).parent.exists() for home in homes))
+
+    @unittest.skipIf(os.name == "nt", "The runner needs POSIX")
     def test_a_lost_worker_or_bad_selection_cannot_report_success(self) -> None:
         self.write("exit", "    def test_exit(self): os._exit(0)\n")
         status, output = self.run_tests("--jobs", "2")

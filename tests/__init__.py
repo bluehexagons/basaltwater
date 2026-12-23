@@ -26,11 +26,14 @@ if os.name == "posix":
 
     @wraps(_run_test_case)
     def _run_with_host_fixture(self, *args, **kwargs):
-        if type(self).__module__.rsplit(".", 1)[-1] not in _host_fixture_modules:
-            return _run_test_case(self, *args, **kwargs)
-        # Context-managed patches survive another fixture's patch.stopall(),
-        # and always restore the real boundary when the individual test exits.
-        with patch.object(managed_storage, "operation_guard", lambda *a, **k: nullcontext()):
-            return _run_test_case(self, *args, **kwargs)
+        # Commands save the chosen workspace in the environment. Restore it so
+        # that a later test cannot write to an earlier test's folder.
+        with patch.dict(os.environ):
+            if type(self).__module__.rsplit(".", 1)[-1] not in _host_fixture_modules:
+                return _run_test_case(self, *args, **kwargs)
+            # Context-managed patches survive another fixture's patch.stopall(),
+            # and always restore the real boundary when the individual test exits.
+            with patch.object(managed_storage, "operation_guard", lambda *a, **k: nullcontext()):
+                return _run_test_case(self, *args, **kwargs)
 
     unittest.TestCase.run = _run_with_host_fixture

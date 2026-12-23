@@ -33,16 +33,20 @@ from __future__ import annotations
 
 import argparse
 from collections import deque
+from contextlib import contextmanager, nullcontext
 from fnmatch import fnmatchcase
 import json
 import os
 import re
 import sys
+import tempfile
 import threading
 import time
 import unittest
 from io import StringIO, TextIOBase
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 # Make `tests/` importable when running from the repo root.
 _REPO_ROOT = Path(__file__).resolve().parent
@@ -755,6 +759,28 @@ class _TestOutput(TextIOBase):
             return notice + next(chunks, "")[self._head_offset:] + "".join(chunks)
 
 
+# These lead back to the account's settings and logins even when HOME changes.
+_ACCOUNT_VARIABLES = ("BASALTWATER_WORKSPACE", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "GEMINI_HOME", "GH_CONFIG_DIR",
+                      "GH_TOKEN", "GITHUB_TOKEN", "NVM_DIR", "T3CODE_HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME",
+                      "XDG_DATA_HOME", "XDG_STATE_HOME")
+
+
+@contextmanager
+def _private_account():
+    """Give the run its own home and locks, and remove both when it ends."""
+    with tempfile.TemporaryDirectory(prefix="basaltwater-tests-", ignore_cleanup_errors=True) as root:
+        home = Path(root) / "home"
+        home.mkdir(mode=0o700)
+        # Git refuses a checkout owned by another account, as in the CI container.
+        (home / ".gitconfig").write_text(f"[safe]\n\tdirectory = {json.dumps(str(_REPO_ROOT), ensure_ascii=False)}\n", encoding="utf-8")
+        # Only locks move. Some tests need the ownership and mode of the system's temporary folder.
+        with patch.dict(os.environ, {"HOME": str(home)}), \
+                patch("lib.concurrency.tempfile", SimpleNamespace(gettempdir=lambda: root)):
+            for name in _ACCOUNT_VARIABLES:
+                os.environ.pop(name, None)
+            yield
+
+
 def _failed_selectors(result: unittest.TestResult) -> list[str]:
     """Name failed tests in the form this runner accepts."""
     selectors = []
@@ -852,6 +878,32 @@ def _run_parallel(suite: unittest.TestSuite, jobs: int, show_output: bool) -> Ti
     return total
 
 
+def _run_selected(args: argparse.Namespace) -> TimedTextTestResult | int:
+    """Load and run the selection. An exit status means that no result exists."""
+    loader = unittest.TestLoader()
+    try:
+        suite = _build_suite(loader, _expand_selectors(args.selectors), args.suite)
+    except RuntimeError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
+
+    if suite.countTestCases() == 0:
+        print("Error: No tests selected", file=sys.stderr)
+        return 2
+
+    if args.verbose:
+        return unittest.TextTestRunner(verbosity=2, resultclass=TimedTextTestResult).run(suite)
+    if args.jobs > 1:
+        try:
+            return _run_parallel(suite, args.jobs, args.show_output)
+        except RuntimeError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 2
+    result, report, captured = _run_captured(suite, args.show_output)
+    _print_failures(report, captured)
+    return result
+
+
 def main(argv: list[str] | None = None) -> int:
     enable_cached_argparse_gettext()
     parser = _build_parser()
@@ -893,29 +945,11 @@ def main(argv: list[str] | None = None) -> int:
 
     os.chdir(_REPO_ROOT)
 
-    loader = unittest.TestLoader()
-    try:
-        suite = _build_suite(loader, _expand_selectors(args.selectors), args.suite)
-    except RuntimeError as exc:
-        print(f"Error: {exc}", file=sys.stderr)
-        return 2
-
-    if suite.countTestCases() == 0:
-        print("Error: No tests selected", file=sys.stderr)
-        return 2
-
-    if args.verbose:
-        runner = unittest.TextTestRunner(verbosity=2, resultclass=TimedTextTestResult)
-        result = runner.run(suite)
-    elif args.jobs > 1:
-        try:
-            result = _run_parallel(suite, args.jobs, args.show_output)
-        except RuntimeError as exc:
-            print(f"Error: {exc}", file=sys.stderr)
-            return 2
-    else:
-        result, report, captured = _run_captured(suite, args.show_output)
-        _print_failures(report, captured)
+    # Live tests need the account's saved hosts and keys.
+    with nullcontext() if args.expensive else _private_account():
+        result = _run_selected(args)
+    if isinstance(result, int):
+        return result
 
     _print_durations(result, args.durations)
     if timings_path is not None:

@@ -374,6 +374,10 @@ def _smoke_installed_wheel(
     environment.pop("PYTHONHOME", None)
     if sys.platform == "linux":
         environment["TMPDIR"] = str(work_dir)
+        # The installed CLI saves evidence bundles in the home of its account.
+        environment.pop("BASALTWATER_WORKSPACE", None)
+        environment["HOME"] = str(work_dir / "home")
+        (work_dir / "home").mkdir(mode=0o700)
     _run_quietly(
         [str(pip), "install", "--no-deps", str(wheel)],
         cwd=work_dir,
