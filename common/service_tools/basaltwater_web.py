@@ -37,6 +37,7 @@ if SOURCE_ROOT not in sys.path:
 
 from common.service_tools import godot_web_publish, static_web_publish
 from lib.atomic_io import read_json_file
+from lib.cli_parser import FastArgumentParser
 from lib.local_http import (
     has_corp_isolation_headers,
     http_status_is_healthy,
@@ -136,7 +137,7 @@ def _serialized_mutation(function):
 
 @lru_cache(maxsize=2)
 def _cached_parser(prog: str) -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+    parser = FastArgumentParser(
         prog=prog,
         description="Manage the basaltwater HTTPS publishing gateway",
     )

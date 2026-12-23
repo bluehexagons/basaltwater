@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import argparse
-from collections.abc import Callable
+from collections.abc import Callable, Iterator, Sequence
+from difflib import get_close_matches
 from functools import lru_cache
 import gettext
 import os
+import sys
 from typing import Any
 
 
@@ -60,8 +62,69 @@ def enable_cached_argparse_gettext() -> None:
     argparse._ = cached  # type: ignore[attr-defined]
 
 
+def _subcommands(parser: argparse.ArgumentParser) -> dict[str, Any]:
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            return action.choices
+    return {}
+
+
+def _nested_commands(parser: argparse.ArgumentParser) -> Iterator[tuple[str, str]]:
+    """Yield names and full commands breadth-first. Loads deferred parsers."""
+    level = [parser]
+    while level:
+        following = []
+        for owner in level:
+            for name, child in _subcommands(owner).items():
+                if child.prog.rpartition(" ")[2] == name:  # Aliases share the parser.
+                    yield name, child.prog
+                    following.append(child)
+        level = following
+
+
+def _command_hint(parser: argparse.ArgumentParser, value: object) -> str:
+    """Suggest a nearby spelling, or the same command under another group."""
+    word = str(value)
+    names = _subcommands(parser)
+    found = [f"{parser.prog} {name}" for name in get_close_matches(word, names, n=2, cutoff=0.75)]
+    try:
+        found += [prog for name, prog in _nested_commands(parser) if name.rstrip("s") == word.rstrip("s")]
+    except (ImportError, RuntimeError):
+        pass  # An optional command group may be unavailable on this platform.
+    found = list(dict.fromkeys(found))
+    more = f" and {len(found) - 6} more" if len(found) > 6 else ""
+    return f"\nSimilar commands: {', '.join(found[:6])}{more}" if found else ""
+
+
+def _selected_command(parser: argparse.ArgumentParser, words: Sequence[str]) -> argparse.ArgumentParser:
+    for word in words:
+        if word == "--":
+            break
+        if word in _subcommands(parser):
+            parser = _subcommands(parser)[word]
+    return parser
+
+
+def _option_hint(command: argparse.ArgumentParser, extra: Sequence[str]) -> str:
+    options = command._option_string_actions
+    hints = []
+    for word in extra:
+        name = word.partition("=")[0]
+        if not name.startswith("--"):
+            continue
+        if name in options:
+            hints.append(f"Place {name} after '{command.prog}'")
+        elif close := get_close_matches(name, options, n=2, cutoff=0.8):
+            hints.append(f"Similar options: {', '.join(close)}")
+    return "".join(f"\n{hint}" for hint in dict.fromkeys(hints))
+
+
 class FastArgumentParser(argparse.ArgumentParser):
-    """Avoid instantiating a terminal-probing formatter on every add_argument check."""
+    """Skip terminal probes while building parsers and explain mistyped commands.
+
+    Errors name the command that rejected the input. Suggestions run only
+    after parsing fails, so they add nothing to a valid command.
+    """
 
     _checking_argument = False
 
@@ -71,6 +134,25 @@ class FastArgumentParser(argparse.ArgumentParser):
             return super().add_argument(*args, **kwargs)
         finally:
             self._checking_argument = False
+
+    def parse_args(self, args: Any = None, namespace: Any = None) -> Any:
+        words = list(sys.argv[1:] if args is None else args)
+        parsed, extra = self.parse_known_args(words, namespace)
+        if extra:
+            command = _selected_command(self, words)
+            message = f"unrecognized arguments: {' '.join(extra)}{_option_hint(command, extra)}"
+            if not self.exit_on_error:
+                raise argparse.ArgumentError(None, message)
+            command.error(message)
+        return parsed
+
+    def _check_value(self, action: argparse.Action, value: Any) -> None:
+        try:
+            super()._check_value(action, value)
+        except argparse.ArgumentError as exc:
+            if isinstance(action, argparse._SubParsersAction):
+                exc.message += _command_hint(self, value)
+            raise
 
     def _get_formatter(self, *args: Any, **kwargs: Any) -> argparse.HelpFormatter:
         if (

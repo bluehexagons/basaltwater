@@ -251,6 +251,51 @@ class CliDocumentationTests(unittest.TestCase):
                 self.assertEqual(argparse._("options"), "[fr_FR.UTF-8:options]")
             self.assertEqual(calls, [("en_US.UTF-8", "options"), ("fr_FR.UTF-8", "options")])
 
+    def test_usage_errors_point_to_the_intended_command_or_option(self) -> None:
+        from lib.cli_parser import FastArgumentParser, LazySubParsersAction
+
+        parser = FastArgumentParser(prog="demo")
+        parser.add_argument("--workspace")
+        commands = parser.add_subparsers(dest="command", action=LazySubParsersAction)
+
+        def load_agent(proxy) -> None:
+            nested = proxy.add_parser("agent").add_subparsers(dest="agent_command")
+            doctor = nested.add_parser("doctor", aliases=["check"])
+            doctor.add_argument("--capability")
+            doctor.add_argument("--json", action="store_true")
+            nested.add_parser("tasks")
+
+        def load_missing(proxy) -> None:
+            raise ImportError("optional group")
+
+        commands.add_parser("agent", _loader=load_agent)
+        commands.add_parser("list")
+        for arguments, prog, expected in (
+            (["doctor"], "demo", "Similar commands: demo agent doctor"),
+            (["task"], "demo", "Similar commands: demo agent tasks"),
+            (["agent", "task"], "demo agent", "Similar commands: demo agent tasks"),
+            (["agent", "doctor", "--capabilty", "host"], "demo agent doctor", "Similar options: --capability"),
+            (["agent", "--json", "doctor"], "demo agent doctor", "Place --json after 'demo agent doctor'"),
+            (["--workspace", "x", "agent", "tasks", "--unrelated"], "demo agent tasks", None),
+            (["unrelated"], "demo", None),
+        ):
+            with self.subTest(arguments=arguments), patch("sys.stderr", new_callable=StringIO) as stderr:
+                with self.assertRaises(SystemExit) as stopped:
+                    parser.parse_args(arguments)
+                self.assertEqual(stopped.exception.code, 2)
+                message = stderr.getvalue()
+                self.assertIn(f"\n{prog}: error: ", message)
+                if expected is None:
+                    self.assertNotRegex(message, "Similar|Place")
+                else:
+                    self.assertEqual(message.splitlines()[-1], expected)
+        # A group that cannot load must not hide the original usage error.
+        commands.add_parser("optional", _loader=load_missing)
+        with patch("sys.stderr", new_callable=StringIO) as stderr, self.assertRaises(SystemExit):
+            parser.parse_args(["lists"])
+        self.assertIn("invalid choice: 'lists'", stderr.getvalue())
+        self.assertIn("Similar commands: demo list", stderr.getvalue())
+
     def test_local_timezone_prefers_localtime_symlink_before_timedatectl(self) -> None:
         from lib import system_utils
 
