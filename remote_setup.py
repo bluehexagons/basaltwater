@@ -41,6 +41,7 @@ from lib.storage_routines import validate_configured_storage_specs
 from lib.validation import (
     validate_agent_repositories,
     validate_agent_git_settings,
+    validate_blender_profile,
     validate_browser_automation_settings,
     validate_web_interface_settings,
     validate_gogs_settings,
@@ -507,6 +508,7 @@ def config_from_remote_args(
     config = SetupConfig.from_args(args, system_type)
     config.machine_type = resolve_machine_type(config.machine_type)
     validate_kiosk_settings(config)
+    validate_blender_profile(config)
     validate_agent_repositories(config.agent_repos)
     validate_agent_git_settings(config)
     validate_browser_automation_settings(config)

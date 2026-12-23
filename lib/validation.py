@@ -2797,6 +2797,18 @@ def validate_hosted_flags(config: Any) -> None:
             raise ValueError("--image-storage requires --machine vm")
 
 
+def validate_blender_profile(config: Any) -> None:
+    """Refuse Blender on profiles whose setup plan does not install it.
+
+    This runs on the merged setup, so --no-blender can clear a saved selection.
+    """
+    if config.install_blender and config.system_type in {"server_proxmox", "server_wsl"}:
+        raise ValueError(
+            f"--blender is not available with the {config.system_type} profile. Use a Debian workstation or "
+            "server, CachyOS or native Windows. Pass --no-blender to clear a saved selection."
+        )
+
+
 def validate_rdp_settings(config: Any) -> None:
     """Validate credentials and network policy required for xRDP.
 

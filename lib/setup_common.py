@@ -64,6 +64,7 @@ from lib.validation import (
     validate_git_author_name,
     validate_browser_automation_settings,
     validate_antistatic_settings,
+    validate_blender_profile,
     validate_deploy_specs,
     validate_deploy_git_url,
     validate_gogs_settings,
@@ -1520,6 +1521,7 @@ def prepare_validated_runtime_config(
         validate_build_setup_selection(config)
     runtime_config = prepare_runtime_config(config, workspace)
     validate_timezone_name(runtime_config.timezone)
+    validate_blender_profile(runtime_config)
     validate_apt_packages(runtime_config.apt_packages)
     validate_agent_repositories(runtime_config.agent_repos)
     validate_agent_git_settings(runtime_config)

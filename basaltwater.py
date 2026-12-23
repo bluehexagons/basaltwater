@@ -194,6 +194,7 @@ _LAZY_IMPORTS: dict[str, tuple[str, str | None]] = {
     "validate_apt_packages": ("lib.validation", "validate_apt_packages"),
     "validate_agent_repositories": ("lib.validation", "validate_agent_repositories"),
     "validate_antistatic_settings": ("lib.validation", "validate_antistatic_settings"),
+    "validate_blender_profile": ("lib.validation", "validate_blender_profile"),
     "validate_deploy_specs": ("lib.validation", "validate_deploy_specs"),
     "validate_gogs_settings": ("lib.validation", "validate_gogs_settings"),
     "validate_hosted_flags": ("lib.validation", "validate_hosted_flags"),
@@ -2123,6 +2124,7 @@ def _prepare_runtime_config_for_cli(config: SetupConfig, *, recovering_build_set
         "_apply_hosted_proxmox_defaults", "prepare_runtime_config",
         "require_no_pending_build_setup", "validate_agent_repositories",
         "validate_antistatic_settings", "validate_apt_packages",
+        "validate_blender_profile",
         "validate_configured_storage_specs", "validate_deploy_specs",
         "validate_gogs_settings", "validate_hosted_flags",
         "validate_homebox_settings", "validate_kiosk_settings",
@@ -2150,6 +2152,7 @@ def _prepare_runtime_config_for_cli(config: SetupConfig, *, recovering_build_set
         validate_build_setup_selection(config)
     runtime_config = prepare_runtime_config(config)
     validate_timezone_name(runtime_config.timezone)
+    validate_blender_profile(runtime_config)
     validate_apt_packages(runtime_config.apt_packages)
     validate_agent_repositories(runtime_config.agent_repos)
     validate_notification_args(runtime_config.notify_specs)

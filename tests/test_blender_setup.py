@@ -18,6 +18,7 @@ from unittest.mock import patch
 from common.service_tools import auto_update_blender
 from desktop import blender_steps
 from lib.config import SetupConfig
+from lib.validation import validate_blender_profile
 from plugins.common import extend_package_steps
 
 
@@ -237,6 +238,17 @@ class BlenderPlanTests(unittest.TestCase):
         self.assertIs(steps[0][1], blender_steps.preflight_blender)
         self.assertEqual(names[1], "Updating packages")
         self.assertLess(names.index("Installing Blender (latest stable)"), names.index("Configuring Blender auto-update"))
+
+    def test_profiles_without_blender_refuse_it_and_can_clear_a_saved_selection(self) -> None:
+        for profile, machine in (("server_wsl", "wsl"), ("server_proxmox", "hardware")):
+            with self.subTest(profile=profile):
+                config = SetupConfig(host="localhost", username="agent", system_type=profile,
+                                     machine_type=machine, install_blender=True)
+                saved = SetupConfig.from_dict(config.host, profile, config.to_dict())
+                with self.assertRaisesRegex(ValueError, rf"{profile}.*--no-blender"):
+                    validate_blender_profile(saved)
+                saved.install_blender = False
+                validate_blender_profile(saved)
 
 
 class BlenderSetupTests(unittest.TestCase):

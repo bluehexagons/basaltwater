@@ -54,9 +54,9 @@ standard workstation and server profiles accept `--blender`, `--inkscape`,
 `agent_vm`. These applications are opt-in on every profile. To edit interactively,
 use a workstation profile or select `--desktop` on a standard server profile;
 `--rdp` enables remote access to the shared desktop. Background rendering needs
-neither flag. Dedicated Proxmox host and Ubuntu WSL profiles have their own
-setup plans; the application choices here target Debian workstations/servers
-and the existing CachyOS desktop.
+neither flag. Dedicated Proxmox host and Ubuntu WSL profiles refuse these flags.
+On a Windows PC, install [Blender for Windows](windows-game-development.md#blender)
+instead of adding it to WSL.
 
 | Software or capability | Debian setup | CachyOS `agent_cachyos` setup |
 | --- | --- | --- |
