@@ -241,9 +241,10 @@ reports, missing browser versions, skipped first-party checks, and incomplete
 required integration checks return nonzero even if the test process returned
 zero. `results.json` contains the individual checks and version attachments.
 Review locally; traces can contain synthetic credentials and form data.
-Remove old run directories after review. Host cleanup can reclaim abandoned
-Basaltwater fixture and profile directories in `/tmp` and `/var/tmp` after seven
-days when their processes have exited. Run evidence follows its own retention.
+Each new run deletes `run-*` directories older than 14 days and always keeps the
+newest ten. Rename a directory to keep it longer. Host cleanup can reclaim
+abandoned Basaltwater fixture and profile directories in `/tmp` and `/var/tmp`
+after seven days when their processes have exited.
 
 Coverage includes navigation and keyboard focus, native disclosures, panel
 light/dark themes, desktop/narrow layout, enlarged text, meters, actual form

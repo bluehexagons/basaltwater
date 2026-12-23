@@ -47,7 +47,7 @@ _ROOTS = (
     (".local/state/basaltwater/desktop-artifacts", "desktop-artifacts", "Review completed bundles and preserve observations, receipts and media referenced by run ledgers or reports."),
     (".local/state/basaltwater/desktop-evidence", "desktop-recorders", "Preserve active recorders and completed evidence still needed by a run ledger or report."),
     (".local/state/basaltwater/playwright-mcp", "browser-evidence", "Browser captures can document project history; inspect retention and active browser output paths before curating exact old evidence."),
-    (".local/state/basaltwater/browser-tests", "browser-test-evidence", "Review completed browser test runs and referenced screenshots, traces and summaries. Preserve active runs and evidence used in reports."),
+    (".local/state/basaltwater/browser-tests", "browser-test-evidence", "Review completed browser test runs and referenced screenshots, traces and summaries. Preserve active runs and evidence used in reports. The browser test runner deletes run-* directories older than 14 days and keeps the newest ten; rename one to keep it."),
     (".local/state/basaltwater", "other-basaltwater-state", "Other private state excluding separately measured directories. Check ownership, live work and recovery needs before reviewing old qualification bundles. Never purge the state root."),
     (".local/share/Trash/files", "trash", "User-discarded files may still be valuable; review retention before permanently deleting selected old items."),
     (".codex/packages/standalone/releases", "codex-releases", "Preserve the active release and rollback; use managed retention, never delete the whole Codex directory."),

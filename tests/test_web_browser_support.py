@@ -123,6 +123,30 @@ class BrowserHarnessSafeguards(unittest.TestCase):
         process.assert_called_once()
         self.assertIn("fixture launch stopped by test", errors.getvalue())
 
+    def test_old_runs_are_removed_but_recent_newest_and_renamed_ones_stay(self) -> None:
+        evidence = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        outside = evidence / "outside"
+        outside.mkdir()
+        now, day = 2_000_000_000, 86400
+
+        def saved(name: str, age: float) -> None:
+            (evidence / name).mkdir()
+            (evidence / name / "summary.json").touch()
+            os.utime(evidence / name, (now - age * day,) * 2)
+
+        saved("release-check", 90)
+        for index in range(12):
+            saved(f"run-old-{index:02}", 20 + index)
+        (evidence / "run-link").symlink_to(outside)
+        self.assertEqual(run_browser_tests.prune_runs(evidence, now=now), 2)
+        self.assertEqual({path.name for path in evidence.iterdir()},
+                         {"outside", "release-check", "run-link", *(f"run-old-{index:02}" for index in range(10))})
+
+        for index in range(12):
+            saved(f"run-new-{index:02}", 13)
+        self.assertEqual(run_browser_tests.prune_runs(evidence, now=now), 10)
+        self.assertEqual(sum(path.name.startswith("run-new-") for path in evidence.iterdir()), 12)
+
 
 class BrowserQualificationReports(unittest.TestCase):
     def setUp(self) -> None:
