@@ -40,11 +40,15 @@ to configure or recreate the T3 task. It inventories every approved evidence
 group, delegates reading to Luna, and keeps a private ledger so fresh sessions
 can continue unfinished reviews and reconcile published archives.
 
-Have the scheduled reviewer inspect dated project evidence after 14 full
-days of verified inactivity. Use file modifications, related worktree and
-job activity, and open handles to establish that the evidence is idle.
-A formal project closeout is optional. Numbered test runs still require
-verified completion, and desktop capture sessions must be finalized.
+Use file modifications, related worktree and job activity, and open handles
+to establish idleness. Use 48 hours after settlement and last relevant
+activity for reproducible dated project output whose exact owning T3
+thread is verified settled with a completed latest run. Use seven full
+days of verified inactivity for routine generated project output with no
+reliable owning thread link. Both shorter tiers are discard-only and
+preserve the existing approved locations and protected material.
+Other evidence uses 14 full days. Numbered test runs still require verified
+completion, and desktop capture sessions must be finalized.
 
 Keep a compact development log with dated milestones, representative
 before/after images and useful reports. Reuse prior archives and group
@@ -111,6 +115,57 @@ example, a fictional declaration could use
 
 The helper writes a disposition receipt rather than keeping image payloads.
 This exception applies only to all-discard media batches for dated projects.
+
+For a shorter discard-only batch, use `generated_retention` instead of
+`routine_captures` for that dated project. It applies only to supported
+generated captures, upload buffers and recognized texture cache files.
+Supply the producer, review reason, and last relevant activity in UTC.
+This fictional example requests the seven-day window.
+
+```json
+{
+  "generated_retention": {
+    "repos/example/local-artifacts/projects/2026-01-18-menu": {
+      "producer": "headless menu capture",
+      "reason": "Routine layout previews with no deliberate links",
+      "last_activity_at": "2026-01-18T19:12:00Z"
+    }
+  }
+}
+```
+
+For 48 hours, add a `settled_thread` object to the group's declaration with
+`thread_id`, `run_id`, `settled_at` in UTC, and `evidence_item_id` for the
+producer evidence linking this exact group to the thread. Pass an owner-only
+JSON object indexed by thread ID via `--thread-checks CHECKS` on both preview
+and apply. Populate it from the live T3 tools. The helper checks the supplied
+observations locally. It accepts an observation up to five minutes old and
+requires a matching run and settlement, a completed latest run, and no
+active or pending work. An example observation is below.
+
+```json
+{
+  "thread-example": {
+    "checked_at": "2026-01-21T14:30:00Z",
+    "settled": true,
+    "settled_at": "2026-01-18T19:15:00Z",
+    "latest_run_id": "run-example",
+    "latest_run_status": "completed",
+    "active_run_id": null,
+    "pending_work": false
+  }
+}
+```
+
+Before preview and immediately before apply, inventory the owning project's
+related threads and delegates via `t3_thread_list`. Use `t3_thread_read` on the
+owner and any related threads that need clarification. Set `pending_work`
+to `false` only after that inventory and the worktree and QA checks find no
+related work pending, active or unverified. Refresh `checked_at` and status.
+The independently refreshed file leaves the preview token stable when the
+facts match.
+Defer short-window removal when the necessary ownership or activity
+observations fail. Keep the group, activity and decision in the private ledger.
 
 For bulk reference checks, run
 `python3 -I scripts/archive_reference_index.py INPUT` on private JSON with

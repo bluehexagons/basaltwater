@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 import fcntl
 import hashlib
 import json
@@ -30,6 +30,9 @@ from lib.validation import validate_filesystem_path
 
 
 AGE = 14 * 86400
+GENERATED_AGE = 7 * 86400
+SETTLED_AGE = 48 * 3600
+THREAD_CHECK_AGE = 5 * 60
 MEDIA = {".png", ".jpg", ".jpeg", ".webp", ".pfm"}
 REPORTS = {".md", ".txt", ".log", ".json", ".jsonl", ".ndjson", ".csv", ".html", ".pdf"}
 PROTECTED = re.compile(r"handoff|finding|checkpoint|deliverable|release|credential|secret|private.key", re.I)
@@ -75,7 +78,7 @@ def _group(name: str) -> Path:
     raise ValueError("Outside supported evidence directories")
 
 
-def _check_group(root: Path, selected: set[Path], mounts: dict[str, str], cutoff: float,
+def _check_group(root: Path, protected: set[Path], mounts: dict[str, str], cutoff: float,
                  *, desktop: bool) -> None:
     """Check unlisted siblings too. Desktop captures span unrelated sessions."""
     if process_uses_path(str(root)):
@@ -95,12 +98,12 @@ def _check_group(root: Path, selected: set[Path], mounts: dict[str, str], cutoff
                 info = entry.stat(follow_symlinks=False)
                 if stat.S_ISLNK(info.st_mode):
                     target = os.readlink(entry.name, dir_fd=fd)
-                    if Path(os.path.abspath(directory / target)) in selected:
+                    if Path(os.path.abspath(directory / target)) in protected:
                         raise ValueError("Selected evidence is a link target")
                 elif stat.S_ISDIR(info.st_mode):
                     if not desktop:
                         pending.append(path)
-                elif not desktop and info.st_mtime >= cutoff:
+                elif not desktop and info.st_mtime > cutoff:
                     raise ValueError("Recent activity elsewhere in this run or project")
 
 
@@ -185,46 +188,107 @@ def _prior_highlights(home: Path, supplied: dict, required: set[Path],
     return proofs
 
 
-def _inspect(home: Path, plan: dict) -> tuple[list[Item], str, list[PriorHighlight]]:
+def _timestamp(value: object) -> float:
+    if not isinstance(value, str) or not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?Z", value):
+        raise ValueError("Expected a UTC retention timestamp")
+    return datetime.fromisoformat(value).timestamp()
+
+
+def _description(value: object) -> bool:
+    return isinstance(value, str) and bool(value.strip()) and len(value) <= 300
+
+
+def _generated_cutoffs(generated: dict, checks: dict, now: float) -> dict[str, float]:
+    cutoffs = {}
+    checked_threads = set()
+    for group, review in generated.items():
+        required = {"producer", "reason", "last_activity_at"}
+        if (not isinstance(review, dict) or not required <= set(review)
+                or set(review) - required - {"settled_thread"}
+                or not all(_description(review[field]) for field in ("producer", "reason"))):
+            raise ValueError("Expected reviewed generated output provenance and last activity")
+        last_activity = _timestamp(review["last_activity_at"])
+        age = GENERATED_AGE
+        if "settled_thread" in review:
+            proof = review["settled_thread"]
+            if (not isinstance(proof, dict)
+                    or set(proof) != {"thread_id", "run_id", "settled_at", "evidence_item_id"}
+                    or not all(_description(proof[key]) for key in ("thread_id", "run_id", "evidence_item_id"))):
+                raise ValueError("Expected exact thread, run and ownership evidence")
+            checked_threads.add(proof["thread_id"])
+            observation = checks.get(proof["thread_id"])
+            if (not isinstance(observation, dict) or set(observation) != {
+                    "checked_at", "settled", "settled_at", "latest_run_id", "latest_run_status",
+                    "active_run_id", "pending_work"}
+                    or observation["settled"] is not True or observation["active_run_id"] is not None
+                    or observation["pending_work"] is not False or observation["latest_run_status"] != "completed"
+                    or observation["latest_run_id"] != proof["run_id"]
+                    or observation["settled_at"] != proof["settled_at"]
+                    or not now - THREAD_CHECK_AGE <= _timestamp(observation["checked_at"]) <= now):
+                raise ValueError("Require a fresh matching T3 check of the settled thread and its work")
+            last_activity = max(last_activity, _timestamp(proof["settled_at"]))
+            age = SETTLED_AGE
+        cutoff = now - age
+        if last_activity > cutoff:
+            raise ValueError("Recent recorded project activity or settlement")
+        cutoffs[group] = cutoff
+    if checked_threads != set(checks):
+        raise ValueError("Thread checks must match the requested settled threads")
+    return cutoffs
+
+
+def _inspect(home: Path, plan: dict, checks: dict) -> tuple[list[Item], str, list[PriorHighlight], set[Path]]:
     files = plan.get("files")
     supplied = plan.get("prior_highlights", {})
     routine = plan.get("routine_captures", {})
-    if (set(plan) - {"notes", "files", "prior_highlights", "routine_captures"}
+    generated = plan.get("generated_retention", {})
+    if (set(plan) - {"notes", "files", "prior_highlights", "routine_captures", "generated_retention"}
             or not isinstance(files, dict) or not 1 <= len(files) <= 25000
             or not isinstance(supplied, dict) or len(supplied) > len(files)
             or not isinstance(routine, dict) or len(routine) > len(files)
+            or not isinstance(generated, dict) or len(generated) > len(files)
+            or set(generated) & set(routine) or not isinstance(checks, dict)
             or not isinstance(plan.get("notes"), str) or not plan["notes"].strip()):
         raise ValueError("Expected progress notes and 1 to 25000 reviewed files")
     if any(not isinstance(record, dict) or set(record) != {"producer", "reason"}
-           or any(not isinstance(value, str) or not value.strip() or len(value) > 300
-                  for value in record.values())
+           or not all(_description(value) for value in record.values())
            for record in routine.values()):
         raise ValueError("Expected a reviewed producer and reason for each routine capture project")
     mounts = _mounts()
-    cutoff = time.time() - AGE
+    now = time.time()
+    cutoffs = _generated_cutoffs(generated, checks, now)
     groups: set[Path] = set()
+    protected: set[Path] = set()
     highlights: set[Path] = set()
     retained_groups: set[Path] = set()
     routine_groups: set[Path] = set()
+    generated_groups: set[Path] = set()
     repositories: set[Path] = set()
     items = []
     identities = []
     for name, action in sorted(files.items()):
         group = _group(name)
         path = home / name
+        group_name = group.as_posix()
+        cutoff = cutoffs.get(group_name, now - AGE)
         if action not in ("highlight", "archive", "discard"):
             raise ValueError("Unknown disposition")
         if action == "discard" and path.suffix.lower() not in MEDIA | {".bin", ".rgba"}:
             raise ValueError("Reports must be archived")
-        if group.as_posix() in routine:
+        if group_name in routine:
             if group.parts[0] != "repos" or action != "discard" or path.suffix.lower() not in MEDIA:
                 raise ValueError("Routine capture batches must contain only dated project media discards")
             routine_groups.add(group)
+        if group_name in generated:
+            if group.parts[0] != "repos" or action != "discard":
+                raise ValueError("Shorter retention requires discard-only dated project output")
+            generated_groups.add(group)
         if action == "highlight":
             highlights.add(group)
         if action != "discard":
             retained_groups.add(group)
         groups.add(group)
+        protected.update(parent for parent in (path, *path.parents) if parent.is_relative_to(home / group))
         if group.parts[0] == "repos":
             repositories.add(home / group.parts[0] / group.parts[1])
         if not _local(str(path), mounts) or any(str(p) in mounts for p in (path, *path.parents) if p.is_relative_to(home) and p != home):
@@ -235,13 +299,15 @@ def _inspect(home: Path, plan: dict) -> tuple[list[Item], str, list[PriorHighlig
         if texture and (action != "discard" or info.st_size != int(texture[1]) ** 2 * 4 + 36):
             raise ValueError("Expected a disposable generated texture cache entry")
         if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_nlink != 1
-                or info.st_mtime >= cutoff):
+                or info.st_mtime > cutoff):
             raise ValueError("Evidence is recent, linked or not owned by this account")
         items.append(Item(name, action, info))
         identities.append((name, info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns))
     if {group.as_posix() for group in routine_groups} != set(routine):
         raise ValueError("Routine capture declarations must match selected projects")
-    required = groups - highlights - routine_groups
+    if {group.as_posix() for group in generated_groups} != set(generated):
+        raise ValueError("Generated retention declarations must match selected projects")
+    required = groups - highlights - routine_groups - generated_groups
     if required & retained_groups or any(group.parts[0] != "repos" for group in required):
         raise ValueError("Each run or project needs a reviewed highlight")
     proofs = _prior_highlights(home, supplied, required, mounts)
@@ -251,18 +317,18 @@ def _inspect(home: Path, plan: dict) -> tuple[list[Item], str, list[PriorHighlig
                                 capture_output=True, check=True, timeout=30)
         if result.stdout or result.stderr:
             raise ValueError("Cannot establish untracked project output")
-    selected = {home / item.name for item in items}
     for group in groups:
         boundary = home / group.parts[0] / group.parts[1] if group.parts[0] == "repos" else home
         if any(os.path.lexists(p / ".git") for p in (home / group).parents if p != boundary and p.is_relative_to(boundary)):
             raise ValueError("Nested checkout in evidence")
-        _check_group(home / group, selected, mounts, cutoff, desktop=group.parts[0] == "Pictures")
+        _check_group(home / group, protected, mounts, cutoffs.get(group.as_posix(), now - AGE),
+                     desktop=group.parts[0] == "Pictures")
     inputs = [plan, identities]
     if proofs:
         inputs.append([(p.name, p.archive, p.sha256, p.info.st_dev, p.info.st_ino,
                         p.info.st_size, p.info.st_mtime_ns, p.info.st_ctime_ns) for p in proofs])
     token = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
-    return items, token, proofs
+    return items, token, proofs, protected
 
 
 def _digest(stream, output=None) -> str:
@@ -275,7 +341,7 @@ def _digest(stream, output=None) -> str:
 
 
 def _write(home: Path, items: list[Item], notes: str, temporary: BinaryIO,
-           proofs: list[PriorHighlight], routine: dict) -> None:
+           proofs: list[PriorHighlight], routine: dict, generated: dict) -> None:
     records = {}
     by_group = {_group(proof.name): proof for proof in proofs}
     with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=3) as bundle:
@@ -290,6 +356,8 @@ def _write(home: Path, items: list[Item], notes: str, temporary: BinaryIO,
                                                  "sha256": proof.sha256}
                 if review := routine.get(group.as_posix()):
                     record["routine_capture"] = review
+                if review := generated.get(group.as_posix()):
+                    record["generated_retention"] = review
                 continue
             with directory_fd(str(path.parent)) as parent:
                 fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
@@ -310,8 +378,10 @@ def _write(home: Path, items: list[Item], notes: str, temporary: BinaryIO,
                         raise ValueError("Archived content mismatch")
 
 
-def maintain(home: Path, plan: dict, *, apply: str | None = None) -> dict:
-    items, token, proofs = _inspect(home, plan)
+def maintain(home: Path, plan: dict, *, apply: str | None = None, thread_checks: dict | None = None) -> dict:
+    checks = {} if thread_checks is None else thread_checks
+    items, token, proofs, protected = _inspect(home, plan, checks)
+    generated = plan.get("generated_retention", {})
     total = sum(i.info.st_size for i in items)
     retained = sum(i.info.st_size for i in items if i.action != "discard")
     result = {"preview": token, "files": len(items), "source_bytes": total,
@@ -341,12 +411,15 @@ def maintain(home: Path, plan: dict, *, apply: str | None = None) -> dict:
             # at the temporary pathname must never authorize removal.
             with temporary.open("x+b") as stream:
                 os.fchmod(stream.fileno(), 0o600)
-                _write(home, items, plan["notes"], stream, proofs, plan.get("routine_captures", {}))
+                _write(home, items, plan["notes"], stream, proofs, plan.get("routine_captures", {}),
+                       generated)
                 stream.flush()
                 os.fsync(stream.fileno())
                 verified = os.fstat(stream.fileno())
-                if _inspect(home, plan)[1] != token:
+                if _inspect(home, plan, checks)[1] != token:
                     raise ValueError("Sources changed during archiving")
+                if checks:
+                    _generated_cutoffs(generated, checks, time.time())
                 current = temporary.lstat()
                 if not os.path.samestat(verified, current) or current.st_ctime_ns != verified.st_ctime_ns:
                     raise ValueError("Verified archive changed before publication")
@@ -357,9 +430,18 @@ def maintain(home: Path, plan: dict, *, apply: str | None = None) -> dict:
                 if not os.path.samestat(verified, published) or published.st_mtime_ns != verified.st_mtime_ns:
                     raise ValueError("Published archive no longer matches verification")
         prior_by_group = {_group(proof.name): proof for proof in proofs}
+        rechecked: set[Path] = set()
         for item in items:
             path = home / item.name
-            proof = prior_by_group.get(_group(item.name)) if prior_by_group else None
+            group = _group(item.name) if prior_by_group or generated else None
+            proof = prior_by_group.get(group)
+            if group is not None and group.as_posix() in generated and group not in rechecked:
+                try:
+                    cutoff = _generated_cutoffs(generated, checks, time.time())[group.as_posix()]
+                    _check_group(home / group, protected, _mounts(), cutoff, desktop=False)
+                except (OSError, ValueError) as exc:
+                    raise ValueError(f"{exc}. Verified archive retained at {final}") from exc
+                rechecked.add(group)
 
             def changed() -> bool:
                 try:
@@ -383,21 +465,38 @@ def _unique(pairs: list[tuple]) -> dict:
     return mapping
 
 
+def _read_input(path: Path, *, private: bool = False) -> dict:
+    validate_filesystem_path(str(path), must_exist=True)
+    with directory_fd(str(path.absolute().parent)) as parent:
+        fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+        with os.fdopen(fd, "rb") as stream:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_size > 16 * 1024**2:
+                raise ValueError("Expected a regular input up to 16 MiB")
+            data = stream.read(16 * 1024**2 + 1)
+    if len(data) > 16 * 1024**2:
+        raise ValueError("Expected a regular input up to 16 MiB")
+    mapping = json.loads(data, object_pairs_hook=_unique)
+    if not isinstance(mapping, dict):
+        raise ValueError("Expected a JSON object")
+    if (private or "generated_retention" in mapping) and (
+            info.st_uid != os.geteuid() or info.st_mode & 0o077 or info.st_nlink != 1):
+        raise ValueError("Shorter retention requires account-private inputs")
+    return mapping
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("plan", type=Path)
     parser.add_argument("--apply", metavar="PREVIEW_SHA256")
+    parser.add_argument("--thread-checks", type=Path, help="fresh private T3 observations for settled batches")
     args = parser.parse_args()
     try:
         if os.geteuid() == 0 or os.geteuid() != os.getuid():
             raise ValueError("Run as the desktop user")
-        validate_filesystem_path(str(args.plan), must_exist=True)
-        if not stat.S_ISREG(args.plan.lstat().st_mode) or args.plan.stat().st_size > 16 * 1024**2:
-            raise ValueError("Expected a regular plan up to 16 MiB")
-        plan = json.loads(args.plan.read_bytes(), object_pairs_hook=_unique)
-        if not isinstance(plan, dict):
-            raise ValueError("Expected a JSON object")
-        print(json.dumps(maintain(Path.home(), plan, apply=args.apply)))
+        plan = _read_input(args.plan)
+        checks = _read_input(args.thread_checks, private=True) if args.thread_checks else None
+        print(json.dumps(maintain(Path.home(), plan, apply=args.apply, thread_checks=checks)))
     except (OSError, ValueError, subprocess.SubprocessError, zipfile.BadZipFile) as exc:
         parser.error(str(exc))
     return 0

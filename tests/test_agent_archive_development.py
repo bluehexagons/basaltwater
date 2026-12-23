@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -309,3 +310,147 @@ class ArchiveTests(unittest.TestCase):
         (self.home / source).touch()
         with self.assertRaisesRegex(ValueError, "recent"):
             self.preview()
+
+    def generated_plan(self, seconds):
+        group, source, review = self.routine_plan()
+        self.plan.pop("routine_captures")
+        self.now = time.time()
+        self.enterContext(patch.object(archive.time, "time", return_value=self.now))
+        old = self.now - seconds
+        os.utime(self.home / source, (old, old))
+        self.plan["generated_retention"] = {group: {**review, "last_activity_at": self.timestamp(old)}}
+        return group, source
+
+    @staticmethod
+    def timestamp(value):
+        return datetime.fromtimestamp(value, timezone.utc).isoformat().replace("+00:00", "Z")
+
+    def settled_plan(self, seconds):
+        group, source = self.generated_plan(seconds)
+        settled_at = self.timestamp(self.now - seconds)
+        proof = {"thread_id": "thread-example", "run_id": "run-example", "evidence_item_id": "item-example",
+                 "settled_at": settled_at}
+        self.plan["generated_retention"][group]["settled_thread"] = proof
+        checks = {proof["thread_id"]: {"checked_at": self.timestamp(self.now - 30), "settled": True,
+                                     "settled_at": settled_at, "latest_run_id": proof["run_id"],
+                                     "latest_run_status": "completed", "active_run_id": None, "pending_work": False}}
+        return group, source, checks
+
+    def test_generated_tier_is_opt_in_and_checks_whole_project(self):
+        group, source = self.generated_plan(archive.GENERATED_AGE + 60)
+        token = self.preview()
+        (self.home / group / "active.log").touch()
+        with self.assertRaisesRegex(ValueError, "Recent activity"):
+            archive.maintain(self.home, self.plan, apply=token)
+        (self.home / group / "active.log").unlink()
+        review = self.plan.pop("generated_retention")
+        with self.assertRaisesRegex(ValueError, "recent"):
+            self.preview()
+        self.plan["generated_retention"] = review
+        result = archive.maintain(self.home, self.plan, apply=token)
+        with zipfile.ZipFile(result["archive"]) as bundle:
+            self.assertEqual(set(bundle.namelist()), {"README.md", "manifest.json"})
+            self.assertEqual(json.loads(bundle.read("manifest.json"))[source]["generated_retention"], review[group])
+
+    def test_generated_tier_rejects_newer_activity_and_retained_material(self):
+        group, source = self.generated_plan(archive.GENERATED_AGE - 60)
+        with self.assertRaisesRegex(ValueError, "Recent recorded"):
+            self.preview()
+        self.plan["generated_retention"][group]["last_activity_at"] = self.timestamp(self.now - archive.GENERATED_AGE - 60)
+        with self.assertRaisesRegex(ValueError, "recent"):
+            self.preview()
+        self.plan["files"][source] = "highlight"
+        with self.assertRaisesRegex(ValueError, "discard-only"):
+            self.preview()
+
+    def test_short_windows_only_cover_dated_project_output(self):
+        group = str(self.root.relative_to(self.home))
+        self.plan["files"] = {group + "/frame.png": "discard"}
+        self.plan["generated_retention"] = {group: {"producer": "QA", "reason": "intermediate",
+                                                  "last_activity_at": self.timestamp(time.time() - archive.AGE - 60)}}
+        with self.assertRaisesRegex(ValueError, "dated project"):
+            self.preview()
+
+    def test_settled_tier_refreshes_observation_without_changing_preview(self):
+        _, source, checks = self.settled_plan(archive.SETTLED_AGE + 60)
+        preview = archive.maintain(self.home, self.plan, thread_checks=checks)
+        checks["thread-example"]["checked_at"] = self.timestamp(self.now - 1)
+        result = archive.maintain(self.home, self.plan, apply=preview["preview"], thread_checks=checks)
+        self.assertFalse((self.home / source).exists())
+        with zipfile.ZipFile(result["archive"]) as bundle:
+            metadata = json.loads(bundle.read("manifest.json"))[source]["generated_retention"]
+            self.assertEqual(metadata["settled_thread"]["evidence_item_id"], "item-example")
+
+    def test_settled_tier_rejects_missing_stale_or_changed_thread_state(self):
+        _, source, checks = self.settled_plan(archive.SETTLED_AGE + 60)
+        token = archive.maintain(self.home, self.plan, thread_checks=checks)["preview"]
+        with self.assertRaisesRegex(ValueError, "fresh matching"):
+            archive.maintain(self.home, self.plan, apply=token)
+        for key, value in (("checked_at", self.timestamp(self.now - archive.THREAD_CHECK_AGE - 1)),
+                           ("settled", False), ("active_run_id", "run-new"), ("pending_work", True),
+                           ("latest_run_status", "failed"), ("latest_run_id", "run-new")):
+            with self.subTest(key=key), patch.dict(checks["thread-example"], {key: value}):
+                with self.assertRaisesRegex(ValueError, "fresh matching"):
+                    archive.maintain(self.home, self.plan, apply=token, thread_checks=checks)
+        self.assertTrue((self.home / source).exists())
+        self.assertFalse((self.home / "Archives").exists())
+
+    def test_settled_tier_waits_from_later_of_settlement_and_project_activity(self):
+        group, _, checks = self.settled_plan(archive.SETTLED_AGE + 60)
+        newer = self.timestamp(self.now - archive.SETTLED_AGE + 60)
+        review = self.plan["generated_retention"][group]
+        with patch.dict(review, last_activity_at=newer):
+            with self.assertRaisesRegex(ValueError, "Recent recorded"):
+                archive.maintain(self.home, self.plan, thread_checks=checks)
+        review["settled_thread"]["settled_at"] = checks["thread-example"]["settled_at"] = newer
+        with self.assertRaisesRegex(ValueError, "Recent recorded"):
+            archive.maintain(self.home, self.plan, thread_checks=checks)
+
+    def test_alias_to_parent_directory_protects_selected_generated_files(self):
+        group, _ = self.generated_plan(archive.GENERATED_AGE + 60)
+        (self.home / group / "linked-captures").symlink_to("captures")
+        with self.assertRaisesRegex(ValueError, "link target"):
+            self.preview()
+
+    def test_alias_from_another_selected_group_protects_output(self):
+        group, source = self.generated_plan(archive.GENERATED_AGE + 60)
+        ordinary = str((self.root / "menu.png").relative_to(self.home))
+        self.plan["files"][ordinary] = "highlight"
+        (self.root / "linked-capture").symlink_to(self.home / source)
+        with self.assertRaisesRegex(ValueError, "link target"):
+            self.preview()
+
+    def test_new_activity_after_publication_preserves_generated_output(self):
+        _, source = self.generated_plan(archive.GENERATED_AGE + 60)
+        token = self.preview()
+        self.busy.side_effect = [False, False, True]
+        with self.assertRaisesRegex(ValueError, "still in use"):
+            archive.maintain(self.home, self.plan, apply=token)
+        self.assertTrue((self.home / source).exists())
+        self.assertEqual(len(list(self.home.rglob("*.zip"))), 1)
+
+    def test_new_sibling_after_publication_preserves_generated_output(self):
+        group, source = self.generated_plan(archive.GENERATED_AGE + 60)
+        token = self.preview()
+        check = archive._check_group
+
+        def add_sibling(*args, **kwargs):
+            if list(self.home.rglob("*.zip")):
+                (self.home / group / "new.log").touch()
+            return check(*args, **kwargs)
+
+        with patch.object(archive, "_check_group", side_effect=add_sibling):
+            with self.assertRaisesRegex(ValueError, "Recent activity"):
+                archive.maintain(self.home, self.plan, apply=token)
+        self.assertTrue((self.home / source).exists())
+
+    def test_short_retention_requires_private_plan_and_thread_checks(self):
+        _, _, checks = self.settled_plan(archive.SETTLED_AGE + 60)
+        for name, data, private in (("plan.json", self.plan, False), ("checks.json", checks, True)):
+            path = self.home / name
+            path.write_text(json.dumps(data))
+            path.chmod(0o644)
+            with self.assertRaisesRegex(ValueError, "account-private"):
+                archive._read_input(path, private=private)
+            path.chmod(0o600)
+            self.assertEqual(archive._read_input(path, private=private), data)
