@@ -29,11 +29,6 @@ DESKTOP_SYSTEMS = [
     for system_type in (get_system_type_definition(name) for name in SYSTEM_TYPES)
     if system_type.include_desktop
 ]
-CLI_SYSTEMS = [
-    system_type.name
-    for system_type in (get_system_type_definition(name) for name in SYSTEM_TYPES)
-    if system_type.include_cli_tools
-]
 
 AGENT_AUTH_FILE_TOOLS = ("gh", "codex", "claude", "opencode")
 AGENT_TOOLS = (*AGENT_AUTH_FILE_TOOLS, "antigravity")
@@ -433,20 +428,6 @@ def _strip_passwords_from_share_users(users_field: str) -> str:
         else:
             sanitized_users.append(normalized_user)
     return ','.join(sanitized_users)
-
-
-def redact_share_user_passwords(users_field: str) -> str:
-    redacted_users: StrList = []
-    for user_spec in users_field.split(','):
-        normalized_user = user_spec.strip()
-        if not normalized_user:
-            continue
-        if ':' in normalized_user:
-            username, _ = normalized_user.split(':', 1)
-            redacted_users.append(f"{username.strip()}:[REDACTED]")
-        else:
-            redacted_users.append(normalized_user)
-    return ','.join(redacted_users)
 
 
 def _strip_passwords_from_samba_shares(value: Optional[NestedStrList]) -> Optional[NestedStrList]:

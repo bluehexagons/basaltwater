@@ -10,9 +10,6 @@ from lib.config import SetupConfig
 from lib.github_runner_config import PROFILE, runner_repositories
 
 
-BUILD_ROLE_PROFILES = {"server_lite", "server_web", PROFILE}
-
-
 def setup_config_with_saved_build_roles(
     args: argparse.Namespace, cached: SetupConfig | None,
 ) -> SetupConfig:

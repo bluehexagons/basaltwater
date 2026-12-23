@@ -120,17 +120,6 @@ def resolve_cloud_image(base: str) -> CloudImage:
     )
 
 
-def list_cloud_images() -> list[tuple[str, CloudImage]]:
-    """Return all catalog entries, sorted by key."""
-    validate_cloud_catalog(CLOUD_IMAGES)
-    return sorted(CLOUD_IMAGES.items())
-
-
-def cloud_image_local_filename(image: CloudImage) -> str:
-    """Return the on-host filename used after download into image storage."""
-    return image["filename"]
-
-
 def is_local_image_ref(ref: str) -> bool:
     """True when ``ref`` is a Proxmox ISO or import storage reference."""
     if not ref:

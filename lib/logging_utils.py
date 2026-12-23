@@ -331,27 +331,6 @@ def log_event(logger: Logger, message: str, level: int = INFO, **context: object
     log_message(logger, rendered_message, level=level)
 
 
-def ensure_log_directory(subdir: Optional[str] = None) -> Path:
-    """Ensure the log directory exists and return its path.
-    
-    Args:
-        subdir: Optional subdirectory under DEFAULT_LOG_DIR
-        
-    Returns:
-        Path to the log directory
-    """
-    log_dir = Path(DEFAULT_LOG_DIR)
-    if subdir:
-        log_dir = log_dir / subdir
-    
-    try:
-        log_dir.mkdir(parents=True, exist_ok=True)
-    except (OSError, IOError) as e:
-        _report_logging_error(f"Error creating log directory {log_dir}: {e}")
-    
-    return log_dir
-
-
 def log_subprocess_result(
     logger: Logger,
     action: str,

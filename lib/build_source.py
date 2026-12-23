@@ -39,7 +39,6 @@ _MAX_SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 _LFS_POINTER_SIGNATURE = re.compile(
     rb"\Aversion https://git-lfs\.github\.com/spec/v1\r?\n"
 )
-_FILTER_ATTRIBUTE_SENTINELS = frozenset({b"unspecified", b"unset"})
 _FILTER_DRIVER_ACTIONS = ("clean", "smudge", "process")
 _FORBIDDEN_COMPONENTS = frozenset({
     ".git", ".gitconfig", ".git-credentials", ".git-credential-cache",

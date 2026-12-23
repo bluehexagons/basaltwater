@@ -424,30 +424,6 @@ def validate_redundancy_percentage(redundancy: str) -> int:
     return redundancy_int
 
 
-def validate_directory_empty(directory: str) -> None:
-    """Validate that a directory has no visible entries; hidden entries are ignored.
-    
-    Args:
-        directory: Directory path to check
-        
-    Raises:
-        ValueError: If the path is not an existing directory or contains visible entries
-    """
-    validate_filesystem_path(directory, must_exist=True)
-    
-    if not os.path.isdir(directory):
-        raise ValueError(f"Path is not a directory: {directory}")
-    
-    try:
-        entries = os.listdir(directory)
-        # Skip hidden files and directories
-        visible_entries = [e for e in entries if not e.startswith('.')]
-        if visible_entries:
-            raise ValueError(f"Directory is not empty: {directory} (contains: {', '.join(visible_entries[:5])})")
-    except OSError as e:
-        raise ValueError(f"Cannot read directory contents: {directory}") from e
-
-
 def validate_workspace_dir(path: str) -> None:
     """Validate a workspace directory path for CLI entry points."""
 
@@ -475,37 +451,6 @@ def validate_workspace_dir(path: str) -> None:
         raise ValueError(f"Workspace parent is not a directory: {existing_parent}")
     if not os.access(existing_parent, os.W_OK):
         raise ValueError(f"Workspace parent is not writable: {existing_parent}")
-
-
-def validate_network_endpoint(endpoint: str) -> None:
-    """Validate network endpoint (host:port or IP:port).
-    
-    Args:
-        endpoint: Network endpoint to validate
-        
-    Raises:
-        ValueError: If validation fails
-    """
-    if not endpoint:
-        raise ValueError("Endpoint must be a non-empty string")
-    
-    parts = endpoint.split(':')
-    if len(parts) != 2:
-        raise ValueError(f"Endpoint must be in format host:port: {endpoint}")
-    
-    host, port = parts
-    
-    # Validate host using existing validate_host function
-    from lib.validators import validate_host
-    if not validate_host(host):
-        raise ValueError(f"Invalid host in endpoint: {host}")
-    
-    try:
-        port_int = int(port)
-        if not 1 <= port_int <= 65535:
-            raise ValueError(f"Port must be between 1 and 65535: {port_int}")
-    except ValueError as e:
-        raise ValueError(f"Invalid port in endpoint: {port}") from e
 
 
 def validate_gogs_settings(config: "SetupConfig") -> None:

@@ -12,7 +12,6 @@ from unittest.mock import Mock, patch
 
 from lib.ssh_enrollment import (
     enroll_host_key,
-    get_enrolled_host_key_lines,
     is_host_key_enrolled,
     pin_verified_ed25519_key,
 )
@@ -44,32 +43,6 @@ class TestSshEnrollment(unittest.TestCase):
                 known_hosts_path="/tmp/basaltwater-missing-known-hosts",
             )
         )
-
-    @patch("lib.ssh_enrollment.subprocess.run")
-    def test_returns_enrolled_host_key_lines(self, run):
-        run.return_value = type(
-            "Result",
-            (),
-            {
-                "returncode": 0,
-                "stdout": (
-                    "# Host example.com found: line 1\n"
-                    "example.com ssh-ed25519 AAAA\n"
-                ),
-                "stderr": "",
-            },
-        )()
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "known_hosts"
-            path.write_text("example.com ssh-ed25519 AAAA\n", encoding="utf-8")
-
-            self.assertEqual(
-                get_enrolled_host_key_lines(
-                    "example.com",
-                    known_hosts_path=str(path),
-                ),
-                ["example.com ssh-ed25519 AAAA"],
-            )
 
     @patch("lib.ssh_enrollment.get_workspace_known_hosts_path")
     @patch("lib.ssh_enrollment.subprocess.run")

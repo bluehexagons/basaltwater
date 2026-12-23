@@ -31,10 +31,6 @@ def resolve_control_url(config: object) -> str:
     return validate_headscale_url(value)
 
 
-def render_onboarding_message(control_url: str) -> str:
-    return f"Use the official Tailscale app and select this custom control server: {escape(validate_headscale_url(control_url))}"
-
-
 def render_onboarding_html(control_url: str, page_url: str) -> str:
     control_url = validate_headscale_url(control_url)
     control = escape(control_url, quote=True)

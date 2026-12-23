@@ -13,7 +13,6 @@ from lib.progress_utils import (
     format_bytes,
     format_duration,
     format_file_count,
-    log_progress_if_due
 )
 
 
@@ -186,67 +185,6 @@ class TestProgressTracker(unittest.TestCase):
             self.assertTrue(tracker.log_if_due("Test message"))
 
         mock_print.assert_called_once_with("Test message", flush=True)
-
-
-class TestLogProgressIfDue(unittest.TestCase):
-    """Tests for log_progress_if_due convenience function."""
-    
-    def test_skips_when_not_due(self) -> None:
-        """Test function skips logging when interval not reached."""
-        mock_logger = Mock()
-        last_log = time.time()  # Just logged
-        
-        was_logged, new_last_log = log_progress_if_due(
-            last_log, "Test message", logger=mock_logger, interval_seconds=60
-        )
-        
-        self.assertFalse(was_logged)
-        self.assertEqual(new_last_log, last_log)
-        mock_logger.info.assert_not_called()
-    
-    def test_logs_when_due(self) -> None:
-        """Test function logs when interval reached."""
-        mock_logger = Mock()
-        last_log = time.time() - 70  # 70 seconds ago
-        
-        was_logged, new_last_log = log_progress_if_due(
-            last_log, "Test message", logger=mock_logger, interval_seconds=60
-        )
-        
-        self.assertTrue(was_logged)
-        self.assertGreater(new_last_log, last_log)
-        mock_logger.info.assert_called_once_with("Test message")
-    
-    def test_with_custom_function(self) -> None:
-        """Test function with custom log function."""
-        mock_log_func = Mock()
-        last_log = time.time() - 70  # 70 seconds ago
-        
-        was_logged, new_last_log = log_progress_if_due(
-            last_log, "Test message", log_func=mock_log_func, interval_seconds=60
-        )
-        
-        self.assertTrue(was_logged)
-        self.assertGreater(new_last_log, last_log)
-        mock_log_func.assert_called_once_with("Test message")
-    
-    def test_custom_interval(self) -> None:
-        """Test function with custom interval."""
-        mock_logger = Mock()
-        last_log = time.time() - 5  # 5 seconds ago
-        
-        # Should log with 3 second interval
-        was_logged, _ = log_progress_if_due(
-            last_log, "Test message", logger=mock_logger, interval_seconds=3
-        )
-        self.assertTrue(was_logged)
-        
-        # Should not log with 10 second interval
-        mock_logger.reset_mock()
-        was_logged, _ = log_progress_if_due(
-            last_log, "Test message", logger=mock_logger, interval_seconds=10
-        )
-        self.assertFalse(was_logged)
 
 
 if __name__ == '__main__':

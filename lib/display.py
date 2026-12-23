@@ -84,14 +84,6 @@ def print_name_and_tags(config: SetupConfig) -> None:
         print(f"Tags: {', '.join(config.tags)}")
 
 
-def print_rdp_info(config: SetupConfig) -> None:
-    if config.enable_rdp:
-        print(f"RDP: {config.host}:3389")
-        print(f"  Bind address: {config.rdp_bind_address}")
-        print(f"  Allowed sources: {_rdp_access_summary(config)}")
-        print(f"  Client: Remmina, Microsoft Remote Desktop")
-
-
 def _certificate_trust_lines(
     config: SetupConfig, panel_url: str, fingerprint: str,
 ) -> list[tuple[str, str, str | None]]:

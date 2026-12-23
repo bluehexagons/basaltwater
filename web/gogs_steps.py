@@ -209,12 +209,6 @@ def write_gogs_state(
     )
 
 
-def read_installed_gogs_release() -> str | None:
-    """Return the recorded installed Gogs release tag."""
-    tag_name = _load_gogs_state().get("tag_name")
-    return tag_name if isinstance(tag_name, str) and tag_name else None
-
-
 def read_gogs_state() -> Mapping[str, Any]:
     """Return persisted Gogs install metadata."""
     return _load_gogs_state()

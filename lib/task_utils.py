@@ -3,7 +3,7 @@
 from __future__ import annotations
 import os
 import shlex
-from typing import Optional, Any, TYPE_CHECKING
+from typing import Any, TYPE_CHECKING
 from lib.remote_utils import run
 from lib.mount_utils import is_path_under_mnt, get_mount_ancestor
 from lib.validation import validate_filesystem_path
@@ -11,9 +11,6 @@ from lib.validation import validate_filesystem_path
 if TYPE_CHECKING:
     from lib.config import SetupConfig
     from lib.runtime_config import RuntimeConfig
-
-
-
 
 
 VALID_FREQUENCIES = ['hourly', 'daily', 'weekly', 'biweekly', 'monthly', 'bimonthly']
@@ -104,43 +101,6 @@ def validate_frequency(frequency: str, label: str = "frequency") -> None:
             f"Invalid {label} '{frequency}'. "
             f"Must be one of: {', '.join(VALID_FREQUENCIES)}"
         )
-
-
-def get_timer_calendar(frequency: str, hour_offset: Optional[int] = None) -> str:
-    """Generate systemd timer OnCalendar string for the given frequency.
-
-    Note: For biweekly and bimonthly, the timer runs more frequently than
-    the name suggests (weekly and monthly respectively). The actual interval
-    enforcement is done by the orchestrator (storage_ops.py) which tracks
-    last-run timestamps and skips operations that aren't due yet. This
-    approach is necessary because systemd calendar expressions don't support
-    14-day or 60-day intervals directly.
-
-    Args:
-        frequency: 'hourly', 'daily', 'weekly', 'biweekly', 'monthly', or 'bimonthly'
-        hour_offset: Hour to run (0-23), default None uses 2 AM for non-hourly
-
-    Returns:
-        OnCalendar string for systemd timer
-    """
-    if frequency == 'hourly':
-        return '*-*-* *:00:00'
-
-    hour = hour_offset if hour_offset is not None else 2
-
-    calendars = {
-        'daily': f'*-*-* {hour:02d}:00:00',
-        'weekly': f'Mon *-*-* {hour:02d}:00:00',
-        'biweekly': f'Mon *-*-* {hour:02d}:00:00',  # Run weekly, orchestrator handles 14-day interval
-        'monthly': f'*-*-01 {hour:02d}:00:00',
-        'bimonthly': f'*-*-01 {hour:02d}:00:00'  # Run monthly, orchestrator handles 60-day interval
-    }
-    return calendars.get(frequency, f'*-*-* {hour:02d}:00:00')
-
-
-def escape_systemd_description(value: str) -> str:
-    """Escape value for safe use in systemd Description field."""
-    return value.replace("\\", "\\\\").replace("\n", " ").replace('"', "'")
 
 
 def check_path_on_smb_mount(path: str, config: SetupConfig) -> bool:

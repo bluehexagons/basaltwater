@@ -5,10 +5,8 @@ import os
 import signal
 import subprocess
 import sys
-import time
-import threading
 import tempfile
-from typing import Optional, Any, Callable
+from typing import Optional
 
 
 _MOUNT_PROBE_TIMEOUT_SECONDS = 15
@@ -67,47 +65,6 @@ def is_path_mounted(path: str) -> bool:
         True if path is on a mounted filesystem, False otherwise
     """
     return get_mount_ancestor(path) is not None
-
-
-def validate_mount_for_sync(path: str, path_name: str = "path") -> bool:
-    """Validate that a path is mounted if it's under /mnt or should be mounted.
-    
-    Args:
-        path: Path to validate
-        path_name: Description of path for error messages (e.g., "source", "destination")
-        
-    Returns:
-        True if validation passes, False otherwise
-        
-    Prints error messages to stderr if validation fails.
-    """
-    import sys
-    
-    # Check if path itself is a mount point
-    try:
-        result = _run_mount_command(['mountpoint', '-q', path])
-    except (OSError, subprocess.TimeoutExpired):
-        result = subprocess.CompletedProcess(['mountpoint', '-q', path], 124)
-    
-    if result.returncode == 0:
-        # Path is a mount point, all good
-        return True
-    
-    # Check if a parent directory is a mount point
-    mount_ancestor = get_mount_ancestor(path)
-    
-    if mount_ancestor:
-        # Parent is mounted, path is safe to use
-        return True
-    
-    # No mount point found - this is an error if under /mnt
-    if is_path_under_mnt(path):
-        print(f"Error: {path_name.capitalize()} path {path} is not on a mounted filesystem", file=sys.stderr)
-        return False
-    
-    # Not under /mnt and no mount requirement - allow it
-    # (could be a local filesystem path)
-    return True
 
 
 def validate_smb_connectivity(path: str, *, writable: bool = True) -> bool:
@@ -229,116 +186,6 @@ def _smb_probe_worker(path: str, *, writable: bool) -> int:
     except (OSError, IOError, ValueError, InterruptedError):
         return 1
     return 0
-
-
-def get_mount_status_details(path: str) -> dict[str, Any]:
-    """Get detailed mount status information.
-    
-    Args:
-        path: Path to analyze
-        
-    Returns:
-        Dict with detailed mount information
-    """
-    details: dict[str, Any] = {
-        'path': path,
-        'is_mounted': is_path_mounted(path),
-        'mount_ancestor': get_mount_ancestor(path),
-        'is_under_mnt': is_path_under_mnt(path),
-        'fstype': None,
-        'mount_options': None,
-        'remote_server': None,
-        'accessible': False
-    }
-    
-    if not details['is_mounted']:
-        return details
-    
-    try:
-        # Get filesystem type and options
-        result = _run_mount_command(
-            ['findmnt', '-n', '-o', 'FSTYPE,OPTIONS', '--target', path],
-            text=True,
-            check=True,
-        )
-        parts = (result.stdout or '').strip().split()
-        if len(parts) >= 1:
-            details['fstype'] = parts[0]
-        if len(parts) >= 2:
-            details['mount_options'] = parts[1]
-    except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
-        # If findmnt fails, leave fstype and options as None; details stay usable.
-        pass
-    
-    # Check for remote server (SMB/NFS)
-    if details['fstype'] in ['cifs', 'smb3', 'smb2', 'nfs', 'nfs4']:
-        try:
-            result = _run_mount_command(
-                ['findmnt', '-n', '-o', 'SOURCE', '--target', path],
-                text=True,
-                check=True,
-            )
-            source = (result.stdout or '').strip()
-            if '//' in source or ':' in source:
-                details['remote_server'] = source
-        except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
-            # If findmnt fails, leave remote_server as None.
-            pass
-    
-    # Test accessibility
-    try:
-        # Status is read-only; writable connectivity is a separate probe.
-        with os.scandir(path) as entries:
-            next(entries, None)
-        details['accessible'] = True
-    except (OSError, IOError):
-        details['accessible'] = False
-    
-    return details
-
-
-def monitor_mount_with_callback(path: str, callback_func: Callable[[str], Any], check_interval: int = 10) -> threading.Thread:
-    """Monitor mount status in background and call callback on issues.
-    
-    Args:
-        path: Path to monitor
-        callback_func: Function to call when mount issues detected
-        check_interval: Check interval in seconds
-
-    Returns:
-        daemon Thread that is monitoring the mount
-    """
-    def monitor_loop():
-        while True:
-            if not validate_mount_for_sync(path, "monitored path"):
-                try:
-                    callback_func(f"Mount issue detected for {path}")
-                except Exception as e:
-                    print(f"Error in mount monitoring callback: {e}")
-            time.sleep(check_interval)
-    
-    monitor_thread = threading.Thread(target=monitor_loop, daemon=True)
-    monitor_thread.start()
-    return monitor_thread
-
-
-def validate_multiple_paths(paths: list[str], path_names: Optional[list[str]] = None) -> dict[str, bool]:
-    """Validate multiple paths at once.
-    
-    Args:
-        paths: List of paths to validate
-        path_names: Optional list of descriptive names for paths
-        
-    Returns:
-        Dict mapping path to validation result
-    """
-    if path_names is None:
-        path_names = [f"path_{i}" for i in range(len(paths))]
-    
-    results: dict[str, bool] = {}
-    for path, name in zip(paths, path_names):
-        results[path] = validate_mount_for_sync(path, name)
-    return results
 
 
 if __name__ == '__main__' and len(sys.argv) == 4 and sys.argv[1] == '--smb-probe-worker':

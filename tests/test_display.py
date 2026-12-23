@@ -9,7 +9,6 @@ from unittest.mock import patch
 
 from lib.config import SetupConfig
 from lib.display import (
-    print_rdp_info,
     print_service_access_summary,
     print_setup_summary,
 )
@@ -239,21 +238,6 @@ class TestRdpDisplay(unittest.TestCase):
         self.assertIn("RDP maximum sessions: 1", rendered)
         self.assertIn("RDP disconnected session retention: unlimited", rendered)
         self.assertIn("RDP idle disconnect: 14400 seconds", rendered)
-
-    def test_connection_info_repeats_the_effective_boundary(self) -> None:
-        config = SetupConfig(
-            host="agent-vm",
-            username="agent",
-            system_type="workstation_dev",
-            enable_rdp=True,
-            rdp_allowed_sources=["10.0.0.0/24"],
-        )
-
-        output = io.StringIO()
-        with redirect_stdout(output):
-            print_rdp_info(config)
-
-        self.assertIn("Allowed sources: 10.0.0.0/24", output.getvalue())
 
     def test_setup_summary_shows_t3_sources_and_backup_jobs(self) -> None:
         config = SetupConfig(

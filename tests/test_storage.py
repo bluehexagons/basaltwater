@@ -24,8 +24,6 @@ from sync.sync_steps import parse_sync_spec
 from sync.scrub_steps import parse_scrub_spec
 from lib.task_utils import (
     validate_frequency,
-    get_timer_calendar,
-    escape_systemd_description,
     check_path_on_smb_mount,
     ensure_directory,
     VALID_FREQUENCIES,
@@ -232,58 +230,9 @@ class TestValidateFrequency(unittest.TestCase):
 # get_timer_calendar
 # ---------------------------------------------------------------------------
 
-class TestGetTimerCalendar(unittest.TestCase):
-    def test_hourly(self):
-        self.assertEqual(get_timer_calendar('hourly'), '*-*-* *:00:00')
-
-    def test_daily_default(self):
-        self.assertIn('02:00:00', get_timer_calendar('daily'))
-
-    def test_daily_custom_hour(self):
-        self.assertIn('05:00:00', get_timer_calendar('daily', hour_offset=5))
-
-    def test_weekly(self):
-        result = get_timer_calendar('weekly')
-        self.assertIn('Mon', result)
-
-    def test_monthly(self):
-        result = get_timer_calendar('monthly')
-        self.assertIn('-01', result)
-
-    def test_biweekly(self):
-        result = get_timer_calendar('biweekly')
-        self.assertIn('Mon', result)
-        # Biweekly runs weekly; orchestrator handles 14-day interval
-        self.assertNotIn('1,15', result)
-
-    def test_bimonthly(self):
-        result = get_timer_calendar('bimonthly')
-        # Bimonthly runs monthly; orchestrator handles 60-day interval
-        self.assertIn('-01', result)
-        self.assertNotIn('01/2', result)  # Step syntax not valid in systemd
-
-    def test_unknown_frequency_fallback(self):
-        result = get_timer_calendar('unknown')
-        self.assertIn('02:00:00', result)
-
-
 # ---------------------------------------------------------------------------
 # escape_systemd_description
 # ---------------------------------------------------------------------------
-
-class TestEscapeSystemdDescription(unittest.TestCase):
-    def test_backslash(self):
-        self.assertEqual(escape_systemd_description('a\\b'), 'a\\\\b')
-
-    def test_newline(self):
-        self.assertEqual(escape_systemd_description('a\nb'), 'a b')
-
-    def test_quotes(self):
-        self.assertEqual(escape_systemd_description('a"b'), "a'b")
-
-    def test_plain(self):
-        self.assertEqual(escape_systemd_description('/mnt/data'), '/mnt/data')
-
 
 # ---------------------------------------------------------------------------
 # check_path_on_smb_mount

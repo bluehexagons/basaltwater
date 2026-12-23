@@ -21,7 +21,6 @@ from lib.logging_utils import (
     log_event,
     log_message,
     log_subprocess_result,
-    ensure_log_directory,
 )
 
 
@@ -159,20 +158,6 @@ class TestLogMessage(unittest.TestCase):
             log_event(logger, 'executor started', job=None, worker='webhook')
         self.assertIn("executor started | worker='webhook'", logs.output[0])
         self.assertNotIn("job=", logs.output[0])
-
-
-class TestEnsureLogDirectory(unittest.TestCase):
-    def test_creates_directory(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            with patch('lib.logging_utils.DEFAULT_LOG_DIR', os.path.join(tmpdir, 'logs')):
-                result = ensure_log_directory('sub')
-                self.assertTrue(result.exists())
-
-    def test_no_subdir(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            with patch('lib.logging_utils.DEFAULT_LOG_DIR', os.path.join(tmpdir, 'logs')):
-                result = ensure_log_directory()
-                self.assertTrue(result.exists())
 
 
 class TestLogSubprocessResult(unittest.TestCase):

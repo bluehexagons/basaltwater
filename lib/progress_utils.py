@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import time
 from typing import Any, Optional, Callable
-from datetime import datetime
 
 
 class ProgressTracker:
@@ -173,37 +172,3 @@ class ProgressMessage:
 
 
 # Convenience function for one-off progress logging
-def log_progress_if_due(
-    last_log_time: float,
-    message: str,
-    logger: Optional[Any] = None,
-    log_func: Optional[Callable[[str], None]] = None,
-    interval_seconds: int = 30
-) -> tuple[bool, float]:
-    """Log progress if interval has passed since last log.
-    
-    This is a simpler alternative to ProgressTracker for cases where
-    you want to manage the last_log_time yourself.
-    
-    Args:
-        last_log_time: Unix timestamp of last progress log
-        message: Progress message to log
-        logger: Optional logger instance
-        log_func: Optional custom logging function
-        interval_seconds: Minimum seconds between logs
-        
-    Returns:
-        Tuple of (was_logged: bool, new_last_log_time: float)
-    """
-    current_time = time.time()
-    if (current_time - last_log_time) < interval_seconds:
-        return (False, last_log_time)
-    
-    if log_func:
-        log_func(message)
-    elif logger:
-        logger.info(message)
-    else:
-        print(message, flush=True)
-    
-    return (True, current_time)

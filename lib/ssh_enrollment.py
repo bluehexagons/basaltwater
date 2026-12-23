@@ -41,12 +41,6 @@ def _fingerprint(scan: str) -> str:
     return result.stdout.strip()
 
 
-def fingerprint_host_keys(scan: str) -> str:
-    """Return OpenSSH fingerprints for validated known-host key lines."""
-
-    return _fingerprint(scan)
-
-
 def _known_hosts_name(host: str, port: int) -> str:
     return host if port == 22 else f"[{host}]:{port}"
 
@@ -114,24 +108,6 @@ def is_host_key_enrolled(
     if not os.path.isfile(path):
         return False
     return bool(_matching_known_host_lines(path, _known_hosts_name(host, port)))
-
-
-def get_enrolled_host_key_lines(
-    host: str,
-    *,
-    port: int = 22,
-    known_hosts_path: Optional[str] = None,
-) -> list[str]:
-    """Return enrolled key lines for one host in stable order."""
-
-    if not validate_host(host):
-        raise ValueError(f"Invalid host: {host}")
-    if not 1 <= port <= 65535:
-        raise ValueError("SSH port must be between 1 and 65535")
-    path = known_hosts_path or get_workspace_known_hosts_path()
-    if not os.path.isfile(path):
-        return []
-    return sorted(_matching_known_host_lines(path, _known_hosts_name(host, port)))
 
 
 def _without_host_pins(content: str, matches: set[str], host: str, path: str) -> str:

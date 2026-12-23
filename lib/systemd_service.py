@@ -17,23 +17,6 @@ from lib.validation import (
 SYSTEMD_DIR = "/etc/systemd/system"
 
 
-def cleanup_systemd_unit(unit_name: str, unit_type: str = "service") -> None:
-    """Recoverably stop, disable, and remove a managed systemd unit.
-    
-    This is a low-level helper for cleaning up individual unit files.
-    For most use cases, use cleanup_service() instead which automatically
-    handles associated timers.
-    
-    Args:
-        unit_name: Base name of the unit (without extension)
-        unit_type: Type of unit - "service", "timer", "path", or "mount"
-    """
-    validate_service_name_uniqueness(unit_name, [])
-    if unit_type not in {"service", "timer", "path", "mount"}:
-        raise ValueError(f"Unsupported systemd unit type: {unit_type}")
-    remove_units((f"{unit_name}.{unit_type}",), unit_dir=SYSTEMD_DIR)
-
-
 def cleanup_service(service_name: str, *, record_additional_runtime: Callable[[str], None] | None = None) -> None:
     """Remove a service and its timer/path as one recoverable unit operation.
     

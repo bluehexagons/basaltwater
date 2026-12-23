@@ -7,7 +7,7 @@ import os
 import subprocess
 import tempfile
 import unittest
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import redirect_stdout
 from unittest.mock import Mock, call, patch
 
 from lib import mount_utils
@@ -59,35 +59,6 @@ class TestMountPathHelpers(unittest.TestCase):
             side_effect=subprocess.TimeoutExpired("mountpoint", 15),
         ):
             self.assertIsNone(mount_utils.get_mount_ancestor("/mnt/data"))
-
-
-class TestMountValidation(unittest.TestCase):
-    def test_validate_mount_for_sync_accepts_mount_and_ancestor(self) -> None:
-        with patch.object(mount_utils.subprocess, "run", return_value=completed(0)), patch.object(mount_utils, "get_mount_ancestor") as ancestor:
-            self.assertTrue(mount_utils.validate_mount_for_sync("/mnt/data"))
-        ancestor.assert_not_called()
-
-        with patch.object(mount_utils.subprocess, "run", return_value=completed(1)), patch.object(mount_utils, "get_mount_ancestor", return_value="/mnt"):
-            self.assertTrue(mount_utils.validate_mount_for_sync("/mnt/data/file"))
-
-    def test_validate_mount_for_sync_rejects_unmounted_mnt_path(self) -> None:
-        error = io.StringIO()
-        with patch.object(mount_utils.subprocess, "run", return_value=completed(1)), patch.object(mount_utils, "get_mount_ancestor", return_value=None):
-            with redirect_stderr(error):
-                result = mount_utils.validate_mount_for_sync("/mnt/data", "source")
-        self.assertFalse(result)
-        self.assertIn("Source path /mnt/data is not on a mounted filesystem", error.getvalue())
-
-    def test_validate_mount_for_sync_allows_unmounted_local_path(self) -> None:
-        with patch.object(mount_utils.subprocess, "run", return_value=completed(1)), patch.object(mount_utils, "get_mount_ancestor", return_value=None):
-            self.assertTrue(mount_utils.validate_mount_for_sync("/srv/data"))
-
-    def test_validate_multiple_paths_preserves_path_result_mapping(self) -> None:
-        with patch.object(mount_utils, "validate_mount_for_sync", side_effect=[True, False]) as validate:
-            result = mount_utils.validate_multiple_paths(["/mnt/a", "/mnt/b"], ["source", "destination"])
-        self.assertEqual(result, {"/mnt/a": True, "/mnt/b": False})
-        self.assertEqual(validate.call_args_list[0].args, ("/mnt/a", "source"))
-        self.assertEqual(validate.call_args_list[1].args, ("/mnt/b", "destination"))
 
 
 class TestSmbConnectivity(unittest.TestCase):
@@ -181,59 +152,6 @@ class TestSmbConnectivity(unittest.TestCase):
     def test_validate_smb_connectivity_handles_findmnt_failure(self) -> None:
         with patch.object(mount_utils, "is_path_mounted", return_value=True), patch.object(mount_utils.subprocess, "run", side_effect=subprocess.CalledProcessError(1, ["findmnt"])):
             self.assertFalse(mount_utils.validate_smb_connectivity("/mnt/share"))
-
-
-class TestMountStatus(unittest.TestCase):
-    def test_status_details_returns_minimal_data_for_unmounted_path(self) -> None:
-        with patch.object(mount_utils, "is_path_mounted", return_value=False), patch.object(mount_utils, "get_mount_ancestor", return_value=None):
-            details = mount_utils.get_mount_status_details("/srv/data")
-        self.assertEqual(details["path"], "/srv/data")
-        self.assertFalse(details["is_mounted"])
-        self.assertFalse(details["accessible"])
-        self.assertIsNone(details["fstype"])
-
-    def test_status_details_reports_remote_filesystem_and_accessibility(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            findmnt_results = [completed(stdout="cifs rw,relatime"), completed(stdout="//nas/share")]
-            with patch.object(mount_utils, "is_path_mounted", return_value=True), patch.object(mount_utils, "get_mount_ancestor", return_value=directory), patch.object(mount_utils.subprocess, "run", side_effect=findmnt_results):
-                details = mount_utils.get_mount_status_details(directory)
-
-        self.assertEqual(details["mount_ancestor"], directory)
-        self.assertEqual(details["fstype"], "cifs")
-        self.assertEqual(details["mount_options"], "rw,relatime")
-        self.assertEqual(details["remote_server"], "//nas/share")
-        self.assertTrue(details["accessible"])
-
-    def test_status_details_survives_findmnt_failure(self) -> None:
-        with tempfile.TemporaryDirectory() as directory, patch.object(mount_utils, "is_path_mounted", return_value=True), patch.object(mount_utils, "get_mount_ancestor", return_value=directory), patch.object(mount_utils.subprocess, "run", side_effect=subprocess.CalledProcessError(1, ["findmnt"])):
-            details = mount_utils.get_mount_status_details(directory)
-        self.assertIsNone(details["fstype"])
-        self.assertTrue(details["accessible"])
-
-
-class TestMountMonitor(unittest.TestCase):
-    def test_monitor_calls_callback_when_validation_fails(self) -> None:
-        class StopMonitoring(Exception):
-            pass
-
-        class ImmediateThread:
-            def __init__(self, target, daemon):
-                self.target = target
-                self.daemon = daemon
-
-            def start(self):
-                try:
-                    self.target()
-                except StopMonitoring:
-                    pass
-
-        callback = Mock()
-        with patch.object(mount_utils.threading, "Thread", ImmediateThread), patch.object(mount_utils, "validate_mount_for_sync", return_value=False), patch.object(mount_utils.time, "sleep", side_effect=StopMonitoring):
-            thread = mount_utils.monitor_mount_with_callback("/mnt/share", callback, check_interval=1)
-
-        self.assertIsInstance(thread, ImmediateThread)
-        self.assertTrue(thread.daemon)
-        callback.assert_called_once_with("Mount issue detected for /mnt/share")
 
 
 if __name__ == "__main__":

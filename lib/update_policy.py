@@ -129,14 +129,3 @@ def order_preferred_github_releases(
         else:
             fresh_releases.append(release)
     return aged_releases + fresh_releases
-
-
-def select_preferred_github_release(
-    releases: list[Mapping[str, Any]],
-    *,
-    now: datetime | None = None,
-    env: Mapping[str, str] | None = None,
-) -> Mapping[str, Any]:
-    """Return the preferred GitHub release after applying freshness policy."""
-    ordered = order_preferred_github_releases(releases, now=now, env=env)
-    return ordered[0]

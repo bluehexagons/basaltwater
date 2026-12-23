@@ -20,10 +20,8 @@ from lib.validation import (
     validate_deploy_specs,
     validate_gogs_settings,
     validate_samba_share_specs,
-    validate_directory_empty,
     validate_scrub_specs,
     validate_sync_specs,
-    validate_network_endpoint,
     validate_positive_integer,
     validate_memory_string,
     validate_no_control_characters,
@@ -35,74 +33,6 @@ from lib.validation import (
     validate_workspace_dir,
     validate_vm_storage_settings,
 )
-
-
-class TestValidateDirectoryEmpty(unittest.TestCase):
-    def test_empty_directory(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            validate_directory_empty(tmpdir)  # should not raise
-
-    def test_non_empty_directory(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            with open(os.path.join(tmpdir, 'file.txt'), 'w') as f:
-                f.write('content')
-            with self.assertRaises(ValueError):
-                validate_directory_empty(tmpdir)
-
-    def test_hidden_files_ignored(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            with open(os.path.join(tmpdir, '.hidden'), 'w') as f:
-                f.write('hidden')
-            validate_directory_empty(tmpdir)  # hidden files should not count
-
-    def test_not_a_directory(self):
-        with tempfile.NamedTemporaryFile(delete=False) as f:
-            path = f.name
-        try:
-            with self.assertRaises(ValueError):
-                validate_directory_empty(path)
-        finally:
-            os.unlink(path)
-
-    def test_nonexistent_directory(self):
-        with self.assertRaises(ValueError):
-            validate_directory_empty('/nonexistent/path/xyz')
-
-
-class TestValidateNetworkEndpoint(unittest.TestCase):
-    def test_valid_ip_port(self):
-        validate_network_endpoint('192.168.1.1:8080')  # should not raise
-
-    def test_valid_hostname_port(self):
-        validate_network_endpoint('example.com:443')  # should not raise
-
-    def test_empty_endpoint(self):
-        with self.assertRaises(ValueError):
-            validate_network_endpoint('')
-
-    def test_missing_port(self):
-        with self.assertRaises(ValueError):
-            validate_network_endpoint('192.168.1.1')
-
-    def test_port_out_of_range_high(self):
-        with self.assertRaises(ValueError):
-            validate_network_endpoint('192.168.1.1:70000')
-
-    def test_port_out_of_range_zero(self):
-        with self.assertRaises(ValueError):
-            validate_network_endpoint('192.168.1.1:0')
-
-    def test_invalid_host(self):
-        with self.assertRaises(ValueError):
-            validate_network_endpoint('-invalid:80')
-
-    def test_non_numeric_port(self):
-        with self.assertRaises(ValueError):
-            validate_network_endpoint('host:abc')
-
-    def test_multiple_colons(self):
-        with self.assertRaises(ValueError):
-            validate_network_endpoint('host:80:90')
 
 
 class TestValidateDeploySpecs(unittest.TestCase):
