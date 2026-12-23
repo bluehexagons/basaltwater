@@ -92,6 +92,15 @@ removes exact provider resume for that UUID. A portable continuation uses a
 bounded portion of the saved conversation.
 [Codex deletion checks](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/thread-store/src/local/delete_thread.rs) · [T3 portable handoffs](https://github.com/pingdotgg/t3code/blob/v0.1.17/docs/user/portable-handoffs.md)
 
+The opt-in [weekly workstation task](../workstations/cachyos-development-archive-task.md#idle-native-codex-sessions)
+uses `scripts/cleanup_codex_sessions.py` for local T3-owned Codex history
+with 30 days of inactivity. It groups native and T3 dependencies, preserves
+groups with changing or unverified members, and invokes Codex on each
+approved group in dependency order. The helper reads indexed state and
+rollout headers only. The private journal records attempts and outcomes, and
+the next application reconciles interrupted calls. An incompatible deletion
+command or state schema defers native cleanup and leaves evidence cleanup available.
+
 ### Other owner apps
 
 Claude Code keeps transcripts, subagent logs and spilled tool output under
