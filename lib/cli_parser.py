@@ -279,7 +279,9 @@ class LazySubParsersAction(argparse._SubParsersAction):
 
     def add_parser(self, name: str, *, deprecated: bool = False, _loader: Any = None, **kwargs: Any):
         if _loader is None:
-            return super().add_parser(name, deprecated=deprecated, **kwargs)
+            if deprecated:  # argparse accepts this from Python 3.13
+                kwargs["deprecated"] = True
+            return super().add_parser(name, **kwargs)
         aliases = kwargs.pop("aliases", ())
         mapping = self._name_parser_map
         if name in mapping:
