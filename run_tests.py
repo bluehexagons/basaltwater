@@ -783,7 +783,13 @@ def _private_account():
                 patch("lib.concurrency.tempfile", SimpleNamespace(gettempdir=lambda: root)):
             for name in _ACCOUNT_VARIABLES:
                 os.environ.pop(name, None)
-            yield
+            # Workers share this home. A group-writable folder left by one module
+            # would fail the ownership checks of another.
+            previous_umask = os.umask(0o022)
+            try:
+                yield
+            finally:
+                os.umask(previous_umask)
 
 
 def _failed_selectors(result: unittest.TestResult) -> list[str]:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import http.client
 import io
@@ -261,7 +262,9 @@ class HeadscaleRouteTests(unittest.TestCase):
         headers = {"X-Forwarded-Proto": "https", "Content-Type": "application/x-www-form-urlencoded"}
         if authenticated:
             headers["X-Basaltwater-User"] = "admin"
-        connection.request(method, "/headscale" if method == "GET" else "/actions/headscale", body, headers)
+        # The panel may refuse a form from its headers and close before the body is sent.
+        with contextlib.suppress(BrokenPipeError):
+            connection.request(method, "/headscale" if method == "GET" else "/actions/headscale", body, headers)
         response = connection.getresponse()
         status, cache, content = response.status, response.getheader("Cache-Control"), response.read().decode()
         connection.close()
