@@ -107,6 +107,19 @@ class SkillSearchTest(unittest.TestCase):
         self.assertIn("absentkeywords", hit["missing_terms"])
         self.assertTrue(set(hit["missing_terms"]) <= {"upgrading", "absentkeywords"})
 
+    def test_other_forms_of_a_word_match_without_the_plain_one(self):
+        script = self.home / "common/agent_skills" / SEARCH
+        script.parent.mkdir(parents=True)
+        shutil.copy2(SCRIPT, script)
+        guide = script.parents[2] / "basaltwater-example/SKILL.md"
+        guide.parent.mkdir()
+        lines = ["# Example", "Policies apply here.", "Signed in already.", "It was stopped.", "Caches fill up."]
+        guide.write_text("\n\n## Part\n\n".join(lines) + "\n", encoding="utf-8")
+        for query, line in (("policy", lines[1]), ("log in", lines[2]), ("login", lines[2]),
+                            ("stopping", lines[3]), ("cache", lines[4])):
+            with self.subTest(query=query):
+                self.assertEqual([hit["excerpt"] for hit in self.query(query, script=script)["items"]], [line])
+
     def test_path_narrows_the_checkout_scope_from_another_working_directory(self):
         for prefix in ("docs/workstations/", r".\docs\workstations"):
             with self.subTest(prefix=prefix):

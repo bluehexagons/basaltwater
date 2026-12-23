@@ -28,7 +28,7 @@ RELATED = [set(group.split()) for group in (
     "parallel subagent worker", "error fail failure", "server service", "site website page", "ci check workflow",
     "schedule recur timer", "note memory", "package software tool", "css style theme", "certificate trust ca tls")]
 WORDS = re.compile(r"[^\W_]+")
-LOGIN = re.compile(r"\b(?:log|sign)(?:ged|ging)?[ -]in\b")
+LOGIN = re.compile(r"\b(?:log(?:ged|ging)?|sign(?:ed|ing)?)[ -]in\b")
 FLAG = re.compile(r"(?<![\w-])--?[a-zA-Z0-9][\w-]*")
 HEADING = re.compile(r"^ {0,3}(#{1,6})\s+(.+)")
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
@@ -229,13 +229,23 @@ def rank(documents, terms: dict[str, str], phrase: str, flags: set[str]) -> list
     # Exact flags are looked up literally, so related words would only add noise.
     variants = {term: {term: 1.0} | ({} if flags else dict.fromkeys(related(term), 0.5)) for term in terms}
     wanted = {word for options in variants.values() for word in options}
+    # A stem starts every form of its word, except that "policy" becomes "policies".
+    starts = "|".join(re.escape(word.removesuffix("y")) for word in sorted(wanted))
+    forms = re.compile(rf"(?<![^\W_])(?:{starts})[^\W_]*")
+
+    def mentions(text: str) -> set[str]:
+        text = text.casefold()
+        if "login" in wanted:
+            text = LOGIN.sub("login", text)
+        return wanted.intersection(map(stem, forms.findall(text)))
+
     candidates = []
     frequency = Counter()
     count = length = 0
     for path, text in documents:
         relative = path.relative_to(ROOT if path.is_relative_to(ROOT) else ROOT.parents[1])
-        labels = wanted & words(relative.as_posix()).keys()
-        name = wanted & words(relative.stem).keys()
+        labels = mentions(relative.as_posix())
+        name = mentions(relative.stem)
         for first, last, titles, lines in sections(text):
             # Keep example queries in the usage guide from answering themselves.
             lines = ["" if "scripts/search.py" in line and "python" in line else line for line in lines]
@@ -247,14 +257,11 @@ def rank(documents, terms: dict[str, str], phrase: str, flags: set[str]) -> list
             if flags and not flags.issubset(FLAG.findall(content)):
                 continue
             size = len(content)
-            content = content.casefold()
-            if not any(term in content for term in wanted):
-                continue
-            body = wanted & words(content).keys()
+            body = mentions(content)
             if not body:
                 continue
-            title = wanted & words(titles[-1]).keys() if titles else set()
-            context = labels | (wanted & words(" ".join(titles[:-1])).keys())
+            title = mentions(titles[-1]) if titles else set()
+            context = labels | mentions(" ".join(titles[:-1]))
             frequency.update(body | context)
             candidates.append((path, relative, first, last, titles, lines, size, body, title, name, context))
     weights = {term: math.log((count + 1) / (frequency[term] + 1)) + 1 for term in wanted}
@@ -268,14 +275,14 @@ def rank(documents, terms: dict[str, str], phrase: str, flags: set[str]) -> list
     hits = []
     for path, relative, first, last, titles, lines, size, body, title, name, context in candidates:
         line = max(lines, key=lambda s: (len(flags.intersection(FLAG.findall(s))) if flags else 0,
-                                         phrase in s.casefold(), score(words(s))))
+                                         phrase in s.casefold(), score(mentions(s))))
         title_score = score(title)
         if titles and title >= terms.keys() and words(titles[-1], skip_filler=not flags).keys() == terms.keys():
             title_score *= 1.5
         # Long sections mention many words in passing. Very short ones earn no extra credit.
         focus = 1 / (0.4 + 0.6 * math.sqrt(max(0.5, size * count / length)))
         relevance = (score(body) * focus + 1.1 * title_score + 0.8 * score(name - title) + 0.4 * score(context - body)
-                     + score(words(line)))
+                     + score(mentions(line)))
         exact = phrase in line.casefold()
         if exact:
             relevance += 0.5 * score(terms)
