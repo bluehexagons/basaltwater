@@ -162,6 +162,21 @@ class PackageCleanupTests(unittest.TestCase):
         self.assertFalse(obsolete.exists())
         self.assertTrue(all(path.exists() for path in protected))
 
+    def test_epoch_archives_are_sorted_and_protect_the_exact_installed_version(self):
+        names = [
+            "example-3:2.0-1-x86_64.pkg.tar.zst",
+            "example-2:4.0-1-x86_64.pkg.tar.zst",
+            "example-1:3.0-1-x86_64.pkg.tar.zst",
+            "example-1:2.0-1-x86_64.pkg.tar.zst",
+        ]
+        newest, newer, installed, obsolete = [self.archive(name, surplus=False) for name in names]
+        malformed = self.archive("example-invalid:1.0-1-x86_64.pkg.tar.zst", surplus=False)
+        self.installed = "example 1:3.0-1\n"
+        self.assertEqual(cleanup.prune_package_cache(dry_run=False), 1)
+        self.assertFalse(obsolete.exists())
+        self.assertTrue(all(path.exists() for path in (newest, newer, installed, malformed)))
+        self.assertNotIn(malformed.name.encode(), self.capture.call_args_list[0].kwargs["input_data"])
+
     def test_arch_package_validation_rejects_options_paths_and_expressions(self):
         for value in ("--clean", ".hidden", "repo/pkg", "pkg>=1", "pkg\n", " pkg", "", None):
             with self.subTest(value=value), self.assertRaises(ValueError):

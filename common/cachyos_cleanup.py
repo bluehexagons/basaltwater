@@ -36,7 +36,8 @@ PRESSURE_MIN_AGE_DAYS = 7
 PRESSURE_TARGET_BYTES = 2 * 1024**3
 PRESSURE_MIN_INODES = 10000
 _INVENTORY_LIMIT = 1024 * 1024
-_ARCHIVE = re.compile(r"([A-Za-z0-9@_+.-]+)\.pkg\.tar(?:\.(?:zst|xz|gz|bz2|lrz|lzo|lz4|lz|Z))?")
+_ARCHIVE = re.compile(r"([A-Za-z0-9@_+.:-]+)\.pkg\.tar(?:\.(?:zst|xz|gz|bz2|lrz|lzo|lz4|lz|Z))?")
+_ARCHIVE_VERSION = re.compile(r"(?:[0-9]+:)?[A-Za-z0-9@_+.]+")
 _ENVIRONMENT = {"LC_ALL": "C", "PATH": "/usr/bin:/bin"}
 
 
@@ -89,13 +90,15 @@ def _surplus_archives(keep: int) -> list[PackageArchive]:
         parts = match[1].rsplit("-", 3)
         if len(parts) != 4 or not all(parts):
             continue
+        package, version, release, architecture = parts
+        if not _ARCHIVE_VERSION.fullmatch(version) or any(":" in field for field in (package, release, architecture)):
+            continue
         try:
             info = path.lstat()
         except FileNotFoundError:
             continue
         if not stat.S_ISREG(info.st_mode) or info.st_uid != 0:
             continue
-        package, version, release, architecture = parts
         archives[path.name] = PackageArchive(path, info, package, f"{version}-{release}", architecture)
         inventory_size += len(path.name) + 1  # The archive pattern permits only ASCII.
         if inventory_size > _INVENTORY_LIMIT:
@@ -186,11 +189,13 @@ def prune_package_cache(
         fields = line.split()
         if len(fields) != 2:
             raise RuntimeError("Unrecognized pacman package inventory; no archives were removed")
-        installed[validate_arch_package_name(fields[0])] = fields[1].split(":", 1)[-1]
+        installed[validate_arch_package_name(fields[0])] = fields[1]
     cutoff = time.time() - age * 86400
     eligible: dict[Path, Archive] = {}
     for archive in surplus:
-        if installed.get(archive.package) == archive.version:
+        version = installed.get(archive.package, "")
+        if (version.removeprefix("0:") == archive.version.removeprefix("0:")
+                or (":" not in archive.version and version.split(":", 1)[-1] == archive.version)):
             continue  # Retain the installed version even after a downgrade.
         if max(archive.info.st_atime, archive.info.st_mtime) >= cutoff:
             continue

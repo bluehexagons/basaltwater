@@ -199,16 +199,26 @@ run's temporary plans.
 
 ### Completion criteria
 
-After every batch, take the next independent entry from the ranked queue.
-Check all three approved collections, and review their remaining sizable
-opportunities even when a different collection yielded an early success.
-Clear every verified batch while continuing to classify the rest. One
-retained example, an earlier archive, or a blocked file settles only that
-material. An inventory, preview, or review finding alone does not complete
-the cleanup. Finish when the remaining inventory is accounted for or a
-concrete runtime or access blocker prevents further progress. Never mark
-unreviewed bytes as retained or imply that zero approved discards means
-zero eligible files. Checkpoint unreviewed work by size and resume point.
+Process the existing review-ready queue first after receipt reconciliation.
+Give every queue entry one disposition: pending review, verified removal,
+retained with a path-specific reason, age-deferred with a next review time,
+or blocked with the failed check and the evidence needed to resolve it.
+A generic instruction to identify the producer or references is pending
+review. An age threshold alone establishes when review may start.
+
+Continue from a progress update or checkpoint into the next independent
+batch. Review repeated producer and output patterns together and reuse
+reference checks where their inputs still match. Apply every verified
+batch and record its receipt. Review all three approved collections.
+
+Before ending, reconcile reviewed paths with receipts and sum pending
+review entries by collection. Record `complete` in the private ledger
+only when no entry still needs a review that can proceed in this run.
+If a concrete runtime, access, or authorization limit stops the work,
+record `incomplete`, the exact blocker, the pending counts and bytes, and
+the first item to resume. The next run resumes those items without
+repeating reviews whose inputs still match. Use the ledger state when
+reporting cleanup completion. Tool and thread status record execution history.
 
 Report actual before/after free bytes, discarded and newly retained bytes,
 the useful material kept and the receipt links. For each collection, report

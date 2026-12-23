@@ -28,6 +28,16 @@ paths, competing causes and the original request. Respect review scope.
 Continue until a fresh pass finds no useful change, a user limit applies
 or a blocker prevents progress. Report coverage and why you stopped.
 
+## Finish multi-part assignments
+
+Keep each requested outcome and its verification check visible while working.
+After a progress update, preview, or checkpoint, continue with the next
+authorized action. Reconcile prior effects before retrying. If one item is
+blocked, finish the independent items and record the specific blocker and
+resume point for the affected item. Before the final response, check every
+requested outcome against the latest evidence and identify any work that
+still needs attention.
+
 ## Keep development previews current
 
 For web apps, sites and browser games, find this checkout's authorized
