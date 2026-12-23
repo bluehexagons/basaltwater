@@ -59,6 +59,8 @@ Branch CI does not run the Windows tests. After you change `install.ps1`,
 gh workflow run windows-manual.yml --ref main -f suite=native
 ```
 
+- After a change to how Windows setup installs Blender, also run `suite=blender`.
+  It installs and upgrades the real package.
 - The suite stops at its first failure, which can hide later ones. Fix it and
   run the workflow again, even if your change did not cause it.
 - The runner uses Windows PowerShell 5.1 and an earlier Python than branch CI.
@@ -69,10 +71,11 @@ gh workflow run windows-manual.yml --ref main -f suite=native
 
 ### Check the minimum Python
 
-Branch CI runs the suite on Python 3.13. Only [release CI](ci.md#debian-and-runner-compatibility)
-runs it on 3.11, the minimum. Run affected modules on 3.11 when you use a
-recent standard library feature. Portable builds from `uv` omit the `fcntl`
-OFD lock constants, so build retention tests fail there for that reason alone.
+[Branch CI](ci.md#debian-and-runner-compatibility) runs the suite on Python 3.13
+and on 3.11, the minimum. To check a recent standard library feature before you
+push, run the affected modules on 3.11. Portable builds from `uv` omit the
+`fcntl` OFD lock constants, so build retention tests fail there for that reason
+alone.
 
 ### Measure and maintain the suite
 

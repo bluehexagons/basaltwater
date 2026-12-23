@@ -51,15 +51,15 @@ rm -f "$report"
 CI installs the same `dev` and `completion` extras from `pyproject.toml`, so new
 test dependencies such as Guacamole's aiohttp are included automatically.
 
-Python 3.11 is the minimum supported interpreter; release CI also checks Python
-3.15. Keep this range aligned with `pyproject.toml` and the installer checks.
+Python 3.11 is the minimum supported interpreter. Branch and release CI both
+check it, and release CI also checks Python 3.15. Keep this range aligned with `pyproject.toml` and the installer checks.
 The build backend requires setuptools 84.2.1 or newer, and the development
 extra requires aiohttp 3.14.5 or newer, excluding versions affected by the
 [setuptools path traversal advisory](https://github.com/pypa/setuptools/security/advisories/GHSA-5rjg-fvgr-3xxf)
 and [aiohttp security fixes](https://github.com/aio-libs/aiohttp/releases/tag/v3.14.4).
 Target services use distribution-managed packages and their security updates.
 
-Routine CI uses Python 3.13 in Debian Trixie. Branch and release test jobs run
+Routine CI uses Python 3.13 and 3.11 in Debian Trixie. Branch and release test jobs run
 [`scripts/run_debian_ci.py`](../../../scripts/run_debian_ci.py) on an
 `ubuntu-24.04` hosted runner. The container installs Git LFS so the full suite
 exercises [Gogs seeding and recovery](../../../tests/test_gogs_recovery.py)
@@ -113,7 +113,7 @@ can add [test workers](checks.md#use-several-workers) with `JOBS`. Each worker
 writes its own coverage data and the target combines it. The settings
 are in `pyproject.toml`. CI keeps one test process.
 The Debian wrapper exposes `--check-jobs 1|2` (default `1`); hosted full and
-release checks select `2`, while Node compatibility stays at `1`. This is a
+release checks and the Python 3.11 job select `2`, while Node compatibility stays at `1`. This is a
 native Make job limit within one invocation. It sets neither test workers nor
 shared admission across invocations. The operator/outer runner owns the
 allocation and concurrent runs. Use serial checks on constrained machines;
@@ -121,10 +121,11 @@ full validation is separate from the 1 GiB basic-development workload.
 Wheel snapshots exclude live coverage databases and their SQLite side files,
 but retain `.coveragerc`, so concurrent coverage cannot race their source copy.
 Branch CI runs the complete covered suite and all static/artifact checks once
-on Node 24. The Node 26 job runs only `make test SUITE=node`: generated OpenCode
+on Python 3.13 and Node 24. The Python 3.11 job runs `make check`, the same
+checks without coverage. The Node 26 job runs only `make test SUITE=node`: generated OpenCode
 hooks, Guacamole browser behavior, and the certificate-install UI. Keep this
 selection in `run_tests.py` current when adding tests that execute JavaScript.
-Both jobs retain the Debian environment and registry fallback. Release CI still
+All three jobs retain the Debian environment and registry fallback. Release CI still
 runs full checks at both supported Python version endpoints.
 
 The Tests workflow runs on pushes to `main` or `master`, maintainer dispatches, and

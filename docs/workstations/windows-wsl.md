@@ -283,12 +283,13 @@ manager remain under that manager's control.
 The [Windows qualification workflow](../../.github/workflows/windows-manual.yml)
 has only a manual `workflow_dispatch` trigger. From GitHub Actions, choose
 **Windows qualification (manual)**, select the branch to test, then choose
-`native` or `wsl`. The same choices are available from a checkout after the
+`native`, `wsl` or `blender`. The same choices are available from a checkout after the
 workflow is present on the repository's default branch:
 
 ```bash
 gh workflow run windows-manual.yml --ref main -f suite=native
 gh workflow run windows-manual.yml --ref main -f suite=wsl
+gh workflow run windows-manual.yml --ref main -f suite=blender
 ```
 
 `native` uses a GitHub-hosted x64 Windows Server runner to parse the PowerShell
@@ -300,6 +301,13 @@ Installer recovery tests mock WSL entirely, including explicit distro reuse,
 saved ownership, and interrupted systemd restarts. Python account recovery tests
 mock account commands and use temporary directories. These checks do not qualify
 real Windows/WSL interruption behavior.
+
+`blender` runs only
+[`Qualify-Blender.ps1`](../../windows/tests/Qualify-Blender.ps1) on a hosted
+runner. It installs Blender from WinGet with the setup code, repeats setup and
+renders a small image on the CPU. It then installs an earlier version, upgrades
+it and checks that one version remains. The script installs and removes real
+software, so run it only on a disposable machine without Blender.
 
 `wsl` runs the native tests first, then uses a self-hosted runner labeled
 `self-hosted`, `Windows`, `X64`, and `basaltwater-wsl`. Configure that runner on

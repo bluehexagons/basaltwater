@@ -4,13 +4,14 @@ on:
   workflow_dispatch:
     inputs:
       suite:
-        description: Hosted native tests, or hosted plus Windows 11 WSL checks
+        description: Hosted native tests, those plus Windows 11 WSL checks, or a real Blender install
         required: true
         type: choice
         default: native
         options:
           - native
           - wsl
+          - blender
       distribution:
         description: Existing Ubuntu WSL distro on the Windows 11 runner (optional)
         required: false
@@ -20,12 +21,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: windows-qualification
+  group: windows-qualification-${{ inputs.suite }}
   cancel-in-progress: false
 
 jobs:
   native:
     name: Native PowerShell (hosted Windows Server)
+    if: ${{ inputs.suite != 'blender' }}
     runs-on: windows-2025
     timeout-minutes: 20
     steps:
@@ -55,6 +57,20 @@ jobs:
       - name: Test Windows PowerShell setup and native jobs
         shell: powershell
         run: .\windows\tests\Run-NativeTests.ps1
+
+  blender:
+    name: Blender install and upgrade (hosted Windows Server)
+    if: ${{ inputs.suite == 'blender' }}
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install, render with and upgrade Blender through WinGet
+        shell: powershell
+        run: .\windows\tests\Qualify-Blender.ps1
 
   wsl:
     name: Ubuntu WSL (self-hosted Windows 11)
