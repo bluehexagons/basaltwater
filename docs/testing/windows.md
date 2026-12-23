@@ -19,7 +19,7 @@ existing x86-64 account. Use the
 
 The native PowerShell 5.1 suite covers PowerShell 7 and native process fixtures with
 explicit POSIX-only skips. It passed on a hosted Windows Server runner at
-`eecffbd7`, including `-Blender` selection, refresh and version discovery with
+`3f0b0a58`, including `-Blender` selection, refresh and version discovery with
 simulated packages. The real [Blender check](../agents/contributing/checks.md#check-blender-on-each-platform)
 passed there at the same commit. It installed Blender 5.3.1 from WinGet, repeated
 setup, rendered on the CPU and upgraded from 5.2.3, leaving one version. Windows 11,
