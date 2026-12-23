@@ -17,6 +17,13 @@ include authorized images as `data:` URLs. Follow the live schema and retain
 the file when an export is useful. A file on disk alone does not publish an
 inline result.
 
+An image linked in a reply loads from its original path each time the thread is
+viewed. If the file is gone, the thread shows **Image unavailable**. Save images
+for the user in a lasting private folder, not in scratch or a temporary
+directory, and leave them out of your cleanup. `basaltw desktop screenshot`
+without `--output` already saves to `~/Pictures/basaltwater/`. Copy images from
+other tools there before you link them.
+
 Remote URLs remain remote dependencies. Exclude private material from the
 page. The sandboxed page is a thread artifact: it does not deploy a site,
 provide a backend, or verify a real application's behavior. For requested
