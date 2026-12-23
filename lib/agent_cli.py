@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import importlib
 import json
 import os
 import pwd
@@ -2295,335 +2296,264 @@ def _selected_tools_readiness_healthy(
     )
 
 
+_DELEGATED_COMMANDS = {
+    "blender": ("lib.agent_blender", "run_blender_command"),
+    "browser": ("lib.agent_browser", "run_browser_command"),
+    "containers": ("lib.agent_containers", "run_containers_command"),
+    "context": ("lib.agent_discovery", "run_context_command"),
+    "deployment-receipt": ("lib.deployment_receipt", "run_deployment_receipt"),
+    "diagnostics": ("lib.agent_diagnostics", "run_diagnostics_command"),
+    "graphics": ("lib.agent_graphics", "run_graphics_command"),
+    "inbox": ("lib.agent_inbox", "run_inbox_command"),
+    "maintenance-agent": ("lib.maintenance_agent", "run_maintenance_agent_command"),
+    "manifest": ("lib.agent_environment", "run_manifest_command"),
+    "memory": ("lib.agent_memory_cli", "run_memory_command"),
+    "models": ("lib.agent_models", "run_models_command"),
+    "privilege": ("lib.privilege_client", "run_privilege_command"),
+    "reservations": ("lib.agent_reservations", "run_reservations_command"),
+    "secrets": ("lib.secret_client", "run_secrets_command"),
+    "skills": ("lib.agent_skill_refresh", "run_skills_command"),
+    "software": ("lib.agent_software", "run_software"),
+    "storage": ("lib.agent_storage_inventory", "run_storage_command"),
+    "support-bundle": ("lib.agent_support", "run_agent_support_command"),
+    "tasks": ("lib.agent_tasks_cli", "run_tasks_command"),
+    "test-instance": ("lib.browser_test_instance", "run_test_instance"),
+    "visuals": ("lib.agent_visuals", "run_visuals_command"),
+    "workspace": ("lib.agent_workspace", "run_agent_workspace_command"),
+}
+
+
 def run_agent_command(args: argparse.Namespace) -> int:
     """Run a local or remote agent-tool command."""
-    if args.agent_command == "context":
-        from lib.agent_discovery import run_context_command
-
-        return run_context_command(args)
-    if args.agent_command == "diagnostics":
-        from lib.agent_diagnostics import run_diagnostics_command
-
-        return run_diagnostics_command(args)
-    if args.agent_command == "memory":
-        from lib.agent_memory_cli import run_memory_command
-
-        return run_memory_command(args)
-    if args.agent_command == "tasks":
-        from lib.agent_tasks_cli import run_tasks_command
-
-        return run_tasks_command(args)
-    if args.agent_command == "inbox":
-        from lib.agent_inbox import run_inbox_command
-
-        return run_inbox_command(args)
-    if args.agent_command == "maintenance-agent":
-        from lib.maintenance_agent import run_maintenance_agent_command
-
-        return run_maintenance_agent_command(args)
-    if args.agent_command == "manifest":
-        from lib.agent_environment import run_manifest_command
-
-        return run_manifest_command(args)
-    if args.agent_command == "browser":
-        from lib.agent_browser import run_browser_command
-
-        return run_browser_command(args)
-    if args.agent_command == "deployment-receipt":
-        from lib.deployment_receipt import run_deployment_receipt
-
-        return run_deployment_receipt(args)
-    if args.agent_command == "test-instance":
-        from lib.browser_test_instance import run_test_instance
-
-        return run_test_instance(args)
-    if args.agent_command == "containers":
-        from lib.agent_containers import run_containers_command
-
-        return run_containers_command(args)
-    if args.agent_command == "storage":
-        from lib.agent_storage_inventory import run_storage_command
-
-        return run_storage_command(args)
-    if args.agent_command == "graphics":
-        from lib.agent_graphics import run_graphics_command
-
-        return run_graphics_command(args)
-    if args.agent_command == "resources":
-        try:
-            return write_result(success(**inspect_workload_limits()))
-        except (OSError, ValueError, RuntimeError) as exc:
-            return write_result(failure(exception_issue(exc), str(exc)))
-    if args.agent_command == "reservations":
-        from lib.agent_reservations import run_reservations_command
-
-        return run_reservations_command(args)
-    if args.agent_command == "visuals":
-        from lib.agent_visuals import run_visuals_command
-
-        return run_visuals_command(args)
-    if args.agent_command == "blender":
-        from lib.agent_blender import run_blender_command
-
-        return run_blender_command(args)
-    if args.agent_command == "privilege":
-        from lib.privilege_client import run_privilege_command
-
-        return run_privilege_command(args)
-    if args.agent_command == "secrets":
-        from lib.secret_client import run_secrets_command
-
-        return run_secrets_command(args)
-    if args.agent_command == "software":
-        from lib.agent_software import run_software
-        return run_software(args)
-    if args.agent_command == "skills":
-        from lib.agent_skill_refresh import run_skills_command
-
-        return run_skills_command(args)
-    if args.agent_command == "maintenance":
-        try:
-            target = _remote_agent_target(
-                args,
-                host_attribute="agent_maintenance_host",
-                username_attribute="agent_maintenance_username",
-            )
-        except ValueError as exc:
-            details = {"stage": "validate_target", "effect": "none"} if args.agent_maintenance_command in {"hold", "release"} else {}
-            return _agent_failure(args, "invalid_input", str(exc), **details)
-        if target is not None:
-            remote_arguments = [str(args.agent_maintenance_command or "")]
-            if args.agent_maintenance_command == "hold":
-                remote_arguments.extend(("--hours", str(args.hours)))
-            if args.json:
-                remote_arguments.append("--json")
-            return _run_remote_agent_lifecycle(
-                target,
-                "maintenance",
-                remote_arguments,
-                timeout=60,
-            )
-
-        from lib.agent_maintenance import run_agent_maintenance_command
-
-        return run_agent_maintenance_command(args)
-
-    if args.agent_command == "workspace":
-        from lib.agent_workspace import run_agent_workspace_command
-
-        return run_agent_workspace_command(args)
-
-    if args.agent_command == "models":
-        from lib.agent_models import run_models_command
-
-        return run_models_command(args)
-
-    if args.agent_command == "support-bundle":
-        from lib.agent_support import run_agent_support_command
-
-        return run_agent_support_command(args)
-
-    if args.agent_command == "web":
-        if args.agent_web_command == "pair":
-            return run_agent_web_pair(args)
-        print("Error: agent web command required (pair)")
+    if delegated := _DELEGATED_COMMANDS.get(args.agent_command):
+        module, function = delegated
+        return getattr(importlib.import_module(module), function)(args)
+    handlers = {
+        "auth": _run_auth_command,
+        "doctor": _run_doctor_command,
+        "maintenance": _run_maintenance_command,
+        "resources": _run_resources_command,
+        "update": _run_update_command,
+        "web": _run_web_command,
+    }
+    handler = handlers.get(args.agent_command)
+    if handler is None:
+        choices = ", ".join(sorted([*_DELEGATED_COMMANDS, *handlers]))
+        print(f"Error: agent command required ({choices})")
         return 1
+    return handler(args)
 
-    if args.agent_command == "auth":
-        from lib.agent_auth import (
-            run_agent_auth_set,
-            run_agent_auth_status,
+
+def _run_resources_command(args: argparse.Namespace) -> int:
+    try:
+        return write_result(success(**inspect_workload_limits()))
+    except (OSError, ValueError, RuntimeError) as exc:
+        return write_result(failure(exception_issue(exc), str(exc)))
+
+
+def _run_web_command(args: argparse.Namespace) -> int:
+    if args.agent_web_command == "pair":
+        return run_agent_web_pair(args)
+    print("Error: agent web command required (pair)")
+    return 1
+
+
+def _run_auth_command(args: argparse.Namespace) -> int:
+    from lib.agent_auth import (
+        run_agent_auth_set,
+        run_agent_auth_status,
+    )
+
+    try:
+        if args.agent_auth_command == "set":
+            return run_agent_auth_set(args)
+        if args.agent_auth_command == "status":
+            return run_agent_auth_status(args)
+        if args.agent_auth_command == "login":
+            from lib.agent_login import run_agent_auth_login
+
+            return run_agent_auth_login(args)
+    except (OSError, RuntimeError, ValueError, EOFError, KeyboardInterrupt) as exc:
+        return _agent_failure(args, exception_issue(exc), str(exc))
+    print("Error: agent auth command required (login, set, or status)")
+    return 1
+
+
+def _run_maintenance_command(args: argparse.Namespace) -> int:
+    try:
+        target = _remote_agent_target(
+            args,
+            host_attribute="agent_maintenance_host",
+            username_attribute="agent_maintenance_username",
         )
-
-        try:
-            if args.agent_auth_command == "set":
-                return run_agent_auth_set(args)
-            if args.agent_auth_command == "status":
-                return run_agent_auth_status(args)
-            if args.agent_auth_command == "login":
-                from lib.agent_login import run_agent_auth_login
-
-                return run_agent_auth_login(args)
-        except (OSError, RuntimeError, ValueError, EOFError, KeyboardInterrupt) as exc:
-            return _agent_failure(args, exception_issue(exc), str(exc))
-        print("Error: agent auth command required (login, set, or status)")
-        return 1
-
-    if args.agent_command == "update":
-        requested_tools = list(args.agent_update_tools or [])
-        selected = requested_tools or list(DEFAULT_UPDATE_TOOLS)
-        tools_only_readiness = bool(getattr(args, "tools_only_readiness", False))
-        try:
-            target = _remote_agent_target(
-                args,
-                host_attribute="agent_update_host",
-                username_attribute="agent_update_username",
-            )
-        except ValueError as exc:
-            return _agent_failure(args, "invalid_input", str(exc), stage="validate_target", effect="none")
-        if target is not None:
-            remote_arguments: StrList = []
-            for tool in args.agent_update_tools or []:
-                remote_arguments.extend(("--tool", tool))
-            if args.dry_run:
-                remote_arguments.append("--dry-run")
-            if args.json:
-                remote_arguments.append("--json")
-            if tools_only_readiness:
-                remote_arguments.append("--tools-only-readiness")
-            return _run_remote_agent_lifecycle(
-                target,
-                "update",
-                remote_arguments,
-                timeout=(_UPDATE_TIMEOUT_SECONDS * len(selected)) + 60,
-            )
-        if not requested_tools:
-            selected = _default_user_managed_update_tools(
-                os.path.abspath(os.path.expanduser("~"))
-            )
-            if not selected:
-                if args.json:
-                    return write_result(success(tools=[], readiness=None))
-                else:
-                    print("No installed user-managed terminal agents found")
-                return 0
-        try:
-            results = update_agent_tools(selected, dry_run=args.dry_run)
-        except (OSError, RuntimeError, ValueError) as exc:
-            return _agent_failure(args, exception_issue(exc), str(exc), stage="update",
-                                  effect="none" if args.dry_run else "unknown")
-        readiness_record: Optional[JSONDict] = None
-        readiness_error: Optional[str] = None
-        if not args.dry_run:
-            try:
-                readiness_record = _record_post_update_readiness(selected)
-            except (OSError, RuntimeError, ValueError) as exc:
-                readiness_error = str(exc)
-        if not args.json:
-            heading = "Agent update plan" if args.dry_run else "Agent update result"
-            print(heading)
-            for result in results:
-                tool = str(result["tool"])
-                status = str(result["status"])
-                if status == "planned":
-                    print(
-                        f"  • {tool}: {result['method']} ({result['before_version']})"
-                        f" at {result.get('path') or 'unknown path'}"
-                    )
-                elif status in ("updated", "current"):
-                    print(
-                        f"  ✓ {tool}: {status} "
-                        f"({result['before_version']} → {result['after_version']})"
-                        f" at {result.get('path') or 'unknown path'}"
-                    )
-                else:
-                    detail = str(result.get("failure", "unknown_error"))
-                    if result.get("returncode") is not None:
-                        detail += f" (exit {result['returncode']})"
-                    rollback = "; rollback restored" if result.get("rollback") else ""
-                    if result.get("rollback_failure"):
-                        rollback = "; rollback verification failed"
-                    print(
-                        f"  ✗ {tool}: {detail}{rollback}"
-                        f" at {result.get('path') or 'unknown path'}"
-                    )
-            if readiness_record is not None:
-                overall_healthy = readiness_record.get("healthy") is True
-                gate_healthy = (
-                    _selected_tools_readiness_healthy(readiness_record, selected)
-                    if tools_only_readiness
-                    else overall_healthy
-                )
-                label = (
-                    "post-update readiness (selected tools)"
-                    if tools_only_readiness
-                    else "post-update readiness"
-                )
-                status = "healthy" if gate_healthy else "UNHEALTHY"
-                print(
-                    f"  {'✓' if gate_healthy else '✗'} {label}: {status}"
-                )
-                if tools_only_readiness and not overall_healthy:
-                    print("  ⚠ broader post-update readiness: UNHEALTHY")
-                if not gate_healthy or (
-                    not overall_healthy and not tools_only_readiness
-                ):
-                    for detail in _readiness_failure_details(readiness_record):
-                        print(f"      {detail}")
-        if readiness_error is not None:
-            print(
-                f"Error: post-update readiness could not be recorded: {readiness_error}",
-                file=sys.stderr,
-            )
-        elif readiness_record is not None and not (
-            _selected_tools_readiness_healthy(readiness_record, selected)
-            if tools_only_readiness
-            else readiness_record.get("healthy") is True
-        ):
-            print(
-                "Error: post-update readiness is unhealthy; inspect it with "
-                "basaltw agent doctor --last-record",
-                file=sys.stderr,
-            )
-        elif (
-            tools_only_readiness
-            and readiness_record is not None
-            and readiness_record.get("healthy") is not True
-        ):
-            print(
-                "Warning: broader post-update readiness is unhealthy; inspect it "
-                "with basaltw agent doctor --capability host --capability t3code",
-                file=sys.stderr,
-            )
-        updates_healthy = all(
-            result["status"] in ("planned", "updated", "current")
-            for result in results
-        )
-        readiness_healthy = (
-            args.dry_run
-            or (
-                readiness_error is None
-                and readiness_record is not None
-                and (
-                    _selected_tools_readiness_healthy(readiness_record, selected)
-                    if tools_only_readiness
-                    else readiness_record.get("healthy") is True
-                )
-            )
-        )
+    except ValueError as exc:
+        details = {"stage": "validate_target", "effect": "none"} if args.agent_maintenance_command in {"hold", "release"} else {}
+        return _agent_failure(args, "invalid_input", str(exc), **details)
+    if target is not None:
+        remote_arguments = [str(args.agent_maintenance_command or "")]
+        if args.agent_maintenance_command == "hold":
+            remote_arguments.extend(("--hours", str(args.hours)))
         if args.json:
-            fields = {"tools": results, "readiness": readiness_record}
-            if updates_healthy and readiness_healthy:
-                return write_result(success(**fields))
-            error = readiness_error or ("An agent tool update failed" if not updates_healthy else
-                                        "Post-update readiness failed. Inspect the record with agent doctor --last-record.")
-            effect = "none" if args.dry_run else "applied" if updates_healthy else "unknown"
-            return write_result(failure("update_failed", error, stage="readiness" if updates_healthy else "update",
-                                        effect=effect, **fields))
-        return 0 if updates_healthy and readiness_healthy else 1
-
-    if args.agent_command != "doctor":
-        print(
-            "Error: agent command required "
-            "(context, manifest, browser, containers, graphics, storage, resources, reservations, visuals, blender, models, inbox, memory, maintenance-agent, tasks, doctor, update, auth, web, workspace, maintenance, privilege, or support-bundle)"
+            remote_arguments.append("--json")
+        return _run_remote_agent_lifecycle(
+            target,
+            "maintenance",
+            remote_arguments,
+            timeout=60,
         )
-        return 1
 
+    from lib.agent_maintenance import run_agent_maintenance_command
+
+    return run_agent_maintenance_command(args)
+
+
+def _run_update_command(args: argparse.Namespace) -> int:
+    requested_tools = list(args.agent_update_tools or [])
+    selected = requested_tools or list(DEFAULT_UPDATE_TOOLS)
+    tools_only_readiness = bool(getattr(args, "tools_only_readiness", False))
+    try:
+        target = _remote_agent_target(
+            args,
+            host_attribute="agent_update_host",
+            username_attribute="agent_update_username",
+        )
+    except ValueError as exc:
+        return _agent_failure(args, "invalid_input", str(exc), stage="validate_target", effect="none")
+    if target is not None:
+        remote_arguments: StrList = []
+        for tool in requested_tools:
+            remote_arguments.extend(("--tool", tool))
+        if args.dry_run:
+            remote_arguments.append("--dry-run")
+        if args.json:
+            remote_arguments.append("--json")
+        if tools_only_readiness:
+            remote_arguments.append("--tools-only-readiness")
+        return _run_remote_agent_lifecycle(
+            target,
+            "update",
+            remote_arguments,
+            timeout=(_UPDATE_TIMEOUT_SECONDS * len(selected)) + 60,
+        )
+    if not requested_tools:
+        selected = _default_user_managed_update_tools(os.path.abspath(os.path.expanduser("~")))
+        if not selected:
+            if args.json:
+                return write_result(success(tools=[], readiness=None))
+            print("No installed user-managed terminal agents found")
+            return 0
+    try:
+        results = update_agent_tools(selected, dry_run=args.dry_run)
+    except (OSError, RuntimeError, ValueError) as exc:
+        return _agent_failure(args, exception_issue(exc), str(exc), stage="update",
+                              effect="none" if args.dry_run else "unknown")
+
+    record: Optional[JSONDict] = None
+    record_error: Optional[str] = None
+    if not args.dry_run:
+        try:
+            record = _record_post_update_readiness(selected)
+        except (OSError, RuntimeError, ValueError) as exc:
+            record_error = str(exc)
+    overall_healthy = record is not None and record.get("healthy") is True
+    gate_healthy = (
+        record is not None and _selected_tools_readiness_healthy(record, selected)
+        if tools_only_readiness
+        else overall_healthy
+    )
+    if not args.json:
+        _print_update_results(results, dry_run=args.dry_run)
+        if record is not None:
+            _print_update_readiness(
+                record, gate_healthy=gate_healthy, overall_healthy=overall_healthy,
+                tools_only=tools_only_readiness,
+            )
+    if record_error is not None:
+        print(
+            f"Error: post-update readiness could not be recorded: {record_error}",
+            file=sys.stderr,
+        )
+    elif record is not None and not gate_healthy:
+        print(
+            "Error: post-update readiness is unhealthy; inspect it with "
+            "basaltw agent doctor --last-record",
+            file=sys.stderr,
+        )
+    elif record is not None and not overall_healthy:
+        print(
+            "Warning: broader post-update readiness is unhealthy; inspect it "
+            "with basaltw agent doctor --capability host --capability t3code",
+            file=sys.stderr,
+        )
+
+    updates_healthy = all(result["status"] in ("planned", "updated", "current") for result in results)
+    readiness_healthy = args.dry_run or gate_healthy
+    healthy = updates_healthy and readiness_healthy
+    if not args.json:
+        return 0 if healthy else 1
+    fields = {"tools": results, "readiness": record}
+    if healthy:
+        return write_result(success(**fields))
+    if updates_healthy:
+        stage = "readiness"
+        effect = "none" if args.dry_run else "applied"
+        error = "Post-update readiness failed. Inspect the record with agent doctor --last-record."
+    else:
+        stage = "update"
+        effect = "none" if args.dry_run else "unknown"
+        error = "An agent tool update failed"
+    return write_result(failure("update_failed", record_error or error, stage=stage, effect=effect, **fields))
+
+
+def _print_update_results(results: list[JSONDict], *, dry_run: bool) -> None:
+    print("Agent update plan" if dry_run else "Agent update result")
+    for result in results:
+        tool = str(result["tool"])
+        status = str(result["status"])
+        location = f" at {result.get('path') or 'unknown path'}"
+        if status == "planned":
+            print(f"  • {tool}: {result['method']} ({result['before_version']}){location}")
+        elif status in ("updated", "current"):
+            print(f"  ✓ {tool}: {status} ({result['before_version']} → {result['after_version']}){location}")
+        else:
+            detail = str(result.get("failure", "unknown_error"))
+            if result.get("returncode") is not None:
+                detail += f" (exit {result['returncode']})"
+            rollback = "; rollback restored" if result.get("rollback") else ""
+            if result.get("rollback_failure"):
+                rollback = "; rollback verification failed"
+            print(f"  ✗ {tool}: {detail}{rollback}{location}")
+
+
+def _print_update_readiness(
+    record: JSONDict, *, gate_healthy: bool, overall_healthy: bool, tools_only: bool,
+) -> None:
+    label = "post-update readiness (selected tools)" if tools_only else "post-update readiness"
+    print(f"  ✓ {label}: healthy" if gate_healthy else f"  ✗ {label}: UNHEALTHY")
+    if tools_only and not overall_healthy:
+        print("  ⚠ broader post-update readiness: UNHEALTHY")
+    if not gate_healthy:
+        for detail in _readiness_failure_details(record):
+            print(f"      {detail}")
+
+
+def _run_doctor_command(args: argparse.Namespace) -> int:
     requested_tools = getattr(args, "agent_doctor_tools", None)
-    requested_capabilities = list(
-        getattr(args, "agent_doctor_capabilities", None) or []
-    )
-    all_capabilities_requested = bool(
-        getattr(args, "all_capabilities", False)
-    )
-    if all_capabilities_requested:
-        requested_capabilities = list(AGENT_DOCTOR_CAPABILITIES)
+    fix = getattr(args, "fix", False)
+    wait_for_t3 = getattr(args, "wait_for_t3_startup", False)
+    container_storage = getattr(args, "container_storage", False)
     connect_requested = bool(getattr(args, "t3_connect", False))
-    if (connect_requested or getattr(args, "wait_for_t3_startup", False)) and "t3code" not in requested_capabilities:
-        requested_capabilities.append("t3code")
-    capabilities_explicit = bool(requested_capabilities)
     record_requested = bool(getattr(args, "record", False))
     last_record_requested = bool(getattr(args, "last_record", False))
+    all_capabilities_requested = bool(getattr(args, "all_capabilities", False))
+    capabilities = list(
+        AGENT_DOCTOR_CAPABILITIES
+        if all_capabilities_requested
+        else getattr(args, "agent_doctor_capabilities", None) or []
+    )
+    if (connect_requested or wait_for_t3) and "t3code" not in capabilities:
+        capabilities.append("t3code")
+    capabilities_explicit = bool(capabilities)
     try:
         target = _remote_agent_target(
             args,
@@ -2631,7 +2561,7 @@ def run_agent_command(args: argparse.Namespace) -> int:
             username_attribute="agent_doctor_username",
         )
     except ValueError as exc:
-        details = {"stage": "validate_target", "effect": "none"} if getattr(args, "fix", False) or record_requested else {}
+        details = {"stage": "validate_target", "effect": "none"} if fix or record_requested else {}
         return _agent_failure(args, "invalid_input", str(exc), **details)
     if target is not None:
         remote_arguments = []
@@ -2640,65 +2570,40 @@ def run_agent_command(args: argparse.Namespace) -> int:
         if all_capabilities_requested:
             remote_arguments.append("--all-capabilities")
         else:
-            for capability in requested_capabilities:
+            for capability in capabilities:
                 remote_arguments.extend(("--capability", capability))
-        if getattr(args, "fix", False):
-            remote_arguments.append("--fix")
-        if getattr(args, "wait_for_t3_startup", False):
-            remote_arguments.append("--wait-for-t3-startup")
+        remote_arguments.extend(
+            flag
+            for flag, selected in (
+                ("--fix", fix),
+                ("--wait-for-t3-startup", wait_for_t3),
+                ("--t3-connect", connect_requested),
+                ("--container-storage", container_storage),
+                ("--record", record_requested),
+                ("--last-record", last_record_requested),
+                ("--json", args.json),
+            )
+            if selected
+        )
+        timeout = _REMOTE_DOCTOR_TIMEOUT_SECONDS
+        if wait_for_t3:
+            timeout = timeout * max(1, len(capabilities)) + _T3_STARTUP_WAIT_SECONDS + (360 if fix else 0)
+        if container_storage:
+            timeout += 40
         if connect_requested:
-            remote_arguments.append("--t3-connect")
-        if getattr(args, "container_storage", False):
-            remote_arguments.append("--container-storage")
-        if record_requested:
-            remote_arguments.append("--record")
-        if last_record_requested:
-            remote_arguments.append("--last-record")
-        if args.json:
-            remote_arguments.append("--json")
-        return _run_remote_agent_lifecycle(
-            target,
-            "doctor",
-            remote_arguments,
-            timeout=(
-                _REMOTE_DOCTOR_TIMEOUT_SECONDS * (
-                    max(1, len(requested_capabilities))
-                    if getattr(args, "wait_for_t3_startup", False) else 1
-                )
-                + (_T3_STARTUP_WAIT_SECONDS if getattr(args, "wait_for_t3_startup", False) else 0)
-                + (360 if getattr(args, "fix", False) and getattr(args, "wait_for_t3_startup", False) else 0)
-                + (40 if getattr(args, "container_storage", False) else 0)
-                + (T3_CONNECT_PROBE_SECONDS if connect_requested else 0)
-            ),
-        )
+            timeout += T3_CONNECT_PROBE_SECONDS
+        return _run_remote_agent_lifecycle(target, "doctor", remote_arguments, timeout=timeout)
     if last_record_requested:
-        if (requested_tools or requested_capabilities or getattr(args, "fix", False)
-                or getattr(args, "container_storage", False) or getattr(args, "wait_for_t3_startup", False)):
+        if requested_tools or capabilities or fix or container_storage or wait_for_t3:
             return _agent_failure(args, "invalid_input", "--last-record cannot be combined with checks or --fix")
-        from lib.agent_readiness import (
-            format_agent_readiness_record,
-            load_agent_readiness_record,
-        )
+        return _report_last_readiness_record(args)
 
-        try:
-            record = load_agent_readiness_record()
-        except (OSError, RuntimeError, ValueError) as exc:
-            return _agent_failure(args, "readiness_record_unavailable", str(exc))
-        if record is None:
-            return _agent_failure(args, "readiness_record_unavailable", "No agent readiness record is available")
-        healthy = record.get("healthy") is True and record.get("current_boot") is True
-        if args.json:
-            return write_result(from_report(record, ok=healthy, issue="record_not_ready",
-                                            error="The record does not establish readiness on this boot"))
-        print(format_agent_readiness_record(record))
-        return 0 if healthy else 1
-
-    if record_requested and not requested_capabilities:
-        requested_capabilities.append("host")
+    if record_requested and not capabilities:
+        capabilities.append("host")
         if _t3_readiness_expected(os.path.abspath(os.path.expanduser("~"))):
-            requested_capabilities.append("t3code")
-    if getattr(args, "container_storage", False) and "host" not in requested_capabilities:
-        requested_capabilities.append("host")
+            capabilities.append("t3code")
+    if container_storage and "host" not in capabilities:
+        capabilities.append("host")
     if requested_tools:
         selected = list(requested_tools)
     elif capabilities_explicit and not all_capabilities_requested:
@@ -2708,23 +2613,16 @@ def run_agent_command(args: argparse.Namespace) -> int:
     results = inspect_agent_tools(selected)
     for result in results:
         result["required"] = bool(requested_tools or result.get("installed"))
-    capability_results: list[JSONDict] = []
-    for capability in requested_capabilities:
-        if capability == "browser":
-            capability_results.append(inspect_browser_automation())
-        elif capability == "development":
-            capability_results.append(inspect_development_readiness())
-        elif capability == "host":
-            capability_results.append(inspect_host_readiness(container_storage=True)
-                                      if getattr(args, "container_storage", False) else inspect_host_readiness())
-        elif capability == "t3code":
-            check_t3 = repair_t3code if getattr(args, "fix", False) else inspect_t3code
-            capability_results.append(
-                check_t3(
-                    wait_for_startup=getattr(args, "wait_for_t3_startup", False),
-                    check_connect=connect_requested,
-                )
-            )
+    inspectors = {
+        "browser": inspect_browser_automation,
+        "development": inspect_development_readiness,
+        "host": lambda: inspect_host_readiness(**({"container_storage": True} if container_storage else {})),
+        "t3code": lambda: (repair_t3code if fix else inspect_t3code)(
+            wait_for_startup=wait_for_t3, check_connect=connect_requested,
+        ),
+    }
+    capability_results = [inspectors[capability]() for capability in capabilities]
+
     record_error: Optional[str] = None
     if record_requested:
         from lib.agent_readiness import record_agent_readiness
@@ -2740,153 +2638,11 @@ def run_agent_command(args: argparse.Namespace) -> int:
     if not args.json:
         print("Agent tool check")
         for result in results:
-            tool = str(result["tool"])
-            if not result["installed"]:
-                if result.get("required") is False:
-                    print(f"  • {tool}: not installed (optional inventory)")
-                else:
-                    print(f"  ✗ {tool}: not installed")
-                continue
-            version = result.get("version")
-            if result.get("healthy") is False and not version:
-                print(f"  ✗ {tool}: {result['path']} (version check failed)")
-                continue
-            detail = f" ({version})" if version else ""
-            marker = "✗" if result.get("credential_healthy") is False else "✓"
-            print(f"  {marker} {tool}: {result['path']}{detail}")
-            credential = result.get("credential")
-            if tool == "opencode" and "credential_status" in result:
-                print(f"      {opencode_auth_summary(result['credential_status'])}")
-            elif credential is True:
-                print("      credentials: present")
-                credential_status = result.get("credential_status")
-                if tool == "codex" and isinstance(credential_status, dict):
-                    warning = codex_auth_warning(credential_status)
-                    if warning:
-                        print(f"      warning: {warning}")
-            elif tool == "opencode" and credential is False:
-                print("      No standard auth file. Free models may appear without a key.")
-            elif credential is False:
-                print("      credentials: not found; run the tool to sign in")
-            elif tool == "antigravity":
-                print("      authentication: unverified; check in agy or T3 Code")
-            overrides = result.get("credential_overrides")
-            if tool in ("claude", "antigravity") and isinstance(overrides, list) and overrides:
-                describe = (
-                    describe_antigravity_auth_source
-                    if tool == "antigravity"
-                    else describe_claude_auth_source
-                )
-                print("      warning: other credential or provider sources may apply:")
-                for override in overrides:
-                    print(f"        {describe(override)}")
-
+            _print_tool_check(result)
         for result in capability_results:
-            if result["capability"] == "t3code":
-                if result["healthy"]:
-                    print("  ✓ t3code: service, pairing, and skill checks passed (provider sessions are not tested)")
-                else:
-                    print("  ✗ t3code: readiness checks failed")
-                    for check, healthy in result["checks"].items():
-                        if not healthy and check in result.get("required_checks", result["checks"]):
-                            print(f"      {check}: failed")
-                if running_version := result.get("running_version"):
-                    print(f"      running version: {running_version}")
-                for warning in result.get("warnings", []):
-                    print(f"      warning: {warning}")
-                for fix in result.get("fixes", []):
-                    print(f"      repaired: {fix}")
-                if connect := result.get("connect"):
-                    detail = str(connect["status"]).replace("_", " ")
-                    if enrollment := connect.get("enrollment"):
-                        detail += f" (enrollment {enrollment})"
-                    if cause := connect.get("cause"):
-                        detail += f" ({cause.replace('_', ' ')})"
-                    if connect.get("relay_client") in ("missing", "unsupported"):
-                        detail += f" (relay client {connect['relay_client']})"
-                    print(f"      T3 Connect: {detail}")
-                    if startup := connect.get("relay_startup"):
-                        family = "IPv6" if startup["address_family"] == "ipv6" else "IPv4"
-                        protocol = "HTTP/2" if startup["protocol"] == "http2" else "QUIC"
-                        route = f"{family}, {protocol}"
-                        if startup["ipv6_dial_failed"]:
-                            route += ", earlier IPv6 dial failed"
-                            if (reason := startup.get("ipv6_dial_error")) and reason != "other":
-                                route += " — " + reason.replace("_", " ")
-                        print(f"      first relay registration: {startup['registration_ms']} ms ({route})")
-            elif result["capability"] == "development":
-                if result["healthy"] and result["installed"]:
-                    versions = ", ".join(
-                        f"{name} {toolchain.get('version') or 'available'}"
-                        for name, toolchain in result["toolchains"].items()
-                        if toolchain.get("installed")
-                    )
-                    print(f"  ✓ development: {versions}")
-                elif result["healthy"]:
-                    print("  • development: no managed toolchains detected")
-                else:
-                    print("  ✗ development: toolchain baseline checks failed")
-                    for issue in result["issues"]:
-                        print(f"      {issue}")
-            elif result["capability"] == "host":
-                status = str(result["status"])
-                marker = (
-                    "✓" if status == "ok" else "⚠" if status == "warning" else "✗"
-                )
-                print(f"  {marker} host: {status}")
-                for warning in result["warnings"]:
-                    print(f"      warning: {warning}")
-                for error in result["errors"]:
-                    print(f"      error: {error}")
-            elif result["healthy"]:
-                print(f"  ✓ browser: {result['path']} (smoke test passed)")
-            elif "launchers_unverified" in result.get("issues", []):
-                print(
-                    "  ⚠ browser: launcher security is unverified in this context; "
-                    "host ownership may be unmapped by a user namespace. "
-                    "Verify numeric ownership and permissions from an authorized "
-                    "host context; the launcher smoke test was skipped. "
-                    "Do not change ownership or reinstall based on this result alone."
-                )
-            elif not result["installed"]:
-                print("  ✗ browser: Playwright launchers are not installed")
-            elif result.get("launchers_secure") is not True:
-                print(
-                    "  ✗ browser: managed launchers have unsafe ownership, "
-                    "type, or permissions; inspect them and rerun the saved setup"
-                )
-            elif "registration_missing" in result.get("issues", []):
-                print(
-                    "  ✗ browser: agent MCP registration is missing; rerun setup "
-                    "with browser automation"
-                )
-            elif "mcp_browser_selection_missing" in result.get("issues", []):
-                print(
-                    "  ✗ browser: MCP does not select managed Chromium; "
-                    "rerun the saved setup"
-                )
-            elif "workflow_skill_missing_or_stale" in result.get("issues", []):
-                print(
-                    "  ✗ browser: managed workflow guidance is missing or stale; "
-                    "rerun the saved setup"
-                )
-            elif not result.get("managed_defaults"):
-                print(
-                    "  ✗ browser: managed launcher defaults are stale; "
-                    "rerun the saved setup"
-                )
-            elif "stale_processes" in result.get("issues", []):
-                print(
-                    "  ✗ browser: active MCP processes use stale defaults; "
-                    "restart their agent sessions"
-                )
-            elif not result["smoke_test"]:
-                print("  ✗ browser: local smoke test failed")
-            else:
-                print("  ✗ browser: capability checks failed")
+            _CAPABILITY_REPORTS[result["capability"]](result)
         if record_requested and record_error is None:
             print("  ✓ readiness: private record saved")
-
     if record_error is not None:
         print(f"Error: readiness could not be recorded: {record_error}", file=sys.stderr)
 
@@ -2901,11 +2657,179 @@ def run_agent_command(args: argparse.Namespace) -> int:
     )
     capabilities_healthy = all(bool(result["healthy"]) for result in capability_results)
     healthy = tools_healthy and capabilities_healthy and record_error is None
+    if not args.json:
+        return 0 if healthy else 1
+    fields = {"tools": results, "capabilities": capability_results}
+    if healthy:
+        return write_result(success(**fields))
+    if record_requested or fix:
+        fields.update(stage="record" if record_error else "check", effect="unknown" if record_error else "partial")
+    return write_result(failure("readiness_failed", record_error or "Inspect the requested tool and capability checks", **fields))
+
+
+def _report_last_readiness_record(args: argparse.Namespace) -> int:
+    from lib.agent_readiness import (
+        format_agent_readiness_record,
+        load_agent_readiness_record,
+    )
+
+    try:
+        record = load_agent_readiness_record()
+    except (OSError, RuntimeError, ValueError) as exc:
+        return _agent_failure(args, "readiness_record_unavailable", str(exc))
+    if record is None:
+        return _agent_failure(args, "readiness_record_unavailable", "No agent readiness record is available")
+    healthy = record.get("healthy") is True and record.get("current_boot") is True
     if args.json:
-        fields = {"tools": results, "capabilities": capability_results}
-        if healthy:
-            return write_result(success(**fields))
-        if record_requested or getattr(args, "fix", False):
-            fields.update(stage="record" if record_error else "check", effect="unknown" if record_error else "partial")
-        return write_result(failure("readiness_failed", record_error or "Inspect the requested tool and capability checks", **fields))
+        return write_result(from_report(record, ok=healthy, issue="record_not_ready",
+                                        error="The record does not establish readiness on this boot"))
+    print(format_agent_readiness_record(record))
     return 0 if healthy else 1
+
+
+def _print_tool_check(result: JSONDict) -> None:
+    tool = str(result["tool"])
+    if not result["installed"]:
+        if result.get("required") is False:
+            print(f"  • {tool}: not installed (optional inventory)")
+        else:
+            print(f"  ✗ {tool}: not installed")
+        return
+    version = result.get("version")
+    if result.get("healthy") is False and not version:
+        print(f"  ✗ {tool}: {result['path']} (version check failed)")
+        return
+    detail = f" ({version})" if version else ""
+    marker = "✗" if result.get("credential_healthy") is False else "✓"
+    print(f"  {marker} {tool}: {result['path']}{detail}")
+    credential = result.get("credential")
+    if tool == "opencode" and "credential_status" in result:
+        print(f"      {opencode_auth_summary(result['credential_status'])}")
+    elif credential is True:
+        print("      credentials: present")
+        credential_status = result.get("credential_status")
+        if tool == "codex" and isinstance(credential_status, dict):
+            warning = codex_auth_warning(credential_status)
+            if warning:
+                print(f"      warning: {warning}")
+    elif tool == "opencode" and credential is False:
+        print("      No standard auth file. Free models may appear without a key.")
+    elif credential is False:
+        print("      credentials: not found; run the tool to sign in")
+    elif tool == "antigravity":
+        print("      authentication: unverified; check in agy or T3 Code")
+    overrides = result.get("credential_overrides")
+    if tool in ("claude", "antigravity") and isinstance(overrides, list) and overrides:
+        describe = (
+            describe_antigravity_auth_source
+            if tool == "antigravity"
+            else describe_claude_auth_source
+        )
+        print("      warning: other credential or provider sources may apply:")
+        for override in overrides:
+            print(f"        {describe(override)}")
+
+
+def _print_t3code_check(result: JSONDict) -> None:
+    if result["healthy"]:
+        print("  ✓ t3code: service, pairing, and skill checks passed (provider sessions are not tested)")
+    else:
+        print("  ✗ t3code: readiness checks failed")
+        for check, healthy in result["checks"].items():
+            if not healthy and check in result.get("required_checks", result["checks"]):
+                print(f"      {check}: failed")
+    if running_version := result.get("running_version"):
+        print(f"      running version: {running_version}")
+    for warning in result.get("warnings", []):
+        print(f"      warning: {warning}")
+    for fix in result.get("fixes", []):
+        print(f"      repaired: {fix}")
+    if connect := result.get("connect"):
+        detail = str(connect["status"]).replace("_", " ")
+        if enrollment := connect.get("enrollment"):
+            detail += f" (enrollment {enrollment})"
+        if cause := connect.get("cause"):
+            detail += f" ({cause.replace('_', ' ')})"
+        if connect.get("relay_client") in ("missing", "unsupported"):
+            detail += f" (relay client {connect['relay_client']})"
+        print(f"      T3 Connect: {detail}")
+        if startup := connect.get("relay_startup"):
+            family = "IPv6" if startup["address_family"] == "ipv6" else "IPv4"
+            protocol = "HTTP/2" if startup["protocol"] == "http2" else "QUIC"
+            route = f"{family}, {protocol}"
+            if startup["ipv6_dial_failed"]:
+                route += ", earlier IPv6 dial failed"
+                if (reason := startup.get("ipv6_dial_error")) and reason != "other":
+                    route += " — " + reason.replace("_", " ")
+            print(f"      first relay registration: {startup['registration_ms']} ms ({route})")
+
+
+def _print_development_check(result: JSONDict) -> None:
+    if result["healthy"] and result["installed"]:
+        versions = ", ".join(
+            f"{name} {toolchain.get('version') or 'available'}"
+            for name, toolchain in result["toolchains"].items()
+            if toolchain.get("installed")
+        )
+        print(f"  ✓ development: {versions}")
+    elif result["healthy"]:
+        print("  • development: no managed toolchains detected")
+    else:
+        print("  ✗ development: toolchain baseline checks failed")
+        for issue in result["issues"]:
+            print(f"      {issue}")
+
+
+def _print_host_check(result: JSONDict) -> None:
+    status = str(result["status"])
+    marker = (
+        "✓" if status == "ok" else "⚠" if status == "warning" else "✗"
+    )
+    print(f"  {marker} host: {status}")
+    for warning in result["warnings"]:
+        print(f"      warning: {warning}")
+    for error in result["errors"]:
+        print(f"      error: {error}")
+
+
+def _print_browser_check(result: JSONDict) -> None:
+    issues = result.get("issues", [])
+    if result["healthy"]:
+        print(f"  ✓ browser: {result['path']} (smoke test passed)")
+        return
+    if "launchers_unverified" in issues:
+        print(
+            "  ⚠ browser: launcher security is unverified in this context; "
+            "host ownership may be unmapped by a user namespace. "
+            "Verify numeric ownership and permissions from an authorized "
+            "host context; the launcher smoke test was skipped. "
+            "Do not change ownership or reinstall based on this result alone."
+        )
+        return
+    # The first failed check explains the ones after it.
+    problems = (
+        (not result["installed"], "Playwright launchers are not installed"),
+        (result.get("launchers_secure") is not True,
+         "managed launchers have unsafe ownership, type, or permissions; inspect them and rerun the saved setup"),
+        ("registration_missing" in issues,
+         "agent MCP registration is missing; rerun setup with browser automation"),
+        ("mcp_browser_selection_missing" in issues,
+         "MCP does not select managed Chromium; rerun the saved setup"),
+        ("workflow_skill_missing_or_stale" in issues,
+         "managed workflow guidance is missing or stale; rerun the saved setup"),
+        (not result.get("managed_defaults"),
+         "managed launcher defaults are stale; rerun the saved setup"),
+        ("stale_processes" in issues,
+         "active MCP processes use stale defaults; restart their agent sessions"),
+        (not result["smoke_test"], "local smoke test failed"),
+    )
+    problem = next((text for failed, text in problems if failed), "capability checks failed")
+    print(f"  ✗ browser: {problem}")
+
+
+_CAPABILITY_REPORTS = {
+    "browser": _print_browser_check,
+    "development": _print_development_check,
+    "host": _print_host_check,
+    "t3code": _print_t3code_check,
+}
