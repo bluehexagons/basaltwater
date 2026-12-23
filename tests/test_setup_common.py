@@ -529,7 +529,8 @@ class TestRunRemoteSetupArgumentSecurity(unittest.TestCase):
 
         config = _make_config(host="localhost")
         with tempfile.TemporaryDirectory() as temp_dir:
-            install_dir = os.path.join(temp_dir, "basaltwater")
+            # Setup treats the folder two levels up as the system root.
+            install_dir = os.path.join(temp_dir, "opt", "basaltwater")
             state_dir = os.path.join(temp_dir, "state")
             with patch.object(setup_common, "REMOTE_INSTALL_DIR", install_dir), \
                  patch.object(setup_common, "PERSISTENT_STATE_DIR", state_dir), \

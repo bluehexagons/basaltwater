@@ -309,6 +309,12 @@ class TestMountNamespace(unittest.TestCase):
         execute = patch.object(sync_rsync.os, 'execv', side_effect=self.execute)
         self.exec = execute.start()
         self.addCleanup(execute.stop)
+        # The worker shares this process, so its start marker would reach the terminal.
+        write = os.write
+        marker = patch.object(sync_rsync.os, 'write', side_effect=lambda descriptor, data: (
+            len(data) if descriptor == 2 else write(descriptor, data)))
+        marker.start()
+        self.addCleanup(marker.stop)
         redirect = patch.object(sync_rsync.os, 'dup2', side_effect=self.redirect_stdin)
         self.dup2 = redirect.start()
         self.addCleanup(redirect.stop)
