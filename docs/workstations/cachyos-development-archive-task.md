@@ -238,6 +238,11 @@ batch. Review repeated producer and output patterns together and reuse
 reference checks where their inputs still match. Apply every verified
 batch and record its receipt. Review all three approved collections.
 
+Keep the parent turn open while a delegated review is running. Follow its
+returned `next` instruction and wait through short tool timeouts. Read the
+result and act on the verified findings before finishing the run. A ledger
+checkpoint saves recovery state while that work continues.
+
 Before ending, reconcile reviewed paths with receipts and sum pending
 review entries by collection. Record `complete` in the private ledger
 only when no entry still needs a review that can proceed in this run.
