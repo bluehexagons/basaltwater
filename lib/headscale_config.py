@@ -242,6 +242,22 @@ def validate_headscale_settings(config: SetupConfig, *, complete: bool = False) 
             raise ValueError("Managed Unbound requires an explicitly selected enrolled network")
 
 
+def validate_ingress(config: SetupConfig) -> None:
+    """A public control endpoint cannot also obey a closed shared web port."""
+    if not config.headscale:
+        return
+    if config.enable_cloudflare and not config.cloudflare_allow_direct:
+        raise ValueError(
+            "Headscale requires direct HTTPS ingress; Cloudflare's shared-port "
+            "closure conflicts. Select --cloudflare-allow-direct or use a separate host."
+        )
+    if config.effective_access_sources() and {80, 443}.intersection(config.effective_web_ports()):
+        raise ValueError(
+            "Headscale direct ingress conflicts with source-restricted shared "
+            "web ports; use a separate host or a compatible ingress policy."
+        )
+
+
 def _validate_host_conflicts(config: SetupConfig) -> None:
     """Reject declared hostname reuse and direct listener collisions, without I/O."""
     services = [config.antistatic_server, config.antistatic_db, config.webhook_domain]

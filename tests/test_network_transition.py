@@ -201,7 +201,7 @@ class TestSavedHostMigration(unittest.TestCase):
             return 0
 
         with patch(
-            "basaltwater._prepare_runtime_config_for_cli",
+            "basaltwater.prepare_validated_runtime_config",
             return_value=runtime_config,
         ), patch(
             "basaltwater.run_remote_setup",

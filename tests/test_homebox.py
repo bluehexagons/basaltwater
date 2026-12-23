@@ -13,14 +13,13 @@ import shlex
 import shutil
 import sqlite3
 import subprocess
-import sys
 import tarfile
 import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, mock_open, patch
 
-from basaltwater import create_basaltwater_parser, _patch_preserve_keys
+from basaltwater import create_basaltwater_parser, run_setup_command, _patch_preserve_keys
 from lib.arg_parser import create_setup_argument_parser
 from lib.cache import merge_setup_configs
 from lib.config import SetupConfig
@@ -50,8 +49,6 @@ def state(**kwargs):
 
 class HomeBoxConfigTests(unittest.TestCase):
     def test_controller_rejects_invalid_homebox_before_staging_or_provisioning(self):
-        from lib import setup_common
-
         cases = (
             ("server_lite", [":7745", "/var/lib/basaltwater"], [], "overlaps"),
             ("workstation_dev", [":7745"], [], "server setup profile"),
@@ -65,23 +62,21 @@ class HomeBoxConfigTests(unittest.TestCase):
             for hosted in (False, True):
                 with self.subTest(profile=profile, spec=spec, options=options, hosted=hosted), \
                         tempfile.TemporaryDirectory() as workspace, contextlib.ExitStack() as stack:
-                    argv = ["setup", "192.0.2.10", "operator", "--timezone", "UTC",
-                            "--workspace", workspace,
+                    argv = ["setup", profile, "192.0.2.10", "operator", "--timezone", "UTC",
                             "--homebox", *spec, *options]
                     if hosted:
                         argv += ["--provision-on", "192.0.2.20", "--machine", "vm"]
-                    stack.enter_context(patch.object(sys, "argv", argv))
-                    stack.enter_context(patch.object(setup_common, "argcomplete", None))
-                    stack.enter_context(patch.object(setup_common, "set_workspace_dir"))
-                    stack.enter_context(patch.object(setup_common, "prompt_for_missing_passwords"))
-                    stack.enter_context(patch.object(setup_common, "_apply_hosted_proxmox_defaults"))
+                    stack.enter_context(patch.dict(os.environ, {"BASALTWATER_WORKSPACE": workspace}))
+                    stack.enter_context(patch("basaltwater.prompt_for_missing_passwords"))
+                    stack.enter_context(patch("lib.setup_common._apply_hosted_proxmox_defaults"))
                     stack.enter_context(patch("lib.credentials.load_workspace_credentials", return_value={}))
-                    remote = stack.enter_context(patch.object(setup_common, "run_remote_setup"))
-                    stage = stack.enter_context(patch.object(setup_common, "copy_project_files"))
+                    remote = stack.enter_context(patch("basaltwater.run_remote_setup"))
+                    stage = stack.enter_context(patch("lib.setup_common.copy_project_files"))
                     provision = stack.enter_context(patch("lib.proxmox_vm.provision_vm"))
-                    save = stack.enter_context(patch.object(setup_common, "save_setup_command"))
+                    save = stack.enter_context(patch("basaltwater.save_setup_command"))
                     output = stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
-                    self.assertEqual(setup_common.setup_main(profile, "test", lambda _: None), 1)
+                    args = create_basaltwater_parser()[0].parse_args(argv)
+                    self.assertEqual(run_setup_command(args), 1)
                     self.assertIn(error, output.getvalue())
                     remote.assert_not_called()
                     stage.assert_not_called()

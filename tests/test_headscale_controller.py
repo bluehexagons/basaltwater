@@ -167,7 +167,7 @@ class ControllerTests(unittest.TestCase):
         with patch("lib.headscale_setup.resolve_management") as authority, \
                 patch("lib.headscale_setup.inspect_enrollment", return_value=None), \
                 patch("lib.headscale_setup._credentials", side_effect=AssertionError("credentials")), \
-                patch("basaltwater._prepare_runtime_config_for_cli", side_effect=AssertionError("runtime")):
+                patch("basaltwater.prepare_validated_runtime_config", side_effect=AssertionError("runtime")):
             authority.return_value.endpoint = self.server.url
             self.assertEqual(0, self.run_command("setup", *flags))
         self.assert_no_mutations()
@@ -180,7 +180,7 @@ class ControllerTests(unittest.TestCase):
             for option in ("--shutdown", "--verify-provider"):
                 with self.subTest(mode=mode, option=option), \
                         patch("basaltwater._load_cached_provisioning_metadata", side_effect=AssertionError("provider")), \
-                        patch("basaltwater._prepare_runtime_config_for_cli", side_effect=AssertionError("runtime")):
+                        patch("basaltwater.prepare_validated_runtime_config", side_effect=AssertionError("runtime")):
                     self.assertEqual(1, self.run_command("setup", *flags, option, *mode))
         self.assert_no_mutations()
 
@@ -236,11 +236,11 @@ class ControllerTests(unittest.TestCase):
         args.machine_type = "vm"
         args.container_memory = "1G"
         args.container_storage = [["root", "local-lvm", "8G"]]
-        with patch("basaltwater._prepare_runtime_config_for_cli", side_effect=lambda config: config), \
+        with patch("basaltwater.prepare_validated_runtime_config", side_effect=lambda config, **_: config), \
                 patch("lib.headscale_setup.preflight_setup", side_effect=ValueError("authority")):
             self.assertEqual(1, basaltwater.run_setup_command(args))
         self.provision.assert_not_called()
-        with patch("basaltwater._prepare_runtime_config_for_cli", side_effect=lambda config: config), \
+        with patch("basaltwater.prepare_validated_runtime_config", side_effect=lambda config, **_: config), \
                 patch("lib.headscale_setup.preflight_setup"):
             self.assertEqual(0, basaltwater.run_setup_command(args))
         self.provision.assert_called_once()

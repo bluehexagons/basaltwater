@@ -66,7 +66,7 @@ class SavedBuilderPatchTransportTests(unittest.TestCase):
         stack.enter_context(patch("sys.stdout", new_callable=io.StringIO))
         stack.enter_context(patch("lib.system_utils.get_local_timezone", return_value="UTC"))
         # Keep real CLI validation while isolating credential reads and writes.
-        stack.enter_context(patch.object(basaltwater, "prepare_runtime_config", side_effect=copy.deepcopy))
+        stack.enter_context(patch.object(setup_common, "prepare_runtime_config", side_effect=copy.deepcopy))
         stack.enter_context(patch.object(basaltwater, "store_cli_credentials"))
         stack.enter_context(patch.object(basaltwater, "print_service_access_summary"))
         stack.enter_context(patch.object(build_selection, "_endpoint", side_effect=lambda config, _keys, prefix, _workspace:

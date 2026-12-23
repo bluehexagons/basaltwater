@@ -1,4 +1,4 @@
-"""Tests for lib/setup_common.py: setup_main timing/status persistence."""
+"""Tests for lib/setup_common.py and the setup command that drives it."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from unittest.mock import patch, MagicMock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
+import basaltwater
 from lib.config import SetupConfig
 from lib.proxmox_hosts import ProxmoxHost, ProxmoxHostFacts, add_proxmox_host
 
@@ -24,42 +25,7 @@ def _make_config(**kwargs) -> SetupConfig:
     return SetupConfig(**defaults)
 
 
-def _make_setup_args() -> MagicMock:
-    """Create parsed-argument mocks with the real parser's relevant defaults."""
-    args = MagicMock()
-    args.workspace = None
-    args.browser = None
-    args.browsers = None
-    args.install_jupyterlab = None
-    args.enable_webhook_builds = None
-    args.enable_github_runner = None
-    args.webhook_repositories = None
-    args.webhook_branches = None
-    args.webhook_domain = None
-    args.webhook_secret = None
-    args.webhook_github_token = None
-    args.install_ssh = None
-    args.ssh_password_auth = False
-    args.ssh_password_window = None
-    args.update_nvm_npm = None
-    args.build_host_enrollment = None
-    args.disable_build_host = False
-    args.build_host_policy = None
-    args.build_host_enrollment_json = None
-    args.build_target_enrollment = None
-    args.disable_build_target = False
-    args.build_target_policy = None
-    args.build_target_enrollment_json = None
-    return args
-
-
-class TestSetupMainTimingPersistence(unittest.TestCase):
-    """Verify setup_main always saves last_start_time/end_time/success."""
-
-    def setUp(self):
-        workspace = self.enterContext(tempfile.TemporaryDirectory())
-        self.enterContext(patch.dict(os.environ, {"BASALTWATER_WORKSPACE": workspace}))
-
+class TestRemoteAccessDetails(unittest.TestCase):
     def test_remote_setup_records_generated_access_details(self):
         from lib import setup_common
 
@@ -104,174 +70,60 @@ class TestSetupMainTimingPersistence(unittest.TestCase):
 
         self.assertEqual(setup_common.get_last_remote_access_details(), {})
 
-    def test_success_saves_timing_and_success_true(self):
-        with tempfile.TemporaryDirectory():
-            from lib import setup_common
-            config = _make_config()
-            saved_calls = []
 
-            def fake_save(cfg, start_time=None, end_time=None, success=None, **kwargs):
-                saved_calls.append(
-                    {
-                        'start_time': start_time,
-                        'end_time': end_time,
-                        'success': success,
-                        'operation': kwargs.get('operation'),
-                    }
-                )
+class SetupCommandCase(unittest.TestCase):
+    """Run `basaltw setup` with host, provider and SSH effects replaced."""
 
-            with patch.object(setup_common, 'run_remote_setup', return_value=0), \
-                 patch.object(setup_common, 'validate_host', return_value=True), \
-                 patch.object(setup_common, 'validate_username', return_value=True), \
-                 patch.object(setup_common, 'validate_samba_share_credentials'), \
-                 patch.object(setup_common, 'print_setup_summary'), \
-                 patch.object(setup_common, 'store_cli_credentials'), \
-                 patch.object(setup_common, 'save_setup_command', side_effect=fake_save):
+    def setUp(self):
+        self.workspace = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.dict(os.environ, {"BASALTWATER_WORKSPACE": self.workspace}))
+        self.key = os.path.join(self.workspace, "guest_key")
+        for path in (self.key, f"{self.key}.pub"):
+            Path(path).write_text("fixture", encoding="utf-8")
+            os.chmod(path, 0o600)
+        self.parser = basaltwater.create_basaltwater_parser()[0]
+        for name in ("prompt_for_missing_passwords", "print_setup_summary",
+                     "print_service_access_summary", "store_cli_credentials", "ensure_guest_ipv4_route"):
+            self.enterContext(patch.object(basaltwater, name))
+        self.save = self.enterContext(patch.object(basaltwater, "save_setup_command"))
+        self.remote = self.enterContext(patch.object(basaltwater, "run_remote_setup", return_value=0))
+        self.provision_vm = self.enterContext(patch("lib.proxmox_vm.provision_vm"))
+        self.provision_container = self.enterContext(patch("lib.proxmox_node.provision_container"))
+        self.output = self.enterContext(patch("sys.stdout", new_callable=io.StringIO))
 
-                parser = MagicMock()
-                args = _make_setup_args()
-                args.host = 'testhost'
-                args.username = 'testuser'
-                args.dry_run = False
-                parser.parse_args.return_value = args
+    def run_setup(self, *arguments):
+        return basaltwater.run_setup_command(
+            self.parser.parse_args(["setup", *arguments, "--timezone", "UTC"]))
 
-                with patch.object(setup_common, 'create_argument_parser', return_value=parser), \
-                     patch('lib.config.SetupConfig.from_args', return_value=config):
-                    setup_common.setup_main('server_lite', 'Test', lambda c: None)
 
-            # Two saves expected: first is the pre-run config-only save (no timing),
-            # second is the post-run save with start_time/end_time/success.
-            self.assertEqual(len(saved_calls), 2)
-            self.assertEqual(saved_calls[0]['operation'], 'setup')
-            post_run = saved_calls[1]
-            self.assertIsNotNone(post_run['start_time'])
-            self.assertIsNotNone(post_run['end_time'])
-            self.assertIs(post_run['success'], True)
-            self.assertEqual(post_run['operation'], 'setup')
+class TestSetupHistory(SetupCommandCase):
+    """The run is recorded with its timing and result, however it ends."""
 
-    def test_failure_saves_timing_and_success_false(self):
-        with tempfile.TemporaryDirectory():
-            from lib import setup_common
-            config = _make_config()
-            saved_calls = []
+    def test_finished_runs_save_a_checkpoint_then_the_result(self):
+        for returncode in (0, 1):
+            with self.subTest(returncode=returncode):
+                self.save.reset_mock()
+                self.remote.return_value = returncode
+                self.assertEqual(self.run_setup("server_lite", "testhost", "testuser"), returncode)
+                self.assert_recorded(success=returncode == 0)
 
-            def fake_save(cfg, start_time=None, end_time=None, success=None, **kwargs):
-                saved_calls.append(
-                    {
-                        'start_time': start_time,
-                        'end_time': end_time,
-                        'success': success,
-                        'operation': kwargs.get('operation'),
-                    }
-                )
+    def test_unexpected_failure_still_saves_the_result(self):
+        self.remote.side_effect = RuntimeError("boom")
+        with self.assertRaisesRegex(RuntimeError, "boom"):
+            self.run_setup("server_lite", "testhost", "testuser")
+        self.assert_recorded(success=False)
 
-            with patch.object(setup_common, 'run_remote_setup', return_value=1), \
-                 patch.object(setup_common, 'validate_host', return_value=True), \
-                 patch.object(setup_common, 'validate_username', return_value=True), \
-                 patch.object(setup_common, 'validate_samba_share_credentials'), \
-                 patch.object(setup_common, 'print_setup_summary'), \
-                 patch.object(setup_common, 'store_cli_credentials'), \
-                 patch.object(setup_common, 'save_setup_command', side_effect=fake_save):
+    def test_dry_run_saves_nothing(self):
+        self.assertEqual(self.run_setup("server_lite", "testhost", "testuser", "--dry-run"), 0)
+        self.save.assert_not_called()
 
-                parser = MagicMock()
-                args = _make_setup_args()
-                args.host = 'testhost'
-                args.username = 'testuser'
-                args.dry_run = False
-                parser.parse_args.return_value = args
-
-                with patch.object(setup_common, 'create_argument_parser', return_value=parser), \
-                     patch('lib.config.SetupConfig.from_args', return_value=config):
-                    result = setup_common.setup_main('server_lite', 'Test', lambda c: None)
-
-            self.assertEqual(result, 1)
-            post_run = saved_calls[1]
-            self.assertIsNotNone(post_run['start_time'])
-            self.assertIsNotNone(post_run['end_time'])
-            self.assertIs(post_run['success'], False)
-            self.assertEqual(post_run['operation'], 'setup')
-
-    def test_exception_saves_timing_and_success_false(self):
-        """Verifies that even if run_remote_setup raises, success=False is saved."""
-        with tempfile.TemporaryDirectory():
-            from lib import setup_common
-            config = _make_config()
-            saved_calls = []
-
-            def fake_save(cfg, start_time=None, end_time=None, success=None, **kwargs):
-                saved_calls.append(
-                    {
-                        'start_time': start_time,
-                        'end_time': end_time,
-                        'success': success,
-                        'operation': kwargs.get('operation'),
-                    }
-                )
-
-            with patch.object(setup_common, 'run_remote_setup', side_effect=RuntimeError('boom')), \
-                 patch.object(setup_common, 'validate_host', return_value=True), \
-                 patch.object(setup_common, 'validate_username', return_value=True), \
-                 patch.object(setup_common, 'validate_samba_share_credentials'), \
-                 patch.object(setup_common, 'print_setup_summary'), \
-                 patch.object(setup_common, 'store_cli_credentials'), \
-                 patch.object(setup_common, 'save_setup_command', side_effect=fake_save):
-
-                parser = MagicMock()
-                args = _make_setup_args()
-                args.host = 'testhost'
-                args.username = 'testuser'
-                args.dry_run = False
-                parser.parse_args.return_value = args
-
-                with patch.object(setup_common, 'create_argument_parser', return_value=parser), \
-                     patch('lib.config.SetupConfig.from_args', return_value=config):
-                    with self.assertRaises(RuntimeError):
-                        setup_common.setup_main('server_lite', 'Test', lambda c: None)
-
-            # Post-run save must happen even after exception
-            self.assertEqual(len(saved_calls), 2)
-            post_run = saved_calls[1]
-            self.assertIsNotNone(post_run['start_time'])
-            self.assertIsNotNone(post_run['end_time'])
-            self.assertIs(post_run['success'], False)
-            self.assertEqual(post_run['operation'], 'setup')
-
-    def test_dry_run_skips_post_run_save(self):
-        """In dry-run mode, save_setup_command should never be called."""
-        with tempfile.TemporaryDirectory():
-            from lib import setup_common
-            config = _make_config(dry_run=True)
-            saved_calls = []
-
-            def fake_save(cfg, start_time=None, end_time=None, success=None, **kwargs):
-                saved_calls.append(
-                    {
-                        'start_time': start_time,
-                        'end_time': end_time,
-                        'success': success,
-                        'operation': kwargs.get('operation'),
-                    }
-                )
-
-            with patch.object(setup_common, 'run_remote_setup', return_value=0), \
-                 patch.object(setup_common, 'validate_host', return_value=True), \
-                 patch.object(setup_common, 'validate_username', return_value=True), \
-                 patch.object(setup_common, 'validate_samba_share_credentials'), \
-                 patch.object(setup_common, 'print_setup_summary'), \
-                 patch.object(setup_common, 'save_setup_command', side_effect=fake_save):
-
-                parser = MagicMock()
-                args = _make_setup_args()
-                args.host = 'testhost'
-                args.username = 'testuser'
-                args.dry_run = True
-                parser.parse_args.return_value = args
-
-                with patch.object(setup_common, 'create_argument_parser', return_value=parser), \
-                     patch('lib.config.SetupConfig.from_args', return_value=config):
-                    setup_common.setup_main('server_lite', 'Test', lambda c: None)
-
-            self.assertEqual(saved_calls, [])
+    def assert_recorded(self, *, success):
+        checkpoint, result = self.save.call_args_list
+        self.assertEqual(checkpoint.kwargs, {"operation": "setup", "checkpoint": True})
+        _config, start_time, end_time, saved_success = result.args
+        self.assertLessEqual(start_time, end_time)
+        self.assertIs(saved_success, success)
+        self.assertEqual(result.kwargs, {"operation": "setup"})
 
 
 class TestRunRemoteSetupArgumentSecurity(unittest.TestCase):
@@ -1017,237 +869,38 @@ class TestCloneRepository(unittest.TestCase):
         self.assertTrue(first.startswith("/cache/repo-"))
         self.assertTrue(second.startswith("/cache/repo-"))
 
-class TestSetupMainValidation(unittest.TestCase):
+class TestSetupValidationOrder(SetupCommandCase):
+    """Reject settings on the controller before anything is created or staged."""
 
-    @patch("builtins.print")
-    def test_invalid_workspace_returns_error_before_validation(self, mock_print):
+    def test_feature_settings_stop_setup_before_provisioning(self):
+        cases = (
+            (["--claude", "--browser-automation", "playwright"], "--browser-automation requires --agent-tool"),
+            (["--claude", "--agent-auth", "login"], "--agent-auth login requires --agent-tool codex"),
+        )
+        for options, message in cases:
+            with self.subTest(options=options):
+                self.assertEqual(self.run_setup(
+                    "server_dev", "10.0.0.50", "testuser", "--provision-on", "10.0.0.1", "--machine", "vm",
+                    "--key", self.key, "--memory", "2G", "--storage", "root", "local-lvm", "10G", *options,
+                ), 1)
+                self.assertIn(message, self.output.getvalue())
+        self.provision_vm.assert_not_called()
+        self.remote.assert_not_called()
+        self.save.assert_not_called()
+
+    def test_every_controller_path_checks_network_services_and_the_approval_panel(self):
         from lib import setup_common
 
-        parser = MagicMock()
-        args = _make_setup_args()
-        args.workspace = "/bad/workspace"
-        parser.parse_args.return_value = args
-
-        with patch.object(setup_common, "create_argument_parser", return_value=parser), \
-             patch.object(setup_common, "validate_workspace_dir", side_effect=ValueError("bad workspace")), \
-             patch.object(setup_common, "set_workspace_dir") as mock_set_workspace, \
-             patch.object(setup_common, "validate_host") as mock_validate_host:
-            result = setup_common.setup_main("server_lite", "Test", lambda c: None)
-
-        self.assertEqual(result, 1)
-        mock_set_workspace.assert_not_called()
-        mock_validate_host.assert_not_called()
-        mock_print.assert_called_with("Error: bad workspace")
-
-    @patch("builtins.print")
-    def test_invalid_notify_specs_return_error_before_remote_setup(self, mock_print):
-        from lib import setup_common
-
-        parser = MagicMock()
-        args = _make_setup_args()
-        args.workspace = None
-        args.host = "testhost"
-        args.username = "testuser"
-        parser.parse_args.return_value = args
-        config = _make_config(notify_specs=[["webhook", "not-a-url"]])
-
-        with patch.object(setup_common, "create_argument_parser", return_value=parser), \
-             patch.object(setup_common, "validate_host", return_value=True), \
-             patch.object(setup_common, "validate_username", return_value=True), \
-             patch.object(setup_common, "prepare_runtime_config", return_value=config), \
-             patch.object(setup_common, "validate_hosted_flags", side_effect=ValueError("Invalid hosted node host: bad host")), \
-             patch.object(setup_common, "run_remote_setup") as mock_run_remote:
-            result = setup_common.setup_main("server_lite", "Test", lambda c: None)
-
-        self.assertEqual(result, 1)
-        mock_run_remote.assert_not_called()
-        mock_print.assert_called_with("Error: Invalid webhook URL")
-
-
-    @patch("builtins.print")
-    def test_invalid_deploy_specs_return_error_before_remote_setup(self, mock_print):
-        from lib import setup_common
-
-        parser = MagicMock()
-        args = _make_setup_args()
-        args.workspace = None
-        args.host = "testhost"
-        args.username = "testuser"
-        parser.parse_args.return_value = args
-        config = _make_config(deploy_specs=[["bad domain", "https://github.com/user/repo.git"]])
-
-        with patch.object(setup_common, "create_argument_parser", return_value=parser), \
-             patch.object(setup_common, "validate_host", return_value=True), \
-             patch.object(setup_common, "validate_username", return_value=True), \
-             patch.object(setup_common, "prepare_runtime_config", return_value=config), \
-             patch.object(setup_common, "validate_hosted_flags", side_effect=ValueError("Invalid hosted node host: bad host")), \
-             patch.object(setup_common, "run_remote_setup") as mock_run_remote:
-            result = setup_common.setup_main("server_lite", "Test", lambda c: None)
-
-        self.assertEqual(result, 1)
-        mock_run_remote.assert_not_called()
-        mock_print.assert_called_with("Error: Invalid deploy domain: bad domain")
-
-    @patch("builtins.print")
-    def test_invalid_samba_share_specs_return_error_before_remote_setup(self, mock_print):
-        from lib import setup_common
-
-        parser = MagicMock()
-        args = _make_setup_args()
-        args.workspace = None
-        args.host = "testhost"
-        args.username = "testuser"
-        parser.parse_args.return_value = args
-        config = _make_config(samba_shares=[["read", "bad/share", "/mnt/docs", "shareuser:secret"]])
-
-        with patch.object(setup_common, "create_argument_parser", return_value=parser), \
-             patch.object(setup_common, "validate_host", return_value=True), \
-             patch.object(setup_common, "validate_username", return_value=True), \
-             patch.object(setup_common, "prepare_runtime_config", return_value=config), \
-             patch.object(setup_common, "run_remote_setup") as mock_run_remote:
-            result = setup_common.setup_main("server_lite", "Test", lambda c: None)
-
-        self.assertEqual(result, 1)
-        mock_run_remote.assert_not_called()
-        mock_print.assert_called_with("Error: Invalid Samba share name (cannot contain /, \\, or spaces): bad/share")
-
-    @patch("builtins.print")
-    def test_invalid_ssl_email_returns_error_before_remote_setup(self, mock_print):
-        from lib import setup_common
-
-        parser = MagicMock()
-        args = _make_setup_args()
-        args.workspace = None
-        args.host = "testhost"
-        args.username = "testuser"
-        parser.parse_args.return_value = args
-        config = _make_config(ssl_email="bad-email")
-
-        with patch.object(setup_common, "create_argument_parser", return_value=parser), \
-             patch.object(setup_common, "validate_host", return_value=True), \
-             patch.object(setup_common, "validate_username", return_value=True), \
-             patch.object(setup_common, "prepare_runtime_config", return_value=config), \
-             patch.object(setup_common, "run_remote_setup") as mock_run_remote:
-            result = setup_common.setup_main("server_lite", "Test", lambda c: None)
-
-        self.assertEqual(result, 1)
-        mock_run_remote.assert_not_called()
-        mock_print.assert_called_with("Error: Invalid SSL email address: bad-email")
-
-    @patch("builtins.print")
-    def test_invalid_apt_package_returns_error_before_remote_setup(self, mock_print):
-        from lib import setup_common
-
-        parser = MagicMock()
-        args = _make_setup_args()
-        args.workspace = None
-        args.host = "testhost"
-        args.username = "testuser"
-        parser.parse_args.return_value = args
-        config = _make_config(apt_packages=["python3; rm -rf /"])
-
-        with patch.object(setup_common, "create_argument_parser", return_value=parser), \
-             patch.object(setup_common, "validate_host", return_value=True), \
-             patch.object(setup_common, "validate_username", return_value=True), \
-             patch.object(setup_common, "prepare_runtime_config", return_value=config), \
-             patch.object(setup_common, "run_remote_setup") as mock_run_remote:
-            result = setup_common.setup_main("server_lite", "Test", lambda c: None)
-
-        self.assertEqual(result, 1)
-        mock_run_remote.assert_not_called()
-        mock_print.assert_called_with("Error: Invalid --apt-install name: python3; rm -rf /")
-
-    @patch("builtins.print")
-    def test_invalid_timezone_returns_error_before_remote_setup(self, mock_print):
-        from lib import setup_common
-
-        parser = MagicMock()
-        args = _make_setup_args()
-        args.workspace = None
-        args.host = "testhost"
-        args.username = "testuser"
-        parser.parse_args.return_value = args
-        config = _make_config(timezone="Mars/Olympus")
-
-        with patch.object(setup_common, "create_argument_parser", return_value=parser), \
-             patch.object(setup_common, "validate_host", return_value=True), \
-             patch.object(setup_common, "validate_username", return_value=True), \
-             patch.object(setup_common, "prepare_runtime_config", return_value=config), \
-             patch.object(setup_common, "run_remote_setup") as mock_run_remote:
-            result = setup_common.setup_main("server_lite", "Test", lambda c: None)
-
-        self.assertEqual(result, 1)
-        mock_run_remote.assert_not_called()
-        mock_print.assert_called_with("Error: Invalid timezone: Mars/Olympus")
-
-    @patch("builtins.print")
-    def test_invalid_sync_specs_return_error_before_remote_setup(self, mock_print):
-        from lib import setup_common
-
-        parser = MagicMock()
-        args = _make_setup_args()
-        args.workspace = None
-        args.host = "testhost"
-        args.username = "testuser"
-        parser.parse_args.return_value = args
-        config = _make_config(sync_specs=[["relative", "/dst", "daily"]])
-
-        with patch.object(setup_common, "create_argument_parser", return_value=parser), \
-             patch.object(setup_common, "validate_host", return_value=True), \
-             patch.object(setup_common, "validate_username", return_value=True), \
-             patch.object(setup_common, "prepare_runtime_config", return_value=config), \
-             patch.object(setup_common, "run_remote_setup") as mock_run_remote:
-            result = setup_common.setup_main("server_lite", "Test", lambda c: None)
-
-        self.assertEqual(result, 1)
-        mock_run_remote.assert_not_called()
-        mock_print.assert_called_with("Error: Source path must be absolute: relative")
-
-    @patch("builtins.print")
-    def test_invalid_scrub_specs_return_error_before_remote_setup(self, mock_print):
-        from lib import setup_common
-
-        parser = MagicMock()
-        args = _make_setup_args()
-        args.workspace = None
-        args.host = "testhost"
-        args.username = "testuser"
-        parser.parse_args.return_value = args
-        config = _make_config(scrub_specs=[["/data", ".pardatabase", "0%", "weekly"]])
-
-        with patch.object(setup_common, "create_argument_parser", return_value=parser), \
-             patch.object(setup_common, "validate_host", return_value=True), \
-             patch.object(setup_common, "validate_username", return_value=True), \
-             patch.object(setup_common, "prepare_runtime_config", return_value=config), \
-             patch.object(setup_common, "run_remote_setup") as mock_run_remote:
-            result = setup_common.setup_main("server_lite", "Test", lambda c: None)
-
-        self.assertEqual(result, 1)
-        mock_run_remote.assert_not_called()
-        mock_print.assert_called_with("Error: Redundancy percentage must be between 1 and 100: 0%")
-
-    @patch("builtins.print")
-    def test_invalid_smb_mount_specs_return_error_before_remote_setup(self, mock_print):
-        from lib import setup_common
-
-        parser = MagicMock()
-        args = _make_setup_args()
-        args.workspace = None
-        args.host = "testhost"
-        args.username = "testuser"
-        parser.parse_args.return_value = args
-        config = _make_config(smb_mounts=[["/mnt/share", "bad host", "user:pass", "docs", "/sub"]])
-
-        with patch.object(setup_common, "create_argument_parser", return_value=parser), \
-             patch.object(setup_common, "validate_host", return_value=True), \
-             patch.object(setup_common, "validate_username", return_value=True), \
-             patch.object(setup_common, "prepare_runtime_config", return_value=config), \
-             patch.object(setup_common, "run_remote_setup") as mock_run_remote:
-            result = setup_common.setup_main("server_lite", "Test", lambda c: None)
-
-        self.assertEqual(result, 1)
-        mock_run_remote.assert_not_called()
-        mock_print.assert_called_with("Error: Invalid SMB mount host: bad host")
+        panel_password_only = _make_config()
+        panel_password_only.privilege_broker_auth = "operator:hash"
+        for config, message in (
+            (_make_config(headscale=True, headscale_domain="control.example.com",
+                          headscale_base_domain="mesh.example.net", headscale_public_ipv4="192.0.2.10",
+                          enable_cloudflare=True), "Headscale requires direct HTTPS ingress"),
+            (panel_password_only, "requires a standalone --approval-panel"),
+        ):
+            with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
+                setup_common.prepare_validated_runtime_config(config)
 
 
 class TestExpandRemoteArgs(unittest.TestCase):
@@ -1274,207 +927,60 @@ class TestExpandRemoteArgs(unittest.TestCase):
         )
 
 
-class TestHostedProvisioningDispatch(unittest.TestCase):
-    def _make_args(self) -> MagicMock:
-        args = _make_setup_args()
-        args.workspace = None
-        args.host = "testhost"
-        args.username = "testuser"
-        args.dry_run = False
-        return args
+class TestHostedProvisioningDispatch(SetupCommandCase):
+    """Create the guest first, then configure it with the resolved settings."""
 
-    @patch("builtins.print")
-    def test_hosted_vm_setup_dispatches_to_provision_vm(self, _mock_print):
-        from lib import setup_common
+    def run_hosted(self, system_type, *options, node="10.0.0.1"):
+        return self.run_setup(
+            system_type, "10.0.0.50", "testuser", "--provision-on", node, "--memory", "2G", *options)
 
-        parser = MagicMock()
-        parser.parse_args.return_value = self._make_args()
-        config = _make_config(
-            host="10.0.0.50",
-            system_type="server_web",
-            machine_type="vm",
-            hosted_node="10.0.0.1",
-            container_memory="2G",
-            container_storage=[["root", "local-lvm", "10G"]],
-            vm_image="local:import/debian-12-generic-amd64.qcow2",
-        )
+    def test_hosted_vm_setup_dispatches_to_provision_vm(self):
+        image = "local:import/debian-12-generic-amd64.qcow2"
+        self.assertEqual(self.run_hosted(
+            "server_web", "--machine", "vm", "--key", self.key,
+            "--storage", "root", "local-lvm", "10G", "--image", image,
+        ), 0, self.output.getvalue())
+        self.provision_vm.assert_called_once()
+        self.assertEqual(self.provision_vm.call_args.kwargs["image"], image)
+        self.assertEqual(self.remote.call_args.args[0].host, "10.0.0.50")
 
-        with patch.object(setup_common, "create_argument_parser", return_value=parser), \
-             patch.object(setup_common, "validate_host", return_value=True), \
-             patch.object(setup_common, "validate_username", return_value=True), \
-             patch.object(setup_common, "prepare_runtime_config", return_value=config) as mock_prepare, \
-             patch.object(setup_common, "validate_hosted_flags"), \
-             patch.object(setup_common, "validate_samba_share_credentials"), \
-             patch.object(setup_common, "print_setup_summary"), \
-             patch.object(setup_common, "store_cli_credentials"), \
-             patch.object(setup_common, "save_setup_command"), \
-             patch.object(setup_common, "run_remote_setup", return_value=0) as mock_run_remote, \
-             patch("lib.config.SetupConfig.from_args", return_value=config), \
-             patch("lib.proxmox_vm.provision_vm") as mock_provision_vm:
-            result = setup_common.setup_main("server_web", "Test", lambda c: None)
-
-        self.assertEqual(result, 0)
-        mock_provision_vm.assert_called_once_with(config, image=config.vm_image)
-        self.assertEqual(mock_prepare.call_count, 2)
-        mock_run_remote.assert_called_once_with(config)
-
-    @patch("builtins.print")
-    def test_hosted_vm_setup_continues_when_vm_already_exists(self, _mock_print):
-        from lib import setup_common
+    def test_hosted_vm_refuses_data_disk_adoption_when_vm_exists(self):
         from lib.proxmox_vm import VMAlreadyExists
 
-        parser = MagicMock()
-        parser.parse_args.return_value = self._make_args()
-        config = _make_config(
-            host="10.0.0.50",
-            system_type="server_web",
-            machine_type="vm",
-            hosted_node="10.0.0.1",
-            container_memory="2G",
-            container_storage=[["root", "local-lvm", "10G"]],
-        )
+        self.provision_vm.side_effect = VMAlreadyExists()
+        self.assertEqual(self.run_hosted(
+            "server_web", "--machine", "vm", "--key", self.key,
+            "--storage", "root", "local-lvm", "10G", "--storage", "git-data", "bulk-lvm", "64G",
+            "--storage-mount", "git-data", "/srv/gogs",
+        ), 1)
+        self.provision_vm.assert_called_once()
+        self.remote.assert_not_called()
+        self.assertIn("refusing to adopt disks", self.output.getvalue())
 
-        with patch.object(setup_common, "create_argument_parser", return_value=parser), \
-             patch.object(setup_common, "validate_host", return_value=True), \
-             patch.object(setup_common, "validate_username", return_value=True), \
-             patch.object(setup_common, "prepare_runtime_config", return_value=config), \
-             patch.object(setup_common, "validate_hosted_flags"), \
-             patch.object(setup_common, "validate_samba_share_credentials"), \
-             patch.object(setup_common, "print_setup_summary"), \
-             patch.object(setup_common, "store_cli_credentials"), \
-             patch.object(setup_common, "save_setup_command"), \
-             patch.object(setup_common, "run_remote_setup", return_value=0) as mock_run_remote, \
-             patch("lib.config.SetupConfig.from_args", return_value=config), \
-             patch("lib.proxmox_vm.provision_vm", side_effect=VMAlreadyExists()):
-            result = setup_common.setup_main("server_web", "Test", lambda c: None)
+    def test_hosted_lxc_setup_dispatches_to_provision_container(self):
+        self.assertEqual(self.run_hosted(
+            "server_lite", "--machine", "unprivileged", "--key", self.key,
+            "--storage", "root", "local-lvm", "10G", "--storage", "template", "local",
+        ), 0, self.output.getvalue())
+        self.provision_container.assert_called_once()
+        self.provision_vm.assert_not_called()
+        self.remote.assert_called_once()
 
-        self.assertEqual(result, 0)
-        mock_run_remote.assert_called_once_with(config)
-
-    @patch("builtins.print")
-    def test_hosted_vm_refuses_data_disk_adoption_when_vm_exists(self, mock_print):
-        from lib import setup_common
-        from lib.proxmox_vm import VMAlreadyExists
-
-        parser = MagicMock()
-        parser.parse_args.return_value = self._make_args()
-        config = _make_config(
-            host="10.0.0.50",
-            system_type="server_web",
-            machine_type="vm",
-            hosted_node="10.0.0.1",
-            container_memory="2G",
-            container_storage=[
-                ["root", "local-lvm", "10G"],
-                ["git-data", "bulk-lvm", "64G"],
-            ],
-            storage_mounts=[["git-data", "/srv/gogs"]],
-        )
-
-        with patch.object(setup_common, "create_argument_parser", return_value=parser), \
-             patch.object(setup_common, "validate_host", return_value=True), \
-             patch.object(setup_common, "validate_username", return_value=True), \
-             patch.object(setup_common, "prepare_runtime_config", return_value=config), \
-             patch.object(setup_common, "validate_hosted_flags"), \
-             patch.object(setup_common, "validate_samba_share_credentials"), \
-             patch.object(setup_common, "run_remote_setup") as mock_remote, \
-             patch("lib.config.SetupConfig.from_args", return_value=config), \
-             patch("lib.proxmox_vm.provision_vm", side_effect=VMAlreadyExists()):
-            result = setup_common.setup_main("server_web", "Test", lambda c: None)
-
-        self.assertEqual(result, 1)
-        mock_remote.assert_not_called()
-        self.assertIn(
-            "refusing to adopt disks",
-            "\n".join(str(call.args[0]) for call in mock_print.call_args_list),
-        )
-
-    @patch("builtins.print")
-    def test_hosted_lxc_setup_dispatches_to_provision_container(self, _mock_print):
-        from lib import setup_common
-
-        parser = MagicMock()
-        parser.parse_args.return_value = self._make_args()
-        config = _make_config(
-            host="10.0.0.50",
-            machine_type="unprivileged",
-            hosted_node="10.0.0.1",
-            container_memory="2G",
-            container_storage=[["root", "local-lvm", "10G"], ["template", "local"]],
-        )
-
-        with patch.object(setup_common, "create_argument_parser", return_value=parser), \
-             patch.object(setup_common, "validate_host", return_value=True), \
-             patch.object(setup_common, "validate_username", return_value=True), \
-             patch.object(setup_common, "prepare_runtime_config", return_value=config), \
-             patch.object(setup_common, "validate_hosted_flags"), \
-             patch.object(setup_common, "validate_samba_share_credentials"), \
-             patch.object(setup_common, "print_setup_summary"), \
-             patch.object(setup_common, "store_cli_credentials"), \
-             patch.object(setup_common, "save_setup_command"), \
-             patch.object(setup_common, "run_remote_setup", return_value=0) as mock_run_remote, \
-             patch("lib.config.SetupConfig.from_args", return_value=config), \
-             patch("lib.proxmox_node.provision_container") as mock_provision_container:
-            result = setup_common.setup_main("server_lite", "Test", lambda c: None)
-
-        self.assertEqual(result, 0)
-        mock_provision_container.assert_called_once_with(config)
-        mock_run_remote.assert_called_once_with(config)
-
-    @patch("builtins.print")
-    def test_hosted_vm_setup_expands_saved_host_root_storage(self, _mock_print):
-        from lib import setup_common
-
-        with tempfile.TemporaryDirectory() as workspace:
-            add_proxmox_host(
-                ProxmoxHost(
-                    name="pve1",
-                    address="10.0.0.1",
-                    ssh_key="/keys/proxmox",
-                    facts=ProxmoxHostFacts(
-                        default_root_storage="local-lvm",
-                        default_bridge="vmbr0",
-                    ),
-                ),
-                workspace,
-            )
-            parser = MagicMock()
-            args = self._make_args()
-            args.workspace = workspace
-            parser.parse_args.return_value = args
-            config = _make_config(
-                host="10.0.0.50",
-                system_type="server_web",
-                machine_type="vm",
-                hosted_node="pve1",
-                hosted_key=None,
-                container_memory="2G",
-                container_storage=[["root", "10G"]],
-                vm_image="local:import/debian-12-generic-amd64.qcow2",
-            )
-
-            with patch.object(setup_common, "create_argument_parser", return_value=parser), \
-                 patch.object(setup_common, "validate_host", return_value=True), \
-                 patch.object(setup_common, "validate_username", return_value=True), \
-                 patch.object(setup_common, "resolve_guest_ssh_key", return_value=None), \
-                 patch.object(setup_common, "prepare_runtime_config", return_value=config), \
-                 patch.object(setup_common, "validate_hosted_flags"), \
-                 patch.object(setup_common, "validate_samba_share_credentials"), \
-                 patch.object(setup_common, "print_setup_summary"), \
-                 patch.object(setup_common, "store_cli_credentials"), \
-                 patch.object(setup_common, "save_setup_command"), \
-                 patch.object(setup_common, "run_remote_setup", return_value=0), \
-                 patch("lib.config.SetupConfig.from_args", return_value=config), \
-                 patch("lib.proxmox_vm.provision_vm") as mock_provision_vm:
-                result = setup_common.setup_main("server_web", "Test", lambda c: None)
-
-        self.assertEqual(result, 0)
+    def test_hosted_vm_setup_expands_saved_host_defaults(self):
+        add_proxmox_host(ProxmoxHost(
+            name="pve1", address="10.0.0.1", ssh_key=self.key,
+            facts=ProxmoxHostFacts(default_root_storage="local-lvm", default_bridge="vmbr0"),
+        ), self.workspace)
+        with patch("lib.setup_common.resolve_guest_ssh_key", return_value=None):
+            self.assertEqual(self.run_hosted(
+                "server_web", "--machine", "vm", "--storage", "root", "10G", node="pve1",
+            ), 0, self.output.getvalue())
+        config = self.provision_vm.call_args.args[0]
         self.assertEqual(config.hosted_node, "10.0.0.1")
-        self.assertEqual(config.hosted_key, "/keys/proxmox")
-        self.assertEqual(config.ssh_key, "/keys/proxmox")
+        self.assertEqual(config.hosted_key, self.key)
+        self.assertEqual(config.ssh_key, self.key)
         self.assertEqual(config.hosted_bridge, "vmbr0")
         self.assertEqual(config.container_storage, [["root", "local-lvm", "10G"]])
-        mock_provision_vm.assert_called_once_with(config, image=config.vm_image)
 
     def test_hosted_vm_setup_uses_implicit_guest_ssh_key(self):
         from lib import setup_common
@@ -1572,51 +1078,19 @@ class TestHostedProvisioningDispatch(unittest.TestCase):
 
         self.assertEqual(config.hosted_key, "/keys/shared")
 
-    @patch("builtins.print")
-    def test_hosted_lxc_setup_expands_saved_template_storage(self, _mock_print):
-        from lib import setup_common
-
-        with tempfile.TemporaryDirectory() as workspace:
-            add_proxmox_host(
-                ProxmoxHost(
-                    name="pve1",
-                    address="10.0.0.1",
-                    default_storage="local-lvm",
-                    facts=ProxmoxHostFacts(default_template_storage="local"),
-                ),
-                workspace,
-            )
-            parser = MagicMock()
-            args = self._make_args()
-            args.workspace = workspace
-            parser.parse_args.return_value = args
-            config = _make_config(
-                host="10.0.0.50",
-                machine_type="unprivileged",
-                hosted_node="pve1",
-                container_memory="2G",
-                container_storage=[["root", "host", "10G"], ["template"]],
-            )
-
-            with patch.object(setup_common, "create_argument_parser", return_value=parser), \
-                 patch.object(setup_common, "validate_host", return_value=True), \
-                 patch.object(setup_common, "validate_username", return_value=True), \
-                 patch.object(setup_common, "prepare_runtime_config", return_value=config), \
-                 patch.object(setup_common, "validate_samba_share_credentials"), \
-                 patch.object(setup_common, "print_setup_summary"), \
-                 patch.object(setup_common, "store_cli_credentials"), \
-                 patch.object(setup_common, "save_setup_command"), \
-                 patch.object(setup_common, "run_remote_setup", return_value=0), \
-                 patch("lib.config.SetupConfig.from_args", return_value=config), \
-                 patch("lib.proxmox_node.provision_container") as mock_provision_container:
-                result = setup_common.setup_main("server_lite", "Test", lambda c: None)
-
-        self.assertEqual(result, 0)
+    def test_hosted_lxc_setup_expands_saved_template_storage(self):
+        add_proxmox_host(ProxmoxHost(
+            name="pve1", address="10.0.0.1", default_storage="local-lvm",
+            facts=ProxmoxHostFacts(default_template_storage="local"),
+        ), self.workspace)
+        self.assertEqual(self.run_hosted(
+            "server_lite", "--machine", "unprivileged", "--key", self.key,
+            "--storage", "root", "host", "10G", "--storage", "template", node="pve1",
+        ), 0, self.output.getvalue())
         self.assertEqual(
-            config.container_storage,
+            self.provision_container.call_args.args[0].container_storage,
             [["root", "local-lvm", "10G"], ["template", "local"]],
         )
-        mock_provision_container.assert_called_once_with(config)
 
     def test_hosted_setup_expands_unregistered_storage_shorthand_to_auto(self):
         from lib import setup_common

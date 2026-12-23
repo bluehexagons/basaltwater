@@ -362,7 +362,7 @@ class TestKioskCLI(unittest.TestCase):
     def test_patch_summary_reports_destination_count(self):
         config = kiosk_config(kiosk_mode="web", kiosk_destinations=[{"name": "Node", "url": "http://localhost/"}])
         with patch("basaltwater.os.path.exists", return_value=True), \
-             patch("basaltwater._prepare_runtime_config_for_cli", side_effect=ValueError("stop before execution")), \
+             patch("basaltwater.prepare_validated_runtime_config", side_effect=ValueError("stop before execution")), \
              redirect_stdout(io.StringIO()) as output:
             self.assertEqual(basaltwater._execute_patch_config(config), 1)
         self.assertIn("Kiosk destinations: 1", output.getvalue())
@@ -380,25 +380,18 @@ class TestKioskCLI(unittest.TestCase):
         config.kiosk_mode = "web"
         config.kiosk_destinations[0]["url"] = "file:///etc/passwd"
         for prepare in (SetupConfig.to_remote_args, SetupConfig.to_setup_command,
-                        basaltwater._prepare_runtime_config_for_cli):
+                        setup_common.prepare_validated_runtime_config):
             with self.subTest(prepare=prepare.__name__), \
-                 patch("basaltwater.prepare_runtime_config") as credentials, self.assertRaises(ValueError):
+                 patch("lib.setup_common.prepare_runtime_config") as credentials, self.assertRaises(ValueError):
                 prepare(config)
             credentials.assert_not_called()
 
     def test_invalid_completed_config_rejected_before_staging_or_credentials(self):
         config = kiosk_config(kiosk_url="http://localhost/")
-        for prepare in (setup_common.prepare_validated_runtime_config, basaltwater._prepare_runtime_config_for_cli):
-            with self.subTest(prepare=prepare.__name__), \
-                 patch("lib.setup_common.prepare_runtime_config") as common_credentials, \
-                 patch("basaltwater.prepare_runtime_config") as cli_credentials, \
-                 self.assertRaisesRegex(ValueError, "enabled kiosk"):
-                if prepare is setup_common.prepare_validated_runtime_config:
-                    prepare(config, None)
-                else:
-                    prepare(config)
-            common_credentials.assert_not_called()
-            cli_credentials.assert_not_called()
+        with patch("lib.setup_common.prepare_runtime_config") as credentials, \
+             self.assertRaisesRegex(ValueError, "enabled kiosk"):
+            setup_common.prepare_validated_runtime_config(config)
+        credentials.assert_not_called()
         with patch("lib.setup_common.copy_project_files") as stage, \
              patch("lib.setup_common.ensure_remote_sudo") as ssh, \
              self.assertRaisesRegex(ValueError, "enabled kiosk"):

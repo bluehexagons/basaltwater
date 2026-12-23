@@ -9,25 +9,9 @@ import stat
 
 from lib.apt_sources import get_debian_codename
 from lib.config import SetupConfig
-from lib.headscale_config import validate_headscale_settings
+from lib.headscale_config import validate_headscale_settings, validate_ingress
 from lib.machine_state import can_manage_firewall, can_manage_system_services
 from lib.remote_utils import get_os_id, is_dry_run, run
-
-
-def validate_ingress(config: SetupConfig) -> None:
-    """A public control endpoint cannot also obey a closed shared web port."""
-    if not config.headscale:
-        return
-    if config.enable_cloudflare and not config.cloudflare_allow_direct:
-        raise ValueError(
-            "Headscale requires direct HTTPS ingress; Cloudflare's shared-port "
-            "closure conflicts. Select --cloudflare-allow-direct or use a separate host."
-        )
-    if config.effective_access_sources() and {80, 443}.intersection(config.effective_web_ports()):
-        raise ValueError(
-            "Headscale direct ingress conflicts with source-restricted shared "
-            "web ports; use a separate host or a compatible ingress policy."
-        )
 
 
 def preflight_network_services(config: SetupConfig) -> None:

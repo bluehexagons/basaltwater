@@ -55,11 +55,11 @@ def extend_headscale_steps(config: SetupConfig, steps: list[tuple[str, StepFunc]
     native = any(getattr(config, name) is not None for name in ("headscale", "tailscale", "unbound"))
     if not native and not onboarding:
         return
-    from common.headscale_preflight import preflight_network_services, validate_ingress
+    from common.headscale_preflight import preflight_network_services
     from common.headscale_admin_steps import configure_headscale_administration
     from common.tailscale_steps import configure_tailscale
     from common.unbound_steps import configure_unbound
-    from lib.headscale_config import validate_headscale_settings
+    from lib.headscale_config import validate_headscale_settings, validate_ingress
     from security.steps import configure_firewall, configure_firewall_web
     from web.headscale_steps import configure_headscale
     from web.headscale_onboarding_steps import configure_headscale_onboarding, preflight_onboarding

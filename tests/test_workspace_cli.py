@@ -452,7 +452,7 @@ class TestWorkspaceCli(unittest.TestCase):
         )
 
         with self.assertRaisesRegex(ValueError, "requires --ssl or --cloudflare"):
-            basaltwater._prepare_runtime_config_for_cli(config)
+            basaltwater.prepare_validated_runtime_config(config)
 
     @patch("builtins.print")
     @patch("basaltwater.validate_workspace_dir", side_effect=ValueError("bad workspace"))
@@ -481,8 +481,8 @@ class TestWorkspaceCli(unittest.TestCase):
         mock_print.assert_called_with("Error: bad workspace")
 
     @patch("builtins.print")
-    @patch("basaltwater.validate_samba_share_credentials")
-    @patch("basaltwater.prepare_runtime_config")
+    @patch("lib.setup_common.validate_samba_share_credentials")
+    @patch("lib.setup_common.prepare_runtime_config")
     @patch("basaltwater.validate_username", return_value=True)
     @patch("basaltwater.validate_host", return_value=True)
     def test_run_setup_command_rejects_invalid_notify_specs(
@@ -512,8 +512,8 @@ class TestWorkspaceCli(unittest.TestCase):
 
 
     @patch("builtins.print")
-    @patch("basaltwater.validate_samba_share_credentials")
-    @patch("basaltwater.prepare_runtime_config")
+    @patch("lib.setup_common.validate_samba_share_credentials")
+    @patch("lib.setup_common.prepare_runtime_config")
     @patch("basaltwater.validate_username", return_value=True)
     @patch("basaltwater.validate_host", return_value=True)
     def test_run_setup_command_rejects_invalid_deploy_spec(
@@ -542,8 +542,8 @@ class TestWorkspaceCli(unittest.TestCase):
         mock_print.assert_called_with("Error: Invalid deploy domain: bad domain")
 
     @patch("builtins.print")
-    @patch("basaltwater.validate_samba_share_credentials")
-    @patch("basaltwater.prepare_runtime_config")
+    @patch("lib.setup_common.validate_samba_share_credentials")
+    @patch("lib.setup_common.prepare_runtime_config")
     @patch("basaltwater.validate_username", return_value=True)
     @patch("basaltwater.validate_host", return_value=True)
     def test_run_setup_command_rejects_invalid_proxmox_node(
@@ -574,8 +574,8 @@ class TestWorkspaceCli(unittest.TestCase):
         mock_print.assert_called_with("Error: Invalid Proxmox node host: bad host")
 
     @patch("builtins.print")
-    @patch("basaltwater.validate_samba_share_credentials")
-    @patch("basaltwater.prepare_runtime_config")
+    @patch("lib.setup_common.validate_samba_share_credentials")
+    @patch("lib.setup_common.prepare_runtime_config")
     @patch("basaltwater.validate_username", return_value=True)
     @patch("basaltwater.validate_host", return_value=True)
     def test_run_setup_command_rejects_invalid_samba_share_spec(
@@ -604,8 +604,8 @@ class TestWorkspaceCli(unittest.TestCase):
         mock_print.assert_called_with("Error: Invalid Samba share name (cannot contain /, \\, or spaces): bad/share")
 
     @patch("builtins.print")
-    @patch("basaltwater.validate_samba_share_credentials")
-    @patch("basaltwater.prepare_runtime_config")
+    @patch("lib.setup_common.validate_samba_share_credentials")
+    @patch("lib.setup_common.prepare_runtime_config")
     @patch("basaltwater.validate_username", return_value=True)
     @patch("basaltwater.validate_host", return_value=True)
     def test_run_setup_command_rejects_invalid_ssl_email(
@@ -634,8 +634,8 @@ class TestWorkspaceCli(unittest.TestCase):
         mock_print.assert_called_with("Error: Invalid SSL email address: bad-email")
 
     @patch("builtins.print")
-    @patch("basaltwater.validate_samba_share_credentials")
-    @patch("basaltwater.prepare_runtime_config")
+    @patch("lib.setup_common.validate_samba_share_credentials")
+    @patch("lib.setup_common.prepare_runtime_config")
     @patch("basaltwater.validate_username", return_value=True)
     @patch("basaltwater.validate_host", return_value=True)
     def test_run_setup_command_rejects_invalid_apt_package(
@@ -664,8 +664,8 @@ class TestWorkspaceCli(unittest.TestCase):
         mock_print.assert_called_with("Error: Invalid --apt-install name: python3; rm -rf /")
 
     @patch("builtins.print")
-    @patch("basaltwater.validate_samba_share_credentials")
-    @patch("basaltwater.prepare_runtime_config")
+    @patch("lib.setup_common.validate_samba_share_credentials")
+    @patch("lib.setup_common.prepare_runtime_config")
     @patch("basaltwater.validate_username", return_value=True)
     @patch("basaltwater.validate_host", return_value=True)
     def test_run_setup_command_rejects_invalid_timezone(
@@ -735,8 +735,8 @@ class TestWorkspaceCli(unittest.TestCase):
         self.assertEqual(patched_config.machine_type, "vm")
 
     @patch("builtins.print")
-    @patch("basaltwater.validate_samba_share_credentials")
-    @patch("basaltwater.prepare_runtime_config")
+    @patch("lib.setup_common.validate_samba_share_credentials")
+    @patch("lib.setup_common.prepare_runtime_config")
     @patch("basaltwater.load_setup_command")
     @patch("basaltwater.validate_username", return_value=True)
     @patch("basaltwater.validate_host", return_value=True)
@@ -770,8 +770,8 @@ class TestWorkspaceCli(unittest.TestCase):
         mock_print.assert_called_with("Error: Invalid mailbox address")
 
     @patch("builtins.print")
-    @patch("basaltwater.validate_samba_share_credentials")
-    @patch("basaltwater.prepare_runtime_config")
+    @patch("lib.setup_common.validate_samba_share_credentials")
+    @patch("lib.setup_common.prepare_runtime_config")
     @patch("basaltwater.validate_username", return_value=True)
     @patch("basaltwater.validate_host", return_value=True)
     def test_run_setup_command_rejects_invalid_sync_spec(
@@ -800,8 +800,8 @@ class TestWorkspaceCli(unittest.TestCase):
         mock_print.assert_called_with("Error: Source path must be absolute: relative")
 
     @patch("builtins.print")
-    @patch("basaltwater.validate_samba_share_credentials")
-    @patch("basaltwater.prepare_runtime_config")
+    @patch("lib.setup_common.validate_samba_share_credentials")
+    @patch("lib.setup_common.prepare_runtime_config")
     @patch("basaltwater.validate_username", return_value=True)
     @patch("basaltwater.validate_host", return_value=True)
     def test_run_setup_command_rejects_invalid_scrub_spec(
@@ -830,8 +830,8 @@ class TestWorkspaceCli(unittest.TestCase):
         mock_print.assert_called_with("Error: Redundancy percentage must be between 1 and 100: 0%")
 
     @patch("builtins.print")
-    @patch("basaltwater.validate_samba_share_credentials")
-    @patch("basaltwater.prepare_runtime_config")
+    @patch("lib.setup_common.validate_samba_share_credentials")
+    @patch("lib.setup_common.prepare_runtime_config")
     @patch("basaltwater.validate_username", return_value=True)
     @patch("basaltwater.validate_host", return_value=True)
     def test_run_setup_command_rejects_invalid_smb_mount_spec(
@@ -861,8 +861,8 @@ class TestWorkspaceCli(unittest.TestCase):
 
 
     @patch("builtins.print")
-    @patch("basaltwater.validate_samba_share_credentials")
-    @patch("basaltwater.prepare_runtime_config")
+    @patch("lib.setup_common.validate_samba_share_credentials")
+    @patch("lib.setup_common.prepare_runtime_config")
     @patch("basaltwater.load_setup_command")
     @patch("basaltwater.validate_username", return_value=True)
     @patch("basaltwater.validate_host", return_value=True)
@@ -896,8 +896,8 @@ class TestWorkspaceCli(unittest.TestCase):
         mock_print.assert_called_with("Error: Invalid deploy domain: bad domain")
 
     @patch("builtins.print")
-    @patch("basaltwater.validate_samba_share_credentials")
-    @patch("basaltwater.prepare_runtime_config")
+    @patch("lib.setup_common.validate_samba_share_credentials")
+    @patch("lib.setup_common.prepare_runtime_config")
     @patch("basaltwater.load_setup_command")
     @patch("basaltwater.validate_username", return_value=True)
     @patch("basaltwater.validate_host", return_value=True)
@@ -931,8 +931,8 @@ class TestWorkspaceCli(unittest.TestCase):
         mock_print.assert_called_with("Error: Source path must be absolute: relative")
 
     @patch("builtins.print")
-    @patch("basaltwater.validate_samba_share_credentials")
-    @patch("basaltwater.prepare_runtime_config")
+    @patch("lib.setup_common.validate_samba_share_credentials")
+    @patch("lib.setup_common.prepare_runtime_config")
     @patch("basaltwater.load_setup_command")
     @patch("basaltwater.validate_username", return_value=True)
     @patch("basaltwater.validate_host", return_value=True)
@@ -966,8 +966,8 @@ class TestWorkspaceCli(unittest.TestCase):
         mock_print.assert_called_with("Error: Redundancy percentage must be between 1 and 100: 0%")
 
     @patch("builtins.print")
-    @patch("basaltwater.validate_samba_share_credentials")
-    @patch("basaltwater.prepare_runtime_config")
+    @patch("lib.setup_common.validate_samba_share_credentials")
+    @patch("lib.setup_common.prepare_runtime_config")
     @patch("basaltwater.load_setup_command")
     @patch("basaltwater.validate_username", return_value=True)
     @patch("basaltwater.validate_host", return_value=True)
@@ -1001,8 +1001,8 @@ class TestWorkspaceCli(unittest.TestCase):
         mock_print.assert_called_with("Error: Invalid SMB mount host: bad host")
 
     @patch("builtins.print")
-    @patch("basaltwater.validate_samba_share_credentials")
-    @patch("basaltwater.prepare_runtime_config")
+    @patch("lib.setup_common.validate_samba_share_credentials")
+    @patch("lib.setup_common.prepare_runtime_config")
     @patch("basaltwater.load_setup_command")
     @patch("basaltwater.validate_username", return_value=True)
     @patch("basaltwater.validate_host", return_value=True)

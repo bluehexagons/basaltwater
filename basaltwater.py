@@ -98,11 +98,8 @@ _LAZY_IMPORTS: dict[str, tuple[str, str | None]] = {
     "run_headscale_maintenance_command": ("lib.headscale_maintenance_cli", "run_headscale_maintenance_command"),
     "ResourceBusyError": ("lib.concurrency", "ResourceBusyError"),
     "ResourceLockSafetyError": ("lib.concurrency", "ResourceLockSafetyError"),
-    "require_no_pending_build_setup": ("lib.build_setup_state", "require_no_pending_build_setup"),
     "add_scrub_subparser": ("lib.scrub_cli", "add_scrub_subparser"),
     "run_scrub_command": ("lib.scrub_cli", "run_scrub_command"),
-    "validate_homebox_settings": ("lib.homebox_config", "validate_homebox_settings"),
-    "validate_kiosk_settings": ("lib.kiosk_config", "validate_kiosk_settings"),
     "add_kiosk_subparser": ("lib.kiosk_cli", "add_kiosk_subparser"),
     "run_kiosk_command": ("lib.kiosk_cli", "run_kiosk_command"),
     "load_all_setup_cache_records": ("lib.cache", "load_all_setup_cache_records"),
@@ -142,7 +139,6 @@ _LAZY_IMPORTS: dict[str, tuple[str, str | None]] = {
     "print_service_access_summary": ("lib.display", "print_service_access_summary"),
     "print_setup_summary": ("lib.display", "print_setup_summary"),
     "run_interactive_shell": ("lib.interactive_shell", "run_interactive_shell"),
-    "validate_notification_args": ("lib.notifications", "validate_notification_args"),
     "add_notify_subparser": ("lib.notification_cli", "add_notify_subparser"),
     "run_notify_command": ("lib.notification_cli", "run_notify_command"),
     "run_orchestrator_bootstrap": ("lib.orchestrator_bootstrap", "run_orchestrator_bootstrap"),
@@ -172,10 +168,10 @@ _LAZY_IMPORTS: dict[str, tuple[str, str | None]] = {
     "run_reconstruct_command": ("lib.reconstruct", "run_reconstruct_command"),
     "confirm_unsupported_environment": ("lib.remote_utils", "confirm_unsupported_environment"),
     "REMOTE_SCRIPT_PATH": ("lib.setup_common", "REMOTE_SCRIPT_PATH"),
-    "_apply_hosted_proxmox_defaults": ("lib.setup_common", "_apply_hosted_proxmox_defaults"),
     "_normalize_provisioned_target": ("lib.setup_common", "_normalize_provisioned_target"),
     "adopt_verified_network_host": ("lib.setup_common", "adopt_verified_network_host"),
     "get_last_remote_access_details": ("lib.setup_common", "get_last_remote_access_details"),
+    "prepare_validated_runtime_config": ("lib.setup_common", "prepare_validated_runtime_config"),
     "register_proxmox_setup_host": ("lib.setup_common", "register_proxmox_setup_host"),
     "remove_replaced_setup_cache": ("lib.setup_common", "remove_replaced_setup_cache"),
     "run_remote_setup": ("lib.setup_common", "run_remote_setup"),
@@ -191,24 +187,10 @@ _LAZY_IMPORTS: dict[str, tuple[str, str | None]] = {
     "get_current_username": ("lib.system_utils", "get_current_username"),
     "validate_host": ("lib.validators", "validate_host"),
     "validate_username": ("lib.validators", "validate_username"),
-    "validate_apt_packages": ("lib.validation", "validate_apt_packages"),
-    "validate_agent_repositories": ("lib.validation", "validate_agent_repositories"),
-    "validate_antistatic_settings": ("lib.validation", "validate_antistatic_settings"),
-    "validate_blender_profile": ("lib.validation", "validate_blender_profile"),
-    "validate_deploy_specs": ("lib.validation", "validate_deploy_specs"),
-    "validate_gogs_settings": ("lib.validation", "validate_gogs_settings"),
-    "validate_hosted_flags": ("lib.validation", "validate_hosted_flags"),
-    "validate_network_setup_settings": ("lib.validation", "validate_network_setup_settings"),
-    "validate_rdp_settings": ("lib.validation", "validate_rdp_settings"),
-    "validate_samba_settings": ("lib.validation", "validate_samba_settings"),
     "validate_samba_share_credentials": ("lib.validation", "validate_samba_share_credentials"),
     "validate_samba_share_name": ("lib.validation", "validate_samba_share_name"),
     "validate_samba_share_specs": ("lib.validation", "validate_samba_share_specs"),
-    "validate_smb_mount_specs": ("lib.validation", "validate_smb_mount_specs"),
     "validate_scrub_specs": ("lib.validation", "validate_scrub_specs"),
-    "validate_web_interface_settings": ("lib.validation", "validate_web_interface_settings"),
-    "validate_ssl_email": ("lib.validation", "validate_ssl_email"),
-    "validate_timezone_name": ("lib.validation", "validate_timezone_name"),
     "validate_workspace_dir": ("lib.validation", "validate_workspace_dir"),
     "get_workspace_dir": ("lib.workspace", "get_workspace_dir"),
     "set_workspace_dir": ("lib.workspace", "set_workspace_dir"),
@@ -1382,6 +1364,7 @@ def _execute_patch_config(config: SetupConfig) -> int:
     _ensure_imports(
         "REMOTE_SCRIPT_PATH", "ResourceBusyError", "ResourceLockSafetyError",
         "adopt_verified_network_host", "get_last_remote_access_details",
+        "prepare_validated_runtime_config",
         "print_name_and_tags", "print_service_access_summary",
         "remove_replaced_setup_cache", "run_remote_setup",
         "save_setup_command", "store_cli_credentials", "time", "validate_username",
@@ -1406,7 +1389,7 @@ def _execute_patch_config(config: SetupConfig) -> int:
     print()
 
     try:
-        runtime_config = _prepare_runtime_config_for_cli(config)
+        runtime_config = prepare_validated_runtime_config(config)
     except (ValueError, ResourceBusyError, ResourceLockSafetyError) as exc:
         print(f"Error: {exc}")
         return 1
@@ -2119,64 +2102,6 @@ def _refresh_existing_managed_guest_host_keys(
     )
 
 
-def _prepare_runtime_config_for_cli(config: SetupConfig, *, recovering_build_setup: bool = False) -> SetupConfig:
-    _ensure_imports(
-        "_apply_hosted_proxmox_defaults", "prepare_runtime_config",
-        "require_no_pending_build_setup", "validate_agent_repositories",
-        "validate_antistatic_settings", "validate_apt_packages",
-        "validate_blender_profile",
-        "validate_configured_storage_specs", "validate_deploy_specs",
-        "validate_gogs_settings", "validate_hosted_flags",
-        "validate_homebox_settings", "validate_kiosk_settings",
-        "validate_network_setup_settings", "validate_notification_args",
-        "validate_rdp_settings", "validate_samba_settings",
-        "validate_samba_share_credentials", "validate_samba_share_specs",
-        "validate_smb_mount_specs",
-        "validate_ssl_email", "validate_timezone_name",
-        "validate_web_interface_settings",
-    )
-    from lib.headscale_config import validate_headscale_settings
-    from common.headscale_preflight import validate_ingress
-
-    validate_headscale_settings(config, complete=True)
-    validate_ingress(config)
-    validate_kiosk_settings(config)
-    if config.privilege_broker_auth and config.privilege_broker_port is None:
-        raise ValueError("--approval-panel-password requires a standalone --approval-panel")
-    _apply_hosted_proxmox_defaults(config, None)
-    if not config.dry_run and not recovering_build_setup:
-        require_no_pending_build_setup(config.host)
-    if config.build_on is not None:
-        from lib.build_setup import validate_build_setup_selection
-
-        validate_build_setup_selection(config)
-    runtime_config = prepare_runtime_config(config)
-    validate_timezone_name(runtime_config.timezone)
-    validate_blender_profile(runtime_config)
-    validate_apt_packages(runtime_config.apt_packages)
-    validate_agent_repositories(runtime_config.agent_repos)
-    validate_notification_args(runtime_config.notify_specs)
-    validate_ssl_email(runtime_config.ssl_email)
-    validate_deploy_specs(runtime_config.deploy_specs)
-    validate_configured_storage_specs(runtime_config)
-    validate_web_interface_settings(runtime_config)
-    validate_smb_mount_specs(runtime_config.smb_mounts)
-    validate_samba_settings(runtime_config)
-    validate_samba_share_specs(
-        runtime_config.samba_shares,
-        runtime_config.share_credentials,
-    )
-    validate_gogs_settings(runtime_config)
-    validate_homebox_settings(runtime_config)
-    validate_kiosk_settings(runtime_config)
-    validate_antistatic_settings(runtime_config)
-    validate_hosted_flags(runtime_config)
-    validate_network_setup_settings(runtime_config)
-    validate_rdp_settings(runtime_config)
-    validate_samba_share_credentials(runtime_config)
-    return runtime_config
-
-
 def add_deploy_command_arguments(
     parser: argparse.ArgumentParser,
     *,
@@ -2274,7 +2199,8 @@ def run_setup_command(args: argparse.Namespace) -> int:
         "ResourceLockSafetyError", "_build_guest_hostname",
         "_normalize_provisioned_target", "adopt_verified_network_host",
         "ensure_guest_ipv4_route", "get_last_remote_access_details",
-        "load_setup_command", "print_service_access_summary",
+        "load_setup_command", "prepare_validated_runtime_config",
+        "print_service_access_summary",
         "print_setup_summary", "prompt_for_missing_passwords",
         "register_proxmox_setup_host", "remove_replaced_setup_cache",
         "resolve_approval_panel_args", "resolve_cli_selection",
@@ -2437,8 +2363,8 @@ def run_setup_command(args: argparse.Namespace) -> int:
 
         validate_final_selection(config, workspace=getattr(args, "workspace", None))
         prepare_cli_build_enrollments(config, args)
-        runtime_config = _prepare_runtime_config_for_cli(
-            config, **({"recovering_build_setup": True} if recovering_build_setup else {}),
+        runtime_config = prepare_validated_runtime_config(
+            config, recovering_build_setup=recovering_build_setup,
         )
     except (ValueError, ResourceBusyError, ResourceLockSafetyError) as e:
         print(f"Error: {e}")
@@ -2615,7 +2541,7 @@ def run_setup_command(args: argparse.Namespace) -> int:
                 return 1
 
         try:
-            runtime_config = _prepare_runtime_config_for_cli(config)
+            runtime_config = prepare_validated_runtime_config(config)
         except ValueError as e:
             print(f"Error: {e}")
             return 1

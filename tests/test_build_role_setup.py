@@ -14,6 +14,7 @@ import unittest
 from unittest.mock import patch
 
 import basaltwater
+from lib import setup_common
 from lib.arg_parser import create_setup_argument_parser
 from lib.build_role_setup import setup_config_with_saved_build_roles
 from lib.cache import load_setup_command, save_setup_command
@@ -34,7 +35,7 @@ class SavedBuildRoleSetupTests(unittest.TestCase):
         self.output = self.enterContext(patch("sys.stdout", new_callable=io.StringIO))
         self.enterContext(patch("lib.system_utils.get_local_timezone", return_value="UTC"))
         self.enterContext(patch.object(basaltwater, "prompt_for_missing_passwords"))
-        self.enterContext(patch.object(basaltwater, "prepare_runtime_config", side_effect=copy.deepcopy))
+        self.enterContext(patch.object(setup_common, "prepare_runtime_config", side_effect=copy.deepcopy))
         self.enterContext(patch.object(basaltwater, "store_cli_credentials"))
         self.enterContext(patch.object(basaltwater, "print_setup_summary"))
         self.enterContext(patch.object(basaltwater, "print_service_access_summary"))

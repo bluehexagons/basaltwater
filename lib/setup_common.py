@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
-import argparse
 from contextlib import contextmanager
 import fcntl
 import hashlib
@@ -19,15 +18,9 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-import time
 import tomllib
 from typing import Optional, Callable
 from urllib.parse import urlsplit
-
-try:
-    import argcomplete
-except ImportError:
-    argcomplete = None
 
 from lib.agent_auth import OPENCODE_AUTH_ENVIRONMENT
 from lib.agent_github import environment as github_environment
@@ -42,7 +35,8 @@ from lib.setup_prompts import PROMPT_RELAY_ENV, answer_setup_prompt
 from lib.setup_payloads import PAYLOAD_NAMES, link_payloads, move_payloads, payload_workspace
 from lib.agent_credentials import codex_auth_warning, inspect_codex_auth_file
 from lib.config import DEFAULT_MACHINE_TYPE, SetupConfig, _normalize_nested_specs
-from lib.credentials import prepare_runtime_config, store_cli_credentials
+from lib.credentials import prepare_runtime_config
+from lib.headscale_config import validate_headscale_settings, validate_ingress
 from lib.homebox_config import validate_homebox_settings
 from lib.kiosk_config import validate_kiosk_settings
 from lib.maintenance_defaults import DEFAULT_SETUP_TMPDIR
@@ -80,15 +74,11 @@ from lib.validation import (
     validate_memory_string,
     validate_filesystem_path,
     validate_timezone_name,
-    validate_workspace_dir,
     validate_positive_integer,
 )
-from lib.cache import get_cache_path_for_host, save_setup_command
+from lib.cache import get_cache_path_for_host
 from lib.build_setup_state import BuildSetupRecoveryRequired, require_no_pending_build_setup
 from lib.concurrency import ResourceBusyError, resource_lock
-from lib.arg_parser import create_setup_argument_parser
-from lib.display import print_setup_summary
-from lib.interactive_setup import prompt_for_missing_passwords, run_interactive_setup
 from lib.installation_info import write_setup_snapshot_metadata
 from lib.notifications import validate_notification_args
 from lib.proxmox_guest import resolve_guest_ssh_key
@@ -100,13 +90,9 @@ from lib.ssh_utils import (
     ssh_process_timeout,
     workspace_pinned_ssh,
 )
-from lib.workspace import set_workspace_dir
 from lib.runtime_source import ensure_source_directory, require_runtime_source
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 REMOTE_SCRIPT_PATH = os.path.join(SCRIPT_DIR, "..", "remote_setup.py")
-LIB_DIR = SCRIPT_DIR
-CONFIG_DIR = os.path.join(SCRIPT_DIR, "..", "config")
-SERVICE_TOOLS_DIR = os.path.join(SCRIPT_DIR, "..", "service_tools")
 REMOTE_INSTALL_DIR = "/opt/basaltwater"
 PERSISTENT_STATE_DIR = "/var/lib/basaltwater"
 GIT_CACHE_DIR = os.path.expanduser("~/.cache/basaltwater/git_repos")
@@ -1323,10 +1309,6 @@ def _create_payload_archive(source_dir: str) -> bytes:
     return buffer.getvalue()
 
 
-def create_argument_parser(description: str, allow_steps: bool = False) -> argparse.ArgumentParser:
-    return create_setup_argument_parser(description, for_remote=False, allow_steps=allow_steps)
-
-
 def _expand_remote_args(remote_args: list[str]) -> list[str]:
     """Split quoted remote arg fragments back into argv tokens for subprocess usage."""
     expanded_args: list[str] = []
@@ -1508,12 +1490,22 @@ def _apply_hosted_proxmox_defaults(
 
 def prepare_validated_runtime_config(
     config: SetupConfig,
-    workspace: Optional[str],
+    workspace: Optional[str] = None,
+    *,
+    recovering_build_setup: bool = False,
 ) -> SetupConfig:
-    """Apply saved-host defaults, resolve credentials, and validate a setup."""
+    """Apply saved-host defaults, resolve credentials, and validate a setup.
+
+    Every controller path that changes a target prepares its configuration here
+    before it provisions a guest, opens SSH or stages files.
+    """
+    validate_headscale_settings(config, complete=True)
+    validate_ingress(config)
     validate_kiosk_settings(config)
+    if config.privilege_broker_auth and config.privilege_broker_port is None:
+        raise ValueError("--approval-panel-password requires a standalone --approval-panel")
     _apply_hosted_proxmox_defaults(config, workspace)
-    if not config.dry_run:
+    if not config.dry_run and not recovering_build_setup:
         require_no_pending_build_setup(config.host, workspace=workspace)
     if config.build_on is not None:
         from lib.build_setup import validate_build_setup_selection
@@ -1948,214 +1940,3 @@ def _run_remote_setup_locked(config: SetupConfig, *, expected_releases: object =
 def _relay_setup_output(line: str) -> None:
     _record_remote_access_output(line)
     print(line, end="", flush=True)
-
-
-def setup_main(system_type: str, description: str, success_msg_fn: Callable[[SetupConfig], None]) -> int:
-    allow_steps = (system_type == "custom_steps")
-    parser = create_argument_parser(description, allow_steps)
-    
-    if argcomplete:
-        argcomplete.autocomplete(parser)
-    
-    args = parser.parse_args()
-    if getattr(args, 'workspace', None):
-        try:
-            validate_workspace_dir(args.workspace)
-        except ValueError as e:
-            print(f"Error: {e}")
-            return 1
-        set_workspace_dir(args.workspace)
-
-    try:
-        if getattr(args, "interactive", False) is True:
-            run_interactive_setup(args, system_type)
-        prompt_for_missing_passwords(args, system_type)
-    except (EOFError, KeyboardInterrupt, ValueError) as exc:
-        print(f"Error: {exc}")
-        return 1
-
-    explicit_ipv4 = getattr(args, "static_ipv4", None)
-    if getattr(args, "hosted_node", None) and isinstance(explicit_ipv4, str) and explicit_ipv4:
-        print(
-            "Error: --ip is redundant with --provision-on; put the guest address "
-            "and optional prefix in the positional HOST[/PREFIX] target"
-        )
-        return 1
-    
-    from lib.headscale_setup import automated_setup, preflight_setup, print_setup_plan
-    from lib.headscale_selection import validate_final_selection
-
-    try:
-        from lib.headscale_selection import resolve_cli_selection
-        from lib.headscale_config import merge_headscale_settings
-        from lib.cache import load_setup_command
-
-        cached = load_setup_command(args.host)
-        if vars(args).get("tailscale_server") is not None:
-            resolve_cli_selection(args, cached)
-        config = SetupConfig.from_args(args, system_type)
-        config.validate_agent_provider_selection()
-        if cached is not None:
-            for name, value in merge_headscale_settings(cached, config).items():
-                setattr(config, name, value)
-        validate_final_selection(config, workspace=getattr(args, "workspace", None))
-        if automated_setup(config) and config.dry_run:
-            validate_configured_storage_specs(config)
-            preflight_setup(config, workspace=getattr(args, "workspace", None))
-            return print_setup_plan(config)
-    except (ValueError, OSError) as exc:
-        print(f"Error: {exc}")
-        return 1
-
-    if not validate_username(config.username):
-        print(f"Error: Invalid username: {config.username}")
-        return 1
-
-    if config.hosted_node and config.activate_network is True:
-        print(
-            "Error: --activate-network is for patching an existing Proxmox "
-            "guest; provisioned guests boot directly on their requested address"
-        )
-        return 1
-
-    try:
-        from lib.build_enrollment_cli import prepare_cli_build_enrollments
-
-        prepare_cli_build_enrollments(config, args, workspace=getattr(args, "workspace", None))
-        runtime_config = prepare_validated_runtime_config(
-            config,
-            getattr(args, "workspace", None),
-        )
-        if automated_setup(runtime_config):
-            preflight_setup(runtime_config, workspace=getattr(args, "workspace", None))
-            config.headscale_registration_id = runtime_config.headscale_registration_id
-            config.headscale_registration_binding = runtime_config.headscale_registration_binding
-    except ValueError as e:
-        print(f"Error: {e}")
-        return 1
-
-    if not validate_host(config.host):
-        print(f"Error: Invalid IP address or hostname: {config.host}")
-        return 1
-
-    # Provision a Proxmox guest as the first phase of regular setup.
-    if config.hosted_node:
-        if config.machine_type == "vm":
-            from lib.proxmox_vm import provision_vm, VMAlreadyExists
-
-            print(f"\n{'='*60}")
-            print(f"Provisioning VM on {config.hosted_node}...")
-            print(f"{'='*60}")
-
-            try:
-                provision_vm(config, image=config.vm_image)
-            except VMAlreadyExists:
-                if config.storage_mounts or config.storage_caches:
-                    print(
-                        "Error: named VM data disks and caches are provisioning-only; "
-                        "refusing to adopt disks on an existing unsaved VM"
-                    )
-                    return 1
-                print("  ✓ VM already provisioned, skipping creation")
-            except Exception as e:
-                print(f"\n✗ Failed to provision VM: {e}")
-                return 1
-        else:
-            from lib.proxmox_node import provision_container, ContainerAlreadyExists
-
-            print(f"\n{'='*60}")
-            print(f"Provisioning LXC container on {config.hosted_node}...")
-            print(f"{'='*60}")
-
-            try:
-                provision_container(config)
-            except ContainerAlreadyExists:
-                print("  ✓ Container already provisioned, skipping creation")
-            except Exception as e:
-                print(f"\n✗ Failed to provision container: {e}")
-                return 1
-
-        try:
-            runtime_config = prepare_validated_runtime_config(
-                config,
-                getattr(args, "workspace", None),
-            )
-        except ValueError as e:
-            print(f"Error: {e}")
-            return 1
-
-    print_setup_summary(config, description)
-    
-    if not config.dry_run:
-        store_cli_credentials(config)
-        save_setup_command(config, operation="setup", checkpoint=True)
-    
-    previous_host = config.host
-    replaced_cache_host: Optional[str] = None
-    start_time = time.time()
-    returncode = 1
-    build_options = {}
-    if config.build_on and not config.dry_run:
-        build_options["publish_build_profile"] = lambda: save_setup_command(
-            config, start_time=start_time, success=True, operation="setup",
-        )
-    try:
-        returncode = run_remote_setup(runtime_config, **build_options)
-        if returncode == 0:
-            replaced_cache_host = adopt_verified_network_host(
-                config,
-                runtime_config,
-                previous_host,
-            )
-    except (ValueError, RuntimeError, OSError) as exc:
-        if not automated_setup(config):
-            raise
-        returncode = 1
-        print(f"Error: automated Headscale setup failed: {exc}")
-    finally:
-        config.headscale_registration_id = runtime_config.headscale_registration_id
-        config.headscale_registration_binding = runtime_config.headscale_registration_binding
-        end_time = time.time()
-        success = (returncode == 0)
-        if not config.dry_run:
-            save_setup_command(config, start_time, end_time, success, operation="setup")
-
-    if replaced_cache_host:
-        remove_replaced_setup_cache(replaced_cache_host, config.host)
-    
-    if returncode != 0:
-        print(f"\n✗ Setup failed (exit code: {returncode})")
-        return 1
-
-    try:
-        register_proxmox_setup_host(config, getattr(args, "workspace", None))
-    except ValueError as exc:
-        print(f"\n✗ Setup completed, but Proxmox host registration failed: {exc}")
-        return 1
-    
-    print()
-    print("=" * 60)
-    print("Setup Complete!")
-    print("=" * 60)
-    success_msg_fn(config)
-    if "t3code" in (config.web_interfaces or []):
-        print()
-        if config.t3_panel_pairing:
-            print("  Open Agents → T3 Code in the HTTPS Basaltwater panel to enroll devices.")
-        elif "t3code" in (config.device_pairing_providers or []):
-            print("Protected T3 Code device enrollment:")
-            print(
-                "  Use the T3 Code pairing HTTPS endpoint shown in setup output."
-            )
-            print("  Sign in with the configured Basic Auth account, then pair this browser.")
-        else:
-            print("T3 Code pairing (one-time):")
-            print(f"  basaltw agent web pair {config.host} {config.username}")
-            if config.ssh_key:
-                print(
-                    f"  Add --key {config.ssh_key} if the SSH key is not your "
-                    "default identity"
-                )
-    print("=" * 60)
-    
-    return 0

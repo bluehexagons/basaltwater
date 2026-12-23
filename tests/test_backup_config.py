@@ -6,7 +6,6 @@ import argparse
 import unittest
 from unittest.mock import patch
 
-from basaltwater import _prepare_runtime_config_for_cli
 from lib.arg_parser import add_setup_arguments, create_setup_argument_parser
 from lib.config import SetupConfig
 from lib.runtime_config import RuntimeConfig
@@ -25,9 +24,6 @@ class BackupConfigTest(unittest.TestCase):
         with patch("lib.setup_common.prepare_runtime_config", return_value=config), \
                 self.assertRaisesRegex(ValueError, "Duplicate sync or backup endpoints"):
             prepare_validated_runtime_config(config, None)
-        with patch("basaltwater.prepare_runtime_config", return_value=config), \
-                self.assertRaisesRegex(ValueError, "Duplicate sync or backup endpoints"):
-            _prepare_runtime_config_for_cli(config)
         target = create_setup_argument_parser("target setup", for_remote=True)
         remote_args = target.parse_args(["--system-type", "server_dev", "--username", "agent", *fields])
         with self.assertRaisesRegex(ValueError, "Duplicate sync or backup endpoints"):

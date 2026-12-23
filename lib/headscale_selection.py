@@ -36,8 +36,7 @@ def resolve_cli_selection(args: argparse.Namespace, cached: SetupConfig | None =
 
 def validate_final_selection(config: SetupConfig, *, workspace: str | None = None) -> None:
     """Validate complete merged settings without locks, state or native calls."""
-    from lib.headscale_config import validate_headscale_settings
-    from common.headscale_preflight import validate_ingress
+    from lib.headscale_config import validate_headscale_settings, validate_ingress
 
     if config.tailscale is not False and (config.tailscale_server_id or config.tailscale_server):
         selected = resolve_client_server(

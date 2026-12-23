@@ -13,6 +13,7 @@ import unittest
 from unittest.mock import patch
 
 import basaltwater
+from lib import setup_common
 
 
 class RootHeadscaleTests(unittest.TestCase):
@@ -72,7 +73,7 @@ class RootHeadscaleTests(unittest.TestCase):
             ["--headscale-onboarding-control-url", "https://vpn.example.net"],
             ["--headscale-onboarding-domain", "vpn.example.net", "--headscale-onboarding-control-url", "https://vpn.example.net"],
         ):
-            with self.subTest(flags=flags), patch.object(basaltwater, "load_setup_command", return_value=None), patch.object(basaltwater, "prompt_for_missing_passwords"), patch.object(basaltwater, "prepare_runtime_config") as prepare, patch.object(basaltwater, "run_remote_setup") as remote:
+            with self.subTest(flags=flags), patch.object(basaltwater, "load_setup_command", return_value=None), patch.object(basaltwater, "prompt_for_missing_passwords"), patch.object(setup_common, "prepare_runtime_config") as prepare, patch.object(basaltwater, "run_remote_setup") as remote:
                 self.assertEqual(self.main("setup", "server_lite", "target.example.com", "agent", "--timezone", "UTC", "--dry-run", *flags), 1)
                 prepare.assert_not_called()
                 remote.assert_not_called()
@@ -88,7 +89,7 @@ class RootHeadscaleTests(unittest.TestCase):
             backup.assert_not_called()
 
     def test_setup_dryrun_transports_static_metadata_and_propagates_failure(self):
-        with patch.object(basaltwater, "load_setup_command", return_value=None), patch.object(basaltwater, "prompt_for_missing_passwords"), patch.object(basaltwater, "prepare_runtime_config", side_effect=lambda config: config), patch.object(basaltwater, "run_remote_setup", return_value=1) as remote, patch.object(basaltwater, "save_setup_command") as save, patch("subprocess.run", side_effect=AssertionError("native call")):
+        with patch.object(basaltwater, "load_setup_command", return_value=None), patch.object(basaltwater, "prompt_for_missing_passwords"), patch.object(setup_common, "prepare_runtime_config", side_effect=lambda config, *_: config), patch.object(basaltwater, "run_remote_setup", return_value=1) as remote, patch.object(basaltwater, "save_setup_command") as save, patch("subprocess.run", side_effect=AssertionError("native call")):
             self.assertEqual(self.main("setup", "server_lite", "target.example.com", "agent", "--timezone", "UTC", "--dry-run",
                                        "--headscale-onboarding-domain", "join.example.com",
                                        "--headscale-onboarding-control-url", "https://vpn.example.net"), 1)

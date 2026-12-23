@@ -133,7 +133,7 @@ class TestNetworkSetupCLI(unittest.TestCase):
             ]
         )
 
-        with patch("basaltwater._prepare_runtime_config_for_cli") as mock_prepare:
+        with patch("basaltwater.prepare_validated_runtime_config") as mock_prepare:
             self.assertEqual(run_setup_command(args), 1)
 
         mock_prepare.assert_not_called()
@@ -152,7 +152,7 @@ class TestNetworkSetupCLI(unittest.TestCase):
             ]
         )
 
-        with patch("basaltwater._prepare_runtime_config_for_cli") as mock_prepare:
+        with patch("basaltwater.prepare_validated_runtime_config") as mock_prepare:
             self.assertEqual(run_setup_command(args), 1)
 
         mock_prepare.assert_not_called()

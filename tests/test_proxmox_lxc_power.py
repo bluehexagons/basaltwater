@@ -166,7 +166,7 @@ class TestCachedLXCDispatch(unittest.TestCase):
                     patch("basaltwater.prompt_for_missing_passwords"),
                     patch("basaltwater.SetupConfig.from_args", return_value=config),
                     patch("basaltwater.load_setup_command", return_value=config),
-                    patch("basaltwater._prepare_runtime_config_for_cli", return_value=config),
+                    patch("basaltwater.prepare_validated_runtime_config", return_value=config),
                     patch("basaltwater.print_setup_summary"),
                     patch("lib.proxmox_node.ensure_container_running", side_effect=start),
                     patch("lib.proxmox_node.provision_container") as provision,

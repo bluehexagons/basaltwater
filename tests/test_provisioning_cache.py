@@ -894,8 +894,8 @@ class TestCachedProvisioningMetadata(unittest.TestCase):
         with patch("basaltwater.SetupConfig.from_args", return_value=current), \
              patch("basaltwater.load_setup_command", return_value=cached), \
              patch(
-                 "basaltwater._prepare_runtime_config_for_cli",
-                 side_effect=lambda config: config,
+                 "basaltwater.prepare_validated_runtime_config",
+                 side_effect=lambda config, **_: config,
              ) as mock_prepare, \
              patch(
                  "basaltwater.refresh_managed_guest_host_keys",
@@ -915,7 +915,7 @@ class TestCachedProvisioningMetadata(unittest.TestCase):
             vmid=111,
             dry_run=False,
         )
-        mock_prepare.assert_called_once_with(current)
+        mock_prepare.assert_called_once_with(current, recovering_build_setup=False)
         mock_route.assert_called_once_with(
             "10.0.0.50/24",
             "10.0.0.1",
@@ -963,8 +963,8 @@ class TestCachedProvisioningMetadata(unittest.TestCase):
         with patch("basaltwater.SetupConfig.from_args", return_value=current), \
              patch("basaltwater.load_setup_command", return_value=cached), \
              patch(
-                 "basaltwater._prepare_runtime_config_for_cli",
-                 side_effect=lambda config: config,
+                 "basaltwater.prepare_validated_runtime_config",
+                 side_effect=lambda config, **_: config,
              ), \
              patch("basaltwater.refresh_managed_guest_host_keys"), \
              patch("basaltwater.ensure_guest_ipv4_route") as mock_route:
@@ -997,8 +997,8 @@ class TestCachedProvisioningMetadata(unittest.TestCase):
              patch("basaltwater.SetupConfig.from_args", return_value=current), \
              patch("basaltwater.load_setup_command", return_value=cached), \
              patch(
-                 "basaltwater._prepare_runtime_config_for_cli",
-                 side_effect=lambda config: config,
+                 "basaltwater.prepare_validated_runtime_config",
+                 side_effect=lambda config, **_: config,
              ), \
              patch("basaltwater.validate_host", return_value=True), \
              patch("basaltwater.validate_username", return_value=True), \
@@ -1035,7 +1035,7 @@ class TestCachedProvisioningMetadata(unittest.TestCase):
                     patch("basaltwater.prompt_for_missing_passwords"),
                     patch("basaltwater.SetupConfig.from_args", return_value=current),
                     patch("basaltwater.load_setup_command", return_value=cached),
-                    patch("basaltwater._prepare_runtime_config_for_cli", side_effect=lambda config: config),
+                    patch("basaltwater.prepare_validated_runtime_config", side_effect=lambda config, **_: config),
                     patch("basaltwater.print_setup_summary"),
                     patch("basaltwater.refresh_managed_guest_host_keys") as refresh,
                     patch("basaltwater.run_remote_setup") as remote,
@@ -1063,7 +1063,7 @@ class TestCachedProvisioningMetadata(unittest.TestCase):
                     patch("basaltwater.prompt_for_missing_passwords"),
                     patch("basaltwater.SetupConfig.from_args", return_value=current),
                     patch("basaltwater.load_setup_command", return_value=cached),
-                    patch("basaltwater._prepare_runtime_config_for_cli", side_effect=lambda config: config),
+                    patch("basaltwater.prepare_validated_runtime_config", side_effect=lambda config, **_: config),
                     patch("basaltwater.print_setup_summary"),
                     patch("basaltwater.refresh_managed_guest_host_keys", side_effect=lambda *a, **kw: events.append("trust")),
                     patch("basaltwater.ensure_guest_ipv4_route"),
@@ -1117,8 +1117,8 @@ class TestCachedProvisioningMetadata(unittest.TestCase):
         with patch("basaltwater.SetupConfig.from_args", return_value=current), \
              patch("basaltwater.load_setup_command", return_value=None), \
              patch(
-                 "basaltwater._prepare_runtime_config_for_cli",
-                 side_effect=lambda config: config,
+                 "basaltwater.prepare_validated_runtime_config",
+                 side_effect=lambda config, **_: config,
              ), \
              patch("basaltwater.ensure_guest_ipv4_route") as mock_route:
             result = basaltwater.run_setup_command(_args())
@@ -1170,8 +1170,8 @@ class TestCachedProvisioningMetadata(unittest.TestCase):
         with patch("basaltwater.SetupConfig.from_args", return_value=current), \
              patch("basaltwater.load_setup_command", return_value=cached), \
              patch(
-                 "basaltwater._prepare_runtime_config_for_cli",
-                 side_effect=lambda config: config,
+                 "basaltwater.prepare_validated_runtime_config",
+                 side_effect=lambda config, **_: config,
              ), \
              patch("basaltwater.validate_host", return_value=True), \
              patch("basaltwater.validate_username", return_value=True), \
@@ -1238,8 +1238,8 @@ class TestCachedProvisioningMetadata(unittest.TestCase):
         with patch("basaltwater.SetupConfig.from_args", return_value=current), \
              patch("basaltwater.load_setup_command", return_value=cached), \
              patch(
-                 "basaltwater._prepare_runtime_config_for_cli",
-                 side_effect=lambda config: config,
+                 "basaltwater.prepare_validated_runtime_config",
+                 side_effect=lambda config, **_: config,
              ), \
              patch("basaltwater.validate_host", return_value=True), \
              patch("basaltwater.validate_username", return_value=True), \
@@ -1303,8 +1303,8 @@ class TestCachedProvisioningMetadata(unittest.TestCase):
         with patch("basaltwater.SetupConfig.from_args", return_value=current), \
              patch("basaltwater.load_setup_command", return_value=cached), \
              patch(
-                 "basaltwater._prepare_runtime_config_for_cli",
-                 side_effect=lambda config: config,
+                 "basaltwater.prepare_validated_runtime_config",
+                 side_effect=lambda config, **_: config,
              ), \
              patch("basaltwater.validate_host", return_value=True), \
              patch("basaltwater.validate_username", return_value=True), \
@@ -1368,8 +1368,8 @@ class TestCachedProvisioningMetadata(unittest.TestCase):
         with patch("basaltwater.SetupConfig.from_args", return_value=current), \
              patch("basaltwater.load_setup_command", return_value=cached), \
              patch(
-                 "basaltwater._prepare_runtime_config_for_cli",
-                 side_effect=lambda config: config,
+                 "basaltwater.prepare_validated_runtime_config",
+                 side_effect=lambda config, **_: config,
              ), \
              patch("basaltwater.validate_host", return_value=True), \
              patch("basaltwater.validate_username", return_value=True), \
@@ -1416,8 +1416,8 @@ class TestCachedProvisioningMetadata(unittest.TestCase):
              patch("basaltwater.SetupConfig.from_args", return_value=current), \
              patch("basaltwater.load_setup_command", return_value=cached), \
              patch(
-                 "basaltwater._prepare_runtime_config_for_cli",
-                 side_effect=lambda config: config,
+                 "basaltwater.prepare_validated_runtime_config",
+                 side_effect=lambda config, **_: config,
              ), \
              patch("basaltwater.validate_host", return_value=True), \
              patch("basaltwater.validate_username", return_value=True), \
@@ -1481,8 +1481,8 @@ class TestCachedProvisioningMetadata(unittest.TestCase):
         with patch("basaltwater.SetupConfig.from_args", return_value=current), \
              patch("basaltwater.load_setup_command", return_value=cached), \
              patch(
-                 "basaltwater._prepare_runtime_config_for_cli",
-                 side_effect=lambda config: config,
+                 "basaltwater.prepare_validated_runtime_config",
+                 side_effect=lambda config, **_: config,
              ), \
              patch("basaltwater.validate_host", return_value=True), \
              patch("basaltwater.validate_username", return_value=True), \
@@ -1553,8 +1553,8 @@ class TestCachedProvisioningMetadata(unittest.TestCase):
         with patch("basaltwater.SetupConfig.from_args", return_value=current), \
              patch("basaltwater.load_setup_command", return_value=cached), \
              patch(
-                 "basaltwater._prepare_runtime_config_for_cli",
-                 side_effect=lambda config: config,
+                 "basaltwater.prepare_validated_runtime_config",
+                 side_effect=lambda config, **_: config,
              ), \
              patch("basaltwater.validate_host", return_value=True), \
              patch("basaltwater.validate_username", return_value=True), \
@@ -1585,8 +1585,8 @@ class TestCachedProvisioningMetadata(unittest.TestCase):
         with patch("basaltwater.SetupConfig.from_args", return_value=current), \
              patch("basaltwater.load_setup_command", return_value=None), \
              patch(
-                 "basaltwater._prepare_runtime_config_for_cli",
-                 side_effect=lambda config: config,
+                 "basaltwater.prepare_validated_runtime_config",
+                 side_effect=lambda config, **_: config,
              ), \
              patch("basaltwater.validate_host", return_value=True), \
              patch("basaltwater.validate_username", return_value=True), \

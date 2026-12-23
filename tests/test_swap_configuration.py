@@ -460,8 +460,8 @@ class TestCachedSwapConfiguration(unittest.TestCase):
             with self.subTest(options=options, attached=attached), ExitStack() as stack:
                 stack.enter_context(patch("basaltwater.load_setup_command", return_value=self.cached))
                 stack.enter_context(patch("basaltwater.prompt_for_missing_passwords"))
-                stack.enter_context(patch("basaltwater._apply_hosted_proxmox_defaults"))
-                stack.enter_context(patch("basaltwater.prepare_runtime_config", side_effect=lambda config: config))
+                stack.enter_context(patch("lib.setup_common._apply_hosted_proxmox_defaults"))
+                stack.enter_context(patch("lib.setup_common.prepare_runtime_config", side_effect=lambda config, *_: config))
                 for name in (
                     "print_setup_summary", "print_service_access_summary",
                     "_refresh_existing_managed_guest_host_keys", "ensure_guest_ipv4_route",
