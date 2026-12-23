@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import html
 from common.service_tools.web_panel_features import AGENT_TOOLS, MANIFEST, PanelFeatures, t3_selected, unit_installed
-from common.service_tools.web_panel_templates import panel_navigation, render_document
+from common.service_tools.web_panel_templates import panel_navigation, render_document, render_icon
 from lib.atomic_io import read_json_file
 from lib.guacamole_config import SERVICE, SSH_SERVICE
 from lib.github_runner_config import SERVICE as RUNNER_SERVICE
@@ -75,19 +75,21 @@ def configured_panel_features() -> PanelFeatures:
 
 
 def approval_navigation(section: str = "approvals") -> tuple:
-    items = list(panel_navigation(available=configured_panel_features().pages))
-    index = next((index + 1 for index, item in enumerate(items) if item[0] == "/admin"), len(items))
-    items[index:index] = [(f"/{key}", label, "admin" if key == section else None)
-                          for key, label in (("approvals", "Privilege approvals"), ("secrets", "Secrets"))]
-    return tuple(items)
+    available = configured_panel_features().pages | {"approvals", "secrets"}
+    return panel_navigation(current=section, available=available)
 
 
 def render_approval_page(content: str, *, title: str = "Privilege approvals", section: str = "approvals") -> str:
     from common.service_tools.privilege_approval import REVIEW_STYLE
 
+    heading = '<h1>' + html.escape(title) + '</h1>'
+    if section == "secrets":
+        header = '<header class="secret-hero"><span class="action-icon tone-sea">' + render_icon("access") + '</span>' + heading + '</header>'
+    else:
+        header = '<header><p class="eyebrow">Host administration</p>' + heading + '</header>'
     return render_document(
         title=title, style=REVIEW_STYLE + STYLE,
-        header='<header><p class="eyebrow">Host administration</p><h1>' + html.escape(title) + '</h1></header>',
+        header=header,
         content=content,
         navigation=approval_navigation(section),
         footer='<footer><a href="/admin">Back to Admin controls</a></footer>',

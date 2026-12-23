@@ -9,12 +9,15 @@ import shutil
 import threading
 import unittest
 from urllib.parse import urlencode
+from unittest.mock import patch
 
 from common.service_tools.privilege_approval import ApprovalServer, approval_page, render_request
 from common.service_tools.privilege_approval_secrets import (
     COPY_SCRIPT, MAX_FORM_BYTES, SCRIPT_SOURCE, body_limit, handles, parse_form,
 )
 from common.service_tools.privilege_broker import BrokerRequestRejected
+from common.service_tools.web_panel_features import discover_features
+from common.service_tools.web_panel_templates import panel_navigation
 from lib.privilege_client import PrivilegeRequestRejected
 from lib.privilege_policy import canonical
 from lib.secret_formats import parse
@@ -168,6 +171,17 @@ class SecretPageTests(PageCase):
         self.assertEqual(self.broker.secrets.grants, {})
         self.submit("/secrets/groups", "/secrets/groups", {"name": "example-lab", "do": "delete"}, status=409)
 
+    def test_search_preserves_the_secret_view_and_group(self):
+        self.own("group", name="example-lab", level="open")
+        identifier = self.add("example/registry", group="example-lab")
+        self.own("archive", id=identifier)
+        page = self.get("/secrets?view=archived&group=example-lab&q=registry")
+        self.assertIn('type="hidden" name="view" value="archived"', page)
+        self.assertIn('<option value="example-lab" selected>', page)
+        self.assertIn('name="q" value="registry"', page)
+        self.assertIn(f'href="/secrets/{identifier}"', page)
+        self.assertIn('href="/secrets?q=registry&amp;group=example-lab"', page)
+
     def test_import_previews_before_saving(self):
         self.add("example/a", "old")
         _headers, page = self.submit("/secrets/import", "/secrets/import", {"file": b"a=new\nb=imported-value\n", "pasted": "", "passphrase": "",
@@ -247,6 +261,12 @@ class SecretPageTests(PageCase):
         page = approval_page("<p>Example</p>", integrated=True, title="Secrets", section="secrets")
         self.assertRegex(page, r'<a href="/secrets" aria-current="page"')
         self.assertNotRegex(page, r'<a href="/approvals" aria-current="page"')
+        with patch("common.service_tools.web_panel_features.unit_installed", return_value=False):
+            for enabled in (True, False):
+                with self.subTest(enabled=enabled):
+                    features = discover_features(self.directory, admin=True, configured={"approvals": enabled})
+                    paths = {href for href, _label, _current in panel_navigation(current="dashboard", available=features.pages)}
+                    self.assertEqual("/secrets" in paths, enabled)
 
 
 class FormTests(unittest.TestCase):

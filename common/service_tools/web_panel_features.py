@@ -29,6 +29,7 @@ class PanelFeatures:
     github_runner: bool = False
     admin_page: bool = True
     headscale: bool = False
+    approvals: bool = False
 
     @property
     def prompts(self) -> bool:
@@ -43,6 +44,8 @@ class PanelFeatures:
         pages = {"dashboard", "services", "storage", "jobs", "logs"}
         if self.admin_page:
             pages.update(("admin", "shares-data"))
+        if self.approvals:
+            pages.update(("approvals", "secrets"))
         if self.agents:
             pages.update(("agents", "agent-inbox"))
         if self.prompts:
@@ -124,6 +127,7 @@ def discover_features(
         t3=t3,
         maintenance=agents and os.path.isfile(POLICY_FILE) and unit_installed(SERVICE_NAME + ".service", home),
         admin=admin,
+        approvals=configured.get("approvals") is True,
         headscale=configured.get("managed_headscale") is True and os.path.isfile("/usr/bin/headscale") and unit_installed("headscale.service", home),
         desktop=unit_installed(DESKTOP_SERVICE + ".service", home),
         console=unit_installed(SSH_SERVICE + ".socket", home),

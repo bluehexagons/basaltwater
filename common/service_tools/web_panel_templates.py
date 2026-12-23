@@ -90,8 +90,8 @@ ICON_TONES = {
 }
 PAGE_ICONS = {
     "dashboard": "dashboard", "agents": "agents", "agent-tools": "agent-tools",
-    "admin": "admin", "services": "service-status", "jobs": "jobs", "logs": "diagnostics",
-    "credentials": "access", "storage": "storage", "shares-data": "storage",
+    "admin": "admin", "approvals": "admin", "services": "service-status", "jobs": "jobs", "logs": "diagnostics",
+    "credentials": "access", "secrets": "access", "storage": "storage", "shares-data": "storage",
     "publishing": "export",
     "github-runner": "jobs",
     "headscale": "security",
@@ -111,7 +111,7 @@ BRAND_TEXTURES = {
 PAGE_TEXTURES = {
     "github-runner": "facets", "storage": "facets", "shares-data": "facets",
     "agents": "contours", "agent-tools": "contours", "publishing": "contours",
-    "admin": "facets", "maintenance-agent": "facets", "jobs": "facets",
+    "admin": "facets", "approvals": "facets", "maintenance-agent": "facets", "jobs": "facets",
     "credentials": "mineral", "agent-inbox": "mineral", "logs": "mineral",
     "services": "water", "desktop": "water", "console": "mineral",
 }
@@ -339,6 +339,8 @@ def panel_navigation(
         ("/credentials", "Git & credentials", "credentials"),
         ("/publishing", "Publishing", "publishing"),
         ("/admin", "Admin controls", "admin"),
+        ("/approvals", "Privilege approvals", "approvals"),
+        ("/secrets", "Secrets", "secrets"),
         ("/headscale", "Headscale", "headscale"),
         ("/shares-data", "Shares & Data", "shares-data"),
     ]

@@ -18,6 +18,7 @@ import time
 from urllib.parse import parse_qs, urlencode
 
 from common.service_tools.privilege_secrets import count, period
+from common.service_tools.web_panel_templates import render_icon
 from lib.privilege_client import PrivilegeRequestRejected
 from lib.privilege_policy import ID_PATTERN, canonical
 from lib.secret_formats import MAX_IMPORT_BYTES, add_all, backup, collect, encrypt, existing, parse, to_csv
@@ -49,19 +50,124 @@ COPY_SCRIPT = """document.querySelectorAll("button[data-copy]").forEach(button =
 SCRIPT_SOURCE = "'sha256-" + base64.b64encode(hashlib.sha256(COPY_SCRIPT.encode()).digest()).decode() + "'"
 
 SECRETS_STYLE = """
-.secret-fields{display:grid;gap:18px;max-width:40rem;margin:20px 0}.secret-fields>label,.secret-fields>div{display:grid;gap:6px;font-weight:600}
-.secret-fields input:not([type=checkbox]):not([type=radio]),.secret-fields select,.secret-fields textarea,.secret-search input{font:inherit;font-weight:400;
-width:100%;min-height:44px;padding:9px 12px;border:1px solid #8798a5;border-radius:8px;background:transparent;color:inherit}
-.secret-fields select option{color:CanvasText;background:Canvas}.secret-fields textarea{min-height:7rem;font-family:monospace;resize:vertical}
-.secret-fields small{font-weight:400;font-size:.85rem;opacity:.85}.secret-fields .approval-option{font-weight:400;display:flex}
-.secret-search{display:flex;flex-wrap:wrap;gap:10px;margin:20px 0}.secret-search input{flex:1 1 14rem;width:auto}
-.secret-links{display:flex;flex-wrap:wrap;gap:8px 18px}.secret-links a{display:inline-flex;align-items:center;min-height:44px}
-.secret-links a[aria-current]{font-weight:700;text-decoration:none}ul.secret-list{padding:0;border:0;background:none}
-.secret-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;border:1px solid #8798a5;border-radius:8px}.secret-row form{margin:0}
-.secret-group summary{padding:12px 0;cursor:pointer}
-.secret-value{user-select:all;max-height:none}.secret-actions{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-start}
-.secret-table{width:100%;border-collapse:collapse;font-size:.9rem}.secret-table th,.secret-table td{min-width:5.5rem;text-align:left;vertical-align:top;padding:9px 10px;border-bottom:1px solid #8798a5}
-.secret-scroll{overflow-x:auto}
+.secret-hero{display:flex;align-items:center;gap:16px;padding:22px 24px}
+.secret-hero h1{margin:0;overflow-wrap:anywhere}
+.secret-hero .action-icon{width:46px;height:46px;border-radius:12px}
+.secret-workspace{container:secret-workspace / inline-size}
+.secret-workspace .notice{margin:0 0 12px}
+.secret-actions,.secret-toolbar,.secret-tabs{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.secret-toolbar{justify-content:space-between;margin:0 0 18px}
+.secret-actions form,.secret-row form{margin:0}
+.secret-actions button,.secret-row button,.secret-search button{margin:0;min-height:44px}
+.secret-control,.secret-primary{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;
+  margin:0;padding:8px 13px;border:1px solid var(--divider,#c9d6dc);border-radius:8px;
+  background:var(--panel,#fff);color:var(--text,#172a3a);font:inherit;font-weight:650;text-decoration:none}
+.secret-control:hover,.secret-control:focus-visible{background:var(--accent-soft,#d8f0f4);color:var(--text,#172a3a)}
+.secret-primary{background:var(--accent,#17657d);border-color:var(--accent,#17657d);color:var(--bg,#fff)}
+.secret-primary:hover,.secret-primary:focus-visible{background:var(--text,#172a3a);color:var(--panel,#fff)}
+.secret-control svg,.secret-primary svg{width:17px;height:17px;flex:none}
+.secret-tabs{gap:6px;padding:0;margin:0;min-width:0}
+.secret-tabs a{display:inline-flex;align-items:center;min-height:44px;padding:6px 11px;border-radius:8px;
+  color:var(--muted,#49616e);font-weight:600;text-decoration:none}
+.secret-tabs a:hover,.secret-tabs a[aria-current]{background:var(--accent-soft,#d8f0f4);color:var(--accent,#17657d)}
+.secret-catalog,.secret-panel{border:1px solid var(--divider,#c9d6dc);border-radius:12px;background:var(--panel,#fff)}
+.secret-search{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:12px 16px;border-block:1px solid var(--divider,#c9d6dc)}
+.secret-catalog>.secret-tabs{padding:8px 12px}
+.secret-search input{flex:1 1 13rem;width:auto}
+.secret-search input::placeholder{color:var(--muted,#49616e);opacity:1}
+.secret-search select{flex:0 1 12rem;width:auto;max-width:100%}
+.secret-fields input:not([type=checkbox]):not([type=radio]),.secret-fields select,.secret-fields textarea,
+.secret-search input,.secret-search select{box-sizing:border-box;min-width:0;min-height:44px;padding:8px 11px;
+  border:1px solid var(--line,#738995);border-radius:8px;background:var(--bg,#f3f8fa);color:inherit;font:inherit;font-weight:400}
+.secret-fields select option,.secret-search select option{color:CanvasText;background:Canvas}
+.secret-fields input[type=file]{max-width:100%}
+.secret-fields textarea{min-height:6rem;font-family:monospace;resize:vertical}
+.secret-columns,.secret-record{display:grid;grid-template-columns:minmax(0,1fr) minmax(6rem,.22fr) minmax(8rem,.31fr) 14px;
+  gap:12px;align-items:center;padding-inline:16px}
+.secret-columns{padding-block:9px;background:var(--bg,#f3f8fa);color:var(--muted,#49616e);font-size:.8rem;font-weight:650}
+ul.secret-directory{margin:0;padding:0;border:0;border-radius:0;background:none;list-style:none}
+.secret-directory li{padding:0;margin:0;border-top:1px solid var(--divider,#c9d6dc)}
+.secret-record{position:relative;padding-block:13px;color:var(--text,#172a3a);text-decoration:none}
+.secret-directory li:last-child .secret-record{border-radius:0 0 11px 11px}
+.secret-record:hover,.secret-record:focus-visible{background:var(--accent-soft,#d8f0f4)}
+.secret-record:focus-visible{outline-offset:-3px}
+.secret-record-name{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:start;gap:11px}
+.secret-record-name strong,.secret-record-name small,.secret-record-description{display:block;overflow-wrap:anywhere}
+.secret-record-name strong{font-size:.94rem}
+.secret-record-description{font-size:.85rem}
+.secret-record-name small,.secret-when{font-size:.79rem;color:var(--muted,#49616e)}
+.secret-when time{display:block}
+.secret-chevron{justify-self:end;color:var(--accent,#17657d);font-size:1.15rem}
+.secret-level{justify-self:start;display:inline-flex;align-items:center;gap:6px;padding:3px 8px;border-radius:6px;
+  background:var(--bg,#f3f8fa);color:var(--muted,#49616e);font-size:.78rem;font-weight:700}
+.secret-level::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+.secret-level-open{background:var(--sea-soft,#e1f3ed);color:var(--sea,#206452)}
+.secret-level-guarded{background:var(--workspace-soft,#eee7f7);color:var(--workspace,#694399)}
+.secret-level-strict{background:var(--stone-soft,#f8eddf);color:var(--stone,#80501f)}
+.secret-empty{padding:26px 16px;text-align:center}
+.secret-empty p{margin:4px 0 12px;color:var(--muted,#49616e)}
+.secret-workspace .approval-nav{margin:0;padding:10px 16px;border-top:1px solid var(--divider,#c9d6dc)}
+.secret-panel{min-width:0;margin:0 0 14px;padding:16px}
+.secret-panel h2{margin:0 0 10px;font-size:1rem}
+.secret-panel h2+p{margin-top:0;color:var(--muted,#49616e)}
+.secret-fields{display:grid;gap:14px;margin:0;max-width:40rem}
+.secret-fields>label{display:grid;gap:5px;font-weight:600}
+.secret-fields>label:not(.approval-option)>:is(input,select,textarea){width:100%}
+.secret-fields small{font-size:.82rem;font-weight:400;color:var(--muted,#49616e)}
+.secret-fields .approval-option{display:flex;align-items:baseline;font-weight:400}
+.secret-fields fieldset{margin:0;padding:0;border:0;min-width:0}
+.secret-fields fieldset legend{padding:0;margin-bottom:6px;font-weight:650}
+.secret-fields fieldset .approval-option{margin:0 0 3px;border-radius:8px}
+.secret-fields fieldset .approval-option:has(input:checked){background:var(--accent-soft,#d8f0f4)}
+.secret-form{max-width:44rem}
+.secret-form-submit{margin-top:14px}
+.secret-back{display:inline-flex;align-items:center;gap:6px;min-height:44px;margin-bottom:8px;font-weight:600}
+.secret-facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr));gap:16px;margin:0;
+  padding:0;border:0;background:none}
+.secret-facts dt{margin:0 0 3px;font-size:.8rem;color:var(--muted,#49616e)}
+.secret-facts dd{margin:0;overflow-wrap:anywhere}
+.secret-fact-wide{grid-column:1/-1}
+.secret-detail-actions{margin:0 0 14px}
+ul.secret-list{padding:0;margin:0 0 8px;border:0;background:none}
+.secret-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:10px 0;border-top:1px solid var(--divider,#c9d6dc)}
+.secret-group summary{padding:8px 0;cursor:pointer}
+.secret-group form{margin-block:10px}
+.secret-value{user-select:all;max-height:none;margin-top:0}
+.secret-table{width:100%;border-collapse:collapse;font-size:.86rem}
+.secret-table th,.secret-table td{text-align:left;vertical-align:top;padding:9px 10px;border-bottom:1px solid var(--divider,#c9d6dc)}
+.secret-table th{background:var(--bg,#f3f8fa);color:var(--muted,#49616e);white-space:nowrap}
+.secret-scroll{max-width:100%;overflow-x:auto}
+ul.secret-activity{list-style:none;padding:0;margin:0;border:0;background:none}
+.secret-activity li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;padding:9px 0;margin:0;
+  border-top:1px solid var(--divider,#c9d6dc);font-size:.85rem}
+.secret-activity time,.secret-activity small{color:var(--muted,#49616e);font-size:.79rem}
+.secret-activity small{grid-column:1/-1}
+@container secret-workspace (width < 540px){
+  .secret-columns{display:none}
+  .secret-record{grid-template-columns:34px auto minmax(0,1fr) 14px;gap:7px 10px;padding:12px}
+  .secret-record-name{grid-column:1/4}
+  .secret-record .secret-level{grid-column:2;grid-row:2}
+  .secret-record .secret-when{grid-column:3;grid-row:2}
+  .secret-record .secret-when time{display:inline}
+  .secret-record .secret-chevron{grid-column:4;grid-row:1/3}
+}
+@media(max-width:480px){
+  .secret-hero{gap:10px;padding:14px}
+  .secret-hero .action-icon{width:38px;height:38px}
+  .secret-toolbar{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px}
+  .secret-toolbar .secret-actions{display:contents}
+  .secret-toolbar :is(.secret-control,.secret-primary){grid-column:span 2;gap:5px;padding-inline:5px;font-size:.83rem}
+  .secret-toolbar .secret-actions:last-child .secret-control{grid-column:span 3}
+  .secret-toolbar svg{width:15px;height:15px}
+  .secret-catalog>.secret-tabs{gap:3px;padding:6px}
+  .secret-catalog>.secret-tabs a{padding-inline:5px;font-size:.81rem}
+  .secret-search{padding:10px}
+  .secret-search input{flex-basis:100%}
+  .secret-search select{flex:1 1 8rem}
+  .secret-panel{padding:13px}
+  .secret-facts{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .secret-activity li{grid-template-columns:1fr}
+}
 """
 
 
@@ -130,8 +236,9 @@ class Pages:
         encoding = ' enctype="multipart/form-data"' if multipart else ""
         return (f'<form method="post" action="{path}"{encoding}><input type="hidden" name="csrf" value="{self.token(path)}">' + inner + '</form>')
 
-    def button(self, path: str, label: str, fields: str = "") -> str:
-        return self.form(path, f'{fields}<button>{escape(label)}</button>')
+    def button(self, path: str, label: str, fields: str = "", *, primary: bool = False) -> str:
+        style = "secret-primary" if primary else "secret-control"
+        return self.form(path, f'{fields}<button class="{style}">{escape(label)}</button>')
 
     # Routes
 
@@ -186,27 +293,50 @@ class Pages:
         overview = self.call("overview")
         found = self.call("list", {"query": words, "offset": offset, "archived": view == "archived",
                                    **({"group": group} if group is not None else {}), **({"agent": True} if view == "agents" else {})})
-        filtered = bool(view or group is not None or words)
-        content = "" if filtered else ('<p>Agents find secrets here by name and description. Each one’s level decides who may use its value.</p>'
-                                       + notices(overview) + self.live_access(overview["grants"]))
-        links = [(PREFIX + "/new", "Add a secret"), (PREFIX + "/import", "Import"), (PREFIX + "/export", "Export"),
-                 (PREFIX + "/groups", "Groups"), (PREFIX + "/log", "Use log")]
-        content += '<h2>Stored secrets</h2><p class="secret-links">' + ''.join(f'<a href="{href}">{label}</a>' for href, label in links) + '</p>'
-        content += (f'<form class="secret-search" method="get" action="{PREFIX}"><input type="search" name="q" value="{escape(words)}" '
-                    'aria-label="Search names and descriptions" placeholder="Search names and descriptions"><button>Search</button></form>')
-        filters = [("All", overview["active"], {})]
-        filters += [(name, row["count"], {"group": name}) for name, row in overview["groups"].items() if row["count"]]
-        filters += [("Saved by agents", overview["agent"], {"view": "agents"}), ("Archived", overview["archived"], {"view": "archived"})]
-        current = {key: value for key, value in (("view", view), ("group", group)) if value}
-        content += '<p class="secret-links">' + ''.join(
-            f'<a href="{escape(PREFIX + ("?" + urlencode(parameters) if parameters else ""))}"'
-            + (' aria-current="true"' if parameters == current else '') + f'>{escape(label)} ({number})</a>'
-            for label, number, parameters in filters if number or not parameters) + '</p>'
-        content += '<ul class="approval-tasks secret-list">' + ''.join(entry_item(row) for row in found["secrets"]) + '</ul>' if found["secrets"] else (
-            '<p>Nothing matches.</p>' if filtered else '<p>Nothing is stored yet.</p>')
         kept = {key: value for key, value in (("q", words), ("group", group), ("view", view)) if value}
+        filters = {key: value for key, value in kept.items() if key != "view"}
+        content = '<div class="secret-workspace"><div class="secret-toolbar"><div class="secret-actions">'
+        content += (f'<a class="secret-primary" href="{PREFIX}/new">Add a secret</a>'
+                    f'<a class="secret-control" href="{PREFIX}/groups">{render_icon("data")}Groups</a>'
+                    f'<a class="secret-control" href="{PREFIX}/log">{render_icon("jobs")}Use log</a></div>'
+                    f'<div class="secret-actions"><a class="secret-control" href="{PREFIX}/import">{render_icon("import")}Import</a>'
+                    f'<a class="secret-control" href="{PREFIX}/export">{render_icon("export")}Export</a></div></div>')
+        if not kept:
+            content += notices(overview) + self.live_access(overview["grants"])
+        content += '<section class="secret-catalog" aria-label="Stored secrets"><nav class="secret-tabs" aria-label="Secret views">'
+        for key, label, number in (("", "Active", overview["active"]), ("agents", "Saved by agents", overview["agent"]),
+                                   ("archived", "Archived", overview["archived"])):
+            parameters = {**filters, **({"view": key} if key else {})}
+            href = PREFIX + ("?" + urlencode(parameters) if parameters else "")
+            current = ' aria-current="page"' if key == view else ""
+            content += f'<a href="{escape(href)}"{current}>{label} ({number})</a>'
+        content += '</nav>'
+        content += (f'<form class="secret-search" method="get" action="{PREFIX}">'
+                    + (f'<input type="hidden" name="view" value="{escape(view)}">' if view else "")
+                    + f'<input type="search" name="q" value="{escape(words)}" '
+                    'aria-label="Search names and descriptions" placeholder="Search names and descriptions">')
+        if overview["groups"] or group:
+            groups = sorted(set(overview["groups"]) | ({group} if group else set()))
+            content += '<select name="group" aria-label="Group"><option value="">All groups</option>'
+            for name in groups:
+                selected = " selected" if group == name else ""
+                content += f'<option value="{escape(name)}"{selected}>{escape(name)}</option>'
+            content += '</select>'
+        content += '<button class="secret-control">Search</button></form>'
+        if found["secrets"]:
+            time_label = "Archived" if view == "archived" else "Last used"
+            content += ('<div class="secret-columns" aria-hidden="true"><span>Secret</span><span>Level</span>'
+                        f'<span>{time_label}</span></div><ul class="secret-directory">')
+            content += ''.join(entry_item(row) for row in found["secrets"]) + '</ul>'
+        elif filters:
+            reset = PREFIX + ("?" + urlencode({"view": view}) if view else "")
+            content += ('<div class="secret-empty"><strong>No secrets match these filters</strong>'
+                        f'<p><a href="{escape(reset)}">Clear filters</a></p></div>')
+        else:
+            label = {"archived": "No archived secrets", "agents": "No secrets saved by agents"}.get(view, "No active secrets")
+            content += f'<div class="secret-empty"><strong>{label}</strong></div>'
         content += pager(offset, len(found["secrets"]), found["more"], kept)
-        return Reply(content=content)
+        return Reply(content=content + '</section></div>')
 
     def live_access(self, grants: list[dict]) -> str:
         if not grants:
@@ -217,7 +347,7 @@ class Pages:
             + self.button(PREFIX + "/end", "End access", f'<input type="hidden" name="id" value="{row["id"]}">') + '</li>' for row in grants)
         everything = (self.button(PREFIX + "/end", "End all access", '<input type="hidden" name="id" value="all">')
                       if len(grants) > 1 and self.path == PREFIX else "")
-        return f'<h2>Access now</h2><ul class="approval-tasks secret-list">{rows}</ul>{everything}'
+        return f'<section class="secret-panel"><h2>Access now</h2><ul class="approval-tasks secret-list">{rows}</ul>{everything}</section>'
 
     def submit_end(self, form: dict[str, bytes]) -> Reply:
         self.call("revoke", {"id": text(form, "id")})
@@ -234,28 +364,34 @@ class Pages:
                         'Agents cannot use it.' + (' It is deleted 90 days after archiving.' if is_agent(entry) else '') + '</p>')
         if entry["copied"]:
             content += f'<p class="notice">This holds the same value as your secret {escape(entry["copied"])}.</p>'
-        content += '<div class="secret-actions">' + self.button(path + "/reveal", "Show value")
+        content += '<div class="secret-actions secret-detail-actions">' + self.button(path + "/reveal", "Show value", primary=True)
         if archived:
             content += self.button(path + "/restore", "Restore")
         else:
-            content += f'<p><a href="{path}/edit">Edit or replace</a></p>' + self.button(path + "/archive", "Archive")
+            content += f'<a class="secret-control" href="{path}/edit">Edit or replace</a>' + self.button(path + "/archive", "Archive")
         content += '</div>'
         attributes = {ATTRIBUTE_LABELS[key]: ", ".join(value) if isinstance(value, list) else value for key, value in entry["attributes"].items()}
-        facts = {"Description": entry["description"], "Kind": KIND_LABELS[entry["kind"]],
-                 "Level": f'{entry["level"].capitalize()}. {LEVEL_SUMMARIES[entry["level"]]}', "Group": entry["group"], **attributes,
+        facts = {"Kind": KIND_LABELS[entry["kind"]], "Group": entry["group"], **attributes,
                  "Stored": ", ".join(FIELD_LABELS[name].lower() for name in entry["fields"]),
                  "Longest approval": period(entry["limit"]) if entry["limit"] else "",
                  "Saved by": entry["creator"], "Changed": moment(entry["changed"]), "Last used": moment(entry["used"]) if entry["used"] else "Never",
                  "Expires": moment(entry["expires"]) if entry["expires"] else "When the thread that saved it ends" if entry["session"] else ""}
-        content += '<dl>' + ''.join(f'<dt>{label}</dt><dd>{escape(value)}</dd>' for label, value in facts.items() if value) + '</dl>'
+        description = (f'<div class="secret-fact-wide"><dt>Description</dt><dd>{escape(entry["description"])}</dd></div>'
+                       if entry["description"] else "")
+        content += (f'<section class="secret-panel"><h2>Details</h2><dl class="secret-facts"><div class="secret-fact-wide"><dt>Level</dt>'
+                    f'<dd>{level_badge(entry["level"])}</dd><dd>{LEVEL_SUMMARIES[entry["level"]]}</dd></div>'
+                    + description
+                    + ''.join(f'<div><dt>{label}</dt><dd>{escape(value)}</dd></div>' for label, value in facts.items() if value)
+                    + '</dl></section>')
         content += self.live_access([{**row, "secrets": 1} for row in entry["grants"]])
         if entry["previous"] and not archived:
-            content += '<h2>Earlier value</h2><p>Replaced ' + moment(entry["previous"][0]["replaced"]) + '. Kept for 30 days.</p>'
-            content += self.button(path + "/previous", "Restore the earlier value")
+            content += ('<section class="secret-panel"><h2>Earlier value</h2><p>Replaced ' + moment(entry["previous"][0]["replaced"])
+                        + '. Kept for 30 days.</p>' + self.button(path + "/previous", "Restore the earlier value") + '</section>')
         if archived:
-            content += '<h2>Delete</h2><p>The account or token itself stays valid wherever it was issued.</p>'
-            content += self.form(path + "/delete", tick("Delete this secret and its earlier values for good") + '<button>Delete</button>')
-        content += '<h2>Recent activity</h2>' + log_table(entry["log"], named=False)
+            content += ('<section class="secret-panel"><h2>Delete permanently</h2><p>The account or token itself stays valid wherever it was issued.</p>'
+                        + self.form(path + "/delete", tick("Delete this secret and its earlier values for good")
+                                    + '<button class="secret-control">Delete</button>') + '</section>')
+        content += '<section class="secret-panel"><h2>Recent activity</h2>' + log_entries(entry["log"], named=False) + '</section>'
         return Reply(entry["name"], content)
 
     def reveal(self, identifier: str, download: str) -> Reply:
@@ -266,18 +402,20 @@ class Pages:
             if download not in entry["secret"]:
                 raise SecretError("That field is not stored")
             return Reply(data=decode(entry["secret"][download]), filename=entry["name"].replace("/", "-"))
-        content = f'<p><a href="{path}">Hide</a> · Hidden again after {period(REVEAL_SECONDS)}.</p>'
+        content = (f'<div class="secret-actions secret-detail-actions"><a class="secret-control" href="{path}">Hide</a>'
+                   f'<span>Hidden again after {period(REVEAL_SECONDS)}.</span></div>')
         for number, (name, value) in enumerate(entry["secret"].items()):
             shown = [(FIELD_LABELS[name], display(decode(value)))]
             if name == "totp":
                 shown.insert(0, ("One-time code", current_code(decode(value))))
             for part, (label, data) in enumerate(shown):
-                content += f'<h2>{label}</h2>'
+                content += f'<section class="secret-panel"><h2>{label}</h2>'
                 if data is None:
                     content += '<p>This is binary data. Download it instead.</p>'
                 else:
                     content += (f'<pre class="secret-value" id="value-{number}-{part}">{escape(data)}</pre>'
-                                f'<button type="button" data-copy="value-{number}-{part}">Copy</button>')
+                                f'<button class="secret-control" type="button" data-copy="value-{number}-{part}">Copy</button>')
+                content += '</section>'
             if name in {"value", "private_key"}:
                 content += self.button(path + "/reveal", "Download", f'<input type="hidden" name="download" value="{name}">')
         return Reply(entry["name"], content, script=True, return_to=path)
@@ -293,24 +431,26 @@ class Pages:
     def entry_form(self, kind: str, values: dict, *, entry: dict | None = None, error: str = "") -> Reply:
         groups = self.call("overview")["groups"]
         path = f'{PREFIX}/{entry["id"]}/edit' if entry else PREFIX + "/new"
-        content = f'<p><a href="{PREFIX}{"/" + entry["id"] if entry else ""}">Cancel</a></p>'
+        back = f'{PREFIX}/{entry["id"]}' if entry else PREFIX
+        content = f'<a class="secret-back" href="{back}">← {"Back to secret" if entry else "All secrets"}</a>'
         if error:
             content += f'<p class="notice" role="alert">{escape(error)}. Enter any secret value again before saving.</p>'
         if entry is None:
-            content += '<p class="secret-links">' + ''.join(
-                f'<a href="{PREFIX}/new?kind={key}"' + (' aria-current="true"' if key == kind else '') + f'>{label}</a>'
-                for key, label in KIND_LABELS.items()) + '</p>'
+            content += '<nav class="secret-tabs secret-detail-actions" aria-label="Secret type">' + ''.join(
+                f'<a href="{PREFIX}/new?kind={key}"' + (' aria-current="page"' if key == kind else '') + f'>{label}</a>'
+                for key, label in KIND_LABELS.items()) + '</nav>'
         elif is_agent(entry):
             content += '<p>Agents can change this one too. To make it yours, rename it so that it no longer starts with agent/.</p>'
         inner = f'<input type="hidden" name="kind" value="{kind}">' + (
             f'<input type="hidden" name="revision" value="{escape(values.get("revision") or entry["revision"])}">' if entry else "")
-        inner += '<div class="secret-fields">'
+        inner += '<section class="secret-panel"><h2>Details</h2><div class="secret-fields">'
         inner += field("name", "Name", values, required=True, hint="Lowercase, such as example/registry-token. Agents see it.")
         inner += field("description", "Description", values, hint="What it is for. Agents see it, so leave the value out.")
         for name in KIND_ATTRIBUTES[kind]:
             inner += field(name, ATTRIBUTE_LABELS[name], values, hint="Separate several with commas." if name in {"hosts", "principals"} else "")
+        inner += '</div></section><section class="secret-panel"><h2>Secret value</h2><div class="secret-fields">'
         inner += value_fields(kind, entry)
-        inner += '</div><div class="secret-fields">'
+        inner += '</div></section><section class="secret-panel"><h2>Access and lifetime</h2><div class="secret-fields">'
         inner += select("group", "Group", [("", "None"), *((name, name) for name in groups)], values.get("group", ""),
                         hint="One approval can cover a whole group.")
         inner += level_choice(values.get("level", ""), starting=entry is None)
@@ -320,9 +460,10 @@ class Pages:
         if entry and (entry["expires"] or entry["session"]):
             lifetimes.insert(0, ("keep", "Unchanged: " + (moment(entry["expires"]) if entry["expires"] else "when its thread ends")))
         inner += select("lifetime", "Archive it after", lifetimes, values.get("lifetime", ""), hint="An archived secret cannot be used, and can be restored.")
-        inner += '</div><button>Save</button>'
+        inner += ('</div></section><div class="secret-actions"><button class="secret-primary">Save</button>'
+                  f'<a class="secret-control" href="{back}">Cancel</a></div>')
         title = f'Edit {entry["name"]}' if entry else "Add a secret"
-        return Reply(title, content + self.form(path, inner, multipart=True), status=409 if error else 200)
+        return Reply(title, f'<div class="secret-form">{content}{self.form(path, inner, multipart=True)}</div>', status=409 if error else 200)
 
     def submit_new(self, form: dict[str, bytes]) -> Reply:
         return self.save_entry(form, None)
@@ -355,17 +496,18 @@ class Pages:
 
     def show_groups(self) -> Reply:
         content = BACK + '<p>An agent can ask for a whole group at once. That covers its guarded secrets, never its strict or private ones.</p>'
-        save, delete = '<button name="do" value="save">Save</button>', '<button name="do" value="delete">Delete group</button>'
+        save = '<button class="secret-primary" name="do" value="save">Save</button>'
+        delete = '<button class="secret-control" name="do" value="delete">Delete group</button>'
         for name, group in self.call("overview")["groups"].items():
             hidden = f'<input type="hidden" name="name" value="{escape(name)}">'
-            content += f'<details class="secret-group"><summary><strong>{escape(name)}</strong> · {count(group["count"], "secret")}</summary>'
+            content += f'<details class="secret-group secret-panel"><summary><strong>{escape(name)}</strong> · {count(group["count"], "secret")}</summary>'
             content += self.form(PREFIX + "/groups", hidden + '<div class="secret-fields">' + group_fields(group) + '</div><div class="secret-actions">'
                                  + save + ("" if group["count"] else delete) + '</div>')
             content += f'<p><a href="{PREFIX}?group={escape(name)}">See its secrets</a></p></details>'
-        content += '<h2>Add a group</h2>' + self.form(PREFIX + "/groups", '<div class="secret-fields">' + field(
+        content += '<section class="secret-panel"><h2>Add a group</h2>' + self.form(PREFIX + "/groups", '<div class="secret-fields">' + field(
             "name", "Name", {}, required=True, hint="Lowercase letters, digits and dashes, such as example-lab.") + group_fields({"level": "guarded"})
-            + '</div><button name="do" value="add">Add</button>')
-        return Reply("Secret groups", content)
+            + '</div><div class="secret-actions secret-form-submit"><button class="secret-primary" name="do" value="add">Add group</button></div>') + '</section>'
+        return Reply("Secret groups", f'<div class="secret-form">{content}</div>')
 
     def submit_groups(self, form: dict[str, bytes]) -> Reply:
         action, name = text(form, "do"), text(form, "name")
@@ -382,16 +524,17 @@ class Pages:
     def show_import(self, error: str = "") -> Reply:
         groups = self.call("overview")["groups"]
         content = BACK + (f'<p class="notice" role="alert">{escape(error)}</p>' if error else "")
-        content += ('<p>Choose a backup from this page, a CSV file from a browser or password manager, or NAME=value lines. '
-                    'Nothing is saved until you confirm the next page. Delete an unencrypted file afterwards.</p>')
+        content += ('<section class="secret-panel"><h2>Import source</h2><p>Use a backup, a password manager CSV, or <code>NAME=value</code> lines. '
+                    'You can review the entries before saving.</p>')
         content += self.form(PREFIX + "/import", '<div class="secret-fields">'
                              '<label>File<input type="file" name="file"></label>'
                              + area("pasted", "Or paste it here")
                              + '<label>Passphrase<input type="password" name="passphrase" autocomplete="off"><small>For an encrypted backup.</small></label>'
                              + field("prefix", "Put before each name", {}, hint="Optional, such as example-lab.")
                              + select("group", "Group", [("", "As in the backup, or none"), *((name, name) for name in groups)], "")
-                             + '</div><button>Preview</button>', multipart=True)
-        return Reply("Import secrets", content, status=409 if error else 200)
+                             + '</div><div class="secret-actions secret-form-submit"><button class="secret-primary">Preview import</button></div>',
+                             multipart=True) + '</section>'
+        return Reply("Import secrets", f'<div class="secret-form">{content}</div>', status=409 if error else 200)
 
     def submit_import(self, form: dict[str, bytes]) -> Reply:
         if "ticket" in form:
@@ -412,14 +555,15 @@ class Pages:
         rows = ''.join(f'<tr><td>{escape(entry["name"])}</td><td>{KIND_LABELS[entry["kind"]]}</td>'
                        f'<td>{escape(entry["attributes"].get("username", ""))}</td><td>{outcome(entry)}</td></tr>' for entry in entries)
         replaceable = sum(outcome(entry) == "Already stored" for entry in entries)
-        content = (f'<p><a href="{PREFIX}/import">Cancel</a></p><p>{count(len(entries), "secret")} found, {len(entries) - len(present)} new. '
+        content = (f'<a class="secret-back" href="{PREFIX}/import">← Back to import</a><section class="secret-panel"><h2>Review entries</h2>'
+                   f'<p>{count(len(entries), "secret")} found, {len(entries) - len(present)} new. '
                    'Secrets that are already stored stay as they are.</p>')
+        content += ('<div class="secret-scroll"><table class="secret-table"><thead><tr><th>Name</th><th>Kind</th><th>Username</th><th>Result</th></tr></thead>'
+                    f'<tbody>{rows}</tbody></table></div>')
         content += self.form(PREFIX + "/import", f'<input type="hidden" name="ticket" value="{ticket}">' + (
             '<label class="approval-option"><input type="checkbox" name="replace" value="1"> <span>Replace the value of '
             f'{count(replaceable, "stored secret")}. Earlier values stay restorable for 30 days.</span></label>' if replaceable else "")
-            + '<button>Import</button>')
-        content += ('<div class="secret-scroll"><table class="secret-table"><thead><tr><th>Name</th><th>Kind</th><th>Username</th><th>Result</th></tr></thead>'
-                    f'<tbody>{rows}</tbody></table></div>')
+            + '<div class="secret-actions secret-form-submit"><button class="secret-primary">Import</button></div>') + '</section>'
         return Reply("Confirm the import", content)
 
     def finish_import(self, form: dict[str, bytes]) -> Reply:
@@ -438,16 +582,17 @@ class Pages:
         groups = [("", f'Everything ({overview["active"]})'), *((name, f'{name} ({row["count"]})') for name, row in overview["groups"].items() if row["count"])]
         chooser = select("group", "Secrets", groups, "")
         content = BACK + (f'<p class="notice" role="alert">{escape(error)}</p>' if error else "")
-        content += ('<h2>Encrypted backup</h2><p>Holds everything needed to restore on this or another machine. '
+        content += ('<section class="secret-panel"><h2>Encrypted backup</h2><p>Holds everything needed to restore on this or another machine. '
                     'It opens here or with <code>gpg --decrypt</code>. Nobody can recover a lost passphrase.</p>')
         content += self.form(PREFIX + "/export", '<div class="secret-fields">' + chooser + ''.join(
             f'<label>{label}<input type="password" name="{name}" minlength="12" required autocomplete="new-password"></label>'
-            for name, label in (("passphrase", "Passphrase"), ("repeat", "Repeat passphrase"))) + '</div><button name="format" value="backup">Download backup</button>')
-        content += '<h2>CSV for a password manager</h2><p>Holds logins and values. Keys, one-time code seeds and binary values are left out.</p>'
+            for name, label in (("passphrase", "Passphrase"), ("repeat", "Repeat passphrase")))
+            + '</div><div class="secret-actions secret-form-submit"><button class="secret-primary" name="format" value="backup">Download backup</button></div>') + '</section>'
+        content += '<section class="secret-panel"><h2>Password manager CSV</h2><p>Includes logins and values. Keys, one-time code seeds and binary values are left out.</p>'
         content += self.form(PREFIX + "/export", '<div class="secret-fields">' + chooser + '</div>'
                              + tick("The file is not encrypted. Anyone who opens it can read every value")
-                             + '<button name="format" value="csv">Download CSV</button>')
-        return Reply("Export secrets", content, status=409 if error else 200)
+                             + '<button class="secret-control" name="format" value="csv">Download CSV</button>') + '</section>'
+        return Reply("Export secrets", f'<div class="secret-form">{content}</div>', status=409 if error else 200)
 
     def submit_export(self, form: dict[str, bytes]) -> Reply:
         group = text(form, "group") or None
@@ -469,10 +614,12 @@ class Pages:
         value = parse_qs(self.query).get("offset", ["0"])[0]
         offset = int(value) if value.isdigit() and len(value) < 7 else 0
         page = self.call("log", {"offset": offset})
-        return Reply("Secret use log", BACK + log_table(page["records"]) + pager(offset, len(page["records"]), page["more"], {}, PREFIX + "/log"))
+        content = BACK + '<section class="secret-panel">' + log_entries(page["records"])
+        content += pager(offset, len(page["records"]), page["more"], {}, PREFIX + "/log") + '</section>'
+        return Reply("Secret use log", content)
 
 
-BACK = f'<p><a href="{PREFIX}">All secrets</a></p>'
+BACK = f'<a class="secret-back" href="{PREFIX}">← All secrets</a>'
 
 
 def escape(value: object) -> str:
@@ -607,11 +754,25 @@ def group_fields(group: dict) -> str:
 
 
 def entry_item(row: dict) -> str:
-    facts = [KIND_LABELS[row["kind"]], row["level"].capitalize(), row["group"], row["attributes"].get("username", ""),
-             f'archived {moment(row["archived"]["at"])}' if row.get("archived") else f'used {moment(row["used"])}' if row["used"] else "never used"]
-    return (f'<li><a class="approval-task" href="{PREFIX}/{row["id"]}"><strong>{escape(row["name"])}</strong>'
-            + (f'<span>{escape(row["description"])}</span>' if row["description"] else "")
-            + f'<span class="muted">{escape(" · ".join(filter(None, facts)))}</span></a></li>')
+    kind, level = row["kind"], row["level"]
+    icon = {"login": "security", "ssh-ca": "certificate"}.get(kind, "access")
+    details = " · ".join(filter(None, (KIND_LABELS[kind], row["group"], row["attributes"].get("username", ""))))
+    archived = row.get("archived")
+    at = archived["at"] if archived else row["used"]
+    when = '<span>Never used</span>'
+    if at:
+        date = datetime.fromtimestamp(at, timezone.utc)
+        label = "Archived" if archived else "Last used"
+        when = f'<time datetime="{date.isoformat()}" aria-label="{label} {moment(at)}">{moment(at)}</time>'
+    return (f'<li><a class="secret-record" href="{PREFIX}/{row["id"]}"><span class="secret-record-name">'
+            f'<span class="action-icon tone-sea">{render_icon(icon)}</span><span><strong>{escape(row["name"])}</strong>'
+            + (f'<span class="secret-record-description">{escape(row["description"])}</span>' if row["description"] else "")
+            + f'<small>{escape(details)}</small></span></span>{level_badge(level)}'
+            f'<span class="secret-when">{when}</span><span class="secret-chevron" aria-hidden="true">›</span></a></li>')
+
+
+def level_badge(level: str) -> str:
+    return f'<span class="secret-level secret-level-{level}">{escape(level.capitalize())}</span>'
 
 
 def notices(overview: dict) -> str:
@@ -624,23 +785,32 @@ def notices(overview: dict) -> str:
     if overview["damaged"]:
         messages.append(f'{count(len(overview["damaged"]), "stored file")} could not be read. Restore from a backup.')
     if overview["expiring"]:
-        messages.append("Archived within a week: " + ", ".join(overview["expiring"]) + ".")
+        messages.append("Expires within a week: " + ", ".join(overview["expiring"]) + ".")
     for copy, original in overview["copied"].items():
         messages.append(f"{copy} holds the same value as your secret {original}.")
     return ''.join(f'<p class="notice">{escape(message)}</p>' for message in messages)
 
 
-def log_table(records: list[dict], *, named: bool = True) -> str:
+def log_entries(records: list[dict], *, named: bool = True) -> str:
     if not records:
         return '<p>Nothing recorded yet.</p>'
     rows = ''
     for record in records:
         details = [f'{key.replace("_", " ")}: {", ".join(map(str, value)) if isinstance(value, list) else value}'
                    for key, value in record.items() if key not in {"at", "action", "name", "actor", "grant"} and value]
-        rows += (f'<tr><td>{moment(record["at"])}</td><td>{escape(record["action"].capitalize())}</td>'
-                 + (f'<td>{escape(record["name"])}</td>' if named else "") + f'<td>{escape(record["actor"])}</td><td>{escape("; ".join(details))}</td></tr>')
-    return ('<div class="secret-scroll"><table class="secret-table"><thead><tr><th>When</th><th>What</th>' + ("<th>Secret</th>" if named else "")
-            + f'<th>Who</th><th>Details</th></tr></thead><tbody>{rows}</tbody></table></div>')
+        action = escape(record["action"].capitalize())
+        actor, when, detail = escape(record["actor"]), moment(record["at"]), escape("; ".join(details))
+        if named:
+            rows += (f'<tr><td>{when}</td><td>{action}</td><td>{escape(record["name"])}</td>'
+                     f'<td>{actor}</td><td>{detail}</td></tr>')
+        else:
+            timestamp = datetime.fromtimestamp(record["at"], timezone.utc).isoformat()
+            rows += (f'<li><span><strong>{action}</strong> · {actor}</span><time datetime="{timestamp}">{when}</time>'
+                     + (f'<small>{detail}</small>' if detail else "") + '</li>')
+    if not named:
+        return f'<ul class="secret-activity">{rows}</ul>'
+    return ('<div class="secret-scroll"><table class="secret-table"><thead><tr><th>When</th><th>What</th>'
+            f'<th>Secret</th><th>Who</th><th>Details</th></tr></thead><tbody>{rows}</tbody></table></div>')
 
 
 def pager(offset: int, shown: int, more: bool, parameters: dict, path: str = PREFIX) -> str:
