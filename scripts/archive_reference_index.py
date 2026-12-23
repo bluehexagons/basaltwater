@@ -224,6 +224,9 @@ def index(home: Path, paths: list[str], roots: list[str]) -> dict:
                     os.killpg(rg.pid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
+                # A killed scan can keep its inherited descriptor open for a
+                # moment. Unlock the shared lease so a retry can start at once.
+                fcntl.flock(lease, fcntl.LOCK_UN)
                 raise
             status = rg.wait()
             if status in (124, 137):
