@@ -10,9 +10,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from lib.headscale_registry import HeadscaleServer, mutate_servers
-from lib.headscale_selection import reconcile_saved_selection, resolve_client_server
-from lib.headscale_transport import SSHBinding
+from lib.headscale.registry import HeadscaleServer, mutate_servers
+from lib.headscale.selection import reconcile_saved_selection, resolve_client_server
+from lib.headscale.transport import SSHBinding
 from lib.atomic_io import write_json_atomic
 from lib.cache import _cache_path_for_host
 
@@ -31,7 +31,7 @@ class HeadscaleSelectionTests(unittest.TestCase):
 
     def test_new_selection_is_exact_case_insensitive_and_read_only(self):
         before = (Path(self.workspace) / "headscale-servers.json").read_bytes()
-        with patch("lib.headscale_registry.resource_lock", side_effect=AssertionError("mutation")):
+        with patch("lib.headscale.registry.resource_lock", side_effect=AssertionError("mutation")):
             selected = resolve_client_server("office", workspace=self.workspace)
         self.assertEqual(self.server, selected)
         self.assertEqual(before, (Path(self.workspace) / "headscale-servers.json").read_bytes())
@@ -96,7 +96,7 @@ class ReconcileSelectionTests(unittest.TestCase):
             "node_id": "node-new", "addresses": ["100.64.0.4"], "login_server": self.server.url,
             "tags": [], "online": True, "hostname": "client"}}
         self.enterContext(patch("lib.concurrency.resource_lock", side_effect=lambda *a, **k: nullcontext()))
-        self.exchange = self.enterContext(patch("lib.headscale_transport.exchange", return_value=self.observed))
+        self.exchange = self.enterContext(patch("lib.headscale.transport.exchange", return_value=self.observed))
 
     def save(self):
         write_json_atomic(str(self.path), self.record)
@@ -205,7 +205,7 @@ class ReconcileSelectionTests(unittest.TestCase):
         before = self.path.read_bytes()
         paths = sorted(Path(self.workspace).rglob("*"))
         with patch("lib.concurrency.resource_lock", side_effect=AssertionError("lock")), \
-                patch("lib.headscale_transport._credential", side_effect=AssertionError("credential")):
+                patch("lib.headscale.transport._credential", side_effect=AssertionError("credential")):
             self.reconcile(dry_run=True)
             with self.assertRaises(ValueError):
                 self.reconcile(new_url="invalid", dry_run=True)
@@ -257,7 +257,7 @@ class RemoteSelectionObservationTests(unittest.TestCase):
     def test_observe_requires_owned_enrolled_private_matching_native_identity(self):
         from contextlib import ExitStack
         from common.service_tools import headscale_client_remote as remote
-        from lib import headscale_client as client
+        from lib.headscale import client
         from tests.test_headscale_client import observed
 
         url = "https://vpn.example.com"

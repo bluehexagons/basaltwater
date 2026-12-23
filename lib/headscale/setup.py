@@ -7,10 +7,10 @@ import os
 import uuid
 
 from lib.config import SetupConfig
-from lib.headscale_config import validate_headscale_settings
-from lib.headscale_management import bind_management, enroll_machine, inspect_enrollment, resolve_management
-from lib.headscale_registry import HeadscaleServer, list_servers, mutate_servers
-from lib.headscale_transport import SSHBinding, _credential
+from lib.headscale.config import validate_headscale_settings
+from lib.headscale.management import bind_management, enroll_machine, inspect_enrollment, resolve_management
+from lib.headscale.registry import HeadscaleServer, list_servers, mutate_servers
+from lib.headscale.transport import SSHBinding, _credential
 from lib.ssh_enrollment import is_host_key_enrolled
 from lib.ssh_utils import strict_ssh_transport
 from lib.workspace import get_known_hosts_path
@@ -68,7 +68,7 @@ def preflight_setup(config: SetupConfig, *, workspace: str | None = None) -> Non
             raise ValueError("Retained hosting endpoint or SSH authority changed")
         own = _hosting_record(config, list_servers(workspace))
         if own:
-            from lib.headscale_management import _bindings
+            from lib.headscale.management import _bindings
 
             old = _bindings(workspace).get(own.id)
             if old and (old.endpoint != own.url or (target and old.ssh != target)):

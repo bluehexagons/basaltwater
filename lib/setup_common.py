@@ -36,7 +36,7 @@ from lib.setup_payloads import PAYLOAD_NAMES, link_payloads, move_payloads, payl
 from lib.agent_credentials import codex_auth_warning, inspect_codex_auth_file
 from lib.config import DEFAULT_MACHINE_TYPE, SetupConfig, _normalize_nested_specs
 from lib.credentials import prepare_runtime_config
-from lib.headscale_config import validate_headscale_settings, validate_ingress
+from lib.headscale.config import validate_headscale_settings, validate_ingress
 from lib.homebox_config import validate_homebox_settings
 from lib.kiosk_config import validate_kiosk_settings
 from lib.maintenance_defaults import DEFAULT_SETUP_TMPDIR
@@ -1623,7 +1623,7 @@ def run_remote_setup(config: SetupConfig, *, after_setup: Callable[[SetupConfig]
         return _run_remote_setup_locked(config)
 
     def execute() -> int:
-        from lib.headscale_setup import automated_setup, run_setup
+        from lib.headscale.setup import automated_setup, run_setup
 
         if resume_build_bootstrap or retry_build_setup:
             if config.build_on is None or config.dry_run or automated_setup(config):

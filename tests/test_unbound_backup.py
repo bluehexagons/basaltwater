@@ -14,7 +14,7 @@ from unittest.mock import patch
 from common.unbound_steps import UnboundPaths
 from lib import unbound_backup as backup
 from lib.atomic_io import write_bytes_atomic, write_json_atomic
-from lib.headscale_dns_binding import DNSBinding, read_dns_binding, save_dns_binding
+from lib.headscale.dns_binding import DNSBinding, read_dns_binding, save_dns_binding
 from lib.unbound_config import records_document, render_unbound
 
 

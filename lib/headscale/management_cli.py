@@ -48,23 +48,23 @@ def add_headscale_management_parser(subparsers) -> argparse.ArgumentParser:
 
 
 def run_headscale_management_command(args: argparse.Namespace) -> int:
-    from lib import headscale_management as management
-    from lib.headscale_transport import SSHBinding
+    from lib.headscale import management
+    from lib.headscale.transport import SSHBinding
 
     try:
         action = args.headscale_management_action
         keywords = {"workspace": args.workspace}
         if action == "dns-reconcile":
             import os
-            from lib.headscale_private import read_private
-            from lib.headscale_dns_orchestration import reconcile_dns_attempt
+            from lib.headscale.private import read_private
+            from lib.headscale.dns_orchestration import reconcile_dns_attempt
 
             if not os.path.isabs(args.expected_attempt):
                 raise ValueError("Absolute private attempt review required")
             result = reconcile_dns_attempt(args.reference, expected=read_private(args.expected_attempt),
                                            dry_run=args.dry_run, **keywords)
         elif action.startswith("dns-"):
-            from lib.headscale_dns_orchestration import DNSPublicationExists, manage_dns
+            from lib.headscale.dns_orchestration import DNSPublicationExists, manage_dns
             try:
                 result = manage_dns(args.reference, action=action.removeprefix("dns-"),
                                     resolver=getattr(args, "resolver", None), peer=getattr(args, "peer", None),

@@ -12,7 +12,7 @@ from unittest.mock import patch
 from common import unbound_steps as steps
 from lib import unbound_records as records
 from lib.atomic_io import read_json_file
-from lib.headscale_dns_binding import read_dns_binding, save_dns_binding
+from lib.headscale.dns_binding import read_dns_binding, save_dns_binding
 from lib.operation_state import OperationStateError
 from tests import test_unbound_steps as fixtures
 
@@ -33,7 +33,7 @@ class RecordsTests(unittest.TestCase):
             ("owned", {"return_value": dict(phase="enrolled", node_id="7")}),
             ("snapshot", {"side_effect": lambda: (self.status, {"ControlURL": self.binding.network_url})}),
         ):
-            mock = patch("lib.headscale_client." + name, **kwargs)
+            mock = patch("lib.headscale.client." + name, **kwargs)
             mock.start()
             self.addCleanup(mock.stop)
         self.lab.commands.clear()
@@ -86,7 +86,7 @@ class RecordsTests(unittest.TestCase):
         update = self.review([self.entry()])
         for change in ("suffix", "node", "address", "privacy"):
             with self.subTest(change=change):
-                with patch("lib.headscale_client.require_private_daemon") as privacy:
+                with patch("lib.headscale.client.require_private_daemon") as privacy:
                     if change == "suffix":
                         self.status["CurrentTailnet"]["MagicDNSSuffix"] = "other.example.net"
                     elif change == "node":

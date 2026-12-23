@@ -144,14 +144,14 @@ completed independently. `--dry-run` validates local schemas and bindings withou
 creating state or locks, reading SSH credential files or contacting the target.
 
 The controller API is
-`lib.headscale_selection.reconcile_saved_selection(host, *, expected_server_id,
+`lib.headscale.selection.reconcile_saved_selection(host, *, expected_server_id,
 expected_url, server, new_url, node_id, tags, target, workspace=None, dry_run=False)`;
 `target` is an explicit `SSHBinding` and `tags=[]` selects personal observation.
 
 ## Enrollment APIs
 
 After setup prepares the client, an authorized adapter may call
-`lib.headscale_client.enroll_client(url, interactive=True)` in a private terminal.
+`lib.headscale.client.enroll_client(url, interactive=True)` in a private terminal.
 The native client prints registration instructions there, without launching or
 requiring a local browser. Follow the device instructions and transmit the exact
 pending Auth ID to the administrator over an authenticated channel. The

@@ -29,7 +29,7 @@ def add_headscale_admin_parser(subparsers) -> argparse.ArgumentParser:
 
 
 def _auth_id(args) -> str:
-    from lib.headscale_admin import AdminError
+    from lib.headscale.admin import AdminError
     from lib.setup_directories import check_directory_path
     from lib.validation import validate_filesystem_path
 
@@ -53,7 +53,7 @@ def _auth_id(args) -> str:
 
 
 def run_headscale_admin_command(args: argparse.Namespace) -> int:
-    from lib.headscale_admin import AdminError, execute_admin_action, validate_action
+    from lib.headscale.admin import AdminError, execute_admin_action, validate_action
     from lib.concurrency import ResourceBusyError, ResourceLockSafetyError
 
     try:

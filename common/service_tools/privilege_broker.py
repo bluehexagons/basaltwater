@@ -50,7 +50,7 @@ from common.service_tools.privilege_secrets import OPERATIONS as SECRET_OPERATIO
 if TYPE_CHECKING:
     from common.service_tools.admin_job import availability as admin_availability, job_status
     from common.service_tools.data_job import job_status as data_job_status, stage_data_job
-    from lib import headscale_portal
+    from lib.headscale import portal as headscale_portal
     from smb.password_staging import discard_password, prune_passwords, require_password, stage_password
     from smb.share_job import job_status as share_job_status, stage_share_job
     from sync.routine_job import job_status as routine_job_status, stage_routine_job
@@ -60,7 +60,7 @@ __getattr__, _lazy = lazy_names(globals(), {
     "job_status": ("common.service_tools.admin_job", "job_status"),
     "data_job_status": ("common.service_tools.data_job", "job_status"),
     "stage_data_job": ("common.service_tools.data_job", "stage_data_job"),
-    "headscale_portal": ("lib.headscale_portal", None),
+    "headscale_portal": ("lib.headscale.portal", None),
     "discard_password": ("smb.password_staging", "discard_password"),
     "prune_passwords": ("smb.password_staging", "prune_passwords"),
     "require_password": ("smb.password_staging", "require_password"),

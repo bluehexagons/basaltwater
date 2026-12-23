@@ -14,10 +14,10 @@ import pwd
 import uuid
 
 from lib.atomic_io import parse_json, remove_file_durable, write_json_atomic
-from lib.headscale_admin import NativeAdmin, identifier
-from lib.headscale_dns_binding import DNSBinding, dns_binding_lease, parse_dns_binding
-from lib.headscale_dns_peer import DNSRemote
-from lib.headscale_server import health, private_directory, publish_config, regular_bytes
+from lib.headscale.admin import NativeAdmin, identifier
+from lib.headscale.dns_binding import DNSBinding, dns_binding_lease, parse_dns_binding
+from lib.headscale.dns_peer import DNSRemote
+from lib.headscale.server import health, private_directory, publish_config, regular_bytes
 from lib.operation_state import OperationStateStore
 
 __all__ = ["publish_dns", "withdraw_dns", "inspect_dns", "reconcile_dns", "dns_candidate"]

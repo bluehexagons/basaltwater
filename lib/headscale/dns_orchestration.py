@@ -13,11 +13,11 @@ from common.service_tools.headscale_dns_control import pinned_entries
 from lib.atomic_io import parse_json, remove_file_durable
 from lib.cache import _load_cache_file
 from lib.concurrency import resource_lock
-from lib.headscale_dns_binding import parse_dns_binding
-from lib.headscale_management import resolve_management
-from lib.headscale_private import read_private, write_private
-from lib.headscale_selection import resolve_client_server
-from lib.headscale_transport import SSHBinding, _credential, exchange
+from lib.headscale.dns_binding import parse_dns_binding
+from lib.headscale.management import resolve_management
+from lib.headscale.private import read_private, write_private
+from lib.headscale.selection import resolve_client_server
+from lib.headscale.transport import SSHBinding, _credential, exchange
 from lib.workspace import get_known_hosts_path, get_setup_cache_dir, normalize_workspace_dir
 
 

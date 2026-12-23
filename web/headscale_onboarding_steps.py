@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 
 from lib.atomic_io import read_json_file, write_bytes_atomic, write_json_atomic, remove_file_durable
 from lib.config import SetupConfig
-from lib.headscale_onboarding import onboarding_url, render_onboarding_html, render_stylesheet, resolve_control_url
+from lib.headscale.onboarding import onboarding_url, render_onboarding_html, render_stylesheet, resolve_control_url
 from lib.machine_state import can_manage_system_services
 from lib.operation_state import OperationStateStore
 from lib.remote_utils import get_os_id, is_dry_run, run

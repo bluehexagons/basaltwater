@@ -6,7 +6,7 @@ import os
 from unittest.mock import patch
 import unittest
 
-from lib import headscale_backup as backup
+from lib.headscale import backup
 from tests import test_headscale_backup as fixtures
 
 

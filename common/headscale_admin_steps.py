@@ -9,7 +9,7 @@ from lib.remote_utils import is_dry_run, missing_packages, run
 def configure_headscale_administration(config: SetupConfig) -> None:
     if not config.headscale or config.dry_run or is_dry_run():
         return
-    from lib.headscale_admin import NativeAdmin
+    from lib.headscale.admin import NativeAdmin
 
     packages = ["python3-grpcio", "python3-protobuf"]
     if missing_packages(packages):

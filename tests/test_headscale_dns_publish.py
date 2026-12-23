@@ -13,11 +13,11 @@ import unittest
 from unittest.mock import Mock, patch
 
 from lib.atomic_io import read_json_file
-from lib.headscale_dns_binding import DNSBinding, DNSBindingLease, dns_binding_lease, read_dns_binding, resolver_lifecycle_guard
-from lib.headscale_dns_peer import DNSRemote
-from lib.headscale_admin import NativeAdmin
-from lib.headscale_server import ServerPaths
-from lib import headscale_dns_publish as pub
+from lib.headscale.dns_binding import DNSBinding, DNSBindingLease, dns_binding_lease, read_dns_binding, resolver_lifecycle_guard
+from lib.headscale.dns_peer import DNSRemote
+from lib.headscale.admin import NativeAdmin
+from lib.headscale.server import ServerPaths
+from lib.headscale import dns_publish as pub
 
 
 class PublicationTests(unittest.TestCase):
@@ -46,7 +46,7 @@ class PublicationTests(unittest.TestCase):
         self.old_remote.call.side_effect = lambda action, **p: self.remote("old", action, p)
         self.new_remote.call.side_effect = lambda action, **p: self.remote("new", action, p)
         self.peer_remote.call.side_effect = self.peer_call
-        ownership = patch("lib.headscale_server.os.fchown")
+        ownership = patch("lib.headscale.server.os.fchown")
         ownership.start()
         self.addCleanup(ownership.stop)
         for target, kwargs in (
@@ -54,7 +54,7 @@ class PublicationTests(unittest.TestCase):
             ("health", {}), ("publish_config", {"side_effect": self.activate}),
             ("pwd.getpwnam", {"return_value": SimpleNamespace(pw_gid=0, pw_uid=os.geteuid())}),
         ):
-            mock = patch("lib.headscale_dns_publish." + target, **kwargs)
+            mock = patch("lib.headscale.dns_publish." + target, **kwargs)
             mock.start()
             self.addCleanup(mock.stop)
 
@@ -64,7 +64,7 @@ class PublicationTests(unittest.TestCase):
         if action != "inspect":
             self.assertEqual(current.to_dict(), p["binding"])
         if action == "cas":
-            from lib.headscale_dns_binding import parse_dns_binding
+            from lib.headscale.dns_binding import parse_dns_binding
             self.states[name] = parse_dns_binding(p["desired"])
         return {"binding": self.states[name].to_dict()}
 
@@ -297,7 +297,7 @@ class SSHValidationTests(unittest.TestCase):
     def test_fixed_command_and_strict_bindings_no_retry(self):
         remote = DNSRemote("dns.example.com", "/key", "/known")
         with patch.object(DNSRemote, "validate_files"), \
-                patch("lib.headscale_dns_peer.exchange", side_effect=RuntimeError("unconfirmed")) as exchange:
+                patch("lib.headscale.dns_peer.exchange", side_effect=RuntimeError("unconfirmed")) as exchange:
             with self.assertRaisesRegex(RuntimeError, "unconfirmed"):
                 remote.call("inspect", binding={})
             exchange.assert_called_once_with(

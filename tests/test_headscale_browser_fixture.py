@@ -16,7 +16,7 @@ class HeadscaleBrowserFixtureTests(unittest.TestCase):
 
     def test_register_keeps_exact_input_transient_and_review_metadata_secret_free(self) -> None:
         secret = "fixture_exact_AuthID_123"
-        with patch("lib.headscale_portal.native", side_effect=AssertionError("native")), \
+        with patch("lib.headscale.portal.native", side_effect=AssertionError("native")), \
                 patch("subprocess.run", side_effect=AssertionError("command")):
             row = self.broker({"action": "headscale-register", "user": "12", "auth_id": secret})
             self.assertEqual(row["state"], "pending")

@@ -16,7 +16,7 @@ if __name__ == "__main__" and not __package__:
 
 from lib.atomic_io import parse_json, write_bytes_atomic
 from lib.concurrency import resource_lock
-from lib.headscale_config import validate_headscale_url
+from lib.headscale.config import validate_headscale_url
 from lib.setup_directories import directory_fd
 from common.service_tools.headscale_dns import publication_scope
 
@@ -95,8 +95,8 @@ def authorize(key: str, endpoint: str, node_id: str, role: str, *, directory: st
 
 def observe(endpoint: str, role: str) -> dict:
     from common.unbound_steps import UnboundPaths, _manifest, _observe, _same_identity
-    from lib.headscale_client import owned, reject_control_host, client_lock
-    from lib.headscale_dns_binding import parse_dns_binding, read_dns_binding
+    from lib.headscale.client import owned, reject_control_host, client_lock
+    from lib.headscale.dns_binding import parse_dns_binding, read_dns_binding
 
     reject_control_host(endpoint)
     with client_lock():

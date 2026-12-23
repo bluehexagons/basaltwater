@@ -16,10 +16,10 @@ import tempfile
 if __name__ == "__main__" and not __package__:
     sys.path.insert(0, "/opt/basaltwater")
 
-from lib import headscale_client as client
+from lib.headscale import client
 from lib.atomic_io import parse_json
-from lib.headscale_admin import approved_tags
-from lib.headscale_config import validate_headscale_url
+from lib.headscale.admin import approved_tags
+from lib.headscale.config import validate_headscale_url
 from lib.setup_directories import check_directory_path
 
 

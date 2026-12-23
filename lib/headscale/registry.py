@@ -18,7 +18,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 from lib.atomic_io import read_json_file, write_json_atomic
 from lib.concurrency import resource_lock
-from lib.headscale_config import validate_headscale_url
+from lib.headscale.config import validate_headscale_url
 from lib.setup_directories import check_directory_path
 from lib.validation import validate_filesystem_path
 from lib.validators import validate_host

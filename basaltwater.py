@@ -85,20 +85,20 @@ _LAZY_IMPORTS: dict[str, tuple[str, str | None]] = {
     "run_homebox_command": ("lib.homebox_cli", "run_homebox_command"),
     "add_secret_control_parser": ("lib.secret_control", "add_secret_control_parser"),
     "run_secret_control_command": ("lib.secret_control", "run_secret_control_command"),
-    "add_headscale_parser": ("lib.headscale_cli", "add_headscale_parser"),
-    "run_headscale_command": ("lib.headscale_cli", "run_headscale_command"),
-    "resolve_cli_selection": ("lib.headscale_selection", "resolve_cli_selection"),
-    "validate_final_selection": ("lib.headscale_selection", "validate_final_selection"),
-    "add_headscale_admin_parser": ("lib.headscale_admin_cli", "add_headscale_admin_parser"),
-    "run_headscale_admin_command": ("lib.headscale_admin_cli", "run_headscale_admin_command"),
-    "add_headscale_client_parser": ("lib.headscale_client_cli", "add_headscale_client_parser"),
-    "run_headscale_client_command": ("lib.headscale_client_cli", "run_headscale_client_command"),
-    "add_headscale_management_parser": ("lib.headscale_management_cli", "add_headscale_management_parser"),
-    "run_headscale_management_command": ("lib.headscale_management_cli", "run_headscale_management_command"),
-    "add_headscale_dns_parser": ("lib.headscale_dns_cli", "add_headscale_dns_parser"),
-    "run_headscale_dns_command": ("lib.headscale_dns_cli", "run_headscale_dns_command"),
-    "add_headscale_maintenance_parser": ("lib.headscale_maintenance_cli", "add_headscale_maintenance_parser"),
-    "run_headscale_maintenance_command": ("lib.headscale_maintenance_cli", "run_headscale_maintenance_command"),
+    "add_headscale_parser": ("lib.headscale.cli", "add_headscale_parser"),
+    "run_headscale_command": ("lib.headscale.cli", "run_headscale_command"),
+    "resolve_cli_selection": ("lib.headscale.selection", "resolve_cli_selection"),
+    "validate_final_selection": ("lib.headscale.selection", "validate_final_selection"),
+    "add_headscale_admin_parser": ("lib.headscale.admin_cli", "add_headscale_admin_parser"),
+    "run_headscale_admin_command": ("lib.headscale.admin_cli", "run_headscale_admin_command"),
+    "add_headscale_client_parser": ("lib.headscale.client_cli", "add_headscale_client_parser"),
+    "run_headscale_client_command": ("lib.headscale.client_cli", "run_headscale_client_command"),
+    "add_headscale_management_parser": ("lib.headscale.management_cli", "add_headscale_management_parser"),
+    "run_headscale_management_command": ("lib.headscale.management_cli", "run_headscale_management_command"),
+    "add_headscale_dns_parser": ("lib.headscale.dns_cli", "add_headscale_dns_parser"),
+    "run_headscale_dns_command": ("lib.headscale.dns_cli", "run_headscale_dns_command"),
+    "add_headscale_maintenance_parser": ("lib.headscale.maintenance_cli", "add_headscale_maintenance_parser"),
+    "run_headscale_maintenance_command": ("lib.headscale.maintenance_cli", "run_headscale_maintenance_command"),
     "ResourceBusyError": ("lib.concurrency", "ResourceBusyError"),
     "ResourceLockSafetyError": ("lib.concurrency", "ResourceLockSafetyError"),
     "add_scrub_subparser": ("lib.scrub_cli", "add_scrub_subparser"),
@@ -427,7 +427,7 @@ class _VersionAction(argparse.Action):
 
 
 def _complete_tailscale_server(prefix: str, parsed_args: argparse.Namespace, **kwargs):
-    from lib.headscale_cli import _complete_server_names
+    from lib.headscale.cli import _complete_server_names
 
     return _complete_server_names(prefix, parsed_args, **kwargs)
 
@@ -2221,7 +2221,7 @@ def run_setup_command(args: argparse.Namespace) -> int:
 
     try:
         from lib.build_role_setup import setup_config_with_saved_build_roles
-        from lib.headscale_config import merge_headscale_settings
+        from lib.headscale.config import merge_headscale_settings
 
         cached_config = load_setup_command(_provisioning_cache_target(args.host))
         resolve_cli_selection(args, cached_config)
@@ -2232,7 +2232,7 @@ def run_setup_command(args: argparse.Namespace) -> int:
             for name, value in merge_headscale_settings(cached_config, config).items():
                 setattr(config, name, value)
         validate_final_selection(config, workspace=getattr(args, "workspace", None))
-        from lib.headscale_setup import automated_setup, preflight_setup, print_setup_plan
+        from lib.headscale.setup import automated_setup, preflight_setup, print_setup_plan
 
         # Pure admission applies equally to the offline automatic plan. Provider
         # discovery, credential checks and target work still happen afterwards.

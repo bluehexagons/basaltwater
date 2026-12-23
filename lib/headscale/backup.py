@@ -14,7 +14,7 @@ import tempfile
 from collections.abc import Sequence
 
 from lib.atomic_io import fsync_tree, read_json_file, rename_path_durable, write_bytes_atomic, write_json_atomic
-from lib.headscale_server import (
+from lib.headscale.server import (
     Release, ServerManifest, ServerPaths, configtest, health, install_deb,
     installed_version, load_manifest, private_directory, regular_bytes, require_capabilities,
     runtime_operation, stopped, verify_package, version_tuple,

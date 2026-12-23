@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 from lib.atomic_io import write_json_atomic
 from lib.config import SetupConfig
-from lib import headscale_server as server
+from lib.headscale import server
 from web import headscale_steps as steps
 
 

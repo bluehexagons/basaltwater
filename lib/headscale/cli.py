@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import uuid
 
-from lib.headscale_registry import (
+from lib.headscale.registry import (
     HeadscaleServer,
     _validate_name,
     _validate_url,

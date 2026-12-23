@@ -18,7 +18,7 @@ def execute_request(payload: bytes) -> dict:
     Key delivery is deliberately separate from this metadata transport.
     """
     from lib.atomic_io import parse_json
-    from lib.headscale_admin import (
+    from lib.headscale.admin import (
         execute_admin_action, inspect_machine_keys, issue_machine_key,
         manage_machine_key, reconcile_machine_key,
     )
@@ -52,7 +52,7 @@ def execute_request(payload: bytes) -> dict:
 def main() -> int:
     if len(sys.argv) > 1:
         import argparse
-        from lib.headscale_admin_cli import add_headscale_admin_parser, run_headscale_admin_command
+        from lib.headscale.admin_cli import add_headscale_admin_parser, run_headscale_admin_command
 
         parser = argparse.ArgumentParser()
         commands = parser.add_subparsers(required=True)

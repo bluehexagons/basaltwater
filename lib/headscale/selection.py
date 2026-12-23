@@ -5,12 +5,12 @@ from __future__ import annotations
 import argparse
 from typing import TYPE_CHECKING
 
-from lib.headscale_registry import HeadscaleServer, resolve_server
-from lib.headscale_config import validate_headscale_url
+from lib.headscale.registry import HeadscaleServer, resolve_server
+from lib.headscale.config import validate_headscale_url
 
 if TYPE_CHECKING:
     from lib.config import SetupConfig
-    from lib.headscale_transport import SSHBinding
+    from lib.headscale.transport import SSHBinding
 
 
 def resolve_cli_selection(args: argparse.Namespace, cached: SetupConfig | None = None) -> None:
@@ -36,7 +36,7 @@ def resolve_cli_selection(args: argparse.Namespace, cached: SetupConfig | None =
 
 def validate_final_selection(config: SetupConfig, *, workspace: str | None = None) -> None:
     """Validate complete merged settings without locks, state or native calls."""
-    from lib.headscale_config import validate_headscale_settings, validate_ingress
+    from lib.headscale.config import validate_headscale_settings, validate_ingress
 
     if config.tailscale is not False and (config.tailscale_server_id or config.tailscale_server):
         selected = resolve_client_server(
@@ -102,10 +102,10 @@ def reconcile_saved_selection(
     from lib.atomic_io import DEFAULT_JSON_MAX_BYTES, write_json_atomic
     from lib.cache import _cache_path_for_host, _cache_record, _load_cache_file
     from lib.concurrency import resource_lock
-    from lib.headscale_admin import approved_tags
-    from lib.headscale_client import _identity
-    from lib.headscale_registry import _check_private_dir
-    from lib.headscale_transport import SSHBinding, exchange
+    from lib.headscale.admin import approved_tags
+    from lib.headscale.client import _identity
+    from lib.headscale.registry import _check_private_dir
+    from lib.headscale.transport import SSHBinding, exchange
     from lib.setup_directories import check_directory_path
     from lib.validators import validate_host
     from lib.workspace import normalize_workspace_dir

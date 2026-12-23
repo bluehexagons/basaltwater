@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from lib.config import SetupConfig
-from lib.headscale_config import SUPPORTED_PROFILES
+from lib.headscale.config import SUPPORTED_PROFILES
 from lib.system_types import get_steps_for_system_type
 from common import headscale_preflight as admission
 

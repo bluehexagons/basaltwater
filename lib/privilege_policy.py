@@ -224,7 +224,7 @@ def operation_plan(policy: dict, uid: int, operation: str, parameters: object) -
                   + "Existing SMB sessions may continue. Reject changed account/configuration metadata; "
                   "run once in a supervised root service with a 45-second limit and wait for its result.")
     elif operation == "headscale.admin":
-        from lib.headscale_portal import require_installed, review_endpoint, validate_action
+        from lib.headscale.portal import require_installed, review_endpoint, validate_action
 
         require_installed()
         parameters = validate_action(parameters)

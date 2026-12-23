@@ -10,8 +10,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 import basaltwater
-from lib.headscale_cli import _complete_server_names, add_headscale_parser, run_headscale_command
-from lib.headscale_registry import list_servers, resolve_server
+from lib.headscale.cli import _complete_server_names, add_headscale_parser, run_headscale_command
+from lib.headscale.registry import list_servers, resolve_server
 
 
 class HeadscaleCliTests(unittest.TestCase):

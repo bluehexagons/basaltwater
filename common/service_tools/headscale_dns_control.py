@@ -18,12 +18,12 @@ if __name__ == '__main__' and not __package__:
 from common.service_tools.headscale_dns_authority import private_bytes, public_key, root_directory
 from lib.atomic_io import parse_json, write_bytes_atomic
 from lib.concurrency import resource_lock
-from lib.headscale_admin import NativeAdmin, identifier
-from lib.headscale_config import validate_headscale_url
-from lib.headscale_dns_binding import parse_dns_binding
-from lib.headscale_dns_binding import dns_binding_lease
-from lib.headscale_dns_peer import DNSRemote
-from lib.headscale_dns_publish import inspect_dns, publish_dns, withdraw_dns
+from lib.headscale.admin import NativeAdmin, identifier
+from lib.headscale.config import validate_headscale_url
+from lib.headscale.dns_binding import parse_dns_binding
+from lib.headscale.dns_binding import dns_binding_lease
+from lib.headscale.dns_peer import DNSRemote
+from lib.headscale.dns_publish import inspect_dns, publish_dns, withdraw_dns
 from lib.validators import validate_host
 
 
@@ -143,7 +143,7 @@ def change(admin, action: str, p: dict) -> dict:
 
 def confirm(admin, p: dict) -> dict:
     """Verify a settled transaction without activation, reservations or replay."""
-    from lib.headscale_dns_publish import _journal, _node, _paths, _read_config, _verify_active, dns_candidate
+    from lib.headscale.dns_publish import _journal, _node, _paths, _read_config, _verify_active, dns_candidate
     from lib.operation_state import OperationStateStore
 
     if set(p) != {'resolver', 'peer', 'resolver_host', 'peer_host', 'resolver_pins', 'peer_pins'}:

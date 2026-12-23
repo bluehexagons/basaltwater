@@ -38,8 +38,8 @@ from lib.atomic_io import write_json_atomic
 from lib.validation import validate_filesystem_path
 from scripts.panel_samples import job_rows
 from scripts.panel_specialized import SyntheticDesktop
-from lib.headscale_onboarding import render_onboarding_html, render_stylesheet
-from lib.headscale_portal import TransientRegistrations, validate_action
+from lib.headscale.onboarding import render_onboarding_html, render_stylesheet
+from lib.headscale.portal import TransientRegistrations, validate_action
 
 
 ONBOARDING_PAGE = "https://join.example.test/"

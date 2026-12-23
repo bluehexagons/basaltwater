@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 from common import tailscale_steps as steps
 from common.service_tools import headscale_client_remote as remote
-from lib import headscale_client as client
+from lib.headscale import client
 from tests.test_headscale_client import URL, OTHER, observed
 
 

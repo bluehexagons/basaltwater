@@ -38,7 +38,7 @@ from lib.remote_utils import install_package, is_dry_run, is_service_active, run
 from lib.unit_transaction import UnitOwnership, remove_units, replace_units, snapshot_unit_file, unit_ownership
 from lib.validation import validate_filesystem_path
 from lib.validators import validate_username
-from lib.headscale_portal import managed_installed
+from lib.headscale.portal import managed_installed
 from lib.systemd_values import quote_unit_value
 
 

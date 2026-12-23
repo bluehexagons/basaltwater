@@ -15,7 +15,7 @@ from unittest.mock import Mock, patch
 from common.service_tools.headscale_dns import execute_request, publication_scope
 from common import unbound_steps
 from common.unbound_steps import verify_resolver
-from lib.headscale_dns_binding import DNSBinding
+from lib.headscale.dns_binding import DNSBinding
 from lib.unbound_config import health_identity
 
 
@@ -29,7 +29,7 @@ class DNSHelperTests(unittest.TestCase):
         self.ownership = {"phase": "enrolled", "node_id": self.peer.node_id}
         for name, kwargs in (("client_lock", dict(side_effect=lambda: nullcontext())),
                              ("owned", dict(side_effect=lambda url: self.ownership))):
-            mocked = patch("lib.headscale_client." + name, **kwargs)
+            mocked = patch("lib.headscale.client." + name, **kwargs)
             mocked.start()
             self.addCleanup(mocked.stop)
 
@@ -37,19 +37,19 @@ class DNSHelperTests(unittest.TestCase):
         return execute_request(json.dumps(dict(action="peer", parameters=p or self.p)).encode(), scope=self.peer_scope)
 
     def test_native_binding_requires_running_privacy_before_observing_identity(self):
-        with patch("lib.headscale_client.require_private_daemon", side_effect=ValueError("privacy unavailable")), \
-                patch("lib.headscale_client.observe_client") as observe, \
+        with patch("lib.headscale.client.require_private_daemon", side_effect=ValueError("privacy unavailable")), \
+                patch("lib.headscale.client.observe_client") as observe, \
                 patch.object(unbound_steps, "run") as run, self.assertRaises(ValueError):
             unbound_steps._observe(self.binding.network_url)
         observe.assert_not_called()
         run.assert_not_called()
 
     def test_private_native_binding_checks_actual_interface_addresses(self):
-        from lib.headscale_client import ClientIdentity
+        from lib.headscale.client import ClientIdentity
         identity = ClientIdentity("7", ("100.64.0.2",), self.binding.network_url, (), True, "dns")
         interface = json.dumps([{"addr_info": [{"local": "100.64.0.2"}]}])
-        with patch("lib.headscale_client.require_private_daemon") as privacy, \
-                patch("lib.headscale_client.observe_client", return_value=identity), \
+        with patch("lib.headscale.client.require_private_daemon") as privacy, \
+                patch("lib.headscale.client.observe_client", return_value=identity), \
                 patch.object(unbound_steps, "run", return_value=subprocess.CompletedProcess([], 0, interface)):
             self.assertEqual(unbound_steps._observe(self.binding.network_url), self.binding)
         privacy.assert_called_once_with()
@@ -61,14 +61,14 @@ class DNSHelperTests(unittest.TestCase):
         self.assertFalse(execute_request(b"x" * 16385)["ok"])
 
     def test_observed_peer_and_network_required(self):
-        with patch("os.geteuid", return_value=0), patch("lib.headscale_client.reject_control_host"), \
+        with patch("os.geteuid", return_value=0), patch("lib.headscale.client.reject_control_host"), \
                 patch("common.unbound_steps._observe", return_value=self.binding), \
                 patch("common.unbound_steps.verify_resolver") as verify:
             self.assertFalse(self.request()["ok"])
             verify.assert_not_called()
 
     def test_peer_queries_are_executed_and_failures_propagate(self):
-        with patch("os.geteuid", return_value=0), patch("lib.headscale_client.reject_control_host"), \
+        with patch("os.geteuid", return_value=0), patch("lib.headscale.client.reject_control_host"), \
                 patch("common.unbound_steps._observe", return_value=self.peer), \
                 patch("common.unbound_steps.verify_resolver") as verify:
             self.assertTrue(self.request()["ok"])
@@ -82,10 +82,10 @@ class DNSHelperTests(unittest.TestCase):
                       Resolvers=[dict(Addr="100.64.0.2")])
         def native(args, **kwargs):
             return json.dumps(status) if args[0] == "tailscale" else '"' + health_identity(self.binding) + '"'
-        with patch("os.geteuid", return_value=0), patch("lib.headscale_client.reject_control_host"), \
+        with patch("os.geteuid", return_value=0), patch("lib.headscale.client.reject_control_host"), \
                 patch("common.unbound_steps._observe", return_value=self.peer), \
                 patch("common.unbound_steps.verify_resolver"), \
-                patch("lib.headscale_client.native", side_effect=native), \
+                patch("lib.headscale.client.native", side_effect=native), \
                 patch("common.service_tools.headscale_dns.time.monotonic", side_effect=itertools.count(0, 11)):
             self.assertTrue(self.request()["ok"])
             status["FallbackResolvers"] = [dict(Addr="192.0.2.1")]
@@ -106,10 +106,10 @@ class DNSHelperTests(unittest.TestCase):
                         self.assertEqual(kwargs, dict(timeout=5, limit=65536))
                         return json.dumps(next(observations))
                     return '"' + health_identity(self.binding) + '"'
-                with patch("os.geteuid", return_value=0), patch("lib.headscale_client.reject_control_host"), \
+                with patch("os.geteuid", return_value=0), patch("lib.headscale.client.reject_control_host"), \
                         patch("common.unbound_steps._observe", return_value=self.peer), \
                         patch("common.unbound_steps.verify_resolver") as verify, \
-                        patch("lib.headscale_client.native", side_effect=native) as calls, \
+                        patch("lib.headscale.client.native", side_effect=native) as calls, \
                         patch("common.service_tools.headscale_dns.time.monotonic", return_value=0), \
                         patch("common.service_tools.headscale_dns.time.sleep") as sleep:
                     self.assertTrue(self.request()["ok"])
@@ -121,10 +121,10 @@ class DNSHelperTests(unittest.TestCase):
         self.p["effective"] = "published"
         for output in ("{}", "[]", '{"Resolvers": [false]}', "invalid"):
             with self.subTest(output=output), patch("os.geteuid", return_value=0), \
-                    patch("lib.headscale_client.reject_control_host"), \
+                    patch("lib.headscale.client.reject_control_host"), \
                     patch("common.unbound_steps._observe", return_value=self.peer), \
                     patch("common.unbound_steps.verify_resolver") as verify, \
-                    patch("lib.headscale_client.native", return_value=output) as native, \
+                    patch("lib.headscale.client.native", return_value=output) as native, \
                     patch("common.service_tools.headscale_dns.time.monotonic", side_effect=[0, 11]), \
                     patch("common.service_tools.headscale_dns.time.sleep") as sleep:
                 self.assertFalse(self.request()["ok"])
@@ -164,8 +164,8 @@ class DNSHelperTests(unittest.TestCase):
         reserved = replace(self.binding, advertised=True, publication_id="ecdc8544-8516-4684-be66-1721a4bcd328")
         payload = json.dumps(dict(action="cas", parameters=dict(binding=self.binding.to_dict(),
                                                                desired=reserved.to_dict()))).encode()
-        with patch("os.geteuid", return_value=0), patch("lib.headscale_client.reject_control_host"), \
-                patch("lib.headscale_dns_binding.dns_binding_lease", return_value=nullcontext(lease)), \
+        with patch("os.geteuid", return_value=0), patch("lib.headscale.client.reject_control_host"), \
+                patch("lib.headscale.dns_binding.dns_binding_lease", return_value=nullcontext(lease)), \
                 patch("common.unbound_steps._manifest", return_value=None) as manifest, \
                 patch("common.unbound_steps._observe", return_value=self.binding), \
                 patch("common.unbound_steps._stock_fragments"), \
@@ -185,9 +185,9 @@ class DNSHelperTests(unittest.TestCase):
         lease = Mock(binding=self.binding)
         with tempfile.TemporaryDirectory() as root:
             paths = unbound_steps.UnboundPaths(state_dir=root)
-            with patch("os.geteuid", return_value=0), patch("lib.headscale_client.reject_control_host"), \
+            with patch("os.geteuid", return_value=0), patch("lib.headscale.client.reject_control_host"), \
                     patch.object(unbound_steps, "UnboundPaths", return_value=paths), \
-                    patch("lib.headscale_dns_binding.dns_binding_lease", return_value=nullcontext(lease)), \
+                    patch("lib.headscale.dns_binding.dns_binding_lease", return_value=nullcontext(lease)), \
                     patch.object(unbound_steps, "_manifest") as manifest, \
                     patch.object(unbound_steps, "_observe") as observe, \
                     patch.object(unbound_steps, "verify_resolver") as verify:
@@ -215,8 +215,8 @@ class DNSHelperTests(unittest.TestCase):
     def test_scope_blocks_other_network_node_role_and_unscoped_legacy_key(self):
         reserved = replace(self.binding, advertised=True, publication_id="ecdc8544-8516-4684-be66-1721a4bcd328")
         lease = Mock(binding=reserved)
-        with patch("os.geteuid", return_value=0), patch("lib.headscale_client.reject_control_host"), \
-                patch("lib.headscale_dns_binding.dns_binding_lease", return_value=nullcontext(lease)) as lock:
+        with patch("os.geteuid", return_value=0), patch("lib.headscale.client.reject_control_host"), \
+                patch("lib.headscale.dns_binding.dns_binding_lease", return_value=nullcontext(lease)) as lock:
             for scope in (None, "invalid", self.scope.upper(),
                           publication_scope("https://old.example.com", self.binding.node_id, "resolver"),
                           publication_scope(self.binding.network_url, "99", "resolver"),
@@ -233,8 +233,8 @@ class DNSHelperTests(unittest.TestCase):
     def test_pending_or_wrong_client_blocks_node_reservation_and_peer_but_not_release(self):
         reserved = replace(self.binding, advertised=True, publication_id="ecdc8544-8516-4684-be66-1721a4bcd328")
         lease = Mock(binding=self.binding)
-        with patch("os.geteuid", return_value=0), patch("lib.headscale_client.reject_control_host"), \
-                patch("lib.headscale_dns_binding.dns_binding_lease", return_value=nullcontext(lease)), \
+        with patch("os.geteuid", return_value=0), patch("lib.headscale.client.reject_control_host"), \
+                patch("lib.headscale.dns_binding.dns_binding_lease", return_value=nullcontext(lease)), \
                 patch.object(unbound_steps, "_manifest") as manifest, \
                 patch.object(unbound_steps, "_observe") as observe, \
                 patch.object(unbound_steps, "verify_resolver") as verify:
@@ -252,7 +252,7 @@ class DNSHelperTests(unittest.TestCase):
             lease.save.assert_not_called()
             lease.binding = reserved
             release = dict(binding=reserved.to_dict(), desired=self.binding.to_dict())
-            with patch("lib.headscale_client.owned", side_effect=ValueError("outage")):
+            with patch("lib.headscale.client.owned", side_effect=ValueError("outage")):
                 self.assertTrue(execute_request(json.dumps(dict(action="cas", parameters=release)).encode(), scope=self.scope)["ok"])
             lease.save.assert_called_once_with(self.binding)
 
@@ -271,9 +271,9 @@ class DNSHelperTests(unittest.TestCase):
             self.assertTrue(active)
             yield lease
             self.assertTrue(active)
-        with patch("os.geteuid", return_value=0), patch("lib.headscale_client.reject_control_host"), \
-                patch("lib.headscale_client.client_lock", side_effect=client_lock), \
-                patch("lib.headscale_dns_binding.dns_binding_lease", side_effect=binding_lock):
+        with patch("os.geteuid", return_value=0), patch("lib.headscale.client.reject_control_host"), \
+                patch("lib.headscale.client.client_lock", side_effect=client_lock), \
+                patch("lib.headscale.dns_binding.dns_binding_lease", side_effect=binding_lock):
             payload = dict(action="cas", parameters=dict(binding=self.binding.to_dict(), desired=self.binding.to_dict()))
             self.assertTrue(execute_request(json.dumps(payload).encode(), scope=self.scope)["ok"])
         self.assertEqual([], active)

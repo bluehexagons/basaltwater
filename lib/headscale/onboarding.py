@@ -6,7 +6,7 @@ from html import escape
 import ipaddress
 from urllib.parse import urlsplit
 
-from lib.headscale_config import validate_headscale_url
+from lib.headscale.config import validate_headscale_url
 from lib.validators import validate_host
 
 

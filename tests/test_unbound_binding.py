@@ -7,7 +7,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from lib.headscale_dns_binding import (
+from lib.headscale.dns_binding import (
     DNSBinding, dns_binding_lease, read_dns_binding, resolver_lifecycle_guard, save_dns_binding,
 )
 from lib.state_read import StateReadError

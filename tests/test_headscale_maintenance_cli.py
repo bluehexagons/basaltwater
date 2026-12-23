@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from lib import headscale_maintenance_cli as cli
+from lib.headscale import maintenance_cli as cli
 from lib.atomic_io import write_json_atomic
 
 
@@ -56,7 +56,7 @@ class MaintenanceTests(unittest.TestCase):
         before = set(self.root.iterdir())
         with patch("lib.remote_utils.run", side_effect=AssertionError("native")), patch(
             "lib.operation_state.OperationStateStore.acquire", side_effect=AssertionError("lock")
-        ), patch("lib.headscale_dns_binding.dns_binding_lease", side_effect=AssertionError("lease")), patch.object(
+        ), patch("lib.headscale.dns_binding.dns_binding_lease", side_effect=AssertionError("lease")), patch.object(
             cli, "_private_output", side_effect=AssertionError("output mutation")
         ):
             for case in cases:
@@ -68,7 +68,7 @@ class MaintenanceTests(unittest.TestCase):
         manifest = dict(schema=1, version="0.29.7", endpoint="https://vpn.example.com", base_domain="mesh.example.net")
         with patch("lib.unbound_backup.private_json", return_value=manifest), patch.object(
             cli.os, "geteuid", return_value=0
-        ), patch("lib.headscale_backup.restore_headscale") as restore:
+        ), patch("lib.headscale.backup.restore_headscale") as restore:
             code, out, err = self.invoke(["restore", "--source", str(self.root / "snapshot"),
                                           "--manifest", str(self.manifest), "--activate"])
         self.assertEqual(0, code)
@@ -77,7 +77,7 @@ class MaintenanceTests(unittest.TestCase):
         with patch("lib.unbound_backup.private_json", return_value=dict(schema=1, version="0.29.7",
                    endpoint="https://vpn.example.com", base_domain="mesh.example.net")), patch.object(
             cli.os, "geteuid", return_value=0
-        ), patch("lib.headscale_backup.validate_backup", side_effect=RuntimeError("SECRET private fixture")):
+        ), patch("lib.headscale.backup.validate_backup", side_effect=RuntimeError("SECRET private fixture")):
             code, out, err = self.invoke(["validate", "--source", str(self.root / "snapshot"),
                                          "--manifest", str(self.manifest)])
         self.assertEqual(1, code)
@@ -112,7 +112,7 @@ class MaintenanceTests(unittest.TestCase):
             with patch("lib.unbound_records.replace_records") as replace, patch(
                     "lib.unbound_records.inspect_records", return_value={"record_count": 0}) as inspect:
                 with patch("lib.remote_utils.run", side_effect=AssertionError("native")), patch(
-                    "lib.headscale_dns_binding.dns_binding_lease", side_effect=AssertionError("lock")
+                    "lib.headscale.dns_binding.dns_binding_lease", side_effect=AssertionError("lock")
                 ), patch.object(cli, "_private_output", side_effect=AssertionError("mutation")):
                     code, out, err = self.invoke([*words, "--dry-run"])
                 self.assertEqual(0, code)
@@ -162,8 +162,8 @@ class MaintenanceTests(unittest.TestCase):
                 words += ["--review", str(review_file), "--backup", str(self.root / "snapshot")]
             else:
                 words += ["--destination", str(self.root / "inspection.json")]
-            with patch("lib.headscale_adoption.inspect_adoption", return_value=review) as inspect, \
-                    patch("lib.headscale_adoption.adopt_headscale") as adopt, \
+            with patch("lib.headscale.adoption.inspect_adoption", return_value=review) as inspect, \
+                    patch("lib.headscale.adoption.adopt_headscale") as adopt, \
                     patch.object(cli, "_write_inspection") as write:
                 with patch("lib.remote_utils.run", side_effect=AssertionError("native")), \
                         patch.object(cli, "_private_output", side_effect=AssertionError("output mutation")):

@@ -8,7 +8,7 @@ from contextlib import ExitStack
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from lib.headscale_onboarding import render_onboarding_html, resolve_control_url
+from lib.headscale.onboarding import render_onboarding_html, resolve_control_url
 from web import headscale_onboarding_steps as onboarding
 
 

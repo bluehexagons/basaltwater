@@ -48,7 +48,7 @@ class RootHeadscaleTests(unittest.TestCase):
             self.assertFalse(workspace.exists())
 
     def test_management_dryrun_propagates_without_native_calls(self):
-        with tempfile.TemporaryDirectory() as temporary, patch.dict(os.environ), patch("subprocess.run", side_effect=AssertionError("native call")), patch("lib.headscale_management.remove_management") as remove:
+        with tempfile.TemporaryDirectory() as temporary, patch.dict(os.environ), patch("subprocess.run", side_effect=AssertionError("native call")), patch("lib.headscale.management.remove_management") as remove:
             workspace = Path(temporary) / "absent"
             self.assertEqual(self.main("--workspace", str(workspace), "headscale-manage", "remove", "office", "--dry-run"), 0)
             remove.assert_called_once_with("office", dry_run=True, workspace=str(workspace))
@@ -59,7 +59,7 @@ class RootHeadscaleTests(unittest.TestCase):
             request = Path(temporary) / "request.json"
             request.write_text("{}")
             request.chmod(0o644)
-            with patch("lib.headscale_dns_publish.publish_dns") as publish:
+            with patch("lib.headscale.dns_publish.publish_dns") as publish:
                 self.assertEqual(self.main("headscale-dns", "publish", "--input", str(request), "--dry-run"), 1)
                 publish.assert_not_called()
             self.assertEqual(self.main("headscale-dns", "inspect", "--input", str(request), "--dry-run"), 1)
@@ -79,7 +79,7 @@ class RootHeadscaleTests(unittest.TestCase):
                 remote.assert_not_called()
 
     def test_maintenance_dryrun_and_failure_keep_native_boundary(self):
-        with tempfile.TemporaryDirectory() as temporary, patch("subprocess.run", side_effect=AssertionError("native call")), patch("lib.headscale_backup.backup_headscale") as backup:
+        with tempfile.TemporaryDirectory() as temporary, patch("subprocess.run", side_effect=AssertionError("native call")), patch("lib.headscale.backup.backup_headscale") as backup:
             destination = Path(temporary) / "backup"
             self.assertEqual(self.main("headscale-maintenance", "backup", "--destination", str(destination), "--dry-run"), 0)
             self.assertFalse(destination.exists())
@@ -104,15 +104,15 @@ class RootHeadscaleTests(unittest.TestCase):
         code = '''
 import builtins
 real_import = builtins.__import__
-allowed = {"lib.headscale_management_cli", "lib.headscale_dns_cli", "lib.headscale_maintenance_cli"}
+allowed = {"lib.headscale.management_cli", "lib.headscale.dns_cli", "lib.headscale.maintenance_cli"}
 def guarded(name, *args, **kwargs):
     if name.startswith(("lib.", "common.")) and name not in allowed:
         raise AssertionError(name)
     return real_import(name, *args, **kwargs)
 builtins.__import__ = guarded
-from lib.headscale_management_cli import add_headscale_management_parser
-from lib.headscale_dns_cli import add_headscale_dns_parser
-from lib.headscale_maintenance_cli import add_headscale_maintenance_parser
+from lib.headscale.management_cli import add_headscale_management_parser
+from lib.headscale.dns_cli import add_headscale_dns_parser
+from lib.headscale.maintenance_cli import add_headscale_maintenance_parser
 import argparse
 p = argparse.ArgumentParser()
 s = p.add_subparsers()

@@ -10,8 +10,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from lib.headscale_cli import add_headscale_parser, run_headscale_command
-from lib.headscale_registry import (
+from lib.headscale.cli import add_headscale_parser, run_headscale_command
+from lib.headscale.registry import (
     HeadscaleServer, RegistryStateError, list_servers, mutate_servers, resolve_server,
 )
 
@@ -122,7 +122,7 @@ class HeadscaleRegistryTests(unittest.TestCase):
 
     def test_dry_run_and_lookups_are_mutation_free(self):
         nonexistent = self.workspace / "no-state"
-        with patch("lib.headscale_registry.resource_lock") as lock:
+        with patch("lib.headscale.registry.resource_lock") as lock:
             self.assertEqual([], list_servers(str(nonexistent)))
             self.run_cli("list", "--dry-run")
             self.run_cli("add", "preview", "--url", "https://vpn.example.com", "--dry-run")
@@ -137,7 +137,7 @@ class HeadscaleRegistryTests(unittest.TestCase):
         selected = resolve_server("office", str(self.workspace))
         with self.assertRaises(ValueError):
             mutate_servers(str(self.workspace), lambda records: (records + records, None))
-        with patch("lib.headscale_registry.MAX_REGISTRY_BYTES", len(original) + 1):
+        with patch("lib.headscale.registry.MAX_REGISTRY_BYTES", len(original) + 1):
             with self.assertRaisesRegex(ValueError, "state limit"):
                 self.run_cli("add", "second", "--url", "https://second.example.com")
         self.assertEqual(original, path.read_bytes())
@@ -148,7 +148,7 @@ class HeadscaleRegistryTests(unittest.TestCase):
             return operation([changed])
         for action in (("rename", "office", "new"), ("remove", "office")):
             with self.subTest(action=action), patch(
-                "lib.headscale_cli.mutate_servers", side_effect=concurrent_mutation,
+                "lib.headscale.cli.mutate_servers", side_effect=concurrent_mutation,
             ), self.assertRaisesRegex(ValueError, "changed"):
                 self.run_cli(*action)
         self.assertEqual(original, path.read_bytes())

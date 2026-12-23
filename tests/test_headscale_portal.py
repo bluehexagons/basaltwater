@@ -23,7 +23,7 @@ from common.service_tools.privilege_broker import Broker
 from common.service_tools.web_panel_features import PanelFeatures, discover_features
 from common.service_tools.web_panel_service import WebPanelHandler, WebPanelState, _ThreadingUnixHTTPServer
 from common.service_tools.web_panel_templates import panel_navigation
-from lib import headscale_portal as boundary
+from lib.headscale import portal as boundary
 from tests.test_agent_privilege_broker import policy
 
 INVENTORY = {"users": [{"id": "12", "name": "alice"}], "nodes": []}
@@ -173,7 +173,7 @@ class HeadscaleBrokerTests(unittest.TestCase):
 
     def test_review_endpoint_uses_verified_native_state_and_bounds_errors(self):
         adapter = Mock(endpoint=ENDPOINT)
-        with patch("lib.headscale_admin.NativeAdmin", return_value=adapter):
+        with patch("lib.headscale.admin.NativeAdmin", return_value=adapter):
             self.assertEqual(REVIEW_ENDPOINT(), ENDPOINT)
             adapter.verify.assert_called_once_with()
             adapter.verify.side_effect = RuntimeError(SECRET)
@@ -196,13 +196,13 @@ class HeadscaleBrokerTests(unittest.TestCase):
                 self.broker.request(1000, "headscale.admin", {"action": "node_delete", "id": "7"}, "")
 
     def test_native_adapter_suppresses_secret_exception_and_uses_lazy_contract(self):
-        with patch.dict("sys.modules", {"lib.headscale_admin": SimpleNamespace(execute_admin_action=Mock(side_effect=RuntimeError(SECRET)))}):
+        with patch.dict("sys.modules", {"lib.headscale.admin": SimpleNamespace(execute_admin_action=Mock(side_effect=RuntimeError(SECRET)))}):
             with self.assertRaises(RuntimeError) as raised:
                 NATIVE_ADAPTER("register", {"user": "12", "auth_id": SECRET})
             self.assertNotIn(SECRET, str(raised.exception))
             self.assertTrue(raised.exception.__suppress_context__)
         execute = Mock(return_value={})
-        with patch.dict("sys.modules", {"lib.headscale_admin": SimpleNamespace(execute_admin_action=execute)}):
+        with patch.dict("sys.modules", {"lib.headscale.admin": SimpleNamespace(execute_admin_action=execute)}):
             NATIVE_ADAPTER("node_delete", {"id": "7"}, expected_endpoint=ENDPOINT)
         execute.assert_called_once_with("node_delete", {"id": "7"}, expected_endpoint=ENDPOINT)
 

@@ -15,7 +15,7 @@ from unittest.mock import patch
 from common import unbound_steps as steps
 from lib.atomic_io import read_json_file, write_json_atomic
 from lib.config import SetupConfig
-from lib.headscale_dns_binding import DNSBinding, read_dns_binding, save_dns_binding
+from lib.headscale.dns_binding import DNSBinding, read_dns_binding, save_dns_binding
 from lib.operation_state import OperationStateError, OperationStateStore
 from lib import unbound_backup as recovery
 from lib.state_read import StateReadError

@@ -9,13 +9,13 @@ import re
 import uuid
 
 from lib.concurrency import resource_lock
-from lib.headscale_admin import approved_tags, identifier
-from lib.headscale_client import _identity
-from lib.headscale_config import validate_headscale_url
-from lib.headscale_private import read_private, write_private
-from lib.headscale_registry import resolve_server
-from lib.headscale_server import REVIEWED_SHA256
-from lib.headscale_transport import SSHBinding, exchange, parse_ssh_binding
+from lib.headscale.admin import approved_tags, identifier
+from lib.headscale.client import _identity
+from lib.headscale.config import validate_headscale_url
+from lib.headscale.private import read_private, write_private
+from lib.headscale.registry import resolve_server
+from lib.headscale.server import REVIEWED_SHA256
+from lib.headscale.transport import SSHBinding, exchange, parse_ssh_binding
 from lib.workspace import normalize_workspace_dir
 
 

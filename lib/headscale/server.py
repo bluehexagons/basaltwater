@@ -19,7 +19,7 @@ from collections.abc import Iterator
 
 from lib.atomic_io import parse_json, read_json_file, write_bytes_atomic
 from lib.config import SetupConfig
-from lib.headscale_config import validate_headscale_settings, validate_headscale_url
+from lib.headscale.config import validate_headscale_settings, validate_headscale_url
 from lib.machine_state import can_manage_firewall, can_manage_system_services
 from lib.maintenance_defaults import APT_LOCK_OPTIONS
 from lib.operation_state import OperationStateStore

@@ -14,9 +14,9 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from lib import headscale_admin as admin
-from lib.headscale_admin_cli import add_headscale_admin_parser, run_headscale_admin_command
-from lib.headscale_server import ServerPaths, ServerManifest
+from lib.headscale import admin
+from lib.headscale.admin_cli import add_headscale_admin_parser, run_headscale_admin_command
+from lib.headscale.server import ServerPaths, ServerManifest
 from common.service_tools.headscale_admin import execute_request
 
 
@@ -70,7 +70,7 @@ class ValidationTests(unittest.TestCase):
 class NativeTests(unittest.TestCase):
     def setUp(self):
         try:
-            from lib.headscale_admin_schema import messages
+            from lib.headscale.admin_schema import messages
             self.types = messages()
         except ImportError:
             self.skipTest("Distro python3-protobuf required for native schema tests")

@@ -14,7 +14,7 @@ import unittest
 from unittest.mock import patch
 
 from common import tailscale_steps as steps
-from lib import headscale_client as client
+from lib.headscale import client
 
 URL = "https://vpn.example.com"
 OTHER = "https://other.example.com"
@@ -340,7 +340,7 @@ class ClientTests(unittest.TestCase):
                 self.assertEqual(client.read_binding()["phase"], "left")
 
     def test_publication_exclusion_preserves_all_teardown_intents(self):
-        from lib import headscale_dns_binding as dns
+        from lib.headscale import dns_binding as dns
         client.save_binding(URL, "leaving", "node123", recovery={"destination_url": OTHER})
         before = Path(client.CLIENT_STATE).read_bytes()
         lease = SimpleNamespace(binding=SimpleNamespace(advertised=True))

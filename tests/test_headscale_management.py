@@ -17,12 +17,12 @@ import tempfile
 import uuid
 
 from common.service_tools import headscale_management as server, headscale_client_remote as target
-from lib import headscale_management as management
-from lib import headscale_registry as registry
-from lib.headscale_management_cli import add_headscale_management_parser, run_headscale_management_command
-from lib.headscale_private import read_private, write_private
-from lib.headscale_server import ServerPaths
-from lib.headscale_transport import SSHBinding, TransportError
+from lib.headscale import management
+from lib.headscale import registry
+from lib.headscale.management_cli import add_headscale_management_parser, run_headscale_management_command
+from lib.headscale.private import read_private, write_private
+from lib.headscale.server import ServerPaths
+from lib.headscale.transport import SSHBinding, TransportError
 
 URL = "https://vpn.example.com"
 SECRET = "hskey-auth-" + "p" * 12 + "-" + "s" * 64
@@ -204,7 +204,7 @@ class PrivateStateTests(unittest.TestCase):
 class NativeDeliveryTests(unittest.TestCase):
     def setUp(self):
         try:
-            from lib.headscale_admin_schema import messages
+            from lib.headscale.admin_schema import messages
             self.types = messages()
         except ImportError:
             self.skipTest("Distribution protobuf required")

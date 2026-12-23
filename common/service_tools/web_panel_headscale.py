@@ -5,7 +5,7 @@ from __future__ import annotations
 import html
 
 from common.service_tools.web_panel_templates import render_document
-from lib.headscale_portal import validate_action
+from lib.headscale.portal import validate_action
 from lib.privilege_client import exchange
 
 

@@ -18,8 +18,8 @@ import time
 
 from lib.atomic_io import parse_json, read_json_file, write_json_atomic
 from lib.concurrency import resource_lock
-from lib.headscale_config import validate_headscale_url
-from lib.headscale_dns_binding import resolver_lifecycle_guard
+from lib.headscale.config import validate_headscale_url
+from lib.headscale.dns_binding import resolver_lifecycle_guard
 from lib.setup_directories import check_directory_path, directory_fd
 from lib.validation import validate_filesystem_path, validate_network_ip
 

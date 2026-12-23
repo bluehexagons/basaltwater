@@ -1,7 +1,7 @@
 # Private Headscale and DNS recovery
 
 Use independent root SSH access on the service host. The standalone adapter is
-available as `python3 -m lib.headscale_maintenance_cli` and through the root CLI
+available as `python3 -m lib.headscale.maintenance_cli` and through the root CLI
 as `basaltw headscale-maintenance`. These are local operations, with no SSH transport,
 release discovery, enrollment, automatic service stop or backup scheduler.
 See [hosting](headscale-hosting.md), [native clients](headscale-clients.md) and the
@@ -29,7 +29,7 @@ independently reviewed SHA256 digests before any upgrade. Back up:
 
 ```bash
 sudo systemctl stop headscale
-sudo python3 -m lib.headscale_maintenance_cli headscale-maintenance backup --destination /root/recovery/new-headscale-snapshot
+sudo python3 -m lib.headscale.maintenance_cli headscale-maintenance backup --destination /root/recovery/new-headscale-snapshot
 ```
 
 The new destination contains config, policy, Noise/DERP private keys, managed
@@ -44,8 +44,8 @@ Prepare `manifest.json` privately with the exact reviewed snapshot binding:
 ```
 
 ```bash
-sudo python3 -m lib.headscale_maintenance_cli headscale-maintenance validate --source /root/recovery/new-headscale-snapshot --manifest /root/recovery/manifest.json
-sudo python3 -m lib.headscale_maintenance_cli headscale-maintenance restore --source /root/recovery/new-headscale-snapshot --manifest /root/recovery/manifest.json
+sudo python3 -m lib.headscale.maintenance_cli headscale-maintenance validate --source /root/recovery/new-headscale-snapshot --manifest /root/recovery/manifest.json
+sudo python3 -m lib.headscale.maintenance_cli headscale-maintenance restore --source /root/recovery/new-headscale-snapshot --manifest /root/recovery/manifest.json
 ```
 
 Validation performs digest, binding, native-layout, SQLite integrity and staged
@@ -68,7 +68,7 @@ operator evidence, not automatic discovery or a guarantee of freshness.
 
 ```bash
 sudo systemctl stop headscale
-sudo python3 -m lib.headscale_maintenance_cli headscale-maintenance upgrade --target-package /root/recovery/target.deb --recovery-package /root/recovery/current.deb --backup /root/recovery/new-preupgrade --current-release /root/recovery/current-release.json --target-release /root/recovery/target-release.json --release-inventory /root/recovery/releases.json
+sudo python3 -m lib.headscale.maintenance_cli headscale-maintenance upgrade --target-package /root/recovery/target.deb --recovery-package /root/recovery/current.deb --backup /root/recovery/new-preupgrade --current-release /root/recovery/current-release.json --target-release /root/recovery/target-release.json --release-inventory /root/recovery/releases.json
 ```
 
 The API requires increasing patches or sequential minor upgrades on one
@@ -92,7 +92,7 @@ snapshot must fit 256 KiB. Native files use their existing safe permission modes
 
 ```bash
 sudo systemctl stop unbound
-sudo python3 -m lib.headscale_maintenance_cli headscale-maintenance unbound-backup --destination /root/recovery/new-unbound.json
+sudo python3 -m lib.headscale.maintenance_cli headscale-maintenance unbound-backup --destination /root/recovery/new-unbound.json
 ```
 
 Save the exact reviewed snapshot binding in a private `binding.json`:
@@ -105,8 +105,8 @@ For an advertised snapshot retain its actual `advertised: true` and publication
 UUID in this reviewed input. Snapshot validation requires exact equality.
 
 ```bash
-sudo python3 -m lib.headscale_maintenance_cli headscale-maintenance unbound-validate --source /root/recovery/new-unbound.json --binding /root/recovery/binding.json
-sudo python3 -m lib.headscale_maintenance_cli headscale-maintenance unbound-restore --source /root/recovery/new-unbound.json --binding /root/recovery/binding.json
+sudo python3 -m lib.headscale.maintenance_cli headscale-maintenance unbound-validate --source /root/recovery/new-unbound.json --binding /root/recovery/binding.json
+sudo python3 -m lib.headscale.maintenance_cli headscale-maintenance unbound-restore --source /root/recovery/new-unbound.json --binding /root/recovery/binding.json
 ```
 
 Validation is read-only and checks integrity, canonical managed config, records,
@@ -180,8 +180,8 @@ Review these independently rather than guessing an operation ID or copying an
 old review. Keep copies of both original evidence files outside Git.
 
 ```bash
-sudo python3 -m lib.headscale_maintenance_cli headscale-maintenance unbound-recover-fresh --review /root/recovery/fresh-review.json --dry-run
-sudo python3 -m lib.headscale_maintenance_cli headscale-maintenance unbound-recover-fresh --review /root/recovery/fresh-review.json
+sudo python3 -m lib.headscale.maintenance_cli headscale-maintenance unbound-recover-fresh --review /root/recovery/fresh-review.json --dry-run
+sudo python3 -m lib.headscale.maintenance_cli headscale-maintenance unbound-recover-fresh --review /root/recovery/fresh-review.json
 ```
 
 The command holds publication and operation exclusion, checks the exact reviewed
@@ -219,7 +219,7 @@ native identity and addresses. To recover local records onto that new identity,
 write a private unpublished `DNSBinding` document for the observed new node:
 
 ```bash
-sudo python3 -m lib.headscale_maintenance_cli headscale-maintenance unbound-restore --source /root/recovery/new-unbound.json --binding /root/recovery/binding.json --reviewed-rebind /root/recovery/new-binding.json
+sudo python3 -m lib.headscale.maintenance_cli headscale-maintenance unbound-restore --source /root/recovery/new-unbound.json --binding /root/recovery/binding.json --reviewed-rebind /root/recovery/new-binding.json
 ```
 
 Rebind requires the same network, an unadvertised current binding (or no binding

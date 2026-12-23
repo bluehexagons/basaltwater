@@ -9,8 +9,8 @@ import re
 from urllib.parse import urlsplit
 
 from lib.atomic_io import parse_json
-from lib.headscale_config import _domain
-from lib.headscale_dns_binding import DNSBinding, parse_dns_binding, read_dns_binding
+from lib.headscale.config import _domain
+from lib.headscale.dns_binding import DNSBinding, parse_dns_binding, read_dns_binding
 from lib.unbound_config import LocalRecord, parse_local_records
 
 
@@ -67,7 +67,7 @@ def inspect_records(*, expected: DNSBinding, paths=None) -> dict:
 def check_records_update(update: RecordsUpdate, *, paths, managed, binding, state) -> None:
     """Called under configure's binding lease before any transaction writes."""
     from common import unbound_steps as steps
-    from lib import headscale_client as client
+    from lib.headscale import client
 
     if (managed is None or not managed["enabled"] or binding != update.binding
             or state["LoadState"] != "loaded" or state["ActiveState"] != "active"

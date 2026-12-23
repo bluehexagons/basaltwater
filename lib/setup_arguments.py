@@ -333,7 +333,7 @@ def _web_services(args: OptionList, config: SetupConfig) -> None:
 
 def remote_arguments(config: SetupConfig) -> StrList:
     """Return the resolved options that run a setup on its target."""
-    from lib.headscale_config import headscale_args
+    from lib.headscale.config import headscale_args
     from lib.kiosk_config import validate_kiosk_settings
     from lib.maintenance_agent_config import setup_policy_args
     from lib.setup_rules.syncthing import validate_syncthing_settings
@@ -512,7 +512,7 @@ def setup_arguments(config: SetupConfig, *, include_username: bool = True) -> St
     The parts can be joined with spaces or newlines. A setup password is left
     out: enter it at the prompt or through a credential source.
     """
-    from lib.headscale_config import headscale_args
+    from lib.headscale.config import headscale_args
     from lib.kiosk_config import validate_kiosk_settings
     from lib.maintenance_agent_config import setup_policy_args
 

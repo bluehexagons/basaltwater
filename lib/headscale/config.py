@@ -130,7 +130,7 @@ def validate_headscale_settings(config: SetupConfig, *, complete: bool = False) 
                 or str(uuid.UUID(config.headscale_registration_id)) != config.headscale_registration_id):
             raise ValueError("Invalid managed server registration identity")
     if config.headscale_registration_binding is not None:
-        from lib.headscale_transport import parse_ssh_binding
+        from lib.headscale.transport import parse_ssh_binding
 
         binding = config.headscale_registration_binding
         if type(binding) is not dict or set(binding) != {"endpoint", "ssh"} or not config.headscale_registration_id:
@@ -138,7 +138,7 @@ def validate_headscale_settings(config: SetupConfig, *, complete: bool = False) 
         validate_headscale_url(binding["endpoint"])
         parse_ssh_binding(binding["ssh"])
     if config.tailscale_tags is not None:
-        from lib.headscale_admin import AdminError, approved_tags
+        from lib.headscale.admin import AdminError, approved_tags
 
         try:
             config.tailscale_tags = approved_tags(config.tailscale_tags)

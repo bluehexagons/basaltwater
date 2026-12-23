@@ -20,8 +20,8 @@ from typing import TYPE_CHECKING
 
 from lib.atomic_io import parse_json, remove_file_durable, write_bytes_atomic, write_json_atomic
 from lib.config import SetupConfig
-from lib.headscale_config import validate_headscale_settings
-from lib.headscale_dns_binding import DNSBinding, dns_binding_lease, parse_dns_binding
+from lib.headscale.config import validate_headscale_settings
+from lib.headscale.dns_binding import DNSBinding, dns_binding_lease, parse_dns_binding
 from lib.machine_state import can_manage_firewall, can_manage_system_services
 from lib.maintenance_defaults import APT_LOCK_OPTIONS
 from lib.operation_state import OperationStateError, OperationStateStore
@@ -171,7 +171,7 @@ def _preflight(config: SetupConfig) -> None:
 
 def _observe(network_url: str) -> DNSBinding:
     # Lazy import keeps parsing/rendering usable before client integration lands.
-    from lib.headscale_client import observe_client, require_private_daemon
+    from lib.headscale.client import observe_client, require_private_daemon
 
     require_private_daemon()
     identity = observe_client(network_url)

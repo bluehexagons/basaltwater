@@ -717,7 +717,7 @@ class SetupConfig:
     _loading_saved_config: InitVar[bool] = field(default=False, kw_only=True)
 
     def __post_init__(self, _loading_saved_config: bool = False) -> None:
-        from lib.headscale_config import validate_headscale_settings
+        from lib.headscale.config import validate_headscale_settings
 
         validate_headscale_settings(self)
         if self.deploy_antistatic_admin is not None:
@@ -1537,7 +1537,7 @@ class SetupConfig:
     
     @classmethod
     def from_args(cls, args: argparse.Namespace, system_type: str) -> 'SetupConfig':
-        from lib.headscale_config import headscale_from_args
+        from lib.headscale.config import headscale_from_args
         from lib.system_utils import get_current_username, get_local_timezone
         from lib.privilege_auth import auth_from_args
 

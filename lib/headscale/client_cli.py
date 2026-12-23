@@ -52,14 +52,14 @@ def add_headscale_client_parser(subparsers) -> argparse.ArgumentParser:
 
 def run_headscale_client_command(args: argparse.Namespace) -> int:
     """Dispatch to guarded native APIs, suppressing private/native diagnostics."""
-    from lib.headscale_config import validate_headscale_url
+    from lib.headscale.config import validate_headscale_url
     from lib.validation import validate_filesystem_path
 
     try:
         action = args.headscale_client_action
         if action == "reconcile-selection":
-            from lib.headscale_selection import reconcile_saved_selection
-            from lib.headscale_transport import SSHBinding
+            from lib.headscale.selection import reconcile_saved_selection
+            from lib.headscale.transport import SSHBinding
 
             reconcile_saved_selection(
                 args.host, expected_server_id=args.expected_server_id, expected_url=args.expected_url,
@@ -91,7 +91,7 @@ def run_headscale_client_command(args: argparse.Namespace) -> int:
             return 0
         if os.geteuid() != 0:
             raise ValueError("Root required")
-        from lib import headscale_client as client
+        from lib.headscale import client
 
         if action == "status":
             result = client.observe_client(url, require_running=False)

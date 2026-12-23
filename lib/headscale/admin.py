@@ -13,9 +13,9 @@ import uuid
 
 from lib.atomic_io import parse_json, remove_file_durable, write_json_atomic
 from lib.concurrency import resource_lock
-from lib.headscale_client import native
-from lib.headscale_dns_binding import dns_binding_lease
-from lib.headscale_server import REVIEWED_SHA256, ServerPaths, load_manifest, regular_bytes
+from lib.headscale.client import native
+from lib.headscale.dns_binding import dns_binding_lease
+from lib.headscale.server import REVIEWED_SHA256, ServerPaths, load_manifest, regular_bytes
 from lib.setup_directories import check_directory_path, directory_fd
 from lib.validation import validate_network_ip
 from lib.validators import validate_username
@@ -141,7 +141,7 @@ class NativeAdmin:
         self.version = manifest.version
 
     def rpc(self, method: str, **fields):
-        from lib.headscale_admin_schema import messages
+        from lib.headscale.admin_schema import messages
         try:
             import grpc
             types = messages()
@@ -390,7 +390,7 @@ def reconcile_machine_key(expected_key_ids: list[str], expected_node_ids: list[s
             remove_file_durable(str(admin.paths.private / "keys" / name))
             # The separate private SSH delivery claim never permits key replay.
             # Reconciliation clears it only for this exact issuance intent.
-            from lib.headscale_private import read_private
+            from lib.headscale.private import read_private
 
             claim_path = str(admin.paths.private / "key-delivery.json")
             claim = read_private(claim_path)

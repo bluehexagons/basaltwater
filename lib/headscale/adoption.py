@@ -20,9 +20,9 @@ import tempfile
 
 from lib.atomic_io import fsync_tree, parse_json, rename_path_durable, write_bytes_atomic, write_json_atomic
 from lib.config import SetupConfig
-from lib.headscale_backup import snapshot_files, validate_backup
-from lib.headscale_private import read_private
-from lib.headscale_server import (
+from lib.headscale.backup import snapshot_files, validate_backup
+from lib.headscale.private import read_private
+from lib.headscale.server import (
     REVIEWED_SHA256, SUPPORTED_ARCHITECTURES, Release, ServerManifest, ServerPaths, configtest, installed_version,
     manifest_for, preflight, private_directory, regular_bytes, render_config, render_nginx,
     require_capabilities, stopped, verify_package,
@@ -35,7 +35,7 @@ from lib.validation import validate_filesystem_path
 
 def parse_adoption_settings(value: object) -> SetupConfig:
     """Accept only explicit hosting inputs, without native calls or discovery."""
-    from lib.headscale_config import validate_headscale_settings
+    from lib.headscale.config import validate_headscale_settings
 
     if (type(value) is not dict or set(value) != {
             "version", "headscale_domain", "headscale_base_domain",

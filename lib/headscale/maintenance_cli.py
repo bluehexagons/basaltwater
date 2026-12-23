@@ -95,12 +95,12 @@ def _write_inspection(path: Path, value: dict) -> None:
 def run_headscale_maintenance_command(args: argparse.Namespace) -> int:
     """Dry run validates inputs only; never calls native validation or locks."""
     try:
-        from lib import headscale_backup as hs
-        from lib import headscale_adoption as adoption
+        from lib.headscale import backup as hs
+        from lib.headscale import adoption
         from lib import unbound_backup as ub
         from lib import unbound_records as ur
-        from lib.headscale_dns_binding import parse_dns_binding
-        from lib.headscale_server import Release, ServerManifest
+        from lib.headscale.dns_binding import parse_dns_binding
+        from lib.headscale.server import Release, ServerManifest
 
         action = args.headscale_maintenance_action
         if action not in {"backup", "validate", "restore", "upgrade", "unbound-backup",

@@ -12,11 +12,11 @@ from datetime import datetime, timezone
 if __name__ == "__main__" and not __package__:
     sys.path.insert(0, "/opt/basaltwater")
 
-from lib import headscale_admin as admin
+from lib.headscale import admin
 from lib.atomic_io import parse_json, remove_file_durable
 from lib.concurrency import resource_lock
-from lib.headscale_config import validate_headscale_url
-from lib.headscale_private import read_private, write_private
+from lib.headscale.config import validate_headscale_url
+from lib.headscale.private import read_private, write_private
 
 
 def _intent(adapter, key_id: str) -> dict:

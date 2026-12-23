@@ -38,7 +38,7 @@ lifetime used by authorized machine controllers. The page issues no machine
 keys. Revoking a bootstrap key does not establish removal of an enrolled node;
 verify native node revocation against its connected client.
 
-Integration uses the lazy `lib.headscale_admin.execute_admin_action(action,
+Integration uses the lazy `lib.headscale.admin.execute_admin_action(action,
 parameters, expected_endpoint=reviewed_endpoint)` adapter. Fixed actions are
 users_list, users_create, users_delete, nodes_list, register, node_expire and
 node_delete. Native errors and mutation

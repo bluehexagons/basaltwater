@@ -19,12 +19,12 @@ import unittest
 from unittest.mock import Mock, patch
 
 from common.service_tools import headscale_dns_authority as authority, headscale_dns_control as control
-from lib import headscale_dns_orchestration as flow
-from lib.headscale_dns_binding import DNSBinding
-from lib.headscale_management import ManagementBinding
-from lib.headscale_management_cli import add_headscale_management_parser, run_headscale_management_command
-from lib.headscale_private import read_private, write_private
-from lib.headscale_transport import SSHBinding, TransportError
+from lib.headscale import dns_orchestration as flow
+from lib.headscale.dns_binding import DNSBinding
+from lib.headscale.management import ManagementBinding
+from lib.headscale.management_cli import add_headscale_management_parser, run_headscale_management_command
+from lib.headscale.private import read_private, write_private
+from lib.headscale.transport import SSHBinding, TransportError
 
 URL = 'https://vpn.example.com'
 KEY = 'ssh-ed25519 ' + base64.b64encode(struct.pack('>I', 11) + b'ssh-ed25519' + struct.pack('>I', 32) + b'x' * 32).decode()
@@ -223,7 +223,7 @@ class FlowTests(unittest.TestCase):
 
 class AuthorityTests(unittest.TestCase):
     def test_settled_confirmation_checks_native_peer_without_reactivation(self):
-        from lib import headscale_dns_publish as publication
+        from lib.headscale import dns_publish as publication
 
         admin = SimpleNamespace(endpoint=URL, paths=SimpleNamespace(private=Path('/private/control')))
         parameters = {'resolver': PUBLISHED.to_dict(), 'peer': PEER.to_dict(),
@@ -277,7 +277,7 @@ class AuthorityTests(unittest.TestCase):
 
     def test_peer_observation_requires_owned_private_native_identity(self):
         from common import unbound_steps
-        from lib import headscale_client as client
+        from lib.headscale import client
         ownership = {'phase': 'enrolled', 'node_id': PEER.node_id}
         with patch.object(client, 'client_lock', side_effect=lambda: nullcontext()), \
                 patch.object(client, 'reject_control_host'), patch.object(client, 'owned', return_value=ownership), \

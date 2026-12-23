@@ -16,8 +16,8 @@ from common.unbound_steps import (
     _private_directory, _same_identity, _stock_fragments, _write, _write_fragment,
 )
 from lib.atomic_io import parse_json, remove_file_durable, write_bytes_atomic, write_json_atomic
-from lib.headscale_dns_binding import DNSBinding, dns_binding_lease, parse_dns_binding
-from lib.headscale_server import require_capabilities
+from lib.headscale.dns_binding import DNSBinding, dns_binding_lease, parse_dns_binding
+from lib.headscale.server import require_capabilities
 from lib.operation_state import OperationStateStore
 from lib.remote_utils import run
 from lib.unit_transaction import inspect_unit_state

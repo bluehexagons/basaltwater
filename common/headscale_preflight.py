@@ -9,7 +9,7 @@ import stat
 
 from lib.apt_sources import get_debian_codename
 from lib.config import SetupConfig
-from lib.headscale_config import validate_headscale_settings, validate_ingress
+from lib.headscale.config import validate_headscale_settings, validate_ingress
 from lib.machine_state import can_manage_firewall, can_manage_system_services
 from lib.remote_utils import get_os_id, is_dry_run, run
 

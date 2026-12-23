@@ -12,7 +12,7 @@ from unittest.mock import patch
 from lib.arg_parser import create_setup_argument_parser
 from lib.cache import load_setup_command, merge_setup_configs, save_setup_command
 from lib.config import SetupConfig
-from lib.headscale_config import SUPPORTED_PROFILES, validate_headscale_url
+from lib.headscale.config import SUPPORTED_PROFILES, validate_headscale_url
 
 
 class TestHeadscaleConfig(unittest.TestCase):
@@ -100,7 +100,7 @@ class TestHeadscaleConfig(unittest.TestCase):
                          ["preflight_onboarding", "install_nginx", "install_certbot", "configure_headscale_onboarding"])
 
     def test_onboarding_complete_validation_and_hosted_endpoint_binding(self):
-        from lib.headscale_config import validate_headscale_settings
+        from lib.headscale.config import validate_headscale_settings
 
         for changes in (
             {"headscale_onboarding_control_url": "https://vpn.example.net"},

@@ -19,10 +19,10 @@ def add_headscale_dns_parser(subparsers) -> argparse.ArgumentParser:
 
 def run_headscale_dns_command(args: argparse.Namespace) -> int:
     from lib.atomic_io import parse_json
-    from lib.headscale_dns_binding import parse_dns_binding
-    from lib.headscale_dns_peer import DNSRemote
-    from lib.headscale_dns_publish import inspect_dns, publish_dns, reconcile_dns, withdraw_dns
-    from lib.headscale_server import regular_bytes
+    from lib.headscale.dns_binding import parse_dns_binding
+    from lib.headscale.dns_peer import DNSRemote
+    from lib.headscale.dns_publish import inspect_dns, publish_dns, reconcile_dns, withdraw_dns
+    from lib.headscale.server import regular_bytes
 
     try:
         if os.geteuid() != 0:

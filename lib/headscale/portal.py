@@ -22,7 +22,7 @@ FIELDS = {"users_create": {"name"}, "users_delete": {"id"}, "register": {"user",
 
 def managed_installed() -> bool:
     """Root installer observation; never widen access to the private manifest."""
-    from lib.headscale_server import ServerPaths, load_manifest
+    from lib.headscale.server import ServerPaths, load_manifest
 
     try:
         return (os.geteuid() == 0 and load_manifest(ServerPaths()) is not None and os.path.isfile(BINARY)
@@ -65,7 +65,7 @@ def validate_action(parameters: object) -> dict:
 def review_endpoint() -> str:
     """Observe the trusted running endpoint for a durable approval binding."""
     try:
-        from lib.headscale_admin import NativeAdmin
+        from lib.headscale.admin import NativeAdmin
 
         adapter = NativeAdmin()
         adapter.verify()
@@ -77,7 +77,7 @@ def review_endpoint() -> str:
 def native(action: str, parameters: dict, *, expected_endpoint: str | None = None) -> dict:
     """Lazy integration contract; no subprocess argv or native error text escapes."""
     try:
-        from lib.headscale_admin import execute_admin_action
+        from lib.headscale.admin import execute_admin_action
 
         options = {} if expected_endpoint is None else {"expected_endpoint": expected_endpoint}
         result = execute_admin_action(action, parameters, **options)

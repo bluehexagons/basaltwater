@@ -11,7 +11,7 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from lib import headscale_transport as transport
+from lib.headscale import transport
 
 
 class PipeProcess:

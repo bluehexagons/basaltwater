@@ -11,8 +11,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from lib.headscale_dns_binding import DNSBinding
-from lib.headscale_dns_cli import add_headscale_dns_parser, run_headscale_dns_command
+from lib.headscale.dns_binding import DNSBinding
+from lib.headscale.dns_cli import add_headscale_dns_parser, run_headscale_dns_command
 
 
 class DNSCLITests(unittest.TestCase):
@@ -22,7 +22,7 @@ class DNSCLITests(unittest.TestCase):
         return parser.parse_args(["headscale-dns", *args])
 
     def test_inspect_dry_run_does_not_observe_or_lock(self):
-        with patch("os.geteuid", return_value=0), patch("lib.headscale_dns_publish.inspect_dns") as inspect, \
+        with patch("os.geteuid", return_value=0), patch("lib.headscale.dns_publish.inspect_dns") as inspect, \
                 redirect_stdout(io.StringIO()):
             self.assertEqual(0, run_headscale_dns_command(self.parse(["inspect", "--dry-run"])))
             inspect.assert_not_called()
@@ -39,13 +39,13 @@ class DNSCLITests(unittest.TestCase):
             path.chmod(0o600)
             args = self.parse(["publish", "--input", str(path), "--dry-run"])
             with patch("os.geteuid", return_value=0), \
-                    patch("lib.headscale_dns_peer.DNSRemote.validate_files"), \
-                    patch("lib.headscale_dns_publish.NativeAdmin") as native, \
+                    patch("lib.headscale.dns_peer.DNSRemote.validate_files"), \
+                    patch("lib.headscale.dns_publish.NativeAdmin") as native, \
                     redirect_stdout(io.StringIO()):
-                with patch("lib.headscale_server.regular_bytes", return_value=path.read_bytes()):
+                with patch("lib.headscale.server.regular_bytes", return_value=path.read_bytes()):
                     self.assertEqual(0, run_headscale_dns_command(args))
                     native.assert_not_called()
                     payload["health"] = True
                     path.write_text(json.dumps(payload))
-                with patch("lib.headscale_server.regular_bytes", return_value=path.read_bytes()), redirect_stderr(io.StringIO()):
+                with patch("lib.headscale.server.regular_bytes", return_value=path.read_bytes()), redirect_stderr(io.StringIO()):
                     self.assertEqual(1, run_headscale_dns_command(args))

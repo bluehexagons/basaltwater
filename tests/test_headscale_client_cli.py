@@ -12,7 +12,7 @@ import unittest
 from unittest.mock import patch
 
 import basaltwater
-from lib import headscale_client as client
+from lib.headscale import client
 from lib.concurrency import ResourceBusyError, ResourceLockSafetyError
 from tests.test_headscale_client import observed, URL, OTHER
 from tests import test_headscale_selection as selection_tests
@@ -31,7 +31,7 @@ class LocalCliTests(unittest.TestCase):
         self.stack.enter_context(patch.object(client, "client_lock", side_effect=nullcontext))
         self.stack.enter_context(patch.object(client, "resolver_lifecycle_guard", side_effect=nullcontext))
         self.stack.enter_context(patch.object(client, "require_private_daemon"))
-        self.stack.enter_context(patch("lib.headscale_client_cli.os", SimpleNamespace(geteuid=lambda: 0, isatty=lambda fd: True)))
+        self.stack.enter_context(patch("lib.headscale.client_cli.os", SimpleNamespace(geteuid=lambda: 0, isatty=lambda fd: True)))
         self.output = io.StringIO()
         self.stack.enter_context(redirect_stdout(self.output))
         self.stack.enter_context(redirect_stderr(self.output))
@@ -83,7 +83,7 @@ class LocalCliTests(unittest.TestCase):
         self.assertNotIn("synthetic-private-key", self.output.getvalue())
 
     def test_personal_requires_all_private_terminal_descriptors(self):
-        with patch("lib.headscale_client_cli.os", SimpleNamespace(geteuid=lambda: 0, isatty=lambda fd: fd != 0)), \
+        with patch("lib.headscale.client_cli.os", SimpleNamespace(geteuid=lambda: 0, isatty=lambda fd: fd != 0)), \
                 patch.object(client, "enroll_client") as enroll:
             self.assertEqual(1, self.invoke("enroll-personal"))
             enroll.assert_not_called()
@@ -156,10 +156,10 @@ class LocalCliTests(unittest.TestCase):
     def test_root_admin_dispatch_and_lock_diagnostics(self):
         for error in (ResourceBusyError, ResourceLockSafetyError):
             with patch("sys.argv", ["basaltw", "headscale-admin", "nodes-list"]), \
-                    patch("lib.headscale_admin.execute_admin_action", side_effect=error("private")):
+                    patch("lib.headscale.admin.execute_admin_action", side_effect=error("private")):
                 self.assertEqual(1, basaltwater.main())
         with patch("sys.argv", ["basaltw", "headscale-admin", "nodes-list", "--dry-run"]), \
-                patch("lib.headscale_admin.execute_admin_action", side_effect=AssertionError("native")):
+                patch("lib.headscale.admin.execute_admin_action", side_effect=AssertionError("native")):
             self.assertEqual(0, basaltwater.main())
 
 

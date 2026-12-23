@@ -7,7 +7,7 @@ import hashlib
 import ipaddress
 import json
 
-from lib.headscale_dns_binding import DNSBinding, parse_dns_binding
+from lib.headscale.dns_binding import DNSBinding, parse_dns_binding
 from lib.validation import validate_network_ip
 from lib.validators import validate_host
 

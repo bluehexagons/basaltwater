@@ -13,7 +13,7 @@ import uuid
 
 from lib.atomic_io import read_json_file, remove_file_durable, write_json_atomic
 from lib.concurrency import resource_lock
-from lib.headscale_config import validate_headscale_url
+from lib.headscale.config import validate_headscale_url
 from lib.setup_directories import check_directory_path, directory_fd
 from lib.state_read import StateReadError
 from lib.validation import validate_filesystem_path, validate_network_ip

@@ -12,11 +12,11 @@ from unittest.mock import patch
 import sys
 
 from lib.config import SetupConfig
-from lib.headscale_config import merge_headscale_settings
-from lib.headscale_management import ManagementBinding
-from lib.headscale_registry import HeadscaleServer, list_servers, mutate_servers
-from lib.headscale_setup import preflight_setup, run_setup
-from lib.headscale_transport import SSHBinding
+from lib.headscale.config import merge_headscale_settings
+from lib.headscale.management import ManagementBinding
+from lib.headscale.registry import HeadscaleServer, list_servers, mutate_servers
+from lib.headscale.setup import preflight_setup, run_setup
+from lib.headscale.transport import SSHBinding
 from lib.setup_common import run_remote_setup
 
 
@@ -37,13 +37,13 @@ class SetupTests(unittest.TestCase):
         self.stack = ExitStack()
         self.addCleanup(self.stack.close)
         self.stack.enter_context(redirect_stdout(io.StringIO()))
-        self.credentials = self.stack.enter_context(patch("lib.headscale_setup._credentials"))
-        self.resolve = self.stack.enter_context(patch("lib.headscale_setup.resolve_management", return_value=self.authority))
-        self.journal = self.stack.enter_context(patch("lib.headscale_setup.inspect_enrollment", return_value=None))
+        self.credentials = self.stack.enter_context(patch("lib.headscale.setup._credentials"))
+        self.resolve = self.stack.enter_context(patch("lib.headscale.setup.resolve_management", return_value=self.authority))
+        self.journal = self.stack.enter_context(patch("lib.headscale.setup.inspect_enrollment", return_value=None))
         self.events = []
-        self.enroll = self.stack.enter_context(patch("lib.headscale_setup.enroll_machine",
+        self.enroll = self.stack.enter_context(patch("lib.headscale.setup.enroll_machine",
             side_effect=lambda *a, **k: self.events.append("enroll")))
-        self.bind = self.stack.enter_context(patch("lib.headscale_setup.bind_management"))
+        self.bind = self.stack.enter_context(patch("lib.headscale.setup.bind_management"))
 
     def prepare(self, config, **kwargs):
         self.assertEqual(kwargs, {"client_preparation": True})
@@ -240,7 +240,7 @@ class SetupTests(unittest.TestCase):
                 client.assert_not_called()
 
     def test_enrolled_rerun_reobserves_without_issuing_key(self):
-        from lib import headscale_management as management
+        from lib.headscale import management
 
         identity = {"node_id": "7", "addresses": ["100.64.0.7"], "login_server": self.server.url,
                     "tags": ["tag:dns"], "online": True, "hostname": "worker"}
@@ -283,9 +283,9 @@ class SetupTests(unittest.TestCase):
             replace(self.config, tailscale_server=None, tailscale_server_id=None)
 
     def test_reconciled_enrollment_accepts_corrected_tags_before_native_inspection(self):
-        from lib.headscale_management import inspect_enrollment
-        from lib.headscale_private import write_private
-        from lib.headscale_setup import target_binding
+        from lib.headscale.management import inspect_enrollment
+        from lib.headscale.private import write_private
+        from lib.headscale.setup import target_binding
 
         journal = {"schema": 1, "attempt": "00000000-0000-4000-8000-000000000001",
                    "server_id": self.server.id, "endpoint": self.server.url,

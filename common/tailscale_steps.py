@@ -10,10 +10,10 @@ import stat
 import tempfile
 from typing import TYPE_CHECKING
 
-from lib import headscale_client as client
+from lib.headscale import client
 from lib.apt_sources import get_debian_codename
 from lib.atomic_io import write_bytes_atomic, write_text_atomic
-from lib.headscale_config import validate_headscale_settings, validate_headscale_url
+from lib.headscale.config import validate_headscale_settings, validate_headscale_url
 from lib.machine_state import can_manage_firewall, can_manage_system_services
 from lib.maintenance_defaults import APT_LOCK_OPTIONS, APT_UPDATE_OPTIONS
 from lib.remote_utils import is_dry_run, missing_packages, run

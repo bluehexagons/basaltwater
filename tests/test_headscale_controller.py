@@ -13,7 +13,7 @@ from unittest.mock import patch
 import basaltwater
 from lib.config import SetupConfig
 from lib.concurrency import ResourceBusyError, ResourceLockSafetyError
-from lib.headscale_registry import HeadscaleServer, mutate_servers
+from lib.headscale.registry import HeadscaleServer, mutate_servers
 
 
 class ControllerTests(unittest.TestCase):
@@ -164,9 +164,9 @@ class ControllerTests(unittest.TestCase):
     def test_automatic_dry_run_precedes_runtime_builder_and_provider_work(self):
         self.cached.tailscale_tags = ["tag:service"]
         flags = ("--dry-run", "--key", "/private/root_key")
-        with patch("lib.headscale_setup.resolve_management") as authority, \
-                patch("lib.headscale_setup.inspect_enrollment", return_value=None), \
-                patch("lib.headscale_setup._credentials", side_effect=AssertionError("credentials")), \
+        with patch("lib.headscale.setup.resolve_management") as authority, \
+                patch("lib.headscale.setup.inspect_enrollment", return_value=None), \
+                patch("lib.headscale.setup._credentials", side_effect=AssertionError("credentials")), \
                 patch("basaltwater.prepare_validated_runtime_config", side_effect=AssertionError("runtime")):
             authority.return_value.endpoint = self.server.url
             self.assertEqual(0, self.run_command("setup", *flags))
@@ -185,7 +185,7 @@ class ControllerTests(unittest.TestCase):
         self.assert_no_mutations()
 
     def test_disable_hosted_control_keeps_onboarding_endpoint_and_reaches_target(self):
-        from lib.headscale_onboarding import resolve_control_url
+        from lib.headscale.onboarding import resolve_control_url
 
         self.load.return_value = SetupConfig(host=self.cached.host, username="agent", system_type="server_lite",
             headscale=True, headscale_domain="control.example.com", headscale_base_domain="mesh.example.net",
@@ -213,7 +213,7 @@ class ControllerTests(unittest.TestCase):
     def test_automatic_requested_restart_failure_is_saved_as_failure(self):
         self.cached.tailscale_tags = ["tag:service"]
         self.remote.side_effect = lambda config, *, after_setup: after_setup(config)
-        with patch("lib.headscale_setup.preflight_setup"), \
+        with patch("lib.headscale.setup.preflight_setup"), \
                 patch("basaltwater.restart_after_setup", return_value=8) as restart:
             self.assertEqual(1, self.run_command("setup", "--restart-if-needed"))
         restart.assert_called_once()
@@ -222,7 +222,7 @@ class ControllerTests(unittest.TestCase):
     def test_automatic_final_failure_is_saved_and_never_requests_restart(self):
         self.cached.tailscale_tags = ["tag:service"]
         self.remote.return_value = 9
-        with patch("lib.headscale_setup.preflight_setup"), \
+        with patch("lib.headscale.setup.preflight_setup"), \
                 patch("basaltwater.restart_after_setup") as restart:
             self.assertEqual(1, self.run_command("setup", "--restart-if-needed"))
         restart.assert_not_called()
@@ -237,10 +237,10 @@ class ControllerTests(unittest.TestCase):
         args.container_memory = "1G"
         args.container_storage = [["root", "local-lvm", "8G"]]
         with patch("basaltwater.prepare_validated_runtime_config", side_effect=lambda config, **_: config), \
-                patch("lib.headscale_setup.preflight_setup", side_effect=ValueError("authority")):
+                patch("lib.headscale.setup.preflight_setup", side_effect=ValueError("authority")):
             self.assertEqual(1, basaltwater.run_setup_command(args))
         self.provision.assert_not_called()
         with patch("basaltwater.prepare_validated_runtime_config", side_effect=lambda config, **_: config), \
-                patch("lib.headscale_setup.preflight_setup"):
+                patch("lib.headscale.setup.preflight_setup"):
             self.assertEqual(0, basaltwater.run_setup_command(args))
         self.provision.assert_called_once()

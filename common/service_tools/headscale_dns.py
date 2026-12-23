@@ -15,8 +15,8 @@ if __name__ == "__main__" and not __package__:
 
 def publication_scope(endpoint: str, node_id: str, role: str) -> str:
     """Encode root-authorized identity as one shell-safe forced-command argument."""
-    from lib.headscale_admin import identifier
-    from lib.headscale_config import validate_headscale_url
+    from lib.headscale.admin import identifier
+    from lib.headscale.config import validate_headscale_url
 
     if endpoint != validate_headscale_url(endpoint) or role not in {"resolver", "peer"}:
         raise ValueError("Invalid publication authority")
@@ -37,7 +37,7 @@ def _read_scope(scope: str | None) -> tuple[str, str, str]:
 
 
 def _owned_client(binding) -> None:
-    from lib.headscale_client import owned
+    from lib.headscale.client import owned
 
     ownership = owned(binding.network_url)
     if ownership["phase"] != "enrolled" or ownership["node_id"] != binding.node_id:
@@ -46,9 +46,9 @@ def _owned_client(binding) -> None:
 
 def execute_request(payload: bytes, *, scope: str | None = None) -> dict:
     from lib.atomic_io import parse_json
-    from lib.headscale_admin import identifier
-    from lib.headscale_client import client_lock
-    from lib.headscale_dns_binding import parse_dns_binding
+    from lib.headscale.admin import identifier
+    from lib.headscale.client import client_lock
+    from lib.headscale.dns_binding import parse_dns_binding
 
     try:
         if os.geteuid() != 0 or len(payload) > 16384:
@@ -80,9 +80,9 @@ def _execute_locked(action: str, p: dict, binding) -> dict:
         UnboundPaths, _manifest, _observe, _same_identity, _stock_fragments,
         _unit_configuration, verify_resolver,
     )
-    from lib.headscale_admin import identifier
-    from lib.headscale_client import native, reject_control_host
-    from lib.headscale_dns_binding import dns_binding_lease, parse_dns_binding
+    from lib.headscale.admin import identifier
+    from lib.headscale.client import native, reject_control_host
+    from lib.headscale.dns_binding import dns_binding_lease, parse_dns_binding
 
     # Client lifecycle always precedes the resolver binding lease. Inspection
     # and exact release remain available without a live/enrolled client.
@@ -144,7 +144,7 @@ def _execute_locked(action: str, p: dict, binding) -> dict:
 def _wait_effective_dns(binding, effective: str) -> None:
     """Observe propagation without repeating activation or accepting a fallback."""
     from lib.atomic_io import parse_json
-    from lib.headscale_client import native
+    from lib.headscale.client import native
 
     deadline = time.monotonic() + 10
     while True:
@@ -174,7 +174,7 @@ def _wait_effective_dns(binding, effective: str) -> None:
 
 
 def _owned_node(paths, binding, manifest, observe, same, stocks, unit, verify) -> None:
-    from lib.headscale_dns_binding import parse_dns_binding
+    from lib.headscale.dns_binding import parse_dns_binding
 
     if os.path.lexists(paths.operation) or os.path.lexists(paths.backup):
         raise ValueError("Reconcile unfinished resolver recovery before DNS publication")

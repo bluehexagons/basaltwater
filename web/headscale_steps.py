@@ -10,8 +10,8 @@ import tempfile
 
 from lib.atomic_io import write_bytes_atomic, write_json_atomic
 from lib.config import SetupConfig
-from lib.headscale_config import validate_headscale_settings
-from lib.headscale_server import (
+from lib.headscale.config import validate_headscale_settings
+from lib.headscale.server import (
     INSTALL_VERSION, REVIEWED_SHA256, Release, ServerPaths, configtest, health, install_deb,
     load_manifest, manifest_for, preflight, private_directory, publish_config,
     regular_bytes, render_config, render_nginx, require_capabilities,

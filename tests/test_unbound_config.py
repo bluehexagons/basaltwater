@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import replace
 import unittest
 
-from lib.headscale_dns_binding import DNSBinding
+from lib.headscale.dns_binding import DNSBinding
 from lib.unbound_config import HEALTH_NAME, LocalRecord, health_identity, parse_local_records, records_document, render_unbound
 
 

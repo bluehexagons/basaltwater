@@ -12,9 +12,9 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from lib import headscale_adoption as adoption
-from lib import headscale_backup as backup
-from lib import headscale_server as server
+from lib.headscale import adoption
+from lib.headscale import backup
+from lib.headscale import server
 from lib.atomic_io import write_json_atomic
 from tests.test_headscale_server import configuration, fixture_paths
 from web import headscale_steps as steps

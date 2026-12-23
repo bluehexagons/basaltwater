@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import os
 
-from lib.headscale_transport import SSHBinding, _credential, exchange
+from lib.headscale.transport import SSHBinding, _credential, exchange
 
 
 @dataclass(frozen=True)
