@@ -5,7 +5,8 @@
 `--blender` installs the newest stable release from
 [blender.org](https://download.blender.org/release/) on Debian 12 and 13. It
 works on desktops and headless hosts, and needs x86_64. Blender publishes no
-Linux ARM build, so setup stops on other machines before changing anything.
+Linux ARM build, so setup checks this first and stops on other machines before
+it changes anything. Pass `--no-blender` there if a saved setup includes it.
 
 ```bash
 basaltw setup agent_code_vm 10.0.0.25 agent --blender --lan-access --codex
@@ -40,8 +41,8 @@ Upgrade every host that shares `.blend` files. Blender 5 saves a format that
 
 Setup keeps Debian's package if you also select it with `--apt-install blender`
 or another package needs it. `/usr/local/bin/blender` still runs the new release.
-Setup stops if you installed your own `/usr/local/bin/blender`. Move that file,
-then rerun.
+Setup also stops at that first check if you installed your own
+`/usr/local/bin/blender`. Move that file, then rerun.
 
 ## Updates
 

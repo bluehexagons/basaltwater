@@ -247,6 +247,13 @@ def _remove_debian_blender(config: SetupConfig) -> None:
         print(f"  ⚠ Debian's older Blender package is still installed. {BLENDER_BINARY_LINK} runs the new release.")
 
 
+def preflight_blender(config: SetupConfig) -> None:
+    """Refuse an unsupported machine or command before setup changes anything."""
+    del config
+    _require_supported_platform()
+    _require_available_command()
+
+
 def install_blender(config: SetupConfig) -> None:
     """Install the newest official Blender for graphical and headless use."""
     if is_dry_run():

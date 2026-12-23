@@ -32,6 +32,7 @@ from .apps_steps import (
 from .blender_steps import (
     configure_auto_update_blender,
     install_blender,
+    preflight_blender,
 )
 
 __all__ = [
@@ -51,5 +52,6 @@ __all__ = [
     'install_editor',
     'install_blender',
     'configure_auto_update_blender',
+    'preflight_blender',
     'install_media_apps',
 ]

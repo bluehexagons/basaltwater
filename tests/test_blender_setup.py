@@ -18,6 +18,7 @@ from unittest.mock import patch
 from common.service_tools import auto_update_blender
 from desktop import blender_steps
 from lib.config import SetupConfig
+from plugins.common import extend_package_steps
 
 
 def _listing(*names: str) -> str:
@@ -218,13 +219,24 @@ class BlenderReleaseTests(unittest.TestCase):
         with patch.object(blender_steps.platform, "machine", return_value="aarch64"):
             with self.assertRaisesRegex(RuntimeError, "x86_64 only"):
                 self.update()
-            with self.assertRaisesRegex(RuntimeError, "x86_64 only"):
-                blender_steps.install_blender(_config())
+            for step in (blender_steps.preflight_blender, blender_steps.install_blender):
+                with self.assertRaisesRegex(RuntimeError, "x86_64 only"):
+                    step(_config())
         with patch.object(blender_steps.os, "geteuid", return_value=1000), \
                 self.assertRaisesRegex(RuntimeError, "requires root"):
             self.update()
         self.assertFalse(self.root.exists())
         self.run.assert_not_called()
+
+
+class BlenderPlanTests(unittest.TestCase):
+    def test_support_is_checked_before_any_other_step(self) -> None:
+        steps = [("Updating packages", lambda config: None)]
+        extend_package_steps(_config(), steps)
+        names = [name for name, _function in steps]
+        self.assertIs(steps[0][1], blender_steps.preflight_blender)
+        self.assertEqual(names[1], "Updating packages")
+        self.assertLess(names.index("Installing Blender (latest stable)"), names.index("Configuring Blender auto-update"))
 
 
 class BlenderSetupTests(unittest.TestCase):
