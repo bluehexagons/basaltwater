@@ -482,7 +482,7 @@ def print_setup_summary(config: SetupConfig, description: Optional[str] = None) 
     if config.install_gaming:
         print("Gaming bundle: Yes (native CachyOS packages)")
     if config.install_blender:
-        source = "native CachyOS package" if config.system_type == "agent_cachyos" else "Debian APT package"
+        source = "native CachyOS package" if config.system_type == "agent_cachyos" else "latest official release"
         print(f"Blender: Yes ({source})")
     if config.install_musescore:
         source = "native CachyOS package" if config.system_type == "agent_cachyos" else "Debian APT package"

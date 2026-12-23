@@ -33,13 +33,14 @@ GPU clocks, temperatures and competing-process snapshots. Profile holds use
 `powerprofilesctl launch` for the command's lifetime; project performance and
 rendering acceptance remain project-owned.
 
-Blender is optional on Debian agent hosts: setup `--blender` selects the
-configured Debian release's APT package, including on headless `agent_vm`.
-Normal host package maintenance owns its updates. Check `blender --version`
+Blender is optional on Debian agent hosts: setup `--blender` installs the
+latest official release, including on headless `agent_vm`. The weekly
+`auto-update-blender.timer` updates it. Check `blender --version`
 and use the manifest's background-render recipe for repeatable scene output;
 installation does not establish GPU or interactive desktop readiness. Native
 editing uses the shared desktop skill when that capability is installed.
-See [desktop software support and flags](https://github.com/bluehexagons/basaltwater/blob/main/docs/workstations/workstation-profiles-and-software.md#desktop-software-support-and-flags)
+See [desktop software support and flags](https://github.com/bluehexagons/basaltwater/blob/main/docs/workstations/workstation-profiles-and-software.md#desktop-software-support-and-flags),
+[updates and rollback](https://github.com/bluehexagons/basaltwater/blob/main/docs/workstations/blender.md)
 and [Blender workflows](https://github.com/bluehexagons/basaltwater/blob/main/docs/workstations/desktop-development.md#blender).
 
 For image evidence, `basaltw agent visuals compare BEFORE.png AFTER.png --json`

@@ -124,6 +124,7 @@ TEST_SUITE_PATTERNS: dict[str, tuple[str, ...]] = {
     ),
     "desktop": (
         "tests/test_accessibility_recording.py",
+        "tests/test_blender_setup.py",
         "tests/test_browser_steps.py",
         "tests/test_development_tool_bundles.py",
         "tests/test_desktop_accessibility.py",

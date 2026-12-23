@@ -30,29 +30,21 @@ making targeted edits in the native application and verifying saved or exported
 results autonomously. Human handoff is optional and applies when requested.
 
 Select `--blender` in a Debian workstation or standard server setup, including
-`agent_vm` for headless use. It installs Debian's APT `blender` package for the
-configured release and follows normal host package updates. CachyOS's
-`agent_cachyos` profile uses its native package with the same flag. See the
+`agent_vm` for headless use. It installs the [latest official release](blender.md)
+and updates it weekly. CachyOS's `agent_cachyos` profile uses its native package
+with the same flag. See the
 [desktop software support table](workstations.md#desktop-software-support-and-flags)
 for other applications, flags and desktop access choices. Check
 `blender --version` before using version-specific scene APIs or add-ons.
 
-Debian setup also installs `python3-numpy`, which Blender's bundled glTF
-import/export add-on needs but Debian Blender may not declare as a dependency.
-Setup reruns repair a missing NumPy package even when Blender is already installed.
-On an existing VM, an administrator can run `apt-get install python3-numpy`
-without rerunning desktop setup or ending the shared session. Verify an actual
-export and import; a render check does not exercise this dependency.
+The official release bundles its own Python, NumPy and Draco library, so glTF
+import, export and `KHR_draco_mesh_compression` work without extra packages.
+Verify an actual export and import; a render check does not exercise them. Keep
+a project's compression requirement, and check the consuming application too.
 
-Debian Blender can report `Draco mesh compression is not available` with an
-`ERROR` prefix while successfully exporting an uncompressed glTF/GLB. The
-optional Blender Draco backend is unavailable on the tested Debian installation;
-ordinary exports work with `export_draco_mesh_compression_enable=False` (the
-default). Check operator completion, the output file and a fresh import instead
-of treating that line alone as export failure. Assets requiring
-`KHR_draco_mesh_compression` need a separately qualified compatible backend;
-do not silently remove a project's compression requirement or substitute an
-unrelated Draco library. Keep Debian's Blender package for ordinary asset work.
+Blender 5 saves files that Blender 4.3 and earlier cannot open. Agree on a
+version before saving shared assets, and keep the original until everyone who
+needs the file can read it.
 
 ### Model touch-ups on the shared desktop
 
@@ -98,8 +90,7 @@ VM. The background CPU smoke check below supplies additional rendering evidence.
 Treat import, touch-up and export of these formats as core autonomous workflows.
 Keep a `.blend` working copy and choose the deliverable format required by the
 project. Test actual textured assets; neither installation nor the CPU rendering
-smoke check qualifies import/export. Debian's bundled glTF add-on uses NumPy;
-its OBJ importer/exporter is built in.
+smoke check qualifies import/export.
 
 For glTF, distinguish binary `.glb` from separate `.gltf`, buffer and image files.
 Preserve referenced files and their relative paths when copying or delivering a
@@ -110,7 +101,7 @@ visual fidelity in the consuming application.
 
 OBJ requires its referenced `.mtl` and image files for textured materials. Check
 the OBJ's `mtllib`/`usemtl` declarations and the MTL's texture paths; deliver the
-whole directory with relative references. Blender 4.x uses `bpy.ops.wm.obj_import`
+whole directory with relative references. Blender 4 and 5 use `bpy.ops.wm.obj_import`
 and `bpy.ops.wm.obj_export`; older recipes using `import_scene.obj` or
 `export_scene.obj` may not work. For a selected static mesh in a trusted script:
 
@@ -196,9 +187,9 @@ drivers. A trusted project that relies on those drivers needs an explicitly
 chosen auto-execution policy; do not silently change its rendering semantics.
 An explicitly supplied `--python SCRIPT` still runs. Without
 `--python-exit-code`, a Python exception can leave the process with exit status
-zero. Blender runs its own Python environment. Debian's build uses system
-Python libraries, including Debian's `python3-numpy`; upstream builds may bundle
-Python instead. A project's virtual environment is not automatically available
+zero. Blender runs its own Python environment. The official release bundles
+Python; CachyOS's package uses the system Python. A project's virtual
+environment is not automatically available
 in `bpy` scripts. Query `sys.version` and `sys.path` inside Blender and keep add-on dependencies
 under the project's documented Blender environment.
 
@@ -216,8 +207,10 @@ small initial background check; Eevee's graphics context and shader compilation
 can add considerable startup time. EGL warnings alone do not prove failure:
 Blender can recover through another context. Check exit status, logs and the
 actual rendered image together. Conversely, `blender --version` alone proves
-neither context creation nor rendering. Do not change drivers, install an
-upstream Blender build or force a GPU backend solely to suppress a warning.
+neither context creation nor rendering. Do not change drivers or force a GPU
+backend solely to suppress a warning. Blender 5.3 and later draw with Vulkan by
+default. The tested interface works with Mesa's software Vulkan and OpenGL
+drivers. If a window does not draw, compare with `blender --gpu-backend opengl`.
 
 Test opening, editing and rendering through the native desktop separately.
 Blender's custom UI may expose no AT-SPI controls; use recent application

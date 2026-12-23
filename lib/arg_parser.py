@@ -922,7 +922,7 @@ def add_setup_arguments(
     )
     for option, destination, description in (
         ("--obs", "install_obs", "Install the native CachyOS OBS Studio package"),
-        ("--blender", "install_blender", "Install Blender from Debian APT or the native CachyOS repository (graphical or headless use)"),
+        ("--blender", "install_blender", "Install the latest official Blender on Debian x86_64, or the native CachyOS package (graphical or headless use)"),
         ("--kdenlive", "install_kdenlive", "Install the native CachyOS Kdenlive package"),
         ("--krita", "install_krita", "Install Krita for painting, sprites, and textures (Debian APT or native CachyOS package)"),
         ("--inkscape", "install_inkscape", "Install Inkscape for SVG and vector asset editing (Debian APT or native CachyOS package)"),

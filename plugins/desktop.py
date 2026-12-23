@@ -23,6 +23,7 @@ PLUGIN = PluginDefinition(
         "configure_default_browser",
         "install_editor",
         "install_blender",
+        "configure_auto_update_blender",
         "install_media_apps",
         "install_smbclient",
         "configure_dark_theme",
@@ -141,6 +142,7 @@ def get_custom_step_functions() -> Mapping[str, StepFunc]:
     """Return plugin-owned custom step functions exported by the desktop capability."""
 
     from desktop.steps import (
+        configure_auto_update_blender,
         configure_dark_theme,
         configure_default_browser,
         configure_xfce_for_rdp,
@@ -163,6 +165,7 @@ def get_custom_step_functions() -> Mapping[str, StepFunc]:
         "configure_default_browser": configure_default_browser,
         "install_editor": install_editor,
         "install_blender": install_blender,
+        "configure_auto_update_blender": configure_auto_update_blender,
         "install_media_apps": install_media_apps,
         "install_smbclient": install_smbclient,
         "configure_dark_theme": configure_dark_theme,

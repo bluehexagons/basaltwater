@@ -114,6 +114,7 @@ _AGENT_HOST_MAINTENANCE_UNITS = (
     "auto-restart-if-needed",
 )
 _AGENT_HOST_OPTIONAL_MAINTENANCE_UNITS = (
+    "auto-update-blender",
     "auto-update-godot",
     "auto-update-node",
     "auto-update-uv",

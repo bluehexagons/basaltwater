@@ -13,8 +13,8 @@ imply that a particular editor or browser exists. Standard emulated graphics use
 rendering; heavy 3D work may be slow and does not establish GPU compatibility.
 
 Debian setup selects Blender with `--blender` on workstation or standard server
-profiles. It uses the configured Debian release's APT package even with
-`--flatpak`; keep updates under normal host package maintenance. Check
+profiles. It installs the latest official release even with `--flatpak`, and a
+weekly timer updates it. Check
 `blender --version` before using version-specific APIs or add-ons. See the
 [desktop software support table](https://github.com/bluehexagons/basaltwater/blob/main/docs/workstations/workstations.md#desktop-software-support-and-flags)
 for supported applications and setup flags.

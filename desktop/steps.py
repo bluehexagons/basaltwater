@@ -26,8 +26,12 @@ from .apps_steps import (
     install_remmina,
     install_office_apps,
     install_editor,
-    install_blender,
     install_media_apps,
+)
+
+from .blender_steps import (
+    configure_auto_update_blender,
+    install_blender,
 )
 
 __all__ = [
@@ -46,5 +50,6 @@ __all__ = [
     'install_office_apps',
     'install_editor',
     'install_blender',
+    'configure_auto_update_blender',
     'install_media_apps',
 ]

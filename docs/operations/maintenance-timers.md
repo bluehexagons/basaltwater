@@ -15,6 +15,7 @@
 | `auto-update-homebox.timer` | Sunday at 06:00 | Enabled HomeBox services |
 | `auto-update-github-runner.timer` | Daily at 04:30 plus up to two hours of randomized delay | Enabled Debian GitHub runners. Defers while the runner or shared build capacity is busy |
 | `auto-update-godot.timer` | Sunday at 06:30 plus up to two hours of randomized delay | Setups with Godot or independent publishing tools. Also reconciles selected Godot bundles |
+| `auto-update-blender.timer` | Sunday at 07:30 plus up to two hours of randomized delay | Debian setups with [Blender](../workstations/blender.md) |
 | `codex-auth-maintenance.timer` | Daily and 15 minutes after boot | Setups with Codex; refreshes file-backed ChatGPT auth only when its cached token is approaching expiry or refresh metadata is overdue |
 | `cleanup-maintenance.timer` | Sunday at 03:30 | Security-enabled setups |
 | `user-cache-maintenance.timer` | Daily at 07:00 | Security-enabled setups with a non-root setup user |

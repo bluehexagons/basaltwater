@@ -40,9 +40,9 @@ DESKTOP_APPLICATIONS = {
             "Render without a desktop: blender --background --disable-autoexec scene.blend --render-output /absolute/artifact/render- --render-format PNG --render-frame 1",
             "Check a small isolated Cycles CPU render: basaltw agent blender smoke --json. It retains a blend scene, PNG, settings and logs; UI and GPU readiness remain unverified.",
             "Load the blend file before output overrides; put the render action last. Record camera, frame, resolution, render engine and device.",
-            "For Python scene automation, put --python-exit-code 1 before --python SCRIPT so script errors fail the command. Query Blender's Python environment; Debian builds use system libraries and upstream builds may bundle Python. Project virtual environments are not automatically used.",
+            "For Python scene automation, put --python-exit-code 1 before --python SCRIPT so script errors fail the command. Query Blender's Python environment. Official releases bundle Python and NumPy; the CachyOS package uses the system Python. Project virtual environments are not automatically used.",
             "Use a native desktop session to validate interactive editing; background rendering does not verify UI or GPU readiness.",
-            "For glTF/GLB and OBJ/MTL, preserve materials, UVs and companion textures; reimport from a relocated export directory. Query Blender's NumPy dependency and qualify Draco separately when compression is required.",
+            "For glTF/GLB and OBJ/MTL, preserve materials, UVs and companion textures; reimport from a relocated export directory. When compression is required, confirm the exported file declares KHR_draco_mesh_compression and reimports.",
         ],
     },
     "krita": {

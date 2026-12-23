@@ -57,6 +57,7 @@ JOB_SERVICES = {
     "auto-update-gogs.service": "Gogs updates",
     "auto-update-homebox.service": "HomeBox updates",
     "auto-update-godot.service": "Godot updates",
+    "auto-update-blender.service": "Blender updates",
     "security-monitor.service": "Security monitoring",
     "auto-restart-if-needed.service": "Automatic restart check",
     "cleanup-maintenance.service": "System cleanup",

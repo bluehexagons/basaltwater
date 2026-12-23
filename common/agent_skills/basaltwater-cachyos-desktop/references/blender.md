@@ -2,7 +2,7 @@
 
 Use the native `blender` selected by `--blender`; setup also selects `libdecor`
 for Wayland decorations. Updates stay with CachyOS. Check `blender --version`
-before using scene APIs: rolling-release builds can be newer than Debian.
+before using scene APIs, since updates include new feature versions.
 On the tested Blender 5.2.2, system Python and `python-numpy` are available;
 NumPy is a native Blender package dependency. Query `sys.version`, `sys.path`
 and NumPy inside Blender when diagnosing an add-on. A project virtual

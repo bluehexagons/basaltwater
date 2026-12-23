@@ -142,7 +142,7 @@ class TestAgentProfiles(unittest.TestCase):
         choice.assert_not_called()
 
     def test_blender_is_opt_in_for_debian_server_and_workstation_profiles(self) -> None:
-        from desktop.apps_steps import install_blender
+        from desktop.blender_steps import configure_auto_update_blender, install_blender
 
         for profile in get_system_type_names():
             if get_system_type_definition(profile).step_builder not in {
@@ -156,6 +156,7 @@ class TestAgentProfiles(unittest.TestCase):
                 config = SetupConfig.from_args(_setup_args(install_blender=True), profile)
                 steps = [step for _, step in get_steps_for_system_type(config)]
                 self.assertEqual(steps.count(install_blender), 1)
+                self.assertEqual(steps[steps.index(install_blender) + 1], configure_auto_update_blender)
                 self.assertEqual(config.include_desktop, get_system_type_definition(profile).include_desktop)
                 restored = SetupConfig.from_dict(config.host, profile, config.to_dict())
                 self.assertTrue(restored.install_blender)

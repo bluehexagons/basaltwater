@@ -1,23 +1,20 @@
 # Blender workflows
 
-Use Debian's configured-release APT package selected by `--blender`; normal
-package maintenance owns updates. Check `blender --version` before using
-version-specific APIs. Installation or PATH discovery does not verify rendering.
+Setup `--blender` installs the newest stable release from blender.org and a
+weekly timer updates it, including to new feature versions. Check
+`blender --version` before using version-specific APIs. Installation or PATH
+discovery does not verify rendering.
+[Updates, rollback and project pins](https://github.com/bluehexagons/basaltwater/blob/main/docs/workstations/blender.md)
 
-Debian setup also installs `python3-numpy` for Blender's bundled glTF add-on.
-If export/import reports `No module named 'numpy'`, check this package: a CPU
-render does not exercise it. An administrator can install the missing package
-without rerunning desktop setup. Verify an exported asset by importing it again.
+If the command reports 4.3 or earlier, the host still has Debian's package. It
+cannot open files saved by Blender 5 and fails with `incomplete header, may be
+from a newer version of Blender`. The file is not corrupt. Ask an administrator
+to rerun setup with `--blender`. Before you save a shared asset in Blender 5,
+check that everyone who needs it can open that version.
 
-On Debian, `ERROR Draco mesh compression is not available` can accompany a
-successful uncompressed glTF/GLB export: the optional Blender Draco backend
-is absent on the tested installation. Use
-`export_draco_mesh_compression_enable=False` for ordinary exports and check
-operator completion, output and fresh import before deciding they failed.
-Assets requiring `KHR_draco_mesh_compression` need a separately qualified
-compatible backend. Preserve project requirements; do not silently drop required
-compression, replace Debian Blender or substitute an unrelated Draco library
-just to suppress this message.
+The release bundles Python, NumPy and Draco. Preserve a project's
+`KHR_draco_mesh_compression` requirement, and confirm the exported file declares
+it and imports again. A CPU render does not exercise import or export.
 
 ## Touch up models on the desktop
 
@@ -63,12 +60,12 @@ Import, touch-up and export of these formats are core workflows. Keep a `.blend`
 working copy and preserve the project's required deliverable format. A CPU smoke
 render does not test import/export or texture dependencies.
 
-- **glTF/GLB:** use the bundled glTF add-on with Debian's `python3-numpy`.
+- **glTF/GLB:** use the bundled glTF add-on.
   A separate `.gltf` can reference buffers and images: deliver all companions
   with working relative paths. Check materials, UVs, axes, scale and required
   rigging, animation or extensions. Bake unsupported procedural materials when
   the project requires equivalent texture appearance.
-- **OBJ/MTL:** use the built-in importer/exporter. Blender 4.x exposes
+- **OBJ/MTL:** use the built-in importer/exporter. Blender 4 and 5 expose
   `bpy.ops.wm.obj_import` and `bpy.ops.wm.obj_export`, rather than older
   `import_scene.obj`/`export_scene.obj` recipes. Export selected meshes with
   explicit UV, normal, material and modifier settings. `path_mode='COPY'` can
@@ -101,8 +98,10 @@ and does not establish desktop, Eevee, add-on or GPU readiness.
 Emulated graphics can render in software. Cycles CPU is a useful first check;
 Eevee may need much longer to initialize a graphics context and compile
 shaders. EGL warnings can accompany a successful fallback. Evaluate the exit
-status, actual output and logs together; do not replace Debian Blender or
-force a GPU backend just to silence a warning. Preserve a project's established
+status, actual output and logs together; do not force a GPU backend just to
+silence a warning. Blender 5.3 and later draw with Vulkan by default, including
+Mesa's software driver. If a window stays blank, compare with
+`blender --gpu-backend opengl`. Preserve a project's established
 renderer when testing its output.
 
 ## Automate project scenes
@@ -140,8 +139,7 @@ Compare decoded pixels rather than whole-file hashes: Blender PNG metadata can
 include scene paths, dates and timings even when repeated renders look identical.
 Review that metadata before sharing captures.
 
-Blender's `bpy` uses its own Python environment. Debian's build uses system
-Python libraries; upstream builds may bundle Python. Project virtual-environment
+Blender's `bpy` uses the Python bundled with the release. Project virtual-environment
 packages are not automatically available; inspect `sys.version` and `sys.path` inside Blender
 and follow the project's Blender dependency recipe. Use absolute output paths
 and resolve external assets relative to the blend file when necessary.

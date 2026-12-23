@@ -78,9 +78,9 @@ class TestAgentDisplay(unittest.TestCase):
 
 
 class TestRdpDisplay(unittest.TestCase):
-    def test_blender_summary_identifies_the_distribution_package(self) -> None:
+    def test_blender_summary_identifies_the_source(self) -> None:
         for profile, source in (
-            ("agent_vm", "Debian APT package"),
+            ("agent_vm", "latest official release"),
             ("agent_cachyos", "native CachyOS package"),
         ):
             with self.subTest(profile=profile):

@@ -250,9 +250,10 @@ def extend_package_steps(config: SetupConfig, steps: list[tuple[str, StepFunc]])
         steps.append(("Configuring Podman pasta networking", configure_podman_ipv4))
 
     if config.install_blender:
-        from desktop.steps import install_blender
+        from desktop.steps import configure_auto_update_blender, install_blender
 
-        steps.append(("Installing Blender (Debian package)", install_blender))
+        steps.append(("Installing Blender (latest stable)", install_blender))
+        steps.append(("Configuring Blender auto-update", configure_auto_update_blender))
 
     from plugins.desktop import extend_desktop_media_steps
 

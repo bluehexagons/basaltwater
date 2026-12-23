@@ -60,7 +60,7 @@ and the existing CachyOS desktop.
 
 | Software or capability | Debian setup | CachyOS `agent_cachyos` setup |
 | --- | --- | --- |
-| Blender | `--blender`: Debian APT `blender` package | `--blender`: native `blender` plus `libdecor` |
+| Blender | `--blender`: [latest official release](blender.md), x86_64 only | `--blender`: native `blender` plus `libdecor` |
 | Inkscape: SVG icons, logos and vector UI assets | `--inkscape`: APT `inkscape` | `--inkscape`: native package |
 | GIMP: raster crops, alpha cleanup and image touch-ups | `--gimp`: APT `gimp` | `--gimp`: native package |
 | Krita: painting, sprite and texture touch-ups | `--krita`: APT `krita` | `--krita`: native package |
@@ -80,15 +80,15 @@ and the existing CachyOS desktop.
 | Gaming, streaming and publishing | Godot publishing bundle where applicable; other packages are explicit choices | `--gaming`, `--sunshine`, `--moonlight`, `--material-maker`, `--etcher`, `--butler`, `--steamcmd` |
 | Additional packages | Repeat `--apt-install PACKAGE` or `--flatpak-install APP_ID` | Use native package management; `--sysadmin-tools` selects the reviewed administration bundle |
 
-Debian's `--blender` uses the version supplied by the configured Debian release.
-Setup does not add an upstream Blender download, third-party repository,
-backports source, or dedicated Blender update timer. It remains APT-managed;
-an already installed Debian package is retained on rerun, with updates following
-the host's normal package maintenance. `--flatpak` does not change Blender's
-installation source. A failed package installation stops the requested step.
+Debian's `--blender` installs the newest stable release from blender.org and
+updates it weekly. Debian's own package stays on one version for the life of
+the distribution and cannot open files saved by current Blender. Setup removes
+that older package once the new release runs. See
+[Blender on Debian](blender.md) for versions, disk use and rollback.
 
-The media editor flags follow the same Debian package-source and rerun
-policy. They install without recommended extras to keep optional dependencies
+The media editor flags use the configured Debian release's packages. A rerun
+keeps an installed package, and normal host maintenance updates it. They
+install without recommended extras to keep optional dependencies
 small. Choose `--inkscape --gimp --av-tools` for routine game and website
 asset touch-ups; add Krita for painting and sprite work, Audacity for audio
 editing, or Shotcut for timeline video edits. Each remains separately opt-in.
@@ -123,7 +123,7 @@ basaltw setup agent_cachyos localhost --blender --codex
 
 Preview a command with `--dry-run` before applying it. On Debian, the selection
 is saved for subsequent setup/deploy operations; `--no-blender` in a patch
-disables the install selection without uninstalling the package. The media
+disables the install selection without uninstalling Blender. The media
 editors likewise support `--no-inkscape`, `--no-gimp`, `--no-krita`,
 `--no-audacity`, `--no-musescore` and `--no-shotcut`. CachyOS setup
 requires the complete desired selection on each explicit rerun; see
