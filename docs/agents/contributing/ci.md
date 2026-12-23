@@ -31,6 +31,12 @@ The gamepad extra requires a source build, so only its minimum is checked.
 An active advisory or incomplete lookup fails this job. Review the affected
 versions, update the requirement or resolution and rerun the check.
 
+When no fixed release exists and Basaltwater does not use the affected code,
+record the exact release, advisory ID and reason in `ACCEPTED_ADVISORIES` in
+[`check_dependency_advisories.py`](../../../scripts/check_dependency_advisories.py).
+The job prints each accepted advisory. An entry stops applying when PyPI lists
+a fix or the version changes. Remove it when updating the requirement.
+
 To reproduce in the development environment, use a temporary pip report.
 
 ```bash
