@@ -13,8 +13,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from lib import agent_reservations as reservations
-from lib.agent_cli import add_agent_subparser, run_agent_command
+from lib.agent import reservations
+from lib.agent.cli import add_agent_subparser, run_agent_command
 
 
 class ReservationTests(unittest.TestCase):

@@ -9,8 +9,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from lib.agent_cli import add_agent_subparser, run_agent_command
-from lib.agent_maintenance import (
+from lib.agent.cli import add_agent_subparser, run_agent_command
+from lib.agent.maintenance import (
     agent_maintenance_path,
     hold_agent_maintenance,
     inspect_agent_maintenance,
@@ -112,14 +112,14 @@ class TestAgentMaintenance(unittest.TestCase):
         )
 
         with patch(
-            "lib.agent_maintenance.run_agent_maintenance_command",
+            "lib.agent.maintenance.run_agent_maintenance_command",
             return_value=0,
         ) as local:
             self.assertEqual(run_agent_command(local_args), 0)
         local.assert_called_once_with(local_args)
 
         with patch(
-            "lib.agent_cli._run_remote_agent_lifecycle",
+            "lib.agent.cli._run_remote_agent_lifecycle",
             return_value=0,
         ) as remote:
             self.assertEqual(run_agent_command(remote_args), 0)

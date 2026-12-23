@@ -8,8 +8,8 @@ import os
 from pathlib import Path
 import re
 
-from lib.agent_visual_batch import _label, batch_identity
-from lib.agent_visuals import read_png_capture
+from lib.agent.visual_batch import _label, batch_identity
+from lib.agent.visuals import read_png_capture
 from lib.atomic_io import read_json_file
 
 

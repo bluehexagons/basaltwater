@@ -11,7 +11,7 @@ from unittest.mock import Mock, patch
 
 from lib.builds import execution
 from lib import project_build_tools as build_tools
-from lib.agent_probe import ProbeResult
+from lib.agent.probe import ProbeResult
 from lib.builds.protocol import encode_document, request_digest
 from lib.node_toolchain import NodeSelectionUnavailable
 from tests.test_build_admission import build_request

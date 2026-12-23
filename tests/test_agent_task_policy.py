@@ -9,8 +9,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from lib import agent_task_policy as policy
-from lib import agent_tasks as tasks
+from lib.agent import task_policy as policy
+from lib.agent import tasks
 
 
 class TaskPolicyTests(unittest.TestCase):

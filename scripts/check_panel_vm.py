@@ -18,7 +18,7 @@ sys.path.insert(0, str(ROOT))
 
 from common.browser_automation_steps import verify_playwright_release
 from common.service_tools.web_panel_refresh import SCRIPT_URL
-from lib.agent_browser import _environment, _runtime, browser_node
+from lib.agent.browser import _environment, _runtime, browser_node
 from lib.validation import validate_filesystem_path, validate_network_port, validate_no_control_characters
 from lib.validators import validate_ip_address, validate_username
 

@@ -183,7 +183,7 @@ class AgentWorkflowFeedbackTest(unittest.TestCase):
         self.enterContext(patch.object(self.state, "features", return_value=features.PanelFeatures(tools=frozenset({"codex", "git"}))))
         self.enterContext(patch.object(self.state.agent_tasks, "available", return_value=True))
         self.enterContext(patch.object(agents, "_tool_path", return_value="/test/codex"))
-        self.enterContext(patch("lib.agent_tasks._tool_path", return_value="/test/codex"))
+        self.enterContext(patch("lib.agent.tasks._tool_path", return_value="/test/codex"))
         self.enterContext(patch.object(agents, "worker_status", return_value={"installed": False, "running": False}))
         self.values = {"title": "Review repository", "prompt": "Inspect and report.", "directory": self.home, "mode": "inspect", "interval": "weekly"}
 
@@ -219,7 +219,7 @@ class AgentWorkflowFeedbackTest(unittest.TestCase):
         self.assertIn("activates the selected repetition", composer)
 
     def test_status_refresh_keeps_the_selected_run_and_retained_evidence(self) -> None:
-        from lib import agent_tasks
+        from lib.agent import tasks as agent_tasks
 
         self.state.agent_tasks.create(self.values, run_now=True)
         with patch.object(agent_tasks, "execute_prompt", return_value={"status": "completed", "output": "Report ready", "message": "Done"}):

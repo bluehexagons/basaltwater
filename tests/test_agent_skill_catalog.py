@@ -9,8 +9,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from lib import agent_skill_catalog as catalog
-from lib.agent_skill_bundles import install_skill_bundle
+from lib.agent import skill_catalog as catalog
+from lib.agent.skill_bundles import install_skill_bundle
 
 
 class SkillCatalogTests(unittest.TestCase):
@@ -31,7 +31,7 @@ class SkillCatalogTests(unittest.TestCase):
         root = self.home / directory / "skills"
         root.mkdir(parents=True, exist_ok=True)
         destination = root / self.source.name
-        with patch("lib.agent_skill_bundles.os.chown"):
+        with patch("lib.agent.skill_bundles.os.chown"):
             install_skill_bundle(self.source, destination, os.getuid(), os.getgid())
         return destination
 
@@ -134,7 +134,7 @@ class SkillCatalogTests(unittest.TestCase):
         other = self.sources / "basaltwater-other"
         other.mkdir()
         (other / "SKILL.md").write_text("managed-by: basaltwater\n")
-        with patch("lib.agent_skill_bundles.os.chown"):
+        with patch("lib.agent.skill_bundles.os.chown"):
             install_skill_bundle(other, self.home / ".agents/skills" / other.name, os.getuid(), os.getgid())
         (self.home / ".agents/skills" / "personal").mkdir()
         full = catalog.inspect_skill_catalogs(str(self.home))
@@ -166,7 +166,7 @@ class SkillCatalogTests(unittest.TestCase):
         (self.source / "references/context.md").unlink()
         self.assertEqual(self.status(), "different")
         self.assertTrue((destination / "references/context.md").exists())
-        with patch("lib.agent_skill_bundles.os.chown"):
+        with patch("lib.agent.skill_bundles.os.chown"):
             install_skill_bundle(self.source, destination, os.getuid(), os.getgid())
         self.assertEqual(self.status(), "current")
         self.assertFalse((destination / "references/context.md").exists())
@@ -202,7 +202,7 @@ class SkillCatalogTests(unittest.TestCase):
         installed.chmod(0o644)
         self.assertEqual(self.status(), "different")
         self.assertEqual(installed.stat().st_mode & 0o777, 0o644)
-        with patch("lib.agent_skill_bundles.os.chown"):
+        with patch("lib.agent.skill_bundles.os.chown"):
             install_skill_bundle(self.source, destination, os.getuid(), os.getgid())
         self.assertEqual(self.status(), "current")
 
@@ -392,7 +392,7 @@ class SkillCatalogTests(unittest.TestCase):
         (second / "SKILL.md").write_bytes(b"managed-by: basaltwater\n")
         (second / "references").mkdir()
         (second / "references/extra.md").write_bytes(b"xy")
-        with patch("lib.agent_skill_bundles.os.chown"):
+        with patch("lib.agent.skill_bundles.os.chown"):
             install_skill_bundle(second, self.home / ".agents/skills" / second.name, os.getuid(), os.getgid())
         personal = self.sources / "basaltwater-personal"
         personal.mkdir()
@@ -415,12 +415,12 @@ class SkillCatalogTests(unittest.TestCase):
         from argparse import Namespace
         from contextlib import redirect_stdout
         from io import StringIO
-        from lib.agent_environment import run_manifest_command
+        from lib.agent.environment import run_manifest_command
 
         self.install()
         skills = catalog.inspect_skill_catalogs(str(self.home))
         output = StringIO()
-        with patch("lib.agent_environment.inspect_environment", return_value={"skills": skills}), redirect_stdout(output):
+        with patch("lib.agent.environment.inspect_environment", return_value={"skills": skills}), redirect_stdout(output):
             code = run_manifest_command(Namespace(repository=str(self.home), capability=["skills"], json=True))
         self.assertEqual(code, 0)
         self.assertEqual(json.loads(output.getvalue()), {"skills": skills, "schema_version": 1, "ok": True})

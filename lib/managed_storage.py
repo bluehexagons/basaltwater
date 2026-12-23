@@ -22,7 +22,7 @@ import subprocess
 import sys
 import tempfile
 
-from lib.agent_storage_inventory import inspect_storage, _mounts
+from lib.agent.storage_inventory import inspect_storage, _mounts
 from lib.maintenance_defaults import (
     DEFAULT_SETUP_TMPDIR, SETUP_STORAGE_MIN_INODES, SETUP_STORAGE_PEAK_MIB, SETUP_STORAGE_RESERVE_MIB,
     SETUP_STORAGE_TMP_PEAK_MIB, SETUP_STORAGE_TMP_RESERVE_MIB,

@@ -12,8 +12,8 @@ from io import StringIO
 import json
 from unittest.mock import patch
 
-from lib import agent_generated_cleanup as clean_generated
-from lib import agent_storage_inventory
+from lib.agent import generated_cleanup as clean_generated
+from lib.agent import storage_inventory as agent_storage_inventory
 
 
 class GeneratedOutputCleanupScriptTests(unittest.TestCase):

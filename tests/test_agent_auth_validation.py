@@ -12,7 +12,7 @@ import tempfile
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from lib.agent_auth import _remote_set_script, _remote_status_script
+from lib.agent.auth import _remote_set_script, _remote_status_script
 from lib.config import SetupConfig
 from lib.setup_rules.agent_git import validate_agent_git_settings
 

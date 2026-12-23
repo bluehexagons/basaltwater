@@ -17,7 +17,7 @@ from unittest.mock import patch
 
 from common import game_development_steps as steps
 from lib import game_development as development
-from lib.agent_readiness import build_agent_readiness_record
+from lib.agent.readiness import build_agent_readiness_record
 from lib.arg_parser import create_setup_argument_parser
 from lib.config import SetupConfig
 from lib.system_types import get_steps_for_system_type

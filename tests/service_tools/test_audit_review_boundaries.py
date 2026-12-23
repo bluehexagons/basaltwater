@@ -14,7 +14,7 @@ import urllib.error
 from game import antistatic_steps as antistatic
 from common import t3code_steps
 from lib import t3code_readiness
-from lib.agent_skill_bundles import managed_agent_skill_ready
+from lib.agent.skill_bundles import managed_agent_skill_ready
 
 
 class TestAuditReviewBoundaries(unittest.TestCase):

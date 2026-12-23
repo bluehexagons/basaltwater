@@ -29,7 +29,7 @@ attribution in [project instructions](project-standards.md#shared-environment-na
 Managed resources are replaced or checked for collisions on refresh.
 
 When adding or retiring a skill, check the selecting catalog and its rerun path.
-For shared skills update [UNIVERSAL_SKILLS](../../lib/agent_skill_metadata.py)
+For shared skills update [UNIVERSAL_SKILLS](../../lib/agent/skill_metadata.py)
 and the Windows list together. Include `agents/openai.yaml` with an
 `interface` containing double-quoted `display_name` and `short_description`
 (25–64 characters for the latter). Leave implicit selection enabled. An

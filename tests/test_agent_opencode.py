@@ -15,11 +15,12 @@ import unittest
 from unittest.mock import patch
 
 from common import agent_steps, t3code_steps as t3
-from lib import agent_auth, agent_cli, opencode_install, vendor_installer
-from lib.agent_probe import ProbeResult
+from lib import opencode_install, vendor_installer
+from lib.agent import auth as agent_auth, cli as agent_cli
+from lib.agent.probe import ProbeResult
 from lib.config import SetupConfig
-from lib.agent_credentials import inspect_opencode_auth_file, opencode_auth_summary
-from lib.agent_readiness import _sanitize_tool
+from lib.agent.credentials import inspect_opencode_auth_file, opencode_auth_summary
+from lib.agent.readiness import _sanitize_tool
 
 
 class OpenCodeDiscoveryTests(unittest.TestCase):
@@ -287,7 +288,7 @@ class OpenCodeDiagnosticsTests(unittest.TestCase):
             redirect_stdout(io.StringIO()) as output,
         ):
             local, = agent_cli.inspect_agent_tools(["opencode"])
-            with patch.dict(sys.modules, {"lib.agent_credentials": None}):
+            with patch.dict(sys.modules, {"lib.agent.credentials": None}):
                 exec(agent_auth._remote_status_script("opencode", "github.com"), {})
                 with self.assertRaises(SystemExit) as error:
                     exec(agent_auth._remote_set_script("opencode", "github.com"), {})
@@ -318,7 +319,7 @@ class OpenCodeDiagnosticsTests(unittest.TestCase):
                 redirect_stdout(io.StringIO()) as output,
             ):
                 local, = agent_cli.inspect_agent_tools(["opencode"])
-                with patch.dict(sys.modules, {"lib.agent_credentials": None}):
+                with patch.dict(sys.modules, {"lib.agent.credentials": None}):
                     exec(agent_auth._remote_status_script("opencode", "github.com"), {})
             remote = json.loads(output.getvalue())
             self.assertIs(local["credential"], expected)

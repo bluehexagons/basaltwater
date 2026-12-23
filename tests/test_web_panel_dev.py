@@ -61,7 +61,7 @@ class PanelDevelopmentTests(unittest.TestCase):
         self.stack.enter_context(patch.object(subprocess, "run", side_effect=AssertionError("Unexpected host command")))
         self.stack.enter_context(patch.object(subprocess, "Popen", side_effect=AssertionError("Unexpected host process")))
         self.stack.enter_context(patch("lib.setup_release_notice.release_notices", return_value=[]))
-        self.stack.enter_context(patch("lib.agent_tasks.AgentTasks.available", return_value=True))
+        self.stack.enter_context(patch("lib.agent.tasks.AgentTasks.available", return_value=True))
 
     def serve(self, scenario: str = "full") -> None:
         home = self.directory / "home"

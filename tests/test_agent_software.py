@@ -16,7 +16,7 @@ from unittest.mock import Mock, patch
 from common.service_tools import software_install
 from common.service_tools.privilege_approval import render_request
 from common.service_tools.privilege_broker import Broker
-from lib.agent_software import add_software_parser, run_software, synchronize
+from lib.agent.software import add_software_parser, run_software, synchronize
 from lib.apt_sources import official_debian_mirror
 from lib.cache import get_cache_path_for_host, load_setup_command, save_setup_command
 from lib.config import SetupConfig
@@ -222,7 +222,7 @@ class SoftwareCLITests(unittest.TestCase):
             code = run_software(parser.parse_args(["software", *argv]))
         return code, json.loads(output.getvalue())
 
-    @patch("lib.agent_software.exchange", return_value={"id": "a"*32, "state": "pending"})
+    @patch("lib.agent.software.exchange", return_value={"id": "a"*32, "state": "pending"})
     def test_flags_default_to_rebuild_and_preserve_both_time_budgets(self, exchange):
         code, result = self.call("request", "--flag", "jupyterlab", "--reason", "Notebook",
                                  "--runtime", "2h", "--review-window", "3d")
@@ -232,8 +232,8 @@ class SoftwareCLITests(unittest.TestCase):
         self.assertEqual(message["parameters"], dict(kind="flag", name="jupyterlab", scope="saved", runtime_seconds=7200))
         self.assertEqual(message["review_seconds"], 259200)
 
-    @patch("lib.agent_software.exchange")
-    @patch("lib.agent_software.subprocess.run")
+    @patch("lib.agent.software.exchange")
+    @patch("lib.agent.software.subprocess.run")
     def test_repeated_selectors_cannot_silently_drop_the_first_package(self, run, exchange):
         for args in (("plan", "--apt", "hello", "--apt", "gcr4"),
                      ("request", "--flag", "av-tools", "--flag", "gl-tools", "--reason", "Tools")):
@@ -242,11 +242,11 @@ class SoftwareCLITests(unittest.TestCase):
         run.assert_not_called()
         exchange.assert_not_called()
 
-    @patch("lib.agent_software.exchange")
+    @patch("lib.agent.software.exchange")
     def test_invalid_selector_and_already_installed_need_no_request(self, exchange):
         code, invalid = self.call("request", "--apt", "./package.deb", "--reason", "Tool")
         self.assertEqual((code, invalid["effect"]), (2, "none"))
-        with patch("lib.agent_software.subprocess.run", return_value=SimpleNamespace(
+        with patch("lib.agent.software.subprocess.run", return_value=SimpleNamespace(
                 stdout='{"changes":0,"requested":["hello"]}')):
             code, result = self.call("request", "--apt", "hello", "--temporary", "--reason", "Task")
         self.assertEqual((code, result["state"]), (0, "already_installed"))

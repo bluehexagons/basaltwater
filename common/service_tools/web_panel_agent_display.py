@@ -6,7 +6,7 @@ import html
 from datetime import datetime, timezone
 from typing import Any
 
-from lib.agent_tasks import repeat_seconds
+from lib.agent.tasks import repeat_seconds
 from common.service_tools.web_panel_status import run_label
 
 FILTERS = {

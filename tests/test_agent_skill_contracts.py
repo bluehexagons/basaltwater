@@ -17,16 +17,16 @@ from common.cachyos_steps import CACHYOS_SKILLS, CACHYOS_T3_SKILL
 from common.godot_web_steps import GODOT_AGENT_SKILLS
 from common.wsl_steps import WSL_SKILL_NAMES
 from common.service_tools.basaltwater_web import _parser as gateway_parser
-from lib.agent_skill_bundles import (
+from lib.agent.skill_bundles import (
     BASE_AGENT_SKILL_NAMES,
     BROWSER_AGENT_SKILL_NAMES,
     T3_AGENT_SKILL_NAMES,
     T3_BROWSER_AGENT_SKILL_NAMES,
 )
-from lib.agent_skill_metadata import UNIVERSAL_SKILLS
-from lib.agent_task_api import TaskAPI
-from lib.agent_task_context import FOLLOW_UP_SCHEMA, validate_follow_up
-from lib.agent_tasks import AgentTasks
+from lib.agent.skill_metadata import UNIVERSAL_SKILLS
+from lib.agent.task_api import TaskAPI
+from lib.agent.task_context import FOLLOW_UP_SCHEMA, validate_follow_up
+from lib.agent.tasks import AgentTasks
 from scripts.check_doc_links import markdown_links
 
 
@@ -81,8 +81,8 @@ class AgentSkillContractTest(unittest.TestCase):
         blocks = re.findall(r"(?ms)^```json\n(.*?)^```", path.read_text(encoding="utf-8"))
         home = self.enterContext(tempfile.TemporaryDirectory())
         (Path(home) / "repos/project").mkdir(parents=True)
-        self.enterContext(patch("lib.agent_tasks._tool_path", return_value="/test/codex"))
-        self.enterContext(patch("lib.agent_task_api.worker_status", return_value={"running": False}))
+        self.enterContext(patch("lib.agent.tasks._tool_path", return_value="/test/codex"))
+        self.enterContext(patch("lib.agent.task_api.worker_status", return_value={"running": False}))
         manager = AgentTasks(home)
         # CI runs as root. Model an eligible panel account and keep real file ownership checks.
         self.enterContext(patch.object(manager, "available", return_value=True))

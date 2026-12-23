@@ -30,9 +30,9 @@ from common.service_tools import web_panel_storage_cleanup as cleanup
 from common.service_tools import web_panel_shares_data as shares_data
 from common.service_tools import web_panel_t3 as t3
 from common.service_tools.web_panel_features import PanelFeatures
-from lib import agent_tasks
-from lib import agent_task_followups
-from lib.agent_inbox import AgentInbox
+from lib.agent import tasks as agent_tasks
+from lib.agent import task_followups as agent_task_followups
+from lib.agent.inbox import AgentInbox
 from lib.atomic_io import read_json_file, write_json_atomic
 from lib.github_runner_config import MINIMUM_RUNNER_VERSION, validate_policy as validate_runner_policy
 from lib.maintenance_agent_config import DEFAULTS, validate_policy

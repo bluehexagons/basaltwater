@@ -15,11 +15,11 @@ import sys
 from typing import Any
 
 from common.agent_steps import install_managed_agent_skills
-from lib.agent_skill_bundles import BASE_AGENT_SKILL_NAMES, BROWSER_AGENT_SKILL_NAMES
+from lib.agent.skill_bundles import BASE_AGENT_SKILL_NAMES, BROWSER_AGENT_SKILL_NAMES
 from lib.antigravity import DISABLE_AUTO_UPDATE, parse_version as parse_antigravity_version
 from lib.atomic_io import write_text_atomic
-from lib.agent_storage import codex_update_supported
-from lib.agent_skill_metadata import UNIVERSAL_SKILLS
+from lib.agent.storage import codex_update_supported
+from lib.agent.skill_metadata import UNIVERSAL_SKILLS
 from lib.command_results import command_error
 from lib.config import SetupConfig
 from lib.github_api import github_git_url
@@ -386,7 +386,7 @@ def configure_cachyos_git_lfs(config: SetupConfig) -> None:
 
 def install_cachyos_agents(config: SetupConfig) -> None:
     home = _home(config)
-    from lib.agent_cli import agent_install_environment, update_agent_tools
+    from lib.agent.cli import agent_install_environment, update_agent_tools
     from lib.opencode_version import opencode_version
 
     for tool in config.selected_agent_tools():
@@ -655,7 +655,7 @@ def report_cachyos_readiness(config: SetupConfig) -> None:
 def reconcile_cachyos_user_cache(config: SetupConfig) -> None:
     """Run target-user cache maintenance during setup on hosts without timers."""
     from common.setup_maintenance import run_user_cache_maintenance
-    from lib.agent_storage import cleanup_t3_rotated_logs
+    from lib.agent.storage import cleanup_t3_rotated_logs
     from lib.maintenance_defaults import T3_ROTATED_LOG_MAX_BYTES, T3_ROTATED_LOG_MAX_AGE_DAYS
     if config.dry_run or is_dry_run():
         print("  [DRY-RUN] Would reconcile developer caches and rotated T3 logs")

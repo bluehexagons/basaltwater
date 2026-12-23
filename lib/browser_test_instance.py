@@ -17,7 +17,7 @@ import time
 import urllib.error
 from urllib.parse import urlsplit
 
-from lib.agent_probe import run_probe
+from lib.agent.probe import run_probe
 from lib.local_http import open_loopback
 from lib.maintenance_defaults import DEFAULT_SETUP_TMPDIR
 from lib.tool_results import success, write_result

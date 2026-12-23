@@ -159,7 +159,7 @@ class CliDocumentationTests(unittest.TestCase):
         lazy_help = focused.format_help()
 
         # Accessing one command must not materialize unrelated subparser trees.
-        with patch("lib.agent_cli.add_agent_subparser", side_effect=AssertionError("agent loaded")):
+        with patch("lib.agent.cli.add_agent_subparser", side_effect=AssertionError("agent loaded")):
             self.assertEqual(focused.parse_args(["ls"]).command, "ls")
         self.assertIn("agent", choices._loaders)
         self.assertIs(choices["list"], choices["ls"])

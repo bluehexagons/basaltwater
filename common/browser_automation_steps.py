@@ -13,7 +13,7 @@ import stat
 import tempfile
 from urllib.parse import quote
 
-from lib.agent_probe import run_probe
+from lib.agent.probe import run_probe
 from lib.atomic_io import DEFAULT_JSON_MAX_BYTES, read_json_file, rename_path_durable, write_json_atomic, write_text_atomic
 from lib.command_results import command_error
 from lib.config import SetupConfig

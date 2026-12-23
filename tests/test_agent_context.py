@@ -229,7 +229,7 @@ class AgentContextDefaultsTests(unittest.TestCase):
         self.assertEqual(path.read_bytes(), previous)
 
     def test_simultaneous_setup_is_rejected_before_replacing_configuration(self):
-        from lib.agent_context_state import context_lock
+        from lib.agent.context_state import context_lock
 
         config = self.config(install_claude=True)
         path = self.write(".claude/settings.json", "{}")

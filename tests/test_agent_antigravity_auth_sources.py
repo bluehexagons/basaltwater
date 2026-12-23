@@ -13,12 +13,12 @@ from contextlib import redirect_stderr, redirect_stdout
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from lib.agent_auth import (
+from lib.agent.auth import (
     _remote_status_script,
     run_agent_auth_status,
     set_agent_credential,
 )
-from lib.agent_cli import add_agent_subparser, inspect_agent_tools, run_agent_command
+from lib.agent.cli import add_agent_subparser, inspect_agent_tools, run_agent_command
 from lib.antigravity_auth_sources import (
     describe_antigravity_auth_source,
     inspect_antigravity_auth_sources,
@@ -299,7 +299,7 @@ class AntigravityAuthSourceReportingTests(unittest.TestCase):
             agent_auth_host="target", agent_auth_username="agent", agent_auth_tools=None,
             ssh_key=None, git_host="github.com", json=False,
         )
-        with patch("lib.agent_auth.get_agent_auth_status", return_value=[]) as fetch, \
+        with patch("lib.agent.auth.get_agent_auth_status", return_value=[]) as fetch, \
              redirect_stdout(io.StringIO()):
             run_agent_auth_status(default_args)
         self.assertNotIn("antigravity", fetch.call_args.kwargs["tools"])
@@ -319,7 +319,7 @@ class AntigravityAuthSourceReportingTests(unittest.TestCase):
             agent_auth_host="target", agent_auth_username="agent", agent_auth_tools=["antigravity"],
             ssh_key=None, git_host="github.com", json=False,
         )
-        with patch("lib.agent_auth.get_agent_auth_status", return_value=results), \
+        with patch("lib.agent.auth.get_agent_auth_status", return_value=results), \
              redirect_stdout(io.StringIO()) as output:
             self.assertEqual(run_agent_auth_status(args), 0)
         self.assertEqual(output.getvalue().splitlines(), [
@@ -336,9 +336,9 @@ class AntigravityAuthSourceReportingTests(unittest.TestCase):
             _write_json(Path(home) / ".gemini/config/config.json", {"enableAdc": True})
             environment = {"HOME": home, "GEMINI_API_KEY": SECRET, "AGY_ADC_AUTH": "", "UNRELATED_SECRET": SECRET}
             with patch.dict(os.environ, environment, clear=True), \
-                 patch("lib.agent_cli._tool_path", return_value="/fixture/agy"), \
-                 patch("lib.agent_cli._tool_version", return_value="1.5.32"), \
-                 patch("lib.agent_cli.inspect_antigravity_auth_sources",
+                 patch("lib.agent.cli._tool_path", return_value="/fixture/agy"), \
+                 patch("lib.agent.cli._tool_version", return_value="1.5.32"), \
+                 patch("lib.agent.cli.inspect_antigravity_auth_sources",
                        side_effect=lambda user_home: inspect_antigravity_auth_sources(
                            user_home, admin_settings_path=os.path.join(home, "none.json"))):
                 results = inspect_agent_tools(["antigravity", "codex"], home=home)
@@ -361,7 +361,7 @@ class AntigravityAuthSourceReportingTests(unittest.TestCase):
             "credential": None, "healthy": True,
             "credential_overrides": results[0]["credential_overrides"],
         }
-        with patch("lib.agent_cli.inspect_agent_tools", return_value=[record]), \
+        with patch("lib.agent.cli.inspect_agent_tools", return_value=[record]), \
              redirect_stdout(io.StringIO()) as output:
             self.assertEqual(run_agent_command(args), 0)
         lines = output.getvalue().splitlines()

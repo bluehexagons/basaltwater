@@ -40,7 +40,7 @@ class TestDevelopmentWorkflows(unittest.TestCase):
         self.manifest = {"workspace": {"repository": str(self.project)}, "recipes": {
             "smoke": {"directory": ".", "argv": ["./test"], "missing_tools": []},
         }}
-        self.inspect = self.enterContext(patch("lib.agent_environment.inspect_environment", return_value=self.manifest))
+        self.inspect = self.enterContext(patch("lib.agent.environment.inspect_environment", return_value=self.manifest))
 
     def package(self, **extra) -> None:
         (self.project / "package.json").write_text(json.dumps({"scripts": {"dev:electron": "electron .", "test": "node test.js"}, **extra}))
@@ -225,7 +225,7 @@ class TestDevelopmentWorkflows(unittest.TestCase):
                                   "--case-review", review])
         args.native = True
         commits = {"before": "a" * 40, "after": "b" * 40}
-        with (patch("lib.agent_visuals.resolve_revision_pair", return_value=(str(self.project), commits)) as resolve,
+        with (patch("lib.agent.visuals.resolve_revision_pair", return_value=(str(self.project), commits)) as resolve,
               redirect_stdout(output := StringIO())):
             self.assertEqual(development.run_development_command(args), 0)
         result = json.loads(output.getvalue())
@@ -256,7 +256,7 @@ class TestDevelopmentWorkflows(unittest.TestCase):
               patch.object(debian_development.session_runtime, "request",
                            side_effect=lambda payload: debian_development.handle_task(payload, generation)) as request,
               patch.object(development, "_environment", return_value=({"DISPLAY": ":12"}, "available")),
-              patch("lib.agent_visuals.resolve_revision_pair", return_value=(str(self.project), commits))):
+              patch("lib.agent.visuals.resolve_revision_pair", return_value=(str(self.project), commits))):
             for review in (None, "captures/case review.json"):
                 with self.subTest(review=review):
                     flags = ["--case-review", review] if review else []

@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from lib.agent_cli import (
+from lib.agent.cli import (
     _maintenance_status,
     _read_memory_capacity_bytes,
     _read_meminfo,
@@ -17,9 +17,9 @@ from lib.agent_cli import (
     inspect_host_readiness,
 )
 from lib.types import BYTES_PER_GB, BYTES_PER_MB
-from lib.agent_storage import CodexCleanupResult
-from lib.agent_storage_inventory import inspect_host_storage
-from lib.agent_readiness import build_agent_readiness_record
+from lib.agent.storage import CodexCleanupResult
+from lib.agent.storage_inventory import inspect_host_storage
+from lib.agent.readiness import build_agent_readiness_record
 
 
 class _DiskUsage:
@@ -31,9 +31,9 @@ class _DiskUsage:
 
 class TestAgentHostReadiness(unittest.TestCase):
     def setUp(self) -> None:
-        self.enterContext(patch("lib.agent_cli.inspect_workload_limits", return_value={}))
+        self.enterContext(patch("lib.agent.cli.inspect_workload_limits", return_value={}))
         self.github = self.enterContext(patch("lib.github_api.github_credential_readiness", return_value=("ready", None)))
-        sampler = patch("lib.agent_cli._sample_swap_activity", return_value={"status": "idle"})
+        sampler = patch("lib.agent.cli._sample_swap_activity", return_value={"status": "idle"})
         self.swap_sample = sampler.start()
         self.addCleanup(sampler.stop)
 
@@ -58,7 +58,7 @@ class TestAgentHostReadiness(unittest.TestCase):
                 fields["Id"] = unit
                 blocks.append("\n".join(f"{key}={value}" for key, value in fields.items() if key in requested))
             return subprocess.CompletedProcess(command, 0, "\n\n".join(blocks), "")
-        return patch("lib.agent_cli._run_check", side_effect=run)
+        return patch("lib.agent.cli._run_check", side_effect=run)
 
     def test_swap_warning_uses_activity_and_available_memory(self) -> None:
         for status, available, expected in (
@@ -70,17 +70,17 @@ class TestAgentHostReadiness(unittest.TestCase):
             with self.subTest(status=status, available=available), tempfile.TemporaryDirectory() as home:
                 self.swap_sample.return_value = {"status": status}
                 with (
-                    patch("lib.agent_cli._read_meminfo", return_value={
+                    patch("lib.agent.cli._read_meminfo", return_value={
                         "MemTotal": 4 * BYTES_PER_GB, "MemAvailable": available,
                         "SwapTotal": 4 * BYTES_PER_GB, "SwapFree": BYTES_PER_GB,
                     }),
-                    patch("lib.agent_cli._read_memory_capacity_bytes", return_value=0),
-                    patch("lib.agent_cli._agent_storage_inventory", return_value={"paths": {}, "size_bytes": {}, "codex_release_count": 0}),
-                    patch("lib.agent_cli._systemd_properties", return_value={}),
-                    patch("lib.agent_cli._maintenance_status", return_value={"units": {}, "warnings": [], "errors": []}),
-                    patch("lib.agent_cli.inspect_agent_maintenance", return_value={"status": "inactive"}),
-                    patch("lib.agent_cli.shutil.disk_usage", return_value=_DiskUsage(32 * BYTES_PER_GB, 8 * BYTES_PER_GB, 24 * BYTES_PER_GB)),
-                    patch("lib.agent_cli.os.path.exists", return_value=False),
+                    patch("lib.agent.cli._read_memory_capacity_bytes", return_value=0),
+                    patch("lib.agent.cli._agent_storage_inventory", return_value={"paths": {}, "size_bytes": {}, "codex_release_count": 0}),
+                    patch("lib.agent.cli._systemd_properties", return_value={}),
+                    patch("lib.agent.cli._maintenance_status", return_value={"units": {}, "warnings": [], "errors": []}),
+                    patch("lib.agent.cli.inspect_agent_maintenance", return_value={"status": "inactive"}),
+                    patch("lib.agent.cli.shutil.disk_usage", return_value=_DiskUsage(32 * BYTES_PER_GB, 8 * BYTES_PER_GB, 24 * BYTES_PER_GB)),
+                    patch("lib.agent.cli.os.path.exists", return_value=False),
                 ):
                     result = inspect_host_readiness(home)
                 self.assertEqual(bool(result["warnings"]), expected)
@@ -100,7 +100,7 @@ class TestAgentHostReadiness(unittest.TestCase):
                     with open(path, "w", encoding="utf-8") as stream:
                         stream.write(content)
                 write("pswpin 50000\npswpout 90000\n")
-                with patch("lib.agent_cli.time.sleep", side_effect=lambda _: write(after)), patch("lib.agent_cli.time.monotonic", side_effect=[10, 11]):
+                with patch("lib.agent.cli.time.sleep", side_effect=lambda _: write(after)), patch("lib.agent.cli.time.monotonic", side_effect=[10, 11]):
                     result = _sample_swap_activity(path)
                 self.assertEqual(result["status"], status)
                 if status == "active":
@@ -121,18 +121,18 @@ class TestAgentHostReadiness(unittest.TestCase):
             with (
                 self.subTest(retention=retention),
                 tempfile.TemporaryDirectory() as home,
-                patch("lib.agent_cli._read_meminfo", return_value={"MemTotal": 4 * BYTES_PER_GB}),
-                patch("lib.agent_cli._read_memory_capacity_bytes", return_value=0),
-                patch("lib.agent_cli._agent_storage_inventory", return_value={
+                patch("lib.agent.cli._read_meminfo", return_value={"MemTotal": 4 * BYTES_PER_GB}),
+                patch("lib.agent.cli._read_memory_capacity_bytes", return_value=0),
+                patch("lib.agent.cli._agent_storage_inventory", return_value={
                     "paths": {}, "size_bytes": {}, "codex_release_count": 3,
                 }),
-                patch("lib.agent_cli.cleanup_codex_standalone_releases", return_value=retention) as inspect,
-                patch("lib.agent_cli._systemd_properties", return_value={}),
-                patch("lib.agent_cli._maintenance_status", return_value={"units": {}, "warnings": [], "errors": []}),
-                patch("lib.agent_cli.inspect_agent_maintenance", return_value={"status": "inactive"}),
-                patch("lib.agent_cli.shutil.disk_usage", return_value=_DiskUsage(
+                patch("lib.agent.cli.cleanup_codex_standalone_releases", return_value=retention) as inspect,
+                patch("lib.agent.cli._systemd_properties", return_value={}),
+                patch("lib.agent.cli._maintenance_status", return_value={"units": {}, "warnings": [], "errors": []}),
+                patch("lib.agent.cli.inspect_agent_maintenance", return_value={"status": "inactive"}),
+                patch("lib.agent.cli.shutil.disk_usage", return_value=_DiskUsage(
                     32 * BYTES_PER_GB, 8 * BYTES_PER_GB, 24 * BYTES_PER_GB)),
-                patch("lib.agent_cli.os.path.exists", return_value=False),
+                patch("lib.agent.cli.os.path.exists", return_value=False),
             ):
                 result = inspect_host_readiness(home)
                 self.assertEqual(result['warnings'], expected)
@@ -152,14 +152,14 @@ class TestAgentHostReadiness(unittest.TestCase):
             with (
                 self.subTest(status=status, message=message),
                 tempfile.TemporaryDirectory() as home,
-                patch("lib.agent_cli._read_meminfo", return_value={"MemTotal": 4 * BYTES_PER_GB}),
-                patch("lib.agent_cli._read_memory_capacity_bytes", return_value=0),
-                patch("lib.agent_cli._agent_storage_inventory", return_value={"paths": {}, "size_bytes": {}, "codex_release_count": 0}),
-                patch("lib.agent_cli._systemd_properties", return_value={}),
-                patch("lib.agent_cli._maintenance_status", return_value={"units": {}, "warnings": [], "errors": []}),
-                patch("lib.agent_cli.inspect_agent_maintenance", return_value={"status": "inactive"}),
-                patch("lib.agent_cli.shutil.disk_usage", side_effect=[healthy, root_disk]) as usage,
-                patch("lib.agent_cli.os.path.exists", return_value=False),
+                patch("lib.agent.cli._read_meminfo", return_value={"MemTotal": 4 * BYTES_PER_GB}),
+                patch("lib.agent.cli._read_memory_capacity_bytes", return_value=0),
+                patch("lib.agent.cli._agent_storage_inventory", return_value={"paths": {}, "size_bytes": {}, "codex_release_count": 0}),
+                patch("lib.agent.cli._systemd_properties", return_value={}),
+                patch("lib.agent.cli._maintenance_status", return_value={"units": {}, "warnings": [], "errors": []}),
+                patch("lib.agent.cli.inspect_agent_maintenance", return_value={"status": "inactive"}),
+                patch("lib.agent.cli.shutil.disk_usage", side_effect=[healthy, root_disk]) as usage,
+                patch("lib.agent.cli.os.path.exists", return_value=False),
             ):
                 result = inspect_host_readiness(home)
                 record = build_agent_readiness_record([], [result], trigger="manual", boot_id_path=os.path.join(home, "missing-boot"))
@@ -249,7 +249,7 @@ LoadState=not-found
 Id=basaltwater-web-panel-audit.service
 LoadState=not-found
 """
-        with patch("lib.agent_cli._run_check", return_value=subprocess.CompletedProcess([], 1, output, "")):
+        with patch("lib.agent.cli._run_check", return_value=subprocess.CompletedProcess([], 1, output, "")):
             result = _maintenance_status()
         self.assertNotIn("basaltwater-web-panel-audit", result["units"])
         self.assertIn("basaltwater-storage.service is not loaded", result["warnings"])
@@ -332,7 +332,7 @@ LoadState=not-found
         self.assertEqual(result["warnings"], [])
 
     def test_unavailable_systemd_does_not_report_disabled_or_absent_timers(self) -> None:
-        with patch("lib.agent_cli._systemd_properties", return_value={}):
+        with patch("lib.agent.cli._systemd_properties", return_value={}):
             result = _maintenance_status()
 
         self.assertEqual(result["errors"], [])
@@ -398,7 +398,7 @@ LoadState=not-found
             Path(home, ".cache").symlink_to(outside)
             Path(home, ".codex").symlink_to(outside)
             Path(outside, "packages/standalone/releases/version").mkdir(parents=True)
-            with patch("lib.agent_storage_inventory._mounts", return_value={"/": "ext4", str(root / "mount"): "nfs"}):
+            with patch("lib.agent.storage_inventory._mounts", return_value={"/": "ext4", str(root / "mount"): "nfs"}):
                 storage = inspect_host_storage(home)
             self.assertEqual(storage["size_bytes"]["workspace"], 4)
             self.assertEqual(storage["size_status"]["workspace"], "measured")
@@ -415,16 +415,16 @@ LoadState=not-found
                 root.mkdir(parents=True)
                 (root / "output").write_bytes(b"data")
             with (
-                patch("lib.agent_storage_inventory._mounts", return_value={"/": "ext4"}),
-                patch("lib.agent_storage_inventory._HOST_ENTRY_LIMIT", 1),
+                patch("lib.agent.storage_inventory._mounts", return_value={"/": "ext4"}),
+                patch("lib.agent.storage_inventory._HOST_ENTRY_LIMIT", 1),
             ):
                 storage = inspect_host_storage(home)
             self.assertEqual(storage["size_bytes"]["t3_logs"], 4)
             self.assertEqual(storage["size_status"]["t3_logs"], "measured")
             self.assertEqual(storage["size_status"]["workspace"], "partial")
             with (
-                patch("lib.agent_storage_inventory._mounts", return_value={"/": "ext4"}),
-                patch("lib.agent_storage_inventory.time.monotonic", side_effect=[0, 6, 7]),
+                patch("lib.agent.storage_inventory._mounts", return_value={"/": "ext4"}),
+                patch("lib.agent.storage_inventory.time.monotonic", side_effect=[0, 6, 7]),
             ):
                 expired = inspect_host_storage(home)
             self.assertEqual(expired["size_status"]["t3_logs"], "partial")
@@ -438,7 +438,7 @@ LoadState=not-found
             (logs / "service.log.1").write_bytes(b"old")
             release = Path(home, ".codex/packages/standalone/releases/version")
             release.mkdir(parents=True)
-            with patch("lib.agent_storage_inventory._mounts", return_value={"/": "ext4"}) as mounts:
+            with patch("lib.agent.storage_inventory._mounts", return_value={"/": "ext4"}) as mounts:
                 storage = inspect_host_storage(home)
                 self.assertEqual(storage["codex_release_count"], 1)
                 self.assertEqual(storage["size_bytes"]["t3_logs"], 6)
@@ -450,14 +450,14 @@ LoadState=not-found
     def test_unavailable_storage_never_triggers_codex_retention_or_breaks_readiness(self) -> None:
         with (
             tempfile.TemporaryDirectory() as home,
-            patch("lib.agent_storage_inventory._mounts", side_effect=OSError),
-            patch("lib.agent_cli._read_meminfo", return_value={}),
-            patch("lib.agent_cli._read_memory_capacity_bytes", return_value=0),
-            patch("lib.agent_cli._systemd_properties", return_value={}),
-            patch("lib.agent_cli._maintenance_status", return_value={"units": {}, "warnings": [], "errors": []}),
-            patch("lib.agent_cli.inspect_agent_maintenance", return_value={"status": "inactive"}),
-            patch("lib.agent_cli.shutil.disk_usage", return_value=_DiskUsage(32 * BYTES_PER_GB, 8 * BYTES_PER_GB, 24 * BYTES_PER_GB)),
-            patch("lib.agent_cli.cleanup_codex_standalone_releases") as retention,
+            patch("lib.agent.storage_inventory._mounts", side_effect=OSError),
+            patch("lib.agent.cli._read_meminfo", return_value={}),
+            patch("lib.agent.cli._read_memory_capacity_bytes", return_value=0),
+            patch("lib.agent.cli._systemd_properties", return_value={}),
+            patch("lib.agent.cli._maintenance_status", return_value={"units": {}, "warnings": [], "errors": []}),
+            patch("lib.agent.cli.inspect_agent_maintenance", return_value={"status": "inactive"}),
+            patch("lib.agent.cli.shutil.disk_usage", return_value=_DiskUsage(32 * BYTES_PER_GB, 8 * BYTES_PER_GB, 24 * BYTES_PER_GB)),
+            patch("lib.agent.cli.cleanup_codex_standalone_releases") as retention,
         ):
             result = inspect_host_readiness(home)
         retention.assert_not_called()
@@ -500,10 +500,10 @@ LoadState=not-found
                 os.mkdir(os.path.join(memory_path, f"memory{index}"))
 
             with (
-                patch("lib.agent_cli._agent_storage_inventory") as storage,
-                patch("lib.agent_cli._systemd_properties", return_value={}),
-                patch("lib.agent_cli.shutil.disk_usage") as disk_usage,
-                patch("lib.agent_cli.inspect_agent_maintenance") as maintenance,
+                patch("lib.agent.cli._agent_storage_inventory") as storage,
+                patch("lib.agent.cli._systemd_properties", return_value={}),
+                patch("lib.agent.cli.shutil.disk_usage") as disk_usage,
+                patch("lib.agent.cli.inspect_agent_maintenance") as maintenance,
             ):
                 storage.return_value = {
                     "paths": {},
@@ -550,10 +550,10 @@ LoadState=not-found
                 os.mkdir(os.path.join(memory_path, f"memory{index}"))
 
             with (
-                patch("lib.agent_cli._agent_storage_inventory") as storage,
-                patch("lib.agent_cli._systemd_properties", return_value={}),
-                patch("lib.agent_cli.shutil.disk_usage") as disk_usage,
-                patch("lib.agent_cli.inspect_agent_maintenance") as maintenance,
+                patch("lib.agent.cli._agent_storage_inventory") as storage,
+                patch("lib.agent.cli._systemd_properties", return_value={}),
+                patch("lib.agent.cli.shutil.disk_usage") as disk_usage,
+                patch("lib.agent.cli.inspect_agent_maintenance") as maintenance,
             ):
                 storage.return_value = {
                     "paths": {},
@@ -605,19 +605,19 @@ LoadState=not-found
             )
             with (
                 patch(
-                    "lib.agent_cli._agent_storage_inventory",
+                    "lib.agent.cli._agent_storage_inventory",
                     return_value=storage,
                 ),
-                patch("lib.agent_cli._systemd_properties", return_value={"t3code.service": {
+                patch("lib.agent.cli._systemd_properties", return_value={"t3code.service": {
                     "MemoryCurrent": str(1800 * BYTES_PER_MB),
                     "MemoryPeak": str(3 * BYTES_PER_GB),
                     "TasksCurrent": "40",
                 }}),
-                patch("lib.agent_cli._maintenance_status", return_value={"units": {}, "warnings": [], "errors": []}),
-                patch("lib.agent_cli.shutil.disk_usage", return_value=disk),
-                patch("lib.agent_cli.cleanup_codex_standalone_releases",
+                patch("lib.agent.cli._maintenance_status", return_value={"units": {}, "warnings": [], "errors": []}),
+                patch("lib.agent.cli.shutil.disk_usage", return_value=disk),
+                patch("lib.agent.cli.cleanup_codex_standalone_releases",
                       return_value=CodexCleanupResult(selected=('unused',))),
-                patch("lib.agent_cli.os.path.exists", return_value=False),
+                patch("lib.agent.cli.os.path.exists", return_value=False),
             ):
                 result = inspect_host_readiness(
                     temp_dir,

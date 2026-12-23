@@ -9,7 +9,7 @@ import urllib.parse
 from common.service_tools.web_panel_diagnostics import _redact_log_message
 from common.service_tools.web_panel_features import CODING_AGENT_TOOLS
 from common.service_tools.web_panel_templates import render_document, render_notice, render_heading
-from lib.agent_github import ACTIVE_LOGIN
+from lib.agent.github import ACTIVE_LOGIN
 from lib.validation import validate_git_author_email, validate_git_author_name
 
 

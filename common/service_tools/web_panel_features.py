@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 
-from lib.agent_cli import _tool_path
+from lib.agent.cli import _tool_path
 from lib.atomic_io import read_json_file
 from lib.guacamole_config import SERVICE as DESKTOP_SERVICE, SSH_SERVICE
 from lib.maintenance_agent_config import POLICY_FILE, SERVICE_NAME

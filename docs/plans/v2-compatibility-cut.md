@@ -18,7 +18,7 @@ is the last prerelease before the compatibility cut.
 | Install recognition after namespace conversion | The installer no longer treats an adjacent migration archive as proof of a managed checkout. Use the [RC 7 handoff](../migration-guide.md) for a converted checkout that still lacks the managed marker. |
 | T3 Orchestrator V1 import | Managed Debian and CachyOS web setup and startup refuse V1-only or ambiguous state. Debian doctor reports the same refusal before repair or activation. Debian startup also rejects a conflicting `T3CODE_HOME` in the effective service environment. A valid V2 database can coexist with retained V1 files. The historical procedure lives in the [transitional release](https://github.com/bluehexagons/basaltwater/blob/v2.0.0-rc.7/docs/agents/t3-service.md#orchestration-v2-thread-migration). |
 | CachyOS web rollback | Recovery restores the previous unit and runtime. Units from before web data was isolated stay disabled after rollback. Current isolated units still restart when their runtime passes database preflight. |
-| T3 activity detection | The [workload detector](../../lib/agent_activity.py) queries V2 only. Open V1 state uses the existing unknown-workload restart deferral. A closed archive has no bearing on activity. |
+| T3 activity detection | The [workload detector](../../lib/agent/activity.py) queries V2 only. Open V1 state uses the existing unknown-workload restart deferral. A closed archive has no bearing on activity. |
 | Installer and setup aliases | The installer rejects `--ref` and `BASALTWATER_REF`. Setup rejects `--no-restart`. Tracked installer callers already use channels, and saved setup emits `--no-auto-restart`. See the [replacement inputs](../release-candidate-current.md#post-cut-upgrades). |
 
 ## Candidates that need usage evidence
@@ -37,7 +37,7 @@ is the last prerelease before the compatibility cut.
   `basaltwater-v1` and `basaltwater-system-v1` installer markers identify formats
   still written by the installer.
 - Keep task state and receipts readable, including the existing [task store's
-  handling of V1 records](../../lib/agent_tasks.py) and uncertain usage. Recent
+  handling of V1 records](../../lib/agent/tasks.py) and uncertain usage. Recent
   code can leave an old file on disk until an operation writes it. Keep the
   [agent interface switch](agent-tool-interface-switch.md#existing-files) separate
   from stored-file schema decisions.

@@ -21,10 +21,10 @@ REQUIRED_WHEEL_PATHS = (
     "basaltwater.py",
     "remote_setup.py",
     "lib/config.py",
-    "lib/agent_skill_bundles.py",
-    "lib/agent_skill_catalog.py",
-    "lib/agent_skill_metadata.py",
-    "lib/agent_models.py",
+    "lib/agent/skill_bundles.py",
+    "lib/agent/skill_catalog.py",
+    "lib/agent/skill_metadata.py",
+    "lib/agent/models.py",
     "lib/t3code_native_probe.cjs",
     "lib/t3code_service_env_probe.cjs",
     "plugins/common.py",
@@ -408,7 +408,7 @@ def _smoke_installed_wheel(
                 "; import common.service_tools.web_panel_ca_ui"
                 "; import common.service_tools.web_panel_proxmox_views"
                 "; import common.service_tools.web_panel_refresh"
-                "; from lib.agent_models import _TEMPLATE, validate_model_policy"
+                "; from lib.agent.models import _TEMPLATE, validate_model_policy"
                 "; from lib.atomic_io import read_json_file"
                 "; validate_model_policy(read_json_file(str(_TEMPLATE)))"
             ),

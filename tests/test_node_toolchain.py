@@ -13,7 +13,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from lib.agent_probe import ProbeResult
+from lib.agent.probe import ProbeResult
 from lib.node_toolchain import (
     MAX_RELEASE_INDEX_BYTES, NODE_RELEASE_INDEX, NodeSelectionUnavailable,
     choose_node_release, fetch_node_releases, inspect_project_node, inspect_project_node_context,

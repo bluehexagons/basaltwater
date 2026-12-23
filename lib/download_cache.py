@@ -9,7 +9,7 @@ import re
 import stat
 import time
 
-from lib.agent_storage_inventory import _local, _mounts
+from lib.agent.storage_inventory import _local, _mounts
 from lib.cleanup_paths import CleanupPathError, process_uses_path, remove_checked_path
 from lib.cleanup_process_observer import CacheName, observed_cache_in_use
 from lib.node_runtime_ownership import runtime_lock

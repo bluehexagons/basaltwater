@@ -11,7 +11,7 @@ import re
 import stat
 import time
 
-from lib.agent_storage_inventory import _local, _scan
+from lib.agent.storage_inventory import _local, _scan
 from lib.atomic_io import read_json_file, read_regular_file
 from lib.cleanup_paths import process_uses_path
 from lib.setup_directories import directory_fd

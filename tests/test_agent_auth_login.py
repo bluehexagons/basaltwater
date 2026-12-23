@@ -17,8 +17,9 @@ from unittest.mock import MagicMock, patch
 
 from common import agent_steps
 from common.service_tools import codex_auth_login as target
-from lib import agent_login, setup_common
-from lib.agent_cli import add_agent_subparser, run_agent_command
+from lib import setup_common
+from lib.agent import login as agent_login
+from lib.agent.cli import add_agent_subparser, run_agent_command
 from lib.arg_parser import create_setup_argument_parser
 from lib.config import SetupConfig
 from lib.setup_rules.agent_git import validate_agent_git_settings
@@ -365,7 +366,7 @@ class ControllerLoginTests(unittest.TestCase):
 
 class SetupLoginTests(unittest.TestCase):
     def test_active_coding_credentials_are_rejected_before_read_or_upload(self):
-        from lib import agent_auth
+        from lib.agent import auth as agent_auth
         parser = create_setup_argument_parser('test')
         with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             parser.parse_args(['vm.example', 'agent', '--agent-auth', 'active'])

@@ -26,8 +26,8 @@ from common.agent_steps import (
     install_managed_agent_skills,
 )
 from common.common_steps import _run_as_login_user
-from lib.agent_probe import run_probe
-from lib.agent_skill_bundles import BROWSER_AGENT_SKILL_NAMES, T3_CAPABILITY_AGENT_SKILL_NAMES
+from lib.agent.probe import run_probe
+from lib.agent.skill_bundles import BROWSER_AGENT_SKILL_NAMES, T3_CAPABILITY_AGENT_SKILL_NAMES
 from lib.atomic_io import (
     read_json_file,
     remove_file_durable,

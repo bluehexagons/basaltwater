@@ -14,9 +14,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from lib import agent_cli
-from lib.agent_visual_batch import review_batch
-from lib.agent_visuals import _image, run_visuals_command
+from lib.agent import cli as agent_cli
+from lib.agent.visual_batch import review_batch
+from lib.agent.visuals import _image, run_visuals_command
 from tests.test_agent_visuals import png_bytes
 
 
@@ -382,7 +382,7 @@ class BatchReviewTests(unittest.TestCase):
         pair = self.manifest["pairs"][0]
         self.manifest["pairs"].extend([{**pair, "id": str(i), "before": {**pair["before"], "image": "copy.png"}}
                                        for i in range(6)])
-        with patch("lib.agent_visual_batch.MAX_BATCH_BYTES", 512):
+        with patch("lib.agent.visual_batch.MAX_BATCH_BYTES", 512):
             result = self.review()
         self.assertEqual(len(result["pairs"]), 7)
         self.assertEqual(Path(result["viewer"]).read_text().count("data:image/png;base64,"), 2)
@@ -400,7 +400,7 @@ class BatchReviewTests(unittest.TestCase):
                 baseline.write_bytes(png_bytes(4, 4, (0, 255, 0, 255)))
             return result
 
-        with patch("lib.agent_visual_batch._image", side_effect=capture):
+        with patch("lib.agent.visual_batch._image", side_effect=capture):
             with self.assertRaisesRegex(ValueError, "capture changed while building the batch"):
                 self.review()
         self.assertFalse(Path(self.args.output).exists())

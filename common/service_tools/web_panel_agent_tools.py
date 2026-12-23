@@ -11,8 +11,8 @@ from urllib.parse import parse_qs, urlencode
 
 from common.service_tools.web_panel_templates import render_heading, render_icon
 from common.service_tools.web_panel_agent_hub import agent_document
-from lib.agent_tasks import MAX_PROMPT_BYTES, validate_task
-from lib.agent_task_templates import ACTIONABLE_RESULT_PROMPT, HOST_REVIEW_PROMPT, HOST_REVIEW_SETTINGS, NETWORK_REVIEW_PROMPT, STORAGE_REVIEW_PROMPT, UPDATE_REVIEW_PROMPT
+from lib.agent.tasks import MAX_PROMPT_BYTES, validate_task
+from lib.agent.task_templates import ACTIONABLE_RESULT_PROMPT, HOST_REVIEW_PROMPT, HOST_REVIEW_SETTINGS, NETWORK_REVIEW_PROMPT, STORAGE_REVIEW_PROMPT, UPDATE_REVIEW_PROMPT
 from lib.validation import validate_filesystem_path
 
 

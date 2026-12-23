@@ -16,7 +16,7 @@ import sys
 import tempfile
 
 from lib.atomic_io import read_json_file
-from lib.agent_probe import run_probe
+from lib.agent.probe import run_probe
 from lib.node_install import node_install_guard
 from lib.node_runtime_ownership import mark_runtime, runtime_directory, runtime_lock, runtime_owner
 from lib.tool_results import add_json_option, exception_issue, failure, from_report, success, write_result

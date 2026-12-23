@@ -11,7 +11,7 @@ import stat
 import sys
 
 from lib.atomic_io import read_json_file, write_json_atomic
-from lib.agent_storage_inventory import _mounts
+from lib.agent.storage_inventory import _mounts
 from lib.builds.protocol import encode_document
 from lib.builds.setup_history import _inspect
 from lib.builds.setup_recovery import _Evidence, _hex

@@ -15,7 +15,7 @@ import shutil
 import stat
 import tomllib
 
-from lib.agent_context_state import (
+from lib.agent.context_state import (
     context_digest, context_lock, context_paths, context_projection,
     read_context_state, remove_context_paths, save_context_state,
 )

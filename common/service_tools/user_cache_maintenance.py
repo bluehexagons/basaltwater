@@ -21,9 +21,9 @@ from typing import Literal
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../.."))
 
-from lib.agent_disposable_artifacts import CACHE as ARTIFACT_CACHE, clean_artifacts
-from lib.agent_lifespans import clean_lifespans
-from lib.agent_storage import (
+from lib.agent.disposable_artifacts import CACHE as ARTIFACT_CACHE, clean_artifacts
+from lib.agent.lifespans import clean_lifespans
+from lib.agent.storage import (
     cleanup_codex_standalone_releases as reconcile_codex_standalone_releases,
     cleanup_codex_update_backups as reconcile_codex_update_backups,
     cleanup_t3_rotated_logs as reconcile_t3_rotated_logs,
@@ -659,7 +659,7 @@ def cleanup_npm_cache(context: UserContext, *, dry_run: bool) -> list[str]:
         return []
     activity = _cache_activity(path, ("npm", "npx", "pnpm", "yarn"))
     if activity == "incomplete" and path == os.path.join(context.home, ".npm"):
-        from lib.agent_task_storage import npm_content_cache
+        from lib.agent.task_storage import npm_content_cache
 
         result = npm_content_cache(
             context.home,

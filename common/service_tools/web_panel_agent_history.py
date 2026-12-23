@@ -12,7 +12,7 @@ from common.service_tools.web_panel_agent_display import (
 from common.service_tools.web_panel_agent_followups import _follow_up_status, _render_follow_up
 from common.service_tools.web_panel_templates import render_heading
 from lib.diagnostic_redaction import redact_diagnostic_text as _redact_log_message
-from lib.agent_tasks import AgentTasks
+from lib.agent.tasks import AgentTasks
 
 
 def _render_task_context(manager: AgentTasks, identifier: str) -> str:

@@ -21,8 +21,8 @@ from lib.setup_common import prepare_agent_payload
 from lib.arg_parser import create_setup_argument_parser
 from lib.cache import merge_setup_configs
 from lib.display import print_setup_summary
-from lib.agent_task_api import task_capabilities
-from lib.agent_tasks import validate_task
+from lib.agent.task_api import task_capabilities
+from lib.agent.tasks import validate_task
 
 
 class TestExperimentalClaudeTaskGate(unittest.TestCase):

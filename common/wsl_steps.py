@@ -8,7 +8,7 @@ import pwd
 from pathlib import Path
 import shutil
 
-from lib.agent_skill_metadata import UNIVERSAL_SKILLS
+from lib.agent.skill_metadata import UNIVERSAL_SKILLS
 from lib.config import SetupConfig
 from lib.machine_state import detect_machine_type
 from lib.maintenance_defaults import (

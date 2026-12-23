@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from lib.agent_discovery import inspect_context
+from lib.agent.discovery import inspect_context
 
 
 class AgentDiscoveryTests(unittest.TestCase):
@@ -20,13 +20,13 @@ class AgentDiscoveryTests(unittest.TestCase):
             {"name": "broken", "path": "/skills/broken/SKILL.md", "status": "unsafe"},
             {"name": "missing-reference", "path": "/skills/missing/SKILL.md", "status": "incomplete"},
         ]}]}
-        with (patch("lib.agent_discovery.platform.system", return_value=system),
-              patch("lib.agent_discovery.platform.release", return_value=release),
-              patch("lib.agent_discovery.platform.freedesktop_os_release", return_value={"ID": distro}),
-              patch("lib.agent_discovery.is_cachyos", return_value=distro == "cachyos"),
-              patch("lib.agent_discovery.inspect_skill_catalogs", return_value=catalog) as inventory,
+        with (patch("lib.agent.discovery.platform.system", return_value=system),
+              patch("lib.agent.discovery.platform.release", return_value=release),
+              patch("lib.agent.discovery.platform.freedesktop_os_release", return_value={"ID": distro}),
+              patch("lib.agent.discovery.is_cachyos", return_value=distro == "cachyos"),
+              patch("lib.agent.discovery.inspect_skill_catalogs", return_value=catalog) as inventory,
               patch("lib.user_paths.effective_home", return_value="/home/example"),
-              patch("lib.agent_discovery.shutil.which", side_effect=lambda name: "/usr/bin/" + name if name in installed else None),
+              patch("lib.agent.discovery.shutil.which", side_effect=lambda name: "/usr/bin/" + name if name in installed else None),
               patch("subprocess.Popen", side_effect=AssertionError("Discovery must not execute tools"))):
             result = inspect_context()
             inventory.assert_called_once_with("/home/example")
@@ -62,28 +62,28 @@ class AgentDiscoveryTests(unittest.TestCase):
 
     def test_cli_dispatch_works_without_git_or_project_inspection(self):
         from basaltwater import create_basaltwater_parser
-        from lib.agent_cli import run_agent_command
+        from lib.agent.cli import run_agent_command
 
         parser, _, _ = create_basaltwater_parser()
         context = self.inspect()
-        with (patch("lib.agent_discovery.inspect_context", return_value=context) as inspect,
-              patch("lib.agent_workspace._repository_root", side_effect=AssertionError("No Git required")),
+        with (patch("lib.agent.discovery.inspect_context", return_value=context) as inspect,
+              patch("lib.agent.workspace._repository_root", side_effect=AssertionError("No Git required")),
               patch("sys.stdout", new_callable=io.StringIO) as output):
             self.assertEqual(run_agent_command(parser.parse_args(["agent", "context", "--json"])), 0)
             self.assertEqual(json.loads(output.getvalue()), {**context, "schema_version": 1, "ok": True})
             inspect.assert_called_once_with(detailed=True)
 
     def test_discovery_errors_remain_failures_in_json(self):
-        from lib.agent_discovery import run_context_command
+        from lib.agent.discovery import run_context_command
         from argparse import Namespace
 
-        with (patch("lib.agent_discovery.inspect_context", side_effect=OSError("unreadable catalog")),
+        with (patch("lib.agent.discovery.inspect_context", side_effect=OSError("unreadable catalog")),
               patch("sys.stdout", new_callable=io.StringIO) as output):
             self.assertEqual(run_context_command(Namespace(json=True)), 1)
         self.assertFalse(json.loads(output.getvalue())["ok"])
 
     def test_text_lists_safe_known_entrypoints_without_reading_bundles(self):
-        from lib.agent_discovery import run_context_command
+        from lib.agent.discovery import run_context_command
         from argparse import Namespace
 
         with tempfile.TemporaryDirectory() as temporary:
@@ -99,9 +99,9 @@ class AgentDiscoveryTests(unittest.TestCase):
             (home / names[2] / "SKILL.md").chmod(0o666)
             (home / ".agents/skills/basaltwater-t3code").symlink_to(home / names[0])
             with (patch("lib.user_paths.effective_home", return_value=temporary),
-                  patch("lib.agent_discovery.shutil.which", return_value=None),
-                  patch("lib.agent_skill_catalog._read", side_effect=AssertionError("Skill file read")),
-                  patch("lib.agent_skill_catalog._source_bundle", side_effect=AssertionError("Bundle loaded")),
+                  patch("lib.agent.discovery.shutil.which", return_value=None),
+                  patch("lib.agent.skill_catalog._read", side_effect=AssertionError("Skill file read")),
+                  patch("lib.agent.skill_catalog._source_bundle", side_effect=AssertionError("Bundle loaded")),
                   patch("subprocess.Popen", side_effect=AssertionError("Discovery must not execute tools")),
                   patch("sys.stdout", new_callable=io.StringIO) as output):
                 self.assertEqual(run_context_command(Namespace(json=False)), 0)

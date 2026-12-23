@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, patch
 
-from lib.agent_tasks import AgentTasks
+from lib.agent.tasks import AgentTasks
 from lib.publishing.auth import PublishingAuth, credential_paths, executable
 from lib.publishing.itch import queue_check, work_check
 from lib.publishing.store import PublishingBusy, file_lock

@@ -11,8 +11,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from lib.agent_environment import add_manifest_parser, run_manifest_command, load_project_environment, _container_engine_inventory
-from lib.agent_probe import ProbeResult
+from lib.agent.environment import add_manifest_parser, run_manifest_command, load_project_environment, _container_engine_inventory
+from lib.agent.probe import ProbeResult
 from lib.workstation_report import inspect_workstation
 
 
@@ -31,7 +31,7 @@ class ManifestOutputTests(unittest.TestCase):
     def run_cli(self, *argv):
         parser = argparse.ArgumentParser()
         add_manifest_parser(parser.add_subparsers())
-        with (patch("lib.agent_environment.inspect_environment", return_value=self.manifest()),
+        with (patch("lib.agent.environment.inspect_environment", return_value=self.manifest()),
               patch("sys.stdout", new_callable=io.StringIO) as output):
             code = run_manifest_command(parser.parse_args(["manifest", "--json", *argv]))
         self.assertEqual(code, 0)
@@ -57,21 +57,21 @@ class ManifestOutputTests(unittest.TestCase):
             ("publishing", (False, False, False, False, False)),
         ):
             with (self.subTest(scope=scope), tempfile.TemporaryDirectory() as root,
-                  patch("lib.agent_workspace._repository_root", return_value=root),
+                  patch("lib.agent.workspace._repository_root", return_value=root),
                   patch("lib.user_paths.effective_home", return_value=root),
-                  patch("lib.agent_workspace._git", return_value=CompletedProcess([], 0)) as git,
-                  patch("lib.agent_workspace._worktree_record",
+                  patch("lib.agent.workspace._git", return_value=CompletedProcess([], 0)) as git,
+                  patch("lib.agent.workspace._worktree_record",
                         return_value={"branch": "main", "head": "a" * 40, "dirty": False}) as worktree,
-                  patch("lib.agent_environment.load_project_environment", wraps=load_project_environment) as load_project,
-                  patch("lib.agent_environment.is_cachyos", return_value=False),
-                  patch("lib.agent_environment.platform.release", return_value="6.12-debian"),
-                  patch("lib.agent_environment.inspect_installation_provenance", return_value=installation),
-                  patch("lib.agent_environment.shutil.which", side_effect={
+                  patch("lib.agent.environment.load_project_environment", wraps=load_project_environment) as load_project,
+                  patch("lib.agent.environment.is_cachyos", return_value=False),
+                  patch("lib.agent.environment.platform.release", return_value="6.12-debian"),
+                  patch("lib.agent.environment.inspect_installation_provenance", return_value=installation),
+                  patch("lib.agent.environment.shutil.which", side_effect={
                       "blender": "/bin/blender", "musescore4": "/bin/musescore4", "vim": "/bin/vim",
                   }.get) as which,
-                  patch("lib.agent_environment.browser_context_inventory", return_value=[]) as browser,
-                  patch("lib.agent_environment._desktop_development", return_value={}) as development,
-                  patch("lib.agent_environment.inspect_skill_catalogs", return_value=inventory) as skills,
+                  patch("lib.agent.environment.browser_context_inventory", return_value=[]) as browser,
+                  patch("lib.agent.environment._desktop_development", return_value={}) as development,
+                  patch("lib.agent.environment.inspect_skill_catalogs", return_value=inventory) as skills,
                   patch("sys.stdout", new_callable=io.StringIO) as output):
                 (Path(root) / "basaltwater-agent.json").write_text(
                     json.dumps({"version": 1, "artifact_directories": [".artifacts"]}),
@@ -124,12 +124,12 @@ class ManifestOutputTests(unittest.TestCase):
         add_manifest_parser(parser.add_subparsers())
         browsers = ("firefox-esr", "chromium", "librewolf")
         with (tempfile.TemporaryDirectory() as root,
-              patch("lib.agent_workspace._repository_root", return_value=root),
-              patch("lib.agent_environment.is_cachyos", return_value=False),
-              patch("lib.agent_environment.platform.release", return_value="6.12-debian"),
-              patch("lib.agent_environment.inspect_installation_provenance", return_value={}),
-              patch("lib.agent_environment.inspect_skill_catalogs", return_value={"catalogs": []}),
-              patch("lib.agent_environment.shutil.which",
+              patch("lib.agent.workspace._repository_root", return_value=root),
+              patch("lib.agent.environment.is_cachyos", return_value=False),
+              patch("lib.agent.environment.platform.release", return_value="6.12-debian"),
+              patch("lib.agent.environment.inspect_installation_provenance", return_value={}),
+              patch("lib.agent.environment.inspect_skill_catalogs", return_value={"catalogs": []}),
+              patch("lib.agent.environment.shutil.which",
                     side_effect={name: f"/usr/bin/{name}" for name in browsers}.get),
               patch("sys.stdout", new_callable=io.StringIO) as output):
             selectors = [arg for name in browsers for arg in ("--application", name)]
@@ -160,11 +160,11 @@ class ManifestOutputTests(unittest.TestCase):
         parser = argparse.ArgumentParser()
         add_manifest_parser(parser.add_subparsers())
         with (tempfile.TemporaryDirectory() as temporary,
-              patch("lib.agent_workspace._repository_root", side_effect=lambda path: path),
-              patch("lib.agent_environment.is_cachyos", return_value=True),
-              patch("lib.agent_environment.platform.release", return_value="6.18-cachyos"),
-              patch("lib.agent_environment.inspect_installation_provenance", return_value={}),
-              patch("lib.agent_environment.shutil.which", return_value="/usr/bin/godot")):
+              patch("lib.agent.workspace._repository_root", side_effect=lambda path: path),
+              patch("lib.agent.environment.is_cachyos", return_value=True),
+              patch("lib.agent.environment.platform.release", return_value="6.18-cachyos"),
+              patch("lib.agent.environment.inspect_installation_provenance", return_value={}),
+              patch("lib.agent.environment.shutil.which", return_value="/usr/bin/godot")):
             prepared, fresh = (Path(temporary) / name for name in ("prepared", "fresh worktree"))
             declaration = {"version": 1, "recipes": {"graphics": {
                 "description": "Graphics smoke", "argv": ["do-not-run"], "requires": ["godot"],
@@ -213,13 +213,13 @@ class ManifestOutputTests(unittest.TestCase):
         parser = argparse.ArgumentParser()
         add_manifest_parser(parser.add_subparsers())
         with (tempfile.TemporaryDirectory() as root,
-              patch("lib.agent_workspace._repository_root", return_value=root),
-              patch("lib.agent_workspace._worktree_record") as worktree,
-              patch("lib.agent_environment.load_project_environment", wraps=load_project_environment) as load_project,
-              patch("lib.agent_environment._desktop_development", return_value={}),
-              patch("lib.agent_environment.inspect_installation_provenance", return_value={"commit": "current"}),
+              patch("lib.agent.workspace._repository_root", return_value=root),
+              patch("lib.agent.workspace._worktree_record") as worktree,
+              patch("lib.agent.environment.load_project_environment", wraps=load_project_environment) as load_project,
+              patch("lib.agent.environment._desktop_development", return_value={}),
+              patch("lib.agent.environment.inspect_installation_provenance", return_value={"commit": "current"}),
               patch("lib.workstation_report.inspect_workstation", return_value={"status": "observed"}) as report,
-              patch("lib.agent_environment.shutil.which", side_effect={
+              patch("lib.agent.environment.shutil.which", side_effect={
                   "podman": "/usr/bin/podman", "example-tool": "/bin/example-tool",
               }.get),
               patch("sys.stdout", new_callable=io.StringIO) as output):
@@ -258,7 +258,7 @@ class ManifestOutputTests(unittest.TestCase):
                 "requires": ["bash"]}}, "container_engines": {"podman": "engine"}}
             manifest = root / "basaltwater-agent.json"
             manifest.write_text(json.dumps(declaration))
-            with patch("lib.agent_environment.shutil.which", return_value=None):
+            with patch("lib.agent.environment.shutil.which", return_value=None):
                 project = load_project_environment(temporary)
                 result = _container_engine_inventory(temporary, project)
             self.assertEqual(result["podman"]["status"], "declared")

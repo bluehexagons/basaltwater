@@ -16,11 +16,11 @@ from urllib.parse import urlencode
 from common.service_tools import web_panel_agents as agents
 from common.service_tools import web_panel_service as panel
 from common.service_tools.web_panel_features import PanelFeatures
-from lib import agent_tasks as tasks
+from lib.agent import tasks
 from lib import privilege_client
-from lib.agent_task_api import TaskAPI
-from lib.agent_task_context import CodexEvents, FOLLOW_UP_WARNING, REPORT_SCHEMA, validate_follow_up, validate_report
-from lib.agent_task_followups import (
+from lib.agent.task_api import TaskAPI
+from lib.agent.task_context import CodexEvents, FOLLOW_UP_WARNING, REPORT_SCHEMA, validate_follow_up, validate_report
+from lib.agent.task_followups import (
     ServiceApprovalPending, ServiceApprovalUnavailable, decide_follow_up, follow_up_state, prepare_follow_up,
 )
 from lib.privilege_client import PrivilegeRequestUnconfirmed
@@ -38,7 +38,7 @@ class TaskFollowUpTests(unittest.TestCase):
         self.enterContext(patch.object(tasks.AgentTasks, "available", return_value=True))
         self.enterContext(patch.object(tasks, "_tool_path", return_value="/test/codex"))
         self.enterContext(patch.object(agents, "_tool_path", return_value="/test/codex"))
-        self.enterContext(patch("lib.agent_task_followups.load_policy", return_value={"services": {}}))
+        self.enterContext(patch("lib.agent.task_followups.load_policy", return_value={"services": {}}))
         self.enterContext(patch.object(self.state, "features", return_value=PanelFeatures(tools=frozenset({"codex", "git"}))))
         self.proposal = {"title": "Verify live maintenance state", "reason": "The local service socket was denied <check>.\nAuthorization: Bearer follow-up-secret",
                          "prompt": "Read live unit state and verify the T3 endpoint. Do not change the host.",
@@ -147,23 +147,23 @@ class TaskFollowUpTests(unittest.TestCase):
                             raise OSError("simulated final decision write failure")
                         return write_json_atomic(path, value, **kwargs)
 
-                    with patch("lib.agent_task_followups.write_json_atomic", side_effect=fail_final_decision):
+                    with patch("lib.agent.task_followups.write_json_atomic", side_effect=fail_final_decision):
                         with self.assertRaisesRegex(OSError, "final decision"):
                             decide_follow_up(self.manager, identifier, run_id, "approve")
                 elif scenario == "pending-request":
                     request = {"id": "a" * 32, "state": "pending"}
-                    with patch("lib.agent_task_followups.exchange", return_value=request):
+                    with patch("lib.agent.task_followups.exchange", return_value=request):
                         self.assertIsNone(decide_follow_up(self.manager, identifier, run_id, "request-privilege"))
                 elif scenario == "blocked-cancellation":
                     request = {"id": "b" * 32, "state": "pending"}
-                    with patch("lib.agent_task_followups.exchange", return_value=request):
+                    with patch("lib.agent.task_followups.exchange", return_value=request):
                         self.assertIsNone(decide_follow_up(self.manager, identifier, run_id, "request-privilege"))
-                    with patch("lib.agent_task_followups.exchange",
+                    with patch("lib.agent.task_followups.exchange",
                                side_effect=[OSError("cancel unavailable"), OSError("status unavailable")]):
                         self.assertIsNone(decide_follow_up(self.manager, identifier, run_id, "block"))
                 else:
                     unknown = PrivilegeRequestUnconfirmed("broker acceptance may be uncertain")
-                    with patch("lib.agent_task_followups.exchange", side_effect=unknown):
+                    with patch("lib.agent.task_followups.exchange", side_effect=unknown):
                         with self.assertRaises(ServiceApprovalUnavailable):
                             decide_follow_up(self.manager, identifier, run_id, "request-privilege")
                     self.assertIsNone(decide_follow_up(self.manager, identifier, run_id, "block"))
@@ -229,7 +229,7 @@ class TaskFollowUpTests(unittest.TestCase):
                 original = path.read_bytes()
                 with self.assertRaisesRegex(RuntimeError, "Invalid follow-up decision record"):
                     follow_up_state(self.manager, identifier, run_id)
-                with patch("lib.agent_task_followups.exchange") as broker:
+                with patch("lib.agent.task_followups.exchange") as broker:
                     summary = TaskAPI(self.manager).call("list", {"summary": True})
                     statuses = {run["id"]: run["follow_up_status"] for run in summary["runs"]}
                     self.assertEqual(statuses[valid_run], "pending")
@@ -336,7 +336,7 @@ class TaskFollowUpTests(unittest.TestCase):
                 raise OSError("simulated final decision write failure")
             return write_json_atomic(path, value, **kwargs)
 
-        with patch("lib.agent_task_followups.write_json_atomic", side_effect=fail_approval_publication):
+        with patch("lib.agent.task_followups.write_json_atomic", side_effect=fail_approval_publication):
             with self.assertRaisesRegex(OSError, "final decision"):
                 decide_follow_up(self.manager, identifier, run_id, "approve")
 
@@ -358,7 +358,7 @@ class TaskFollowUpTests(unittest.TestCase):
                 raise OSError("simulated final decision write failure")
             return write_json_atomic(path, value, **kwargs)
 
-        with patch("lib.agent_task_followups.write_json_atomic", side_effect=fail_approval_publication):
+        with patch("lib.agent.task_followups.write_json_atomic", side_effect=fail_approval_publication):
             with self.assertRaises(OSError):
                 decide_follow_up(self.manager, identifier, run_id, "approve")
 
@@ -384,7 +384,7 @@ class TaskFollowUpTests(unittest.TestCase):
                     self.proposal.update(writable_directories=[], operator_requirements=[], service_restarts=[])
                 identifier, run_id = self.record_request()
                 settings = prepare_follow_up(self.manager, identifier, run_id, review=True)
-                with patch("lib.agent_task_followups.write_json_atomic", side_effect=fail_final):
+                with patch("lib.agent.task_followups.write_json_atomic", side_effect=fail_final):
                     with self.assertRaises(OSError):
                         decide_follow_up(self.manager, identifier, run_id, "approve", settings=settings)
                 child = self.manager.snapshot()["tasks"][-1]
@@ -427,10 +427,10 @@ class TaskFollowUpTests(unittest.TestCase):
                 raise OSError("simulated final decision write failure")
             return write_json_atomic(path, value, **kwargs)
 
-        with patch("lib.agent_task_followups.exchange", side_effect=[request, succeeded]) as broker:
+        with patch("lib.agent.task_followups.exchange", side_effect=[request, succeeded]) as broker:
             with self.assertRaises(ServiceApprovalPending):
                 decide_follow_up(self.manager, identifier, run_id, "approve")
-            with patch("lib.agent_task_followups.write_json_atomic", side_effect=fail_final_once):
+            with patch("lib.agent.task_followups.write_json_atomic", side_effect=fail_final_once):
                 with self.assertRaisesRegex(OSError, "final decision"):
                     decide_follow_up(self.manager, identifier, run_id, "approve")
                 first_child = [task for task in self.manager.snapshot()["tasks"]
@@ -458,7 +458,7 @@ class TaskFollowUpTests(unittest.TestCase):
         for removal in ("delete", "reclaim"):
             with self.subTest(removal=removal):
                 identifier, run_id = self.record_request()
-                with patch("lib.agent_task_followups.write_json_atomic", side_effect=fail_final):
+                with patch("lib.agent.task_followups.write_json_atomic", side_effect=fail_final):
                     with self.assertRaises(OSError):
                         decide_follow_up(self.manager, identifier, run_id, "approve")
                 child = self.manager.snapshot()["tasks"][-1]
@@ -511,7 +511,7 @@ class TaskFollowUpTests(unittest.TestCase):
                 raise OSError("simulated final decision write failure")
             return write_json_atomic(path, value, **kwargs)
 
-        with patch("lib.agent_task_followups.write_json_atomic", side_effect=fail_draft_publication):
+        with patch("lib.agent.task_followups.write_json_atomic", side_effect=fail_draft_publication):
             with self.assertRaisesRegex(OSError, "final decision"):
                 decide_follow_up(self.manager, identifier, run_id, "approve", settings=settings,
                                  run_now=False, draft=True)
@@ -580,7 +580,7 @@ class TaskFollowUpTests(unittest.TestCase):
 
         with (
             patch.object(self.manager, "create", side_effect=delayed_create),
-            patch("lib.agent_task_followups.fcntl.flock", side_effect=observe_block_lock),
+            patch("lib.agent.task_followups.fcntl.flock", side_effect=observe_block_lock),
         ):
             approver = threading.Thread(target=approve)
             approver.start()
@@ -631,8 +631,8 @@ class TaskFollowUpTests(unittest.TestCase):
                 for name in ("_send", "send_response", "send_header", "end_headers"):
                     setattr(handler, name, Mock())
                 request = {"id": "c" * 32, "state": "pending", "review_url": "https://host.example:9444/requests/" + "c" * 32}
-                with patch("lib.agent_task_followups.exchange", return_value=request) as broker, \
-                     patch("lib.agent_task_followups.load_policy", return_value={"services": {} if reviewed else {unit: "approve"}}):
+                with patch("lib.agent.task_followups.exchange", return_value=request) as broker, \
+                     patch("lib.agent.task_followups.load_policy", return_value={"services": {} if reviewed else {unit: "approve"}}):
                     for _ in range(2):
                         handler.rfile = BytesIO(body)
                         handler.do_POST()
@@ -676,7 +676,7 @@ class TaskFollowUpTests(unittest.TestCase):
         self.proposal.update(writable_directories=[], operator_requirements=[], service_restarts=[unit])
         identifier, run_id = self.record_request()
         failure = PrivilegeRequestUnconfirmed("Broker did not confirm request acceptance: persistence may be uncertain")
-        with patch("lib.agent_task_followups.exchange", side_effect=failure) as broker:
+        with patch("lib.agent.task_followups.exchange", side_effect=failure) as broker:
             with self.assertRaises(ServiceApprovalUnavailable):
                 decide_follow_up(self.manager, identifier, run_id, "request-privilege")
 
@@ -717,7 +717,7 @@ class TaskFollowUpTests(unittest.TestCase):
         request_id = "d" * 32
         self.proposal.update(writable_directories=[], operator_requirements=[], service_restarts=[unit])
         identifier, run_id = self.record_request()
-        with patch("lib.agent_task_followups.exchange", return_value={"id": request_id, "state": "pending"}) as broker:
+        with patch("lib.agent.task_followups.exchange", return_value={"id": request_id, "state": "pending"}) as broker:
             decide_follow_up(self.manager, identifier, run_id, "request-privilege")
             broker.assert_called_once_with({"action": "request", "operation": "command.run",
                                             "parameters": {"argv": ["/usr/bin/systemctl", "--no-ask-password",
@@ -725,7 +725,7 @@ class TaskFollowUpTests(unittest.TestCase):
                                             "reason": "Task follow-up: " + self.proposal["title"]})
 
         failure = OSError("broker temporarily unavailable")
-        with patch("lib.agent_task_followups.exchange", side_effect=[failure, failure]) as broker:
+        with patch("lib.agent.task_followups.exchange", side_effect=[failure, failure]) as broker:
             self.assertIsNone(decide_follow_up(self.manager, identifier, run_id, "block"))
             self.assertEqual([call.args[0]["action"] for call in broker.call_args_list], ["cancel", "status"])
         state = follow_up_state(self.manager, identifier, run_id)
@@ -739,13 +739,13 @@ class TaskFollowUpTests(unittest.TestCase):
         self.assertNotIn('value="follow-up-approve"', page)
         self.assertNotIn('value="follow-up-privilege"', page)
 
-        with patch("lib.agent_task_followups.exchange", side_effect=[failure, failure]) as broker:
+        with patch("lib.agent.task_followups.exchange", side_effect=[failure, failure]) as broker:
             self.assertIsNone(decide_follow_up(self.manager, identifier, run_id, "block"))
             self.assertEqual([call.args[0]["action"] for call in broker.call_args_list], ["cancel", "status"])
         self.assertEqual(follow_up_state(self.manager, identifier, run_id)["requests"][unit]["state"],
                          "cancellation-unconfirmed")
 
-        with patch("lib.agent_task_followups.exchange", return_value={"id": request_id, "state": "cancelled"}) as broker:
+        with patch("lib.agent.task_followups.exchange", return_value={"id": request_id, "state": "cancelled"}) as broker:
             self.assertIsNone(decide_follow_up(self.manager, identifier, run_id, "block"))
             broker.assert_called_once_with({"action": "cancel", "id": request_id})
         state = follow_up_state(self.manager, identifier, run_id)
@@ -760,7 +760,7 @@ class TaskFollowUpTests(unittest.TestCase):
         request_id = "e" * 32
         self.proposal.update(writable_directories=[], operator_requirements=[], service_restarts=[unit])
         identifier, run_id = self.record_request()
-        with patch("lib.agent_task_followups.exchange", return_value={"id": request_id, "state": "pending"}):
+        with patch("lib.agent.task_followups.exchange", return_value={"id": request_id, "state": "pending"}):
             decide_follow_up(self.manager, identifier, run_id, "request-privilege")
 
         from lib.atomic_io import write_json_atomic
@@ -771,8 +771,8 @@ class TaskFollowUpTests(unittest.TestCase):
                 raise OSError("simulated cancellation-state publication failure")
             return write_json_atomic(path, value, **kwargs)
 
-        with patch("lib.agent_task_followups.exchange", return_value={"id": request_id, "state": "cancelled"}) as broker, \
-             patch("lib.agent_task_followups.write_json_atomic", side_effect=fail_cancel_publication):
+        with patch("lib.agent.task_followups.exchange", return_value={"id": request_id, "state": "cancelled"}) as broker, \
+             patch("lib.agent.task_followups.write_json_atomic", side_effect=fail_cancel_publication):
             with self.assertRaisesRegex(OSError, "cancellation-state publication"):
                 decide_follow_up(self.manager, identifier, run_id, "block")
             broker.assert_called_once_with({"action": "cancel", "id": request_id})
@@ -784,7 +784,7 @@ class TaskFollowUpTests(unittest.TestCase):
         self.assertIn('value="follow-up-block">Retry service cancellation</button>', page)
         self.assertNotIn('value="follow-up-approve"', page)
 
-        with patch("lib.agent_task_followups.exchange", return_value={"id": request_id, "state": "cancelled"}) as broker:
+        with patch("lib.agent.task_followups.exchange", return_value={"id": request_id, "state": "cancelled"}) as broker:
             self.assertIsNone(decide_follow_up(self.manager, identifier, run_id, "block"))
             broker.assert_called_once_with({"action": "cancel", "id": request_id})
         state = follow_up_state(self.manager, identifier, run_id)
@@ -800,10 +800,10 @@ class TaskFollowUpTests(unittest.TestCase):
             with self.subTest(request_state=request_state):
                 identifier, run_id = self.record_request()
                 request_id = "f" * 32
-                with patch("lib.agent_task_followups.exchange",
+                with patch("lib.agent.task_followups.exchange",
                            return_value={"id": request_id, "state": request_state}):
                     decide_follow_up(self.manager, identifier, run_id, "request-privilege")
-                with patch("lib.agent_task_followups.exchange") as broker:
+                with patch("lib.agent.task_followups.exchange") as broker:
                     self.assertIsNone(decide_follow_up(self.manager, identifier, run_id, "block"))
                     with self.assertRaisesRegex(ValueError, "blocked"):
                         decide_follow_up(self.manager, identifier, run_id, "block")
@@ -823,9 +823,9 @@ class TaskFollowUpTests(unittest.TestCase):
         request_id = "a" * 32
         self.proposal.update(writable_directories=[], operator_requirements=[], service_restarts=[unit])
         identifier, run_id = self.record_request()
-        with patch("lib.agent_task_followups.exchange", return_value={"id": request_id, "state": "pending"}):
+        with patch("lib.agent.task_followups.exchange", return_value={"id": request_id, "state": "pending"}):
             decide_follow_up(self.manager, identifier, run_id, "request-privilege")
-        with patch("lib.agent_task_followups.exchange", side_effect=[OSError("cancel failed"),
+        with patch("lib.agent.task_followups.exchange", side_effect=[OSError("cancel failed"),
                                                                        OSError("status failed")]):
             decide_follow_up(self.manager, identifier, run_id, "block")
 
@@ -857,8 +857,8 @@ class TaskFollowUpTests(unittest.TestCase):
             except Exception as exc:  # Capture the worker error for the main test thread.
                 outcomes["approve_error"] = exc
 
-        with patch("lib.agent_task_followups.exchange", side_effect=cancel_request), \
-             patch("lib.agent_task_followups.fcntl.flock", side_effect=observe_approval_lock), \
+        with patch("lib.agent.task_followups.exchange", side_effect=cancel_request), \
+             patch("lib.agent.task_followups.fcntl.flock", side_effect=observe_approval_lock), \
              patch.object(self.manager, "create", wraps=self.manager.create) as create:
             blocker = threading.Thread(target=retry_block, name="follow-up-blocker")
             blocker.start()
@@ -916,7 +916,7 @@ class TaskFollowUpTests(unittest.TestCase):
                     worker = threading.Thread(target=server.serve_forever)
                     worker.start()
                     try:
-                        with patch("lib.agent_task_followups.exchange",
+                        with patch("lib.agent.task_followups.exchange",
                                    side_effect=lambda message: privilege_client.exchange(message, path)):
                             self.assertIsNone(decide_follow_up(self.manager, identifier, run_id, "request-privilege"))
                             with self.assertRaises(ServiceApprovalUnavailable):
@@ -951,7 +951,7 @@ class TaskFollowUpTests(unittest.TestCase):
                                           "mode": "inspect", "interval": "once", "persistence": "checkpoint"}, run_now=True)
         with (patch.object(tasks, "execute_prompt", return_value={"status": "completed", "message": FOLLOW_UP_WARNING,
                   "output": diagnostic["summary"], **events.report}),
-              patch("lib.agent_inbox.AgentInbox.feedback", return_value={"id": "feedback-id"}) as feedback):
+              patch("lib.agent.inbox.AgentInbox.feedback", return_value={"id": "feedback-id"}) as feedback):
             self.assertTrue(self.manager.tick())
         self.assertTrue(feedback.call_args.args[1].endswith(diagnostic["environment_feedback"]))
         run = self.manager.snapshot()["runs"][0]

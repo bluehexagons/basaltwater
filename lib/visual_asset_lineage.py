@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from lib.agent_visual_batch import _label, _require_retained_path
-from lib.agent_visuals import read_png_capture
+from lib.agent.visual_batch import _label, _require_retained_path
+from lib.agent.visuals import read_png_capture
 from lib.atomic_io import read_json_file
 from lib.validation import validate_filesystem_path
 from lib.visual_batch_records import recorded_capture

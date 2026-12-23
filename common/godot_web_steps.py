@@ -16,7 +16,7 @@ import tempfile
 from collections.abc import Mapping, Sequence
 
 from common.agent_steps import install_managed_agent_skills
-from lib.agent_skill_bundles import BASE_AGENT_SKILL_NAMES
+from lib.agent.skill_bundles import BASE_AGENT_SKILL_NAMES
 from lib.atomic_io import write_text_atomic
 from lib.command_results import command_error
 from lib.config import GODOT_WEB_HTTPS_PORT

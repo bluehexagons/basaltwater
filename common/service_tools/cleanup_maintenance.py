@@ -15,7 +15,7 @@ from logging import ERROR, INFO, WARNING, DEBUG
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '../..'))
 
-from lib.agent_storage_inventory import _mounts
+from lib.agent.storage_inventory import _mounts
 from lib.disk_utils import filesystem_usage_percent
 from lib.kernel_cleanup import obsolete_kernel_packages, obsolete_manual_kernels
 from lib.logging_utils import get_service_logger, log_event

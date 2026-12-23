@@ -14,7 +14,7 @@ import subprocess
 import time
 from collections import deque
 
-from lib.agent_storage_inventory import _local, _mounts
+from lib.agent.storage_inventory import _local, _mounts
 from lib.podman_builders import BuilderObservationError, builder_is_removable, plan_builders
 from lib.maintenance_defaults import (
     PODMAN_IMAGE_PRESSURE_RETENTION_DAYS,

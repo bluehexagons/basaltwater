@@ -48,7 +48,7 @@ def declarations(value: object) -> dict:
 
 def load_plan(project: Path, name: str) -> tuple[list[str], dict]:
     from desktop.development import _executable
-    from lib.agent_environment import PROJECT_FILE, load_project_environment
+    from lib.agent.environment import PROJECT_FILE, load_project_environment
 
     if not isinstance(name, str) or not NAME.fullmatch(name):
         raise ValueError("Invalid playtest profile name")

@@ -300,7 +300,7 @@ def extend_agent_steps(config: SetupConfig, steps: list[tuple[str, StepFunc]]) -
     from common.agent_context_steps import configure_agent_context_defaults
     from common.agent_session_steps import configure_secret_service, configure_t3_power
     from common.t3code_steps import disable_t3code_web, install_t3code_web, remove_device_pairing
-    from lib.agent_skill_bundles import SKILL_AGENT_TOOLS
+    from lib.agent.skill_bundles import SKILL_AGENT_TOOLS
 
     if config.has_agent_features():
         steps.append(

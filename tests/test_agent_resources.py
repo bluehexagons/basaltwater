@@ -11,9 +11,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from lib import agent_resources as resources
-from lib.agent_readiness import build_agent_readiness_record
-from lib.agent_cli import add_agent_subparser, run_agent_command
+from lib.agent import resources
+from lib.agent.readiness import build_agent_readiness_record
+from lib.agent.cli import add_agent_subparser, run_agent_command
 
 
 class ResourceTests(unittest.TestCase):
@@ -160,8 +160,8 @@ class ResourceTests(unittest.TestCase):
         parser = argparse.ArgumentParser()
         add_agent_subparser(parser.add_subparsers(dest="command"))
         args = parser.parse_args(["agent", "resources", "--json"])
-        with patch("lib.agent_cli.inspect_workload_limits", return_value=self.inspect()), \
-                patch("lib.agent_cli._maintenance_status", side_effect=AssertionError("VM-only check")), \
+        with patch("lib.agent.cli.inspect_workload_limits", return_value=self.inspect()), \
+                patch("lib.agent.cli._maintenance_status", side_effect=AssertionError("VM-only check")), \
                 redirect_stdout(output := StringIO()):
             self.assertEqual(run_agent_command(args), 0)
         self.assertEqual(json.loads(output.getvalue())["affinity_cpu_count"], 6)

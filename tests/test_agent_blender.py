@@ -16,7 +16,8 @@ import unittest
 from unittest.mock import MagicMock, patch
 import zlib
 
-from lib import agent_blender, agent_cli, user_paths
+from lib import user_paths
+from lib.agent import blender as agent_blender, cli as agent_cli
 
 
 class BlenderSmokeTests(unittest.TestCase):

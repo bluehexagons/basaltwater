@@ -15,7 +15,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from lib import agent_storage_inventory, download_cache, playwright_cache
+from lib import download_cache, playwright_cache
+from lib.agent import storage_inventory as agent_storage_inventory
 from lib.node_runtime_ownership import runtime_lock
 
 

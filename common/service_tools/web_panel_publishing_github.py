@@ -17,8 +17,8 @@ from common.service_tools.web_panel_publishing_layout import STYLE as FLOW_STYLE
 from common.service_tools.web_panel_publishing_navigation import record_href
 from common.service_tools import web_panel_publishing_quick_setup as quick_setup
 from common.service_tools.web_panel_publishing_workflow import href as release_href
-from lib.agent_git_settings import GitSettingsError
-from lib.agent_github import GitHubRepositoryLookupError
+from lib.agent.git_settings import GitSettingsError
+from lib.agent.github import GitHubRepositoryLookupError
 from lib.publishing.github import PUBLISHING_PLAN_PATH, GitHubSignInRequired, ReleaseImportError, ReleasePending, release_choices
 from lib.publishing.plan import read_plan, review_plan
 from lib.publishing.project_import import DiscoveryError, github_repository, itch_game, list_itch_games

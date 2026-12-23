@@ -9,8 +9,8 @@ import sqlite3
 import tempfile
 import unittest
 
-from lib.agent_activity import _one_shot, _t3_work_active, active_agent_workloads
-from lib.agent_tasks import codex_command
+from lib.agent.activity import _one_shot, _t3_work_active, active_agent_workloads
+from lib.agent.tasks import codex_command
 
 
 START = "2026-10-18T10:00:00+00:00"

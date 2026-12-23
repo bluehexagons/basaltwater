@@ -12,7 +12,7 @@ import subprocess
 import time
 from typing import Callable
 
-from lib.agent_storage_inventory import inspect_storage
+from lib.agent.storage_inventory import inspect_storage
 from lib.streamed_process import run_captured
 from lib.validation import validate_filesystem_path
 

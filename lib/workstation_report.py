@@ -10,7 +10,7 @@ import re
 import shutil
 import time
 
-from lib.agent_probe import run_probe
+from lib.agent.probe import run_probe
 
 
 # Only terminal-only system executables are queried. In particular, do not run

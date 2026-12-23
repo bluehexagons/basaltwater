@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 from common import agent_context_steps as context
 from common.agent_security_steps import _codex_config_content
-from lib.agent_context_state import context_digest, context_paths, context_projection
+from lib.agent.context_state import context_digest, context_paths, context_projection
 from lib.config import SetupConfig
 
 

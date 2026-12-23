@@ -14,9 +14,9 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
-from lib.agent_probe import AGENT_SYSTEM_PATH as _UPDATE_SYSTEM_PATH
-from lib.agent_probe import run_check as _run_check, tool_path as _tool_path, tool_version as _tool_version
-from lib.agent_skill_bundles import (
+from lib.agent.probe import AGENT_SYSTEM_PATH as _UPDATE_SYSTEM_PATH
+from lib.agent.probe import run_check as _run_check, tool_path as _tool_path, tool_version as _tool_version
+from lib.agent.skill_bundles import (
     SKILL_AGENT_TOOLS,
     T3_AGENT_SKILL_NAMES,
     T3_BROWSER_AGENT_SKILL_NAMES,

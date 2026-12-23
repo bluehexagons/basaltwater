@@ -11,8 +11,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from lib import agent_tasks as tasks
-from lib.agent_task_context import CodexEvents, FOLLOW_UP_WARNING, TaskContextStore, validate_report
+from lib.agent import tasks
+from lib.agent.task_context import CodexEvents, FOLLOW_UP_WARNING, TaskContextStore, validate_report
 
 
 SESSION = "01234567-89ab-cdef-0123-456789abcdef"
@@ -116,7 +116,7 @@ class PersistentTaskTests(unittest.TestCase):
             tasks.validate_task({**self.values, "workspace": "run-directory", "persistence": "conversation"}, self.home)
 
     def test_worktree_creation_is_owned_revalidated_and_never_cleans_changes(self) -> None:
-        from lib import agent_workspace
+        from lib.agent import workspace as agent_workspace
 
         identifier = self.manager.create({**self.values, "workspace": "worktree"}, run_now=True, now=0)
         workspace = Path(self.home) / "managed-worktree"
@@ -182,7 +182,7 @@ class PersistentTaskTests(unittest.TestCase):
         self.assertEqual(corrupt_path.read_text(), "{unreadable receipt")
         self.assertFalse((runs / (corrupt_run + ".decision.json")).exists())
 
-        with patch("lib.agent_task_context.MAX_UNRESOLVED_FOLLOW_UPS", 2):
+        with patch("lib.agent.task_context.MAX_UNRESOLVED_FOLLOW_UPS", 2):
             self.manager.action(identifier, "run")
             with patch.object(tasks, "execute_prompt") as provider:
                 self.assertTrue(self.manager.tick(now=100))
@@ -194,7 +194,7 @@ class PersistentTaskTests(unittest.TestCase):
     def test_unresolved_follow_up_limit_blocks_provider_before_workspace_preparation(self) -> None:
         identifier = self.manager.create({**self.values, "history_limit": 1, "workspace": "run-directory"},
                                          run_now=True, now=0)
-        with patch("lib.agent_task_context.MAX_UNRESOLVED_FOLLOW_UPS", 2):
+        with patch("lib.agent.task_context.MAX_UNRESOLVED_FOLLOW_UPS", 2):
             for completed_at in (1, 3):
                 self.run_task({**report(), "follow_up": follow_up(self.home)}, now=completed_at)
                 self.manager.action(identifier, "run")

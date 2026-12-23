@@ -9,10 +9,10 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from lib.agent_probe import ProbeResult
+from lib.agent.probe import ProbeResult
 from lib.installation_info import inspect_installation_context, inspect_installation_provenance, read_refresh_source_metadata, write_refresh_source_metadata
 from lib import installation_info
-from lib import agent_environment, agent_support
+from lib.agent import environment as agent_environment, support as agent_support
 
 
 class ProvenanceTests(unittest.TestCase):
@@ -141,20 +141,20 @@ class ProvenanceTests(unittest.TestCase):
                 "reboot_pending": False, "warnings": [], "errors": []}
         with (
             patch("lib.installation_info.run_probe", side_effect=source * 2),
-            patch.object(agent_environment, "__file__", str(self.root / "lib/agent_environment.py")),
+            patch.object(agent_environment, "__file__", str(self.root / "lib/agent/environment.py")),
             patch.object(agent_support, "_INSTALLATION_ROOT", str(self.root)),
-            patch("lib.agent_workspace._repository_root", return_value=str(self.root)),
+            patch("lib.agent.workspace._repository_root", return_value=str(self.root)),
             patch("lib.user_paths.effective_home", return_value=str(self.root)),
-            patch("lib.agent_workspace._worktree_record", return_value={"branch": "private-branch", "head": "a" * 40, "dirty": False}),
+            patch("lib.agent.workspace._worktree_record", return_value={"branch": "private-branch", "head": "a" * 40, "dirty": False}),
             patch.object(agent_environment, "is_cachyos", return_value=False),
             patch.object(agent_environment.shutil, "which", return_value=None),
-            patch("lib.agent_cli.inspect_agent_tools", return_value=[]),
-            patch("lib.agent_cli.inspect_host_readiness", return_value=host),
+            patch("lib.agent.cli.inspect_agent_tools", return_value=[]),
+            patch("lib.agent.cli.inspect_host_readiness", return_value=host),
             patch("lib.t3code_readiness.inspect_t3code", return_value={"healthy": True, "checks": {}, "version": None}),
-            patch("lib.agent_cli.inspect_browser_automation", return_value={"installed": False, "registrations": {}, "configured": False, "smoke_test": None, "healthy": None}),
-            patch("lib.agent_cli.inspect_development_readiness", return_value={}),
-            patch("lib.agent_graphics.run_probe", side_effect=AssertionError("Graphics launched")),
-            patch("lib.agent_containers.run_probe", side_effect=AssertionError("Containers probed")),
+            patch("lib.agent.cli.inspect_browser_automation", return_value={"installed": False, "registrations": {}, "configured": False, "smoke_test": None, "healthy": None}),
+            patch("lib.agent.cli.inspect_development_readiness", return_value={}),
+            patch("lib.agent.graphics.run_probe", side_effect=AssertionError("Graphics launched")),
+            patch("lib.agent.containers.run_probe", side_effect=AssertionError("Containers probed")),
         ):
             manifest = agent_environment.inspect_environment(str(self.root))
             support = agent_support.build_agent_support_bundle(str(self.root))

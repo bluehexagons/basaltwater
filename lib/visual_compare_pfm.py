@@ -120,7 +120,7 @@ def error_metrics(before: array, after: array, relative_floor: float) -> dict:
 
 def compare_pfm(args: argparse.Namespace) -> dict:
     """Write private evidence; thresholds and acceptance remain project-owned."""
-    from lib.agent_visuals import _directory, _settings
+    from lib.agent.visuals import _directory, _settings
 
     if not all(os.path.splitext(path)[1].lower() == ".pfm" for path in (args.before, args.after)):
         raise ValueError("Compare PFM with PFM; PNG and linear PFM have different sample domains")

@@ -14,7 +14,7 @@ from urllib.parse import unquote, urlsplit
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from lib.agent_skill_metadata import UNIVERSAL_SKILLS, has_managed_metadata, skill_front_matter
+from lib.agent.skill_metadata import UNIVERSAL_SKILLS, has_managed_metadata, skill_front_matter
 from scripts.check_doc_links import ROOT, markdown_links
 
 

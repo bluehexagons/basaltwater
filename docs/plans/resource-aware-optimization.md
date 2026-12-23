@@ -41,7 +41,7 @@ on separate fixtures.
 2. **Establish local test ownership before experimenting with workers.**
    Derive a grant from observed cgroup/affinity limits, memory and storage
    headroom, process limits, existing commitments and parent policy. Use
-   `lib.agent_resources` for observations. Define a private coordination
+   `lib.agent.resources` for observations. Define a private coordination
    domain across checkouts and temporary roots. Register boot/start and
    process-containment identity before launch, and retain unresolved claims
    until descendants stop or reboot is verified. Unsupported coordination

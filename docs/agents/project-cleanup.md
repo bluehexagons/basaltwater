@@ -111,7 +111,7 @@ staging in dedicated directories so the rule can leave release packages,
 active publication sources and review evidence outside its targets.
 
 This repository's [policy](../../.basaltwater/cleanup.json) selects only root
-`build/`, `dist/` and `htmlcov/`. The [shared remover](../../lib/agent_generated_cleanup.py)
+`build/`, `dist/` and `htmlcov/`. The [shared remover](../../lib/agent/generated_cleanup.py)
 checks every selected directory before deleting any: bounded inventory, Git,
 owner, link, mount and process checks, including open files for the account.
 Preview and apply also refuse nested Git markers (files or directories),

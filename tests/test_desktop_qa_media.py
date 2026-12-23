@@ -457,8 +457,8 @@ class QAMediaTests(unittest.TestCase):
         backend = Mock()
         backend.status.return_value = {"state": "stopped", "helper_running": False,
             "worker_provenance": {"schema_version": 1, "source": clean}, "agent_control": "human-override"}
-        with patch("lib.agent_environment.inspect_environment", return_value=manifest), \
-                patch("lib.agent_environment.scoped_environment", return_value=manifest):
+        with patch("lib.agent.environment.inspect_environment", return_value=manifest), \
+                patch("lib.agent.environment.scoped_environment", return_value=manifest):
             result = preflight.preflight(str(self.root), backend=backend, native=True, output=str(self.root / "preflight"),
                                          instructions=[str(self.root / "missing")])
         self.assertEqual(result["checks"]["invoked_managed"]["state"], "observed")

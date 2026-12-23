@@ -20,7 +20,7 @@ from common.service_tools.web_panel_service import WebPanelHandler, WebPanelStat
 from common.service_tools.web_panel_storage_usage import parse_storage_query, parse_storage_scan, render_storage_usage
 from common.service_tools.web_panel_templates import panel_navigation
 from common.service_tools.web_panel_status import PanelStatus, StatusCache
-from lib.agent_storage_inventory import inspect_session_storage
+from lib.agent.storage_inventory import inspect_session_storage
 from scripts.panel_scenarios import Scenario
 from scripts.panel_storage_samples import storage_snapshot
 
@@ -282,7 +282,7 @@ class StorageDashboardTests(unittest.TestCase):
             agy_blocks = agy_transcript.stat().st_blocks * 512
             agy_db = home / ".gemini/antigravity-cli/conversation_summaries.db"
             agy_db.write_bytes(b"Fixture summary db.")
-            with patch("lib.agent_storage_inventory._mounts", return_value={"/": "ext4"}):
+            with patch("lib.agent.storage_inventory._mounts", return_value={"/": "ext4"}):
                 report = inspect_session_storage(directory)
             saved, archived, claude, antigravity = report["transcripts"]
             self.assertEqual(saved["age_bytes"], {7: blocks[8] + blocks[16] + blocks[32],

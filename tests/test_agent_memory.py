@@ -15,9 +15,9 @@ import unittest
 from unittest.mock import patch
 
 from basaltwater import create_basaltwater_parser
-from lib import agent_memory, agent_memory_cli
-from lib.agent_cli import run_agent_command
-from lib.agent_memory import AgentMemory, MemoryBusyError, MemoryConflictError
+from lib.agent import memory as agent_memory, memory_cli as agent_memory_cli
+from lib.agent.cli import run_agent_command
+from lib.agent.memory import AgentMemory, MemoryBusyError, MemoryConflictError
 
 
 class MemoryFixture(unittest.TestCase):

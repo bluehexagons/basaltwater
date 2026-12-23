@@ -14,9 +14,9 @@ from common.service_tools.web_panel_diagnostics import _redact_log_message
 from common.service_tools.web_panel_agent_hub import agent_document
 from common.service_tools.web_panel_refresh import render_log_time
 from common.service_tools.web_panel_templates import render_heading
-from lib.agent_tasks import MAX_PROMPT_BYTES, codex_models
-from lib.agent_inbox import AgentInbox, MAX_MESSAGE_BYTES, mailbox_name
-from lib.agent_maintenance import (
+from lib.agent.tasks import MAX_PROMPT_BYTES, codex_models
+from lib.agent.inbox import AgentInbox, MAX_MESSAGE_BYTES, mailbox_name
+from lib.agent.maintenance import (
     DEFAULT_HOLD_HOURS, MAX_HOLD_HOURS, hold_agent_maintenance,
     inspect_agent_maintenance, release_agent_maintenance,
 )

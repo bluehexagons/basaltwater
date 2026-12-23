@@ -33,7 +33,7 @@ def build_wsl_steps(config: SetupConfig) -> list[tuple[str, StepFunc]]:
         install_github_cli, install_opencode,
         update_managed_agent_tools,
     )
-    from lib.agent_skill_bundles import SKILL_AGENT_TOOLS
+    from lib.agent.skill_bundles import SKILL_AGENT_TOOLS
     from common.agent_context_steps import configure_agent_context_defaults
     from common.common_steps import install_go, install_node, install_python
     from common.wsl_steps import (

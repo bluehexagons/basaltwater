@@ -79,7 +79,7 @@ class DesktopLauncherTests(unittest.TestCase):
                     patch.object(sys, "path", sys.path.copy()),
                     patch("lib.batch.track_command", side_effect=lambda args, action: action()) as track,
                     patch("lib.desktop_cli.run_desktop_command", return_value=7) as dispatch,
-                    patch("lib.agent_cli.add_agent_subparser", side_effect=AssertionError("unrelated parser built")),
+                    patch("lib.agent.cli.add_agent_subparser", side_effect=AssertionError("unrelated parser built")),
                     patch("desktop.development.add_development_parser", side_effect=AssertionError("development parser built")),
                     patch("desktop.qa_cli.add_qa_parser", wraps=add_qa_parser) as qa,
                     self.assertRaises(SystemExit) as stopped,

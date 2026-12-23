@@ -184,10 +184,10 @@ class T3WorkspaceTest(unittest.TestCase):
 
     def test_retired_repository_starters_leave_saved_tasks_and_receipts_editable(self) -> None:
         self.features.return_value = PanelFeatures(tools=frozenset({"codex", "git"}), t3=True)
-        with patch.object(self.state.agent_tasks, "available", return_value=True), patch("lib.agent_tasks._tool_path", return_value="/fixture/codex"):
+        with patch.object(self.state.agent_tasks, "available", return_value=True), patch("lib.agent.tasks._tool_path", return_value="/fixture/codex"):
             identifier = self.state.agent_tasks.create({"title": "Old repository review", "prompt": "Inspect the repository",
                 "directory": self.home, "mode": "inspect", "interval": "weekly"}, run_now=True)
-            with patch("lib.agent_tasks.execute_prompt", return_value={"status": "completed", "message": "Done", "output": "Retained report"}):
+            with patch("lib.agent.tasks.execute_prompt", return_value={"status": "completed", "message": "Done", "output": "Retained report"}):
                 self.state.agent_tasks.tick()
             before = self.state.agent_tasks.snapshot()
             with patch.object(agents, "worker_status", return_value={"installed": False, "running": False}):

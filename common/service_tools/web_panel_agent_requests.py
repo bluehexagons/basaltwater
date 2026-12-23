@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 from common.service_tools.web_panel_agents import render_agents
 from common.service_tools.web_panel_admin import render_admin
 from common.service_tools.web_panel_agent_tools import FORM_FIELDS, prepare_tool, render_tools
-from lib.agent_task_followups import ServiceApprovalPending, ServiceApprovalUnavailable
+from lib.agent.task_followups import ServiceApprovalPending, ServiceApprovalUnavailable
 from common.service_tools.web_panel_styles import PAGE_STYLE
 
 if TYPE_CHECKING:
@@ -88,7 +88,7 @@ def handle_agent_action(handler: WebPanelHandler, path: str, values: dict[str, l
                 identifier = values.get("id", [""])[0]
                 action = values.get("action", [""])[0]
                 if action in {"follow-up-approve", "follow-up-block", "follow-up-privilege"}:
-                    from lib.agent_task_followups import decide_follow_up
+                    from lib.agent.task_followups import decide_follow_up
                     decision = {
                         "follow-up-approve": "approve",
                         "follow-up-block": "block",
@@ -122,7 +122,7 @@ def handle_agent_action(handler: WebPanelHandler, path: str, values: dict[str, l
                 if source_task_id:
                     if identifier or choice not in {"run", "draft", "privilege"}:
                         raise ValueError("Select Approve once, Request service approval, or Save draft for a follow-up")
-                    from lib.agent_task_followups import decide_follow_up
+                    from lib.agent.task_followups import decide_follow_up
                     decide_follow_up(
                         manager, source_task_id, source_run_id, "request-privilege" if choice == "privilege" else "approve",
                         settings=submitted, run_now=choice == "run", draft=choice == "draft",

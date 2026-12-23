@@ -13,9 +13,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from lib.agent_cli import add_agent_subparser, run_agent_command
-from lib.agent_support import build_agent_support_bundle, write_agent_support_bundle
-from lib.agent_workspace import (
+from lib.agent.cli import add_agent_subparser, run_agent_command
+from lib.agent.support import build_agent_support_bundle, write_agent_support_bundle
+from lib.agent.workspace import (
     create_agent_worktree,
     adopt_agent_worktree,
     inspect_workspace_group,
@@ -37,11 +37,11 @@ class AgentWorkspaceTests(unittest.TestCase):
                            "dirty": False, "main": True}
             for code in (0, 1, 128):
                 with self.subTest(code=code), patch(
-                    "lib.agent_workspace.primary_agent_repository", return_value=primary,
+                    "lib.agent.workspace.primary_agent_repository", return_value=primary,
                 ), patch(
-                    "lib.agent_workspace._worktree_record", side_effect=[task.copy(), destination],
+                    "lib.agent.workspace._worktree_record", side_effect=[task.copy(), destination],
                 ), patch(
-                    "lib.agent_workspace._git",
+                    "lib.agent.workspace._git",
                     return_value=subprocess.CompletedProcess([], code, "", ""),
                 ) as git:
                     if code == 128:
@@ -147,7 +147,7 @@ class AgentWorkspaceTests(unittest.TestCase):
             ["agent", "workspace", "list", "/tmp/repository", "--json"]
         )
         with patch(
-            "lib.agent_workspace.list_agent_worktrees",
+            "lib.agent.workspace.list_agent_worktrees",
             return_value=[],
         ):
             self.assertEqual(run_agent_command(args), 0)
@@ -205,7 +205,7 @@ class AgentWorkspaceTests(unittest.TestCase):
             self.assertEqual({item["branch"] for item in result["workspaces"]}, {"feature/migration"})
 
     def test_public_or_corrupt_ownership_never_allows_cleanup(self) -> None:
-        from lib.agent_workspace import _ownership_path
+        from lib.agent.workspace import _ownership_path
         with tempfile.TemporaryDirectory() as home:
             repository = self._repository(home)
             record = create_agent_worktree(repository, "private", home=home)
@@ -223,9 +223,9 @@ class AgentWorkspaceTests(unittest.TestCase):
     def test_json_failures_have_stable_issue_and_remediation(self) -> None:
         args = argparse.Namespace(agent_workspace_command="remove", path="/missing", workspace_root=None, dry_run=True, json=True)
         stdout = io.StringIO()
-        from lib.agent_workspace import WorkspaceIssue
+        from lib.agent.workspace import WorkspaceIssue
         with (
-            patch("lib.agent_workspace.remove_agent_worktree", side_effect=WorkspaceIssue("workspace_unmerged", "not merged", "Merge the reviewed branch before cleanup.")),
+            patch("lib.agent.workspace.remove_agent_worktree", side_effect=WorkspaceIssue("workspace_unmerged", "not merged", "Merge the reviewed branch before cleanup.")),
             contextlib.redirect_stdout(stdout),
         ):
             self.assertEqual(run_agent_workspace_command(args), 1)
@@ -280,7 +280,7 @@ class AgentSupportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as home:
             with (
                 patch(
-                    "lib.agent_support.inspect_installation_provenance",
+                    "lib.agent.support.inspect_installation_provenance",
                     return_value={
                         "version": "2.0.0",
                         "commit": "a" * 40,
@@ -289,7 +289,7 @@ class AgentSupportTests(unittest.TestCase):
                     },
                 ),
                 patch(
-                    "lib.agent_cli.inspect_agent_tools",
+                    "lib.agent.cli.inspect_agent_tools",
                     return_value=[
                         {
                             "tool": "codex",
@@ -301,7 +301,7 @@ class AgentSupportTests(unittest.TestCase):
                     ],
                 ),
                 patch(
-                    "lib.agent_cli.inspect_host_readiness",
+                    "lib.agent.cli.inspect_host_readiness",
                     return_value=self._host_result(),
                 ),
                 patch(
@@ -318,7 +318,7 @@ class AgentSupportTests(unittest.TestCase):
                     },
                 ),
                 patch(
-                    "lib.agent_cli.inspect_browser_automation",
+                    "lib.agent.cli.inspect_browser_automation",
                     return_value={
                         "installed": True,
                         "path": "/secret/browser",
@@ -359,7 +359,7 @@ class AgentSupportTests(unittest.TestCase):
                     },
                 ),
                 patch(
-                    "lib.agent_cli.inspect_development_readiness",
+                    "lib.agent.cli.inspect_development_readiness",
                     return_value={
                         "installed": True,
                         "healthy": False,

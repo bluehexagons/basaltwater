@@ -997,12 +997,12 @@ class DebianT3CompletionTests(unittest.TestCase):
         from common.service_tools.t3code_finish import record_readiness
 
         with (patch("os.geteuid", return_value=1000) as uid,
-              patch("lib.agent_cli.inspect_agent_tools", return_value=[
+              patch("lib.agent.cli.inspect_agent_tools", return_value=[
                   {"tool": "claude", "installed": True, "healthy": True, "path": "/private/fixture-secret"},
               ]) as tools,
-              patch("lib.agent_cli.inspect_host_readiness", return_value={"capability": "host", "healthy": True}),
+              patch("lib.agent.cli.inspect_host_readiness", return_value={"capability": "host", "healthy": True}),
               patch("lib.t3code_readiness.inspect_t3code", return_value={"capability": "t3code", "healthy": True}) as t3,
-              patch("lib.agent_readiness.write_agent_readiness_record") as save):
+              patch("lib.agent.readiness.write_agent_readiness_record") as save):
             self.assertEqual(record_readiness(["claude"]), 0)
             tools.assert_called_once_with(["claude"])
             record = save.call_args.args[0]

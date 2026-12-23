@@ -17,7 +17,7 @@ from unittest.mock import patch
 from desktop.blender_inspect_findings import Findings, observe_uv, uv_metrics
 from desktop.blender_inspect_scene import auto_views, bounds, load_geometry, select_scene, support_gaps, topology
 from lib.blender_inputs import assembly_inputs, uv_settings, view_plan
-from lib import agent_blender_inspect, agent_cli
+from lib.agent import blender_inspect as agent_blender_inspect, cli as agent_cli
 from tests.test_agent_visuals import png_bytes
 
 
@@ -141,7 +141,7 @@ class BlenderInspectionTests(unittest.TestCase):
             return subprocess.CompletedProcess(command, 1)
 
         self.run.side_effect = fail
-        from lib.agent_blender import run_blender_command
+        from lib.agent.blender import run_blender_command
 
         self.args.scene = "Other scene"
         self.args.view_layer = "Geometry"

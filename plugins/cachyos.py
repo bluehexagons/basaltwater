@@ -49,7 +49,7 @@ def build_cachyos_steps(config: SetupConfig) -> list[tuple[str, StepFunc]]:
         report_cachyos_host_health,
         upgrade_cachyos_packages,
     )
-    from lib.agent_skill_bundles import SKILL_AGENT_TOOLS
+    from lib.agent.skill_bundles import SKILL_AGENT_TOOLS
     from lib.cachyos import validate_cachyos_config
     from common.cachyos_firewall import configure_firewall, firewall_requested
     from common.cachyos_software import install_software, selected_software

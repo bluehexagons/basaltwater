@@ -15,12 +15,12 @@ import tempfile
 from pathlib import Path
 
 from lib import user_paths
-from lib.agent_credentials import (
+from lib.agent.credentials import (
     MAX_AGENT_CREDENTIAL_BYTES,
     codex_auth_warning,
     inspect_codex_auth_file,
 )
-from lib.agent_skill_bundles import (
+from lib.agent.skill_bundles import (
     ANTIGRAVITY_CATALOG,
     BASE_AGENT_SKILL_NAMES,
     BROWSER_AGENT_SKILL_NAMES,
@@ -832,7 +832,7 @@ def install_antigravity(config: SetupConfig) -> None:
 def update_managed_agent_tools(config: SetupConfig) -> None:
     """Update selected user-scoped terminal agents after setup installation."""
 
-    from lib.agent_cli import AGENT_UPDATE_TOOLS
+    from lib.agent.cli import AGENT_UPDATE_TOOLS
 
     requested = [
         tool

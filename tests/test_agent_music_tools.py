@@ -17,7 +17,8 @@ from unittest.mock import patch
 from basaltwater import _patch_preserve_keys
 from common import cachyos_steps
 from desktop import apps_steps
-from lib import agent_environment, agent_workspace, cachyos, cachyos_refresh, reconstruct, user_paths
+from lib import cachyos, cachyos_refresh, reconstruct, user_paths
+from lib.agent import environment as agent_environment, workspace as agent_workspace
 from lib.arg_parser import add_setup_arguments, create_setup_argument_parser
 from lib.config import SetupConfig
 from lib.cache import merge_setup_configs

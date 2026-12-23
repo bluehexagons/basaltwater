@@ -10,7 +10,7 @@ import threading
 import unittest
 from unittest.mock import MagicMock, patch
 
-from lib import agent_tasks as tasks
+from lib.agent import tasks
 
 
 class TaskContextTests(unittest.TestCase):

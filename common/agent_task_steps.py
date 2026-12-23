@@ -10,7 +10,7 @@ import stat
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
-from lib.agent_task_api import WORKER_MARKER, worker_unit
+from lib.agent.task_api import WORKER_MARKER, worker_unit
 from lib.atomic_io import parse_json
 from lib.config import SetupConfig
 from lib.machine_state import can_manage_system_services
@@ -285,8 +285,8 @@ def configure_agent_task_worker(config: SetupConfig) -> None:
     if previous is not None and not previous["content"].startswith(WORKER_MARKER + "\n"):
         raise RuntimeError(f"Refusing an unmanaged task worker: {path}")
     digest = hashlib.sha256()
-    for name in ("agent_tasks.py", "agent_task_context.py", "agent_task_worker.py"):
-        digest.update((SOURCE_ROOT / "lib" / name).read_bytes())
+    for name in ("tasks.py", "task_context.py", "task_worker.py"):
+        digest.update((SOURCE_ROOT / "lib/agent" / name).read_bytes())
     content = render_task_worker(account, revision=digest.hexdigest()[:16])
     if previous is not None and previous["content"] == content and _reuse_current_worker(unit, content):
         print(f"  ✓ Independent task worker ready: {unit}")

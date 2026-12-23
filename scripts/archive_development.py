@@ -23,7 +23,7 @@ import zipfile
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from lib.agent_storage_inventory import _local, _mounts
+from lib.agent.storage_inventory import _local, _mounts
 from lib.cleanup_paths import process_uses_path, remove_checked_path
 from lib.setup_directories import directory_fd
 from lib.validation import validate_filesystem_path

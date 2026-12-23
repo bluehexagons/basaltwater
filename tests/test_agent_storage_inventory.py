@@ -14,8 +14,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from lib import agent_storage_inventory as inventory
-from lib.agent_cli import add_agent_subparser, run_agent_command
+from lib.agent import storage_inventory as inventory
+from lib.agent.cli import add_agent_subparser, run_agent_command
 
 
 class StorageInventoryTests(unittest.TestCase):

@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 from lib import browser_test_instance as instance
-from lib.agent_probe import ProbeResult
+from lib.agent.probe import ProbeResult
 
 
 class BrowserTestInstanceTest(unittest.TestCase):

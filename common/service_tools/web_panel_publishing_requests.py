@@ -10,7 +10,7 @@ from http import HTTPStatus
 from typing import TYPE_CHECKING
 
 from common.service_tools.web_panel_agents import render_agents
-from lib.agent_git_settings import GitSettingsError
+from lib.agent.git_settings import GitSettingsError
 from common.service_tools.web_panel_credentials import (
     GITHUB_CANCEL_ACTION,
     GITHUB_CHECK_ACTION,

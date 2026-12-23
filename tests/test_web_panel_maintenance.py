@@ -22,9 +22,9 @@ from common.service_tools.web_panel_features import PanelFeatures
 from common.service_tools.web_panel_status import PanelStatus, StatusCache
 from common.service_tools.web_panel_templates import panel_navigation
 from lib import maintenance_agent as agent
-from lib import agent_maintenance as holds
-from lib.agent_inbox import AgentInbox
-from lib.agent_tasks import MAX_PROMPT_BYTES, validate_task
+from lib.agent import maintenance as holds
+from lib.agent.inbox import AgentInbox
+from lib.agent.tasks import MAX_PROMPT_BYTES, validate_task
 from lib.atomic_io import write_json_atomic
 from lib.maintenance_agent_config import DEFAULTS
 

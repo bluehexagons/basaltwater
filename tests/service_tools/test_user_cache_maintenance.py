@@ -15,7 +15,7 @@ from unittest.mock import patch
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../.."))
 
 from common.service_tools import user_cache_maintenance
-from lib.agent_storage import CodexCleanupResult
+from lib.agent.storage import CodexCleanupResult
 
 
 class TestUserCacheHelpers(unittest.TestCase):

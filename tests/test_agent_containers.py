@@ -13,10 +13,10 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from lib import agent_containers as containers
-from lib.agent_cli import add_agent_subparser, run_agent_command
-from lib.agent_probe import ProbeResult
-from lib.agent_readiness import build_agent_readiness_record
+from lib.agent import containers
+from lib.agent.cli import add_agent_subparser, run_agent_command
+from lib.agent.probe import ProbeResult
+from lib.agent.readiness import build_agent_readiness_record
 
 
 class ContainerTests(unittest.TestCase):

@@ -9,7 +9,7 @@ import json
 import unittest
 from unittest.mock import patch
 
-from lib.agent_storage_inventory import add_storage_parser, run_storage_command
+from lib.agent.storage_inventory import add_storage_parser, run_storage_command
 
 
 class PodmanCleanupCommandTests(unittest.TestCase):

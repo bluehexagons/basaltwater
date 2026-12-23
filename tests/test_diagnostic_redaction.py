@@ -17,7 +17,8 @@ from unittest.mock import patch
 import run_tests
 from common import common_steps
 from common.service_tools.t3code_log_filter import filter_stream, redact_line, sanitize_existing_log
-from lib import agent_auth, logging_utils, remote_utils
+from lib import logging_utils, remote_utils
+from lib.agent import auth as agent_auth
 from lib.diagnostic_redaction import redact_diagnostic_text
 
 

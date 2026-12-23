@@ -9,8 +9,8 @@ from unittest.mock import patch
 
 from common.service_tools import web_panel_agent_diagnostics as readiness
 from common.service_tools import web_panel_agents as agents
-from lib.agent_tasks import AgentTasks
-from lib.agent_git_settings import AgentGitSettings
+from lib.agent.tasks import AgentTasks
+from lib.agent.git_settings import AgentGitSettings
 from scripts.export_brand import export_assets
 
 
@@ -21,8 +21,8 @@ class BrandAssetTest(unittest.TestCase):
             with (
                 self.subTest(home=home),
                 tempfile.TemporaryDirectory() as directory,
-                patch("lib.agent_tasks.os.path.expanduser", return_value=home),
-                patch("lib.agent_tasks.os.geteuid", return_value=uid),
+                patch("lib.agent.tasks.os.path.expanduser", return_value=home),
+                patch("lib.agent.tasks.os.geteuid", return_value=uid),
                 patch.object(agents.time, "time", return_value=timestamp),
             ):
                 destination = Path(directory)
@@ -42,7 +42,7 @@ class BrandAssetTest(unittest.TestCase):
             patch.object(AgentGitSettings, "_read", side_effect=AssertionError("Private account settings read")),
             patch.object(agents.AgentDiagnostics, "snapshot", side_effect=AssertionError("Host diagnostic state read")),
             patch.object(readiness, "inspect_agent_tools", side_effect=AssertionError("Agent credential inspection")),
-            patch("lib.agent_maintenance.agent_maintenance_path", side_effect=AssertionError("Private restart hold read")),
+            patch("lib.agent.maintenance.agent_maintenance_path", side_effect=AssertionError("Private restart hold read")),
         ):
             export_assets(Path(directory))
 

@@ -13,8 +13,8 @@ from contextlib import redirect_stdout
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from lib.agent_auth import _remote_status_script, run_agent_auth_status
-from lib.agent_cli import inspect_agent_tools, run_agent_command
+from lib.agent.auth import _remote_status_script, run_agent_auth_status
+from lib.agent.cli import inspect_agent_tools, run_agent_command
 from lib.claude_auth_sources import describe_claude_auth_source, inspect_claude_auth_sources
 
 
@@ -240,7 +240,7 @@ class ClaudeAuthSourceReportingTests(unittest.TestCase):
         }, {"tool": "codex", "installed": True, "credential": {"present": False}, "override_sources": [{}]}]
         args = SimpleNamespace(agent_auth_host="target", agent_auth_username="agent", agent_auth_tools=None,
                                ssh_key=None, git_host="github.com", json=False)
-        with patch("lib.agent_auth.get_agent_auth_status", return_value=results), \
+        with patch("lib.agent.auth.get_agent_auth_status", return_value=results), \
              redirect_stdout(io.StringIO()) as output:
             self.assertEqual(run_agent_auth_status(args), 0)
         self.assertEqual(output.getvalue().splitlines(), [
@@ -256,9 +256,9 @@ class ClaudeAuthSourceReportingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as home:
             _write_json(Path(home) / ".claude/settings.json", {"env": {"ANTHROPIC_API_KEY": SECRET}})
             with patch.dict(os.environ, {"HOME": home}, clear=True), \
-                 patch("lib.agent_cli._tool_path", return_value="/fixture/claude"), \
-                 patch("lib.agent_cli._tool_version", return_value="2.0.0"), \
-                 patch("lib.agent_cli.inspect_claude_auth_sources",
+                 patch("lib.agent.cli._tool_path", return_value="/fixture/claude"), \
+                 patch("lib.agent.cli._tool_version", return_value="2.0.0"), \
+                 patch("lib.agent.cli.inspect_claude_auth_sources",
                        side_effect=lambda user_home: inspect_claude_auth_sources(
                            user_home, managed_dir=os.path.join(home, "none"))):
                 results = inspect_agent_tools(["claude", "codex"], home=home)
@@ -279,7 +279,7 @@ class ClaudeAuthSourceReportingTests(unittest.TestCase):
             "credential_overrides": [{"source": "t3_service_env", "path": "/fixture/service.env",
                                       "environment": ["ANTHROPIC_API_KEY"]}],
         }
-        with patch("lib.agent_cli.inspect_agent_tools", return_value=[record]), \
+        with patch("lib.agent.cli.inspect_agent_tools", return_value=[record]), \
              redirect_stdout(io.StringIO()) as output:
             self.assertEqual(run_agent_command(args), 0)
         lines = output.getvalue().splitlines()

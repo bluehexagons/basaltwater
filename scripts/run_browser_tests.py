@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from common.browser_automation_steps import STABLE_PLAYWRIGHT_VERSION, verify_playwright_release
-from lib.agent_browser import _environment, _runtime, browser_node
+from lib.agent.browser import _environment, _runtime, browser_node
 from lib.atomic_io import read_json_file, write_json_atomic
 from lib.guacamole_config import RELEASE
 from lib.maintenance_defaults import DEFAULT_SETUP_TMPDIR

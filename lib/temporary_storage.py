@@ -7,7 +7,7 @@ import re
 import stat
 import time
 
-from lib.agent_storage_inventory import _mounts
+from lib.agent.storage_inventory import _mounts
 from lib.cleanup_paths import process_uses_path, remove_checked_path
 from lib.maintenance_defaults import BASALTWATER_TMP_PATTERNS, STALE_BASALTWATER_TMP_MAX_AGE_DAYS
 from lib.setup_directories import directory_fd

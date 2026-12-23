@@ -10,7 +10,7 @@ from unittest.mock import MagicMock, patch
 
 from common.service_tools import cleanup_maintenance, user_cache_maintenance
 from lib import maintenance_agent, streamed_process
-from lib.agent_probe import ProbeResult
+from lib.agent.probe import ProbeResult
 
 
 class BoundedMaintenanceTests(unittest.TestCase):

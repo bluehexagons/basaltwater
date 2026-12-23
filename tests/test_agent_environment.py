@@ -14,9 +14,10 @@ import unittest
 from unittest.mock import patch
 
 from desktop.browser_session import BROWSERS
-from lib import agent_cli, agent_environment, agent_workspace, user_paths
+from lib import user_paths
+from lib.agent import cli as agent_cli, environment as agent_environment, workspace as agent_workspace
 from lib.installation_info import inspect_installation_provenance
-from lib.agent_probe import ProbeResult
+from lib.agent.probe import ProbeResult
 
 
 class TestAgentEnvironment(unittest.TestCase):
@@ -205,8 +206,8 @@ class TestAgentEnvironment(unittest.TestCase):
             patch.object(agent_workspace, "_repository_root", return_value=self.directory),
             patch.object(agent_environment.shutil, "which",
                          side_effect=lambda name: launcher if name == "basaltwater-playwright-mcp" else None),
-            patch("lib.agent_browser._runtime", return_value=None),
-            patch("lib.agent_browser.browser_registrations", return_value={}),
+            patch("lib.agent.browser._runtime", return_value=None),
+            patch("lib.agent.browser.browser_registrations", return_value={}),
             redirect_stdout(output := StringIO()),
         ):
             self.assertEqual(agent_environment.run_manifest_command(args), 0)
@@ -506,7 +507,7 @@ class TestAgentEnvironment(unittest.TestCase):
             patch.object(agent_workspace, "_repository_root", return_value=self.directory),
             patch.object(user_paths, "effective_home", return_value=self.directory),
             patch.object(agent_workspace, "_worktree_record", return_value={"branch": "main", "head": "b" * 40, "dirty": False}),
-            patch.object(agent_environment, "__file__", str(Path(self.directory, "lib/agent_environment.py"))),
+            patch.object(agent_environment, "__file__", str(Path(self.directory, "lib/agent/environment.py"))),
             patch.object(agent_environment.shutil, "which", return_value=None),
             patch.object(agent_environment.subprocess, "run") as execute,
             redirect_stdout(output := StringIO()),

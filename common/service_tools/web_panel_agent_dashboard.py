@@ -15,7 +15,7 @@ from common.service_tools.web_panel_refresh import render_log_time
 from common.service_tools.web_panel_t3 import render_workspace
 from common.service_tools.web_panel_templates import render_heading
 from lib.diagnostic_redaction import redact_diagnostic_text as _redact_log_message
-from lib.agent_tasks import repeat_seconds
+from lib.agent.tasks import repeat_seconds
 
 
 def _render_run_summary(tasks: list[dict[str, Any]], runs: list[dict[str, Any]], pending: dict[str, list[dict[str, Any]]]) -> str:
@@ -132,7 +132,7 @@ def render_dashboard(state: Any, style: str, tasks: list[dict[str, Any]], runs: 
                       pending: dict[str, list[dict[str, Any]]], *, worker_note: str, error: str, summary: str, storage_error: bool) -> str:
     """Summarize saved evidence without running tools or rendering other tabs."""
     from common.service_tools import web_panel_maintenance as maintenance
-    from lib.agent_inbox import AgentInbox
+    from lib.agent.inbox import AgentInbox
 
     features = state.features()
     manager = state.agent_tasks

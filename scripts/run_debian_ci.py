@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from lib.validation import validate_filesystem_path
-from lib.agent_probe import run_probe
+from lib.agent.probe import run_probe
 from lib.node_toolchain import SUPPORTED_NODE_RANGE, is_supported_node
 
 IMAGES = (

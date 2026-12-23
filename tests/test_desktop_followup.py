@@ -119,8 +119,8 @@ class DesktopHandoffCLITests(unittest.TestCase):
 
     def test_preflight_reports_power_independently_of_helper_state(self):
         stopped = {"state": "stopped", "helper_running": False, "agent_control": "enabled"}
-        with patch("lib.agent_environment.inspect_environment", return_value={}), \
-                patch("lib.agent_environment.scoped_environment", return_value={}), \
+        with patch("lib.agent.environment.inspect_environment", return_value={}), \
+                patch("lib.agent.environment.scoped_environment", return_value={}), \
                 patch.object(native_session, "status", return_value=stopped), \
                 patch.object(native_session, "request") as request, \
                 patch.object(session_runtime, "status", return_value=stopped), \
@@ -161,8 +161,8 @@ class DesktopHandoffCLITests(unittest.TestCase):
         older = {"commit": "b" * 40, "dirty": False}
         clean = {"commit": expected, "dirty": False}
         dirty = {**clean, "dirty": True}
-        with patch("lib.agent_environment.inspect_environment") as inspect, \
-                patch("lib.agent_environment.scoped_environment", return_value={}), \
+        with patch("lib.agent.environment.inspect_environment") as inspect, \
+                patch("lib.agent.environment.scoped_environment", return_value={}), \
                 patch("desktop.display_power.display_power", return_value={"state": "on", "observed_at": "now"}), \
                 patch.object(native_session, "status") as status, \
                 patch.object(native_session, "request") as request, \

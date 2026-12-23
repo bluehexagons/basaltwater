@@ -9,10 +9,10 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from lib import agent_resources as resources
-from lib.agent_cli import inspect_host_readiness
-from lib.agent_readiness import build_agent_readiness_record
-from lib.agent_support import build_agent_support_bundle
+from lib.agent import resources
+from lib.agent.cli import inspect_host_readiness
+from lib.agent.readiness import build_agent_readiness_record
+from lib.agent.support import build_agent_support_bundle
 from lib.types import BYTES_PER_GB
 
 
@@ -130,11 +130,11 @@ class MemoryAccountingTests(unittest.TestCase):
         record = build_agent_readiness_record([], [host], trigger="manual", boot_id_path=str(self.root / "missing-boot"))
         self.assertNotIn("private", json.dumps(record))
         browser = {"installed": False, "registrations": {}, "configured": False, "smoke_test": None, "healthy": None}
-        with patch("lib.agent_support.inspect_installation_provenance", return_value={}), \
-                patch("lib.agent_cli.inspect_agent_tools", return_value=[]), \
-                patch("lib.agent_cli.inspect_host_readiness", return_value=host), \
-                patch("lib.agent_cli.inspect_browser_automation", return_value=browser), \
-                patch("lib.agent_cli.inspect_development_readiness", return_value={}), \
+        with patch("lib.agent.support.inspect_installation_provenance", return_value={}), \
+                patch("lib.agent.cli.inspect_agent_tools", return_value=[]), \
+                patch("lib.agent.cli.inspect_host_readiness", return_value=host), \
+                patch("lib.agent.cli.inspect_browser_automation", return_value=browser), \
+                patch("lib.agent.cli.inspect_development_readiness", return_value={}), \
                 patch("lib.t3code_readiness.inspect_t3code", return_value={"healthy": True, "checks": {}, "version": None}):
             bundle = build_agent_support_bundle(str(self.root))
         self.assertEqual(bundle["host"]["t3_service"]["memory_accounting"]["events"]["values"]["oom_kill"], 1)
@@ -147,18 +147,18 @@ class MemoryAccountingTests(unittest.TestCase):
     def test_ballooned_memory_does_not_compare_historical_peak_with_current_ram(self):
         for peak, warning in ((3 * BYTES_PER_GB, False), (5 * BYTES_PER_GB, True)):
             with self.subTest(peak=peak), \
-                    patch("lib.agent_cli._read_meminfo", return_value={"MemTotal": 2 * BYTES_PER_GB, "MemAvailable": BYTES_PER_GB}), \
-                    patch("lib.agent_cli._read_memory_capacity_bytes", return_value=4 * BYTES_PER_GB), \
-                    patch("lib.agent_cli._agent_storage_inventory", return_value={"paths": {}, "size_bytes": {}, "codex_release_count": 0}), \
-                    patch("lib.agent_cli._systemd_properties", return_value={"t3code.service": {
+                    patch("lib.agent.cli._read_meminfo", return_value={"MemTotal": 2 * BYTES_PER_GB, "MemAvailable": BYTES_PER_GB}), \
+                    patch("lib.agent.cli._read_memory_capacity_bytes", return_value=4 * BYTES_PER_GB), \
+                    patch("lib.agent.cli._agent_storage_inventory", return_value={"paths": {}, "size_bytes": {}, "codex_release_count": 0}), \
+                    patch("lib.agent.cli._systemd_properties", return_value={"t3code.service": {
                         "MemoryCurrent": str(BYTES_PER_GB), "MemoryPeak": str(peak), "NRestarts": "1", "InvocationID": "a" * 32}}), \
-                    patch("lib.agent_cli.inspect_service_memory", return_value=self.inspect()), \
-                    patch("lib.agent_cli.inspect_workload_limits", return_value={}), \
+                    patch("lib.agent.cli.inspect_service_memory", return_value=self.inspect()), \
+                    patch("lib.agent.cli.inspect_workload_limits", return_value={}), \
                     patch("lib.github_api.github_credential_readiness", return_value=("ready", None)), \
-                    patch("lib.agent_cli._maintenance_status", return_value={"units": {}, "warnings": [], "errors": []}), \
-                    patch("lib.agent_cli.inspect_agent_maintenance", return_value={"status": "inactive"}), \
-                    patch("lib.agent_cli.shutil.disk_usage", return_value=SimpleNamespace(total=64 * BYTES_PER_GB, used=16 * BYTES_PER_GB, free=48 * BYTES_PER_GB)), \
-                    patch("lib.agent_cli.os.path.exists", return_value=False):
+                    patch("lib.agent.cli._maintenance_status", return_value={"units": {}, "warnings": [], "errors": []}), \
+                    patch("lib.agent.cli.inspect_agent_maintenance", return_value={"status": "inactive"}), \
+                    patch("lib.agent.cli.shutil.disk_usage", return_value=SimpleNamespace(total=64 * BYTES_PER_GB, used=16 * BYTES_PER_GB, free=48 * BYTES_PER_GB)), \
+                    patch("lib.agent.cli.os.path.exists", return_value=False):
                 result = inspect_host_readiness(str(self.root))
             self.assertTrue(result["memory"]["ballooned"])
             self.assertTrue(result["healthy"])

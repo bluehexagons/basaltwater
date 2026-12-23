@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 from common import cachyos_cleanup as cleanup
 from common import cachyos_steps
-from lib.agent_storage import cleanup_t3_rotated_logs
+from lib.agent.storage import cleanup_t3_rotated_logs
 from lib.streamed_process import CommandOutputLimitError
 from lib.validation import validate_arch_package_name
 
@@ -323,7 +323,7 @@ class T3CacheTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as home, \
                 patch.object(cachyos_steps, "_home", return_value=Path(home)), \
                 patch("common.setup_maintenance.run_user_cache_maintenance", return_value=True), \
-                patch("lib.agent_storage.cleanup_t3_rotated_logs", return_value=SimpleNamespace(errors=(), removed=())) as cleanup_logs:
+                patch("lib.agent.storage.cleanup_t3_rotated_logs", return_value=SimpleNamespace(errors=(), removed=())) as cleanup_logs:
             cachyos_steps.reconcile_cachyos_user_cache(SimpleNamespace(dry_run=False))
         self.assertEqual(cleanup_logs.call_args.kwargs["base_dir"], str(Path(home) / ".local/share/basaltwater/cachyos-t3/data"))
 

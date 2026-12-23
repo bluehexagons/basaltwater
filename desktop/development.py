@@ -64,7 +64,7 @@ class _DevelopmentArgumentParser(argparse.ArgumentParser):
 
 
 def add_development_parser(commands: argparse._SubParsersAction) -> None:
-    from lib.agent_visuals import add_check_options, add_revision_check_options
+    from lib.agent.visuals import add_check_options, add_revision_check_options
 
     parser = commands.add_parser("develop", help="Check projects and supervise native development tasks without screen control")
     actions = parser.add_subparsers(dest="development_command", required=True,

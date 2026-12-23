@@ -419,7 +419,7 @@ def _conversion_inventory(config: SetupConfig, plans: list[Any]) -> dict[str, An
 def _prepared_attempt(config: SetupConfig, attempt: str, capabilities: object,
                       selected: Any, endpoint: SSHEndpoint) -> Iterator[tuple[list[Any], str]]:
     """Prepare replacement inputs and dispose them if they cannot be submitted."""
-    from lib.agent_storage_inventory import _mounts
+    from lib.agent.storage_inventory import _mounts
     from lib.builds.setup_sources import SourceCleanupUncertain
 
     try:

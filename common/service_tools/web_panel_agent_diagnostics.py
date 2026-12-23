@@ -11,9 +11,9 @@ from typing import Any
 from common.service_tools.web_panel_agent_display import _escape, _time
 from common.service_tools.web_panel_features import PanelFeatures
 from lib.diagnostic_redaction import redact_diagnostic_text as _redact_log_message
-from lib.agent_cli import inspect_agent_tools
-from lib.agent_maintenance import inspect_agent_maintenance
-from lib.agent_readiness import load_agent_readiness_record
+from lib.agent.cli import inspect_agent_tools
+from lib.agent.maintenance import inspect_agent_maintenance
+from lib.agent.readiness import load_agent_readiness_record
 from lib.t3code_readiness import inspect_t3code
 
 

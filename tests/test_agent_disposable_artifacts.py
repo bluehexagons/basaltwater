@@ -14,8 +14,8 @@ import unittest
 from unittest.mock import Mock, patch
 
 from common.service_tools import user_cache_maintenance as maintenance
-from lib import agent_disposable_artifacts as artifacts
-from lib.agent_storage_inventory import add_storage_parser, run_storage_command
+from lib.agent import disposable_artifacts as artifacts
+from lib.agent.storage_inventory import add_storage_parser, run_storage_command
 
 
 class DisposableArtifactTests(unittest.TestCase):

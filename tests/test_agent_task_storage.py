@@ -11,11 +11,11 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, patch
 
-from lib import agent_task_storage as storage
-from lib import agent_tasks as tasks
-from lib.agent_task_api import TaskAPI
-from lib.agent_task_context import validate_follow_up
-from lib.agent_task_followups import decide_follow_up
+from lib.agent import task_storage as storage
+from lib.agent import tasks
+from lib.agent.task_api import TaskAPI
+from lib.agent.task_context import validate_follow_up
+from lib.agent.task_followups import decide_follow_up
 from lib import streamed_process
 from lib.cleanup_paths import CleanupPathError
 
@@ -260,7 +260,7 @@ class StorageTaskTests(unittest.TestCase):
         manager = tasks.AgentTasks(self.home)
         self.addCleanup(manager.close)
         self.enterContext(patch.object(tasks.AgentTasks, "available", return_value=True))
-        self.enterContext(patch("lib.agent_task_followups.task_policy_issues", return_value=[]))
+        self.enterContext(patch("lib.agent.task_followups.task_policy_issues", return_value=[]))
         source = {**self.values, "storage_operation": "none", "mode": "inspect"}
         proposal = {**self.values, "reason": "Host preview identifies disposable Go cache", "workspace": "existing",
                     "network": False, "temporary_files": False, "writable_directories": [],

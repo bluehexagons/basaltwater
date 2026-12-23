@@ -18,8 +18,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '../
 
 from lib.logging_utils import get_service_logger, log_event
 from lib.atomic_io import write_json_atomic
-from lib.agent_maintenance import inspect_agent_maintenance
-from lib.agent_activity import active_agent_workloads
+from lib.agent.maintenance import inspect_agent_maintenance
+from lib.agent.activity import active_agent_workloads
 from lib.config import validate_current_setup_fields
 from lib.kernel_restart import newer_installed_kernel
 from lib.machine_state import can_restart_system, load_setup_config

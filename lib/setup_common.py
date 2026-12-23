@@ -22,8 +22,8 @@ import tomllib
 from typing import Optional, Callable
 from urllib.parse import urlsplit
 
-from lib.agent_auth import OPENCODE_AUTH_ENVIRONMENT
-from lib.agent_github import environment as github_environment
+from lib.agent.auth import OPENCODE_AUTH_ENVIRONMENT
+from lib.agent.github import environment as github_environment
 from lib.antigravity_auth_sources import (
     ANTIGRAVITY_AUTH_ENVIRONMENT,
     ANTIGRAVITY_AUTH_ENVIRONMENT_PREFIXES,
@@ -33,7 +33,7 @@ from lib.claude_auth_sources import CLAUDE_AUTH_ENVIRONMENT, CLAUDE_AUTH_SETTING
 from lib.streamed_process import run_streamed
 from lib.setup_prompts import PROMPT_RELAY_ENV, answer_setup_prompt
 from lib.setup_payloads import PAYLOAD_NAMES, link_payloads, move_payloads, payload_workspace
-from lib.agent_credentials import codex_auth_warning, inspect_codex_auth_file
+from lib.agent.credentials import codex_auth_warning, inspect_codex_auth_file
 from lib.config import DEFAULT_MACHINE_TYPE, SetupConfig, _normalize_nested_specs
 from lib.credentials import prepare_runtime_config
 from lib.headscale.config import validate_headscale_settings, validate_ingress
@@ -1135,7 +1135,7 @@ _OPENCODE_LOCAL_FILES = ("node_modules", "basaltwater-context.js", ".basaltwater
 
 def _managed_agent_skill(path: str, top_level: bool) -> bool:
     """Leave managed bundles to the target installer and its own inventory."""
-    from lib.agent_skill_bundles import managed_entrypoint
+    from lib.agent.skill_bundles import managed_entrypoint
 
     if os.path.isdir(path):
         entry = os.path.join(path, "SKILL.md")

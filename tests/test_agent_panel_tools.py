@@ -19,8 +19,8 @@ from common.service_tools import web_panel_diagnostics as diagnostics
 from common.service_tools import web_panel_jobs as jobs
 from common.service_tools import web_panel_service as panel
 from common.service_tools.web_panel_features import PanelFeatures
-from lib import agent_tasks
-from lib.agent_task_context import validate_report
+from lib.agent import tasks as agent_tasks
+from lib.agent.task_context import validate_report
 
 
 class TaskForm(HTMLParser):

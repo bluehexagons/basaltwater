@@ -14,8 +14,8 @@ from common.t3code_completion import CompletionError, complete
 
 def record_readiness(tools: list[str]) -> int:
     """Run only in the service account after the final T3 invocation is ready."""
-    from lib.agent_cli import AGENT_DOCTOR_TOOLS, inspect_agent_tools, inspect_host_readiness
-    from lib.agent_readiness import record_agent_readiness
+    from lib.agent.cli import AGENT_DOCTOR_TOOLS, inspect_agent_tools, inspect_host_readiness
+    from lib.agent.readiness import record_agent_readiness
     from lib.t3code_readiness import inspect_t3code
 
     if not os.geteuid() or not tools or any(tool not in AGENT_DOCTOR_TOOLS for tool in tools):

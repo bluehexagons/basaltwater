@@ -10,11 +10,11 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from lib.agent_task_api import TaskAPI
-from lib.agent_task_context import MAX_CHECKPOINT_BYTES
-from lib.agent_tasks import AgentTasks, validate_task
-from lib.agent_tasks_cli import add_tasks_parser, run_tasks_command
-from lib.agent_tasks_mcp import TaskMCP, serve
+from lib.agent.task_api import TaskAPI
+from lib.agent.task_context import MAX_CHECKPOINT_BYTES
+from lib.agent.tasks import AgentTasks, validate_task
+from lib.agent.tasks_cli import add_tasks_parser, run_tasks_command
+from lib.agent.tasks_mcp import TaskMCP, serve
 from lib.atomic_io import write_json_atomic
 
 
@@ -22,7 +22,7 @@ class AgentSchedulingTests(unittest.TestCase):
     def setUp(self) -> None:
         self.home = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(patch.object(AgentTasks, "available", return_value=True))
-        self.enterContext(patch("lib.agent_tasks._tool_path", return_value="/test/codex"))
+        self.enterContext(patch("lib.agent.tasks._tool_path", return_value="/test/codex"))
         self.manager = AgentTasks(self.home)
         self.api = TaskAPI(self.manager)
         self.values = {"title": "Continue the repair", "prompt": "Repair checks; leave changes for review.",
@@ -34,7 +34,7 @@ class AgentSchedulingTests(unittest.TestCase):
     def cli(self, argv: list[str], content: str | bytes) -> tuple[int, dict]:
         output = io.StringIO()
         source = io.TextIOWrapper(io.BytesIO(content)) if isinstance(content, bytes) else io.StringIO(content)
-        with (source, patch("lib.agent_tasks_cli.TaskAPI", return_value=self.api),
+        with (source, patch("lib.agent.tasks_cli.TaskAPI", return_value=self.api),
               patch("sys.stdin", source), patch("sys.stdout", output)):
             status = run_tasks_command(self.parser.parse_args(["tasks", *argv, "--json"]))
         return status, json.loads(output.getvalue())
@@ -44,7 +44,7 @@ class AgentSchedulingTests(unittest.TestCase):
         result = {"status": "completed", "output": "Progress", "message": "Checked",
                   "outcome": "progress", "checkpoint": checkpoint, "evidence": ["Focused checks reproduced the error"],
                   "retry_after_minutes": None}
-        with patch("lib.agent_tasks.execute_prompt", return_value=result) as execute:
+        with patch("lib.agent.tasks.execute_prompt", return_value=result) as execute:
             self.assertTrue(self.manager.tick())
         return execute.call_args.args[0]["_runtime"]
 
@@ -94,7 +94,7 @@ class AgentSchedulingTests(unittest.TestCase):
     def test_failed_provider_keeps_handoff_until_a_report_replaces_it(self) -> None:
         identifier = self.create()
         self.manager.action(identifier, "run")
-        with patch("lib.agent_tasks.execute_prompt", return_value={"status": "failed", "output": "", "message": "Unavailable"}):
+        with patch("lib.agent.tasks.execute_prompt", return_value={"status": "failed", "output": "", "message": "Unavailable"}):
             self.manager.tick()
         self.assertEqual(self.run_task(identifier)["checkpoint"], self.values["initial_checkpoint"])
 

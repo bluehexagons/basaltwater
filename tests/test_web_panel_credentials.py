@@ -18,7 +18,7 @@ from unittest.mock import Mock, patch
 from common.service_tools import web_panel_credentials as view
 from common.service_tools import web_panel_service as panel
 from common.service_tools.web_panel_features import PanelFeatures
-from lib import agent_git_settings as settings
+from lib.agent import git_settings as settings
 from lib.publishing.auth import credential_paths
 
 

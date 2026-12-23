@@ -12,9 +12,9 @@ from unittest.mock import patch
 
 from common.agent_steps import install_managed_agent_skills
 from common.t3code_steps import _ensure_t3_agent_skill
-from lib import agent_skill_bundles as bundles
+from lib.agent import skill_bundles as bundles
 from lib.t3code_readiness import _t3_agent_skills_ready
-from lib.agent_skill_bundles import install_skill_bundle, remove_skill_bundle
+from lib.agent.skill_bundles import install_skill_bundle, remove_skill_bundle
 from lib.config import SetupConfig
 
 
@@ -28,7 +28,7 @@ class AgentSkillBundleTests(unittest.TestCase):
         self.destination = self.root / "destination"
         self.uid, self.gid = os.getuid(), os.getgid()
         self.addCleanup(patch.stopall)
-        patch("lib.agent_skill_bundles.os.chown").start()
+        patch("lib.agent.skill_bundles.os.chown").start()
         patch("lib.atomic_io.os.fchown").start()
         self.entrypoint = b"---\nmetadata:\n  managed-by: basaltwater\n---\nOriginal\n"
         (self.source / "SKILL.md").write_bytes(self.entrypoint)

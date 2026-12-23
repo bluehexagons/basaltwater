@@ -11,7 +11,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from lib import agent_github
+from lib.agent import github as agent_github
 
 
 class AgentGitHubTests(unittest.TestCase):

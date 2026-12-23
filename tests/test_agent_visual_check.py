@@ -15,9 +15,15 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from lib import agent_cli, agent_environment, agent_visual_check, agent_workspace, godot_qa_prepare
+from lib import godot_qa_prepare
+from lib.agent import (
+    cli as agent_cli,
+    environment as agent_environment,
+    visual_check as agent_visual_check,
+    workspace as agent_workspace,
+)
 from lib.atomic_io import write_json_atomic
-from lib.agent_probe import ProbeResult
+from lib.agent.probe import ProbeResult
 from lib.remote_utils import CommandTimeoutError
 from tests.test_agent_visuals import png_bytes
 
@@ -125,7 +131,7 @@ class TestAgentVisualCheck(unittest.TestCase):
             self.assertEqual(json.loads((self.output / "prepare.json").read_text())["status"], "passed")
             return 0
 
-        with (patch("lib.agent_reservations._root", return_value=locks),
+        with (patch("lib.agent.reservations._root", return_value=locks),
               patch.dict(os.environ, {"PATH": f"{self.root}{os.pathsep}{os.environ['PATH']}"}),
               patch.object(godot_qa_prepare, "run_streamed", side_effect=import_assets) as run_import):
             args = self.args("--prepare", "--asset-bundle", str(bundle), "--timeout", "900")
@@ -171,7 +177,7 @@ class TestAgentVisualCheck(unittest.TestCase):
             sidecar.write_text(invalid_remap)
             return 0
 
-        with (patch("lib.agent_reservations._root", return_value=locks),
+        with (patch("lib.agent.reservations._root", return_value=locks),
               patch.object(godot_qa_prepare, "preparation_plan", return_value=plan),
               patch.object(godot_qa_prepare, "run_streamed", side_effect=import_assets) as run_import):
             cold = agent_visual_check.check_recipe(self.args("--prepare"))
@@ -484,7 +490,7 @@ class TestAgentVisualCheck(unittest.TestCase):
         self.assertEqual(self.execute.call_args.kwargs["env"]["PATH"], "tools:/usr/bin")
 
     def test_preflight_failures_distinguish_missing_mismatch_and_failed_probes(self) -> None:
-        from lib import agent_performance
+        from lib.agent import performance as agent_performance
 
         selection = {"executable": "./tools/blender", "expected": "Blender 4.5.2"}
         self.manifest["recipes"]["graphics"]["version_check"] = selection
@@ -650,7 +656,7 @@ class TestAgentVisualCheck(unittest.TestCase):
         self.execute.assert_not_called()
 
     def test_performance_session_records_before_inside_after_and_keeps_recipe_status(self) -> None:
-        from lib import agent_performance
+        from lib.agent import performance as agent_performance
 
         def observed(argv, **kwargs):
             self.assertIn("--expect-profile", argv)
@@ -672,7 +678,7 @@ class TestAgentVisualCheck(unittest.TestCase):
         self.assertEqual(result["command"], self.manifest["recipes"]["graphics"]["argv"])
 
     def test_performance_failure_and_timeout_retain_post_session_evidence(self) -> None:
-        from lib import agent_performance
+        from lib.agent import performance as agent_performance
 
         for index, (error, status) in enumerate(((TimeoutError(), "timed-out"), (KeyboardInterrupt(), "interrupted"), (OSError("launch failed"), "failed"))):
             args = self.args("--performance-session")
@@ -686,7 +692,7 @@ class TestAgentVisualCheck(unittest.TestCase):
             self.assertEqual(retained["after"], {"power_profile": None})
 
     def test_performance_observations_are_opt_in_and_missing_active_evidence_fails(self) -> None:
-        from lib import agent_performance
+        from lib.agent import performance as agent_performance
 
         with patch.object(agent_performance, "performance_snapshot") as snapshot:
             result = agent_visual_check.check_recipe(self.args())
@@ -848,7 +854,7 @@ class TestAgentVisualCheck(unittest.TestCase):
         self.assertEqual(json.loads(Path(result["repeatability_report"]).read_text())["measurements"], result["measurements"])
 
     def test_check_builds_gallery_after_performance_observations(self) -> None:
-        from lib import agent_performance
+        from lib.agent import performance as agent_performance
 
         def snapshot():
             self.assertFalse((self.output / "review-gallery").exists())

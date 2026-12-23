@@ -23,7 +23,7 @@ SOURCE_ROOT = os.path.dirname(
 if SOURCE_ROOT not in sys.path:
     sys.path.insert(0, SOURCE_ROOT)
 
-from lib.agent_credentials import inspect_codex_auth_file
+from lib.agent.credentials import inspect_codex_auth_file
 from lib.logging_utils import get_service_logger, log_event
 from lib.validation import validate_filesystem_path
 

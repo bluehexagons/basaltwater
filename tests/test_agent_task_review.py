@@ -11,9 +11,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from lib import agent_tasks as tasks
-from lib import agent_task_context as contexts
-from lib.agent_task_api import TaskAPI
+from lib.agent import tasks
+from lib.agent import task_context as contexts
+from lib.agent.task_api import TaskAPI
 from tests.test_agent_task_persistence import SESSION, report
 
 

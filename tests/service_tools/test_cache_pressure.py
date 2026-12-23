@@ -104,9 +104,9 @@ class TestPressureCleanup(unittest.TestCase):
             patch.object(maintenance, "process_uses_path", side_effect=incomplete),
             patch.object(maintenance, "storage_pressure", return_value=False) as pressure,
             patch.object(maintenance, "run_cleanup_command") as command,
-            patch("lib.agent_task_storage._npm_activity", return_value=False) as active,
-            patch("lib.agent_task_storage._mounts", return_value={}),
-            patch("lib.agent_task_storage.inspect_storage", return_value={"candidates": [row], "issues": []}),
+            patch("lib.agent.task_storage._npm_activity", return_value=False) as active,
+            patch("lib.agent.task_storage._mounts", return_value={}),
+            patch("lib.agent.task_storage.inspect_storage", return_value={"candidates": [row], "issues": []}),
         ):
             self.assertEqual(maintenance.cleanup_npm_cache(self.context, dry_run=False), [])
             self.assertTrue(cache.exists())
@@ -136,7 +136,7 @@ class TestPressureCleanup(unittest.TestCase):
                 patch.object(maintenance, "query_cache_path", return_value=(path, "npm", None)),
                 patch.object(maintenance, "process_uses_path", side_effect=incomplete),
                 patch.object(maintenance, "run_cleanup_command") as command,
-                patch("lib.agent_task_storage.npm_content_cache") as content,
+                patch("lib.agent.task_storage.npm_content_cache") as content,
             ):
                 self.assertEqual(maintenance.cleanup_npm_cache(self.context, dry_run=False), [])
                 content.assert_not_called()

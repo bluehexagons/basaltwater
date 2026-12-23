@@ -26,7 +26,7 @@ from urllib.parse import quote, urljoin, urlsplit
 import zipfile
 import zlib
 
-from lib.agent_github import environment, github_cli_failure
+from lib.agent.github import environment, github_cli_failure
 from lib.atomic_io import parse_json
 from lib.publishing.artifacts import MAX_BYTES, MAX_FILES, relative_path, validate_artifact_name
 from lib.publishing.store import digest, safe_text

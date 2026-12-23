@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from common import agent_steps, t3code_steps, wsl_steps
 from lib.t3code_readiness import _t3_agent_skills_ready
-from lib.agent_skill_bundles import skill_catalogs
+from lib.agent.skill_bundles import skill_catalogs
 from lib.antigravity import parse_version, version_tuple
 from lib.config import SetupConfig
 from lib.system_types import get_steps_for_system_type
@@ -22,7 +22,7 @@ class AntigravitySkillSetupTests(unittest.TestCase):
         self.skills = self.config_dir / "skills"
         account = SimpleNamespace(pw_dir=str(self.home), pw_uid=os.getuid(), pw_gid=os.getgid())
         self.enterContext(patch("common.agent_steps.pwd.getpwnam", return_value=account))
-        self.enterContext(patch("lib.agent_skill_bundles.os.chown"))
+        self.enterContext(patch("lib.agent.skill_bundles.os.chown"))
         self.enterContext(patch("common.agent_steps.is_dry_run", return_value=False))
 
     def test_debian_antigravity_only_replays_before_t3_and_refreshes_resources(self) -> None:

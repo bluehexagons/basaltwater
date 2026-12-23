@@ -9,7 +9,7 @@ import shlex
 import tempfile
 
 from lib.atomic_io import read_json_file
-from lib.agent_probe import run_probe
+from lib.agent.probe import run_probe
 from lib.node_project import select_package_manager
 from lib.node_toolchain import inspect_project_node
 

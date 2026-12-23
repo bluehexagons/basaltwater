@@ -15,9 +15,9 @@ from common.service_tools import web_panel_maintenance
 from common.service_tools.web_panel_refresh import render_log_time, state_region
 from common.service_tools.web_panel_storage_usage import STYLE as USAGE_STYLE, _escape, _size, storage_sections
 from common.service_tools.web_panel_templates import render_document
-from lib.agent_generated_cleanup import generated_cleanup
-from lib.agent_project_cleanup import read_cleanup_policy
-from lib.agent_storage_inventory import SESSION_AGE_DAYS, inspect_session_storage
+from lib.agent.generated_cleanup import generated_cleanup
+from lib.agent.project_cleanup import read_cleanup_policy
+from lib.agent.storage_inventory import SESSION_AGE_DAYS, inspect_session_storage
 
 
 URL = "/storage?view=cleanup"

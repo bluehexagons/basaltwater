@@ -12,8 +12,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from lib import agent_tasks as tasks
-from lib.agent_task_context import CodexEvents
+from lib.agent import tasks
+from lib.agent.task_context import CodexEvents
 from tests.test_agent_task_persistence import SESSION, report
 
 

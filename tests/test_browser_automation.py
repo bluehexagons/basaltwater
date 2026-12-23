@@ -16,9 +16,9 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from common import browser_automation_steps
-from lib import agent_cli
+from lib.agent import cli as agent_cli
 from lib.arg_parser import add_setup_arguments
-from lib.agent_skill_bundles import install_skill_bundle
+from lib.agent.skill_bundles import install_skill_bundle
 from lib.config import SetupConfig
 from lib.setup_rules.desktop import validate_browser_automation_settings
 from plugins.common import extend_agent_steps

@@ -13,10 +13,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from lib import agent_tasks as tasks
-from lib.agent_task_api import TaskAPI
-from lib.agent_task_worker import run_worker
-from lib.agent_tasks_mcp import TaskMCP
+from lib.agent import tasks
+from lib.agent.task_api import TaskAPI
+from lib.agent.task_worker import run_worker
+from lib.agent.tasks_mcp import TaskMCP
 from tests.test_agent_task_persistence import report
 
 
@@ -27,7 +27,7 @@ class TaskBoundaryTests(unittest.TestCase):
         self.addCleanup(self.manager.close)
         self.enterContext(patch.object(tasks.AgentTasks, "available", return_value=True))
         self.enterContext(patch.object(tasks, "_tool_path", return_value="/test/codex"))
-        self.enterContext(patch("lib.agent_task_api.worker_installed", return_value=False))
+        self.enterContext(patch("lib.agent.task_api.worker_installed", return_value=False))
         self.values = {"title": "Review", "prompt": "Inspect the checks", "directory": self.home,
                        "mode": "inspect", "interval": "hourly", "persistence": "checkpoint"}
 
@@ -59,7 +59,7 @@ class TaskBoundaryTests(unittest.TestCase):
                 delivered = True
                 handlers[signal.SIGTERM](signal.SIGTERM, None)
 
-        with (patch("lib.agent_task_worker.signal.signal", side_effect=install),
+        with (patch("lib.agent.task_worker.signal.signal", side_effect=install),
               patch.object(tasks, "_advance_schedule", side_effect=stop_during_claim),
               patch.object(self.manager.contexts, "prepare") as prepare,
               patch.object(tasks, "execute_prompt") as execute):

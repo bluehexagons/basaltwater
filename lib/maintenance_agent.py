@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from lib.atomic_io import read_json_file, remove_file_durable, rename_path_durable, write_json_atomic
-from lib.agent_probe import run_probe
+from lib.agent.probe import run_probe
 from lib.disk_utils import filesystem_usage_percent
 from lib.maintenance_agent_config import (
     CONFIG_FILE, CONTROL_DIR, DATA_DIR, DEFAULTS, POLICY_FILE, REPORT_FILE,
@@ -548,7 +548,7 @@ def run_supervisor(*, config_path: str = CONFIG_FILE, directory: str = DATA_DIR,
         if issues and not needs_review:
             report["review"]["reason"] = "Unresolved findings remain; unchanged findings are reviewed at most daily"
         if needs_review:
-            from lib.agent_tasks import codex_models
+            from lib.agent.tasks import codex_models
 
             selection = select_review(policy, codex_models(owner.pw_dir), critical=any(issue["severity"] == "error" for issue in issues),
                                       repeated=state["repeated"], calls=state["calls"], escalations=state["escalations"])
@@ -609,7 +609,7 @@ def _review_as_user(owner: pwd.struct_passwd, policy: dict[str, Any], context: d
 def run_review(payload: dict[str, Any]) -> dict[str, Any]:
     import threading
     from common.service_tools.web_panel_diagnostics import _redact_log_message
-    from lib.agent_tasks import execute_prompt
+    from lib.agent.tasks import execute_prompt
 
     if os.geteuid() == 0:
         raise RuntimeError("AI review must never execute as root")

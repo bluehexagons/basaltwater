@@ -580,7 +580,7 @@ class CachyOSSetupTests(unittest.TestCase):
                  return_value="/home/human/.local/bin/codex",
              ), \
              patch(
-                 "lib.agent_cli.update_agent_tools",
+                 "lib.agent.cli.update_agent_tools",
                  return_value=[{"status": "updated"}],
              ) as update:
             steps.install_cachyos_agents(self.config())
@@ -594,8 +594,8 @@ class CachyOSSetupTests(unittest.TestCase):
             patch.object(steps.shutil, "which", return_value=str(Path(home) / ".opencode/bin/opencode")),
             patch.object(steps, "_user_run", return_value=SimpleNamespace(stdout="1.19.6")),
             patch.object(steps, "install_vendor_tool", return_value=0) as install,
-            patch("lib.agent_cli.agent_install_environment", return_value={"HOME": home}),
-            patch("lib.agent_cli.update_agent_tools") as update,
+            patch("lib.agent.cli.agent_install_environment", return_value={"HOME": home}),
+            patch("lib.agent.cli.update_agent_tools") as update,
         ):
             steps.install_cachyos_agents(config)
             update.assert_not_called()
@@ -608,7 +608,7 @@ class CachyOSSetupTests(unittest.TestCase):
                  None, "/home/human/.local/bin/codex",
              ]), \
              patch.object(steps, "install_vendor_tool", return_value=0) as install, \
-             patch("lib.agent_cli.agent_install_environment", return_value={"HOME": "/home/human"}):
+             patch("lib.agent.cli.agent_install_environment", return_value={"HOME": "/home/human"}):
             steps.install_cachyos_agents(self.config())
         install.assert_called_once_with(
             "codex", accept_vendor_channel=True, non_interactive=True,
@@ -639,8 +639,8 @@ class CachyOSSetupTests(unittest.TestCase):
             with patch.object(steps, "_home", return_value=home), \
                     patch.object(steps.shutil, "which", side_effect=[None, executable, executable]) as which, \
                     patch.object(steps, "install_vendor_tool", return_value=0) as install, \
-                    patch("lib.agent_cli.agent_install_environment", return_value={"HOME": directory}), \
-                    patch("lib.agent_cli.update_agent_tools") as update:
+                    patch("lib.agent.cli.agent_install_environment", return_value={"HOME": directory}), \
+                    patch("lib.agent.cli.update_agent_tools") as update:
                 steps.install_cachyos_agents(config)
                 steps.install_cachyos_agents(config)
             install.assert_called_once_with(

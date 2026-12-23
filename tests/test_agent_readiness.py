@@ -13,14 +13,14 @@ from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timezone
 from unittest.mock import patch
 
-from lib.agent_cli import (
+from lib.agent.cli import (
     DEFAULT_DOCTOR_TOOLS,
     _record_post_update_readiness,
     _readiness_failure_details,
     add_agent_subparser,
     run_agent_command,
 )
-from lib.agent_readiness import (
+from lib.agent.readiness import (
     build_agent_readiness_record,
     format_agent_readiness_record,
     load_agent_readiness_record,
@@ -319,7 +319,7 @@ class TestAgentReadinessCLI(unittest.TestCase):
             ]
         )
         with patch(
-            "lib.agent_cli._run_remote_agent_lifecycle",
+            "lib.agent.cli._run_remote_agent_lifecycle",
             return_value=0,
         ) as remote:
             self.assertEqual(run_agent_command(args), 0)
@@ -336,9 +336,9 @@ class TestAgentReadinessCLI(unittest.TestCase):
         )
         host = _host_result()
         with (
-            patch("lib.agent_cli.inspect_host_readiness", return_value=host),
+            patch("lib.agent.cli.inspect_host_readiness", return_value=host),
             patch(
-                "lib.agent_readiness.record_agent_readiness",
+                "lib.agent.readiness.record_agent_readiness",
                 return_value={"healthy": True},
             ) as recorder,
             redirect_stdout(io.StringIO()),
@@ -351,12 +351,12 @@ class TestAgentReadinessCLI(unittest.TestCase):
         host = _host_result()
         t3 = {"capability": "t3code", "healthy": True}
         with (
-            patch("lib.agent_cli.inspect_agent_tools", return_value=[]) as tools,
-            patch("lib.agent_cli.inspect_host_readiness", return_value=host),
-            patch("lib.agent_cli._t3_readiness_expected", return_value=True),
-            patch("lib.agent_cli.inspect_t3code", return_value=t3),
+            patch("lib.agent.cli.inspect_agent_tools", return_value=[]) as tools,
+            patch("lib.agent.cli.inspect_host_readiness", return_value=host),
+            patch("lib.agent.cli._t3_readiness_expected", return_value=True),
+            patch("lib.agent.cli.inspect_t3code", return_value=t3),
             patch(
-                "lib.agent_readiness.record_agent_readiness",
+                "lib.agent.readiness.record_agent_readiness",
                 return_value={"healthy": True},
             ) as recorder,
             redirect_stdout(io.StringIO()),
@@ -378,7 +378,7 @@ class TestAgentReadinessCLI(unittest.TestCase):
         output = io.StringIO()
         with (
             patch(
-                "lib.agent_readiness.load_agent_readiness_record",
+                "lib.agent.readiness.load_agent_readiness_record",
                 return_value=record,
             ),
             redirect_stdout(output),
@@ -391,12 +391,12 @@ class TestAgentReadinessCLI(unittest.TestCase):
         host = _host_result()
         t3 = {"capability": "t3code", "healthy": True}
         with (
-            patch("lib.agent_cli.inspect_agent_tools", return_value=tools),
-            patch("lib.agent_cli.inspect_host_readiness", return_value=host),
-            patch("lib.agent_cli._t3_readiness_expected", return_value=True),
-            patch("lib.agent_cli.inspect_t3code", return_value=t3),
+            patch("lib.agent.cli.inspect_agent_tools", return_value=tools),
+            patch("lib.agent.cli.inspect_host_readiness", return_value=host),
+            patch("lib.agent.cli._t3_readiness_expected", return_value=True),
+            patch("lib.agent.cli.inspect_t3code", return_value=t3),
             patch(
-                "lib.agent_readiness.record_agent_readiness",
+                "lib.agent.readiness.record_agent_readiness",
                 return_value={"healthy": True},
             ) as recorder,
         ):
@@ -423,9 +423,9 @@ class TestAgentReadinessCLI(unittest.TestCase):
         ]
         errors = io.StringIO()
         with (
-            patch("lib.agent_cli.update_agent_tools", return_value=updates),
+            patch("lib.agent.cli.update_agent_tools", return_value=updates),
             patch(
-                "lib.agent_cli._record_post_update_readiness",
+                "lib.agent.cli._record_post_update_readiness",
                 return_value={"healthy": False},
             ) as recorder,
             redirect_stdout(io.StringIO()) as output,
@@ -470,8 +470,8 @@ class TestAgentReadinessCLI(unittest.TestCase):
         }
         output = io.StringIO()
         with (
-            patch("lib.agent_cli.update_agent_tools", return_value=updates),
-            patch("lib.agent_cli._record_post_update_readiness", return_value=readiness),
+            patch("lib.agent.cli.update_agent_tools", return_value=updates),
+            patch("lib.agent.cli._record_post_update_readiness", return_value=readiness),
             redirect_stdout(output),
         ):
             self.assertEqual(run_agent_command(args), 1)
@@ -514,9 +514,9 @@ class TestAgentReadinessCLI(unittest.TestCase):
         output = io.StringIO()
         errors = io.StringIO()
         with (
-            patch("lib.agent_cli.update_agent_tools", return_value=updates),
+            patch("lib.agent.cli.update_agent_tools", return_value=updates),
             patch(
-                "lib.agent_cli._record_post_update_readiness",
+                "lib.agent.cli._record_post_update_readiness",
                 return_value=readiness,
             ) as recorder,
             redirect_stdout(output),
@@ -545,10 +545,10 @@ class TestAgentReadinessCLI(unittest.TestCase):
         ]
         with (
             patch(
-                "lib.agent_cli._default_user_managed_update_tools",
+                "lib.agent.cli._default_user_managed_update_tools",
                 return_value=["codex"],
             ),
-            patch("lib.agent_cli.update_agent_tools", return_value=updates) as updater,
+            patch("lib.agent.cli.update_agent_tools", return_value=updates) as updater,
             redirect_stdout(io.StringIO()),
         ):
             self.assertEqual(run_agent_command(args), 0)
@@ -562,10 +562,10 @@ class TestAgentReadinessCLI(unittest.TestCase):
         output = io.StringIO()
         with (
             patch(
-                "lib.agent_cli._default_user_managed_update_tools",
+                "lib.agent.cli._default_user_managed_update_tools",
                 return_value=[],
             ),
-            patch("lib.agent_cli.update_agent_tools") as updater,
+            patch("lib.agent.cli.update_agent_tools") as updater,
             redirect_stdout(output),
         ):
             self.assertEqual(run_agent_command(args), 0)

@@ -10,7 +10,7 @@ import shutil
 import stat
 import subprocess
 
-from lib.agent_storage_inventory import inspect_storage, _mounts
+from lib.agent.storage_inventory import inspect_storage, _mounts
 from lib.atomic_io import write_json_atomic
 from lib.builds.target_maintenance import trusted_path
 from lib.cleanup_paths import process_uses_path, remove_checked_path

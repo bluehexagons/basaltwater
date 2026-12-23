@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 from common.agent_steps import reconcile_agent_storage
 from common.service_tools import user_cache_maintenance
-from lib.agent_storage import (
+from lib.agent.storage import (
     _CodexProcessInventoryUnavailable,
     cleanup_codex_standalone_releases,
     cleanup_t3_rotated_logs,
@@ -112,7 +112,7 @@ class TestAgentStorage(unittest.TestCase):
                 self._set_launcher(home, chosen)
                 return remove_checked_path(*args, **kwargs)
 
-            with patch("lib.agent_storage.remove_checked_path", side_effect=dispose):
+            with patch("lib.agent.storage.remove_checked_path", side_effect=dispose):
                 result = cleanup_codex_standalone_releases(
                     home, os.getuid(), dry_run=False, proc_root=self.proc,
                 )
@@ -332,7 +332,7 @@ class TestAgentStorage(unittest.TestCase):
             self._create_codex_release(home, "1.1.0", mtime=2)
             current = self._create_codex_release(home, "1.2.0", mtime=3)
             self._set_current(home, current)
-            with patch("lib.agent_storage.observed_executables", side_effect=[
+            with patch("lib.agent.storage.observed_executables", side_effect=[
                 (), (os.path.join(oldest, "bin/codex"),),
             ]) as observe:
                 result = cleanup_codex_standalone_releases(home, os.getuid(), dry_run=False)
@@ -348,7 +348,7 @@ class TestAgentStorage(unittest.TestCase):
             self._create_codex_release(home, "1.1.0", mtime=2)
             current = self._create_codex_release(home, "1.2.0", mtime=3)
             self._set_current(home, current)
-            with patch("lib.agent_storage.observed_executables", side_effect=[
+            with patch("lib.agent.storage.observed_executables", side_effect=[
                 (), OSError("fixture observer disconnected"),
             ]):
                 result = cleanup_codex_standalone_releases(home, os.getuid(), dry_run=False)
@@ -377,7 +377,7 @@ class TestAgentStorage(unittest.TestCase):
 
                 for dry_run in (True, False):
                     with self.subTest(failure=failure, dry_run=dry_run), patch(
-                        "lib.agent_storage.os.readlink", side_effect=readlink,
+                        "lib.agent.storage.os.readlink", side_effect=readlink,
                     ):
                         result = cleanup_codex_standalone_releases(
                             home, os.getuid(), dry_run=dry_run, proc_root=self.proc,
@@ -397,7 +397,7 @@ class TestAgentStorage(unittest.TestCase):
                 for index, version in enumerate(("1.0.0", "1.1.0", "1.2.0"), 1)
             ]
             self._set_current(home, releases[-1])
-            with patch("lib.agent_storage._active_codex_releases", side_effect=[
+            with patch("lib.agent.storage._active_codex_releases", side_effect=[
                 set(), _CodexProcessInventoryUnavailable("fixture process inventory became unavailable"),
             ]):
                 result = cleanup_codex_standalone_releases(
@@ -434,7 +434,7 @@ class TestAgentStorage(unittest.TestCase):
 
             for dry_run in (True, False):
                 with self.subTest(dry_run=dry_run), patch(
-                    "lib.agent_storage.os.scandir", side_effect=enumerate_path,
+                    "lib.agent.storage.os.scandir", side_effect=enumerate_path,
                 ):
                     result = cleanup_codex_standalone_releases(
                         home, os.getuid(), dry_run=dry_run, proc_root=self.proc,
@@ -462,7 +462,7 @@ class TestAgentStorage(unittest.TestCase):
                     raise ProcessLookupError("fixture process exited")
                 return original_readlink(path, *args, **kwargs)
 
-            with patch("lib.agent_storage.os.readlink", side_effect=readlink):
+            with patch("lib.agent.storage.os.readlink", side_effect=readlink):
                 result = cleanup_codex_standalone_releases(
                     home, os.getuid(), dry_run=False, proc_root=self.proc,
                 )
@@ -595,7 +595,7 @@ class TestAgentStorage(unittest.TestCase):
                 os.utime(path, ns=(changed, changed))
                 return remove_checked_path(path, *args, **kwargs)
 
-            with patch("lib.agent_storage.remove_checked_path", side_effect=modify):
+            with patch("lib.agent.storage.remove_checked_path", side_effect=modify):
                 result = cleanup_t3_rotated_logs(
                     home, os.getuid(), dry_run=False, max_bytes=0, max_age_days=14,
                 )

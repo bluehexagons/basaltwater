@@ -17,8 +17,9 @@ import unittest
 import urllib.error
 from unittest.mock import MagicMock, patch
 
-from lib import agent_cli, t3code_readiness
-from lib.agent_readiness import build_agent_readiness_record
+from lib import t3code_readiness
+from lib.agent import cli as agent_cli
+from lib.agent.readiness import build_agent_readiness_record
 from lib.local_http import open_loopback
 from lib.t3code_runtime import t3_native_probe_command
 from common import t3code_steps

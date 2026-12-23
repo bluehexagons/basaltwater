@@ -20,7 +20,7 @@ from unittest.mock import Mock, patch
 
 from desktop import control_state, debian_development, development, development_worker, evidence, native_session, session_runtime
 from lib import desktop_cli, user_paths
-from lib import agent_environment, agent_workspace
+from lib.agent import environment as agent_environment, workspace as agent_workspace
 from lib.atomic_io import write_json_atomic
 
 

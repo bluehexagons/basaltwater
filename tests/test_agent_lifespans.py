@@ -15,8 +15,8 @@ import unittest
 from unittest.mock import Mock, patch
 
 from common.service_tools import user_cache_maintenance as maintenance
-from lib import agent_lifespans as lifespans
-from lib.agent_storage_inventory import add_storage_parser, run_storage_command
+from lib.agent import lifespans
+from lib.agent.storage_inventory import add_storage_parser, run_storage_command
 
 
 DAY = 86400

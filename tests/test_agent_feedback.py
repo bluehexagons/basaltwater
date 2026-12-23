@@ -11,8 +11,8 @@ import unittest
 from contextlib import redirect_stdout
 from unittest.mock import patch
 
-from lib import agent_cli
-from lib.agent_readiness import load_agent_readiness_record
+from lib.agent import cli as agent_cli
+from lib.agent.readiness import load_agent_readiness_record
 
 
 class AgentCapabilityFeedbackTests(unittest.TestCase):

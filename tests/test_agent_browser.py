@@ -15,8 +15,9 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import call, patch
 
-from lib import agent_browser, agent_cli, t3_preview
-from lib.agent_readiness import build_agent_readiness_record
+from lib import t3_preview
+from lib.agent import browser as agent_browser, cli as agent_cli
+from lib.agent.readiness import build_agent_readiness_record
 
 
 class TestAgentBrowser(unittest.TestCase):

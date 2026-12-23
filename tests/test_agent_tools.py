@@ -35,21 +35,21 @@ from common.agent_steps import (
     install_opencode,
     update_managed_agent_tools,
 )
-from lib.agent_auth import (
+from lib.agent.auth import (
     _remote_set_script,
     get_agent_auth_status,
     set_agent_credential,
 )
-from lib.agent_credentials import inspect_codex_auth_payload
+from lib.agent.credentials import inspect_codex_auth_payload
 from lib.remote_utils import CommandTimeoutError
-from lib.agent_cli import (
+from lib.agent.cli import (
     _tool_path,
     add_agent_subparser,
     inspect_agent_tools,
     run_agent_command,
     update_agent_tools,
 )
-from lib.agent_cli import _download_codex_installer, _invoke_agent_update
+from lib.agent.cli import _download_codex_installer, _invoke_agent_update
 from lib.config import SetupConfig
 from lib.t3code_readiness import _repair_t3_native_runtime, _t3_port, inspect_t3code, repair_t3code
 
@@ -161,7 +161,7 @@ class TestCodexCredentialMetadata(unittest.TestCase):
         self.assertNotIn(secret, json.dumps(result))
 
     def test_excessively_nested_auth_payload_is_invalid(self):
-        with patch("lib.agent_credentials.json.loads", side_effect=RecursionError):
+        with patch("lib.agent.credentials.json.loads", side_effect=RecursionError):
             result = inspect_codex_auth_payload(b"{}")
 
         self.assertEqual(result["status"], "invalid")
@@ -194,7 +194,7 @@ class TestOfficialAgentInstallers(unittest.TestCase):
             with (
                 patch('common.agent_steps.get_user_home', return_value=home),
                 patch('common.agent_steps.pwd.getpwnam', return_value=account),
-                patch('lib.agent_skill_bundles.os.chown'),
+                patch('lib.agent.skill_bundles.os.chown'),
                 patch('common.agent_steps._prepare_agent_local_bin') as prepare_bin,
                 patch('common.agent_steps._ensure_agent_shell_path') as ensure_path,
                 patch('common.agent_steps._tool_path', side_effect=[None, binary, binary]),
@@ -958,7 +958,7 @@ class TestAgentDoctor(unittest.TestCase):
             fix=False,
             json=True,
         )
-        with patch('lib.agent_cli.inspect_agent_tools', return_value=[
+        with patch('lib.agent.cli.inspect_agent_tools', return_value=[
             {
                 'tool': 'codex',
                 'installed': True,
@@ -977,7 +977,7 @@ class TestAgentDoctor(unittest.TestCase):
             agent_doctor_tools=['codex'],
             json=True,
         )
-        with patch('lib.agent_cli.inspect_agent_tools', return_value=[
+        with patch('lib.agent.cli.inspect_agent_tools', return_value=[
             {
                 'tool': 'codex',
                 'installed': False,
@@ -1044,8 +1044,8 @@ class TestAgentDoctor(unittest.TestCase):
         )
         completed = argparse.Namespace(returncode=0, stdout='{"schema_version":1,"ok":true,"tools":[],"capabilities":[]}')
         with (
-            patch('lib.agent_cli.build_ssh_command', return_value=['ssh']) as builder,
-            patch('lib.agent_cli.subprocess.run', return_value=completed),
+            patch('lib.agent.cli.build_ssh_command', return_value=['ssh']) as builder,
+            patch('lib.agent.cli.subprocess.run', return_value=completed),
         ):
             self.assertEqual(run_agent_command(args), 0)
 
@@ -1065,7 +1065,7 @@ class TestAgentDoctor(unittest.TestCase):
             ssh_key=None,
             json=False,
         )
-        with patch('lib.agent_cli.subprocess.run') as run_command:
+        with patch('lib.agent.cli.subprocess.run') as run_command:
             self.assertEqual(run_agent_command(args), 2)
         run_command.assert_not_called()
 
@@ -1106,7 +1106,7 @@ class TestAgentCredentialRotation(unittest.TestCase):
             ssh_key="/run/id_ed25519",
         )
         completed = argparse.Namespace(returncode=0)
-        with patch("lib.agent_cli.subprocess.run", return_value=completed) as run_command:
+        with patch("lib.agent.cli.subprocess.run", return_value=completed) as run_command:
             self.assertEqual(run_agent_command(args), 0)
 
         command = run_command.call_args.args[0]
@@ -1125,7 +1125,7 @@ class TestAgentCredentialRotation(unittest.TestCase):
                     "  oauth_token: unrelated-token\n"
                 )
             os.chmod(source, 0o600)
-            with patch("lib.agent_auth._run_remote_script") as remote:
+            with patch("lib.agent.auth._run_remote_script") as remote:
                 remote.return_value = type(
                     "Completed",
                     (),
@@ -1171,11 +1171,11 @@ class TestAgentCredentialRotation(unittest.TestCase):
                 {"returncode": 0, "stdout": "active-token\n", "stderr": ""},
             )()
             with (
-                patch("lib.agent_auth._active_source_path", return_value=source),
+                patch("lib.agent.auth._active_source_path", return_value=source),
                 patch("lib.setup_common.github_environment", return_value={"HOME": directory}) as environment,
                 patch("lib.setup_common.shutil.which", return_value="/usr/bin/gh"),
                 patch("lib.setup_common.subprocess.run", return_value=completed) as run,
-                patch("lib.agent_auth._run_remote_script") as remote,
+                patch("lib.agent.auth._run_remote_script") as remote,
             ):
                 remote.return_value = type(
                     "Completed",
@@ -1226,7 +1226,7 @@ class TestAgentCredentialRotation(unittest.TestCase):
             )
 
     def test_status_reports_non_secret_remote_result(self):
-        with patch("lib.agent_auth._run_remote_script") as remote:
+        with patch("lib.agent.auth._run_remote_script") as remote:
             remote.return_value = type(
                 "Completed",
                 (),
@@ -1276,7 +1276,7 @@ class TestAgentUpdate(unittest.TestCase):
             codex_path = os.path.join(bin_dir, 'codex')
             self._write_tool(codex_path, 'codex 1.0.0')
 
-            with patch('lib.agent_cli._invoke_agent_update') as updater:
+            with patch('lib.agent.cli._invoke_agent_update') as updater:
                 result = update_agent_tools(['codex'], home=home, dry_run=True)
 
             updater.assert_not_called()
@@ -1305,7 +1305,7 @@ class TestAgentUpdate(unittest.TestCase):
                     'installer_sha256': None,
                 }
 
-            with patch('lib.agent_cli._invoke_agent_update', side_effect=update):
+            with patch('lib.agent.cli._invoke_agent_update', side_effect=update):
                 result = update_agent_tools(['claude'], home=home)
 
             state_path = os.path.join(
@@ -1329,7 +1329,7 @@ class TestAgentUpdate(unittest.TestCase):
             codex_path = os.path.join(bin_dir, 'codex')
             self._write_tool(codex_path, 'codex 1.0.0')
 
-            with patch('lib.agent_cli._invoke_agent_update', side_effect=KeyboardInterrupt):
+            with patch('lib.agent.cli._invoke_agent_update', side_effect=KeyboardInterrupt):
                 with self.assertRaises(KeyboardInterrupt):
                     update_agent_tools(['codex'], home=home)
 
@@ -1359,7 +1359,7 @@ class TestAgentUpdate(unittest.TestCase):
                     'installer_sha256': None,
                 }
 
-            with patch('lib.agent_cli._invoke_agent_update', side_effect=broken_update):
+            with patch('lib.agent.cli._invoke_agent_update', side_effect=broken_update):
                 result = update_agent_tools(['opencode'], home=home)
 
             self.assertEqual(result[0]['status'], 'failed')
@@ -1403,7 +1403,7 @@ class TestAgentUpdate(unittest.TestCase):
                 launcher, versions = self._claude_native_home(home)
                 update = self._native_claude_update(versions, healthy=False, prune=prune)
 
-                with patch('lib.agent_cli._invoke_agent_update', side_effect=update):
+                with patch('lib.agent.cli._invoke_agent_update', side_effect=update):
                     result = update_agent_tools(['claude'], home=home)
 
                 self.assertTrue(result[0]['rollback'])
@@ -1425,7 +1425,7 @@ class TestAgentUpdate(unittest.TestCase):
             os.symlink(backup, launcher)
             update = self._native_claude_update(versions, healthy=True)
 
-            with patch('lib.agent_cli._invoke_agent_update', side_effect=update):
+            with patch('lib.agent.cli._invoke_agent_update', side_effect=update):
                 result = update_agent_tools(['claude'], home=home)
 
             self.assertEqual(result[0]['status'], 'updated')
@@ -1443,7 +1443,7 @@ class TestAgentUpdate(unittest.TestCase):
                 )
                 update = self._native_claude_update(versions, healthy=True, prune=prune)
 
-                with patch('lib.agent_cli._invoke_agent_update', side_effect=update):
+                with patch('lib.agent.cli._invoke_agent_update', side_effect=update):
                     result = update_agent_tools(['claude'], home=home)
 
                 self.assertEqual(result[0]['status'], 'updated')
@@ -1465,7 +1465,7 @@ class TestAgentUpdate(unittest.TestCase):
             os.unlink(launcher)
             os.symlink(backup, launcher)
 
-            with patch('lib.agent_cli._invoke_agent_update', return_value={
+            with patch('lib.agent.cli._invoke_agent_update', return_value={
                 'returncode': 0, 'method': 'claude update', 'installer_sha256': None,
             }):
                 result = update_agent_tools(['claude'], home=home)
@@ -1477,9 +1477,9 @@ class TestAgentUpdate(unittest.TestCase):
     def test_system_managed_executable_is_not_mutated(self):
         with tempfile.TemporaryDirectory() as home:
             with (
-                patch('lib.agent_cli._tool_path', return_value='/usr/bin/claude'),
-                patch('lib.agent_cli._tool_version', return_value='claude 1.0.0'),
-                patch('lib.agent_cli._invoke_agent_update') as updater,
+                patch('lib.agent.cli._tool_path', return_value='/usr/bin/claude'),
+                patch('lib.agent.cli._tool_version', return_value='claude 1.0.0'),
+                patch('lib.agent.cli._invoke_agent_update') as updater,
             ):
                 result = update_agent_tools(['claude'], home=home)
 
@@ -1496,7 +1496,7 @@ class TestAgentUpdate(unittest.TestCase):
             with open(os.path.join(state_dir, 'agent-tools.json'), 'w', encoding='utf-8') as file_obj:
                 file_obj.write('not-json')
 
-            with patch('lib.agent_cli._invoke_agent_update') as updater:
+            with patch('lib.agent.cli._invoke_agent_update') as updater:
                 with self.assertRaisesRegex(RuntimeError, 'Cannot read agent update state'):
                     update_agent_tools(['codex'], home=home)
 
@@ -1504,7 +1504,7 @@ class TestAgentUpdate(unittest.TestCase):
 
     def test_codex_installer_uses_shared_provenance_download(self):
         with tempfile.TemporaryDirectory() as directory:
-            with patch('lib.agent_cli.download_installer', return_value=(
+            with patch('lib.agent.cli.download_installer', return_value=(
                 'installer.sh', 'codex.json', {'observed_sha256': 'digest'},
             )) as download:
                 self.assertEqual(_download_codex_installer(directory), ('installer.sh', 'digest'))
@@ -1523,7 +1523,7 @@ class TestAgentUpdate(unittest.TestCase):
                         tool,
                     )
                     expected = [path, 'update' if tool == 'claude' else 'upgrade']
-                    with patch('lib.agent_cli.run_command', return_value=completed) as runner:
+                    with patch('lib.agent.cli.run_command', return_value=completed) as runner:
                         result = _invoke_agent_update(tool, expected[0], home)
                     self.assertEqual(runner.call_args.args[0], expected)
                     self.assertNotIn('shell', runner.call_args.kwargs)
@@ -1545,7 +1545,7 @@ class TestAgentUpdate(unittest.TestCase):
                     'AGY_ADC_AUTH': 'true',
                     'NPM_CONFIG_PREFIX': '/home/developer/.npm-global',
                 },
-            ), patch('lib.agent_cli.run_command', return_value=completed) as runner:
+            ), patch('lib.agent.cli.run_command', return_value=completed) as runner:
                 _invoke_agent_update(
                     'claude',
                     os.path.join(home, '.local', 'bin', 'claude'),
@@ -1571,7 +1571,7 @@ class TestAgentUpdate(unittest.TestCase):
     def test_native_updater_timeout_reports_bounded_failure(self):
         with tempfile.TemporaryDirectory() as home:
             with patch(
-                'lib.agent_cli.run_command',
+                'lib.agent.cli.run_command',
                 side_effect=CommandTimeoutError(
                     'claude update',
                     600,
@@ -1599,7 +1599,7 @@ class TestAgentUpdate(unittest.TestCase):
 
     def test_update_requires_the_user_owning_the_agent_home(self):
         with tempfile.TemporaryDirectory() as home:
-            with patch('lib.agent_cli.os.geteuid', return_value=os.geteuid() + 1):
+            with patch('lib.agent.cli.os.geteuid', return_value=os.geteuid() + 1):
                 with self.assertRaisesRegex(RuntimeError, 'must run as'):
                     update_agent_tools(['codex'], home=home)
 
@@ -1615,8 +1615,8 @@ class TestAgentUpdate(unittest.TestCase):
         )
         completed = argparse.Namespace(returncode=0, stdout='{"schema_version":1,"ok":true,"tools":[],"readiness":null}')
         with (
-            patch('lib.agent_cli.build_ssh_command', return_value=['ssh']) as builder,
-            patch('lib.agent_cli.subprocess.run', return_value=completed),
+            patch('lib.agent.cli.build_ssh_command', return_value=['ssh']) as builder,
+            patch('lib.agent.cli.subprocess.run', return_value=completed),
         ):
             self.assertEqual(run_agent_command(args), 0)
 
@@ -1639,8 +1639,8 @@ class TestAgentUpdate(unittest.TestCase):
         )
         completed = argparse.Namespace(returncode=0)
         with (
-            patch('lib.agent_cli.build_ssh_command', return_value=['ssh']) as builder,
-            patch('lib.agent_cli.subprocess.run', return_value=completed),
+            patch('lib.agent.cli.build_ssh_command', return_value=['ssh']) as builder,
+            patch('lib.agent.cli.subprocess.run', return_value=completed),
         ):
             self.assertEqual(run_agent_command(args), 0)
 

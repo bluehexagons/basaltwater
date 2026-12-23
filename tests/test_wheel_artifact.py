@@ -58,7 +58,7 @@ class WheelArtifactTest(unittest.TestCase):
                 check_wheel_artifact._check_wheel_contents(wheel)
 
     def test_rejects_missing_runtime_modules(self) -> None:
-        for missing in ("lib/agent_models.py", "lib/agent_skill_catalog.py", "desktop/preflight.py",
+        for missing in ("lib/agent/models.py", "lib/agent/skill_catalog.py", "desktop/preflight.py",
                         "desktop/coordinates.py", "desktop/receipts.py", "desktop/pointer_gestures.py",
                         "desktop/run_checkpoint.py"):
             with self.subTest(missing=missing), tempfile.TemporaryDirectory() as directory:

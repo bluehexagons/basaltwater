@@ -18,9 +18,9 @@ from common.service_tools import web_panel_agents as agents
 from common.service_tools import web_panel_maintenance as maintenance
 from common.service_tools import web_panel_service as panel
 from common.service_tools.web_panel_features import PanelFeatures
-from lib import agent_tasks as tasks
-from lib import agent_task_policy as policy
-from lib.agent_inbox import AgentInbox
+from lib.agent import tasks
+from lib.agent import task_policy as policy
+from lib.agent.inbox import AgentInbox
 from lib.maintenance_agent_config import DEFAULTS as MAINTENANCE_DEFAULTS
 
 
@@ -1288,8 +1288,8 @@ class AgentScreenTest(unittest.TestCase):
             "csrf": self.state.csrf_token, "id": source_task_id, "run_id": source_run_id,
             "action": "follow-up-privilege",
         })
-        with patch("lib.agent_task_followups.load_policy", return_value={"services": {}}), patch(
-            "lib.agent_task_followups.exchange", return_value={"id": request_id, "state": "pending"},
+        with patch("lib.agent.task_followups.load_policy", return_value={"services": {}}), patch(
+            "lib.agent.task_followups.exchange", return_value={"id": request_id, "state": "pending"},
         ) as broker:
             request_form.do_POST()
         self.assertEqual(request_form._send.call_args.args[0].value, 200, request_form._send.call_args.args[1])
@@ -1316,7 +1316,7 @@ class AgentScreenTest(unittest.TestCase):
         snapshot = self.state.agent_tasks.snapshot()
         self.assertEqual([run["task"]["id"] for run in snapshot["runs"]], [later_task_id])
         self.assertEqual(self.state.agent_tasks.contexts.receipt(source_task_id, source_run_id)["id"], source_run_id)
-        with patch("lib.agent_task_followups.exchange") as exchange:
+        with patch("lib.agent.task_followups.exchange") as exchange:
             dashboard = agents.render_agents(self.state, "", {})
             page = agents.render_agents(self.state, "", {"view": "tasks"})
         exchange.assert_not_called()
@@ -1331,8 +1331,8 @@ class AgentScreenTest(unittest.TestCase):
             "csrf": self.state.csrf_token, "id": source_task_id, "run_id": source_run_id,
             "action": "follow-up-block",
         })
-        with patch("lib.agent_task_followups.load_policy", return_value={"services": {}}), patch(
-            "lib.agent_task_followups.exchange", side_effect=[OSError("cancel unavailable"), OSError("status unavailable")],
+        with patch("lib.agent.task_followups.load_policy", return_value={"services": {}}), patch(
+            "lib.agent.task_followups.exchange", side_effect=[OSError("cancel unavailable"), OSError("status unavailable")],
         ) as broker:
             block_form.do_POST()
         self.assertEqual(broker.call_args_list[0].args[0], {"action": "cancel", "id": request_id})
@@ -1440,8 +1440,8 @@ class AgentScreenTest(unittest.TestCase):
             "source_run_id": source_run_id,
             "submit": "run",
         })
-        with patch("lib.agent_task_followups.load_policy", return_value={"services": {}}), patch(
-            "lib.agent_task_followups.exchange", side_effect=OSError("broker unavailable"),
+        with patch("lib.agent.task_followups.load_policy", return_value={"services": {}}), patch(
+            "lib.agent.task_followups.exchange", side_effect=OSError("broker unavailable"),
         ):
             handler.do_POST()
         status, page = handler._send.call_args.args[:2]

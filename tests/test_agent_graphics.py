@@ -9,10 +9,10 @@ import json
 import unittest
 from unittest.mock import MagicMock, patch
 
-from lib import agent_graphics as graphics
-from lib import agent_egl_probe as egl_probe
-from lib.agent_cli import add_agent_subparser, run_agent_command
-from lib.agent_probe import ProbeResult
+from lib.agent import graphics
+from lib.agent import egl_probe
+from lib.agent.cli import add_agent_subparser, run_agent_command
+from lib.agent.probe import ProbeResult
 
 
 class GraphicsTests(unittest.TestCase):

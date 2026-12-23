@@ -5,11 +5,11 @@ from __future__ import annotations
 from typing import Any
 
 from common.service_tools.web_panel_agent_display import _escape
-from lib.agent_task_templates import (
+from lib.agent.task_templates import (
     ACTIONABLE_RESULT_PROMPT, HOST_REVIEW_PROMPT, HOST_REVIEW_SETTINGS, NETWORK_REVIEW_PROMPT,
     STORAGE_REVIEW_PROMPT, UPDATE_REVIEW_PROMPT,
 )
-from lib.agent_tasks import DEFAULT_TIMEOUT_MINUTES
+from lib.agent.tasks import DEFAULT_TIMEOUT_MINUTES
 from lib.maintenance_defaults import (
     PODMAN_IMAGE_PRESSURE_RETENTION_DAYS, PODMAN_IMAGE_RETENTION_DAYS, PODMAN_KEEP_LABEL,
     USER_CACHE_FREE_MAX_BYTES, USER_CACHE_FREE_MIN_BYTES,

@@ -13,8 +13,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from lib import agent_project_cleanup as cleanup
-from lib import agent_storage_inventory as inventory
+from lib.agent import project_cleanup as cleanup
+from lib.agent import storage_inventory as inventory
 
 
 class ProjectCleanupTests(unittest.TestCase):
@@ -108,7 +108,7 @@ class ProjectCleanupTests(unittest.TestCase):
         inventory.add_storage_parser(parser.add_subparsers())
         command = ["storage", "clean-generated", str(self.root), "--rule", "build"]
         for flag, apply in (([], False), (["--dry-run"], False), (["--apply"], True), (["--json"], False)):
-            with self.subTest(flag=flag), patch("lib.agent_generated_cleanup.clean_generated", return_value=0) as run:
+            with self.subTest(flag=flag), patch("lib.agent.generated_cleanup.clean_generated", return_value=0) as run:
                 self.assertEqual(inventory.run_storage_command(parser.parse_args(command + flag)), 0)
                 run.assert_called_once_with(str(self.root), "build", policy_path=cleanup.POLICY_PATH,
                                             apply=apply, as_json="--json" in flag)

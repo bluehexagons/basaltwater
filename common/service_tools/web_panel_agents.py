@@ -19,11 +19,11 @@ from common.service_tools.web_panel_agent_hub import agent_document
 from common.service_tools.web_panel_agent_tasks import render_tasks
 from common.service_tools.web_panel_features import PanelFeatures
 from common.service_tools.web_panel_t3 import render_workspace
-from lib.agent_cli import _tool_path
-from lib.agent_task_api import worker_status
-from lib.agent_task_policy import task_policy_issues
-from lib.agent_task_templates import HOST_REVIEW_SETTINGS as HOST_REVIEW_SETTINGS
-from lib.agent_tasks import AgentTasks, codex_models
+from lib.agent.cli import _tool_path
+from lib.agent.task_api import worker_status
+from lib.agent.task_policy import task_policy_issues
+from lib.agent.task_templates import HOST_REVIEW_SETTINGS as HOST_REVIEW_SETTINGS
+from lib.agent.tasks import AgentTasks, codex_models
 
 
 _STYLE = """

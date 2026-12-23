@@ -13,8 +13,8 @@ import unittest
 from unittest.mock import patch
 
 from common import cachyos_steps
-from lib import agent_cli
-from lib.agent_storage import (
+from lib.agent import cli as agent_cli
+from lib.agent.storage import (
     _active_codex_releases as scan_codex_processes,
     cleanup_codex_update_backups,
     codex_package_for_executable,
@@ -43,7 +43,7 @@ class CodexLifecycleTests(unittest.TestCase):
         stack.enter_context(patch.object(agent_cli, "_tool_version", side_effect=self.version))
         stack.enter_context(patch.object(agent_cli, "_tool_smoke_test", side_effect=lambda path: self.version("codex", path) is not None))
         stack.enter_context(patch.object(agent_cli, "_tool_path", side_effect=lambda tool, home: str(self.launcher)))
-        stack.enter_context(patch("lib.agent_storage._active_codex_releases", return_value=set()))
+        stack.enter_context(patch("lib.agent.storage._active_codex_releases", return_value=set()))
 
     def release(self, version):
         package = self.root / "releases" / (version + "-x86_64-linux-musl")
@@ -104,7 +104,7 @@ class CodexLifecycleTests(unittest.TestCase):
         proc = self.home / "proc"
         (proc / "123").mkdir(parents=True)
         with patch(
-            "lib.agent_storage._active_codex_releases",
+            "lib.agent.storage._active_codex_releases",
             side_effect=lambda releases, uid, _root: scan_codex_processes(releases, uid, str(proc)),
         ):
             result = self.update()
@@ -122,7 +122,7 @@ class CodexLifecycleTests(unittest.TestCase):
         self.assertTrue(Path(old).exists())
         self.launcher.unlink()
         self.launcher.symlink_to(self.package / "bin/codex")
-        with patch("lib.agent_storage._active_codex_releases", side_effect=lambda releases, *args, **kwargs: set(releases)):
+        with patch("lib.agent.storage._active_codex_releases", side_effect=lambda releases, *args, **kwargs: set(releases)):
             prune_codex_update_backups(str(self.home), current)
         self.assertTrue(Path(old).exists())
         prune_codex_update_backups(str(self.home), current)
@@ -152,7 +152,7 @@ class CodexLifecycleTests(unittest.TestCase):
         self.assertTrue(legacy.exists())
         self.launcher.unlink()
         self.launcher.symlink_to(self.package / "bin/codex")
-        with patch("lib.agent_storage._active_codex_releases",
+        with patch("lib.agent.storage._active_codex_releases",
                    side_effect=lambda releases, *args: {"codex.previous"} & set(releases)):
             prune_codex_update_backups(str(self.home), keep)
         self.assertTrue(legacy.exists())
@@ -200,7 +200,7 @@ class CodexLifecycleTests(unittest.TestCase):
     def reconcile_backups(self, *, dry_run=False):
         # Override the updater fixture's scanner mock with the real scanner
         # against a disposable proc tree; never inspect this host's processes.
-        with patch("lib.agent_storage._active_codex_releases", side_effect=scan_codex_processes):
+        with patch("lib.agent.storage._active_codex_releases", side_effect=scan_codex_processes):
             return cleanup_codex_update_backups(
                 str(self.home), os.getuid(), dry_run=dry_run, proc_root=str(self.proc),
             )
@@ -225,8 +225,8 @@ class CodexLifecycleTests(unittest.TestCase):
 
     def test_privileged_observer_preserves_active_backup_then_retires_after_exit(self):
         obsolete, keep = self.prepare_backup_maintenance()
-        with patch("lib.agent_storage._active_codex_releases", side_effect=scan_codex_processes), \
-                patch("lib.agent_storage.observed_executables", return_value=(str(obsolete),)) as observe:
+        with patch("lib.agent.storage._active_codex_releases", side_effect=scan_codex_processes), \
+                patch("lib.agent.storage.observed_executables", return_value=(str(obsolete),)) as observe:
             result = cleanup_codex_update_backups(str(self.home), os.getuid(), dry_run=False)
             self.assertFalse(result.errors)
             self.assertFalse(result.removed)
@@ -240,8 +240,8 @@ class CodexLifecycleTests(unittest.TestCase):
 
     def test_privileged_backup_observer_failure_at_disposal_retains_snapshots(self):
         obsolete, keep = self.prepare_backup_maintenance()
-        with patch("lib.agent_storage._active_codex_releases", side_effect=scan_codex_processes), \
-                patch("lib.agent_storage.observed_executables", side_effect=[(), OSError("fixture visibility lost")]):
+        with patch("lib.agent.storage._active_codex_releases", side_effect=scan_codex_processes), \
+                patch("lib.agent.storage.observed_executables", side_effect=[(), OSError("fixture visibility lost")]):
             result = cleanup_codex_update_backups(str(self.home), os.getuid(), dry_run=False)
         self.assertTrue(result.deferred)
         self.assertFalse(result.removed)
@@ -275,7 +275,7 @@ class CodexLifecycleTests(unittest.TestCase):
 
     def test_periodic_backup_dry_run_reports_without_writes(self):
         obsolete, keep = self.prepare_backup_maintenance()
-        with patch("lib.agent_storage.remove_checked_path", wraps=remove_checked_path) as dispose, \
+        with patch("lib.agent.storage.remove_checked_path", wraps=remove_checked_path) as dispose, \
                 patch("lib.cleanup_paths.os.rename") as rename:
             result = self.reconcile_backups(dry_run=True)
         self.assertEqual(result.selected, (obsolete.parents[2].name,))
@@ -302,7 +302,7 @@ class CodexLifecycleTests(unittest.TestCase):
                     pass
             return remove_checked_path(*args, **kwargs)
 
-        with patch("lib.agent_storage.remove_checked_path", side_effect=dispose):
+        with patch("lib.agent.storage.remove_checked_path", side_effect=dispose):
             result = self.reconcile_backups()
         self.assertEqual(result.removed, (obsolete.parents[2].name,))
 
@@ -367,7 +367,7 @@ class CodexLifecycleTests(unittest.TestCase):
         self.assertTrue(self.reconcile_backups().errors)
         self.proc.mkdir()
         process.mkdir()
-        with patch("lib.agent_storage.os.readlink", side_effect=PermissionError):
+        with patch("lib.agent.storage.os.readlink", side_effect=PermissionError):
             self.assertTrue(self.reconcile_backups().errors)
         self.assertTrue(obsolete.exists())
         self.assertTrue(keep.exists())
@@ -383,7 +383,7 @@ class CodexLifecycleTests(unittest.TestCase):
                 (self.proc / "123").mkdir()  # Cannot verify this remaining PID.
             return scan_codex_processes(releases, uid, proc_root)
 
-        with patch("lib.agent_storage._active_codex_releases", side_effect=inventory):
+        with patch("lib.agent.storage._active_codex_releases", side_effect=inventory):
             result = cleanup_codex_update_backups(
                 str(self.home), os.getuid(), dry_run=False, proc_root=str(self.proc),
             )
@@ -428,7 +428,7 @@ class CodexLifecycleTests(unittest.TestCase):
                 (process / "exe").symlink_to(obsolete)
             return scan_codex_processes(releases, uid, proc_root, **kwargs)
 
-        with patch("lib.agent_storage._active_codex_releases", side_effect=inventory):
+        with patch("lib.agent.storage._active_codex_releases", side_effect=inventory):
             result = cleanup_codex_update_backups(
                 str(self.home), os.getuid(), dry_run=False, proc_root=str(self.proc),
             )
@@ -447,7 +447,7 @@ class CodexLifecycleTests(unittest.TestCase):
             (snapshot / "unfamiliar").write_text("preserve")
             return remove_checked_path(path, metadata, **kwargs)
 
-        with patch("lib.agent_storage.remove_checked_path", side_effect=dispose):
+        with patch("lib.agent.storage.remove_checked_path", side_effect=dispose):
             result = self.reconcile_backups()
         self.assertFalse(result.removed)
         self.assertTrue(result.errors)

@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
-from lib import agent_inbox as mail
+from lib.agent import inbox as mail
 
 
 class AgentInboxTest(unittest.TestCase):

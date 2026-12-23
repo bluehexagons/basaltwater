@@ -7,8 +7,8 @@ from datetime import datetime, timezone
 import json
 import unittest
 
-from lib.agent_credentials import inspect_codex_auth_payload, codex_auth_is_healthy
-from lib.agent_cli import _selected_tools_readiness_healthy
+from lib.agent.credentials import inspect_codex_auth_payload, codex_auth_is_healthy
+from lib.agent.cli import _selected_tools_readiness_healthy
 
 
 class CredentialFreshnessTests(unittest.TestCase):

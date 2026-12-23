@@ -80,10 +80,10 @@ from common.service_tools.device_pairing_service import PairingError
 from common.service_tools.web_panel_templates import NavigationItem, panel_navigation, render_favicon
 from common.service_tools.web_panel_admin import PanelAdmin, parse_admin_query, render_admin
 from common.service_tools.web_panel_agent_tools import parse_tools_query, render_tools
-from lib.agent_tasks import AgentTasks
-from lib.agent_task_api import worker_status
-from lib.agent_git_settings import AgentGitSettings, GitSettingsError
-from lib.agent_github import GitHubRepositoryLookupError
+from lib.agent.tasks import AgentTasks
+from lib.agent.task_api import worker_status
+from lib.agent.git_settings import AgentGitSettings, GitSettingsError
+from lib.agent.github import GitHubRepositoryLookupError
 from common.service_tools.web_panel_credentials import (
     GITHUB_CANCEL_ACTION, GITHUB_CHECK_ACTION, GITHUB_LOGIN_ACTION, GITHUB_LOGIN_STATUS, GITHUB_REPOSITORIES,
     parse_credentials_query, render_credentials, render_github_login,
@@ -114,7 +114,7 @@ from lib.publishing.store import identifier
 from common.service_tools.web_panel_maintenance import (
     inbox_action, maintenance_action, render_inbox, render_maintenance,
 )
-from lib.agent_inbox import mailbox_name
+from lib.agent.inbox import mailbox_name
 from lib.local_http import read_loopback_json
 from common.web_panel_events import (
     WEB_PANEL_AUDIT_SNAPSHOT,

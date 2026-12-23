@@ -13,7 +13,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from lib import agent_browser, agent_cli, browser_registration
+from lib import browser_registration
+from lib.agent import browser as agent_browser, cli as agent_cli
 
 
 class BrowserRegistrationTests(unittest.TestCase):

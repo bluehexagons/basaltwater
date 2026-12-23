@@ -77,8 +77,8 @@ def check_command(project: Path, recipe: str, settings: str | None, timeout: int
                   require_artifact_kind: list[str] | None = None, prepare: bool = False,
                   asset_bundle: str | None = None, revisions: tuple[str, str] | None = None,
                   case_review: str | None = None) -> list[str]:
-    from lib.agent_environment import inspect_environment
-    from lib.agent_visuals import _settings, resolve_revision_pair, validate_review_manifest
+    from lib.agent.environment import inspect_environment
+    from lib.agent.visuals import _settings, resolve_revision_pair, validate_review_manifest
     from lib.godot_qa_prepare import bundle_path, preparation_plan
     from lib.visual_evidence import validate_artifact_kind
 

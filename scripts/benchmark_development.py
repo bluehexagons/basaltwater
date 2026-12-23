@@ -18,7 +18,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from lib.agent_resources import inspect_workload_limits
+from lib.agent.resources import inspect_workload_limits
 from lib.streamed_process import CommandOutputLimitError, run_captured
 from lib.validation import validate_filesystem_path
 

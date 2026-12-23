@@ -12,10 +12,10 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from lib import agent_skill_catalog as catalog
-from lib import agent_skill_refresh as refresh
-from lib.agent_cli import add_agent_subparser, run_agent_command
-from lib.agent_skill_bundles import install_skill_bundle
+from lib.agent import skill_catalog as catalog
+from lib.agent import skill_refresh as refresh
+from lib.agent.cli import add_agent_subparser, run_agent_command
+from lib.agent.skill_bundles import install_skill_bundle
 
 ENTRYPOINT = "---\nmetadata:\n  managed-by: basaltwater\n---\n"
 
@@ -27,7 +27,7 @@ class SkillRefreshTests(unittest.TestCase):
         self.home.mkdir()
         self.sources = root / "checkout/common/agent_skills"
         self.enterContext(patch.object(catalog, "SOURCE_ROOT", self.sources))
-        self.enterContext(patch("lib.agent_skill_bundles.os.chown"))
+        self.enterContext(patch("lib.agent.skill_bundles.os.chown"))
         self.enterContext(patch("lib.atomic_io.os.fchown"))
         self.enterContext(patch.object(refresh.Path, "home", return_value=self.home))
         for name in ("basaltwater-one", "basaltwater-two"):

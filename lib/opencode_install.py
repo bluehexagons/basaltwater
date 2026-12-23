@@ -11,7 +11,7 @@ import tempfile
 import time
 
 from lib.opencode_version import MINIMUM_V2, opencode_version
-from lib.agent_cli import _agent_update_lock
+from lib.agent.cli import _agent_update_lock
 from lib.remote_utils import run
 from lib.validation import validate_filesystem_path
 

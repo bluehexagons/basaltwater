@@ -11,13 +11,13 @@ from lib.lazy_imports import lazy_names
 
 if TYPE_CHECKING:
     from importlib import metadata as importlib_metadata
-    from lib.agent_probe import run_probe
+    from lib.agent.probe import run_probe
     from lib.types import JSONDict
 
 
 __getattr__, _lazy = lazy_names(globals(), {
     "importlib_metadata": ("importlib.metadata", None),
-    "run_probe": ("lib.agent_probe", "run_probe"),
+    "run_probe": ("lib.agent.probe", "run_probe"),
 })
 
 

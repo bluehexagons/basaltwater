@@ -12,12 +12,12 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from lib import agent_task_followups as followups
-from lib import agent_tasks as tasks
-from lib.agent_task_api import TaskAPI
-from lib.agent_task_context import validate_report
-from lib.agent_tasks_cli import add_tasks_parser, run_tasks_command
-from lib.agent_tasks_mcp import TaskMCP
+from lib.agent import task_followups as followups
+from lib.agent import tasks
+from lib.agent.task_api import TaskAPI
+from lib.agent.task_context import validate_report
+from lib.agent.tasks_cli import add_tasks_parser, run_tasks_command
+from lib.agent.tasks_mcp import TaskMCP
 from lib.privilege_client import PrivilegeBrokerUnavailable
 
 
@@ -430,7 +430,7 @@ class TaskAccessFlowTests(unittest.TestCase):
         report = validate_report({"outcome": "blocked", "summary": "Operator action needed",
             "checkpoint": "Check the socket", "evidence": ["Socket access denied"],
             "retry_after_minutes": None, "follow_up": None, "environment_feedback": feedback})
-        with patch("lib.agent_inbox.AgentInbox") as inbox:
+        with patch("lib.agent.inbox.AgentInbox") as inbox:
             inbox.return_value.feedback.return_value = {"id": "feedback-1"}
 
             def provider(task: dict, home: str, cancel: object) -> dict:
@@ -454,7 +454,7 @@ class TaskAccessFlowTests(unittest.TestCase):
         parser = argparse.ArgumentParser()
         add_tasks_parser(parser.add_subparsers(dest="command", required=True))
         args = parser.parse_args(["tasks", "mcp", "--allow-feedback"])
-        with patch("lib.agent_tasks_mcp.serve", return_value=0) as serve:
+        with patch("lib.agent.tasks_mcp.serve", return_value=0) as serve:
             self.assertEqual(run_tasks_command(args), 0)
         serve.assert_called_once_with(allow_write=False, allow_feedback=True)
         server = TaskMCP(TaskAPI(self.manager), allow_feedback=True)
@@ -466,7 +466,7 @@ class TaskAccessFlowTests(unittest.TestCase):
         tools = request("tools/list")["result"]["tools"]
         writes = [tool["name"] for tool in tools if not tool["annotations"]["readOnlyHint"]]
         self.assertEqual(writes, ["basaltwater_operator_feedback"])
-        with patch("lib.agent_inbox.AgentInbox") as inbox, patch.object(self.manager, "create") as create:
+        with patch("lib.agent.inbox.AgentInbox") as inbox, patch.object(self.manager, "create") as create:
             inbox.return_value.feedback.return_value = {"id": "feedback-2"}
             reply = request("tools/call", name="basaltwater_operator_feedback",
                             arguments={"sender": "diagnostic", "message": "Service status unavailable"})

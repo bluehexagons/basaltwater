@@ -12,10 +12,10 @@ from unittest.mock import MagicMock, patch
 from common.service_tools import web_panel_agents as panel
 from common.service_tools.web_panel_service import WebPanelState, _PAGE_STYLE
 from common.service_tools.web_panel_features import PanelFeatures
-from lib import agent_tasks as tasks
-from lib.agent_task_api import TaskAPI
-from lib.agent_tasks_cli import add_tasks_parser, run_tasks_command
-from lib.agent_tasks_mcp import TaskMCP
+from lib.agent import tasks
+from lib.agent.task_api import TaskAPI
+from lib.agent.tasks_cli import add_tasks_parser, run_tasks_command
+from lib.agent.tasks_mcp import TaskMCP
 from tests.test_agent_task_persistence import report
 
 
@@ -215,7 +215,7 @@ class TaskControlsTests(unittest.TestCase):
     def test_cli_and_mcp_expose_compact_listing_and_receipts_without_launching_work(self) -> None:
         parser = argparse.ArgumentParser()
         add_tasks_parser(parser.add_subparsers(dest="command"))
-        with patch("lib.agent_tasks_cli.TaskAPI", return_value=self.api), patch("sys.stdout", io.StringIO()):
+        with patch("lib.agent.tasks_cli.TaskAPI", return_value=self.api), patch("sys.stdout", io.StringIO()):
             self.assertEqual(run_tasks_command(parser.parse_args(["tasks", "list", "--summary", "--history-limit", "0"])), 0)
         mocked = MagicMock()
         mocked.result.return_value = {"schema_version": 1, "ok": True, "tasks": [], "runs": []}

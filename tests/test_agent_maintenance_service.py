@@ -16,8 +16,8 @@ import basaltwater
 from common import maintenance_agent_steps as steps
 from lib import maintenance_agent as agent
 from lib import maintenance_systemd
-from lib.agent_tasks import codex_command, validate_task
-from lib.agent_probe import ProbeResult
+from lib.agent.tasks import codex_command, validate_task
+from lib.agent.probe import ProbeResult
 from lib.atomic_io import write_json_atomic
 from lib.config import SetupConfig
 from lib.maintenance_agent_config import DEFAULTS, setup_policy, validate_policy
@@ -118,7 +118,7 @@ class MaintenanceSupervisorTest(unittest.TestCase):
                    patch.object(agent.os, "fstat", side_effect=lambda descriptor: root_stat(real_fstat(descriptor))),
                    patch.object(Path, "lstat", path_stat),
                    patch.object(agent, "write_json_atomic", side_effect=lambda path, value, **kwargs: write_json_atomic(path, value, mode=kwargs.get("mode", 0o600))),
-                   patch("lib.agent_tasks.codex_models", return_value=MODELS),
+                   patch("lib.agent.tasks.codex_models", return_value=MODELS),
                    patch("lib.notifications.load_notification_configs_from_state", return_value=[Mock()])]
         for item in patches:
             item.start()
@@ -642,7 +642,7 @@ class MaintenanceExecutionTest(unittest.TestCase):
     def test_review_refuses_root_and_isolated_runner_is_inspect_only(self) -> None:
         with patch.object(agent.os, "geteuid", return_value=0), self.assertRaises(RuntimeError):
             agent.run_review({})
-        with tempfile.TemporaryDirectory() as home, patch.object(agent.os, "geteuid", return_value=1000), patch.object(agent.pwd, "getpwuid", return_value=SimpleNamespace(pw_dir=home)), patch("lib.agent_tasks.execute_prompt", return_value={"status": "completed", "output": "done"}) as execute:
+        with tempfile.TemporaryDirectory() as home, patch.object(agent.os, "geteuid", return_value=1000), patch.object(agent.pwd, "getpwuid", return_value=SimpleNamespace(pw_dir=home)), patch("lib.agent.tasks.execute_prompt", return_value={"status": "completed", "output": "done"}) as execute:
             agent.run_review({"home": home, "policy": DEFAULTS, "context": {"units": []}, "issues": [ISSUE], "selection": {"model": "test-mini", "effort": "low"}})
             self.assertTrue(execute.call_args.kwargs["isolated"])
             prompt = execute.call_args.args[0]["prompt"]
@@ -656,7 +656,7 @@ class MaintenanceExecutionTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as home, \
                 patch.object(agent.os, "geteuid", return_value=1000), \
                 patch.object(agent.pwd, "getpwuid", return_value=SimpleNamespace(pw_dir=home)), \
-                patch("lib.agent_tasks.execute_prompt", return_value={"status": "completed", "output": "done"}) as execute:
+                patch("lib.agent.tasks.execute_prompt", return_value={"status": "completed", "output": "done"}) as execute:
             issues = [{**ISSUE, "key": str(index), "message": "🛠" * 2000} for index in range(100)]
             issues[-1].update(severity="error", key="critical")
             agent.run_review({"home": home, "policy": DEFAULTS,

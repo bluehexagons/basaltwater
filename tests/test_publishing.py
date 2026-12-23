@@ -107,7 +107,7 @@ class PublishingTests(unittest.TestCase):
             self.publisher.draft("game", "en", "Invalid chain", "Copy", source=current["id"])
 
     def test_prepared_writing_task_fits_agents_limits_for_long_ids_and_tags(self):
-        from lib.agent_tasks import validate_task
+        from lib.agent.tasks import validate_task
 
         language = "en-" + "aaaaaaa-" * 7 + "1234"
         project_id = "p" * 80

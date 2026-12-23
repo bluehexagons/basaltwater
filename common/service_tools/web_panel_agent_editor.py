@@ -14,10 +14,10 @@ from common.service_tools.web_panel_agent_followups import _render_service_reque
 from common.service_tools.web_panel_features import PanelFeatures
 from common.service_tools.web_panel_templates import render_heading
 from lib.diagnostic_redaction import redact_diagnostic_text as _redact_log_message
-from lib.agent_task_context import validate_follow_up
-from lib.agent_task_followups import follow_up_requires_review, follow_up_state, prepare_follow_up
-from lib.agent_task_policy import task_policy_issues
-from lib.agent_tasks import (
+from lib.agent.task_context import validate_follow_up
+from lib.agent.task_followups import follow_up_requires_review, follow_up_state, prepare_follow_up
+from lib.agent.task_policy import task_policy_issues
+from lib.agent.tasks import (
     AgentTasks, DEFAULT_FAILURE_LIMIT, DEFAULT_TIMEOUT_MINUTES, EFFORTS, MAX_FAILURE_LIMIT,
     MAX_PROMPT_BYTES, MAX_REPEAT_MINUTES, MAX_TIMEOUT_MINUTES, WEB_SEARCH_MODES,
 )

@@ -30,7 +30,7 @@ For a top-level `basaltw` command edit [basaltwater.py](../../../basaltwater.py)
 4. Add the syntax to the [command reference](../../reference/command-line.md).
    The check fails if a top-level command is missing there.
 
-Put agent commands under `basaltw agent` in [lib/agent_cli.py](../../../lib/agent_cli.py)
+Put agent commands under `basaltw agent` in [lib/agent/cli.py](../../../lib/agent/cli.py)
 and gateway commands in [basaltwater_web.py](../../../common/service_tools/basaltwater_web.py).
 Follow the [interface contracts](tool-interface-contracts.md) for JSON output,
 exit codes and retries. The shared parser already suggests similar commands

@@ -11,8 +11,8 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
-from lib.agent_cli import add_agent_subparser, run_agent_command
-from lib.agent_models import (
+from lib.agent.cli import add_agent_subparser, run_agent_command
+from lib.agent.models import (
     init_model_policy,
     recommend_agent_model,
     record_model_outcome,
@@ -27,10 +27,10 @@ class AgentModelsTests(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.repository = Path(self.temporary.name) / "project"
         (self.repository / ".git").mkdir(parents=True)
-        primary = patch("lib.agent_models.primary_agent_repository", return_value=str(self.repository))
+        primary = patch("lib.agent.models.primary_agent_repository", return_value=str(self.repository))
         primary.start()
         self.addCleanup(primary.stop)
-        clock = patch("lib.agent_models.datetime")
+        clock = patch("lib.agent.models.datetime")
         clock.start().now.return_value = datetime(2026, 10, 9, tzinfo=timezone.utc)
         self.addCleanup(clock.stop)
         init_model_policy(str(self.repository))

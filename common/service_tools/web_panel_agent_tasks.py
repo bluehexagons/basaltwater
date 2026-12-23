@@ -11,7 +11,7 @@ from common.service_tools.web_panel_agent_display import (
 from common.service_tools.web_panel_agent_followups import _render_follow_up
 from common.service_tools.web_panel_templates import render_heading
 from lib.diagnostic_redaction import redact_diagnostic_text as _redact_log_message
-from lib.agent_tasks import DEFAULT_FAILURE_LIMIT, repeat_seconds
+from lib.agent.tasks import DEFAULT_FAILURE_LIMIT, repeat_seconds
 
 
 def _action_form(csrf: str, identifier: str, action: str, label: str) -> str:

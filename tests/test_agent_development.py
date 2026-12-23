@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from lib import agent_cli
+from lib.agent import cli as agent_cli
 
 
 class AgentDevelopmentReadinessTests(unittest.TestCase):

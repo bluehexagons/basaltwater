@@ -15,8 +15,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from common.service_tools import web_panel_diagnostics as collector
-from lib.agent_cli import add_agent_subparser, run_agent_command
-from lib.agent_diagnostics import run_diagnostics_command
+from lib.agent.cli import add_agent_subparser, run_agent_command
+from lib.agent.diagnostics import run_diagnostics_command
 
 
 class AgentDiagnosticsTests(unittest.TestCase):
@@ -32,7 +32,7 @@ class AgentDiagnosticsTests(unittest.TestCase):
             code = run_agent_command(args)
         return code, json.loads(output.getvalue())
 
-    @patch("lib.agent_diagnostics.collect_diagnostics")
+    @patch("lib.agent.diagnostics.collect_diagnostics")
     def test_dispatch_defaults_and_structured_evidence(self, collect):
         evidence = {
             "properties": {"ActiveState": "failed"},
@@ -47,7 +47,7 @@ class AgentDiagnosticsTests(unittest.TestCase):
             service="nginx.service", window="24h", priority="4", load=True,
         ))
 
-    @patch("lib.agent_diagnostics.collect_diagnostics")
+    @patch("lib.agent.diagnostics.collect_diagnostics")
     def test_each_selector_and_combined_overrides_propagate(self, collect):
         collect.return_value = {"properties": {}, "events": [], "issues": []}
         # The options are independent. Sweep each domain once and retain a
@@ -69,7 +69,7 @@ class AgentDiagnosticsTests(unittest.TestCase):
                     service=service, window=window, priority=priority, load=True,
                 ))
 
-    @patch("lib.agent_diagnostics.collect_diagnostics")
+    @patch("lib.agent.diagnostics.collect_diagnostics")
     def test_rejects_missing_service_arbitrary_units_paths_and_filters(self, collect):
         for options in (
             [], ["--service", "arbitrary.service"], ["--service", "/etc/passwd"],
@@ -84,14 +84,14 @@ class AgentDiagnosticsTests(unittest.TestCase):
                 self.assertEqual(error.exception.code, 2)
         collect.assert_not_called()
 
-    @patch("lib.agent_diagnostics.collect_diagnostics")
+    @patch("lib.agent.diagnostics.collect_diagnostics")
     def test_summary_requires_output_before_collection(self, collect):
         code, result = self.invoke("--service", "nginx.service", "--summary")
         self.assertEqual(code, 2)
         self.assertIn("--summary requires --output", result["issues"][0])
         collect.assert_not_called()
 
-    @patch("lib.agent_diagnostics.collect_diagnostics")
+    @patch("lib.agent.diagnostics.collect_diagnostics")
     def test_summary_preserves_properties_all_issues_selectors_and_counts(self, collect):
         evidence = {
             "properties": {"ActiveState": "failed", "ExecMainStatus": "1"},
@@ -124,7 +124,7 @@ class AgentDiagnosticsTests(unittest.TestCase):
         for qualification in ("100", "five seconds", "64 KiB", "permissions", "retention", "do not prove service health"):
             self.assertIn(qualification, result["qualification"])
 
-    @patch("lib.agent_diagnostics.collect_diagnostics")
+    @patch("lib.agent.diagnostics.collect_diagnostics")
     def test_output_alone_keeps_full_stdout_and_failed_service_is_not_collection_failure(self, collect):
         evidence = {"properties": {"ActiveState": "failed"}, "events": [], "issues": []}
         collect.return_value = evidence
@@ -143,13 +143,13 @@ class AgentDiagnosticsTests(unittest.TestCase):
             self.assertEqual(result["priority_counts"], {})
             self.assertEqual(result["issues"], [])
 
-    @patch("lib.agent_diagnostics.collect_diagnostics")
+    @patch("lib.agent.diagnostics.collect_diagnostics")
     def test_relative_output_is_private_and_readable_under_restrictive_umask(self, collect):
         collect.return_value = {"properties": {}, "events": [], "issues": []}
         with tempfile.TemporaryDirectory() as directory:
             previous_umask = os.umask(0o777)
             try:
-                with patch("lib.agent_diagnostics.os.getcwd", return_value=directory):
+                with patch("lib.agent.diagnostics.os.getcwd", return_value=directory):
                     code, result = self.invoke(
                         "--service", "nginx.service", "--summary", "--output", "./evidence.json",
                     )
@@ -161,7 +161,7 @@ class AgentDiagnosticsTests(unittest.TestCase):
             self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
             self.assertEqual(json.loads(path.read_text()), collect.return_value)
 
-    @patch("lib.agent_diagnostics.collect_diagnostics")
+    @patch("lib.agent.diagnostics.collect_diagnostics")
     def test_output_rejects_unsafe_paths_and_never_overwrites_existing_evidence(self, collect):
         evidence = {"properties": {}, "events": [{"message": "Keep evidence visible", "priority": "3"}], "issues": ["Collection notice."]}
         collect.return_value = evidence
@@ -194,7 +194,7 @@ class AgentDiagnosticsTests(unittest.TestCase):
             self.assertFalse((root / "new.json").exists())
             self.assertFalse(list(root.glob(".diagnostics-*")))
 
-    @patch("lib.agent_diagnostics.collect_diagnostics")
+    @patch("lib.agent.diagnostics.collect_diagnostics")
     def test_save_errors_retain_full_evidence_without_raw_exception_text(self, collect):
         evidence = {"properties": {}, "events": [{"message": "Evidence", "priority": "4"}], "issues": []}
         collect.return_value = evidence
@@ -203,20 +203,20 @@ class AgentDiagnosticsTests(unittest.TestCase):
                 with self.subTest(operation=operation, summary=summary), tempfile.TemporaryDirectory() as directory:
                     path = Path(directory, "evidence.json")
                     options = ["--service", "nginx.service", "--output", str(path)]
-                    with patch("lib.agent_diagnostics." + operation, side_effect=PermissionError("credential=raw-secret")):
+                    with patch("lib.agent.diagnostics." + operation, side_effect=PermissionError("credential=raw-secret")):
                         code, result = self.invoke(*options, *(["--summary"] if summary else []))
                     self.assertEqual(code, 1)
                     self.assertEqual(result["events"], evidence["events"])
                     self.assertNotIn("raw-secret", json.dumps(result))
                     self.assertEqual(list(Path(directory).iterdir()), [])
 
-    @patch("lib.agent_diagnostics.collect_diagnostics")
+    @patch("lib.agent.diagnostics.collect_diagnostics")
     def test_late_save_failure_keeps_complete_file_and_full_stdout(self, collect):
         evidence = {"properties": {}, "events": [{"message": "Evidence", "priority": "3"}], "issues": []}
         collect.return_value = evidence
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory, "evidence.json")
-            with patch("lib.agent_diagnostics.os.fsync", side_effect=[None, OSError("credential=raw-secret")]):
+            with patch("lib.agent.diagnostics.os.fsync", side_effect=[None, OSError("credential=raw-secret")]):
                 code, result = self.invoke("--service", "nginx.service", "--summary", "--output", str(path))
             self.assertEqual(code, 1)
             self.assertEqual(result["events"], evidence["events"])
@@ -224,7 +224,7 @@ class AgentDiagnosticsTests(unittest.TestCase):
             self.assertEqual(json.loads(path.read_text()), evidence)
             self.assertEqual(list(Path(directory).iterdir()), [path])
 
-    @patch("lib.agent_diagnostics.collect_diagnostics")
+    @patch("lib.agent.diagnostics.collect_diagnostics")
     def test_concurrent_destination_creation_cannot_replace_unrelated_evidence(self, collect):
         collect.return_value = {"properties": {}, "events": [], "issues": []}
         link = os.link
@@ -235,14 +235,14 @@ class AgentDiagnosticsTests(unittest.TestCase):
                 path.write_text("concurrent evidence")
                 return link(*args, **kwargs)
 
-            with patch("lib.agent_diagnostics.os.link", side_effect=create_before_link):
+            with patch("lib.agent.diagnostics.os.link", side_effect=create_before_link):
                 code, result = self.invoke("--service", "nginx.service", "--summary", "--output", str(path))
             self.assertEqual(code, 1)
             self.assertIn("events", result)
             self.assertEqual(path.read_text(), "concurrent evidence")
             self.assertEqual(list(Path(directory).iterdir()), [path])
 
-    @patch("lib.agent_diagnostics.collect_diagnostics")
+    @patch("lib.agent.diagnostics.collect_diagnostics")
     def test_writable_or_unowned_directory_keeps_full_stdout_evidence(self, collect):
         evidence = {"properties": {}, "events": [{"message": "Retain this", "priority": "3"}], "issues": []}
         collect.return_value = evidence
@@ -256,13 +256,13 @@ class AgentDiagnosticsTests(unittest.TestCase):
                     self.assertEqual(result["events"], evidence["events"])
                     self.assertEqual(list(root.iterdir()), [])
             root.chmod(0o700)
-            with patch("lib.agent_diagnostics.os.geteuid", return_value=root.stat().st_uid + 1):
+            with patch("lib.agent.diagnostics.os.geteuid", return_value=root.stat().st_uid + 1):
                 code, result = self.invoke("--service", "nginx.service", "--summary", "--output", str(root / "new.json"))
             self.assertEqual(code, 1)
             self.assertEqual(result["events"], evidence["events"])
             self.assertEqual(list(root.iterdir()), [])
 
-    @patch("lib.agent_diagnostics.collect_diagnostics")
+    @patch("lib.agent.diagnostics.collect_diagnostics")
     def test_shared_ancestor_cannot_make_reported_artifact_path_disappear(self, collect):
         evidence = {"properties": {}, "events": [{"message": "Retain this", "priority": "3"}], "issues": []}
         collect.return_value = evidence
@@ -279,7 +279,7 @@ class AgentDiagnosticsTests(unittest.TestCase):
 
             for mode in (0o777, 0o770):
                 shared.chmod(mode)
-                with self.subTest(mode=oct(mode)), patch("lib.agent_diagnostics.os.link", side_effect=rename_before_link) as publish:
+                with self.subTest(mode=oct(mode)), patch("lib.agent.diagnostics.os.link", side_effect=rename_before_link) as publish:
                     code, result = self.invoke("--service", "nginx.service", "--summary", "--output", str(private / "new.json"))
                 self.assertEqual(code, 1)
                 self.assertEqual(result["events"], evidence["events"])
@@ -290,7 +290,7 @@ class AgentDiagnosticsTests(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertEqual(json.loads(Path(result["evidence_path"]).read_text()), evidence)
 
-    @patch("lib.agent_diagnostics.collect_diagnostics")
+    @patch("lib.agent.diagnostics.collect_diagnostics")
     def test_temporary_path_substitution_never_hides_collected_evidence(self, collect):
         evidence = {"properties": {}, "events": [{"message": "Retain this", "priority": "3"}], "issues": []}
         collect.return_value = evidence
@@ -309,7 +309,7 @@ class AgentDiagnosticsTests(unittest.TestCase):
                         link(str(unrelated), source, dst_dir_fd=kwargs["src_dir_fd"], follow_symlinks=False)
                     return link(source, destination, **kwargs)
 
-                with self.subTest(kind=kind), patch("lib.agent_diagnostics.os.link", side_effect=substitute_before_link):
+                with self.subTest(kind=kind), patch("lib.agent.diagnostics.os.link", side_effect=substitute_before_link):
                     code, result = self.invoke("--service", "nginx.service", "--summary", "--output", str(root / f"{kind}.json"))
                 self.assertEqual(code, 1)
                 self.assertEqual(result["events"], evidence["events"])
@@ -318,7 +318,7 @@ class AgentDiagnosticsTests(unittest.TestCase):
                 self.assertEqual(unrelated.read_text(), "unrelated evidence")
                 self.assertFalse(list(root.glob(".diagnostics-*")))
 
-    @patch("lib.agent_diagnostics.collect_diagnostics")
+    @patch("lib.agent.diagnostics.collect_diagnostics")
     def test_dispatch_revalidates_selectors_before_collection(self, collect):
         output = io.StringIO()
         with redirect_stdout(output):
@@ -329,7 +329,7 @@ class AgentDiagnosticsTests(unittest.TestCase):
         self.assertTrue(json.loads(output.getvalue())["issues"])
         collect.assert_not_called()
 
-    @patch("lib.agent_diagnostics.collect_diagnostics")
+    @patch("lib.agent.diagnostics.collect_diagnostics")
     def test_collection_issues_return_one_and_preserve_partial_evidence(self, collect):
         evidence = {"properties": {"LoadState": "loaded"}, "events": [], "issues": ["Query unavailable."]}
         collect.return_value = evidence
@@ -338,7 +338,7 @@ class AgentDiagnosticsTests(unittest.TestCase):
         self.assertEqual(result["issue"], "diagnostics_incomplete")
         self.assertEqual({key: result[key] for key in evidence}, evidence)
 
-    @patch("lib.agent_diagnostics.collect_diagnostics")
+    @patch("lib.agent.diagnostics.collect_diagnostics")
     def test_exceptions_never_emit_raw_output(self, collect):
         secret = "raw-secret-output"
         for error in (

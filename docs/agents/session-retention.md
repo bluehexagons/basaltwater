@@ -22,7 +22,7 @@ appear in `~/.codex/thread_history_1.sqlite`; T3 state may use
 `~/.t3/userdata/statev2.sqlite` or `state.sqlite`, with SQLite WAL/SHM files.
 Treat these as owner-app state, not files to edit or manually remove.
 
-The guarded release and numbered T3 rotation retention in `lib/agent_storage.py`
+The guarded release and numbered T3 rotation retention in `lib/agent/storage.py`
 are already wired into maintenance. They are bounded retention mechanisms,
 not a general session-purge interface. `basaltw agent storage inspect` reports
 candidates; it does not delete them.

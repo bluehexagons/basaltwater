@@ -8,10 +8,10 @@ from typing import Any
 from common.service_tools.web_panel_agent_catalog import _render_storage_operation
 from common.service_tools.web_panel_agent_display import _escape, _time
 from lib.diagnostic_redaction import redact_diagnostic_text as _redact_log_message
-from lib.agent_task_followups import (
+from lib.agent.task_followups import (
     follow_up_has_retryable_cancellations, follow_up_requires_review, follow_up_state,
 )
-from lib.agent_tasks import AgentTasks
+from lib.agent.tasks import AgentTasks
 
 
 def pending_follow_ups(manager: AgentTasks, tasks: list[dict[str, Any]],

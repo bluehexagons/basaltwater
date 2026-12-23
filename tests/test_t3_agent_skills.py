@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from common.t3code_steps import _ensure_t3_agent_skill
-from lib.agent_skill_bundles import T3_AGENT_SKILL_NAMES, install_skill_bundle
+from lib.agent.skill_bundles import T3_AGENT_SKILL_NAMES, install_skill_bundle
 from lib.config import SetupConfig
 from lib.t3code_readiness import _t3_agent_skills_ready
 

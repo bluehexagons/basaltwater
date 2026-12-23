@@ -65,7 +65,7 @@ def preflight(repository: str, *, backend, native: bool, managed_source: str | N
               expected_revision: str | None = None, instructions: list[str] | None = None,
               output: str | None = None) -> dict:
     """Summarize existing observations; never capture, start or alter permission."""
-    from lib.agent_environment import inspect_environment, scoped_environment
+    from lib.agent.environment import inspect_environment, scoped_environment
 
     paths = instructions or []
     if len(paths) > 16:

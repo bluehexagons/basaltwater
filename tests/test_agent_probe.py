@@ -6,7 +6,7 @@ import subprocess
 import unittest
 from unittest.mock import patch
 
-from lib import agent_probe
+from lib.agent import probe as agent_probe
 from lib.streamed_process import CommandOutputLimitError
 
 

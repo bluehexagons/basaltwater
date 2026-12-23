@@ -178,7 +178,7 @@ class SkillSearchTest(unittest.TestCase):
     @unittest.skipIf(os.name == "nt", "Linux setup")
     def test_catalog_install_upgrade_and_drift(self):
         from common.agent_steps import install_managed_agent_skills
-        from lib.agent_skill_bundles import SKILL_CATALOG_PROVIDERS
+        from lib.agent.skill_bundles import SKILL_CATALOG_PROVIDERS
 
         account = type("Account", (), dict(pw_dir=str(self.home), pw_uid=os.getuid(), pw_gid=os.getgid()))
         tools = ["codex", "opencode", "claude", "antigravity"]
@@ -207,7 +207,7 @@ class SkillSearchTest(unittest.TestCase):
 
     @unittest.skipIf(os.name == "nt", "Linux symlink fixture")
     def test_linked_skill_directory_reports_incomplete_coverage(self):
-        from lib.agent_skill_bundles import install_skill_bundle
+        from lib.agent.skill_bundles import install_skill_bundle
 
         root = self.home / ".agents/skills"
         root.mkdir(parents=True)
@@ -227,7 +227,7 @@ class SkillSearchTest(unittest.TestCase):
         self.assertEqual(result["skipped"], 1)
 
     def test_installed_search_respects_the_installers_front_matter_boundary(self):
-        from lib.agent_skill_metadata import has_managed_metadata, skill_front_matter
+        from lib.agent.skill_metadata import has_managed_metadata, skill_front_matter
 
         script = self.home / SEARCH
         script.parent.mkdir(parents=True)
@@ -252,8 +252,8 @@ class SkillSearchTest(unittest.TestCase):
 
     @unittest.skipIf(os.name == "nt", "Linux catalog ownership and modes")
     def test_installed_search_accepts_legacy_inventory_and_rejects_unsafe_files(self):
-        from lib.agent_skill_catalog import inspect_skill_catalogs
-        from lib.agent_skill_bundles import install_skill_bundle
+        from lib.agent.skill_catalog import inspect_skill_catalogs
+        from lib.agent.skill_bundles import install_skill_bundle
 
         root = self.home / ".agents" / "skills"
         root.mkdir(parents=True)

@@ -17,7 +17,7 @@ import unittest
 from unittest.mock import patch
 import zlib
 
-from lib import agent_cli, agent_visuals, agent_workspace
+from lib.agent import cli as agent_cli, visuals as agent_visuals, workspace as agent_workspace
 from lib.remote_utils import CommandTimeoutError
 from lib.visual_evidence import verify_receipt
 from lib import visual_compare_pfm

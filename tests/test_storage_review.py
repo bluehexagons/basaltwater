@@ -19,7 +19,7 @@ from lib.update_policy import ECOSYSTEM_AUTO_UPGRADE_ENV
 
 class StorageReviewTests(unittest.TestCase):
     def test_inventory_only_requires_traversal_access_to_ancestors(self):
-        from lib import agent_storage_inventory as inventory
+        from lib.agent import storage_inventory as inventory
         with tempfile.TemporaryDirectory() as directory:
             cache = Path(directory) / "traverse" / "home" / "cache"
             cache.mkdir(parents=True)

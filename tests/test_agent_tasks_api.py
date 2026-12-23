@@ -10,11 +10,11 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from lib.agent_task_api import TASK_FIELDS, TaskAPI, worker_status
-from lib.agent_task_worker import run_worker
-from lib.agent_tasks import AgentTasks
-from lib.agent_tasks_cli import add_tasks_parser, run_tasks_command
-from lib.agent_tasks_mcp import TOOLS, TaskMCP, serve
+from lib.agent.task_api import TASK_FIELDS, TaskAPI, worker_status
+from lib.agent.task_worker import run_worker
+from lib.agent.tasks import AgentTasks
+from lib.agent.tasks_cli import add_tasks_parser, run_tasks_command
+from lib.agent.tasks_mcp import TOOLS, TaskMCP, serve
 from lib.tool_results import success
 
 
@@ -22,7 +22,7 @@ class TaskAPITests(unittest.TestCase):
     def setUp(self) -> None:
         self.home = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(patch.object(AgentTasks, "available", return_value=True))
-        self.enterContext(patch("lib.agent_tasks._tool_path", return_value="/test/codex"))
+        self.enterContext(patch("lib.agent.tasks._tool_path", return_value="/test/codex"))
         self.api = TaskAPI(AgentTasks(self.home))
         self.values = {"title": "Review", "prompt": "Inspect the project", "directory": self.home,
                        "mode": "inspect", "interval": "hourly"}
@@ -85,7 +85,7 @@ class TaskAPITests(unittest.TestCase):
         add_tasks_parser(parser.add_subparsers())
         task = {**self.values, "start_at": 10**400}
         output = io.StringIO()
-        with patch("lib.agent_tasks_cli.TaskAPI", return_value=self.api), patch("sys.stdin", io.StringIO(json.dumps(task))), patch("sys.stdout", output):
+        with patch("lib.agent.tasks_cli.TaskAPI", return_value=self.api), patch("sys.stdin", io.StringIO(json.dumps(task))), patch("sys.stdout", output):
             self.assertEqual(run_tasks_command(parser.parse_args(["tasks", "create", "-"])), 2)
         server = TaskMCP(self.api, allow_write=True)
         server.request({"jsonrpc": "2.0", "id": 1, "method": "initialize"})
@@ -104,7 +104,7 @@ class TaskAPITests(unittest.TestCase):
             self.assertEqual(set(properties), expected)
 
     def test_read_only_calls_do_not_create_storage_or_start_work(self) -> None:
-        with patch("lib.agent_tasks.execute_prompt") as execute:
+        with patch("lib.agent.tasks.execute_prompt") as execute:
             self.api.call("list", {})
             self.api.call("capabilities", {})
         execute.assert_not_called()
@@ -121,7 +121,7 @@ class TaskAPITests(unittest.TestCase):
 
     def test_worker_lease_reports_running_without_creating_or_starting_a_service(self) -> None:
         manager = self.api.manager
-        with patch("lib.agent_tasks.threading.Thread"):
+        with patch("lib.agent.tasks.threading.Thread"):
             manager.start()
             manager._thread.is_alive.return_value = False
         try:
@@ -137,11 +137,11 @@ class TaskAPITests(unittest.TestCase):
         path.write_text(json.dumps(self.values))
         args = parser.parse_args(["tasks", "create", str(path), "--json"])
         output = io.StringIO()
-        with patch("lib.agent_tasks_cli.TaskAPI", return_value=self.api), patch("sys.stdout", output):
+        with patch("lib.agent.tasks_cli.TaskAPI", return_value=self.api), patch("sys.stdout", output):
             self.assertEqual(run_tasks_command(args), 0)
         identifier = json.loads(output.getvalue())["id"]
         self.assertTrue(self.api.call("show", {"id": identifier})["task"]["draft"])
-        with patch("lib.agent_tasks_cli.TaskAPI", return_value=self.api), patch("sys.stdout", io.StringIO()):
+        with patch("lib.agent.tasks_cli.TaskAPI", return_value=self.api), patch("sys.stdout", io.StringIO()):
             self.assertEqual(run_tasks_command(parser.parse_args(["tasks", "resume", identifier, "--json"])), 0)
         self.assertTrue(self.api.call("show", {"id": identifier})["task"]["enabled"])
 
@@ -159,7 +159,7 @@ class TaskAPITests(unittest.TestCase):
         server.request({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26"}})
         for extra, arguments, has_prompt in (([], {}, False), (["--json"], {}, False), (["--full"], {"summary": False}, True)):
             output, errors = io.StringIO(), io.StringIO()
-            with patch("lib.agent_tasks_cli.TaskAPI", return_value=self.api), patch("sys.stdout", output), patch("sys.stderr", errors):
+            with patch("lib.agent.tasks_cli.TaskAPI", return_value=self.api), patch("sys.stdout", output), patch("sys.stderr", errors):
                 self.assertEqual(run_tasks_command(parser.parse_args(["tasks", "list", *extra])), 0)
             reply = server.request({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
                 "name": "basaltwater_tasks_list", "arguments": arguments,
@@ -218,7 +218,7 @@ class TaskMCPTests(unittest.TestCase):
 
     def test_reply_limit_includes_jsonrpc_encoding_and_rejects_invalid_ids(self) -> None:
         self.api.result.return_value = success(output="\"" * 600)
-        with patch("lib.agent_tasks_mcp.MAX_REPLY_BYTES", 1024):
+        with patch("lib.agent.tasks_mcp.MAX_REPLY_BYTES", 1024):
             reply = self.server.request({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {
                 "name": "basaltwater_tasks_list", "arguments": {},
             }})
@@ -231,7 +231,7 @@ class TaskMCPTests(unittest.TestCase):
         manager.available.return_value = True
         manager.error = ""
         manager.tick.side_effect = [True, False]
-        with patch("lib.agent_task_worker.signal.signal"):
+        with patch("lib.agent.task_worker.signal.signal"):
             self.assertEqual(run_worker(once=True, manager=manager), 0)
         manager.start.assert_called_once_with(once=True)
         manager.close.assert_called_once()
