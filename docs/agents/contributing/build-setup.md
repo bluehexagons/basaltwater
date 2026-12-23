@@ -116,6 +116,8 @@ probes import this version's module names from the installed runtime and have no
 fallbacks for older ones. Because the target probe runs before setup uploads the
 new runtime, a target on another version gets a warning in place of the logical
 check, and setup continues. A builder on another version gets the same warning.
+A measured filesystem shortfall still stops setup, and staging still refuses an
+artifact over the enrollment limits. `--retry-build-setup` then reuses the builds.
 Physical admission probes target and builder roots (including installed custom
 roots), deployment parents and temporary mounts, aggregating concurrent allocation
 by device with byte/inode reserves. Target admission counts every new staged

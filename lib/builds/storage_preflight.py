@@ -547,7 +547,7 @@ def _recover_target_storage(endpoint: SSHEndpoint, constrained: list[dict], setu
     except (OSError, subprocess.TimeoutExpired):
         raise ValueError("Could not confirm target storage cleanup finished. Check the target before retrying.") from None
     if result.returncode == os.EX_UNAVAILABLE:
-        print("  Target cleanup unavailable with the installed runtime. Rechecking capacity.")
+        print("  Target cleanup could not finish with the installed Basaltwater version. Rechecking capacity.")
     elif result.returncode == os.EX_TEMPFAIL or result.returncode == os.EX_NOPERM:
         print("  Target cleanup deferred because maintenance is busy or unavailable. Rechecking capacity.")
     elif result.returncode != os.EX_OK:
@@ -643,7 +643,7 @@ def probe(endpoint: SSHEndpoint, requests: list[StorageRequest], *, phase: str, 
             preview.extend(("--account", setup_user))
         guidance = (
             "The estimate uses the configured build limits. On the affected host, preview managed cleanup from "
-            f"/opt/basaltwater with {shlex.join(preview)}. Check --help on older installations. "
+            f"/opt/basaltwater with {shlex.join(preview)}. "
             "Increase filesystem capacity if needed."
         )
         if role == "target":

@@ -351,6 +351,17 @@ class StoragePreflightTests(unittest.TestCase):
                         probe(endpoint, [StorageRequest("/var/www")], **options)
                 self.assertEqual(run.call_count, 2)
 
+    def test_measured_shortfall_still_stops_setup_for_a_target_on_another_version(self):
+        endpoint = SSHEndpoint("target.example", "unused", "/private/key", "/private/pins", "deploy")
+        physical = SimpleNamespace(stdout=json.dumps([self.row("/var/www", free=1)]).encode())
+        different = subprocess.CalledProcessError(os.EX_UNAVAILABLE, "private command")
+        with patch("lib.builds.storage_preflight.subprocess.run", side_effect=[
+            physical, different, SimpleNamespace(returncode=os.EX_UNAVAILABLE), physical, different,
+        ]) as run, self.assertRaisesRegex(ValueError, "Insufficient storage during target delivery"):
+            probe(endpoint, [StorageRequest("/var/www")], phase="target delivery", role="target", recover=True,
+                  target_admission=(dict(max_bytes=1, max_records=1), 1024, 6))
+        self.assertEqual(run.call_count, 5)
+
     def test_builder_storage_ssh_failure_reports_endpoint_and_omits_subprocess_data(self):
         endpoint = SSHEndpoint("builder.example", "unused", "/private/key", "/private/pins", "deploy")
         failure = subprocess.CalledProcessError(255, ["private-command"], stderr=b"private-remote-output")
