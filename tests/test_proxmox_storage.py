@@ -1,4 +1,4 @@
-"""Tests for lib/proxmox_storage.py."""
+"""Tests for lib/proxmox/storage.py."""
 
 from __future__ import annotations
 
@@ -16,8 +16,8 @@ from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from lib.proxmox_hosts import ProxmoxHost
-from lib.proxmox_storage import (
+from lib.proxmox.hosts import ProxmoxHost
+from lib.proxmox.storage import (
     OrphanedVolume,
     ProxmoxStorageError,
     _REFERENCE_SCRIPT,
@@ -141,7 +141,7 @@ class TestParsePvesmList(unittest.TestCase):
 class TestListOrphanedVolumes(unittest.TestCase):
     def setUp(self) -> None:
         self.inventory = _Inventory()
-        runner = patch('lib.proxmox_storage._run', side_effect=self.inventory.run)
+        runner = patch('lib.proxmox.storage._run', side_effect=self.inventory.run)
         self.runner = runner.start()
         self.addCleanup(runner.stop)
 
@@ -329,7 +329,7 @@ class TestConfigurationReferenceScript(unittest.TestCase):
                 return _ok(json.dumps(self.run_script()))
             return inventory.run(host, cmd, **kwargs)
 
-        with patch('lib.proxmox_storage._run', side_effect=run):
+        with patch('lib.proxmox.storage._run', side_effect=run):
             self.assertEqual(list_orphaned_volumes(_host()), [])
             for volid in sorted(self.volids):
                 with self.subTest(volid=volid), self.assertRaisesRegex(ProxmoxStorageError, 'fresh orphan inventory'):
@@ -370,7 +370,7 @@ class TestConfigurationReferenceScript(unittest.TestCase):
                      f"args: -drive 'file={alias},format=raw,if=none,id=extra'\n",
                      'args: -blockdev {"driver":"rbd","pool":"extra","image":"disk"}\n',
                      f'name: guest\n[before]\nargs: -drive "file={alias},format=raw"\n'):
-            with self.subTest(text=text), patch('lib.proxmox_storage._run', side_effect=run):
+            with self.subTest(text=text), patch('lib.proxmox.storage._run', side_effect=run):
                 (self.root / 'nodes/pve1/qemu-server/100.conf').write_text(text)
                 self.assertEqual(list_orphaned_volumes(_host()), [])
                 with self.assertRaisesRegex(ProxmoxStorageError, 'fresh orphan inventory'):
@@ -550,20 +550,20 @@ class TestConfigurationReferenceScript(unittest.TestCase):
 
 class TestDeleteVolume(unittest.TestCase):
     def setUp(self):
-        scan = patch('lib.proxmox_storage.list_orphaned_volumes', return_value=[
+        scan = patch('lib.proxmox.storage.list_orphaned_volumes', return_value=[
             OrphanedVolume('local-lvm:vm-999-disk-0', 'local-lvm', 999, '20G'),
         ])
         self.scan = scan.start()
         self.addCleanup(scan.stop)
 
-    @patch('lib.proxmox_storage._ssh_run')
+    @patch('lib.proxmox.storage._ssh_run')
     def test_rechecks_before_deleting(self, mock_run):
         self.scan.return_value = []
         with self.assertRaisesRegex(ProxmoxStorageError, 'fresh orphan inventory'):
             delete_volume(_host(), 'local-lvm:vm-999-disk-0')
         mock_run.assert_not_called()
 
-    @patch("lib.proxmox_storage._ssh_run")
+    @patch("lib.proxmox.storage._ssh_run")
     def test_calls_pvesm_free(self, mock_run: MagicMock) -> None:
         mock_run.return_value = _ok()
         delete_volume(_host(), "local-lvm:vm-999-disk-0")
@@ -572,13 +572,13 @@ class TestDeleteVolume(unittest.TestCase):
         self.assertIn("free", cmd)
         self.assertIn("local-lvm:vm-999-disk-0", cmd)
 
-    @patch("lib.proxmox_storage._ssh_run")
+    @patch("lib.proxmox.storage._ssh_run")
     def test_raises_on_failure(self, mock_run: MagicMock) -> None:
         mock_run.return_value = _fail("volume in use")
         with self.assertRaises(ProxmoxStorageError):
             delete_volume(_host(), "local-lvm:vm-999-disk-0")
 
-    @patch("lib.proxmox_storage._ssh_run")
+    @patch("lib.proxmox.storage._ssh_run")
     def test_dry_run_passes_through(self, mock_run: MagicMock) -> None:
         mock_run.return_value = _ok()
         delete_volume(_host(), "local-lvm:vm-999-disk-0", dry_run=True)

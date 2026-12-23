@@ -72,7 +72,7 @@ class HomeBoxConfigTests(unittest.TestCase):
                     stack.enter_context(patch("lib.credentials.load_workspace_credentials", return_value={}))
                     remote = stack.enter_context(patch("basaltwater.run_remote_setup"))
                     stage = stack.enter_context(patch("lib.setup_common.copy_project_files"))
-                    provision = stack.enter_context(patch("lib.proxmox_vm.provision_vm"))
+                    provision = stack.enter_context(patch("lib.proxmox.vm.provision_vm"))
                     save = stack.enter_context(patch("basaltwater.save_setup_command"))
                     output = stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
                     args = create_basaltwater_parser()[0].parse_args(argv)

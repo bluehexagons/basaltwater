@@ -19,7 +19,7 @@ from typing import Any, Callable, Optional
 from lib.atomic_io import parse_json
 from lib.command_results import command_error
 from lib.concurrency import ResourceBusyError, resource_lock
-from lib.proxmox_hosts import ProxmoxHost, ProxmoxHostFacts, ProxmoxStoragePool
+from lib.proxmox.hosts import ProxmoxHost, ProxmoxHostFacts, ProxmoxStoragePool
 from lib.ssh_enrollment import pin_verified_ed25519_key
 from lib.ssh_utils import (
     build_ssh_command,

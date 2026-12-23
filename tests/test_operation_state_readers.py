@@ -8,7 +8,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from lib.proxmox_hosts import ProxmoxHost, add_proxmox_host, load_proxmox_hosts, save_proxmox_hosts
+from lib.proxmox.hosts import ProxmoxHost, add_proxmox_host, load_proxmox_hosts, save_proxmox_hosts
 from lib.state_read import StateReadError
 
 

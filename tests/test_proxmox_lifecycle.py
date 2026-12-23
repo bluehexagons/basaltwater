@@ -13,10 +13,10 @@ from unittest.mock import Mock, patch
 
 import basaltwater
 from lib.config import SetupConfig
-from lib.proxmox_guest import ProvisionError
-from lib.proxmox_lifecycle import LIFECYCLE_FIELD_FLAGS, reconcile_guest_lifecycle
-from lib.proxmox_node import ContainerAlreadyExists, _create_container, _provision_container_locked
-from lib.proxmox_vm import (
+from lib.proxmox.guest import ProvisionError
+from lib.proxmox.lifecycle import LIFECYCLE_FIELD_FLAGS, reconcile_guest_lifecycle
+from lib.proxmox.node import ContainerAlreadyExists, _create_container, _provision_container_locked
+from lib.proxmox.vm import (
     VMAlreadyExists,
     _ResolvedImage,
     _create_vm,
@@ -254,24 +254,24 @@ class TestLifecycleProvisioning(unittest.TestCase):
             "_wait_for_container_ssh": None,
         }
         for name, value in defaults.items():
-            self.enterContext(patch(f"lib.proxmox_node.{name}", return_value=value))
+            self.enterContext(patch(f"lib.proxmox.node.{name}", return_value=value))
         self.enterContext(patch(
-            "lib.proxmox_node.remote_proxmox_locks", side_effect=lambda *a, **kw: nullcontext(),
+            "lib.proxmox.node.remote_proxmox_locks", side_effect=lambda *a, **kw: nullcontext(),
         ))
         self.enterContext(patch(
-            "lib.proxmox_node.enroll_provisioned_guest_host_keys",
+            "lib.proxmox.node.enroll_provisioned_guest_host_keys",
             side_effect=lambda *a, **kw: events.append(f"enroll {kw['tool']} {kw['vmid']}"),
         ))
         self.enterContext(patch(
-            "lib.proxmox_node.reconcile_guest_lifecycle",
+            "lib.proxmox.node.reconcile_guest_lifecycle",
             side_effect=lambda *a, **kw: events.append("policy"),
         ))
 
         def run_ssh(node: str, user: str, opts: list[str], command: str, **kw: object) -> CompletedProcess[str]:
             return _result("amd64\n") if command == "dpkg --print-architecture" else _result()
 
-        with patch("lib.proxmox_node._create_container") as create, \
-             patch("lib.proxmox_node._ssh_run", side_effect=run_ssh):
+        with patch("lib.proxmox.node._create_container") as create, \
+             patch("lib.proxmox.node._ssh_run", side_effect=run_ssh):
             _provision_container_locked(_config(
                 machine_type="unprivileged", guest_autostart=False,
                 guest_start_delay=0, guest_protection=True,
@@ -282,11 +282,11 @@ class TestLifecycleProvisioning(unittest.TestCase):
 
     def test_new_lxc_rejects_arm64_before_staging_a_template(self) -> None:
         config = _config(machine_type="unprivileged")
-        with patch("lib.proxmox_node.auto_detect_bridge", return_value="vmbr0"), \
-             patch("lib.proxmox_node.check_container_exists", return_value=False), \
-             patch("lib.proxmox_node._ssh_run", return_value=_result("arm64\n")) as run, \
-             patch("lib.proxmox_node._resolve_template_name") as template, \
-             patch("lib.proxmox_node._create_container") as create:
+        with patch("lib.proxmox.node.auto_detect_bridge", return_value="vmbr0"), \
+             patch("lib.proxmox.node.check_container_exists", return_value=False), \
+             patch("lib.proxmox.node._ssh_run", return_value=_result("arm64\n")) as run, \
+             patch("lib.proxmox.node._resolve_template_name") as template, \
+             patch("lib.proxmox.node._create_container") as create:
             with self.assertRaisesRegex(ProvisionError, "requires an amd64.*reports arm64"):
                 _provision_container_locked(config)
         self.assertEqual(run.call_args.args[3], "dpkg --print-architecture")
@@ -294,7 +294,7 @@ class TestLifecycleProvisioning(unittest.TestCase):
         create.assert_not_called()
 
     def test_creating_vm_still_starts_it_when_future_autostart_is_disabled(self) -> None:
-        with patch("lib.proxmox_vm._ssh_run", return_value=_result()) as run:
+        with patch("lib.proxmox.vm._ssh_run", return_value=_result()) as run:
             _create_vm(
                 vmid=101, target_ip="192.0.2.50", image_remote_path=None,
                 storage_ref="local:import/test.img", memory_mb=1024,
@@ -312,7 +312,7 @@ class TestLifecycleProvisioning(unittest.TestCase):
         self.assertEqual(run.call_args_list[-1].args[3], "qm start 101")
 
     def test_creating_lxc_still_starts_it_when_future_autostart_is_disabled(self) -> None:
-        with patch("lib.proxmox_node._ssh_run", return_value=_result()) as run:
+        with patch("lib.proxmox.node._ssh_run", return_value=_result()) as run:
             _create_container(
                 vmid=101, target_ip="192.0.2.50", template_path="/tmp/template.tar.zst",
                 memory_mb=1024, cores=1, root_pool="local", storage_amount="12G",
@@ -329,11 +329,11 @@ class TestLifecycleProvisioning(unittest.TestCase):
 
     def test_existing_lxc_reconciles_only_after_identity_verification(self) -> None:
         config = _config(machine_type="unprivileged", guest_autostart=False)
-        with patch("lib.proxmox_node.auto_detect_bridge", return_value="vmbr0"), \
-             patch("lib.proxmox_node.check_container_exists", return_value=True), \
-             patch("lib.proxmox_node._ensure_container_running_locked", return_value=101) as verify, \
-             patch("lib.proxmox_node._ssh_run") as run, \
-             patch("lib.proxmox_node.reconcile_guest_lifecycle") as reconcile:
+        with patch("lib.proxmox.node.auto_detect_bridge", return_value="vmbr0"), \
+             patch("lib.proxmox.node.check_container_exists", return_value=True), \
+             patch("lib.proxmox.node._ensure_container_running_locked", return_value=101) as verify, \
+             patch("lib.proxmox.node._ssh_run") as run, \
+             patch("lib.proxmox.node.reconcile_guest_lifecycle") as reconcile:
             with self.assertRaises(ContainerAlreadyExists):
                 _provision_container_locked(config)
             verify.assert_called_once()
@@ -353,7 +353,7 @@ class TestLifecycleProvisioning(unittest.TestCase):
             _result(config_text), _result("status: running\n"), _result("READY\n"),
             _result(config_text), _result(), _result(config_text.replace("onboot: 1", "onboot: 0")),
         ]
-        with patch("lib.proxmox_vm._ssh_run", side_effect=replies) as run:
+        with patch("lib.proxmox.vm._ssh_run", side_effect=replies) as run:
             self.assertTrue(_reconcile_existing_vm(
                 "192.0.2.10", "192.0.2.50", "example", "root", [],
                 lifecycle_config=_config(guest_autostart=False), require_existing_name=True,
@@ -361,7 +361,7 @@ class TestLifecycleProvisioning(unittest.TestCase):
         self.assertEqual(run.call_args_list[5].args[3], "qm set 101 --onboot 0")
 
     def test_existing_vm_identity_mismatch_never_changes_policy(self) -> None:
-        with patch("lib.proxmox_vm._ssh_run", side_effect=[
+        with patch("lib.proxmox.vm._ssh_run", side_effect=[
             _result("VMID NAME STATUS\n101 other running\n"),
             _result("name: other\nipconfig0: ip=192.0.2.50/24,gw=192.0.2.1\n"),
         ]) as run:
@@ -389,17 +389,17 @@ class TestProtectionBootstrap(unittest.TestCase):
             "enroll_provisioned_guest_host_keys": None,
         }
         for name, value in defaults.items():
-            self.enterContext(patch(f"lib.proxmox_vm.{name}", return_value=value))
+            self.enterContext(patch(f"lib.proxmox.vm.{name}", return_value=value))
         self.enterContext(patch(
-            "lib.proxmox_vm.remote_proxmox_locks", side_effect=lambda *a, **kw: nullcontext(),
+            "lib.proxmox.vm.remote_proxmox_locks", side_effect=lambda *a, **kw: nullcontext(),
         ))
         self.events: list[str] = []
         self.bootstrap = self.enterContext(patch(
-            "lib.proxmox_vm._verify_cloud_init_bootstrap",
+            "lib.proxmox.vm._verify_cloud_init_bootstrap",
             side_effect=lambda *a, **kw: self.events.append("bootstrap verified"),
         ))
         self.protected = False
-        self.runner = self.enterContext(patch("lib.proxmox_vm._ssh_run", side_effect=self.run_ssh))
+        self.runner = self.enterContext(patch("lib.proxmox.vm._ssh_run", side_effect=self.run_ssh))
         self.config = _config(guest_protection=True)
 
     def run_ssh(self, node: str, user: str, opts: list[str], command: str, **kw: object) -> CompletedProcess[str]:
@@ -419,8 +419,8 @@ class TestProtectionBootstrap(unittest.TestCase):
             with self.subTest(response=response):
                 self.runner.side_effect = [response]
                 self.runner.reset_mock()
-                with patch("lib.proxmox_vm._resolve_storage_pool") as storage, \
-                     patch("lib.proxmox_vm._create_vm") as create:
+                with patch("lib.proxmox.vm._resolve_storage_pool") as storage, \
+                     patch("lib.proxmox.vm._create_vm") as create:
                     with self.assertRaisesRegex(ProvisionError, expected):
                         _provision_vm_locked(self.config)
                 self.assertEqual(self.runner.call_args.args[3], "dpkg --print-architecture")
@@ -428,7 +428,7 @@ class TestProtectionBootstrap(unittest.TestCase):
                 create.assert_not_called()
 
     def test_existing_vm_does_not_require_an_architecture_probe(self) -> None:
-        with patch("lib.proxmox_vm._reconcile_existing_vm", return_value=101):
+        with patch("lib.proxmox.vm._reconcile_existing_vm", return_value=101):
             with self.assertRaises(VMAlreadyExists):
                 _provision_vm_locked(self.config)
         self.runner.assert_not_called()
@@ -444,8 +444,8 @@ class TestProtectionBootstrap(unittest.TestCase):
     def test_new_vm_forwards_explicit_false_and_zero_policy(self) -> None:
         self.config.guest_autostart = False
         self.config.guest_start_delay = 0
-        with patch("lib.proxmox_vm._create_vm") as create, \
-             patch("lib.proxmox_vm.reconcile_guest_lifecycle"):
+        with patch("lib.proxmox.vm._create_vm") as create, \
+             patch("lib.proxmox.vm.reconcile_guest_lifecycle"):
             _provision_vm_locked(self.config)
         self.assertIs(create.call_args.kwargs["autostart"], False)
         self.assertEqual(create.call_args.kwargs["startup"], "up=0")

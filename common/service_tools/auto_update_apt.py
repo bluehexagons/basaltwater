@@ -31,7 +31,7 @@ from lib.maintenance_defaults import (
 )
 from lib.notifications import load_notification_configs_from_state, send_notification_safe
 from lib.maintenance_lock import maintenance_lock
-from lib.proxmox_preflight import (
+from lib.proxmox.preflight import (
     check_proxmox_installation,
     check_proxmox_update_safety,
     check_proxmox_upgrade_candidate,

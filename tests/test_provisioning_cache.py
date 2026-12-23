@@ -49,7 +49,7 @@ def _args(**overrides: object) -> Namespace:
 class TestCachedProvisioningMetadata(unittest.TestCase):
     def setUp(self) -> None:
         self.ensure_vm_running = self.enterContext(
-            patch("lib.proxmox_vm.ensure_vm_running", return_value=111)
+            patch("lib.proxmox.vm.ensure_vm_running", return_value=111)
         )
 
     def test_setup_parser_accepts_additive_mounted_disk_without_root(self) -> None:
@@ -853,7 +853,7 @@ class TestCachedProvisioningMetadata(unittest.TestCase):
             )
         )
 
-    @patch("lib.proxmox_vm.provision_vm")
+    @patch("lib.proxmox.vm.provision_vm")
     @patch("basaltwater.register_proxmox_setup_host")
     @patch("basaltwater.save_setup_command")
     @patch("basaltwater.store_cli_credentials")
@@ -924,7 +924,7 @@ class TestCachedProvisioningMetadata(unittest.TestCase):
             dry_run=False,
         )
 
-    @patch("lib.proxmox_vm.provision_vm")
+    @patch("lib.proxmox.vm.provision_vm")
     @patch("basaltwater.register_proxmox_setup_host")
     @patch("basaltwater.save_setup_command")
     @patch("basaltwater.store_cli_credentials")
@@ -1082,7 +1082,7 @@ class TestCachedProvisioningMetadata(unittest.TestCase):
                 self.assertEqual(shutdown.call_count, int(setup_result == 0))
                 restart.assert_not_called()
 
-    @patch("lib.proxmox_vm.provision_vm")
+    @patch("lib.proxmox.vm.provision_vm")
     @patch("basaltwater.register_proxmox_setup_host")
     @patch("basaltwater.save_setup_command")
     @patch("basaltwater.store_cli_credentials")
@@ -1135,7 +1135,7 @@ class TestCachedProvisioningMetadata(unittest.TestCase):
     def test_existing_cached_vm_refreshes_host_key_after_provisioning_check(
         self,
     ) -> None:
-        from lib.proxmox_vm import VMAlreadyExists
+        from lib.proxmox.vm import VMAlreadyExists
 
         current = _config(
             hosted_node="10.0.0.10",
@@ -1182,7 +1182,7 @@ class TestCachedProvisioningMetadata(unittest.TestCase):
              patch("basaltwater.run_remote_setup", return_value=0), \
              patch("basaltwater.ensure_guest_ipv4_route"), \
              patch(
-                 "lib.proxmox_vm.provision_vm",
+                 "lib.proxmox.vm.provision_vm",
                  side_effect=VMAlreadyExists(vmid=121),
              ) as mock_provision, \
              patch(
@@ -1211,7 +1211,7 @@ class TestCachedProvisioningMetadata(unittest.TestCase):
     def test_existing_vm_storage_drift_is_verified_before_cache_update(
         self,
     ) -> None:
-        from lib.proxmox_vm import VMAlreadyExists
+        from lib.proxmox.vm import VMAlreadyExists
 
         current = _config(
             hosted_node="10.0.0.10",
@@ -1250,7 +1250,7 @@ class TestCachedProvisioningMetadata(unittest.TestCase):
              patch("basaltwater.run_remote_setup", return_value=0), \
              patch("basaltwater.ensure_guest_ipv4_route"), \
              patch(
-                 "lib.proxmox_vm.provision_vm",
+                 "lib.proxmox.vm.provision_vm",
                  side_effect=VMAlreadyExists(),
              ) as mock_provision, \
              patch("basaltwater.refresh_managed_guest_host_keys"):
@@ -1272,7 +1272,7 @@ class TestCachedProvisioningMetadata(unittest.TestCase):
         )
 
     def test_existing_vm_can_add_declared_mounted_storage(self) -> None:
-        from lib.proxmox_vm import VMAlreadyExists
+        from lib.proxmox.vm import VMAlreadyExists
 
         current = _config(
             hosted_node="10.0.0.10",
@@ -1315,7 +1315,7 @@ class TestCachedProvisioningMetadata(unittest.TestCase):
              patch("basaltwater.run_remote_setup", return_value=0), \
              patch("basaltwater.ensure_guest_ipv4_route"), \
              patch(
-                 "lib.proxmox_vm.provision_vm",
+                 "lib.proxmox.vm.provision_vm",
                  side_effect=VMAlreadyExists(),
              ) as mock_provision, \
              patch("basaltwater.refresh_managed_guest_host_keys"):
@@ -1347,7 +1347,7 @@ class TestCachedProvisioningMetadata(unittest.TestCase):
         )
 
     def test_failed_additive_mount_keeps_previous_cached_layout(self) -> None:
-        from lib.proxmox_vm import VMAlreadyExists
+        from lib.proxmox.vm import VMAlreadyExists
 
         current = _config(
             container_storage=[["team-data", "bulk-lvm", "512G"]],
@@ -1380,7 +1380,7 @@ class TestCachedProvisioningMetadata(unittest.TestCase):
              patch("basaltwater.run_remote_setup", return_value=1), \
              patch("basaltwater.ensure_guest_ipv4_route"), \
              patch(
-                 "lib.proxmox_vm.provision_vm",
+                 "lib.proxmox.vm.provision_vm",
                  side_effect=VMAlreadyExists(),
              ), \
              patch("basaltwater.refresh_managed_guest_host_keys"):
@@ -1428,7 +1428,7 @@ class TestCachedProvisioningMetadata(unittest.TestCase):
              patch("basaltwater.run_remote_setup", return_value=0), \
              patch("basaltwater.ensure_guest_ipv4_route"), \
              patch("basaltwater.refresh_managed_guest_host_keys"), \
-             patch("lib.proxmox_vm.provision_vm") as mock_provision:
+             patch("lib.proxmox.vm.provision_vm") as mock_provision:
             result = basaltwater.run_setup_command(args)
 
         self.assertEqual(result, 0)
@@ -1439,7 +1439,7 @@ class TestCachedProvisioningMetadata(unittest.TestCase):
     def test_migrated_vm_is_verified_and_rebound_to_explicit_destination(
         self,
     ) -> None:
-        from lib.proxmox_vm import VMAlreadyExists
+        from lib.proxmox.vm import VMAlreadyExists
 
         current = _config(
             hosted_node="10.0.0.11",
@@ -1493,10 +1493,10 @@ class TestCachedProvisioningMetadata(unittest.TestCase):
              patch("basaltwater.run_remote_setup", return_value=0), \
              patch("basaltwater.ensure_guest_ipv4_route"), \
              patch(
-                 "lib.proxmox_vm.verify_vm_rebind_source_stopped",
+                 "lib.proxmox.vm.verify_vm_rebind_source_stopped",
              ) as mock_source, \
              patch(
-                 "lib.proxmox_vm.provision_vm",
+                 "lib.proxmox.vm.provision_vm",
                  side_effect=VMAlreadyExists(vmid=131),
              ) as mock_provision, \
              patch(
@@ -1561,7 +1561,7 @@ class TestCachedProvisioningMetadata(unittest.TestCase):
              patch("basaltwater.print_setup_summary"), \
              patch("basaltwater.save_setup_command") as mock_save, \
              patch(
-                 "lib.proxmox_vm.verify_vm_rebind_source_stopped",
+                 "lib.proxmox.vm.verify_vm_rebind_source_stopped",
                  side_effect=basaltwater.ProvisionError("source is running"),
              ), \
              patch("builtins.print"):
@@ -1571,7 +1571,7 @@ class TestCachedProvisioningMetadata(unittest.TestCase):
         mock_save.assert_not_called()
 
     def test_existing_unsaved_vm_does_not_refresh_host_key(self) -> None:
-        from lib.proxmox_vm import VMAlreadyExists
+        from lib.proxmox.vm import VMAlreadyExists
 
         current = _config(
             hosted_node="10.0.0.10",
@@ -1597,7 +1597,7 @@ class TestCachedProvisioningMetadata(unittest.TestCase):
              patch("basaltwater.run_remote_setup", return_value=0), \
              patch("basaltwater.ensure_guest_ipv4_route"), \
              patch(
-                 "lib.proxmox_vm.provision_vm",
+                 "lib.proxmox.vm.provision_vm",
                  side_effect=VMAlreadyExists(),
              ), \
              patch(

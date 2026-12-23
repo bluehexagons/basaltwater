@@ -152,15 +152,15 @@ _LAZY_IMPORTS: dict[str, tuple[str, str | None]] = {
     "run_local_command": ("lib.local_cli", "run_local_command"),
     "add_desktop_subparser": ("lib.desktop_cli", "add_desktop_subparser"),
     "run_desktop_command": ("lib.desktop_cli", "run_desktop_command"),
-    "ProvisionError": ("lib.proxmox_guest", "ProvisionError"),
-    "_build_guest_hostname": ("lib.proxmox_guest", "_build_guest_hostname"),
-    "ensure_guest_ipv4_route": ("lib.proxmox_guest", "ensure_guest_ipv4_route"),
-    "refresh_managed_guest_host_keys": ("lib.proxmox_guest", "refresh_managed_guest_host_keys"),
-    "find_proxmox_host": ("lib.proxmox_hosts", "find_proxmox_host"),
-    "LIFECYCLE_FIELD_FLAGS": ("lib.proxmox_lifecycle", "LIFECYCLE_FIELD_FLAGS"),
+    "ProvisionError": ("lib.proxmox.guest", "ProvisionError"),
+    "_build_guest_hostname": ("lib.proxmox.guest", "_build_guest_hostname"),
+    "ensure_guest_ipv4_route": ("lib.proxmox.guest", "ensure_guest_ipv4_route"),
+    "refresh_managed_guest_host_keys": ("lib.proxmox.guest", "refresh_managed_guest_host_keys"),
+    "find_proxmox_host": ("lib.proxmox.hosts", "find_proxmox_host"),
+    "LIFECYCLE_FIELD_FLAGS": ("lib.proxmox.lifecycle", "LIFECYCLE_FIELD_FLAGS"),
     "resolve_approval_panel_args": ("lib.privilege_setup", "resolve_approval_panel_args"),
-    "add_proxmox_subparser": ("lib.proxmox_cli", "add_proxmox_subparser"),
-    "run_proxmox_command": ("lib.proxmox_cli", "run_proxmox_command"),
+    "add_proxmox_subparser": ("lib.proxmox.cli", "add_proxmox_subparser"),
+    "run_proxmox_command": ("lib.proxmox.cli", "run_proxmox_command"),
     "add_vm_subparser": ("lib.vm_cli", "add_vm_subparser"),
     "run_vm_command": ("lib.vm_cli", "run_vm_command"),
     "SysadminArgumentParser": ("lib.sysadmin_cli", "SysadminArgumentParser"),
@@ -2343,11 +2343,11 @@ def run_setup_command(args: argparse.Namespace) -> int:
     if config.hosted_node and reuse_cached_provisioning and not recovering_build_setup:
         try:
             if config.machine_type == "vm":
-                from lib.proxmox_vm import ensure_vm_running
+                from lib.proxmox.vm import ensure_vm_running
 
                 vmid = ensure_vm_running(config)
             else:
-                from lib.proxmox_node import ensure_container_running
+                from lib.proxmox.node import ensure_container_running
 
                 vmid = ensure_container_running(config)
             _refresh_existing_managed_guest_host_keys(
@@ -2367,7 +2367,7 @@ def run_setup_command(args: argparse.Namespace) -> int:
         )
     elif config.hosted_node and not recovering_build_setup:
         if config.machine_type == "vm":
-            from lib.proxmox_vm import (
+            from lib.proxmox.vm import (
                 VMAlreadyExists,
                 provision_vm,
                 verify_vm_rebind_source_stopped,
@@ -2472,7 +2472,7 @@ def run_setup_command(args: argparse.Namespace) -> int:
                 print(f"\n✗ Failed to provision VM: {e}")
                 return 1
         else:
-            from lib.proxmox_node import provision_container, ContainerAlreadyExists
+            from lib.proxmox.node import provision_container, ContainerAlreadyExists
 
             print(f"\n{'='*60}")
             print(f"Provisioning LXC container on {config.hosted_node}...")

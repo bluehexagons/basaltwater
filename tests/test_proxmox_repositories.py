@@ -10,7 +10,7 @@ import unittest
 from contextlib import redirect_stdout
 from unittest.mock import patch
 
-from lib.proxmox_repositories import configure_unsubscribed_proxmox_repositories
+from lib.proxmox.repositories import configure_unsubscribed_proxmox_repositories
 
 
 def _repository(product: str, *, enterprise: bool = True, enabled: bool = True) -> dict:
@@ -29,9 +29,9 @@ def _repository(product: str, *, enterprise: bool = True, enabled: bool = True) 
 
 class TestProxmoxRepositorySelection(unittest.TestCase):
     def setUp(self) -> None:
-        self.enterContext(patch("lib.proxmox_repositories.is_dry_run", return_value=False))
-        self.hostname = self.enterContext(patch("lib.proxmox_repositories.socket.gethostname", return_value="pve.example"))
-        self.command = self.enterContext(patch("lib.proxmox_repositories.run", side_effect=self._api))
+        self.enterContext(patch("lib.proxmox.repositories.is_dry_run", return_value=False))
+        self.hostname = self.enterContext(patch("lib.proxmox.repositories.socket.gethostname", return_value="pve.example"))
+        self.command = self.enterContext(patch("lib.proxmox.repositories.run", side_effect=self._api))
         self._reset_state()
 
     def _reset_state(self) -> None:
@@ -242,7 +242,7 @@ class TestProxmoxRepositorySelection(unittest.TestCase):
                 self.assertEqual(self._mutations(), [])
 
     def test_dry_run_and_invalid_hostname_do_not_call_proxmox_api(self) -> None:
-        with patch("lib.proxmox_repositories.is_dry_run", return_value=True):
+        with patch("lib.proxmox.repositories.is_dry_run", return_value=True):
             self.assertFalse(configure_unsubscribed_proxmox_repositories())
         self.hostname.return_value = "pve/other"
         with self.assertRaisesRegex(ValueError, "node name"):

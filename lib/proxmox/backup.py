@@ -12,9 +12,9 @@ from dataclasses import dataclass
 from typing import Optional
 
 from lib.command_results import command_error
-from lib.proxmox_guest import _proxmox_ssh_command, _ssh_opts, _ssh_run
-from lib.proxmox_hosts import ProxmoxHost
-from lib.proxmox_tasks import parse_guest_task_id, read_task_exit_status
+from lib.proxmox.guest import _proxmox_ssh_command, _ssh_opts, _ssh_run
+from lib.proxmox.hosts import ProxmoxHost
+from lib.proxmox.tasks import parse_guest_task_id, read_task_exit_status
 from lib.validation import validate_network_ip, validate_positive_integer, validate_proxmox_storage_name
 from lib.validators import validate_host
 

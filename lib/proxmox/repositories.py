@@ -9,7 +9,7 @@ from pathlib import PurePosixPath
 from typing import Any
 from urllib.parse import urlsplit
 
-from lib.proxmox_preflight import SUPPORTED_DEBIAN_CODENAME
+from lib.proxmox.preflight import SUPPORTED_DEBIAN_CODENAME
 from lib.remote_utils import is_dry_run, run
 from lib.validation import validate_filesystem_path
 from lib.validators import validate_host

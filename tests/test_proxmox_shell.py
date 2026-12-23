@@ -1,4 +1,4 @@
-"""Tests for lib/proxmox_shell.py: REPL command dispatch with mocked I/O."""
+"""Tests for lib/proxmox/shell.py: REPL command dispatch with mocked I/O."""
 
 from __future__ import annotations
 
@@ -11,14 +11,14 @@ from unittest.mock import patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
-from lib.proxmox_hosts import (
+from lib.proxmox.hosts import (
     ProxmoxHost,
     ProxmoxHostFacts,
     ProxmoxStoragePool,
     add_proxmox_host,
     load_proxmox_hosts,
 )
-from lib.proxmox_shell import ProxmoxShell
+from lib.proxmox.shell import ProxmoxShell
 
 
 def _completed(stdout: str = "", returncode: int = 0) -> subprocess.CompletedProcess:
@@ -53,7 +53,7 @@ class TestShellBackup(_ShellFixture):
         self.shell.dispatch("use pve1")
         self.outputs.clear()
 
-    @patch("lib.proxmox_shell.create_backup")
+    @patch("lib.proxmox.shell.create_backup")
     def test_backup_options_and_dry_run_output(self, backup) -> None:
         self.shell.dispatch("backup 100 --storage nas --mode stop --compress gzip --timeout 14400 --dry-run")
         self.assertEqual(backup.call_args.kwargs, {
@@ -63,7 +63,7 @@ class TestShellBackup(_ShellFixture):
         self.assert_output_contains("Would back up VMID 100")
         self.assertNotIn("complete", "\n".join(self.outputs))
 
-    @patch("lib.proxmox_shell.create_backup")
+    @patch("lib.proxmox.shell.create_backup")
     def test_incomplete_unknown_or_invalid_timeout_options(self, backup) -> None:
         for args in ("--timeout", "--timeout --dry-run", "--storage", "--mode", "--compress",
                      "--unknown", "--timeout nope", "--timeout 0"):
@@ -87,10 +87,10 @@ class TestShellBackup(_ShellFixture):
                     _completed('[{"storage":"local","content":"backup","active":1}]'),
                     _completed("[]"), _completed("[]"),
                 ]
-                with patch("lib.proxmox_backup._run", side_effect=inventories), \
-                     patch("lib.proxmox_backup._ssh_opts", return_value=[]), \
-                     patch("lib.proxmox_backup._proxmox_ssh_command", return_value=["ssh", "mock"]), \
-                     patch("lib.proxmox_backup.subprocess.run") as execute:
+                with patch("lib.proxmox.backup._run", side_effect=inventories), \
+                     patch("lib.proxmox.backup._ssh_opts", return_value=[]), \
+                     patch("lib.proxmox.backup._proxmox_ssh_command", return_value=["ssh", "mock"]), \
+                     patch("lib.proxmox.backup.subprocess.run") as execute:
                     if isinstance(result, Exception):
                         execute.side_effect = result
                     else:
@@ -133,7 +133,7 @@ class TestShellHostManagement(_ShellFixture):
         with self.assertRaises(ValueError):
             self.shell.dispatch("use missing")
 
-    @patch("lib.proxmox_shell.start_container")
+    @patch("lib.proxmox.shell.start_container")
     def test_changed_registration_stops_guest_command(self, start) -> None:
         self.shell.dispatch("add first 192.0.2.10")
         self.shell.dispatch("use first")
@@ -143,7 +143,7 @@ class TestShellHostManagement(_ShellFixture):
         start.assert_not_called()
         self.assertIsNone(self.shell.state.active_host)
 
-    @patch("lib.proxmox_shell.probe_proxmox_host")
+    @patch("lib.proxmox.shell.probe_proxmox_host")
     def test_probe_cannot_restore_removed_registration(self, probe) -> None:
         self.shell.dispatch("add first 192.0.2.10")
         self.shell.dispatch("use first")
@@ -157,7 +157,7 @@ class TestShellHostManagement(_ShellFixture):
             self.shell.dispatch("probe")
         self.assertEqual(load_proxmox_hosts(self.workspace), [])
 
-    @patch("lib.proxmox_shell.probe_proxmox_host")
+    @patch("lib.proxmox.shell.probe_proxmox_host")
     def test_probe_caches_host_defaults(self, mock_probe) -> None:
         self.shell.dispatch("add pve1 10.0.0.10")
         self.shell.dispatch("use pve1")
@@ -190,7 +190,7 @@ class TestShellHostManagement(_ShellFixture):
         self.assert_output_contains("Cached host facts")
         self.assert_output_contains("local-lvm")
 
-    @patch("lib.proxmox_shell.probe_proxmox_cluster")
+    @patch("lib.proxmox.shell.probe_proxmox_cluster")
     def test_probe_cluster_registers_all_nodes(self, mock_probe_cluster) -> None:
         mock_probe_cluster.return_value = [
             ProxmoxHost(name="pve1", address="10.0.0.10", tags=["prod"]),
@@ -206,7 +206,7 @@ class TestShellHostManagement(_ShellFixture):
         self.assertEqual(self.shell.state.active_host.name, "pve1")
         self.assert_output_contains("Discovered 2 Proxmox node(s)")
 
-    @patch("lib.proxmox_shell.probe_proxmox_cluster")
+    @patch("lib.proxmox.shell.probe_proxmox_cluster")
     def test_probe_cluster_conflict_does_not_save_earlier_nodes(self, probe) -> None:
         self.shell.dispatch("add first 192.0.2.10")
         self.shell.dispatch("add second 192.0.2.20")
@@ -219,7 +219,7 @@ class TestShellHostManagement(_ShellFixture):
             self.shell.dispatch("probe-cluster 192.0.2.30")
         self.assertEqual(load_proxmox_hosts(self.workspace), original)
 
-    @patch("lib.proxmox_shell.probe_proxmox_cluster")
+    @patch("lib.proxmox.shell.probe_proxmox_cluster")
     def test_probe_cluster_unmatched_seed_does_not_select_first_node(self, probe) -> None:
         probe.return_value = [ProxmoxHost("first", "192.0.2.10"), ProxmoxHost("second", "192.0.2.20")]
         self.shell.dispatch("probe-cluster seed.example")
@@ -263,7 +263,7 @@ class TestShellContainerOps(_ShellFixture):
         self.shell.dispatch("use pve1")
         self.outputs.clear()
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_ls_lists_containers(self, mock_run) -> None:
         mock_run.side_effect = [
             _completed("VMID Status Name\n100 running web\n101 stopped db\n"),
@@ -275,7 +275,7 @@ class TestShellContainerOps(_ShellFixture):
         self.assert_output_contains("101")
         self.assert_output_contains("lxc")
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_ls_when_empty_says_so(self, mock_run) -> None:
         mock_run.side_effect = [
             _completed("VMID Status Name\n"),
@@ -284,14 +284,14 @@ class TestShellContainerOps(_ShellFixture):
         self.shell.dispatch("ls")
         self.assert_output_contains("(no guests)")
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_status_dispatch(self, mock_run) -> None:
         mock_run.return_value = _completed("status: running\n")
         self.shell.dispatch("status 100")
         self.assert_output_contains("VMID 100")
         self.assert_output_contains("running")
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_start_dispatch(self, mock_run) -> None:
         mock_run.side_effect = [
             _completed("status: stopped\n"),
@@ -300,7 +300,7 @@ class TestShellContainerOps(_ShellFixture):
         self.shell.dispatch("start 100")
         self.assert_output_contains("Started guest 100")
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_stop_default_uses_shutdown(self, mock_run) -> None:
         mock_run.side_effect = [
             _completed("status: running\n"),
@@ -310,7 +310,7 @@ class TestShellContainerOps(_ShellFixture):
         executed = [c.args[3] for c in mock_run.call_args_list]
         self.assertIn("pct shutdown 100", executed)
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_stop_force_uses_pct_stop(self, mock_run) -> None:
         mock_run.side_effect = [
             _completed("status: running\n"),
@@ -320,7 +320,7 @@ class TestShellContainerOps(_ShellFixture):
         executed = [c.args[3] for c in mock_run.call_args_list]
         self.assertIn("pct stop 100", executed)
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_health_dispatch_reports_status(self, mock_run) -> None:
         mock_run.side_effect = [
             _completed("status: running\n"),
@@ -353,7 +353,7 @@ class TestShellDestroyConfirmation(_ShellFixture):
         self.confirm_calls.append(True)
         return self._confirm_response
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_destroy_calls_confirm_and_proceeds_on_yes(self, mock_run) -> None:
         self._confirm_response = True
         mock_run.side_effect = [
@@ -366,7 +366,7 @@ class TestShellDestroyConfirmation(_ShellFixture):
         self.assertEqual(self.confirm_calls, [True])
         self.assert_output_contains("Destroyed guest 100")
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_destroy_aborts_when_confirm_false(self, mock_run) -> None:
         self._confirm_response = False
         mock_run.side_effect = [
@@ -378,7 +378,7 @@ class TestShellDestroyConfirmation(_ShellFixture):
         # Only the list_containers call should have happened.
         self.assertEqual(mock_run.call_count, 2)
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_destroy_unknown_vmid_raises(self, mock_run) -> None:
         mock_run.side_effect = [
             _completed("VMID Status Name\n"),
@@ -395,7 +395,7 @@ class TestShellMigration(_ShellFixture):
             add_proxmox_host(ProxmoxHost(name=name, address=address), self.workspace)
         self.shell.dispatch("use pve1")
 
-    @patch("lib.proxmox_shell.migrate_guest")
+    @patch("lib.proxmox.shell.migrate_guest")
     def test_storage_timeout_and_dry_run_are_honored(self, mock_migrate):
         self.shell.dispatch("migrate 100 pve2 --target-storage local --timeout 14400 --dry-run")
         self.assertEqual(mock_migrate.call_args.kwargs, {
@@ -406,20 +406,20 @@ class TestShellMigration(_ShellFixture):
         self.assert_output_contains("Would migrate")
         self.assertNotIn("Migrated", "\n".join(self.outputs))
 
-    @patch("lib.proxmox_shell.migrate_guest")
+    @patch("lib.proxmox.shell.migrate_guest")
     def test_online_local_disk_flags_are_forwarded(self, mock_migrate):
         self.shell.dispatch("migrate 100 pve2 --online --with-local-disks")
         self.assertTrue(mock_migrate.call_args.kwargs["online"])
         self.assertTrue(mock_migrate.call_args.kwargs["with_local_disks"])
 
-    @patch("lib.proxmox_shell.migrate_guest")
+    @patch("lib.proxmox.shell.migrate_guest")
     def test_guest_name_and_resume_are_forwarded(self, mock_migrate):
         self.shell.dispatch("migrate agent-one pve2 --resume --shutdown-timeout 240")
         self.assertEqual(mock_migrate.call_args.args[1], "agent-one")
         self.assertTrue(mock_migrate.call_args.kwargs["resume"])
         self.assertEqual(mock_migrate.call_args.kwargs["shutdown_timeout"], 240)
 
-    @patch("lib.proxmox_shell.migrate_guest")
+    @patch("lib.proxmox.shell.migrate_guest")
     def test_unknown_and_incomplete_options_do_not_migrate(self, mock_migrate):
         for options in ("--dryrun", "--target-storage", "--timeout", "--timeout nope",
                         "--target-storage --dry-run", "unexpected"):
@@ -499,21 +499,21 @@ class TestShellLifecycleCommands(_ShellFixture):
         )
         self.shell.dispatch("use pve1")
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_config_dispatch(self, mock_run) -> None:
         mock_run.return_value = _completed("cores: 2\nmemory: 2048\n")
         self.shell.dispatch("config 100")
         self.assert_output_contains("cores")
         self.assert_output_contains("2048")
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_config_pending_flag(self, mock_run) -> None:
         mock_run.return_value = _completed("cores: 4\n")
         self.shell.dispatch("config 100 --pending")
         self.assert_output_contains("Pending")
         self.assertIn("pct pending", mock_run.call_args.args[3])
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_set_dispatch(self, mock_run) -> None:
         mock_run.return_value = _completed()
         self.shell.dispatch("set 100 hostname=newbox")
@@ -528,14 +528,14 @@ class TestShellLifecycleCommands(_ShellFixture):
         with self.assertRaises(ValueError):
             self.shell.dispatch("set 100 notakeyvalue")
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_modify_cores(self, mock_run) -> None:
         mock_run.return_value = _completed()
         self.shell.dispatch("modify 100 --cores 4")
         self.assert_output_contains("cores=4")
         self.assertIn("--cores", mock_run.call_args.args[3])
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_modify_memory_g_suffix(self, mock_run) -> None:
         mock_run.return_value = _completed()
         self.shell.dispatch("modify 100 --memory 2G")
@@ -546,7 +546,7 @@ class TestShellLifecycleCommands(_ShellFixture):
         with self.assertRaises(ValueError):
             self.shell.dispatch("modify 100")
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_resize_dispatch(self, mock_run) -> None:
         mock_run.return_value = _completed()
         self.shell.dispatch("resize 100 rootfs 20G")

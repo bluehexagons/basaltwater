@@ -6,9 +6,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from lib.proxmox_hosts import ProxmoxHost, ProxmoxHostFacts, add_proxmox_host
-from lib.proxmox_manage import ContainerInfo
-from lib.proxmox_migrate import locate_moved_vm
+from lib.proxmox.hosts import ProxmoxHost, ProxmoxHostFacts, add_proxmox_host
+from lib.proxmox.manage import ContainerInfo
+from lib.proxmox.migrate import locate_moved_vm
 
 
 class TestMovedGuest(unittest.TestCase):
@@ -28,14 +28,14 @@ class TestMovedGuest(unittest.TestCase):
         self.destination = {**members[1], "nodes": members, "ca": "a" * 64}
         self.row = {"node": "pve2", "vmid": 101, "uid": "test-uid", "type": "qemu"}
         self.guest = ContainerInfo(101, "running", "build", guest_type="vm")
-        self.cluster = self.enterContext(patch("lib.proxmox_migrate._cluster"))
+        self.cluster = self.enterContext(patch("lib.proxmox.migrate._cluster"))
         self.cluster.side_effect = [self.origin, self.destination]
-        self.inventory = self.enterContext(patch("lib.proxmox_migrate._guests"))
+        self.inventory = self.enterContext(patch("lib.proxmox.migrate._guests"))
         self.inventory.return_value = [self.row]
-        self.names = self.enterContext(patch("lib.proxmox_migrate._run", return_value='{"101":{"name":"build"}}'))
-        self.config = self.enterContext(patch("lib.proxmox_migrate._api"))
+        self.names = self.enterContext(patch("lib.proxmox.migrate._run", return_value='{"101":{"name":"build"}}'))
+        self.config = self.enterContext(patch("lib.proxmox.migrate._api"))
         self.config.return_value = {"name": "build", "ipconfig0": "ip=203.0.113.10/24"}
-        self.local = self.enterContext(patch("lib.proxmox_migrate.list_containers", return_value=[self.guest]))
+        self.local = self.enterContext(patch("lib.proxmox.migrate.list_containers", return_value=[self.guest]))
 
     def locate(self):
         return locate_moved_vm(self.source, "build", "203.0.113.10", self.workspace)

@@ -9,8 +9,8 @@ from lib.cache import (
     PROVIDER_BINDING_FIELDS, iter_setup_cache_records, update_setup_provider_binding,
     validate_setup_provider_binding,
 )
-from lib.proxmox_guest import _build_guest_hostname
-from lib.proxmox_hosts import ProxmoxHost, find_proxmox_host
+from lib.proxmox.guest import _build_guest_hostname
+from lib.proxmox.hosts import ProxmoxHost, find_proxmox_host
 from lib.state_read import StateReadError
 from lib.validation import validate_positive_integer
 from lib.validators import validate_host

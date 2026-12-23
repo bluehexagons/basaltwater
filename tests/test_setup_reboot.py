@@ -15,9 +15,10 @@ from unittest.mock import ANY, MagicMock, patch
 
 import basaltwater
 from lib.config import SetupConfig
-from lib.proxmox_maintenance import ProxmoxMaintenanceReport
+from lib.proxmox.maintenance import ProxmoxMaintenanceReport
 from lib.state_read import StateReadError
-from lib import proxmox_vm_restart, setup_reboot
+from lib import setup_reboot
+from lib.proxmox import vm_restart as proxmox_vm_restart
 from lib import maintenance_lock as scheduled
 
 
@@ -633,7 +634,7 @@ class RestartTransportTests(unittest.TestCase):
     def test_proxmox_preflight_allows_running_guests_but_rejects_errors_and_locks(self) -> None:
         config = _config(system_type="server_proxmox")
         report = ProxmoxMaintenanceReport(config.host, config.host)
-        with patch("lib.proxmox_maintenance.collect_maintenance_report", return_value=report):
+        with patch("lib.proxmox.maintenance.collect_maintenance_report", return_value=report):
             self.assertTrue(setup_reboot._prepare_proxmox_restart(config))
             report.errors.append("active tasks")
             self.assertFalse(setup_reboot._prepare_proxmox_restart(config))
@@ -643,11 +644,11 @@ class RestartTransportTests(unittest.TestCase):
             report.running_guests.clear()
             report.locked_guests.append(MagicMock(vmid=102))
             self.assertFalse(setup_reboot._prepare_proxmox_restart(config))
-        with patch("lib.proxmox_maintenance.collect_maintenance_report", side_effect=OSError("inspection failed")):
+        with patch("lib.proxmox.maintenance.collect_maintenance_report", side_effect=OSError("inspection failed")):
             self.assertFalse(setup_reboot._prepare_proxmox_restart(config))
         with (
-            patch("lib.proxmox_maintenance.collect_maintenance_report") as collect,
-            patch("lib.proxmox_maintenance.collect_local_maintenance_report", return_value=ProxmoxMaintenanceReport("pve1", "localhost")),
+            patch("lib.proxmox.maintenance.collect_maintenance_report") as collect,
+            patch("lib.proxmox.maintenance.collect_local_maintenance_report", return_value=ProxmoxMaintenanceReport("pve1", "localhost")),
         ):
             self.assertTrue(setup_reboot._prepare_proxmox_restart(_config(host="localhost")))
             collect.assert_not_called()
@@ -666,8 +667,8 @@ class RestartTransportTests(unittest.TestCase):
         for host in ("localhost", "192.168.0.23"):
             with (
                 self.subTest(host=host),
-                patch("lib.proxmox_maintenance.collect_maintenance_report") as remote,
-                patch("lib.proxmox_maintenance.collect_local_maintenance_report") as local,
+                patch("lib.proxmox.maintenance.collect_maintenance_report") as remote,
+                patch("lib.proxmox.maintenance.collect_local_maintenance_report") as local,
                 redirect_stdout(io.StringIO()) as output,
             ):
                 audit = local if host == "localhost" else remote
@@ -756,7 +757,7 @@ class TargetRestartLockTests(unittest.TestCase):
                 patch("lib.build_coordinator.LOCK", str(Path(root) / "no-coordinator")),
                 patch.object(setup_reboot, "can_restart_system", return_value=True),
                 patch.object(setup_reboot, "_local_restart_status", return_value="needed-proxmox"),
-                patch("lib.proxmox_preflight.check_proxmox_update_safety",
+                patch("lib.proxmox.preflight.check_proxmox_update_safety",
                       return_value=ProxmoxMaintenanceReport("pve1", "localhost")),
                 patch.object(setup_reboot, "retain_reboot_drain") as drain,
                 patch.object(setup_reboot, "run", return_value=_result()) as reboot,
@@ -781,7 +782,7 @@ class ProxmoxTargetRestartTests(unittest.TestCase):
     def setUp(self) -> None:
         self.lock = self.enterContext(patch.object(setup_reboot, "maintenance_lock", side_effect=lambda **kwargs: nullcontext(True)))
         self.status = self.enterContext(patch.object(setup_reboot, "_local_restart_status", return_value="needed-proxmox"))
-        self.collect = self.enterContext(patch("lib.proxmox_preflight.check_proxmox_update_safety"))
+        self.collect = self.enterContext(patch("lib.proxmox.preflight.check_proxmox_update_safety"))
         self.shutdown = self.enterContext(patch.object(setup_reboot, "_shutdown_proxmox_guests", return_value=True))
         self.reboot = self.enterContext(patch.object(setup_reboot, "run", return_value=_result()))
         self.running = ProxmoxMaintenanceReport("pve1", "localhost", running_guests=[MagicMock(vmid=107)])
@@ -905,7 +906,7 @@ class ProxmoxTargetRestartTests(unittest.TestCase):
 
 class ProxmoxRestartVerificationTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.collect = self.enterContext(patch("lib.proxmox_maintenance.collect_maintenance_report"))
+        self.collect = self.enterContext(patch("lib.proxmox.maintenance.collect_maintenance_report"))
         self.remote = self.enterContext(patch.object(setup_reboot, "_ssh_result", return_value=_result()))
         self.sleep = self.enterContext(patch.object(setup_reboot.time, "sleep"))
         self.enterContext(patch.object(setup_reboot.time, "monotonic", return_value=0))

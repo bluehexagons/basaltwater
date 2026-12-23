@@ -1,4 +1,4 @@
-"""Tests for lib/proxmox_node.py: container hostname, bridge detection, template resolution."""
+"""Tests for lib/proxmox/node.py: container hostname, bridge detection, template resolution."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from unittest.mock import patch, MagicMock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
-from lib.proxmox_node import (
+from lib.proxmox.node import (
     ProvisionError,
     _build_container_hostname,
     _create_container,
@@ -69,9 +69,9 @@ class TestBuildContainerHostname(unittest.TestCase):
 
 
 class TestSshOpts(unittest.TestCase):
-    @patch("lib.proxmox_guest.ssh_batch_mode", return_value=True)
+    @patch("lib.proxmox.guest.ssh_batch_mode", return_value=True)
     @patch(
-        "lib.proxmox_guest.get_workspace_known_hosts_path",
+        "lib.proxmox.guest.get_workspace_known_hosts_path",
         return_value="/tmp/workspace/known_hosts",
     )
     def test_no_key(self, _mock_known_hosts, _mock_batch_mode):
@@ -82,7 +82,7 @@ class TestSshOpts(unittest.TestCase):
         self.assertNotIn("-i", opts)
 
     @patch(
-        "lib.proxmox_guest.get_workspace_known_hosts_path",
+        "lib.proxmox.guest.get_workspace_known_hosts_path",
         return_value="/tmp/workspace/known_hosts",
     )
     def test_with_key(self, _mock_known_hosts):
@@ -93,13 +93,13 @@ class TestSshOpts(unittest.TestCase):
 
 
 class TestAutoDetectBridge(unittest.TestCase):
-    @patch("lib.proxmox_guest._ssh_run")
+    @patch("lib.proxmox.guest._ssh_run")
     def test_ssh_failure_raises(self, mock_run):
         mock_run.return_value = MagicMock(stdout="", stderr="ssh: timeout", returncode=255)
         with self.assertRaisesRegex(ProvisionError, "Failed to query bridges"):
             auto_detect_bridge("10.0.0.1")
 
-    @patch("lib.proxmox_guest._ssh_run")
+    @patch("lib.proxmox.guest._ssh_run")
     def test_prefers_vmbr0_when_no_default_route(self, mock_run):
         mock_run.side_effect = [
             MagicMock(stdout="vmbr1\nvmbr0\nvmbr2\n", returncode=0),
@@ -107,7 +107,7 @@ class TestAutoDetectBridge(unittest.TestCase):
         ]
         self.assertEqual(auto_detect_bridge("10.0.0.1"), "vmbr0")
 
-    @patch("lib.proxmox_guest._ssh_run")
+    @patch("lib.proxmox.guest._ssh_run")
     def test_failed_or_invalid_route_lookup_does_not_select_a_bridge(self, mock_run):
         for status, output in ((255, ""), (1, "[]"), (0, ""), (0, "[{}]"),
                                (0, '[{"dev":"vmbr0","gateway":"invalid"}]')):
@@ -119,7 +119,7 @@ class TestAutoDetectBridge(unittest.TestCase):
                 with self.assertRaisesRegex(ProvisionError, "default route"):
                     auto_detect_bridge("10.0.0.1")
 
-    @patch("lib.proxmox_guest._ssh_run")
+    @patch("lib.proxmox.guest._ssh_run")
     def test_prefers_bridge_carrying_default_route(self, mock_run):
         mock_run.side_effect = [
             MagicMock(stdout="vmbr0\nvmbr1\n", returncode=0),
@@ -128,7 +128,7 @@ class TestAutoDetectBridge(unittest.TestCase):
         result = auto_detect_bridge("10.0.0.1", "root", dry_run=False)
         self.assertEqual(result, "vmbr1")
 
-    @patch("lib.proxmox_guest._ssh_run")
+    @patch("lib.proxmox.guest._ssh_run")
     def test_discovers_named_sdn_bridge(self, mock_run):
         mock_run.side_effect = [
             MagicMock(stdout="sdn-public\nvmbr0\n", returncode=0),
@@ -139,7 +139,7 @@ class TestAutoDetectBridge(unittest.TestCase):
 
         self.assertEqual(result, "sdn-public")
 
-    @patch("lib.proxmox_guest._ssh_run")
+    @patch("lib.proxmox.guest._ssh_run")
     def test_honors_explicit_preferred_bridge(self, mock_run):
         mock_run.return_value = MagicMock(stdout="vmbr0\nvmbr1\n", returncode=0)
         result = auto_detect_bridge(
@@ -148,7 +148,7 @@ class TestAutoDetectBridge(unittest.TestCase):
         self.assertEqual(result, "vmbr1")
         mock_run.assert_called_once()
 
-    @patch("lib.proxmox_guest._ssh_run")
+    @patch("lib.proxmox.guest._ssh_run")
     def test_rejects_default_route_on_non_bridge(self, mock_run):
         mock_run.side_effect = [
             MagicMock(stdout="vmbr0\n", returncode=0),
@@ -157,7 +157,7 @@ class TestAutoDetectBridge(unittest.TestCase):
         with self.assertRaisesRegex(ProvisionError, "not a Proxmox bridge"):
             auto_detect_bridge("10.0.0.1", "root", dry_run=False)
 
-    @patch("lib.proxmox_guest._ssh_run")
+    @patch("lib.proxmox.guest._ssh_run")
     def test_no_bridge_raises(self, mock_run):
         mock_run.return_value = MagicMock(stdout="", returncode=0)
         with self.assertRaisesRegex(ProvisionError, "No Linux network bridge"):
@@ -169,19 +169,19 @@ class TestAutoDetectBridge(unittest.TestCase):
 
 
 class TestResolveStoragePool(unittest.TestCase):
-    @patch("lib.proxmox_guest._ssh_run")
+    @patch("lib.proxmox.guest._ssh_run")
     def test_explicit_pool(self, mock_run):
         mock_run.return_value = MagicMock(stdout="Name Type Status\nlocal-lvm dir active\n", returncode=0)
         result = _resolve_storage_pool("local-lvm", "10.0.0.1", "root", [], "images,rootdir")
         self.assertEqual(result, "local-lvm")
 
-    @patch("lib.proxmox_guest._ssh_run")
+    @patch("lib.proxmox.guest._ssh_run")
     def test_explicit_pool_inactive_raises(self, mock_run):
         mock_run.return_value = MagicMock(stdout="Name Type Status\nlocal dir active\n", returncode=0)
         with self.assertRaises(ProvisionError):
             _resolve_storage_pool("local-lvm", "10.0.0.1", "root", [], "images,rootdir")
 
-    @patch("lib.proxmox_guest._ssh_run")
+    @patch("lib.proxmox.guest._ssh_run")
     def test_explicit_pool_uses_unfiltered_fallback(self, mock_run):
         filtered = MagicMock(stdout="", stderr="unsupported option", returncode=1)
         unfiltered = MagicMock(
@@ -192,7 +192,7 @@ class TestResolveStoragePool(unittest.TestCase):
         result = _resolve_storage_pool("local-lvm", "10.0.0.1", "root", [], "images,rootdir")
         self.assertEqual(result, "local-lvm")
 
-    @patch("lib.proxmox_guest._ssh_run")
+    @patch("lib.proxmox.guest._ssh_run")
     def test_auto_selects_active_pool(self, mock_run):
         mock_run.return_value = MagicMock(
             stdout="Name         Type    Status  Total    Used    Available  %\n"
@@ -203,7 +203,7 @@ class TestResolveStoragePool(unittest.TestCase):
         result = _resolve_storage_pool("auto", "10.0.0.1", "root", [], "images,rootdir")
         self.assertEqual(result, "local")
 
-    @patch("lib.proxmox_guest._ssh_run")
+    @patch("lib.proxmox.guest._ssh_run")
     def test_auto_no_pools_raises(self, mock_run):
         mock_run.return_value = MagicMock(
             stdout="Name  Type  Status\n", returncode=0
@@ -211,7 +211,7 @@ class TestResolveStoragePool(unittest.TestCase):
         with self.assertRaises(Exception):
             _resolve_storage_pool("auto", "10.0.0.1", "root", [], "images,rootdir")
 
-    @patch("lib.proxmox_guest._ssh_run")
+    @patch("lib.proxmox.guest._ssh_run")
     def test_auto_filtered_query_failure_raises(self, mock_run):
         mock_run.return_value = MagicMock(stdout="", stderr="unsupported option", returncode=1)
         with self.assertRaises(ProvisionError):
@@ -219,7 +219,7 @@ class TestResolveStoragePool(unittest.TestCase):
 
 
 class TestBridgePrefixDetection(unittest.TestCase):
-    @patch("lib.proxmox_guest._ssh_run")
+    @patch("lib.proxmox.guest._ssh_run")
     def test_detects_prefix(self, mock_run):
         mock_run.return_value = MagicMock(stdout="10.0.0.1/23\n", returncode=0)
         result = _get_bridge_prefix_length("10.0.0.1", "root", [], "vmbr0")
@@ -227,7 +227,7 @@ class TestBridgePrefixDetection(unittest.TestCase):
 
 
 class TestCreateContainer(unittest.TestCase):
-    @patch("lib.proxmox_node._ssh_run")
+    @patch("lib.proxmox.node._ssh_run")
     def test_pct_create_failure_raises(self, mock_run):
         mock_run.return_value = MagicMock(stdout="", stderr="boom", returncode=1)
         with self.assertRaises(ProvisionError):
@@ -252,7 +252,7 @@ class TestCreateContainer(unittest.TestCase):
 
 
 class TestResolveTemplateName(unittest.TestCase):
-    @patch("lib.proxmox_node._ssh_run")
+    @patch("lib.proxmox.node._ssh_run")
     def test_debian_resolves_latest(self, mock_run):
         # pveam update, pveam available, pveam download
         pveam_available = MagicMock(
@@ -273,7 +273,7 @@ class TestResolveTemplateName(unittest.TestCase):
         self.assertIn("grep -Fqx", download_call.args[3])
         self.assertEqual(download_call.kwargs["timeout"], 1800)
 
-    @patch("lib.proxmox_node._ssh_run")
+    @patch("lib.proxmox.node._ssh_run")
     def test_ubuntu_passthrough(self, mock_run):
         pveam_available = MagicMock(
             stdout="system/ubuntu-22.04-standard_22.04-1_amd64.tar.zst\n"
@@ -284,7 +284,7 @@ class TestResolveTemplateName(unittest.TestCase):
         result = _resolve_template_name("ubuntu", "local", "10.0.0.1", "root", [])
         self.assertIn("ubuntu-24.04", result)
 
-    @patch("lib.proxmox_node._ssh_run")
+    @patch("lib.proxmox.node._ssh_run")
     def test_dry_run_uses_unversioned_template_placeholder(self, mock_run):
         result = _resolve_template_name(
             "debian", "local", "10.0.0.1", "root", [], dry_run=True
@@ -295,7 +295,7 @@ class TestResolveTemplateName(unittest.TestCase):
         )
         mock_run.assert_called_once()
 
-    @patch("lib.proxmox_node._ssh_run")
+    @patch("lib.proxmox.node._ssh_run")
     def test_no_match_checks_downloaded(self, mock_run):
         # available returns nothing for "alpine"
         available = MagicMock(stdout="NAME\nsystem/debian-12-standard.tar.zst\n", returncode=0)
@@ -309,7 +309,7 @@ class TestResolveTemplateName(unittest.TestCase):
         result = _resolve_template_name("alpine", "local", "10.0.0.1", "root", [])
         self.assertIn("alpine-3.19", result)
 
-    @patch("lib.proxmox_node._ssh_run")
+    @patch("lib.proxmox.node._ssh_run")
     def test_no_match_raises(self, mock_run):
         available = MagicMock(stdout="NAME\nsystem/debian-12-standard.tar.zst\n", returncode=0)
         local_list = MagicMock(stdout="Name  Size\n", returncode=0)
@@ -317,7 +317,7 @@ class TestResolveTemplateName(unittest.TestCase):
         with self.assertRaises(Exception):
             _resolve_template_name("nonexistent-os", "local", "10.0.0.1", "root", [])
 
-    @patch("lib.proxmox_node._ssh_run")
+    @patch("lib.proxmox.node._ssh_run")
     def test_custom_local_pool_uses_volume_id(self, mock_run):
         name = "debian-13-standard_13.6-1_amd64.tar.zst"
         for available in (f"system {name} amd64\n", ""):
@@ -332,7 +332,7 @@ class TestResolveTemplateName(unittest.TestCase):
                     f"local-nfs:vztmpl/{name}",
                 )
 
-    @patch("lib.proxmox_node._ssh_run")
+    @patch("lib.proxmox.node._ssh_run")
     def test_catalog_failure_reports_actual_error(self, mock_run):
         mock_run.side_effect = [
             MagicMock(returncode=0),
@@ -344,13 +344,13 @@ class TestResolveTemplateName(unittest.TestCase):
 
 
 class TestCheckContainerExists(unittest.TestCase):
-    @patch("lib.proxmox_node._ssh_run")
+    @patch("lib.proxmox.node._ssh_run")
     def test_no_containers(self, mock_run):
         mock_run.return_value = MagicMock(stdout="", returncode=0)
         result = check_container_exists("10.0.0.1", "10.0.0.50")
         self.assertFalse(result)
 
-    @patch("lib.proxmox_node._ssh_run")
+    @patch("lib.proxmox.node._ssh_run")
     def test_container_list_failure_is_not_treated_as_empty(self, mock_run):
         mock_run.return_value = MagicMock(
             stdout="",
@@ -362,7 +362,7 @@ class TestCheckContainerExists(unittest.TestCase):
             check_container_exists("10.0.0.1", "10.0.0.50")
         self.assertEqual(mock_run.call_args.args[3], "pct list")
 
-    @patch("lib.proxmox_node._ssh_run")
+    @patch("lib.proxmox.node._ssh_run")
     def test_container_with_matching_ip(self, mock_run):
         list_result = MagicMock(stdout="VMID Status Lock Name\n100 running web\n101 stopped db\n", returncode=0)
         config_100 = MagicMock(
@@ -376,7 +376,7 @@ class TestCheckContainerExists(unittest.TestCase):
         result = check_container_exists("10.0.0.1", "10.0.0.50")
         self.assertTrue(result)
 
-    @patch("lib.proxmox_node._ssh_run")
+    @patch("lib.proxmox.node._ssh_run")
     def test_container_without_matching_ip(self, mock_run):
         list_result = MagicMock(stdout="100\n", returncode=0)
         config_100 = MagicMock(
@@ -387,7 +387,7 @@ class TestCheckContainerExists(unittest.TestCase):
         result = check_container_exists("10.0.0.1", "10.0.0.50")
         self.assertFalse(result)
 
-    @patch("lib.proxmox_node._ssh_run")
+    @patch("lib.proxmox.node._ssh_run")
     def test_substring_ip_does_not_false_positive(self, mock_run):
         # Regression: previously "10.0.0.5" would falsely match a container
         # whose IP was "10.0.0.50/24" because of substring matching.
@@ -399,7 +399,7 @@ class TestCheckContainerExists(unittest.TestCase):
         mock_run.side_effect = [list_result, config_100]
         self.assertFalse(check_container_exists("10.0.0.1", "10.0.0.5"))
 
-    @patch("lib.proxmox_node._ssh_run")
+    @patch("lib.proxmox.node._ssh_run")
     def test_matches_when_no_cidr_suffix(self, mock_run):
         list_result = MagicMock(stdout="100\n", returncode=0)
         config_100 = MagicMock(
@@ -427,7 +427,7 @@ class TestNameserverFiltering(unittest.TestCase):
     def test_invalid_rejected(self):
         self.assertFalse(_is_usable_nameserver("not-an-ip"))
 
-    @patch("lib.proxmox_guest._ssh_run")
+    @patch("lib.proxmox.guest._ssh_run")
     def test_filters_loopback_from_resolv_conf(self, mock_run):
         # systemd-resolved scenario: resolvectl prints upstream, resolv.conf has stub.
         mock_run.return_value = MagicMock(
@@ -437,7 +437,7 @@ class TestNameserverFiltering(unittest.TestCase):
         result = _get_host_nameservers("10.0.0.1", "root", [])
         self.assertEqual(result, ["1.1.1.1", "8.8.8.8"])
 
-    @patch("lib.proxmox_guest._ssh_run")
+    @patch("lib.proxmox.guest._ssh_run")
     def test_falls_back_when_only_loopback(self, mock_run):
         mock_run.return_value = MagicMock(stdout="127.0.0.53\n", returncode=0)
         result = _get_host_nameservers("10.0.0.1", "root", [])
@@ -539,7 +539,7 @@ class TestPublicKeyResolution(unittest.TestCase):
 
 
 class TestPublicKeyUpload(unittest.TestCase):
-    @patch("lib.proxmox_node._ssh_run")
+    @patch("lib.proxmox.node._ssh_run")
     def test_upload_reuses_proxmox_ssh_connection(self, mock_run):
         mock_run.return_value = MagicMock(
             returncode=0, stdout="/var/tmp/basaltwater_pubkey.a1b2c3\n", stderr="",
@@ -583,7 +583,7 @@ class TestHostnameLengthCap(unittest.TestCase):
 
 
 class TestCreateContainerInjectsPubkey(unittest.TestCase):
-    @patch("lib.proxmox_node._ssh_run")
+    @patch("lib.proxmox.node._ssh_run")
     def test_pubkey_arg_added_when_provided(self, mock_run):
         mock_run.side_effect = [
             MagicMock(stdout="", stderr="", returncode=0),  # pct create
@@ -618,7 +618,7 @@ class TestCreateContainerInjectsPubkey(unittest.TestCase):
         self.assertIn("gw6=2001:db8::1", pct_cmd)
         self.assertIn("--start 1", pct_cmd)
 
-    @patch("lib.proxmox_node._ssh_run")
+    @patch("lib.proxmox.node._ssh_run")
     def test_no_pubkey_arg_when_omitted(self, mock_run):
         mock_run.side_effect = [
             MagicMock(stdout="", stderr="", returncode=0),
@@ -644,7 +644,7 @@ class TestCreateContainerInjectsPubkey(unittest.TestCase):
         pct_cmd = mock_run.call_args_list[0].args[3]
         self.assertNotIn("--ssh-public-keys", pct_cmd)
 
-    @patch("lib.proxmox_node._ssh_run")
+    @patch("lib.proxmox.node._ssh_run")
     def test_root_allocation_normalizes_supported_units(self, mock_run):
         mock_run.return_value = MagicMock(returncode=0)
         for size, gib in (("10G", 10), ("8192M", 8), ("2T", 2048)):

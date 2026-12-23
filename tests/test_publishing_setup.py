@@ -22,7 +22,7 @@ from lib.arg_parser import create_setup_argument_parser
 from lib.build_role_setup import setup_config_with_saved_build_roles
 from lib.config import SetupConfig
 from lib.interactive_setup import prompt_for_missing_passwords, prompt_for_web_panel_password
-from lib.proxmox_vm import _render_user_data
+from lib.proxmox.vm import _render_user_data
 from lib.publishing_github import ReleaseImportError
 from lib.publishing_release_storage import ARCHIVE_DIRECTORY
 from lib.publishing_store import file_lock

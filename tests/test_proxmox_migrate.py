@@ -19,9 +19,9 @@ from lib.cache import (
     get_cache_path_for_host, load_all_setup_cache_records, load_setup_command, save_setup_command,
 )
 from lib.config import SetupConfig
-from lib.proxmox_hosts import ProxmoxHost, add_proxmox_host
-from lib.proxmox_migrate import ProxmoxMigrateError, _run, migrate_guest
-from lib.proxmox_migration_setups import provider_size_bytes
+from lib.proxmox.hosts import ProxmoxHost, add_proxmox_host
+from lib.proxmox.migrate import ProxmoxMigrateError, _run, migrate_guest
+from lib.proxmox.migration_setups import provider_size_bytes
 from lib.setup_common import _apply_hosted_proxmox_defaults
 from lib.state_read import StateReadError
 
@@ -77,10 +77,10 @@ class TestMigrateGuest(unittest.TestCase):
             {"volid": "hdd:vm-100-cloudinit", "size": 4 * 1024 ** 2},
         ]
         self.actions = []
-        transport = patch("lib.proxmox_migrate._run", side_effect=self._fake_run)
+        transport = patch("lib.proxmox.migrate._run", side_effect=self._fake_run)
         self.transport = transport.start()
         self.addCleanup(transport.stop)
-        leases = patch("lib.proxmox_migrate.remote_proxmox_locks", side_effect=lambda *_args, **_kwargs: nullcontext())
+        leases = patch("lib.proxmox.migrate.remote_proxmox_locks", side_effect=lambda *_args, **_kwargs: nullcontext())
         self.leases = leases.start()
         self.addCleanup(leases.stop)
 
@@ -722,11 +722,11 @@ class TestMigrateGuest(unittest.TestCase):
 
     def test_hook_added_during_saved_update_blocks_before_start(self):
         self._save_setup()
-        from lib.proxmox_migration_setups import apply_setup_updates
+        from lib.proxmox.migration_setups import apply_setup_updates
         def update(updates, workspace):
             apply_setup_updates(updates, workspace)
             self.destination_config["hookscript"] = "local:snippets/new-hook.pl"
-        with patch("lib.proxmox_migrate.apply_setup_updates", side_effect=update):
+        with patch("lib.proxmox.migrate.apply_setup_updates", side_effect=update):
             with self.assertRaisesRegex(ProxmoxMigrateError, "External snippets, hooks"):
                 self._migrate()
         self.assertEqual(self.state, "stopped")
@@ -874,7 +874,7 @@ class TestMigrateGuest(unittest.TestCase):
         self.assertEqual(self.state, "stopped")
 
     def test_transport_uses_selected_workspace_trust_and_bounded_mutation_wait(self):
-        with patch("lib.proxmox_migrate.run", return_value=subprocess.CompletedProcess([], 0, "ok", "")) as execute:
+        with patch("lib.proxmox.migrate.run", return_value=subprocess.CompletedProcess([], 0, "ok", "")) as execute:
             self.assertEqual(_run(self.target, "qm start 100", self.workspace, timeout=7200, mutation=True), "ok")
         argv = execute.call_args.args[0]
         self.assertIn(f"UserKnownHostsFile={self.workspace}/known_hosts", argv)

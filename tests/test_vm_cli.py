@@ -13,9 +13,9 @@ from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import patch
 
 from lib.config import SetupConfig
-from lib.proxmox_backup import BackupInfo
-from lib.proxmox_hosts import ProxmoxHost, add_proxmox_host
-from lib.proxmox_manage import (
+from lib.proxmox.backup import BackupInfo
+from lib.proxmox.hosts import ProxmoxHost, add_proxmox_host
+from lib.proxmox.manage import (
     ContainerInfo,
     GuestAutostart,
     GuestStats,
@@ -182,7 +182,7 @@ class VMCLITest(unittest.TestCase):
         self.assertFalse(json.loads(output)["resources"][0]["healthy"])
 
     @patch("lib.vm_cli.list_containers")
-    @patch("lib.proxmox_manage._ssh_run", side_effect=subprocess.TimeoutExpired("ssh", 30))
+    @patch("lib.proxmox.manage._ssh_run", side_effect=subprocess.TimeoutExpired("ssh", 30))
     def test_explicit_health_returns_json_when_provider_ssh_times_out(self, run, inventory) -> None:
         result, output = self._run("health", "pve1", "100", "--json", "--no-ssh")
         self.assertEqual(result, 1)

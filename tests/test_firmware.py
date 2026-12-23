@@ -26,7 +26,7 @@ from lib.firmware import (
     validate_firmware_device_id,
 )
 from lib.firmware_cli import run_firmware_command
-from lib.proxmox_manage import ContainerInfo
+from lib.proxmox.manage import ContainerInfo
 
 
 def _completed(

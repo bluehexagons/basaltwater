@@ -13,8 +13,8 @@ import subprocess
 from dataclasses import dataclass
 
 from lib.command_results import command_error
-from lib.proxmox_guest import _ssh_opts, _ssh_run
-from lib.proxmox_hosts import ProxmoxHost
+from lib.proxmox.guest import _ssh_opts, _ssh_run
+from lib.proxmox.hosts import ProxmoxHost
 from lib.validation import validate_proxmox_storage_name
 from lib.validators import validate_host
 

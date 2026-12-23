@@ -7,7 +7,7 @@ import shlex
 from typing import TYPE_CHECKING, Any
 
 from lib.command_results import command_error
-from lib.proxmox_memory import (
+from lib.proxmox.memory import (
     DEFAULT_BALLOON_TARGET_PERCENT,
     SWAPON_STATUS_COMMAND,
     calculate_balloon_target,
@@ -24,14 +24,14 @@ from lib.maintenance_defaults import (
     APT_UPDATE_OPTIONS,
     APT_UPGRADE_SAFETY_OPTIONS,
 )
-from lib.proxmox_preflight import (
+from lib.proxmox.preflight import (
     SUPPORTED_PVE_MAJOR,
     check_proxmox_installation,
     check_proxmox_package_state,
     check_proxmox_update_safety,
     check_proxmox_upgrade_candidate,
 )
-from lib.proxmox_repositories import configure_unsubscribed_proxmox_repositories
+from lib.proxmox.repositories import configure_unsubscribed_proxmox_repositories
 
 if TYPE_CHECKING:
     from lib.config import SetupConfig

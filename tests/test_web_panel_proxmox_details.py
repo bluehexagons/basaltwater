@@ -9,7 +9,7 @@ import subprocess
 import unittest
 from unittest.mock import Mock, patch
 
-from lib import proxmox_panel_details as details
+from lib.proxmox import panel_details as details
 
 
 def guest(vmid: int = 100, kind: str = "qemu", **fields: object) -> dict:

@@ -3,7 +3,7 @@
 
 Provides a small command loop that wraps the saved-configuration helpers
 (``list``/``info``/``cmd``/``deploy``/``rm``), the recall/reconstruct
-flows, and a handoff into the existing :class:`lib.proxmox_shell.ProxmoxShell`.
+flows, and a handoff into the existing :class:`lib.proxmox.shell.ProxmoxShell`.
 
 The shell is intentionally driver-agnostic: tests construct a shell with
 custom ``input_func``/``output_func`` callables to drive sequences
@@ -20,7 +20,7 @@ from lib.shell_dispatch import CommandDispatcher, Handler, InputFn, OutputFn
 
 if TYPE_CHECKING:
     from lib.config import SetupConfig
-    from lib.proxmox_hosts import ProxmoxHost
+    from lib.proxmox.hosts import ProxmoxHost
 
 try:
     import readline as _readline
@@ -300,7 +300,7 @@ class InteractiveShell(CommandDispatcher):
         return configs[index - 1]
 
     def _choose_proxmox_host(self) -> Optional["ProxmoxHost"]:
-        from lib.proxmox_hosts import load_proxmox_hosts
+        from lib.proxmox.hosts import load_proxmox_hosts
 
         hosts = load_proxmox_hosts(self.state.workspace)
         if not hosts:
@@ -384,7 +384,7 @@ class InteractiveShell(CommandDispatcher):
         friendly_name = self._prompt_text("Name for this setup")
 
         if proxmox_host is not None:
-            from lib.proxmox_network import suggest_free_ips
+            from lib.proxmox.network import suggest_free_ips
 
             suggestions = suggest_free_ips(proxmox_host, count=5)
             if suggestions:
@@ -675,7 +675,7 @@ class InteractiveShell(CommandDispatcher):
     def _cmd_proxmox(self, args: list[str]) -> None:
         if args:
             raise ValueError("Usage: proxmox (drops into the proxmox shell)")
-        from lib.proxmox_shell import run_proxmox_shell
+        from lib.proxmox.shell import run_proxmox_shell
         run_proxmox_shell(self.state.workspace)
 
 

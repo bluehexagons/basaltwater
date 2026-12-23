@@ -26,7 +26,7 @@ from lib.machine_state import can_restart_system, load_setup_config
 from lib.maintenance_lock import maintenance_lock, recover_reboot_drain, retain_reboot_drain
 from lib.notifications import load_notification_configs_from_state, send_notification_safe
 from lib.plugin_registry import get_system_type_definition
-from lib.proxmox_preflight import check_proxmox_update_safety, is_proxmox_host
+from lib.proxmox.preflight import check_proxmox_update_safety, is_proxmox_host
 from lib.state_read import StateReadError, read_state_object
 from lib.validation import validate_filesystem_path
 

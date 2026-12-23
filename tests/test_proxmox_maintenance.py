@@ -12,8 +12,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from lib.proxmox_hosts import ProxmoxHost
-from lib.proxmox_maintenance import (
+from lib.proxmox.hosts import ProxmoxHost
+from lib.proxmox.maintenance import (
     ProxmoxMaintenanceReport,
     collect_maintenance_report,
     collect_local_maintenance_report,
@@ -63,8 +63,8 @@ class TestCollectMaintenanceReport(unittest.TestCase):
     def setUp(self) -> None:
         self.host = ProxmoxHost(name="pve1", address="10.0.0.10")
 
-    @patch("lib.proxmox_maintenance._run")
-    @patch("lib.proxmox_maintenance.run", side_effect=TimeoutError("local command timed out"))
+    @patch("lib.proxmox.maintenance._run")
+    @patch("lib.proxmox.maintenance.run", side_effect=TimeoutError("local command timed out"))
     def test_local_probe_uses_no_ssh_and_fails_closed(self, local, remote) -> None:
         report = collect_local_maintenance_report()
         self.assertFalse(report.healthy)
@@ -72,7 +72,7 @@ class TestCollectMaintenanceReport(unittest.TestCase):
         remote.assert_not_called()
         self.assertEqual(local.call_args.args[0], "hostname -s")
 
-    @patch("lib.proxmox_maintenance._run")
+    @patch("lib.proxmox.maintenance._run")
     def test_collects_healthy_standalone_node(self, mock_run) -> None:
         mock_run.side_effect = [
             _result("pve1\n"),
@@ -103,9 +103,9 @@ class TestCollectMaintenanceReport(unittest.TestCase):
             [call.args[1] for call in mock_run.call_args_list],
         )
 
-    @patch("lib.proxmox_maintenance.ssh_batch_mode", return_value=False)
-    @patch("lib.proxmox_maintenance.subprocess.run")
-    @patch("lib.proxmox_maintenance.build_ssh_command", return_value=["ssh"])
+    @patch("lib.proxmox.maintenance.ssh_batch_mode", return_value=False)
+    @patch("lib.proxmox.maintenance.subprocess.run")
+    @patch("lib.proxmox.maintenance.build_ssh_command", return_value=["ssh"])
     def test_run_uses_saved_key_and_allows_interactive_auth(
         self, mock_build, mock_run, _mock_batch_mode
     ) -> None:
@@ -114,7 +114,7 @@ class TestCollectMaintenanceReport(unittest.TestCase):
         )
         mock_run.return_value = _result("pve1\n")
 
-        from lib.proxmox_maintenance import _run
+        from lib.proxmox.maintenance import _run
 
         _run(host, "hostname -s")
 
@@ -126,7 +126,7 @@ class TestCollectMaintenanceReport(unittest.TestCase):
         self.assertFalse(kwargs["batch_mode"])
         self.assertTrue(kwargs["control_path"].endswith(".sock"))
 
-    @patch("lib.proxmox_maintenance._run")
+    @patch("lib.proxmox.maintenance._run")
     def test_reports_cluster_quorum_and_running_guests(self, mock_run) -> None:
         mock_run.side_effect = [
             _result("pve1\n"),
@@ -150,7 +150,7 @@ class TestCollectMaintenanceReport(unittest.TestCase):
         self.assertEqual([guest.vmid for guest in report.running_guests], [100])
         self.assertTrue(report.reboot_required)
 
-    @patch("lib.proxmox_maintenance._run")
+    @patch("lib.proxmox.maintenance._run")
     def test_fails_for_active_tasks_locks_storage_and_low_space(self, mock_run) -> None:
         tasks = json.dumps([{"type": "vzdump", "id": "100", "user": "root@pam"}])
         mock_run.side_effect = [
@@ -175,7 +175,7 @@ class TestCollectMaintenanceReport(unittest.TestCase):
         self.assertTrue(any("Storage backup" in error for error in report.errors))
         self.assertTrue(any("less than 4 GiB" in error for error in report.errors))
 
-    @patch("lib.proxmox_maintenance._run")
+    @patch("lib.proxmox.maintenance._run")
     def test_reports_smartd_warnings_when_storage_is_active(self, command) -> None:
         results = self._inventory_results("[]")
         messages = [
@@ -215,7 +215,7 @@ class TestCollectMaintenanceReport(unittest.TestCase):
              "--output=json --output-fields=PRIORITY,MESSAGE"],
         )
 
-    @patch("lib.proxmox_maintenance._run")
+    @patch("lib.proxmox.maintenance._run")
     def test_unavailable_smartd_journal_is_advisory(self, command) -> None:
         for result in (
             _result(), _result('{"PRIORITY":"6"}\ninvalid'), _result('{"PRIORITY":null}'),
@@ -233,7 +233,7 @@ class TestCollectMaintenanceReport(unittest.TestCase):
                 self.assertIsNone(report.to_dict()["smartd_warning_count"])
                 self.assertIn("smartd journal: unavailable", format_maintenance_report(report))
 
-    @patch("lib.proxmox_maintenance._run")
+    @patch("lib.proxmox.maintenance._run")
     def test_reports_memory_and_previous_boot_risks(self, mock_run) -> None:
         mock_run.side_effect = [
             _result("pve1\n"),
@@ -276,7 +276,7 @@ class TestCollectMaintenanceReport(unittest.TestCase):
         self.assertTrue(any("at least 90%" in warning for warning in report.warnings))
         self.assertTrue(any("at least 50%" in warning for warning in report.warnings))
 
-    @patch("lib.proxmox_maintenance._run")
+    @patch("lib.proxmox.maintenance._run")
     def test_benign_kernel_startup_and_shutdown_are_not_faults(self, command) -> None:
         results = self._inventory_results("[]")
         results[-1] = _result("\n".join((
@@ -298,7 +298,7 @@ class TestCollectMaintenanceReport(unittest.TestCase):
         self.assertEqual(report.previous_boot_findings, [])
         self.assertEqual(report.warnings, [])
 
-    @patch("lib.proxmox_maintenance._run")
+    @patch("lib.proxmox.maintenance._run")
     def test_actual_kernel_faults_are_retained(self, command) -> None:
         faults = [
             "oom-kill:constraint=CONSTRAINT_NONE", "Out of memory: Killed process 123 (qemu)",
@@ -321,7 +321,7 @@ class TestCollectMaintenanceReport(unittest.TestCase):
         self.assertEqual(report.previous_boot_findings, faults)
         self.assertTrue(any("possible fault indicator" in warning for warning in report.warnings))
 
-    @patch("lib.proxmox_maintenance._run")
+    @patch("lib.proxmox.maintenance._run")
     def test_only_last_forty_matching_lines_are_retained(self, command) -> None:
         faults = [f"[{number}] I/O error, dev sda" for number in range(45)]
         results = self._inventory_results("[]")
@@ -330,7 +330,7 @@ class TestCollectMaintenanceReport(unittest.TestCase):
         report = collect_maintenance_report(self.host)
         self.assertEqual(report.previous_boot_findings, faults[-40:])
 
-    @patch("lib.proxmox_maintenance._run")
+    @patch("lib.proxmox.maintenance._run")
     def test_missing_or_failed_boot_listing_skips_previous_journal(self, command) -> None:
         for boots, available, warning in (
             (_result("0 boot-current\n"), False, "Previous boot journal is unavailable"),
@@ -347,7 +347,7 @@ class TestCollectMaintenanceReport(unittest.TestCase):
                 self.assertTrue(any(warning in item for item in report.warnings))
                 self.assertEqual(command.call_count, len(results))
 
-    @patch("lib.proxmox_maintenance._run")
+    @patch("lib.proxmox.maintenance._run")
     def test_failed_journal_read_warns_instead_of_reporting_clean_scan(self, command) -> None:
         results = self._inventory_results("[]")
         results[-1] = _result(returncode=1, stderr="failed to open journal")
@@ -357,7 +357,7 @@ class TestCollectMaintenanceReport(unittest.TestCase):
         self.assertTrue(any("Could not inspect previous boot kernel log: failed to open journal" in item
                             for item in report.warnings))
 
-    @patch("lib.proxmox_maintenance._run")
+    @patch("lib.proxmox.maintenance._run")
     def test_empty_kernel_journal_warns_even_when_previous_boot_is_retained(self, command) -> None:
         for journal in ("", " \n\t"):
             with self.subTest(journal=journal):
@@ -373,7 +373,7 @@ class TestCollectMaintenanceReport(unittest.TestCase):
                     report.warnings,
                 )
 
-    @patch("lib.proxmox_maintenance._run")
+    @patch("lib.proxmox.maintenance._run")
     def test_ssh_failure_stops_further_probes(self, mock_run) -> None:
         mock_run.return_value = _result(returncode=255, stderr="connection refused")
 
@@ -383,7 +383,7 @@ class TestCollectMaintenanceReport(unittest.TestCase):
         self.assertIn("connection refused", report.errors[0])
         mock_run.assert_called_once()
 
-    @patch("lib.proxmox_maintenance._run")
+    @patch("lib.proxmox.maintenance._run")
     def test_stopped_locked_vm_blocks_maintenance_and_reboot(self, command) -> None:
         command.side_effect = self._inventory_results(
             '[{"vmid": 200, "name": "db", "status": "stopped", "lock": "snapshot-delete"}]'
@@ -395,7 +395,7 @@ class TestCollectMaintenanceReport(unittest.TestCase):
         self.assertEqual(report.locked_guests[0].guest_type, "vm")
         self.assertEqual(report.locked_guests[0].lock, "snapshot-delete")
 
-    @patch("lib.proxmox_maintenance._run")
+    @patch("lib.proxmox.maintenance._run")
     def test_invalid_vm_inventory_never_reports_evacuated_node(self, command) -> None:
         for inventory in ("", "{}", "garbage", '[{"vmid": 200}]', '[{"vmid": 200, "status": "unknown"}]'):
             with self.subTest(inventory=inventory):
@@ -405,7 +405,7 @@ class TestCollectMaintenanceReport(unittest.TestCase):
                 self.assertFalse(report.reboot_safe)
                 self.assertTrue(any("guest inventory" in error for error in report.errors))
 
-    @patch("lib.proxmox_maintenance._run")
+    @patch("lib.proxmox.maintenance._run")
     def test_empty_or_invalid_task_response_blocks_maintenance(self, command) -> None:
         for tasks in ("", " ", "null", "{}", '["vzdump"]', "[null]"):
             with self.subTest(tasks=tasks):
@@ -417,7 +417,7 @@ class TestCollectMaintenanceReport(unittest.TestCase):
                 self.assertFalse(report.reboot_safe)
                 self.assertTrue(any("task" in error for error in report.errors))
 
-    @patch("lib.proxmox_maintenance._run")
+    @patch("lib.proxmox.maintenance._run")
     def test_invalid_storage_response_never_passes_partial_inventory(self, command) -> None:
         valid = {"storage": "local", "enabled": 1, "active": 1}
         malformed_entries = (
@@ -440,7 +440,7 @@ class TestCollectMaintenanceReport(unittest.TestCase):
                     self.assertFalse(report.reboot_safe)
                     self.assertTrue(any("storage" in error.lower() for error in report.errors))
 
-    @patch("lib.proxmox_maintenance._run")
+    @patch("lib.proxmox.maintenance._run")
     def test_disabled_storage_is_reported_without_blocking_enabled_pool(self, command) -> None:
         results = self._inventory_results("[]")
         results[6] = _result(json.dumps([
@@ -452,7 +452,7 @@ class TestCollectMaintenanceReport(unittest.TestCase):
         self.assertTrue(report.healthy)
         self.assertEqual(report.storage_states, {"local": "active", "other-node": "disabled"})
 
-    @patch("lib.proxmox_maintenance._run")
+    @patch("lib.proxmox.maintenance._run")
     def test_all_disabled_storage_blocks_maintenance(self, command) -> None:
         results = self._inventory_results("[]")
         results[6] = _result(_storage_status(enabled=0, active=0))
@@ -461,7 +461,7 @@ class TestCollectMaintenanceReport(unittest.TestCase):
         self.assertFalse(report.healthy)
         self.assertIn("No enabled Proxmox storage pools were reported", report.errors)
 
-    @patch("lib.proxmox_maintenance._run")
+    @patch("lib.proxmox.maintenance._run")
     def test_explicit_restart_tolerates_all_storage_outages_but_audits_remain_strict(self, command) -> None:
         for storage_type, content, explicit in product(
             ("cifs", "nfs", "pbs", "dir", "lvmthin", "zfspool", "unknown", None),
@@ -489,7 +489,7 @@ class TestCollectMaintenanceReport(unittest.TestCase):
                 if explicit:
                     self.assertIn("until storage returns", format_maintenance_report(report))
 
-    @patch("lib.proxmox_maintenance._run")
+    @patch("lib.proxmox.maintenance._run")
     def test_ghost_storage_warns_even_when_every_pool_is_inactive(self, command) -> None:
         for local_active, explicit in product((0, 1), (False, True)):
             with self.subTest(local_active=local_active, explicit=explicit):
@@ -506,7 +506,7 @@ class TestCollectMaintenanceReport(unittest.TestCase):
                 messages = report.warnings if explicit else report.errors
                 self.assertTrue(any("Storage archive32 is inactive" in message for message in messages))
 
-    @patch("lib.proxmox_maintenance._run")
+    @patch("lib.proxmox.maintenance._run")
     def test_explicit_restart_does_not_ignore_failed_storage_probe(self, command) -> None:
         results = self._inventory_results("[]")
         results[6] = _result(returncode=1, stderr="storage probe failed")
@@ -515,7 +515,7 @@ class TestCollectMaintenanceReport(unittest.TestCase):
         self.assertFalse(report.reboot_safe)
         self.assertIn("Could not read storage status: storage probe failed", report.errors)
 
-    @patch("lib.proxmox_maintenance._run")
+    @patch("lib.proxmox.maintenance._run")
     def test_storage_exception_preserves_other_reboot_gates(self, command) -> None:
         for gate in ("quorum", "tasks", "guests", "locks", "services", "capacity"):
             with self.subTest(gate=gate):
@@ -544,7 +544,7 @@ class TestCollectMaintenanceReport(unittest.TestCase):
                 self.assertFalse(report.reboot_safe)
                 self.assertTrue(report.reboot_blockers())
 
-    @patch("lib.proxmox_maintenance.run")
+    @patch("lib.proxmox.maintenance.run")
     def test_local_restart_uses_the_same_storage_policy(self, command) -> None:
         results = self._inventory_results("[]")
         results[6] = _result(json.dumps([
@@ -555,7 +555,7 @@ class TestCollectMaintenanceReport(unittest.TestCase):
         command.side_effect = results
         self.assertTrue(collect_local_maintenance_report(allow_inactive_storage=True).reboot_safe)
 
-    @patch("lib.proxmox_maintenance._run")
+    @patch("lib.proxmox.maintenance._run")
     def test_service_probe_failure_blocks_even_with_active_stdout(self, command) -> None:
         results = self._inventory_results("[]")
         results[1] = _result(_active_services(), returncode=1, stderr="probe failed")
@@ -564,7 +564,7 @@ class TestCollectMaintenanceReport(unittest.TestCase):
         self.assertFalse(report.healthy)
         self.assertTrue(any("probe failed" in error for error in report.errors))
 
-    @patch("lib.proxmox_maintenance._run")
+    @patch("lib.proxmox.maintenance._run")
     def test_separate_boot_space_and_root_or_boot_inode_exhaustion_block_maintenance(self, command) -> None:
         for root, boot, reason in (
             ("5000000 100000 50000", "262143 10000 5000", "256 MiB"),
@@ -580,7 +580,7 @@ class TestCollectMaintenanceReport(unittest.TestCase):
                 self.assertFalse(report.reboot_safe)
                 self.assertTrue(any(reason in error for error in report.errors))
 
-    @patch("lib.proxmox_maintenance._run")
+    @patch("lib.proxmox.maintenance._run")
     def test_capacity_thresholds_and_filesystems_without_fixed_inode_limits_pass(self, command) -> None:
         for root, boot in (
             ("4194304 100000 1024", "262144 10000 128"),
@@ -597,7 +597,7 @@ class TestCollectMaintenanceReport(unittest.TestCase):
                 if report.root_total_inodes == 0:
                     self.assertIn("no fixed limit", format_maintenance_report(report))
 
-    @patch("lib.proxmox_maintenance._run")
+    @patch("lib.proxmox.maintenance._run")
     def test_missing_malformed_and_failed_capacity_probes_block_maintenance(self, command) -> None:
         for result in (
             _result(""), _result("Avail Inodes IFree\n5000000 100000 50000\n"),
@@ -679,7 +679,7 @@ class TestThinPoolDiagnostics(unittest.TestCase):
     def _lvs(*entries):
         return _result(json.dumps({"report": [{"lv": list(entries)}]}))
 
-    @patch("lib.proxmox_maintenance._run")
+    @patch("lib.proxmox.maintenance._run")
     def test_native_lvm_output_reports_active_pools_and_ignores_other_volumes(self, command):
         report = self._collect(command, self._lvs(
             self._pool(),
@@ -699,7 +699,7 @@ class TestThinPoolDiagnostics(unittest.TestCase):
         self.assertEqual(len(lvm_commands), 1)
         self.assertIn("LC_ALL=C lvs --reportformat json", lvm_commands[0])
 
-    @patch("lib.proxmox_maintenance._run")
+    @patch("lib.proxmox.maintenance._run")
     def test_data_and_metadata_thresholds_independently_warn_or_block(self, command):
         for metric, percent, severity in product(
             ("data_percent", "metadata_percent"),
@@ -716,7 +716,7 @@ class TestThinPoolDiagnostics(unittest.TestCase):
                 if float(percent) >= 95:
                     self.assertTrue(any("critical capacity pressure" in item for item in report.reboot_blockers()))
 
-    @patch("lib.proxmox_maintenance._run")
+    @patch("lib.proxmox.maintenance._run")
     def test_missing_monitoring_warns_without_claiming_capacity_failure(self, command):
         for monitor in ("not monitored", ""):
             with self.subTest(monitor=monitor):
@@ -724,7 +724,7 @@ class TestThinPoolDiagnostics(unittest.TestCase):
                 self.assertTrue(report.healthy)
                 self.assertIn("is not monitored by dmeventd", report.warnings[0])
 
-    @patch("lib.proxmox_maintenance._run")
+    @patch("lib.proxmox.maintenance._run")
     def test_invalid_or_partial_inventory_warns_instead_of_reporting_zero_use(self, command):
         for result in (
             _result("{}"), _result("not json"), self._lvs(),
@@ -741,7 +741,7 @@ class TestThinPoolDiagnostics(unittest.TestCase):
                 self.assertTrue(any("Could not parse LVM-thin pressure" in item for item in report.warnings))
                 self.assertIsNotNone(report.root_free_bytes)
 
-    @patch("lib.proxmox_maintenance._run")
+    @patch("lib.proxmox.maintenance._run")
     def test_critical_readings_survive_unknown_fields_and_malformed_neighboring_pools(self, command):
         for entries in (
             [self._pool(data_percent="95.00", metadata_percent="")],
@@ -757,14 +757,14 @@ class TestThinPoolDiagnostics(unittest.TestCase):
                 self.assertTrue(report.warnings)
                 self.assertTrue(any("critical capacity pressure" in item for item in report.errors))
 
-    @patch("lib.proxmox_maintenance._run")
+    @patch("lib.proxmox.maintenance._run")
     def test_unknown_percentage_is_null_in_json_and_explicit_in_text(self, command):
         report = self._collect(command, self._lvs(self._pool(metadata_percent="", seg_monitor=None)))
         self.assertIsNone(report.to_dict()["thin_pools"][0]["metadata_percent"])
         self.assertIsNone(report.to_dict()["thin_pools"][0]["monitored"])
         self.assertIn("metadata=unknown, monitoring=unknown", format_maintenance_report(report))
 
-    @patch("lib.proxmox_maintenance._run")
+    @patch("lib.proxmox.maintenance._run")
     def test_failed_diagnostic_still_enforces_known_critical_readings(self, command):
         for metric in ("data_percent", "metadata_percent"):
             with self.subTest(metric=metric):
@@ -776,7 +776,7 @@ class TestThinPoolDiagnostics(unittest.TestCase):
                 self.assertTrue(any("Could not inspect LVM-thin pressure" in item for item in report.warnings))
                 self.assertTrue(any("critical capacity pressure" in item for item in report.errors))
 
-    @patch("lib.proxmox_maintenance._run")
+    @patch("lib.proxmox.maintenance._run")
     def test_failed_or_timed_out_diagnostic_warns_and_remaining_checks_continue(self, command):
         for result in (
             _result(returncode=5, stderr="LVM unavailable"),
@@ -790,7 +790,7 @@ class TestThinPoolDiagnostics(unittest.TestCase):
                 self.assertIsNotNone(report.root_free_bytes)
                 self.assertTrue(report.previous_boot_available)
 
-    @patch("lib.proxmox_maintenance._run")
+    @patch("lib.proxmox.maintenance._run")
     def test_no_lvm_probe_without_active_enabled_thin_storage(self, command):
         for enabled, active, storage_type in ((0, 1, "lvmthin"), (1, 0, "lvmthin"), (1, 1, "dir")):
             with self.subTest(enabled=enabled, active=active, storage_type=storage_type):

@@ -22,7 +22,7 @@ from lib.cache import (
     validate_setup_cache_structure,
 )
 from lib.concurrency import resource_lock
-from lib.proxmox_hosts import (
+from lib.proxmox.hosts import (
     PROXMOX_HOST_SCHEMA_VERSION,
     ProxmoxHost,
     _validate_host_record,

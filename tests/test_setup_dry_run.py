@@ -43,7 +43,7 @@ class TestSetupDryRunIsolation(unittest.TestCase):
                 patch.dict(os.environ, {"BASALTWATER_WORKSPACE": directory}),
                 patch("lib.config._resolved_lan_networks", return_value=()),
                 patch("lib.system_utils.get_local_timezone", return_value="UTC"),
-                patch("lib.proxmox_vm.provision_vm") as provision,
+                patch("lib.proxmox.vm.provision_vm") as provision,
                 patch.object(basaltwater, "run_remote_setup", return_value=0) as remote_setup,
                 patch("sys.stdout", new_callable=io.StringIO) as output,
             ):

@@ -1,4 +1,4 @@
-"""Tests for lib/proxmox_network.py."""
+"""Tests for lib/proxmox/network.py."""
 
 from __future__ import annotations
 
@@ -6,8 +6,8 @@ import subprocess
 import unittest
 from unittest.mock import MagicMock, patch
 
-from lib.proxmox_hosts import ProxmoxHost, ProxmoxHostFacts
-from lib.proxmox_network import suggest_free_ips
+from lib.proxmox.hosts import ProxmoxHost, ProxmoxHostFacts
+from lib.proxmox.network import suggest_free_ips
 
 
 def _ok(stdout: str = "") -> subprocess.CompletedProcess[str]:
@@ -26,7 +26,7 @@ def _inventory() -> list[subprocess.CompletedProcess[str]]:
     ]
 
 
-@patch("lib.proxmox_guest._ssh_run")
+@patch("lib.proxmox.guest._ssh_run")
 class TestSuggestFreeIps(unittest.TestCase):
     def setUp(self) -> None:
         self.host = ProxmoxHost(name="pve1", address="192.0.2.7")

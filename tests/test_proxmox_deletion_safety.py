@@ -6,9 +6,9 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from lib import proxmox_cli, proxmox_shell
-from lib.proxmox_hosts import ProxmoxHost
-from lib.proxmox_storage import OrphanedVolume
+from lib.proxmox import cli as proxmox_cli, shell as proxmox_shell
+from lib.proxmox.hosts import ProxmoxHost
+from lib.proxmox.storage import OrphanedVolume
 
 
 class TestDeletionSafety(unittest.TestCase):

@@ -14,7 +14,7 @@ Provides helpers for:
 - Configuring native Proxmox notification webhooks.
 
 All commands run via ``ssh root@<node>`` using the existing
-:mod:`lib.proxmox_node` SSH helpers so behaviour stays consistent with the
+:mod:`lib.proxmox.node` SSH helpers so behaviour stays consistent with the
 provisioning path.
 """
 
@@ -31,10 +31,10 @@ from typing import Optional
 import urllib.parse
 
 from lib.command_results import command_error
-from lib.proxmox_hosts import ProxmoxHost
-from lib.proxmox_guest import ProvisionError, _proxmox_ssh_command, _ssh_opts, _ssh_run
-from lib.proxmox_lifecycle import parse_guest_startup
-from lib.proxmox_tasks import ProxmoxTaskError, resize_vm_disk, vm_disk_resize_command
+from lib.proxmox.hosts import ProxmoxHost
+from lib.proxmox.guest import ProvisionError, _proxmox_ssh_command, _ssh_opts, _ssh_run
+from lib.proxmox.lifecycle import parse_guest_startup
+from lib.proxmox.tasks import ProxmoxTaskError, resize_vm_disk, vm_disk_resize_command
 from lib.types import StrList
 from lib.validation import validate_network_ip, validate_no_control_characters, validate_positive_integer
 from lib.validators import validate_host, validate_ip_address

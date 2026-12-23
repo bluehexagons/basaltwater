@@ -15,9 +15,9 @@ from unittest.mock import patch
 
 from basaltwater import create_basaltwater_parser
 from lib.cache import _cache_path_for_host
-from lib import proxmox_cluster_join as join
-from lib.proxmox_cli import run_proxmox_command
-from lib.proxmox_hosts import ProxmoxHost, ProxmoxHostFacts, add_proxmox_host, find_proxmox_host
+from lib.proxmox import cluster_join as join
+from lib.proxmox.cli import run_proxmox_command
+from lib.proxmox.hosts import ProxmoxHost, ProxmoxHostFacts, add_proxmox_host, find_proxmox_host
 from lib.remote_utils import CommandTimeoutError
 
 
@@ -45,7 +45,7 @@ class TestClusterJoin(unittest.TestCase):
         self.member = ProxmoxHost("existing", "192.0.2.10", ssh_key="/keys/cluster")
         add_proxmox_host(self.target, self.directory)
         add_proxmox_host(self.member, self.directory)
-        self.execute = self.enterContext(patch("lib.proxmox_cluster_join._execute", side_effect=self._execute))
+        self.execute = self.enterContext(patch("lib.proxmox.cluster_join._execute", side_effect=self._execute))
         self.prompt = self.enterContext(patch("builtins.input", return_value="yes"))
         self._reset_state()
 
@@ -319,7 +319,7 @@ class TestClusterJoinTransport(unittest.TestCase):
         self.directory = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(patch("lib.ssh_utils.tempfile.gettempdir", return_value=self.directory))
         self.host = ProxmoxHost("pve", "192.0.2.10", ssh_key="/keys/root")
-        self.command = self.enterContext(patch("lib.proxmox_cluster_join.run", return_value=subprocess.CompletedProcess([], 0, "OK", "")))
+        self.command = self.enterContext(patch("lib.proxmox.cluster_join.run", return_value=subprocess.CompletedProcess([], 0, "OK", "")))
 
     def test_ticket_payload_never_enters_ssh_argv_and_trust_is_workspace_scoped(self) -> None:
         for workspace in (self.directory, self.directory + "/other"):

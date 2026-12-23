@@ -13,10 +13,10 @@ from typing import Any
 from lib.command_results import command_error
 from lib.concurrency import ResourceBusyError, resource_lock
 from lib.operation_state import OperationStateError, OperationStateStore
-from lib.proxmox_guest import ProvisionError, remote_proxmox_locks
-from lib.proxmox_hosts import ProxmoxHost, load_proxmox_hosts
-from lib.proxmox_manage import ContainerInfo, ProxmoxManageError, list_containers
-from lib.proxmox_migration_setups import (
+from lib.proxmox.guest import ProvisionError, remote_proxmox_locks
+from lib.proxmox.hosts import ProxmoxHost, load_proxmox_hosts
+from lib.proxmox.manage import ContainerInfo, ProxmoxManageError, list_containers
+from lib.proxmox.migration_setups import (
     apply_setup_updates, drive_parts, guest_address, prepare_setup_updates, provider_size_bytes,
     validate_setup_updates,
 )

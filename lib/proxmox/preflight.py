@@ -8,8 +8,8 @@ import shutil
 from urllib.parse import urlsplit
 
 from lib.apt_sources import inspect_apt_sources
-from lib.proxmox_ha import HA_STATUS_COMMAND, parse_ha_maintenance
-from lib.proxmox_maintenance import ProxmoxMaintenanceReport, collect_local_maintenance_report
+from lib.proxmox.ha import HA_STATUS_COMMAND, parse_ha_maintenance
+from lib.proxmox.maintenance import ProxmoxMaintenanceReport, collect_local_maintenance_report
 from lib.remote_utils import read_os_release, run
 from lib.validation import validate_filesystem_path
 

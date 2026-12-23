@@ -1,4 +1,4 @@
-"""Tests for lib/proxmox_backup.py."""
+"""Tests for lib/proxmox/backup.py."""
 
 from __future__ import annotations
 
@@ -12,8 +12,8 @@ from unittest.mock import patch, MagicMock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from lib.proxmox_hosts import ProxmoxHost
-from lib.proxmox_backup import (
+from lib.proxmox.hosts import ProxmoxHost
+from lib.proxmox.backup import (
     BackupInfo,
     DEFAULT_BACKUP_TIMEOUT,
     ProxmoxBackupError,
@@ -67,8 +67,8 @@ def _task_status(**fields: str) -> subprocess.CompletedProcess:
 
 class TestListBackups(unittest.TestCase):
     def test_shell_reports_backup_and_migration_errors_and_continues(self):
-        from lib.proxmox_migrate import ProxmoxMigrateError
-        from lib.proxmox_shell import ProxmoxShell
+        from lib.proxmox.migrate import ProxmoxMigrateError
+        from lib.proxmox.shell import ProxmoxShell
 
         for error_type in (ProxmoxBackupError, ProxmoxMigrateError):
             with self.subTest(error_type=error_type):
@@ -82,7 +82,7 @@ class TestListBackups(unittest.TestCase):
                 self.assertEqual(dispatch.call_count, 2)
                 self.assertIn("Error: lookup failed", output)
 
-    @patch("lib.proxmox_backup._ssh_run")
+    @patch("lib.proxmox.backup._ssh_run")
     def test_returns_backups_for_vmid(self, mock_run: MagicMock) -> None:
         mock_run.side_effect = [
             _ok(_STORAGE_JSON),
@@ -93,19 +93,19 @@ class TestListBackups(unittest.TestCase):
         self.assertEqual(backups[0].vmid, 100)
         self.assertEqual(backups[0].size, 1_073_741_824)
 
-    @patch("lib.proxmox_backup._ssh_run")
+    @patch("lib.proxmox.backup._ssh_run")
     def test_returns_empty_when_no_backup_storage(self, mock_run: MagicMock) -> None:
         mock_run.return_value = _ok("[]")
         backups = list_backups(_host(), 100)
         self.assertEqual(backups, [])
 
-    @patch("lib.proxmox_backup._ssh_run")
+    @patch("lib.proxmox.backup._ssh_run")
     def test_reports_pvesh_failure(self, mock_run: MagicMock) -> None:
         mock_run.return_value = _fail()
         with self.assertRaises(ProxmoxBackupError):
             list_backups(_host(), 100)
 
-    @patch("lib.proxmox_backup._ssh_run")
+    @patch("lib.proxmox.backup._ssh_run")
     def test_failed_pool_listing_does_not_return_partial_inventory(self, mock_run):
         pools = json.dumps([
             {"storage": name, "content": "backup", "active": 1}
@@ -115,7 +115,7 @@ class TestListBackups(unittest.TestCase):
         with self.assertRaisesRegex(ProxmoxBackupError, "NAS offline"):
             list_backups(_host(), 100)
 
-    @patch("lib.proxmox_backup._ssh_run")
+    @patch("lib.proxmox.backup._ssh_run")
     def test_invalid_inventory_is_reported(self, mock_run):
         for payload in ("", "null", "{}", "[null]", '[{"vmid":"invalid"}]'):
             with self.subTest(payload=payload):
@@ -123,13 +123,13 @@ class TestListBackups(unittest.TestCase):
                 with self.assertRaises(ProxmoxBackupError):
                     list_backups(_host(), 100)
 
-    @patch("lib.proxmox_backup._ssh_run")
+    @patch("lib.proxmox.backup._ssh_run")
     def test_filters_other_vmids(self, mock_run: MagicMock) -> None:
         mock_run.side_effect = [_ok(_STORAGE_JSON), _ok(_CONTENT_JSON)]
         backups = list_backups(_host(), 999)
         self.assertEqual(backups, [])
 
-    @patch("lib.proxmox_backup._ssh_run")
+    @patch("lib.proxmox.backup._ssh_run")
     def test_storage_states_are_validated_and_disabled_pools_skipped(self, mock_run):
         base = {"storage": "local", "content": "backup", "active": 1}
         for update in ({"active": "0"}, {"active": 2}, {"enabled": "false"}, {"enabled": None}):
@@ -154,14 +154,14 @@ class TestListBackups(unittest.TestCase):
 
 class TestCreateBackup(unittest.TestCase):
     def setUp(self) -> None:
-        self.inspect = self.enterContext(patch("lib.proxmox_backup._ssh_run"))
-        self.execute = self.enterContext(patch("lib.proxmox_backup.subprocess.run", side_effect=self.backup_command))
+        self.inspect = self.enterContext(patch("lib.proxmox.backup._ssh_run"))
+        self.execute = self.enterContext(patch("lib.proxmox.backup.subprocess.run", side_effect=self.backup_command))
         # Do not touch SSH trust/control-path state in these offline tests.
         self.ssh = self.enterContext(patch(
-            "lib.proxmox_backup._proxmox_ssh_command",
+            "lib.proxmox.backup._proxmox_ssh_command",
             side_effect=lambda address, user, opts, cmd: ["ssh", f"{user}@{address}", cmd],
         ))
-        self.enterContext(patch("lib.proxmox_backup._ssh_opts", return_value=[]))
+        self.enterContext(patch("lib.proxmox.backup._ssh_opts", return_value=[]))
         self.archive = {
             "volid": "local:backup/vzdump-qemu-100-2026_10_23-00_00_00.vma.zst",
             "vmid": 100, "size": 4096, "ctime": 1792713600,

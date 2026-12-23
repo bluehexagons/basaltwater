@@ -358,7 +358,7 @@ class TestAgentProfiles(unittest.TestCase):
                 patch("basaltwater.load_setup_command", return_value=None),
                 patch("lib.setup_common.find_proxmox_host", return_value=None),
                 patch("lib.setup_common.resolve_guest_ssh_key", return_value=str(key)),
-                patch("lib.proxmox_vm.provision_vm") as provision,
+                patch("lib.proxmox.vm.provision_vm") as provision,
                 patch("basaltwater.run_remote_setup", return_value=0),
                 redirect_stdout(StringIO()) as output,
             ):

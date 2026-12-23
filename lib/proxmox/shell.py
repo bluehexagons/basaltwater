@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Interactive command-line shell for managing Proxmox-hosted guests.
 
-Designed to feel like a small REPL on top of :mod:`lib.proxmox_manage` and
-:mod:`lib.proxmox_hosts`. The shell starts with no host selected; ``use``
+Designed to feel like a small REPL on top of :mod:`lib.proxmox.manage` and
+:mod:`lib.proxmox.hosts`. The shell starts with no host selected; ``use``
 chooses one from the workspace registry, then commands like ``ls``, ``status``,
 ``start``, ``stop``, ``destroy``, and ``health`` operate on it.
 
@@ -16,17 +16,17 @@ from dataclasses import dataclass, field
 from typing import Callable, Optional
 
 from lib.validation import validate_positive_integer
-from lib.proxmox_backup import (
+from lib.proxmox.backup import (
     DEFAULT_BACKUP_TIMEOUT, ProxmoxBackupError, create_backup, list_backups,
 )
-from lib.proxmox_format import format_bytes, format_check, format_time
-from lib.proxmox_guest import ProvisionError, probe_proxmox_cluster, probe_proxmox_host
-from lib.proxmox_migrate import (
+from lib.proxmox.format import format_bytes, format_check, format_time
+from lib.proxmox.guest import ProvisionError, probe_proxmox_cluster, probe_proxmox_host
+from lib.proxmox.migrate import (
     DEFAULT_MIGRATION_TIMEOUT, DEFAULT_SHUTDOWN_TIMEOUT, ProxmoxMigrateError, migrate_guest,
 )
-from lib.proxmox_storage import ProxmoxStorageError, delete_volume, list_orphaned_volumes
-from lib.proxmox_summary import ProxmoxSummaryError, format_node_summary, get_node_summary
-from lib.proxmox_hosts import (
+from lib.proxmox.storage import ProxmoxStorageError, delete_volume, list_orphaned_volumes
+from lib.proxmox.summary import ProxmoxSummaryError, format_node_summary, get_node_summary
+from lib.proxmox.hosts import (
     ProxmoxHost,
     add_proxmox_host,
     find_proxmox_host,
@@ -37,7 +37,7 @@ from lib.proxmox_hosts import (
 )
 
 
-from lib.proxmox_manage import (
+from lib.proxmox.manage import (
     ContainerInfo,
     HealthReport,
     ProxmoxManageError,
@@ -488,7 +488,7 @@ class ProxmoxShell(CommandDispatcher):
     def _cmd_status(self, args: list[str]) -> None:
         host = self._require_host()
         vmid = self._parse_vmid(args, "status")
-        from lib.proxmox_manage import get_container_status
+        from lib.proxmox.manage import get_container_status
         status = get_container_status(host, vmid)
         self._output(f"  VMID {vmid}: {status}")
 

@@ -14,7 +14,7 @@ from unittest.mock import patch
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '../..'))
 
 from common.service_tools import auto_update_apt
-from lib.proxmox_preflight import check_proxmox_upgrade_candidate
+from lib.proxmox.preflight import check_proxmox_upgrade_candidate
 
 
 def setUpModule() -> None:
@@ -230,7 +230,7 @@ class TestProxmoxUpdateGates(unittest.TestCase):
     def test_point_release_candidate_allows_scheduled_upgrade(self) -> None:
         self.candidate.side_effect = check_proxmox_upgrade_candidate
         self.health.return_value = SimpleNamespace(warnings=[])
-        with patch("lib.proxmox_preflight.run", return_value=subprocess.CompletedProcess(
+        with patch("lib.proxmox.preflight.run", return_value=subprocess.CompletedProcess(
             [], 0, "pve-manager:\n  Installed: 9.3.1\n  Candidate: 9.3.1\n", "",
         )):
             self.assertEqual(auto_update_apt.main(), 0)
@@ -241,7 +241,7 @@ class TestProxmoxUpdateGates(unittest.TestCase):
     def test_major_release_candidate_stops_scheduled_upgrade(self) -> None:
         self.candidate.side_effect = check_proxmox_upgrade_candidate
         self.health.return_value = SimpleNamespace(warnings=[])
-        with patch("lib.proxmox_preflight.run", return_value=subprocess.CompletedProcess(
+        with patch("lib.proxmox.preflight.run", return_value=subprocess.CompletedProcess(
             [], 0, "pve-manager:\n  Candidate: 10.0.1\n", "",
         )):
             self.assertEqual(auto_update_apt.main(), 1)
@@ -252,7 +252,7 @@ class TestProxmoxUpdateGates(unittest.TestCase):
     def test_stale_manager_after_apt_success_is_not_reported_as_success(self) -> None:
         self.candidate.side_effect = check_proxmox_upgrade_candidate
         self.health.return_value = SimpleNamespace(warnings=[])
-        with patch("lib.proxmox_preflight.run", return_value=subprocess.CompletedProcess(
+        with patch("lib.proxmox.preflight.run", return_value=subprocess.CompletedProcess(
             [], 0, "pve-manager:\n  Installed: 9.2.1\n  Candidate: 9.3.1\n", "",
         )):
             self.assertEqual(auto_update_apt.main(), 1)

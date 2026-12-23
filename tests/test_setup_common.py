@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
 import basaltwater
 from lib.config import SetupConfig
-from lib.proxmox_hosts import ProxmoxHost, ProxmoxHostFacts, add_proxmox_host
+from lib.proxmox.hosts import ProxmoxHost, ProxmoxHostFacts, add_proxmox_host
 
 
 def _make_config(**kwargs) -> SetupConfig:
@@ -87,8 +87,8 @@ class SetupCommandCase(unittest.TestCase):
             self.enterContext(patch.object(basaltwater, name))
         self.save = self.enterContext(patch.object(basaltwater, "save_setup_command"))
         self.remote = self.enterContext(patch.object(basaltwater, "run_remote_setup", return_value=0))
-        self.provision_vm = self.enterContext(patch("lib.proxmox_vm.provision_vm"))
-        self.provision_container = self.enterContext(patch("lib.proxmox_node.provision_container"))
+        self.provision_vm = self.enterContext(patch("lib.proxmox.vm.provision_vm"))
+        self.provision_container = self.enterContext(patch("lib.proxmox.node.provision_container"))
         self.output = self.enterContext(patch("sys.stdout", new_callable=io.StringIO))
 
     def run_setup(self, *arguments):
@@ -945,7 +945,7 @@ class TestHostedProvisioningDispatch(SetupCommandCase):
         self.assertEqual(self.remote.call_args.args[0].host, "10.0.0.50")
 
     def test_hosted_vm_refuses_data_disk_adoption_when_vm_exists(self):
-        from lib.proxmox_vm import VMAlreadyExists
+        from lib.proxmox.vm import VMAlreadyExists
 
         self.provision_vm.side_effect = VMAlreadyExists()
         self.assertEqual(self.run_hosted(

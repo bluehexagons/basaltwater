@@ -10,8 +10,8 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from lib.cache import get_proxmox_setup_ssh_identity, update_proxmox_setup_ssh_identity
-from lib.proxmox_hosts import ProxmoxHost, update_proxmox_host_ssh_identity
-from lib.proxmox_preflight import SUPPORTED_PVE_MAJOR
+from lib.proxmox.hosts import ProxmoxHost, update_proxmox_host_ssh_identity
+from lib.proxmox.preflight import SUPPORTED_PVE_MAJOR
 from lib.remote_utils import CommandTimeoutError, run
 from lib.ssh_utils import build_ssh_command, get_ssh_control_path, ssh_process_timeout
 from lib.validation import validate_filesystem_path, validate_network_ip, validate_no_control_characters

@@ -1,4 +1,4 @@
-"""Tests for lib/proxmox_vm.py: parsers, image staging and reuse of existing VMs."""
+"""Tests for lib/proxmox/vm.py: parsers, image staging and reuse of existing VMs."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
-from lib.proxmox_vm import (
+from lib.proxmox.vm import (
     _ResolvedImage,
     ProvisionError,
     _create_vm,
@@ -75,7 +75,7 @@ class TestImageStorage(unittest.TestCase):
             "debian-13-genericcloud.img",
         )
 
-    @patch("lib.proxmox_vm._resolve_storage_pool")
+    @patch("lib.proxmox.vm._resolve_storage_pool")
     def test_image_storage_prefers_import_content(self, mock_resolve):
         mock_resolve.return_value = "fast-files"
 
@@ -94,7 +94,7 @@ class TestImageStorage(unittest.TestCase):
             strict_content=True,
         )
 
-    @patch("lib.proxmox_vm._resolve_storage_pool")
+    @patch("lib.proxmox.vm._resolve_storage_pool")
     def test_image_storage_falls_back_to_iso_content(self, mock_resolve):
         mock_resolve.side_effect = [
             ProvisionError("import unavailable"),
@@ -147,7 +147,7 @@ class TestImageStorage(unittest.TestCase):
 
         self.assertEqual(path, "/var/lib/vz/template/iso/debian.img")
 
-    @patch("lib.proxmox_vm._ssh_run")
+    @patch("lib.proxmox.vm._ssh_run")
     def test_download_resolves_iso_with_compatible_volume_name(self, mock_run):
         mock_run.side_effect = [
             MagicMock(
@@ -185,7 +185,7 @@ class TestImageStorage(unittest.TestCase):
         self.assertIn("debian.img.part", download_command)
         self.assertEqual(mock_run.call_args_list[2].kwargs["timeout"], 1800)
 
-    @patch("lib.proxmox_vm._ssh_run")
+    @patch("lib.proxmox.vm._ssh_run")
     def test_download_verifies_image_while_holding_remote_lock(self, mock_run):
         mock_run.side_effect = [
             MagicMock(
@@ -221,7 +221,7 @@ class TestImageStorage(unittest.TestCase):
         self.assertIn("sha512sum -c -", fetch_script)
         self.assertEqual(mock_run.call_count, 3)
 
-    @patch("lib.proxmox_vm._ssh_run")
+    @patch("lib.proxmox.vm._ssh_run")
     def test_missing_or_invalid_digest_fails_before_staging_or_cache_lookup(self, run):
         for digest in (None, "", "z" * 128, "a" * 127):
             with self.subTest(digest=digest), self.assertRaisesRegex(ProvisionError, "SHA-512"):
@@ -231,7 +231,7 @@ class TestImageStorage(unittest.TestCase):
                 )
         run.assert_not_called()
 
-    @patch("lib.proxmox_vm._ssh_run")
+    @patch("lib.proxmox.vm._ssh_run")
     def test_failed_checksum_prevents_image_handoff(self, run):
         run.side_effect = [
             subprocess.CompletedProcess([], 0, "/images/test.qcow2\n", ""),
@@ -246,8 +246,8 @@ class TestImageStorage(unittest.TestCase):
 
 
 class TestGuestAgentWait(unittest.TestCase):
-    @patch("lib.proxmox_vm.time.sleep")
-    @patch("lib.proxmox_vm._ssh_run")
+    @patch("lib.proxmox.vm.time.sleep")
+    @patch("lib.proxmox.vm._ssh_run")
     def test_wait_suppresses_expected_retry_warnings(self, mock_run, mock_sleep):
         mock_run.side_effect = [
             MagicMock(returncode=1, stdout="", stderr="not running"),
@@ -386,7 +386,7 @@ class TestRenderUserData(unittest.TestCase):
 
 
 class TestUserDataUpload(unittest.TestCase):
-    @patch("lib.proxmox_vm._ssh_run")
+    @patch("lib.proxmox.vm._ssh_run")
     def test_upload_reuses_proxmox_ssh_connection(self, mock_run):
         mock_run.side_effect = [
             MagicMock(
@@ -398,7 +398,7 @@ class TestUserDataUpload(unittest.TestCase):
             MagicMock(returncode=0, stdout="", stderr=""),
         ]
 
-        with patch("lib.proxmox_vm.secrets.token_hex", return_value="run123"):
+        with patch("lib.proxmox.vm.secrets.token_hex", return_value="run123"):
             path = _upload_user_data(
                 "#cloud-config\nhostname: __HOSTNAME__\n",
                 "vm-01",
@@ -456,7 +456,7 @@ class TestVMHardwareProfile(unittest.TestCase):
             VMDiskHardware("archive", False, False),
         )
 
-    @patch("lib.proxmox_vm._ssh_run")
+    @patch("lib.proxmox.vm._ssh_run")
     def test_graphical_vm_uses_virtio_gpu_and_disk_iothread(self, mock_run):
         mock_run.side_effect = [
             *[MagicMock(returncode=0, stdout="", stderr="") for _ in range(2)],
@@ -510,8 +510,8 @@ class TestVMHardwareProfile(unittest.TestCase):
         )
         self.assertNotIn("ssd=1", commands[1])
 
-    @patch("lib.proxmox_vm.resize_vm_disk")
-    @patch("lib.proxmox_vm._ssh_run")
+    @patch("lib.proxmox.vm.resize_vm_disk")
+    @patch("lib.proxmox.vm._ssh_run")
     def test_image_import_attaches_native_volume_without_assuming_its_name(self, mock_run, _resize):
         mock_run.return_value = MagicMock(returncode=0, stdout="", stderr="")
         for root_pool in ("local-lvm", "file-store"):
@@ -540,7 +540,7 @@ class TestVMHardwareProfile(unittest.TestCase):
                     self.assertNotIn("vm-101-disk-0", commands[1])
                     self.assertNotIn("format=", commands[1])
 
-    @patch("lib.proxmox_vm._ssh_run")
+    @patch("lib.proxmox.vm._ssh_run")
     def test_invalid_image_source_is_rejected_before_vm_creation(self, mock_run):
         for image_path, storage_ref in (
             (None, None),
@@ -562,7 +562,7 @@ class TestVMHardwareProfile(unittest.TestCase):
                     )
         mock_run.assert_not_called()
 
-    @patch("lib.proxmox_vm._ssh_run")
+    @patch("lib.proxmox.vm._ssh_run")
     def test_partial_vm_is_destroyed_when_import_fails(self, mock_run):
         mock_run.side_effect = [
             MagicMock(returncode=0, stdout="", stderr=""),
@@ -602,7 +602,7 @@ class TestVMHardwareProfile(unittest.TestCase):
 
 
 class TestVMCleanup(unittest.TestCase):
-    @patch("lib.proxmox_vm._ssh_run")
+    @patch("lib.proxmox.vm._ssh_run")
     def test_cleanup_reports_failed_stop_or_destroy(self, mock_run):
         mock_run.side_effect = [
             MagicMock(returncode=1, stdout="", stderr="stop failed"),
@@ -616,7 +616,7 @@ class TestVMCleanup(unittest.TestCase):
         self.assertIn("stop failed", output)
         self.assertIn("destroy failed", output)
 
-    @patch("lib.proxmox_vm._ssh_run")
+    @patch("lib.proxmox.vm._ssh_run")
     def test_successful_destruction_confirms_removal_even_if_stop_failed(self, mock_run):
         mock_run.side_effect = [
             MagicMock(returncode=1, stdout="", stderr="already stopped"),
@@ -624,7 +624,7 @@ class TestVMCleanup(unittest.TestCase):
         ]
         self.assertTrue(_destroy_vm_best_effort(101, "10.0.0.10", "root", []))
 
-    @patch("lib.proxmox_vm._ssh_run")
+    @patch("lib.proxmox.vm._ssh_run")
     def test_resize_failure_destroys_partial_vm(self, mock_run):
         mock_run.side_effect = [
             MagicMock(returncode=0, stdout="", stderr=""),
@@ -664,7 +664,7 @@ class TestVMCleanup(unittest.TestCase):
         ])
         self.assertNotIn("qm start 101", commands)
 
-    @patch("lib.proxmox_vm._ssh_run")
+    @patch("lib.proxmox.vm._ssh_run")
     def test_uncertain_resize_preserves_partial_vm_without_starting_or_replaying(self, mock_run):
         failures = [
             [subprocess.TimeoutExpired("ssh", 3660)],
@@ -710,7 +710,7 @@ class TestVMCleanup(unittest.TestCase):
 
 
 class TestCloudInitBootstrap(unittest.TestCase):
-    @patch("lib.proxmox_vm._ssh_run")
+    @patch("lib.proxmox.vm._ssh_run")
     def test_requires_completed_successful_guest_command(self, mock_run):
         for result in (
             MagicMock(returncode=0, stdout='{"exited": 1, "exitcode": 0}', stderr=""),
@@ -733,7 +733,7 @@ class TestCloudInitBootstrap(unittest.TestCase):
         self.assertIn("manual_cache_clean: true", command)
         self.assertGreater(mock_run.call_args.kwargs["timeout"], 190)
 
-    @patch("lib.proxmox_vm._ssh_run")
+    @patch("lib.proxmox.vm._ssh_run")
     def test_reports_cloud_init_failure_reason_before_guest_cleanup(self, mock_run):
         mock_run.return_value = MagicMock(
             returncode=0,
@@ -771,17 +771,17 @@ class TestCloudInitBootstrap(unittest.TestCase):
             "_wait_for_guest_ssh": None,
         }
         for name, value in defaults.items():
-            self.enterContext(patch(f"lib.proxmox_vm.{name}", return_value=value))
+            self.enterContext(patch(f"lib.proxmox.vm.{name}", return_value=value))
         self.enterContext(patch(
-            "lib.proxmox_vm.remote_proxmox_locks",
+            "lib.proxmox.vm.remote_proxmox_locks",
             side_effect=lambda *a, **kw: nullcontext(),
         ))
         self.events = []
         self.enterContext(patch(
-            "lib.proxmox_vm.enroll_provisioned_guest_host_keys",
+            "lib.proxmox.vm.enroll_provisioned_guest_host_keys",
             side_effect=lambda *a, **kw: self.events.append(f"enroll {kw['tool']} {kw['vmid']}"),
         ))
-        self.enterContext(patch("lib.proxmox_vm._ssh_run", side_effect=self._run))
+        self.enterContext(patch("lib.proxmox.vm._ssh_run", side_effect=self._run))
         self.failed_command = ""
         self.config = SetupConfig(
             host="10.0.0.50", static_ipv4="10.0.0.50/24", username="agent",
@@ -802,8 +802,8 @@ class TestCloudInitBootstrap(unittest.TestCase):
             stderr="injected failure" if failed else "",
         )
 
-    @patch("lib.proxmox_vm._report_memory_capacity", return_value=False)
-    @patch("lib.proxmox_vm._upload_user_data")
+    @patch("lib.proxmox.vm._report_memory_capacity", return_value=False)
+    @patch("lib.proxmox.vm._upload_user_data")
     def test_memory_refusal_does_not_upload_cloud_init(self, upload, _capacity):
         with self.assertRaisesRegex(ProvisionError, "memory floor would exceed"):
             _provision_vm_locked(self.config)
@@ -833,7 +833,7 @@ class TestCloudInitBootstrap(unittest.TestCase):
         self.assertFalse(any(command.startswith("rm ") for command in self.events))
 
     def test_failed_destruction_preserves_potentially_referenced_snippet(self):
-        with patch("lib.proxmox_vm._wait_for_guest_ssh", side_effect=ProvisionError("timeout")):
+        with patch("lib.proxmox.vm._wait_for_guest_ssh", side_effect=ProvisionError("timeout")):
             self.failed_command = "qm destroy"
             with self.assertRaisesRegex(ProvisionError, "timeout"):
                 _provision_vm_locked(self.config)
@@ -842,7 +842,7 @@ class TestCloudInitBootstrap(unittest.TestCase):
         ])
 
     def test_uncertain_preboot_creation_preserves_snippet_and_does_not_retry(self):
-        with patch("lib.proxmox_vm._create_vm", side_effect=ProvisionError(
+        with patch("lib.proxmox.vm._create_vm", side_effect=ProvisionError(
             "qm resize 101 scsi0 12G completion is uncertain: file already exists"
         )) as create:
             with self.assertRaisesRegex(ProvisionError, "completion is uncertain"):
@@ -852,7 +852,7 @@ class TestCloudInitBootstrap(unittest.TestCase):
 
 
 class TestVMDataDisks(unittest.TestCase):
-    @patch("lib.proxmox_vm._ssh_run")
+    @patch("lib.proxmox.vm._ssh_run")
     def test_attaches_and_verifies_stable_disk_identity(self, mock_run):
         mock_run.side_effect = [
             MagicMock(returncode=0, stdout="", stderr=""),
@@ -916,7 +916,7 @@ class TestVMDataDisks(unittest.TestCase):
             commands.index("qm config 101"),
         )
 
-    @patch("lib.proxmox_vm._ssh_run")
+    @patch("lib.proxmox.vm._ssh_run")
     def test_attach_failure_destroys_partial_vm(self, mock_run):
         mock_run.side_effect = [
             MagicMock(returncode=0, stdout="", stderr=""),
@@ -961,7 +961,7 @@ class TestVMDataDisks(unittest.TestCase):
             ],
         )
 
-    @patch("lib.proxmox_vm._ssh_run")
+    @patch("lib.proxmox.vm._ssh_run")
     def test_capacity_preflight_groups_disks_by_pool(self, mock_run):
         mock_run.return_value = MagicMock(
             returncode=0,
@@ -984,7 +984,7 @@ class TestVMDataDisks(unittest.TestCase):
 
         mock_run.assert_called_once()
 
-    @patch("lib.proxmox_vm._ssh_run")
+    @patch("lib.proxmox.vm._ssh_run")
     def test_capacity_preflight_refuses_insufficient_space(self, mock_run):
         mock_run.return_value = MagicMock(
             returncode=0,
@@ -1008,7 +1008,7 @@ class TestVMDataDisks(unittest.TestCase):
 
 
 class TestReuseExistingVM(unittest.TestCase):
-    @patch("lib.proxmox_vm._ssh_run")
+    @patch("lib.proxmox.vm._ssh_run")
     def test_finds_match(self, mock_run):
         # First call: qm list. Second call: qm config 100 (no match).
         # Third call: qm config 101 (match).
@@ -1021,7 +1021,7 @@ class TestReuseExistingVM(unittest.TestCase):
         ]
         self.assertEqual(_reconcile_existing_vm("10.0.0.1", "10.0.0.50", None, "root", []), 101)
 
-    @patch("lib.proxmox_vm._ssh_run")
+    @patch("lib.proxmox.vm._ssh_run")
     def test_no_match(self, mock_run):
         mock_run.side_effect = [
             MagicMock(returncode=0, stdout="VMID NAME STATUS\n100 a running\n"),
@@ -1029,7 +1029,7 @@ class TestReuseExistingVM(unittest.TestCase):
         ]
         self.assertIsNone(_reconcile_existing_vm("10.0.0.1", "10.0.0.50", None, "root", []))
 
-    @patch("lib.proxmox_vm._ssh_run")
+    @patch("lib.proxmox.vm._ssh_run")
     def test_vm_list_failure_is_not_treated_as_no_match(self, mock_run):
         mock_run.return_value = MagicMock(
             returncode=255,
@@ -1040,7 +1040,7 @@ class TestReuseExistingVM(unittest.TestCase):
         with self.assertRaisesRegex(ProvisionError, "Failed to query VMs"):
             _reconcile_existing_vm("10.0.0.1", "10.0.0.50", None, "root", [])
 
-    @patch("lib.proxmox_vm._ssh_run")
+    @patch("lib.proxmox.vm._ssh_run")
     def test_unreachable_match_is_not_silently_reused(self, mock_run):
         mock_run.side_effect = [
             MagicMock(returncode=0, stdout="VMID NAME STATUS\n101 b running\n"),
@@ -1051,7 +1051,7 @@ class TestReuseExistingVM(unittest.TestCase):
         with self.assertRaisesRegex(ProvisionError, "not reachable"):
             _reconcile_existing_vm("10.0.0.1", "10.0.0.50", None, "root", [])
 
-    @patch("lib.proxmox_vm._ssh_run")
+    @patch("lib.proxmox.vm._ssh_run")
     def test_existing_target_is_renamed_and_verified(self, mock_run):
         mock_run.side_effect = [
             MagicMock(returncode=0, stdout="VMID NAME STATUS\n112 agent-min-1 running\n"),
@@ -1079,7 +1079,7 @@ class TestReuseExistingVM(unittest.TestCase):
         )
         self.assertEqual(mock_run.call_args_list[5].args[3], "qm config 112")
 
-    @patch("lib.proxmox_vm._ssh_run")
+    @patch("lib.proxmox.vm._ssh_run")
     def test_existing_target_cores_are_reconciled_and_verified(self, mock_run):
         mock_run.side_effect = [
             MagicMock(returncode=0, stdout="VMID NAME STATUS\n112 agent-2 running\n"),
@@ -1124,7 +1124,7 @@ class TestReuseExistingVM(unittest.TestCase):
         self.assertIn("from 2 to 3 cores", output)
         self.assertIn("restart it", output)
 
-    @patch("lib.proxmox_vm._ssh_run")
+    @patch("lib.proxmox.vm._ssh_run")
     def test_existing_target_matching_cores_are_not_rewritten(self, mock_run):
         mock_run.side_effect = [
             MagicMock(returncode=0, stdout="VMID NAME STATUS\n112 agent-2 running\n"),
@@ -1153,7 +1153,7 @@ class TestReuseExistingVM(unittest.TestCase):
 
         self.assertEqual(len(mock_run.call_args_list), 4)
 
-    @patch("lib.proxmox_vm._ssh_run")
+    @patch("lib.proxmox.vm._ssh_run")
     def test_existing_target_rejects_unverified_core_update(self, mock_run):
         mock_run.side_effect = [
             MagicMock(returncode=0, stdout="VMID NAME STATUS\n112 agent-2 running\n"),
@@ -1188,7 +1188,7 @@ class TestReuseExistingVM(unittest.TestCase):
                 desired_cores=3,
             )
 
-    @patch("lib.proxmox_vm._ssh_run")
+    @patch("lib.proxmox.vm._ssh_run")
     def test_duplicate_desired_name_stops_before_creation(self, mock_run):
         mock_run.side_effect = [
             MagicMock(returncode=0, stdout="VMID NAME STATUS\n112 agent-min-1 running\n"),
@@ -1203,7 +1203,7 @@ class TestReuseExistingVM(unittest.TestCase):
                 "10.0.0.1", "10.0.0.50", "agent-min-1", "root", []
             )
 
-    @patch("lib.proxmox_vm._ssh_run")
+    @patch("lib.proxmox.vm._ssh_run")
     def test_rename_refuses_name_owned_by_another_vm(self, mock_run):
         mock_run.side_effect = [
             MagicMock(
@@ -1229,7 +1229,7 @@ class TestReuseExistingVM(unittest.TestCase):
                 "10.0.0.1", "10.0.0.50", "agent-min-2", "root", []
             )
 
-    @patch("lib.proxmox_vm._ssh_run")
+    @patch("lib.proxmox.vm._ssh_run")
     def test_duplicate_target_ip_is_ambiguous(self, mock_run):
         mock_run.side_effect = [
             MagicMock(

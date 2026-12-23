@@ -6,7 +6,7 @@ import errno
 import os
 
 from lib.atomic_io import write_text_atomic
-from lib.proxmox_panel import SNAPSHOT, SNAPSHOT_DIR
+from lib.proxmox.panel import SNAPSHOT, SNAPSHOT_DIR
 from lib.remote_utils import is_service_active, run
 from lib.setup_directories import check_directory_path, directory_fd
 from lib.unit_transaction import UnitOwnership, remove_units, replace_units, snapshot_unit_file

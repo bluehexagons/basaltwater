@@ -8,9 +8,9 @@ import subprocess
 from dataclasses import dataclass, field
 
 from lib.command_results import command_error
-from lib.proxmox_format import format_bytes
-from lib.proxmox_guest import _ssh_opts, _ssh_run
-from lib.proxmox_hosts import ProxmoxHost
+from lib.proxmox.format import format_bytes
+from lib.proxmox.guest import _ssh_opts, _ssh_run
+from lib.proxmox.hosts import ProxmoxHost
 from lib.validators import validate_host
 
 
@@ -153,7 +153,7 @@ def _parse_node_cpu(stdout: str, node_name: str) -> float:
 
 def get_node_summary(host: ProxmoxHost) -> NodeSummary:
     """Fetch CPU, memory, storage, and guest counts for a Proxmox node."""
-    from lib.proxmox_manage import _parse_pct_list, _parse_qm_list
+    from lib.proxmox.manage import _parse_pct_list, _parse_qm_list
 
     status = _read(
         host,

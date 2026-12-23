@@ -16,11 +16,11 @@ from lib.network_inventory import (
     find_network_profile,
     validate_network_host,
 )
-from lib.proxmox_hosts import ProxmoxHost, load_proxmox_hosts
+from lib.proxmox.hosts import ProxmoxHost, load_proxmox_hosts
 from lib.validation import (
     validate_network_cidr, validate_network_ip, validate_network_name, validate_network_vlan_id,
 )
-from lib.proxmox_manage import (
+from lib.proxmox.manage import (
     ContainerInfo,
     ProxmoxManageError,
     get_container_config,

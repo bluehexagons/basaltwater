@@ -1,4 +1,4 @@
-"""Tests for lib/proxmox_summary.py."""
+"""Tests for lib/proxmox/summary.py."""
 
 from __future__ import annotations
 
@@ -11,9 +11,9 @@ from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from lib.proxmox_format import format_bytes
-from lib.proxmox_hosts import ProxmoxHost
-from lib.proxmox_summary import (
+from lib.proxmox.format import format_bytes
+from lib.proxmox.hosts import ProxmoxHost
+from lib.proxmox.summary import (
     NodeSummary,
     ProxmoxSummaryError,
     _bar,
@@ -55,7 +55,7 @@ _QM_LIST = "VMID NAME STATUS\n200 myvm running\n"
 
 
 class TestGetNodeSummary(unittest.TestCase):
-    @patch("lib.proxmox_summary._ssh_run")
+    @patch("lib.proxmox.summary._ssh_run")
     def test_parses_summary_fields(self, mock_run: MagicMock) -> None:
         mock_run.side_effect = [
             _ok(_STATUS_OUTPUT),
@@ -74,31 +74,31 @@ class TestGetNodeSummary(unittest.TestCase):
         self.assertIn("/cluster/resources --type node", mock_run.call_args_list[1].args[3])
         self.assertTrue(all(call.kwargs["quiet"] for call in mock_run.call_args_list))
 
-    @patch("lib.proxmox_summary._ssh_run")
+    @patch("lib.proxmox.summary._ssh_run")
     def test_load_avg_parsed(self, mock_run: MagicMock) -> None:
         mock_run.side_effect = [_ok(_STATUS_OUTPUT), _ok(_RESOURCES_OUTPUT), _ok(), _ok()]
         summary = get_node_summary(_host())
         self.assertEqual(summary.load_avg, [0.50, 0.40, 0.30])
 
-    @patch("lib.proxmox_summary._ssh_run")
+    @patch("lib.proxmox.summary._ssh_run")
     def test_raises_on_pvesh_failure(self, mock_run: MagicMock) -> None:
         mock_run.return_value = _fail()
         with self.assertRaises(ProxmoxSummaryError):
             get_node_summary(_host())
 
-    @patch("lib.proxmox_summary._ssh_run")
+    @patch("lib.proxmox.summary._ssh_run")
     def test_raises_on_invalid_json(self, mock_run: MagicMock) -> None:
         mock_run.return_value = _ok("pve1\nnot json")
         with self.assertRaises(ProxmoxSummaryError):
             get_node_summary(_host())
 
-    @patch("lib.proxmox_summary._ssh_run")
+    @patch("lib.proxmox.summary._ssh_run")
     def test_uptime_parsed(self, mock_run: MagicMock) -> None:
         mock_run.side_effect = [_ok(_STATUS_OUTPUT), _ok(_RESOURCES_OUTPUT), _ok(), _ok()]
         summary = get_node_summary(_host())
         self.assertEqual(summary.uptime_seconds, 3661)
 
-    @patch("lib.proxmox_summary._ssh_run")
+    @patch("lib.proxmox.summary._ssh_run")
     def test_rejects_missing_or_invalid_capacity(self, mock_run: MagicMock) -> None:
         for status, field in (
             ([], "must be an object"),
@@ -114,7 +114,7 @@ class TestGetNodeSummary(unittest.TestCase):
                     get_node_summary(_host())
                 mock_run.assert_called_once()
 
-    @patch("lib.proxmox_summary._ssh_run")
+    @patch("lib.proxmox.summary._ssh_run")
     def test_requires_usable_cpu_from_the_local_node(self, mock_run: MagicMock) -> None:
         for local_rows in (
             [],
@@ -130,13 +130,13 @@ class TestGetNodeSummary(unittest.TestCase):
                 with self.assertRaisesRegex(ProxmoxSummaryError, "local node"):
                     get_node_summary(_host())
 
-    @patch("lib.proxmox_summary._ssh_run")
+    @patch("lib.proxmox.summary._ssh_run")
     def test_reports_timeout_as_summary_error(self, mock_run: MagicMock) -> None:
         mock_run.side_effect = subprocess.TimeoutExpired("ssh", 120)
         with self.assertRaisesRegex(ProxmoxSummaryError, "Timed out reading node status"):
             get_node_summary(_host())
 
-    @patch("lib.proxmox_summary._ssh_run")
+    @patch("lib.proxmox.summary._ssh_run")
     def test_reports_guest_inventory_failure(self, mock_run: MagicMock) -> None:
         mock_run.side_effect = [_ok(_STATUS_OUTPUT), _ok(_RESOURCES_OUTPUT), _ok(), _fail()]
         with self.assertRaisesRegex(ProxmoxSummaryError, "VM inventory"):

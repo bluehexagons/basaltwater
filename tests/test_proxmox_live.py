@@ -1,7 +1,7 @@
 """Live, end-to-end Proxmox guest test.
 
 This test provisions a real Proxmox guest, exercises the management helpers in
-``lib/proxmox_manage.py`` against it (status, list, start, stop, health), and
+``lib/proxmox/manage.py`` against it (status, list, start, stop, health), and
 then destroys it. The VM path is the primary workflow; LXC remains available as
 an explicit compatibility mode. The test is gated behind the ``live_proxmox``
 expensive-test category so it never runs in the default suite.
@@ -57,10 +57,10 @@ from uuid import uuid4
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
 from lib.config import SetupConfig
-from lib.proxmox_guest import _ssh_opts, _wait_for_guest_ssh, resolve_guest_ssh_key
-from lib.proxmox_vm import provision_vm
-from lib.proxmox_hosts import ProxmoxHost
-from lib.proxmox_manage import (
+from lib.proxmox.guest import _ssh_opts, _wait_for_guest_ssh, resolve_guest_ssh_key
+from lib.proxmox.vm import provision_vm
+from lib.proxmox.hosts import ProxmoxHost
+from lib.proxmox.manage import (
     ContainerInfo,
     _run_on_host,
     destroy_container,

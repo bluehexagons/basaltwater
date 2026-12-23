@@ -8,7 +8,7 @@ from unittest.mock import MagicMock, patch
 
 import basaltwater
 from lib.config import SetupConfig
-from lib.proxmox_vm import (
+from lib.proxmox.vm import (
     ProvisionError,
     VMAlreadyExists,
     _disk_hardware_update_verified,
@@ -72,9 +72,9 @@ class TestExistingVMMemoryReconciliation(unittest.TestCase):
             )
         )
 
-    @patch("lib.proxmox_vm._enforce_memory_floor")
-    @patch("lib.proxmox_vm._report_memory_capacity", return_value=True)
-    @patch("lib.proxmox_vm._ssh_run")
+    @patch("lib.proxmox.vm._enforce_memory_floor")
+    @patch("lib.proxmox.vm._report_memory_capacity", return_value=True)
+    @patch("lib.proxmox.vm._ssh_run")
     def test_memory_balloon_and_shares_are_applied_and_verified(
         self,
         mock_run,
@@ -130,9 +130,9 @@ class TestExistingVMMemoryReconciliation(unittest.TestCase):
         )
         mock_enforce.assert_called_once_with(True, False)
 
-    @patch("lib.proxmox_vm._enforce_memory_floor")
-    @patch("lib.proxmox_vm._report_memory_capacity", return_value=False)
-    @patch("lib.proxmox_vm._ssh_run")
+    @patch("lib.proxmox.vm._enforce_memory_floor")
+    @patch("lib.proxmox.vm._report_memory_capacity", return_value=False)
+    @patch("lib.proxmox.vm._ssh_run")
     def test_memory_floor_policy_runs_before_provider_mutation(
         self,
         mock_run,
@@ -166,10 +166,10 @@ class TestExistingVMMemoryReconciliation(unittest.TestCase):
 
         self.assertEqual(len(mock_run.call_args_list), 4)
 
-    @patch("lib.proxmox_vm._preflight_data_disk_capacity")
-    @patch("lib.proxmox_vm._enforce_memory_floor")
-    @patch("lib.proxmox_vm._report_memory_capacity", return_value=False)
-    @patch("lib.proxmox_vm._ssh_run")
+    @patch("lib.proxmox.vm._preflight_data_disk_capacity")
+    @patch("lib.proxmox.vm._enforce_memory_floor")
+    @patch("lib.proxmox.vm._report_memory_capacity", return_value=False)
+    @patch("lib.proxmox.vm._ssh_run")
     def test_memory_floor_policy_precedes_additive_disk_attachment(
         self,
         mock_run,
@@ -218,7 +218,7 @@ class TestExistingVMMemoryReconciliation(unittest.TestCase):
             any(call.args[3].startswith("qm set") for call in mock_run.call_args_list)
         )
 
-    @patch("lib.proxmox_vm._ssh_run")
+    @patch("lib.proxmox.vm._ssh_run")
     def test_failed_capacity_probe_blocks_rerun_before_any_provider_mutation(
         self, command,
     ) -> None:
@@ -264,7 +264,7 @@ class TestExistingVMMemoryReconciliation(unittest.TestCase):
             ],
         )
 
-    @patch("lib.proxmox_vm._ssh_run")
+    @patch("lib.proxmox.vm._ssh_run")
     def test_cpu_and_disk_hints_are_reconciled_and_verified(self, mock_run) -> None:
         mock_run.side_effect = [
             MagicMock(returncode=0, stdout="VMID NAME STATUS\n112 agent-2 running\n"),
@@ -327,8 +327,8 @@ class TestExistingVMMemoryReconciliation(unittest.TestCase):
         )
         self.assertFalse(any("--scsi2" in command for command in commands))
 
-    @patch("lib.proxmox_vm._preflight_data_disk_capacity")
-    @patch("lib.proxmox_vm._ssh_run")
+    @patch("lib.proxmox.vm._preflight_data_disk_capacity")
+    @patch("lib.proxmox.vm._ssh_run")
     def test_authorized_data_disk_is_attached_at_first_free_slot(
         self,
         mock_run,
@@ -402,8 +402,8 @@ class TestExistingVMMemoryReconciliation(unittest.TestCase):
             "bulk-lvm:512,iothread=1,serial=bw-syncthing-data",
         )
 
-    @patch("lib.proxmox_vm._preflight_data_disk_capacity")
-    @patch("lib.proxmox_vm._ssh_run")
+    @patch("lib.proxmox.vm._preflight_data_disk_capacity")
+    @patch("lib.proxmox.vm._ssh_run")
     def test_multiple_attachments_require_all_scsi_slots_before_mutation(
         self,
         mock_run,
@@ -456,7 +456,7 @@ class TestExistingVMMemoryReconciliation(unittest.TestCase):
             any(call.args[3].startswith("qm set") for call in mock_run.call_args_list)
         )
 
-    @patch("lib.proxmox_vm._ssh_run")
+    @patch("lib.proxmox.vm._ssh_run")
     def test_authorized_attachment_does_not_replace_a_missing_saved_disk(
         self,
         mock_run,
@@ -514,8 +514,8 @@ class TestExistingVMMemoryReconciliation(unittest.TestCase):
             any(call.args[3].startswith("qm set") for call in mock_run.call_args_list)
         )
 
-    @patch("lib.proxmox_vm._preflight_data_disk_capacity")
-    @patch("lib.proxmox_vm._ssh_run")
+    @patch("lib.proxmox.vm._preflight_data_disk_capacity")
+    @patch("lib.proxmox.vm._ssh_run")
     def test_authorized_disk_attachment_is_idempotent(
         self,
         mock_run,
@@ -570,7 +570,7 @@ class TestExistingVMMemoryReconciliation(unittest.TestCase):
             any(call.args[3].startswith("qm set") for call in mock_run.call_args_list)
         )
 
-    @patch("lib.proxmox_vm._ssh_run")
+    @patch("lib.proxmox.vm._ssh_run")
     def test_unsaved_named_disks_are_rejected_before_mutation(self, mock_run) -> None:
         mock_run.side_effect = [
             MagicMock(returncode=0, stdout="VMID NAME STATUS\n112 agent-2 running\n"),
@@ -608,7 +608,7 @@ class TestExistingVMMemoryReconciliation(unittest.TestCase):
             )
         )
 
-    @patch("lib.proxmox_vm._ssh_run")
+    @patch("lib.proxmox.vm._ssh_run")
     def test_migrated_vm_bridge_and_storage_are_verified(self, mock_run) -> None:
         mock_run.side_effect = [
             MagicMock(returncode=0, stdout="VMID NAME STATUS\n112 agent-2 running\n"),
@@ -646,7 +646,7 @@ class TestExistingVMMemoryReconciliation(unittest.TestCase):
             )
         )
 
-    @patch("lib.proxmox_vm._ssh_run")
+    @patch("lib.proxmox.vm._ssh_run")
     def test_migrated_vm_storage_mismatch_stops_before_mutation(self, mock_run) -> None:
         mock_run.side_effect = [
             MagicMock(returncode=0, stdout="VMID NAME STATUS\n112 agent-2 running\n"),
@@ -683,7 +683,7 @@ class TestExistingVMMemoryReconciliation(unittest.TestCase):
             any(call.args[3].startswith("qm set") for call in mock_run.call_args_list)
         )
 
-    @patch("lib.proxmox_vm._ssh_run")
+    @patch("lib.proxmox.vm._ssh_run")
     def test_provider_rebind_requires_saved_destination_name(self, mock_run) -> None:
         mock_run.side_effect = [
             MagicMock(returncode=0, stdout="VMID NAME STATUS\n112 copied-vm running\n"),
@@ -708,9 +708,9 @@ class TestExistingVMMemoryReconciliation(unittest.TestCase):
 
         self.assertEqual(len(mock_run.call_args_list), 2)
 
-    @patch("lib.proxmox_vm._report_memory_capacity", return_value=True)
-    @patch("lib.proxmox_vm._wait_for_guest_ssh")
-    @patch("lib.proxmox_vm._ssh_run")
+    @patch("lib.proxmox.vm._report_memory_capacity", return_value=True)
+    @patch("lib.proxmox.vm._wait_for_guest_ssh")
+    @patch("lib.proxmox.vm._ssh_run")
     def test_provider_rebind_starts_verified_stopped_destination(
         self,
         mock_run,
@@ -759,8 +759,8 @@ class TestExistingVMMemoryReconciliation(unittest.TestCase):
             label="VM",
         )
 
-    @patch("lib.proxmox_vm._report_memory_capacity", return_value=False)
-    @patch("lib.proxmox_vm._ssh_run")
+    @patch("lib.proxmox.vm._report_memory_capacity", return_value=False)
+    @patch("lib.proxmox.vm._ssh_run")
     def test_provider_rebind_checks_capacity_before_starting_unchanged_vm(
         self, command, capacity,
     ) -> None:
@@ -785,7 +785,7 @@ class TestExistingVMMemoryReconciliation(unittest.TestCase):
             any(call.args[3].startswith("qm start") for call in command.call_args_list)
         )
 
-    @patch("lib.proxmox_vm._ssh_run")
+    @patch("lib.proxmox.vm._ssh_run")
     def test_provider_rebind_refuses_missing_destination(self, mock_run) -> None:
         mock_run.return_value = MagicMock(
             returncode=0,
@@ -805,7 +805,7 @@ class TestExistingVMMemoryReconciliation(unittest.TestCase):
 
         mock_run.assert_called_once()
 
-    @patch("lib.proxmox_vm._ssh_run")
+    @patch("lib.proxmox.vm._ssh_run")
     def test_provider_rebind_requires_stopped_source_vm(self, mock_run) -> None:
         mock_run.side_effect = [
             MagicMock(returncode=0, stdout="VMID NAME STATUS\n112 agent-2 running\n"),
@@ -831,7 +831,7 @@ class TestExistingVMMemoryReconciliation(unittest.TestCase):
         with self.assertRaisesRegex(ProvisionError, "source VM 112.*not stopped"):
             verify_vm_rebind_source_stopped(config)
 
-    @patch("lib.proxmox_vm._ssh_run")
+    @patch("lib.proxmox.vm._ssh_run")
     def test_provider_rebind_accepts_stopped_source_vm(self, mock_run) -> None:
         mock_run.side_effect = [
             MagicMock(returncode=0, stdout="VMID NAME STATUS\n112 agent-2 stopped\n"),
@@ -856,7 +856,7 @@ class TestExistingVMMemoryReconciliation(unittest.TestCase):
 
         verify_vm_rebind_source_stopped(config)
 
-    @patch("lib.proxmox_vm._ssh_run")
+    @patch("lib.proxmox.vm._ssh_run")
     def test_provider_rebind_dry_run_does_not_contact_source(self, mock_run) -> None:
         config = SetupConfig(
             host="10.0.0.50",
@@ -872,11 +872,11 @@ class TestExistingVMMemoryReconciliation(unittest.TestCase):
 
         mock_run.assert_not_called()
 
-    @patch("lib.proxmox_vm.remote_proxmox_locks")
-    @patch("lib.proxmox_vm._reconcile_existing_vm", return_value=True)
-    @patch("lib.proxmox_vm.auto_detect_bridge", return_value="vmbr0")
-    @patch("lib.proxmox_vm._resolve_public_key_path")
-    @patch("lib.proxmox_vm._resolve_image", return_value=(MagicMock(), None))
+    @patch("lib.proxmox.vm.remote_proxmox_locks")
+    @patch("lib.proxmox.vm._reconcile_existing_vm", return_value=True)
+    @patch("lib.proxmox.vm.auto_detect_bridge", return_value="vmbr0")
+    @patch("lib.proxmox.vm._resolve_public_key_path")
+    @patch("lib.proxmox.vm._resolve_image", return_value=(MagicMock(), None))
     def test_existing_only_reconciliation_does_not_require_public_key_file(
         self,
         _mock_image,

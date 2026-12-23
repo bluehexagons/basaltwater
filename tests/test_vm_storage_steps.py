@@ -16,7 +16,7 @@ from common import storage_steps
 from lib.config import SetupConfig
 from lib.vm_storage import VMStorageCache, VMStorageMount
 from lib.vm_storage import storage_disk_serial
-from lib import proxmox_vm
+from lib.proxmox import vm as proxmox_vm
 from common import swap_steps
 
 

@@ -544,7 +544,7 @@ class SavedBuilderPatchTransportTests(unittest.TestCase):
         companion.chmod(0o644)
         before = {path: path.read_bytes() for path in self.root.rglob("*") if path.is_file()}
         with patch.object(build_enrollment_cli, "prepare_setup_sources", side_effect=ValueError("source failed")) as sources, \
-             patch("lib.proxmox_vm.provision_vm") as provision, \
+             patch("lib.proxmox.vm.provision_vm") as provision, \
              patch.object(basaltwater, "store_cli_credentials") as credentials, \
              patch.object(basaltwater, "save_setup_command") as save:
             args = self.parser.parse_args([
@@ -587,7 +587,7 @@ class SavedBuilderPatchTransportTests(unittest.TestCase):
             "--disk-ssd", "root", "--password", "fixture", "--key", str(key),
         ]
         events = []
-        with patch("lib.proxmox_vm.provision_vm", side_effect=lambda config, **_:
+        with patch("lib.proxmox.vm.provision_vm", side_effect=lambda config, **_:
                    events.append(("provision", config.host))) as provision, \
              patch.object(basaltwater, "ensure_guest_ipv4_route"), \
              patch.object(basaltwater, "register_proxmox_setup_host"), \
@@ -796,8 +796,8 @@ class BuildSetupTransportTests(unittest.TestCase):
             stack.enter_context(patch.dict(os.environ, {"BASALTWATER_WORKSPACE": temporary}))
             stack.enter_context(patch("sys.stdout", new_callable=io.StringIO))
             stack.enter_context(patch("lib.system_utils.get_local_timezone", return_value="UTC"))
-            provision = stack.enter_context(patch("lib.proxmox_vm.provision_vm"))
-            start = stack.enter_context(patch("lib.proxmox_vm.ensure_vm_running"))
+            provision = stack.enter_context(patch("lib.proxmox.vm.provision_vm"))
+            start = stack.enter_context(patch("lib.proxmox.vm.ensure_vm_running"))
             credentials = stack.enter_context(patch.object(basaltwater, "store_cli_credentials"))
             save = stack.enter_context(patch.object(basaltwater, "save_setup_command"))
             apply = stack.enter_context(patch.object(basaltwater, "run_remote_setup"))

@@ -36,7 +36,7 @@ from lib.maintenance_defaults import (
 )
 from lib.machine_state import is_container
 from lib.maintenance_lock import maintenance_lock
-from lib.proxmox_preflight import (
+from lib.proxmox.preflight import (
     check_proxmox_installation,
     check_proxmox_update_safety,
     is_proxmox_host,

@@ -1,4 +1,4 @@
-"""Tests for lib/proxmox_manage.py: container CRUD and health checks (mocked)."""
+"""Tests for lib/proxmox/manage.py: container CRUD and health checks (mocked)."""
 
 from __future__ import annotations
 
@@ -12,8 +12,8 @@ from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
-from lib.proxmox_hosts import ProxmoxHost
-from lib.proxmox_manage import (
+from lib.proxmox.hosts import ProxmoxHost
+from lib.proxmox.manage import (
     ContainerInfo,
     DEFAULT_NOTIFICATION_ENDPOINT,
     GuestAutostart,
@@ -117,7 +117,7 @@ class TestParseQmList(unittest.TestCase):
 
 
 class TestListContainers(unittest.TestCase):
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_list_containers_sorts_by_vmid(self, mock_run: MagicMock) -> None:
         mock_run.return_value = _completed(
             "VMID Status Name\n200 running b\n100 stopped a\n"
@@ -125,7 +125,7 @@ class TestListContainers(unittest.TestCase):
         rows = list_containers(_host())
         self.assertEqual([r.vmid for r in rows], [100, 200])
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_list_containers_includes_qm_guests(self, mock_run: MagicMock) -> None:
         mock_run.side_effect = [
             _completed("VMID Status Name\n200 running lxc-web\n"),
@@ -137,20 +137,20 @@ class TestListContainers(unittest.TestCase):
         rows = list_containers(_host())
         self.assertEqual([(row.vmid, row.guest_type) for row in rows], [(101, "vm"), (200, "lxc")])
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_list_containers_raises_on_failure(self, mock_run: MagicMock) -> None:
         mock_run.return_value = _completed(stderr="boom", returncode=1)
         with self.assertRaises(ProxmoxManageError):
             list_containers(_host())
 
     def test_list_containers_dry_run_returns_empty(self) -> None:
-        with patch("lib.proxmox_manage._ssh_run") as mock_run:
+        with patch("lib.proxmox.manage._ssh_run") as mock_run:
             self.assertEqual(list_containers(_host(), dry_run=True), [])
             mock_run.assert_not_called()
 
 
 class TestContainerIp(unittest.TestCase):
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_extracts_ip_from_net0(self, mock_run: MagicMock) -> None:
         mock_run.return_value = _completed(
             "arch: amd64\n"
@@ -158,17 +158,17 @@ class TestContainerIp(unittest.TestCase):
         )
         self.assertEqual(get_container_ip(_host(), 100), "10.0.0.50")
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_returns_none_when_no_net0(self, mock_run: MagicMock) -> None:
         mock_run.return_value = _completed("arch: amd64\n")
         self.assertIsNone(get_container_ip(_host(), 100))
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_returns_none_on_command_failure(self, mock_run: MagicMock) -> None:
         mock_run.return_value = _completed(returncode=2)
         self.assertIsNone(get_container_ip(_host(), 100))
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_falls_back_to_qm_config(self, mock_run: MagicMock) -> None:
         mock_run.side_effect = [
             _completed(stderr="CT 100 does not exist", returncode=2),
@@ -178,18 +178,18 @@ class TestContainerIp(unittest.TestCase):
 
 
 class TestStatus(unittest.TestCase):
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_returns_status_after_colon(self, mock_run: MagicMock) -> None:
         mock_run.return_value = _completed("status: running\n")
         self.assertEqual(get_container_status(_host(), 100), "running")
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_raises_on_failure(self, mock_run: MagicMock) -> None:
         mock_run.return_value = _completed(stderr="not found", returncode=2)
         with self.assertRaises(ProxmoxManageError):
             get_container_status(_host(), 100)
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_falls_back_to_qm_status(self, mock_run: MagicMock) -> None:
         mock_run.side_effect = [
             _completed(stderr="Configuration file 'nodes/pve1/lxc/100.conf' does not exist\n", returncode=2),
@@ -197,7 +197,7 @@ class TestStatus(unittest.TestCase):
         ]
         self.assertEqual(get_container_status(_host(), 100), "running")
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_unrelated_missing_file_errors_never_switch_tools(self, mock_run: MagicMock) -> None:
         for message in (
             "volume not found",
@@ -213,7 +213,7 @@ class TestStatus(unittest.TestCase):
 
 
 class TestGuestStats(unittest.TestCase):
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_parses_verbose_container_status(self, mock_run: MagicMock) -> None:
         verbose = _completed(
             "status: running\n"
@@ -252,7 +252,7 @@ class TestGuestStats(unittest.TestCase):
         self.assertIn("pct status 100 --verbose", mock_run.call_args_list[0].args[3])
         self.assertIn("/cluster/resources --type vm", mock_run.call_args_list[1].args[3])
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_falls_back_to_verbose_qm_status(self, mock_run: MagicMock) -> None:
         mock_run.side_effect = [
             _completed(stderr="CT 100 does not exist", returncode=2),
@@ -267,7 +267,7 @@ class TestGuestStats(unittest.TestCase):
         self.assertEqual(stats.memory_total, 4294967296)
         self.assertIn("qm status 100 --verbose", mock_run.call_args.args[3])
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_reports_qmp_state_for_a_paused_vm(self, mock_run: MagicMock) -> None:
         mock_run.side_effect = [
             _completed(stderr="CT 100 does not exist", returncode=2),
@@ -280,7 +280,7 @@ class TestGuestStats(unittest.TestCase):
         self.assertIsNone(stats.cpu_usage)
         self.assertEqual(mock_run.call_count, 2)
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_unavailable_cpu_sample_keeps_other_guest_counters(self, mock_run: MagicMock) -> None:
         for resources in (
             _completed('pve1\n[{"node":"pve1","vmid":100,"type":"qemu","status":"running","cpu":NaN}]'),
@@ -299,7 +299,7 @@ class TestGuestStats(unittest.TestCase):
                 self.assertEqual(stats.memory_used, 512)
                 self.assertIsNone(stats.cpu_usage)
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_raises_when_verbose_status_fails(self, mock_run: MagicMock) -> None:
         mock_run.return_value = _completed(stderr="locked", returncode=1)
 
@@ -308,7 +308,7 @@ class TestGuestStats(unittest.TestCase):
 
 
 class TestGuestAutostart(unittest.TestCase):
-    @patch("lib.proxmox_manage.get_container_config")
+    @patch("lib.proxmox.manage.get_container_config")
     def test_parses_autostart_and_ordering(self, mock_config: MagicMock) -> None:
         mock_config.return_value = {
             "onboot": "1",
@@ -327,7 +327,7 @@ class TestGuestAutostart(unittest.TestCase):
             ),
         )
 
-    @patch("lib.proxmox_manage.reconfigure_container")
+    @patch("lib.proxmox.manage.reconfigure_container")
     def test_enables_autostart_without_replacing_schedule(
         self,
         mock_reconfigure: MagicMock,
@@ -336,8 +336,8 @@ class TestGuestAutostart(unittest.TestCase):
 
         mock_reconfigure.assert_called_once_with(_host(), 100, {"onboot": "1"})
 
-    @patch("lib.proxmox_manage.reconfigure_container")
-    @patch("lib.proxmox_manage.get_guest_autostart")
+    @patch("lib.proxmox.manage.reconfigure_container")
+    @patch("lib.proxmox.manage.get_guest_autostart")
     def test_updates_one_schedule_field_and_preserves_others(
         self,
         mock_current: MagicMock,
@@ -368,7 +368,7 @@ class TestGuestAutostart(unittest.TestCase):
 
 
 class TestStartStop(unittest.TestCase):
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_start_skips_when_already_running(self, mock_run: MagicMock) -> None:
         mock_run.return_value = _completed("status: running\n")
         start_container(_host(), 100)
@@ -376,7 +376,7 @@ class TestStartStop(unittest.TestCase):
         self.assertEqual(mock_run.call_count, 1)
         self.assertIn("pct status", mock_run.call_args_list[0][0][3])
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_start_runs_pct_start_when_stopped(self, mock_run: MagicMock) -> None:
         mock_run.side_effect = [
             _completed("status: stopped\n"),
@@ -386,7 +386,7 @@ class TestStartStop(unittest.TestCase):
         self.assertEqual(mock_run.call_count, 2)
         self.assertIn("pct start 100", mock_run.call_args_list[1][0][3])
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_start_raises_on_failure(self, mock_run: MagicMock) -> None:
         mock_run.side_effect = [
             _completed("status: stopped\n"),
@@ -395,7 +395,7 @@ class TestStartStop(unittest.TestCase):
         with self.assertRaises(ProxmoxManageError):
             start_container(_host(), 100)
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_start_runs_qm_start_for_vm(self, mock_run: MagicMock) -> None:
         mock_run.side_effect = [
             _completed(stderr="CT 100 does not exist", returncode=2),
@@ -405,7 +405,7 @@ class TestStartStop(unittest.TestCase):
         start_container(_host(), 100)
         self.assertIn("qm start 100", mock_run.call_args_list[-1][0][3])
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_stop_uses_shutdown_by_default(self, mock_run: MagicMock) -> None:
         mock_run.side_effect = [
             _completed("status: running\n"),
@@ -414,7 +414,7 @@ class TestStartStop(unittest.TestCase):
         stop_container(_host(), 100)
         self.assertIn("pct shutdown 100", mock_run.call_args_list[1][0][3])
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_stop_force_uses_pct_stop(self, mock_run: MagicMock) -> None:
         mock_run.side_effect = [
             _completed("status: running\n"),
@@ -423,13 +423,13 @@ class TestStartStop(unittest.TestCase):
         stop_container(_host(), 100, force=True)
         self.assertIn("pct stop 100", mock_run.call_args_list[1][0][3])
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_stop_skips_when_already_stopped(self, mock_run: MagicMock) -> None:
         mock_run.return_value = _completed("status: stopped\n")
         stop_container(_host(), 100)
         self.assertEqual(mock_run.call_count, 1)
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_stop_force_uses_qm_stop_for_vm(self, mock_run: MagicMock) -> None:
         mock_run.side_effect = [
             _completed(stderr="CT 100 does not exist", returncode=2),
@@ -439,7 +439,7 @@ class TestStartStop(unittest.TestCase):
         stop_container(_host(), 100, force=True)
         self.assertIn("qm stop 100", mock_run.call_args_list[-1][0][3])
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_shutdown_passes_timeout(self, mock_run: MagicMock) -> None:
         mock_run.side_effect = [
             _completed("status: running\n"),
@@ -457,7 +457,7 @@ class TestStartStop(unittest.TestCase):
 
 
 class TestReboot(unittest.TestCase):
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_reboots_running_container(self, mock_run: MagicMock) -> None:
         mock_run.side_effect = [
             _completed("status: running\n"),
@@ -468,7 +468,7 @@ class TestReboot(unittest.TestCase):
 
         self.assertEqual(mock_run.call_args_list[-1].args[3], "pct reboot 100")
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_reboots_running_vm_with_timeout(self, mock_run: MagicMock) -> None:
         mock_run.side_effect = [
             _completed(stderr="CT 100 does not exist", returncode=2),
@@ -483,7 +483,7 @@ class TestReboot(unittest.TestCase):
             "qm reboot 100 --timeout 30",
         )
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_refuses_to_reboot_stopped_guest(self, mock_run: MagicMock) -> None:
         mock_run.return_value = _completed("status: stopped\n")
 
@@ -492,7 +492,7 @@ class TestReboot(unittest.TestCase):
 
         self.assertEqual(mock_run.call_count, 1)
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_reboot_raises_on_command_failure(self, mock_run: MagicMock) -> None:
         mock_run.side_effect = [
             _completed("status: running\n"),
@@ -508,14 +508,14 @@ class TestReboot(unittest.TestCase):
 
 
 class TestResume(unittest.TestCase):
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_resumes_stopped_lxc_checkpoint(self, mock_run: MagicMock) -> None:
         mock_run.side_effect = [_completed("status: stopped\n"), _completed()]
         resume_guest(_host(), 100)
         self.assertEqual([call.args[3] for call in mock_run.call_args_list],
                          ["pct status 100", "pct resume 100"])
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_stopped_lxc_reports_native_checkpoint_error(self, mock_run: MagicMock) -> None:
         mock_run.side_effect = [
             _completed("status: stopped\n"),
@@ -525,14 +525,14 @@ class TestResume(unittest.TestCase):
             resume_guest(_host(), 100)
         self.assertEqual(mock_run.call_count, 2)
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_rejects_running_lxc(self, mock_run: MagicMock) -> None:
         mock_run.return_value = _completed("status: running\n")
         with self.assertRaisesRegex(ProxmoxManageError, "already running"):
             resume_guest(_host(), 100)
         mock_run.assert_called_once()
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_vm_state_guards_and_paused_resume(self, mock_run: MagicMock) -> None:
         for state in ("running", "stopped", "paused"):
             with self.subTest(state=state):
@@ -552,7 +552,7 @@ class TestResume(unittest.TestCase):
 
 
 class TestPowerTimeouts(unittest.TestCase):
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_native_timeout_has_transport_headroom(self, mock_run: MagicMock) -> None:
         for tool in ("pct", "qm"):
             for operation in (stop_container, reboot_guest):
@@ -571,7 +571,7 @@ class TestPowerTimeouts(unittest.TestCase):
                         self.assertTrue(all(call.kwargs["timeout"] == 120
                                             for call in mock_run.call_args_list[:-1]))
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_forced_stop_does_not_inherit_graceful_timeout(self, mock_run: MagicMock) -> None:
         mock_run.side_effect = [_completed("status: running\n"), _completed()]
         stop_container(_host(), 100, force=True, timeout=300)
@@ -580,18 +580,18 @@ class TestPowerTimeouts(unittest.TestCase):
 
     def setUp(self) -> None:
         # Avoid real SSH option filesystem setup, even on recovery paths.
-        opts = patch("lib.proxmox_manage._ssh_opts", return_value=["-o", "BatchMode=no"])
+        opts = patch("lib.proxmox.manage._ssh_opts", return_value=["-o", "BatchMode=no"])
         opts.start()
         self.addCleanup(opts.stop)
         builder = patch(
-            "lib.proxmox_manage._proxmox_ssh_command",
+            "lib.proxmox.manage._proxmox_ssh_command",
             side_effect=lambda host, user, opts, cmd: ["ssh", *opts, f"{user}@{host}", cmd],
         )
         builder.start()
         self.addCleanup(builder.stop)
 
-    @patch("lib.proxmox_manage.subprocess.run")
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage.subprocess.run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_timeout_observes_same_guest_once_without_replaying(
         self, mock_run: MagicMock, mock_observe: MagicMock,
     ) -> None:
@@ -623,8 +623,8 @@ class TestPowerTimeouts(unittest.TestCase):
                     self.assertEqual(mock_observe.call_args.args[0][1:3], ["-o", "BatchMode=yes"])
                     self.assertEqual(mock_observe.call_args.kwargs["timeout"], 30)
 
-    @patch("lib.proxmox_manage.subprocess.run")
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage.subprocess.run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_failed_observation_preserves_uncertainty(
         self, mock_run: MagicMock, mock_observe: MagicMock,
     ) -> None:
@@ -641,8 +641,8 @@ class TestPowerTimeouts(unittest.TestCase):
                 self.assertEqual(mock_run.call_count, 2)
                 mock_observe.assert_called_once()
 
-    @patch("lib.proxmox_manage.subprocess.run")
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage.subprocess.run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_uncertain_shutdown_aborts_destroy_even_if_observed_stopped(
         self, mock_run: MagicMock, mock_observe: MagicMock,
     ) -> None:
@@ -657,7 +657,7 @@ class TestPowerTimeouts(unittest.TestCase):
 
 
 class TestDestroy(unittest.TestCase):
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_destroy_stops_running_container_first(self, mock_run: MagicMock) -> None:
         mock_run.side_effect = [
             _completed("status: running\n"),  # initial status
@@ -669,7 +669,7 @@ class TestDestroy(unittest.TestCase):
         self.assertIn("pct shutdown 100", executed)
         self.assertEqual(executed[-1], "pct destroy 100 --purge")
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_destroy_no_purge_omits_flag(self, mock_run: MagicMock) -> None:
         mock_run.side_effect = [
             _completed("status: stopped\n"),
@@ -678,7 +678,7 @@ class TestDestroy(unittest.TestCase):
         destroy_container(_host(), 100, purge=False)
         self.assertEqual(mock_run.call_args_list[-1].args[3], "pct destroy 100")
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_destroy_force_adds_force_flag(self, mock_run: MagicMock) -> None:
         mock_run.side_effect = [
             _completed("status: stopped\n"),
@@ -689,7 +689,7 @@ class TestDestroy(unittest.TestCase):
         self.assertIn("--force", last)
         self.assertIn("--purge", last)
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_destroy_raises_on_pct_failure(self, mock_run: MagicMock) -> None:
         mock_run.side_effect = [
             _completed("status: stopped\n"),
@@ -698,7 +698,7 @@ class TestDestroy(unittest.TestCase):
         with self.assertRaises(ProxmoxManageError):
             destroy_container(_host(), 100)
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_destroy_vm_uses_qm_destroy(self, mock_run: MagicMock) -> None:
         mock_run.side_effect = [
             _completed(stderr="CT 100 does not exist", returncode=2),
@@ -708,7 +708,7 @@ class TestDestroy(unittest.TestCase):
         destroy_container(_host(), 100)
         self.assertEqual(mock_run.call_args.args[3], "qm destroy 100 --purge 1")
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_destroy_paused_vm_respects_requested_stop_mode(self, mock_run: MagicMock) -> None:
         initial = [_completed(stderr="CT 100 does not exist", returncode=2), _completed("status: paused\n")]
         mock_run.side_effect = [*initial, _completed(stderr="VM is paused - cannot shutdown", returncode=1)]
@@ -723,7 +723,7 @@ class TestDestroy(unittest.TestCase):
         self.assertEqual([call.args[3] for call in mock_run.call_args_list],
                          ["pct status 100", "qm status 100", "qm stop 100", "qm destroy 100 --purge 1"])
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_destroy_fails_closed_when_status_cannot_be_read(
         self, mock_run: MagicMock
     ) -> None:
@@ -761,7 +761,7 @@ class TestWebhookNotifications(unittest.TestCase):
         self.assertIn("--match-severity warning", commands[1])
         self.assertIn("--match-severity error", commands[1])
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_install_webhook_notifications_runs_endpoint_and_matcher(self, mock_run: MagicMock) -> None:
         mock_run.return_value = _completed("")
         config = install_webhook_notifications(
@@ -781,7 +781,7 @@ class TestWebhookNotifications(unittest.TestCase):
         matcher_call = mock_run.call_args_list[1]
         self.assertIn("--match-severity error", matcher_call.args[3])
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_install_webhook_notifications_can_send_test(self, mock_run: MagicMock) -> None:
         mock_run.return_value = _completed("")
         install_webhook_notifications(
@@ -795,7 +795,7 @@ class TestWebhookNotifications(unittest.TestCase):
             mock_run.call_args_list[-1].args[3],
         )
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_send_webhook_test_notification(self, mock_run: MagicMock) -> None:
         mock_run.return_value = _completed("")
         send_webhook_test_notification(_host(), "it-webhook")
@@ -804,7 +804,7 @@ class TestWebhookNotifications(unittest.TestCase):
             mock_run.call_args.args[3],
         )
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_install_webhook_notifications_raises_on_pvesh_failure(self, mock_run: MagicMock) -> None:
         mock_run.return_value = _completed(stderr="bad endpoint", returncode=1)
         with self.assertRaises(ProxmoxManageError):
@@ -824,7 +824,7 @@ class TestWebhookNotifications(unittest.TestCase):
 
 
 class TestHealthCheck(unittest.TestCase):
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_running_container_with_passing_probes_is_healthy(self, mock_run: MagicMock) -> None:
         mock_run.side_effect = [
             _completed("status: running\n"),
@@ -839,7 +839,7 @@ class TestHealthCheck(unittest.TestCase):
         self.assertTrue(report.ssh_open)
         self.assertTrue(report.healthy)
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_failed_ping_is_unhealthy(self, mock_run: MagicMock) -> None:
         mock_run.side_effect = [
             _completed("status: running\n"),
@@ -851,7 +851,7 @@ class TestHealthCheck(unittest.TestCase):
         self.assertFalse(report.pingable)
         self.assertFalse(report.healthy)
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_stopped_container_is_unhealthy(self, mock_run: MagicMock) -> None:
         mock_run.side_effect = [
             _completed("status: stopped\n"),
@@ -862,7 +862,7 @@ class TestHealthCheck(unittest.TestCase):
         self.assertFalse(report.healthy)
         self.assertTrue(any("not running" in n for n in report.notes))
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_no_ip_short_circuits(self, mock_run: MagicMock) -> None:
         mock_run.side_effect = [
             _completed("status: running\n"),
@@ -873,7 +873,7 @@ class TestHealthCheck(unittest.TestCase):
         self.assertFalse(report.healthy)
         self.assertTrue(any("No IPv4" in n for n in report.notes))
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_status_failure_short_circuits(self, mock_run: MagicMock) -> None:
         mock_run.return_value = _completed(stderr="bad vmid", returncode=2)
         report = health_check(_host(), 100)
@@ -881,7 +881,7 @@ class TestHealthCheck(unittest.TestCase):
         self.assertFalse(report.healthy)
         self.assertTrue(report.notes)
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_skip_ssh_probe(self, mock_run: MagicMock) -> None:
         mock_run.side_effect = [
             _completed("status: running\n"),
@@ -892,7 +892,7 @@ class TestHealthCheck(unittest.TestCase):
         self.assertIsNone(report.ssh_open)
         self.assertTrue(report.healthy)
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_vm_health_sets_guest_type(self, mock_run: MagicMock) -> None:
         mock_run.side_effect = [
             _completed(stderr="CT 100 does not exist", returncode=2),
@@ -908,7 +908,7 @@ class TestHealthCheck(unittest.TestCase):
 
 
 class TestGetContainerConfig(unittest.TestCase):
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_parses_key_value_output(self, mock_run: MagicMock) -> None:
         mock_run.return_value = _completed(
             "arch: amd64\ncores: 2\nmemory: 2048\nhostname: mybox\n"
@@ -919,7 +919,7 @@ class TestGetContainerConfig(unittest.TestCase):
         self.assertEqual(config["memory"], "2048")
         self.assertEqual(config["hostname"], "mybox")
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_skips_comment_lines(self, mock_run: MagicMock) -> None:
         mock_run.return_value = _completed(
             "# generated by pct\ncores: 4\n"
@@ -928,19 +928,19 @@ class TestGetContainerConfig(unittest.TestCase):
         self.assertNotIn("# generated by pct", config)
         self.assertEqual(config["cores"], "4")
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_raises_on_failure(self, mock_run: MagicMock) -> None:
         mock_run.return_value = _completed(stderr="no such container", returncode=1)
         with self.assertRaises(ProxmoxManageError):
             get_container_config(_host(), 999)
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_dry_run_returns_empty(self, mock_run: MagicMock) -> None:
         result = get_container_config(_host(), 100, dry_run=True)
         self.assertEqual(result, {})
         mock_run.assert_not_called()
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_falls_back_to_qm_config(self, mock_run: MagicMock) -> None:
         mock_run.side_effect = [
             _completed(stderr="CT 999 does not exist", returncode=2),
@@ -951,7 +951,7 @@ class TestGetContainerConfig(unittest.TestCase):
 
 
 class TestGetContainerPending(unittest.TestCase):
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_parses_pending_output(self, mock_run: MagicMock) -> None:
         # PVE::GuestHelpers::format_pending emits current rows even when no
         # changes exist, and includes the old value in deletion records.
@@ -978,26 +978,26 @@ class TestGetContainerPending(unittest.TestCase):
                 })
                 self.assertEqual(mock_run.call_args.args[3], f"{tool} pending 100")
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_unchanged_native_config_has_no_pending_changes(self, mock_run: MagicMock) -> None:
         mock_run.return_value = _completed(
             "cur arch: amd64\ncur cores: 2\ncur net0: name=eth0,bridge=vmbr0\n"
         )
         self.assertEqual(get_container_pending(_host(), 100), {})
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_raises_on_failure(self, mock_run: MagicMock) -> None:
         mock_run.return_value = _completed(returncode=1)
         with self.assertRaises(ProxmoxManageError):
             get_container_pending(_host(), 100)
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_dry_run_returns_empty(self, mock_run: MagicMock) -> None:
         result = get_container_pending(_host(), 100, dry_run=True)
         self.assertEqual(result, {})
         mock_run.assert_not_called()
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_falls_back_to_qm_pending(self, mock_run: MagicMock) -> None:
         mock_run.side_effect = [
             _completed(stderr="CT 100 does not exist", returncode=2),
@@ -1008,7 +1008,7 @@ class TestGetContainerPending(unittest.TestCase):
 
 
 class TestReconfigureContainer(unittest.TestCase):
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_builds_pct_set_command(self, mock_run: MagicMock) -> None:
         mock_run.return_value = _completed()
         reconfigure_container(_host(), 100, {"cores": "4", "memory": "2048"})
@@ -1020,7 +1020,7 @@ class TestReconfigureContainer(unittest.TestCase):
         self.assertIn("--cores", cmd)
         self.assertIn("4", cmd)
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_no_options_is_noop(self, mock_run: MagicMock) -> None:
         reconfigure_container(_host(), 100, {})
         mock_run.assert_not_called()
@@ -1029,7 +1029,7 @@ class TestReconfigureContainer(unittest.TestCase):
         with self.assertRaises(ValueError):
             reconfigure_container(_host(), 100, {"INVALID!": "val"})
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_raises_on_remote_failure(self, mock_run: MagicMock) -> None:
         mock_run.side_effect = [
             _completed("status: running\n"),
@@ -1039,7 +1039,7 @@ class TestReconfigureContainer(unittest.TestCase):
             reconfigure_container(_host(), 100, {"cores": "4"})
         self.assertEqual(mock_run.call_count, 2)
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_dry_run_passes_through(self, mock_run: MagicMock) -> None:
         mock_run.side_effect = [
             _completed("status: running\n"),
@@ -1049,7 +1049,7 @@ class TestReconfigureContainer(unittest.TestCase):
         _, kwargs = mock_run.call_args
         self.assertTrue(kwargs.get("dry_run"))
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_vm_uses_qm_set(self, mock_run: MagicMock) -> None:
         mock_run.side_effect = [
             _completed(stderr="CT 100 does not exist", returncode=2),
@@ -1064,7 +1064,7 @@ class TestReconfigureContainer(unittest.TestCase):
 
 
 class TestModifyContainer(unittest.TestCase):
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_set_cores(self, mock_run: MagicMock) -> None:
         mock_run.return_value = _completed()
         modify_container(_host(), 100, cores=4)
@@ -1073,7 +1073,7 @@ class TestModifyContainer(unittest.TestCase):
         self.assertIn("4", cmd)
         self.assertNotIn("--memory", cmd)
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_set_memory(self, mock_run: MagicMock) -> None:
         mock_run.return_value = _completed()
         modify_container(_host(), 100, memory_mb=4096)
@@ -1081,7 +1081,7 @@ class TestModifyContainer(unittest.TestCase):
         self.assertIn("--memory", cmd)
         self.assertIn("4096", cmd)
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_set_both(self, mock_run: MagicMock) -> None:
         mock_run.return_value = _completed()
         modify_container(_host(), 100, cores=2, memory_mb=1024)
@@ -1106,7 +1106,7 @@ class TestResizeContainerDisk(unittest.TestCase):
     UPID = "UPID:pve1:00001234:00005678:12345678:resize:100:root@pam:"
 
     def setUp(self) -> None:
-        opts = patch("lib.proxmox_manage._ssh_opts", return_value=["-o", "BatchMode=no"])
+        opts = patch("lib.proxmox.manage._ssh_opts", return_value=["-o", "BatchMode=no"])
         opts.start()
         self.addCleanup(opts.stop)
 
@@ -1120,7 +1120,7 @@ class TestResizeContainerDisk(unittest.TestCase):
             })),
         ]
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_builds_pct_resize_command(self, mock_run: MagicMock) -> None:
         mock_run.return_value = _completed()
         resize_container_disk(_host(), 100, "rootfs", "20G")
@@ -1139,7 +1139,7 @@ class TestResizeContainerDisk(unittest.TestCase):
         with self.assertRaises(ValueError):
             resize_container_disk(_host(), 100, "ROOT FS!", "20G")
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_raises_on_remote_failure(self, mock_run: MagicMock) -> None:
         mock_run.side_effect = [
             _completed("status: running\n"),
@@ -1149,7 +1149,7 @@ class TestResizeContainerDisk(unittest.TestCase):
             resize_container_disk(_host(), 100, "rootfs", "20G")
         self.assertEqual(mock_run.call_count, 2)
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_dry_run_passes_through(self, mock_run: MagicMock) -> None:
         mock_run.side_effect = [
             _completed("status: running\n"),
@@ -1159,7 +1159,7 @@ class TestResizeContainerDisk(unittest.TestCase):
         _, kwargs = mock_run.call_args
         self.assertTrue(kwargs.get("dry_run"))
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_vm_verifies_native_resize_task(self, mock_run: MagicMock) -> None:
         mock_run.side_effect = self.vm_results()
         resize_container_disk(_host(), 100, "scsi0", "20G")
@@ -1177,7 +1177,7 @@ class TestResizeContainerDisk(unittest.TestCase):
         # prompts; the remote watchdog starts only after authentication.
         self.assertEqual(mock_run.call_args_list[2].args[2], ["-o", "BatchMode=no"])
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_zero_exit_with_worker_failure_is_an_error(self, mock_run: MagicMock) -> None:
         responses = self.vm_results(exitstatus="shrinking disks is not supported")
         responses[2] = _completed(
@@ -1188,7 +1188,7 @@ class TestResizeContainerDisk(unittest.TestCase):
             resize_container_disk(_host(), 100, "scsi0", "20G")
         self.assertEqual(mock_run.call_count, 4)
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_unverifiable_task_never_reports_success_or_replays(self, mock_run: MagicMock) -> None:
         statuses = [
             _completed("not json"), _completed("[]"),
@@ -1206,7 +1206,7 @@ class TestResizeContainerDisk(unittest.TestCase):
                     resize_container_disk(_host(), 100, "scsi0", "20G")
                 self.assertEqual(mock_run.call_count, 4)
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_missing_or_invalid_upid_fails_closed(self, mock_run: MagicMock) -> None:
         for output in ("", "TASK ERROR: cannot shrink\n", '"UPID:invalid:"',
                        json.dumps(self.UPID.replace(":100:", ":200:")), "{}"):
@@ -1217,7 +1217,7 @@ class TestResizeContainerDisk(unittest.TestCase):
                     resize_container_disk(_host(), 100, "scsi0", "20G")
                 self.assertEqual(mock_run.call_count, 3)
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_transport_and_watchdog_failure_never_replay(self, mock_run: MagicMock) -> None:
         failures = [
             subprocess.TimeoutExpired("ssh", 3660), OSError("connection lost"),
@@ -1236,7 +1236,7 @@ class TestResizeContainerDisk(unittest.TestCase):
                         resize_container_disk(_host(), 100, "scsi0", "20G")
                     self.assertEqual(mock_run.call_count, len(before) + 1)
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_lowercase_sizes_are_normalized_for_both_guest_types(self, mock_run: MagicMock) -> None:
         for tool in ("pct", "qm"):
             for suffix in "kmgt":
@@ -1250,7 +1250,7 @@ class TestResizeContainerDisk(unittest.TestCase):
                     self.assertIn(f"20{suffix.upper()}", command)
                     self.assertNotIn(f"20{suffix}", command)
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_invalid_sizes_fail_before_ssh(self, mock_run: MagicMock) -> None:
         for size in ("0G", "00g", "20G\n", "20GB", "+20G", "1.5G", "２０G"):
             with self.subTest(size=size), self.assertRaises(ValueError):
@@ -1259,7 +1259,7 @@ class TestResizeContainerDisk(unittest.TestCase):
 
 
 class TestGuestUpdateRouting(unittest.TestCase):
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_status_failure_prevents_updates(self, mock_run: MagicMock) -> None:
         operations = (
             lambda: reconfigure_container(_host(), 100, {"balloon": "1024"}),
@@ -1274,7 +1274,7 @@ class TestGuestUpdateRouting(unittest.TestCase):
                 mock_run.assert_called_once()
                 self.assertEqual(mock_run.call_args.args[3], "pct status 100")
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_vm_update_failure_does_not_retry_another_tool(self, mock_run: MagicMock) -> None:
         operations = (
             (lambda: reconfigure_container(_host(), 100, {"balloon": "1024"}), "set"),
@@ -1292,7 +1292,7 @@ class TestGuestUpdateRouting(unittest.TestCase):
                     operation()
                 self.assertEqual(mock_run.call_count, 3)
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_resize_dry_run_does_not_probe_guest_status(self, mock_run: MagicMock) -> None:
         mock_run.return_value = _completed()
         resize_container_disk(_host(), 100, "scsi0", "20G", dry_run=True)
@@ -1304,7 +1304,7 @@ class TestGuestUpdateRouting(unittest.TestCase):
 
 
 class TestParseListsnapshot(unittest.TestCase):
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_native_nested_qemu_and_lxc_trees(self, mock_run: MagicMock) -> None:
         # GuestHelpers::print_snapshot_tree emits `-> on every row, with one
         # extra leading space per descendant; current may be between branches.
@@ -1367,7 +1367,7 @@ class TestParseListsnapshot(unittest.TestCase):
 
 
 class TestSnapshotGuest(unittest.TestCase):
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_creates_pct_snapshot(self, mock_run: MagicMock) -> None:
         mock_run.side_effect = [_completed("status: stopped\n"), _completed()]
         snapshot_guest(_host(), 100, "snap1")
@@ -1377,7 +1377,7 @@ class TestSnapshotGuest(unittest.TestCase):
         self.assertIn("100", cmd)
         self.assertIn("snap1", cmd)
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_includes_description(self, mock_run: MagicMock) -> None:
         mock_run.side_effect = [_completed("status: stopped\n"), _completed()]
         snapshot_guest(_host(), 100, "snap1", description="before upgrade")
@@ -1385,7 +1385,7 @@ class TestSnapshotGuest(unittest.TestCase):
         self.assertIn("--description", cmd)
         self.assertIn("before upgrade", cmd)
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_vm_uses_qm_snapshot(self, mock_run: MagicMock) -> None:
         mock_run.side_effect = [
             _completed(stderr="CT 100 does not exist", returncode=2),
@@ -1400,7 +1400,7 @@ class TestSnapshotGuest(unittest.TestCase):
         with self.assertRaises(ValueError):
             snapshot_guest(_host(), 100, "bad name!")
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_raises_on_remote_failure(self, mock_run: MagicMock) -> None:
         mock_run.side_effect = [_completed("status: stopped\n"), _completed(returncode=1, stderr="disk not found")]
         with self.assertRaises(ProxmoxManageError):
@@ -1408,7 +1408,7 @@ class TestSnapshotGuest(unittest.TestCase):
 
 
 class TestRollbackGuest(unittest.TestCase):
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_builds_pct_rollback_command(self, mock_run: MagicMock) -> None:
         mock_run.side_effect = [_completed("status: stopped\n"), _completed()]
         rollback_guest(_host(), 100, "snap1")
@@ -1421,7 +1421,7 @@ class TestRollbackGuest(unittest.TestCase):
         with self.assertRaises(ValueError):
             rollback_guest(_host(), 100, "bad-name!")
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_raises_on_remote_failure(self, mock_run: MagicMock) -> None:
         for operation, action in ((rollback_guest, "rollback"), (delete_snapshot, "delsnapshot")):
             with self.subTest(action=action):
@@ -1435,7 +1435,7 @@ class TestRollbackGuest(unittest.TestCase):
 
 
 class TestDeleteSnapshot(unittest.TestCase):
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_builds_pct_delsnapshot_command(self, mock_run: MagicMock) -> None:
         mock_run.side_effect = [_completed("status: stopped\n"), _completed()]
         delete_snapshot(_host(), 100, "snap1")
@@ -1450,7 +1450,7 @@ class TestDeleteSnapshot(unittest.TestCase):
 
 
 class TestListSnapshots(unittest.TestCase):
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_returns_parsed_list(self, mock_run: MagicMock) -> None:
         mock_run.return_value = _completed(stdout="snap1\nsnap2\n")
         snaps = list_snapshots(_host(), 100)
@@ -1460,7 +1460,7 @@ class TestListSnapshots(unittest.TestCase):
         snaps = list_snapshots(_host(), 100, dry_run=True)
         self.assertEqual(snaps, [])
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_raises_on_failure(self, mock_run: MagicMock) -> None:
         mock_run.return_value = _completed(returncode=1, stderr="error")
         with self.assertRaises(ProxmoxManageError):
@@ -1468,7 +1468,7 @@ class TestListSnapshots(unittest.TestCase):
 
 
 class TestUnlockGuest(unittest.TestCase):
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_builds_pct_unlock_command(self, mock_run: MagicMock) -> None:
         mock_run.side_effect = [_completed("status: stopped\n"), _completed()]
         unlock_guest(_host(), 100)
@@ -1477,7 +1477,7 @@ class TestUnlockGuest(unittest.TestCase):
         self.assertIn("unlock", cmd)
         self.assertIn("100", cmd)
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_vm_uses_qm_unlock(self, mock_run: MagicMock) -> None:
         mock_run.side_effect = [
             _completed(stderr="CT 100 does not exist", returncode=2),
@@ -1488,7 +1488,7 @@ class TestUnlockGuest(unittest.TestCase):
         self.assertIn("qm", mock_run.call_args[0][3])
         self.assertIn("unlock", mock_run.call_args[0][3])
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_raises_on_failure(self, mock_run: MagicMock) -> None:
         mock_run.side_effect = [_completed("status: stopped\n"), _completed(returncode=1, stderr="no lock")]
         with self.assertRaisesRegex(ProxmoxManageError, "pct unlock 100 failed.*no lock"):
@@ -1496,7 +1496,7 @@ class TestUnlockGuest(unittest.TestCase):
 
 
 class TestDryRunGuestRouting(unittest.TestCase):
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_reconfigure_dry_run_does_not_probe_guest_status(self, mock_run: MagicMock) -> None:
         mock_run.return_value = _completed()
 

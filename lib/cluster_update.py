@@ -19,10 +19,10 @@ from lib.cache import load_setup_command
 from lib.config import SetupConfig
 from lib.debian_rolling_update import DEBIAN_RELEASES, DEBIAN_UPDATE_BLOCKED, debian_update_command
 from lib.operation_state import OperationStateStore
-from lib.proxmox_ha import HA_STATUS_COMMAND, HAMaintenanceState, parse_ha_maintenance
-from lib.proxmox_hosts import ProxmoxHost
-from lib.proxmox_maintenance import ProxmoxMaintenanceReport, collect_maintenance_report
-from lib.proxmox_preflight import (
+from lib.proxmox.ha import HA_STATUS_COMMAND, HAMaintenanceState, parse_ha_maintenance
+from lib.proxmox.hosts import ProxmoxHost
+from lib.proxmox.maintenance import ProxmoxMaintenanceReport, collect_maintenance_report
+from lib.proxmox.preflight import (
     PROXMOX_PACKAGE_POLICY_COMMAND, PROXMOX_QUORUM_COMMAND, parse_proxmox_package_policy,
     require_proxmox_reboot_quorum,
 )
@@ -43,7 +43,7 @@ _HA_WAIT_TIMEOUT = 1800
 _BOOT_ID_COMMAND = "systemctl is-system-running --wait >/dev/null; cat /proc/sys/kernel/random/boot_id"
 _PROXMOX_RELEASE_CHECK = """import sys
 sys.path.insert(0, '/opt/basaltwater')
-from lib.proxmox_preflight import check_proxmox_installation, check_proxmox_package_state, check_proxmox_upgrade_candidate
+from lib.proxmox.preflight import check_proxmox_installation, check_proxmox_package_state, check_proxmox_upgrade_candidate
 try:
     check_proxmox_installation()
     check_proxmox_package_state()

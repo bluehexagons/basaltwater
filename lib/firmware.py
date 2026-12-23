@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Callable, Optional, Sequence
 
 from lib.command_results import command_error
-from lib.proxmox_manage import ContainerInfo, _parse_pct_list, _parse_qm_list
+from lib.proxmox.manage import ContainerInfo, _parse_pct_list, _parse_qm_list
 from lib.validation import validate_apt_packages
 
 

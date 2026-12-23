@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 from lib.config import SetupConfig
-from lib.proxmox_network_transition import (
+from lib.proxmox.network_transition import (
     apply_proxmox_network_plan,
     prepare_proxmox_network_plan,
     rollback_proxmox_network_plan,
@@ -34,7 +34,7 @@ def _result(stdout: str = "", returncode: int = 0) -> subprocess.CompletedProces
 
 
 class TestPrepareProxmoxNetworkPlan(unittest.TestCase):
-    @patch("lib.proxmox_network_transition._ssh_run")
+    @patch("lib.proxmox.network_transition._ssh_run")
     def test_lxc_update_preserves_bridge_firewall_mac_and_type(self, mock_run: MagicMock) -> None:
         mock_run.side_effect = [
             _result("VMID Status Name\n101 running app\n"),
@@ -59,7 +59,7 @@ class TestPrepareProxmoxNetworkPlan(unittest.TestCase):
         self.assertIn("ip=10.0.0.60/24", plan.requested_value)
         self.assertNotIn("ip=10.0.0.50/24", plan.requested_value)
 
-    @patch("lib.proxmox_network_transition._ssh_run")
+    @patch("lib.proxmox.network_transition._ssh_run")
     def test_vm_update_preserves_unmodified_ipv6_assignment(self, mock_run: MagicMock) -> None:
         mock_run.side_effect = [
             _result("VMID NAME STATUS\n201 app running\n"),
@@ -82,7 +82,7 @@ class TestPrepareProxmoxNetworkPlan(unittest.TestCase):
         self.assertIn("ip6=2001:db8::50/64", plan.requested_value)
         self.assertIn("gw6=2001:db8::1", plan.requested_value)
 
-    @patch("lib.proxmox_network_transition._ssh_run")
+    @patch("lib.proxmox.network_transition._ssh_run")
     def test_refuses_ambiguous_guest_identity(self, mock_run: MagicMock) -> None:
         mock_run.side_effect = [
             _result("VMID Status Name\n101 running old\n102 stopped new\n"),
@@ -93,7 +93,7 @@ class TestPrepareProxmoxNetworkPlan(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "Multiple Proxmox"):
             prepare_proxmox_network_plan(_config(), "10.0.0.50")
 
-    @patch("lib.proxmox_network_transition._ssh_run")
+    @patch("lib.proxmox.network_transition._ssh_run")
     def test_refuses_incomplete_conflict_scan_when_a_guest_is_unreadable(
         self,
         mock_run: MagicMock,
@@ -109,9 +109,9 @@ class TestPrepareProxmoxNetworkPlan(unittest.TestCase):
 
 
 class TestApplyProxmoxNetworkPlan(unittest.TestCase):
-    @patch("lib.proxmox_network_transition._ssh_run")
+    @patch("lib.proxmox.network_transition._ssh_run")
     def test_applies_preflighted_value_with_pct(self, mock_run: MagicMock) -> None:
-        from lib.proxmox_network_transition import ProxmoxNetworkPlan
+        from lib.proxmox.network_transition import ProxmoxNetworkPlan
 
         plan = ProxmoxNetworkPlan(
             node="10.0.0.10",
@@ -136,12 +136,12 @@ class TestApplyProxmoxNetworkPlan(unittest.TestCase):
             "pct set 101 --net0 name=eth0,type=veth,ip=10.0.0.60/24",
         )
 
-    @patch("lib.proxmox_network_transition._ssh_run")
+    @patch("lib.proxmox.network_transition._ssh_run")
     def test_refuses_to_overwrite_metadata_changed_after_preflight(
         self,
         mock_run: MagicMock,
     ) -> None:
-        from lib.proxmox_network_transition import ProxmoxNetworkPlan
+        from lib.proxmox.network_transition import ProxmoxNetworkPlan
 
         plan = ProxmoxNetworkPlan(
             node="10.0.0.10",
@@ -162,12 +162,12 @@ class TestApplyProxmoxNetworkPlan(unittest.TestCase):
 
         self.assertEqual(mock_run.call_count, 1)
 
-    @patch("lib.proxmox_network_transition._ssh_run")
+    @patch("lib.proxmox.network_transition._ssh_run")
     def test_rollback_does_not_overwrite_a_concurrent_metadata_change(
         self,
         mock_run: MagicMock,
     ) -> None:
-        from lib.proxmox_network_transition import ProxmoxNetworkPlan
+        from lib.proxmox.network_transition import ProxmoxNetworkPlan
 
         plan = ProxmoxNetworkPlan(
             node="10.0.0.10",

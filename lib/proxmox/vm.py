@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Proxmox VM provisioning via SSH using ``qm`` + cloud-init.
 
-Mirrors :mod:`lib.proxmox_node`'s LXC provisioning so that the rest of the
+Mirrors :mod:`lib.proxmox.node`'s LXC provisioning so that the rest of the
 setup pipeline can hand off to ``remote_setup`` regardless of whether the
 target is an LXC container or a VM.
 
@@ -11,7 +11,7 @@ The flow is:
    ``storage:import/...`` / ``storage:iso/...`` reference).
 2. Download or reuse the qcow2 on the Proxmox node and verify its SHA-512.
 3. Allocate the next VMID, detect the bridge / gateway / nameservers (reused
-   helpers from :mod:`lib.proxmox_node`).
+   helpers from :mod:`lib.proxmox.node`).
 4. ``qm create`` with a recovery console + virtio-scsi. Desktop/RDP guests
    receive VirtIO-GPU for noVNC; server guests retain the serial console.
 5. Import the qcow2 with ``scsi0``'s ``import-from`` option into the root
@@ -45,7 +45,7 @@ from lib.cloud_images import (
 )
 from lib.command_results import command_error
 from lib.config import SetupConfig
-from lib.proxmox_guest import (
+from lib.proxmox.guest import (
     GuestAlreadyExists,
     ProvisionError,
     _build_guest_hostname,
@@ -66,15 +66,15 @@ from lib.proxmox_guest import (
     remote_proxmox_locks,
     require_amd64_guest_host,
 )
-from lib.proxmox_memory import (
+from lib.proxmox.memory import (
     DEFAULT_BALLOON_TARGET_PERCENT,
     GuestMemoryAllocation,
     format_gib,
     parse_guest_memory_config,
     parse_guest_memory_mib,
 )
-from lib.proxmox_tasks import ProxmoxTaskError, resize_vm_disk, vm_disk_resize_command
-from lib.proxmox_lifecycle import guest_startup, print_guest_lifecycle, reconcile_guest_lifecycle
+from lib.proxmox.tasks import ProxmoxTaskError, resize_vm_disk, vm_disk_resize_command
+from lib.proxmox.lifecycle import guest_startup, print_guest_lifecycle, reconcile_guest_lifecycle
 from lib.types import NestedStrList, StrList
 from lib.validation import parse_memory_mib, validate_filesystem_path
 from lib.validators import validate_host, validate_ip_address, validate_username

@@ -12,9 +12,9 @@ from unittest.mock import call, patch
 from common.proxmox_steps import preflight_proxmox, upgrade_proxmox_packages
 from lib.apt_sources import inspect_apt_sources
 from lib.config import SetupConfig
-from lib.proxmox_maintenance import ProxmoxMaintenanceReport
-from lib.proxmox_manage import ContainerInfo
-from lib.proxmox_preflight import (
+from lib.proxmox.maintenance import ProxmoxMaintenanceReport
+from lib.proxmox.manage import ContainerInfo
+from lib.proxmox.preflight import (
     _read_config,
     check_proxmox_installation,
     check_proxmox_update_safety,
@@ -30,12 +30,12 @@ class TestProxmoxRelease(unittest.TestCase):
         self._write_sources(
             "deb https://download.proxmox.com/debian/pve trixie pve-no-subscription\n"
         )
-        self.enterContext(patch("lib.proxmox_preflight.read_os_release", return_value={
+        self.enterContext(patch("lib.proxmox.preflight.read_os_release", return_value={
             "ID": "debian", "VERSION_CODENAME": "trixie",
         }))
-        self.command = self.enterContext(patch("lib.proxmox_preflight.run", return_value=
+        self.command = self.enterContext(patch("lib.proxmox.preflight.run", return_value=
             subprocess.CompletedProcess([], 0, "pve-manager/9.2.1/abcdef", "")))
-        self.enterContext(patch("lib.proxmox_preflight.inspect_apt_sources",
+        self.enterContext(patch("lib.proxmox.preflight.inspect_apt_sources",
             side_effect=lambda codename: inspect_apt_sources(codename, self.root)))
 
     def _write_sources(self, extra: str) -> None:
@@ -139,11 +139,11 @@ class TestProxmoxRelease(unittest.TestCase):
 
 class TestLocalUpdateSafety(unittest.TestCase):
     def setUp(self) -> None:
-        self.config = self.enterContext(patch("lib.proxmox_preflight._read_config", return_value=""))
-        self.command = self.enterContext(patch("lib.proxmox_preflight.run", return_value=
+        self.config = self.enterContext(patch("lib.proxmox.preflight._read_config", return_value=""))
+        self.command = self.enterContext(patch("lib.proxmox.preflight.run", return_value=
             subprocess.CompletedProcess([], 0, "", "")))
         self.report = ProxmoxMaintenanceReport(host_name="local", address="127.0.0.1")
-        self.audit = self.enterContext(patch("lib.proxmox_preflight.collect_local_maintenance_report",
+        self.audit = self.enterContext(patch("lib.proxmox.preflight.collect_local_maintenance_report",
                                              return_value=self.report))
 
     def test_healthy_node_allows_package_update_with_running_guest_but_blocks_reboot(self) -> None:

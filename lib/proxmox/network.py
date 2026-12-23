@@ -6,8 +6,8 @@ import ipaddress
 import shlex
 import subprocess
 
-from lib import proxmox_guest
-from lib.proxmox_hosts import ProxmoxHost
+from lib.proxmox import guest as proxmox_guest
+from lib.proxmox.hosts import ProxmoxHost
 from lib.validation import validate_network_interface_name
 from lib.validators import validate_ip_address
 

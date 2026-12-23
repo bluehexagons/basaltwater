@@ -23,8 +23,8 @@ from lib.network_proxmox import (
     import_proxmox_guest_networks,
     import_registered_proxmox_hosts,
 )
-from lib.proxmox_hosts import ProxmoxHost, add_proxmox_host
-from lib.proxmox_manage import ContainerInfo, ProxmoxManageError
+from lib.proxmox.hosts import ProxmoxHost, add_proxmox_host
+from lib.proxmox.manage import ContainerInfo, ProxmoxManageError
 
 
 class TestNetworkProxmoxImport(unittest.TestCase):

@@ -37,7 +37,7 @@ class ControllerTests(unittest.TestCase):
         self.remote = self.stack.enter_context(patch("basaltwater.run_remote_setup", return_value=0))
         self.save = self.stack.enter_context(patch("basaltwater.save_setup_command"))
         self.credentials = self.stack.enter_context(patch("basaltwater.store_cli_credentials"))
-        self.provision = self.stack.enter_context(patch("lib.proxmox_vm.provision_vm"))
+        self.provision = self.stack.enter_context(patch("lib.proxmox.vm.provision_vm"))
 
     def records(self, *records):
         mutate_servers(self.workspace, lambda current: (list(records), None))

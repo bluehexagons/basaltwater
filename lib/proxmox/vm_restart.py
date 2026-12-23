@@ -9,7 +9,7 @@ import shlex
 from typing import Any
 
 from lib.config import SetupConfig
-from lib.proxmox_guest import _build_guest_hostname
+from lib.proxmox.guest import _build_guest_hostname
 from lib.remote_utils import run
 from lib.ssh_utils import build_ssh_command, get_ssh_control_path, ssh_batch_mode, ssh_process_timeout
 from lib.validation import validate_filesystem_path, validate_positive_integer

@@ -17,7 +17,7 @@ from uuid import UUID
 from lib.config import SetupConfig
 from lib.machine_state import can_restart_system
 from lib.maintenance_lock import maintenance_lock, retain_reboot_drain
-from lib.proxmox_vm_restart import pending_vm_restart, request_vm_restart, request_vm_shutdown
+from lib.proxmox.vm_restart import pending_vm_restart, request_vm_restart, request_vm_shutdown
 from lib.remote_utils import CommandTimeoutError, run
 from lib.ssh_utils import build_ssh_command, get_ssh_control_path, ssh_batch_mode, ssh_process_timeout
 from lib.validators import validate_host, validate_username
@@ -65,7 +65,7 @@ def _restart_local_host(*, rolling_proxmox: bool = False, evacuated_ha: bool = F
             if not can_restart_system():
                 raise RuntimeError("target cannot reboot itself")
             if rolling_proxmox or evacuated_ha:
-                from lib.proxmox_preflight import (
+                from lib.proxmox.preflight import (
                     PROXMOX_QUORUM_COMMAND, check_proxmox_update_safety, require_proxmox_reboot_quorum,
                 )
 
@@ -229,8 +229,8 @@ def _shutdown_proxmox_guests() -> bool:
 def _prepare_proxmox_restart(config: SetupConfig) -> bool:
     """Check health before scheduling the explicit target-side restart job."""
 
-    from lib.proxmox_hosts import ProxmoxHost
-    from lib.proxmox_maintenance import collect_local_maintenance_report, collect_maintenance_report
+    from lib.proxmox.hosts import ProxmoxHost
+    from lib.proxmox.maintenance import collect_local_maintenance_report, collect_maintenance_report
 
     try:
         report = (
@@ -259,7 +259,7 @@ def _prepare_proxmox_restart(config: SetupConfig) -> bool:
 
 def _restart_local_proxmox() -> int:
     """Complete an explicitly requested restart independently of the controller."""
-    from lib.proxmox_preflight import check_proxmox_update_safety
+    from lib.proxmox.preflight import check_proxmox_update_safety
 
     try:
         with maintenance_lock(wait_seconds=_RESTART_LOCK_WAIT_SECONDS) as acquired:
@@ -453,8 +453,8 @@ def _wait_for_remote_restart(
 
 def _verify_proxmox_restart(config: SetupConfig) -> bool:
     """Wait for core readiness, reporting inactive storage as warnings."""
-    from lib.proxmox_hosts import ProxmoxHost
-    from lib.proxmox_maintenance import collect_maintenance_report, format_maintenance_report
+    from lib.proxmox.hosts import ProxmoxHost
+    from lib.proxmox.maintenance import collect_maintenance_report, format_maintenance_report
 
     deadline = time.monotonic() + _RESTART_WAIT_SECONDS
     host = ProxmoxHost(name=config.host, address=config.host, user="root", ssh_key=config.ssh_key)

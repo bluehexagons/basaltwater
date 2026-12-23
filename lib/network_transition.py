@@ -11,7 +11,7 @@ from typing import Optional
 
 from lib.command_results import command_error
 from lib.config import SetupConfig
-from lib.proxmox_network_transition import (
+from lib.proxmox.network_transition import (
     ProxmoxNetworkPlan,
     apply_proxmox_network_plan,
     prepare_proxmox_network_plan,

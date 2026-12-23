@@ -15,7 +15,7 @@ from lib import setup_reboot
 from lib.config import SetupConfig
 from common.common_steps import check_restart_required
 from common.proxmox_steps import upgrade_proxmox_packages
-from lib.proxmox_maintenance import ProxmoxMaintenanceReport
+from lib.proxmox.maintenance import ProxmoxMaintenanceReport
 from security.security_steps import configure_auto_restart
 
 

@@ -13,7 +13,7 @@ from desktop.browser_steps import configure_default_browser, install_browser
 from plugins.desktop import extend_desktop_steps
 from lib.config import SETUP_BROWSERS, SetupConfig
 from lib.maintenance_lock import maintenance_lock
-from lib.proxmox_preflight import is_proxmox_host
+from lib.proxmox.preflight import is_proxmox_host
 from lib.remote_utils import is_dry_run, run, set_dry_run
 from lib.types import StepFunc
 from lib.validation import validate_apt_packages

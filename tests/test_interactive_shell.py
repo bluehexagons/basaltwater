@@ -16,7 +16,7 @@ from lib.atomic_io import write_json_atomic
 from lib.cache import get_cache_path_for_host, load_setup_command, save_setup_command
 from lib.config import SetupConfig
 from lib.workspace import WORKSPACE_ENV_VAR
-from lib.proxmox_hosts import ProxmoxHost
+from lib.proxmox.hosts import ProxmoxHost
 from lib.interactive_shell import InteractiveShell, run_interactive_shell
 
 
@@ -123,16 +123,16 @@ class TestInteractiveShellDispatch(unittest.TestCase):
         shell.run()
         mock_remove.assert_called_once_with("web", True)
 
-    @patch("lib.proxmox_shell.run_proxmox_shell")
+    @patch("lib.proxmox.shell.run_proxmox_shell")
     def test_proxmox_drops_into_proxmox_shell(self, mock_run_shell):
         mock_run_shell.return_value = 0
         shell, _ = _make_shell(["proxmox", "exit"])
         shell.run()
         mock_run_shell.assert_called_once_with(None)
 
-    @patch("lib.proxmox_network.suggest_free_ips", return_value=["10.0.0.51"])
+    @patch("lib.proxmox.network.suggest_free_ips", return_value=["10.0.0.51"])
     @patch("lib.cache.save_setup_command")
-    @patch("lib.proxmox_hosts.load_proxmox_hosts")
+    @patch("lib.proxmox.hosts.load_proxmox_hosts")
     @patch("lib.cache.load_all_setup_commands")
     def test_new_guides_hosted_workstation_setup(
         self,
@@ -204,7 +204,7 @@ class TestInteractiveShellDispatch(unittest.TestCase):
         self.assertTrue(saved_config.install_data_analysis_tools)
 
     @patch("lib.cache.save_setup_command")
-    @patch("lib.proxmox_hosts.load_proxmox_hosts")
+    @patch("lib.proxmox.hosts.load_proxmox_hosts")
     @patch("lib.cache.load_all_setup_commands")
     def test_new_can_skip_proxmox_host_for_server_setup(
         self,

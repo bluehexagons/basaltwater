@@ -222,7 +222,7 @@ def _query(path: str, *, timeout: float = 8, local_node: str | None = None) -> o
 
 
 def _query_guest_configs(paths: list[str], *, timeout: float, local_node: str) -> object:
-    from lib.proxmox_panel_details import MAX_GUESTS
+    from lib.proxmox.panel_details import MAX_GUESTS
 
     if not 2 <= len(paths) <= MAX_GUESTS or any(
         not _allowed_query(path, local_node) or not path.endswith("/config") for path in paths
@@ -261,7 +261,7 @@ def _query_json(command: list[str], timeout: float) -> object:
 
 
 def _public_details(value: object, node: str, guests: list[dict], *, inventory_complete: bool) -> dict:
-    from lib.proxmox_panel_details import sanitize_details
+    from lib.proxmox.panel_details import sanitize_details
 
     details = sanitize_details(value, node, guests)
     if not inventory_complete:
@@ -273,7 +273,7 @@ def _public_details(value: object, node: str, guests: list[dict], *, inventory_c
 
 
 def collect_snapshot() -> dict:
-    from lib.proxmox_panel_details import collect_details
+    from lib.proxmox.panel_details import collect_details
 
     deadline = time.monotonic() + COLLECTION_SECONDS
     issues = []

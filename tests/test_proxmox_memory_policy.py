@@ -16,13 +16,13 @@ from common.proxmox_steps import (
 )
 from lib.arg_parser import create_setup_argument_parser
 from lib.config import SetupConfig
-from lib.proxmox_memory import (
+from lib.proxmox.memory import (
     SWAPON_STATUS_COMMAND,
     calculate_balloon_target,
     parse_swapon_output,
     parse_guest_memory_config,
 )
-from lib.proxmox_vm import (
+from lib.proxmox.vm import (
     ProvisionError,
     _create_vm,
     _enforce_memory_floor,
@@ -353,7 +353,7 @@ class TestGuestMemoryCapacity(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     parse_guest_memory_config(config, guest_type="qemu", vmid=101)
 
-    @patch("lib.proxmox_vm._ssh_run")
+    @patch("lib.proxmox.vm._ssh_run")
     def test_capacity_inspection_reads_current_not_pending_guest_values(self, command):
         resources = [
             {"node": "pve1", "status": "running", "type": guest_type, "vmid": vmid}
@@ -374,7 +374,7 @@ class TestGuestMemoryCapacity(unittest.TestCase):
         self.assertEqual([item.maximum_mib for item in allocations], [8192, 8192])
         self.assertEqual([item.minimum_mib for item in allocations], [4096, 0])
 
-    @patch("lib.proxmox_vm._ssh_run")
+    @patch("lib.proxmox.vm._ssh_run")
     def test_incomplete_guest_inventory_blocks_capacity_check(self, command):
         base = {"node": "pve1", "status": "running", "type": "qemu", "vmid": 101}
         invalid = [None, {}, {**base, "node": None}, {**base, "status": "unknown"},
@@ -390,7 +390,7 @@ class TestGuestMemoryCapacity(unittest.TestCase):
                     _running_guest_memory("192.0.2.10", "root", [], "pve1")
                 command.assert_called_once()
 
-    @patch("lib.proxmox_vm._ssh_run")
+    @patch("lib.proxmox.vm._ssh_run")
     def test_failed_capacity_inspection_does_not_authorize_memory_changes(self, command):
         command.return_value = MagicMock(returncode=1, stdout="", stderr="SSH unavailable")
         with self.assertRaisesRegex(ProvisionError, "memory capacity"):
@@ -400,9 +400,9 @@ class TestGuestMemoryCapacity(unittest.TestCase):
             )
             _enforce_memory_floor(safe, True)
 
-    @patch("lib.proxmox_vm._running_guest_memory", return_value=[])
-    @patch("lib.proxmox_vm._json_command")
-    @patch("lib.proxmox_vm._ssh_run")
+    @patch("lib.proxmox.vm._running_guest_memory", return_value=[])
+    @patch("lib.proxmox.vm._json_command")
+    @patch("lib.proxmox.vm._ssh_run")
     def test_invalid_node_memory_or_target_blocks_admission(self, command, probe, guests):
         command.return_value = MagicMock(returncode=0, stdout="pve1\n")
         memory = {"total": 8589934592, "used": 4294967296}
@@ -427,7 +427,7 @@ class TestGuestMemoryCapacity(unittest.TestCase):
         guests.assert_not_called()
 
     @patch("builtins.print")
-    @patch("lib.proxmox_vm._ssh_run")
+    @patch("lib.proxmox.vm._ssh_run")
     def test_pending_memory_decrease_does_not_free_running_vm_memory(self, command, printed):
         command.side_effect = [
             MagicMock(returncode=0, stdout="pve1\n", stderr=""),
@@ -475,7 +475,7 @@ class TestGuestMemoryCapacity(unittest.TestCase):
         self.assertEqual(allocation.maximum_mib, 2048)
 
     @patch("builtins.print")
-    @patch("lib.proxmox_vm._ssh_run")
+    @patch("lib.proxmox.vm._ssh_run")
     def test_capacity_report_compares_floors_and_bursts(self, mock_run, mock_print):
         mock_run.side_effect = [
             MagicMock(returncode=0, stdout="pve1\n", stderr=""),
@@ -527,7 +527,7 @@ class TestGuestMemoryCapacity(unittest.TestCase):
         self.assertTrue(safe)
 
     @patch("builtins.print")
-    @patch("lib.proxmox_vm._ssh_run")
+    @patch("lib.proxmox.vm._ssh_run")
     def test_capacity_report_replaces_existing_vm_allocation(
         self,
         mock_run,
@@ -595,8 +595,8 @@ class TestGuestMemoryCapacity(unittest.TestCase):
             any("Continuing" in str(item) for item in mock_print.call_args_list)
         )
 
-    @patch("lib.proxmox_vm.resize_vm_disk")
-    @patch("lib.proxmox_vm._ssh_run")
+    @patch("lib.proxmox.vm.resize_vm_disk")
+    @patch("lib.proxmox.vm._ssh_run")
     def test_vm_creation_sets_relative_balloon_shares(self, mock_run, _resize):
         mock_run.return_value = MagicMock(returncode=0, stdout="", stderr="")
 

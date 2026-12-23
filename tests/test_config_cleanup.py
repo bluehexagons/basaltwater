@@ -18,7 +18,7 @@ import basaltwater
 from lib.cache import _cache_path_for_host
 from lib.config import SetupConfig
 from lib.config_cleanup import inspect_cleanup, run_cleanup
-from lib.proxmox_hosts import ProxmoxHost, get_proxmox_hosts_path
+from lib.proxmox.hosts import ProxmoxHost, get_proxmox_hosts_path
 
 
 class TestConfigCleanup(unittest.TestCase):

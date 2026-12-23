@@ -17,7 +17,7 @@ from typing import Optional, cast
 from lib.command_results import command_error
 from lib.config import SetupConfig
 from lib.maintenance_defaults import DEFAULT_SETUP_TMPDIR
-from lib.proxmox_guest import (
+from lib.proxmox.guest import (
     GuestAlreadyExists,
     ProvisionError,
     _build_guest_hostname,
@@ -40,7 +40,7 @@ from lib.proxmox_guest import (
     require_amd64_guest_host,
 )
 from lib.types import NestedStrList, StrList
-from lib.proxmox_lifecycle import guest_startup, print_guest_lifecycle, reconcile_guest_lifecycle
+from lib.proxmox.lifecycle import guest_startup, print_guest_lifecycle, reconcile_guest_lifecycle
 from lib.validation import parse_memory_mib, validate_filesystem_path
 from lib.validators import validate_host, validate_ip_address, validate_username
 

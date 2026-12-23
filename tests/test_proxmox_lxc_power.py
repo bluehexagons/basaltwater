@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import basaltwater
 from lib.config import SetupConfig
-from lib.proxmox_node import (
+from lib.proxmox.node import (
     ContainerAlreadyExists,
     ProvisionError,
     _provision_container_locked,
@@ -36,10 +36,10 @@ def _config(**overrides: object) -> SetupConfig:
 
 class TestOfflineLXCSetup(unittest.TestCase):
     def setUp(self) -> None:
-        self.enterContext(patch("lib.proxmox_node.guest_provisioning_locks"))
-        self.enterContext(patch("lib.proxmox_node.remote_proxmox_locks"))
-        self.wait = self.enterContext(patch("lib.proxmox_node._wait_for_container_ssh"))
-        self.command = self.enterContext(patch("lib.proxmox_node._ssh_run"))
+        self.enterContext(patch("lib.proxmox.node.guest_provisioning_locks"))
+        self.enterContext(patch("lib.proxmox.node.remote_proxmox_locks"))
+        self.wait = self.enterContext(patch("lib.proxmox.node._wait_for_container_ssh"))
+        self.command = self.enterContext(patch("lib.proxmox.node._ssh_run"))
         self.command.side_effect = self._command
         self.status = "stopped"
         self.name = "offline-lxc"
@@ -87,7 +87,7 @@ class TestOfflineLXCSetup(unittest.TestCase):
         self.wait.assert_called_once()
 
     def test_uncached_provisioning_recovers_before_reporting_existing(self) -> None:
-        with patch("lib.proxmox_node.auto_detect_bridge", return_value="vmbr0"):
+        with patch("lib.proxmox.node.auto_detect_bridge", return_value="vmbr0"):
             with self.assertRaises(ContainerAlreadyExists) as existing:
                 _provision_container_locked(_config())
 
@@ -168,8 +168,8 @@ class TestCachedLXCDispatch(unittest.TestCase):
                     patch("basaltwater.load_setup_command", return_value=config),
                     patch("basaltwater.prepare_validated_runtime_config", return_value=config),
                     patch("basaltwater.print_setup_summary"),
-                    patch("lib.proxmox_node.ensure_container_running", side_effect=start),
-                    patch("lib.proxmox_node.provision_container") as provision,
+                    patch("lib.proxmox.node.ensure_container_running", side_effect=start),
+                    patch("lib.proxmox.node.provision_container") as provision,
                     patch("basaltwater.refresh_managed_guest_host_keys", side_effect=refresh),
                     patch("basaltwater.ensure_guest_ipv4_route"),
                     patch("basaltwater.store_cli_credentials"),

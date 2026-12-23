@@ -11,7 +11,7 @@ from typing import Optional
 
 from lib.command_results import command_error
 from lib.config import SetupConfig
-from lib.proxmox_guest import _ssh_opts, _ssh_run
+from lib.proxmox.guest import _ssh_opts, _ssh_run
 from lib.types import StrList
 
 

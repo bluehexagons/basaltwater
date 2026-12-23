@@ -46,7 +46,7 @@ from lib.github_runner_config import PROFILE as GITHUB_RUNNER_PROFILE
 from lib.github_runner_credentials import prepare_registration_payload
 from lib.network_transition import finish_network_transition
 from lib.opencode_config import parse_opencode_config
-from lib.proxmox_hosts import ProxmoxHost, find_proxmox_host, sync_proxmox_host
+from lib.proxmox.hosts import ProxmoxHost, find_proxmox_host, sync_proxmox_host
 from lib.storage_routines import validate_configured_storage_specs
 from lib.validators import validate_host, validate_username
 from lib.setup_rules.agent_git import validate_agent_repositories, validate_agent_git_settings
@@ -84,7 +84,7 @@ from lib.build_setup_state import BuildSetupRecoveryRequired, require_no_pending
 from lib.concurrency import ResourceBusyError, resource_lock
 from lib.installation_info import write_setup_snapshot_metadata
 from lib.notifications import validate_notification_args
-from lib.proxmox_guest import resolve_guest_ssh_key
+from lib.proxmox.guest import resolve_guest_ssh_key
 from lib.ssh_utils import (
     build_ssh_command,
     ensure_remote_sudo,

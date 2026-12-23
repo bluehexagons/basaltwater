@@ -14,7 +14,7 @@ from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
-from lib.proxmox_guest import (
+from lib.proxmox.guest import (
     _build_guest_hostname,
     _create_with_vmid_retry,
     _get_guest_gateway,
@@ -107,8 +107,8 @@ class TestProvisioningConcurrency(unittest.TestCase):
                 {"vmid": 100},
             )
 
-    @patch("lib.proxmox_guest._proxmox_ssh_command", return_value=["ssh"])
-    @patch("lib.proxmox_guest.subprocess.Popen")
+    @patch("lib.proxmox.guest._proxmox_ssh_command", return_value=["ssh"])
+    @patch("lib.proxmox.guest.subprocess.Popen")
     def test_remote_identity_locks_are_held_until_context_exit(
         self, popen, build_command
     ) -> None:
@@ -133,8 +133,8 @@ class TestProvisioningConcurrency(unittest.TestCase):
         self.assertIn("basaltwater-lock-ready", remote_command)
         self.assertIn("cat >/dev/null", remote_command)
 
-    @patch("lib.proxmox_guest._proxmox_ssh_command", return_value=["ssh"])
-    @patch("lib.proxmox_guest.subprocess.Popen")
+    @patch("lib.proxmox.guest._proxmox_ssh_command", return_value=["ssh"])
+    @patch("lib.proxmox.guest.subprocess.Popen")
     def test_remote_identity_lock_conflict_is_reported(self, popen, _build) -> None:
         process = popen.return_value
         process.stdout.readline.return_value = ""
@@ -152,8 +152,8 @@ class TestProvisioningConcurrency(unittest.TestCase):
             ):
                 pass
 
-    @patch("lib.proxmox_guest._proxmox_ssh_command", return_value=["ssh"])
-    @patch("lib.proxmox_guest.subprocess.Popen")
+    @patch("lib.proxmox.guest._proxmox_ssh_command", return_value=["ssh"])
+    @patch("lib.proxmox.guest.subprocess.Popen")
     def test_remote_admission_lock_waits_for_the_current_creator(
         self, popen, build_command
     ) -> None:
@@ -211,23 +211,23 @@ class TestGuestSshKeyResolution(unittest.TestCase):
 
 
 class TestWaitForGuestSsh(unittest.TestCase):
-    @patch("lib.proxmox_guest.socket.create_connection")
+    @patch("lib.proxmox.guest.socket.create_connection")
     def test_controller_probe_closes_connection(self, mock_connect) -> None:
         self.assertTrue(_guest_ssh_reachable_from_controller("192.0.2.40"))
         mock_connect.assert_called_once_with(("192.0.2.40", 22), timeout=3)
         mock_connect.return_value.__exit__.assert_called_once()
 
-    @patch("lib.proxmox_guest.socket.create_connection", side_effect=TimeoutError)
+    @patch("lib.proxmox.guest.socket.create_connection", side_effect=TimeoutError)
     def test_controller_probe_reports_unreachable(self, mock_connect) -> None:
         self.assertFalse(_guest_ssh_reachable_from_controller("192.0.2.40"))
 
-    @patch("lib.proxmox_guest.socket.create_connection")
+    @patch("lib.proxmox.guest.socket.create_connection")
     def test_controller_probe_rejects_invalid_addresses(self, mock_connect) -> None:
         with self.assertRaisesRegex(ProvisionError, "Invalid guest IPv4"):
             _guest_ssh_reachable_from_controller("untrusted.example")
         mock_connect.assert_not_called()
 
-    @patch("lib.proxmox_guest._ssh_run")
+    @patch("lib.proxmox.guest._ssh_run")
     def test_returns_when_probe_succeeds(self, mock_run) -> None:
         mock_run.return_value = MagicMock(returncode=0, stdout="READY\n", stderr="")
 
@@ -236,8 +236,8 @@ class TestWaitForGuestSsh(unittest.TestCase):
         mock_run.assert_called_once()
         self.assertTrue(mock_run.call_args.kwargs["quiet"])
 
-    @patch("lib.proxmox_guest._guest_ssh_reachable_from_controller", return_value=True)
-    @patch("lib.proxmox_guest._ssh_run")
+    @patch("lib.proxmox.guest._guest_ssh_reachable_from_controller", return_value=True)
+    @patch("lib.proxmox.guest._ssh_run")
     def test_controller_readiness_accepts_node_blocked_by_guest_firewall(
         self, mock_run, mock_controller,
     ) -> None:
@@ -245,10 +245,10 @@ class TestWaitForGuestSsh(unittest.TestCase):
         _wait_for_guest_ssh("192.0.2.40", "192.0.2.10", "root", [], timeout=3)
         mock_controller.assert_called_once_with("192.0.2.40")
 
-    @patch("lib.proxmox_guest.time.sleep")
-    @patch("lib.proxmox_guest.time.monotonic", side_effect=[0, 0, 4])
-    @patch("lib.proxmox_guest._guest_ssh_reachable_from_controller", return_value=False)
-    @patch("lib.proxmox_guest._ssh_run")
+    @patch("lib.proxmox.guest.time.sleep")
+    @patch("lib.proxmox.guest.time.monotonic", side_effect=[0, 0, 4])
+    @patch("lib.proxmox.guest._guest_ssh_reachable_from_controller", return_value=False)
+    @patch("lib.proxmox.guest._ssh_run")
     def test_unreachable_from_both_paths_times_out(
         self, mock_run, mock_controller, _mock_clock, _mock_sleep,
     ) -> None:
@@ -257,8 +257,8 @@ class TestWaitForGuestSsh(unittest.TestCase):
             _wait_for_guest_ssh("192.0.2.40", "192.0.2.10", "root", [], timeout=3)
         mock_controller.assert_called_once()
 
-    @patch("lib.proxmox_guest._guest_ssh_reachable_from_controller")
-    @patch("lib.proxmox_guest._ssh_run")
+    @patch("lib.proxmox.guest._guest_ssh_reachable_from_controller")
+    @patch("lib.proxmox.guest._ssh_run")
     def test_dry_run_skips_probe(self, mock_run, mock_controller) -> None:
         _wait_for_guest_ssh("10.0.0.50", "10.0.0.1", "root", [], dry_run=True)
         mock_run.assert_not_called()
@@ -266,8 +266,8 @@ class TestWaitForGuestSsh(unittest.TestCase):
 
 
 class TestProxmoxSshRun(unittest.TestCase):
-    @patch("lib.proxmox_guest.get_ssh_control_path", return_value="/tmp/control.sock")
-    @patch("lib.proxmox_guest.subprocess.run")
+    @patch("lib.proxmox.guest.get_ssh_control_path", return_value="/tmp/control.sock")
+    @patch("lib.proxmox.guest.subprocess.run")
     def test_streamed_input_reuses_the_control_connection(
         self, mock_run, _mock_control_path
     ) -> None:
@@ -294,9 +294,9 @@ class TestProxmoxSshRun(unittest.TestCase):
         self.assertIn("ControlPath=/tmp/control.sock", command)
         self.assertEqual(mock_run.call_args.kwargs["input"], "payload")
 
-    @patch("lib.proxmox_guest.ssh_batch_mode", return_value=False)
-    @patch("lib.proxmox_guest.get_ssh_control_path", return_value="/tmp/control.sock")
-    @patch("lib.proxmox_guest.subprocess.run")
+    @patch("lib.proxmox.guest.ssh_batch_mode", return_value=False)
+    @patch("lib.proxmox.guest.get_ssh_control_path", return_value="/tmp/control.sock")
+    @patch("lib.proxmox.guest.subprocess.run")
     def test_interactive_node_passphrase_prompt_has_no_wall_clock_timeout(
         self, mock_run, _mock_control_path, _mock_batch_mode
     ) -> None:
@@ -310,9 +310,9 @@ class TestProxmoxSshRun(unittest.TestCase):
 
 
 class TestProvisionedGuestHostKeyEnrollment(unittest.TestCase):
-    @patch("lib.proxmox_guest.get_workspace_known_hosts_path", return_value="/workspace/known_hosts")
-    @patch("lib.proxmox_guest.pin_verified_ed25519_key", return_value=["workspace", "user"])
-    @patch("lib.proxmox_guest._ssh_run")
+    @patch("lib.proxmox.guest.get_workspace_known_hosts_path", return_value="/workspace/known_hosts")
+    @patch("lib.proxmox.guest.pin_verified_ed25519_key", return_value=["workspace", "user"])
+    @patch("lib.proxmox.guest._ssh_run")
     def test_fresh_enrollment_reads_the_created_guest_by_id(self, run, pin, _path):
         key = "ssh-ed25519 SYNTHETIC test"
         alternate_keys = ["ecdsa-sha2-nistp256 ECDSA test", "ssh-rsa RSA test"]
@@ -340,10 +340,10 @@ class TestProvisionedGuestHostKeyEnrollment(unittest.TestCase):
                 )
                 pin.reset_mock()
 
-    @patch("lib.proxmox_guest._ssh_opts", return_value=["node-options"])
-    @patch("lib.proxmox_guest._ssh_run")
-    @patch("lib.proxmox_guest.pin_verified_ed25519_key")
-    @patch("lib.proxmox_guest.ssh_batch_mode", return_value=False)
+    @patch("lib.proxmox.guest._ssh_opts", return_value=["node-options"])
+    @patch("lib.proxmox.guest._ssh_run")
+    @patch("lib.proxmox.guest.pin_verified_ed25519_key")
+    @patch("lib.proxmox.guest.ssh_batch_mode", return_value=False)
     def test_saved_guest_refresh_prompts_only_in_interactive_setup(self, batch_mode, pin, run, _opts):
         key = "ssh-ed25519 SYNTHETIC test"
         run.return_value = subprocess.CompletedProcess([], 0, key + "\n", "")
@@ -375,9 +375,9 @@ class TestProvisionedGuestHostKeyEnrollment(unittest.TestCase):
         run.assert_not_called()
         pin.assert_not_called()
 
-    @patch("lib.proxmox_guest._ssh_opts", return_value=["node-options"])
-    @patch("lib.proxmox_guest._ssh_run")
-    @patch("lib.proxmox_guest.pin_verified_ed25519_key")
+    @patch("lib.proxmox.guest._ssh_opts", return_value=["node-options"])
+    @patch("lib.proxmox.guest._ssh_run")
+    @patch("lib.proxmox.guest.pin_verified_ed25519_key")
     def test_missing_or_unsuccessful_identity_stops_cached_refresh(self, pin, run, opts):
         for vmid, returncode, stdout in (
             (None, 0, ""),
@@ -402,10 +402,10 @@ class TestProvisionedGuestHostKeyEnrollment(unittest.TestCase):
 
 
 class TestGuestRouteRepair(unittest.TestCase):
-    @patch("lib.proxmox_guest.ssh_batch_mode", return_value=True)
-    @patch("lib.proxmox_guest.ensure_remote_sudo", return_value=True)
-    @patch("lib.proxmox_guest.build_ssh_command", return_value=["ssh"])
-    @patch("lib.proxmox_guest.subprocess.run")
+    @patch("lib.proxmox.guest.ssh_batch_mode", return_value=True)
+    @patch("lib.proxmox.guest.ensure_remote_sudo", return_value=True)
+    @patch("lib.proxmox.guest.build_ssh_command", return_value=["ssh"])
+    @patch("lib.proxmox.guest.subprocess.run")
     def test_existing_route_is_left_in_place(
         self,
         mock_run,
@@ -436,9 +436,9 @@ class TestGuestRouteRepair(unittest.TestCase):
             timeout=60,
         )
 
-    @patch("lib.proxmox_guest.ensure_remote_sudo", return_value=True)
-    @patch("lib.proxmox_guest.build_ssh_command", return_value=["ssh"])
-    @patch("lib.proxmox_guest.subprocess.run")
+    @patch("lib.proxmox.guest.ensure_remote_sudo", return_value=True)
+    @patch("lib.proxmox.guest.build_ssh_command", return_value=["ssh"])
+    @patch("lib.proxmox.guest.subprocess.run")
     def test_repairs_missing_route(self, mock_run, _mock_build, _mock_sudo):
         mock_run.return_value = subprocess.CompletedProcess(
             ["ssh"], 0, stdout="repaired\n", stderr=""
@@ -457,10 +457,10 @@ class TestGuestRouteRepair(unittest.TestCase):
         )
         mock_run.assert_called_once()
 
-    @patch("lib.proxmox_guest.ssh_batch_mode", return_value=False)
-    @patch("lib.proxmox_guest.ensure_remote_sudo", return_value=True)
-    @patch("lib.proxmox_guest.build_ssh_command", return_value=["ssh"])
-    @patch("lib.proxmox_guest.subprocess.run")
+    @patch("lib.proxmox.guest.ssh_batch_mode", return_value=False)
+    @patch("lib.proxmox.guest.ensure_remote_sudo", return_value=True)
+    @patch("lib.proxmox.guest.build_ssh_command", return_value=["ssh"])
+    @patch("lib.proxmox.guest.subprocess.run")
     def test_interactive_guest_passphrase_prompt_has_no_wall_clock_timeout(
         self,
         mock_run,
@@ -481,9 +481,9 @@ class TestGuestRouteRepair(unittest.TestCase):
 
         self.assertIsNone(mock_run.call_args.kwargs["timeout"])
 
-    @patch("lib.proxmox_guest.ensure_remote_sudo", return_value=True)
-    @patch("lib.proxmox_guest.build_ssh_command", return_value=["ssh"])
-    @patch("lib.proxmox_guest.subprocess.run")
+    @patch("lib.proxmox.guest.ensure_remote_sudo", return_value=True)
+    @patch("lib.proxmox.guest.build_ssh_command", return_value=["ssh"])
+    @patch("lib.proxmox.guest.subprocess.run")
     def test_route_failure_is_reported(self, mock_run, _mock_build, _mock_sudo):
         mock_run.return_value = subprocess.CompletedProcess(
             ["ssh"], 1, stdout="", stderr="route failed"
@@ -499,7 +499,7 @@ class TestGuestRouteRepair(unittest.TestCase):
 
 
 class TestGuestNetworkDefaults(unittest.TestCase):
-    @patch("lib.proxmox_guest._ssh_run")
+    @patch("lib.proxmox.guest._ssh_run")
     def test_gateway_prefers_default_route_on_selected_bridge(self, mock_run) -> None:
         mock_run.return_value = MagicMock(
             returncode=0,
@@ -520,7 +520,7 @@ class TestGuestNetworkDefaults(unittest.TestCase):
 
         self.assertEqual(gateway, "10.0.0.1")
 
-    @patch("lib.proxmox_guest._ssh_run")
+    @patch("lib.proxmox.guest._ssh_run")
     def test_gateway_uses_bridge_address_for_isolated_network(self, mock_run) -> None:
         mock_run.return_value = MagicMock(
             returncode=0,
@@ -541,7 +541,7 @@ class TestGuestNetworkDefaults(unittest.TestCase):
 
         self.assertEqual(gateway, "172.20.0.254")
 
-    @patch("lib.proxmox_guest._ssh_run")
+    @patch("lib.proxmox.guest._ssh_run")
     def test_dns_prefers_node_values_and_falls_back_to_gateway(self, mock_run) -> None:
         mock_run.return_value = MagicMock(
             returncode=0,
@@ -562,7 +562,7 @@ class TestGuestNetworkDefaults(unittest.TestCase):
 
 
 class TestProbeProxmoxHost(unittest.TestCase):
-    @patch("lib.proxmox_guest._ssh_run")
+    @patch("lib.proxmox.guest._ssh_run")
     def test_discovers_defaults_and_storage_content(self, mock_run) -> None:
         mock_run.side_effect = [
             MagicMock(stdout="vmbr1\nvmbr0\n", returncode=0, stderr=""),
@@ -606,7 +606,7 @@ class TestProbeProxmoxHost(unittest.TestCase):
             },
         )
 
-    @patch("lib.proxmox_guest._ssh_run")
+    @patch("lib.proxmox.guest._ssh_run")
     def test_non_bridge_route_does_not_seed_an_unrelated_bridge(self, mock_run) -> None:
         mock_run.side_effect = [
             subprocess.CompletedProcess([], 0, output, "")
@@ -625,8 +625,8 @@ class TestProbeProxmoxHost(unittest.TestCase):
 
 
 class TestProbeProxmoxCluster(unittest.TestCase):
-    @patch("lib.proxmox_guest.probe_proxmox_host")
-    @patch("lib.proxmox_guest._get_corosync_config")
+    @patch("lib.proxmox.guest.probe_proxmox_host")
+    @patch("lib.proxmox.guest._get_corosync_config")
     def test_duplicate_discovery_does_not_return_partial_inventory(self, config, probe) -> None:
         config.return_value = """
           node { name: first ring0_addr: 192.0.2.10 }
@@ -661,8 +661,8 @@ class TestProbeProxmoxCluster(unittest.TestCase):
             [("pve1", "10.0.0.10"), ("pve2", "10.0.0.11")],
         )
 
-    @patch("lib.proxmox_guest.probe_proxmox_host")
-    @patch("lib.proxmox_guest._get_corosync_config")
+    @patch("lib.proxmox.guest.probe_proxmox_host")
+    @patch("lib.proxmox.guest._get_corosync_config")
     def test_cluster_probe_discovers_each_node(self, mock_corosync, mock_probe_host) -> None:
         mock_corosync.return_value = """
         nodelist {

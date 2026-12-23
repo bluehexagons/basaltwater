@@ -21,7 +21,7 @@ from common.swap_steps import (
 )
 import basaltwater
 from lib.config import SetupConfig
-from lib.proxmox_vm import _disk_hardware_value, _warn_zfs_swap_storage
+from lib.proxmox.vm import _disk_hardware_value, _warn_zfs_swap_storage
 from lib.swap_config import swap_devices, swap_files, swap_zram
 from lib.setup_rules.virtual_machines import validate_swap_settings, validate_vm_storage_settings
 from lib.vm_storage import VMDataDisk, VMDiskHardware, disk_hardware
@@ -275,7 +275,7 @@ class TestSwapConfiguration(unittest.TestCase):
         self.assertIn("sw,nofail,pri=100", file_entry or "")
         self.assertIn("sw,nofail,pri=10", device_entry or "")
 
-    @patch("lib.proxmox_vm._ssh_run")
+    @patch("lib.proxmox.vm._ssh_run")
     def test_zfs_provider_swap_disk_warns(self, mock_run):
         mock_run.return_value = MagicMock(
             returncode=0, stdout='{"type":"zfspool"}\n'
@@ -446,7 +446,7 @@ class TestCachedSwapConfiguration(unittest.TestCase):
         ])
 
     def test_additive_setup_replay_and_verification_preserve_saved_swap(self):
-        from lib.proxmox_vm import VMAlreadyExists
+        from lib.proxmox.vm import VMAlreadyExists
 
         additive_options = (
             "--storage", "extra-data", "lab-ssd", "1G",
@@ -469,8 +469,8 @@ class TestCachedSwapConfiguration(unittest.TestCase):
                 ):
                     stack.enter_context(patch(f"basaltwater.{name}"))
                 stack.enter_context(patch("basaltwater.adopt_verified_network_host", return_value=None))
-                stack.enter_context(patch("lib.proxmox_vm.ensure_vm_running"))
-                provision = stack.enter_context(patch("lib.proxmox_vm.provision_vm", side_effect=VMAlreadyExists))
+                stack.enter_context(patch("lib.proxmox.vm.ensure_vm_running"))
+                provision = stack.enter_context(patch("lib.proxmox.vm.provision_vm", side_effect=VMAlreadyExists))
                 remote = stack.enter_context(patch("basaltwater.run_remote_setup", return_value=0))
 
                 self.assertEqual(basaltwater.run_setup_command(self._args(*options)), 0)

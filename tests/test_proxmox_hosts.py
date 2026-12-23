@@ -1,4 +1,4 @@
-"""Tests for lib/proxmox_hosts.py: registry CRUD."""
+"""Tests for lib/proxmox/hosts.py: registry CRUD."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
-from lib.proxmox_hosts import (
+from lib.proxmox.hosts import (
     PROXMOX_HOST_SCHEMA_VERSION,
     PROXMOX_PROVIDER,
     ProxmoxHost,
@@ -148,7 +148,7 @@ class TestRegistryRoundTrip(_WorkspaceFixture):
     def test_oversized_registry_change_keeps_previous_hosts(self) -> None:
         host = ProxmoxHost(name="one", address="192.0.2.10")
         path = save_proxmox_hosts([host], self.workspace)
-        with patch("lib.proxmox_hosts.DEFAULT_JSON_MAX_BYTES", os.path.getsize(path)):
+        with patch("lib.proxmox.hosts.DEFAULT_JSON_MAX_BYTES", os.path.getsize(path)):
             with self.assertRaisesRegex(ValueError, "exceeds"):
                 add_proxmox_host(ProxmoxHost(name="two", address="192.0.2.20"), self.workspace)
         self.assertEqual(load_proxmox_hosts(self.workspace), [host])

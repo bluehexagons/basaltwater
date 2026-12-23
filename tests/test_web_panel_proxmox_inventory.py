@@ -14,7 +14,7 @@ from unittest.mock import Mock, patch
 from common import proxmox_web_panel_steps as steps
 from common.service_tools import web_panel_proxmox as ui
 from common.service_tools import web_panel_service as panel
-from lib import proxmox_panel as inventory
+from lib.proxmox import panel as inventory
 from lib.atomic_io import write_json_atomic
 
 
@@ -46,7 +46,7 @@ def cluster_rows() -> list[dict]:
 
 def snapshot() -> dict:
     with patch.object(inventory, "_query", side_effect=[cluster_rows(), resources(), {"version": "9.1.0", "repoid": "excluded"}]), patch(
-        "lib.proxmox_panel_details.collect_details", return_value={},
+        "lib.proxmox.panel_details.collect_details", return_value={},
     ):
         return inventory.collect_snapshot()
 
@@ -55,7 +55,7 @@ class ProxmoxInventoryTests(unittest.TestCase):
     def setUp(self) -> None:
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.path = str(self.home / "inventory.json")
-        self.details = self.enterContext(patch("lib.proxmox_panel_details.collect_details", return_value={}))
+        self.details = self.enterContext(patch("lib.proxmox.panel_details.collect_details", return_value={}))
 
     def save(self, value: dict | None = None) -> dict:
         write_json_atomic(self.path, snapshot() if value is None else value)
@@ -160,7 +160,7 @@ class ProxmoxInventoryTests(unittest.TestCase):
         for payload in (ValueError(), [*resources(), {**resources()[0], "node": "../bad"}]):
             with self.subTest(payload=type(payload)), patch.object(
                 inventory, "_query", side_effect=[cluster_rows(), payload, {"version": "9.1.0"}],
-            ), patch("lib.proxmox_panel_details.collect_details", return_value=absent):
+            ), patch("lib.proxmox.panel_details.collect_details", return_value=absent):
                 value = inventory.collect_snapshot()
             self.assertFalse(value["inventory_complete"])
             self.assertTrue(all(backend["status"] == "unavailable" for backend in value["health"].values()))

@@ -13,11 +13,11 @@ from typing import Optional, TextIO
 
 from lib.cache import load_all_setup_commands
 from lib.config import SetupConfig
-from lib.proxmox_backup import BackupInfo, ProxmoxBackupError, audit_backups, list_backups
-from lib.proxmox_guest import _build_guest_hostname
-from lib.proxmox_hosts import ProxmoxHost, find_proxmox_host
-from lib.proxmox_migrate import locate_moved_vm
-from lib.proxmox_manage import (
+from lib.proxmox.backup import BackupInfo, ProxmoxBackupError, audit_backups, list_backups
+from lib.proxmox.guest import _build_guest_hostname
+from lib.proxmox.hosts import ProxmoxHost, find_proxmox_host
+from lib.proxmox.migrate import locate_moved_vm
+from lib.proxmox.manage import (
     ContainerInfo,
     GuestStats,
     HealthReport,

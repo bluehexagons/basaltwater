@@ -7,8 +7,8 @@ import subprocess
 import unittest
 from unittest.mock import patch
 
-from lib.proxmox_backup import ProxmoxBackupError, audit_backups
-from lib.proxmox_hosts import ProxmoxHost
+from lib.proxmox.backup import ProxmoxBackupError, audit_backups
+from lib.proxmox.hosts import ProxmoxHost
 
 
 class TestBackupAudit(unittest.TestCase):
@@ -31,8 +31,8 @@ class TestBackupAudit(unittest.TestCase):
                              format="vma.zst", verification=None),
             ],
         }
-        self.enterContext(patch("lib.proxmox_backup.time.time", return_value=self.now))
-        self.enterContext(patch("lib.proxmox_backup._ssh_run", side_effect=self.ssh))
+        self.enterContext(patch("lib.proxmox.backup.time.time", return_value=self.now))
+        self.enterContext(patch("lib.proxmox.backup._ssh_run", side_effect=self.ssh))
 
     def archive(self, pool, **changes):
         upid = f"UPID:pbs-{pool}:00004F37:0039E469:00000000:69689D30:verificationjob:store\\x3ajob:root@pam:"

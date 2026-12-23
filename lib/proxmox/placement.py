@@ -4,7 +4,7 @@ Given a resource request (cores, memory, disk) and a collection of node
 summaries from registered hosts, rank candidate nodes by fit. The scoring
 functions are pure and side-effect free so they can be unit-tested without
 SSH. The collection helper iterates the host registry and calls
-:func:`lib.proxmox_summary.get_node_summary`, skipping hosts that fail to
+:func:`lib.proxmox.summary.get_node_summary`, skipping hosts that fail to
 respond.
 
 Used by ``basaltw proxmox plan place`` (find a home for a new guest)
@@ -16,9 +16,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from lib.proxmox_format import format_bytes
-from lib.proxmox_hosts import ProxmoxHost
-from lib.proxmox_summary import (
+from lib.proxmox.format import format_bytes
+from lib.proxmox.hosts import ProxmoxHost
+from lib.proxmox.summary import (
     NodeSummary,
     ProxmoxSummaryError,
     get_node_summary,
@@ -225,7 +225,7 @@ def plan_rebalance(
 
     ``guests_by_host`` maps host name to a list of human-readable guest
     descriptors (e.g. ``"101 (vm) web"``). The caller is responsible for
-    collecting that — typically via :func:`lib.proxmox_manage.list_containers`.
+    collecting that — typically via :func:`lib.proxmox.manage.list_containers`.
 
     Destination scoring uses :func:`score_candidate` with an empty request,
     so it ranks by raw headroom. Operators still pick the actual guest to

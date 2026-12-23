@@ -73,7 +73,7 @@ from lib.validation import validate_network_ip, validate_runner_registration_tok
 from common.service_tools.web_panel_host import collect_filesystems, collect_pressure
 from common.service_tools.web_panel_proxmox import SCRIPT_CSP as PROXMOX_SCRIPT_CSP
 from common.service_tools.web_panel_proxmox_views import parse_proxmox_query
-from lib.proxmox_panel import load_snapshot as load_proxmox_snapshot
+from lib.proxmox.panel import load_snapshot as load_proxmox_snapshot
 from common.service_tools.web_panel_agents import AgentDiagnostics, parse_agent_query, render_agents
 from common.service_tools import web_panel_t3 as t3_panel
 from common.service_tools.device_pairing_service import PairingError

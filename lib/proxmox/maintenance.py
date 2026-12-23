@@ -9,9 +9,9 @@ from dataclasses import asdict, dataclass, field
 from typing import Callable, Optional
 
 from lib.command_results import command_error
-from lib.proxmox_hosts import ProxmoxHost
-from lib.proxmox_manage import ContainerInfo
-from lib.proxmox_memory import (
+from lib.proxmox.hosts import ProxmoxHost
+from lib.proxmox.manage import ContainerInfo
+from lib.proxmox.memory import (
     SWAPON_STATUS_COMMAND,
     HostSwapDevice,
     parse_swapon_output,

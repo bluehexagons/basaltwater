@@ -7,8 +7,8 @@ import re
 import unittest
 from unittest.mock import patch
 
-from lib.proxmox_hosts import ProxmoxHost
-from lib.proxmox_manage import _webhook_body_template, install_webhook_notifications
+from lib.proxmox.hosts import ProxmoxHost
+from lib.proxmox.manage import _webhook_body_template, install_webhook_notifications
 
 
 def _render_helpers(template: str, values: dict) -> str:
@@ -49,7 +49,7 @@ class TestNativeNotificationPayload(unittest.TestCase):
                 self.assertEqual(body["hostname"], fields.get("hostname", ""))
                 self.assertEqual(json.loads(body["details"].split("\nfields=", 1)[1]), fields)
 
-    @patch("lib.proxmox_manage._ssh_run")
+    @patch("lib.proxmox.manage._ssh_run")
     def test_shared_endpoint_matcher_name_fails_before_remote_mutation(self, command) -> None:
         with self.assertRaisesRegex(ValueError, "names must differ"):
             install_webhook_notifications(

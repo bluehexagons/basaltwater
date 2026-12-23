@@ -310,7 +310,13 @@ class CliDocumentationTests(unittest.TestCase):
     @unittest.skipIf(os.name == "nt", "Runtime controller parser requires POSIX")
     def test_deferred_cli_parser_constants_match_owning_modules(self) -> None:
         from desktop import client as desktop_client
-        from lib import desktop_cli, proxmox_backup, proxmox_cli, proxmox_manage, proxmox_migrate
+        from lib import desktop_cli
+        from lib.proxmox import (
+            backup as proxmox_backup,
+            cli as proxmox_cli,
+            manage as proxmox_manage,
+            migrate as proxmox_migrate,
+        )
 
         self.assertEqual(desktop_cli._INPUT_KINDS, desktop_client.INPUT_KINDS)
         self.assertEqual(desktop_cli._WINDOW_OPERATIONS, desktop_client.WINDOW_OPERATIONS)

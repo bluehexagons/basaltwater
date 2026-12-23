@@ -1,4 +1,4 @@
-"""Tests for lib/proxmox_placement.py.
+"""Tests for lib/proxmox/placement.py.
 
 Scoring is pure; these tests build :class:`NodeSnapshot` instances directly
 and never touch SSH or argparse.
@@ -12,8 +12,8 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from lib.proxmox_hosts import ProxmoxHost
-from lib.proxmox_placement import (
+from lib.proxmox.hosts import ProxmoxHost
+from lib.proxmox.placement import (
     NodeSnapshot,
     PlacementRequest,
     is_hot,
@@ -21,7 +21,7 @@ from lib.proxmox_placement import (
     plan_rebalance,
     score_candidate,
 )
-from lib.proxmox_summary import NodeSummary
+from lib.proxmox.summary import NodeSummary
 
 
 _GIB = 1024 ** 3

@@ -15,8 +15,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import basaltwater
 from lib.network_inventory import find_network_profile
-from lib.proxmox_hosts import ProxmoxHost, add_proxmox_host
-from lib.proxmox_manage import ContainerInfo, ProxmoxManageError
+from lib.proxmox.hosts import ProxmoxHost, add_proxmox_host
+from lib.proxmox.manage import ContainerInfo, ProxmoxManageError
 
 
 class TestNetworkCli(unittest.TestCase):

@@ -22,9 +22,9 @@ from lib import cluster_update
 from lib.cache import save_setup_command
 from lib.config import SetupConfig
 from lib.debian_rolling_update import DEBIAN_UPDATE_BLOCKED, debian_update_command
-from lib.proxmox_ha import HAMaintenanceState
-from lib.proxmox_maintenance import ProxmoxMaintenanceReport
-from lib.proxmox_manage import ContainerInfo
+from lib.proxmox.ha import HAMaintenanceState
+from lib.proxmox.maintenance import ProxmoxMaintenanceReport
+from lib.proxmox.manage import ContainerInfo
 
 
 def _config(host: str, system_type: str = "server_proxmox") -> SetupConfig:

@@ -83,7 +83,7 @@ class TestFinishNetworkTransition(unittest.TestCase):
         mock_prepare,
         mock_apply,
     ) -> None:
-        from lib.proxmox_network_transition import ProxmoxNetworkPlan
+        from lib.proxmox.network_transition import ProxmoxNetworkPlan
 
         config = _config(hosted_node="10.0.0.10", machine_type="unprivileged")
         plan = ProxmoxNetworkPlan(

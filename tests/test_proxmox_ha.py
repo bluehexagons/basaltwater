@@ -9,9 +9,9 @@ from contextlib import nullcontext, redirect_stdout
 from io import StringIO
 from unittest.mock import patch
 
-from lib.proxmox_ha import parse_ha_maintenance
-from lib.proxmox_maintenance import ProxmoxMaintenanceReport
-from lib.proxmox_manage import ContainerInfo
+from lib.proxmox.ha import parse_ha_maintenance
+from lib.proxmox.maintenance import ProxmoxMaintenanceReport
+from lib.proxmox.manage import ContainerInfo
 from lib.setup_reboot import _restart_local_host
 
 
@@ -79,7 +79,7 @@ class TestHAMaintenance(unittest.TestCase):
              patch("lib.setup_reboot.maintenance_lock", return_value=nullcontext(True)), \
              patch("lib.setup_reboot.can_restart_system", return_value=True), \
              patch("lib.setup_reboot.retain_reboot_drain") as retain, \
-             patch("lib.proxmox_preflight.check_proxmox_update_safety", return_value=report) as safety, \
+             patch("lib.proxmox.preflight.check_proxmox_update_safety", return_value=report) as safety, \
              patch("lib.setup_reboot.run", return_value=subprocess.CompletedProcess([], 0, votes)) as run, \
              redirect_stdout(StringIO()):
             self.assertEqual(_restart_local_host(evacuated_ha=True), 1)
@@ -96,9 +96,9 @@ class TestHAMaintenance(unittest.TestCase):
              patch("lib.setup_reboot.maintenance_lock", return_value=nullcontext(True)), \
              patch("lib.setup_reboot.can_restart_system", return_value=True), \
              patch("lib.setup_reboot.retain_reboot_drain") as retain, \
-             patch("lib.proxmox_preflight._read_config", return_value=""), \
-             patch("lib.proxmox_preflight.check_proxmox_package_state"), \
-             patch("lib.proxmox_preflight.collect_local_maintenance_report", return_value=report), \
+             patch("lib.proxmox.preflight._read_config", return_value=""), \
+             patch("lib.proxmox.preflight.check_proxmox_package_state"), \
+             patch("lib.proxmox.preflight.collect_local_maintenance_report", return_value=report), \
              patch("lib.setup_reboot.run") as run, redirect_stdout(output):
             self.assertEqual(_restart_local_host(rolling_proxmox=True), 1)
         self.assertIn("running guests: 101", output.getvalue())

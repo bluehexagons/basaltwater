@@ -631,7 +631,7 @@ def _setup_approvals(args: OptionList, config: SetupConfig) -> None:
 def _setup_provisioning(args: OptionList, config: SetupConfig) -> None:
     if not config.hosted_node:
         return
-    from lib.proxmox_lifecycle import lifecycle_setup_args
+    from lib.proxmox.lifecycle import lifecycle_setup_args
 
     args.add("--provision-on", config.hosted_node)
     if config.hosted_user != "root":

@@ -10,8 +10,8 @@ from unittest.mock import patch
 
 import basaltwater
 from lib.config import SetupConfig
-from lib.proxmox_vm import ProvisionError, _reconcile_existing_vm, ensure_vm_running
-from lib.proxmox_vm_restart import request_vm_shutdown
+from lib.proxmox.vm import ProvisionError, _reconcile_existing_vm, ensure_vm_running
+from lib.proxmox.vm_restart import request_vm_shutdown
 from lib.setup_reboot import shutdown_after_setup
 
 
@@ -30,16 +30,16 @@ def _config(**overrides: object) -> SetupConfig:
 
 class TestOfflineVMSetup(unittest.TestCase):
     def setUp(self) -> None:
-        self.enterContext(patch("lib.proxmox_vm.guest_provisioning_locks"))
-        self.remote_locks = self.enterContext(patch("lib.proxmox_vm.remote_proxmox_locks"))
-        self.wait = self.enterContext(patch("lib.proxmox_vm._wait_for_guest_ssh"))
+        self.enterContext(patch("lib.proxmox.vm.guest_provisioning_locks"))
+        self.remote_locks = self.enterContext(patch("lib.proxmox.vm.remote_proxmox_locks"))
+        self.wait = self.enterContext(patch("lib.proxmox.vm._wait_for_guest_ssh"))
         self.controller_ready = self.enterContext(
-            patch("lib.proxmox_vm._guest_ssh_reachable_from_controller", return_value=False)
+            patch("lib.proxmox.vm._guest_ssh_reachable_from_controller", return_value=False)
         )
         self.capacity = self.enterContext(
-            patch("lib.proxmox_vm._report_memory_capacity", return_value=True)
+            patch("lib.proxmox.vm._report_memory_capacity", return_value=True)
         )
-        self.command = self.enterContext(patch("lib.proxmox_vm._ssh_run"))
+        self.command = self.enterContext(patch("lib.proxmox.vm._ssh_run"))
         self.command.side_effect = self._command
         self.status = "stopped"
         self.name = "offline-vm"
@@ -202,8 +202,8 @@ class TestOfflineVMSetup(unittest.TestCase):
 
 class TestSetupVMShutdown(unittest.TestCase):
     def setUp(self) -> None:
-        self.drain = self.enterContext(patch("lib.proxmox_vm_restart._drain_guest"))
-        self.command = self.enterContext(patch("lib.proxmox_vm_restart._provider_command"))
+        self.drain = self.enterContext(patch("lib.proxmox.vm_restart._drain_guest"))
+        self.command = self.enterContext(patch("lib.proxmox.vm_restart._provider_command"))
         self.command.side_effect = self._command
         self.inventory: object = [{"vmid": 112, "name": "offline-vm", "status": "running"}]
         self.observed = {"ipconfig0": "ip=10.0.0.50/24,gw=10.0.0.1"}

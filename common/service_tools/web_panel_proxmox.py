@@ -19,7 +19,7 @@ from common.service_tools.web_panel_proxmox_views import (
     SCRIPT, SCRIPT_CSP, ProxmoxQuery, filter_guests, render_allocations,
     render_filters, render_guest_details, render_health, render_tasks,
 )
-from lib.proxmox_panel import export_snapshot
+from lib.proxmox.panel import export_snapshot
 from lib.validators import validate_host
 
 
