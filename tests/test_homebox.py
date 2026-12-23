@@ -147,7 +147,7 @@ class HomeBoxConfigTests(unittest.TestCase):
         disabled = merge_setup_configs(cached, SetupConfig.from_args(disable_args, cached.system_type),
                                        preserve_keys=_patch_preserve_keys(disable_args))
         self.assertEqual(disabled.homebox, [])
-        self.assertEqual(disabled._homebox_args(), ["--no-homebox"])
+        self.assertIn("--no-homebox", disabled.to_remote_args())
 
     def test_plugin_and_dry_run(self):
         from plugins.server import build_server_steps

@@ -15,6 +15,7 @@ import shutil
 import subprocess
 
 from lib.config import SetupConfig
+from lib.software_options import SOFTWARE_OPTIONS
 from lib.validation import (
     validate_agent_repositories,
     validate_filesystem_path,
@@ -30,21 +31,13 @@ _LAN_NETWORKS = tuple(ipaddress.ip_network(value) for value in (
 ))
 _OPTIONS = {
     "host", "username", "system_type", "dry_run", "machine_type",
-    "agent_tools", "no_agent_tools", "install_node", "install_python",
-    "install_go", "install_git_lfs", "install_av_tools", "install_gl_tools", "install_audio_tools",
-    "install_node_versions", "update_nvm_npm", "install_game_dev",
-    "install_godot", "install_sunshine", "install_moonlight", "install_gaming",
-    "install_obs", "install_blender", "install_kdenlive", "install_krita",
-    "install_inkscape", "install_scribus", "install_audacity", "install_ardour",
-    "install_musescore",
-    "install_lmms", "install_freecad", "install_kicad", "install_shotcut",
-    "install_gimp", "install_remmina", "install_sysadmin_tools",
-    "install_material_maker", "install_etcher", "install_butler", "install_steamcmd",
+    "agent_tools", "no_agent_tools", "install_git_lfs", "update_nvm_npm",
     "agent_workspace", "agent_repos", "web_interfaces",
     "web_interface_host", "web_interface_port", "t3code_desktop",
     "lan_access", "access_sources", "clear_access_sources",
     "install_ssh", "ssh_password_auth", "ssh_password_window",
     "notify_specs", "notification_level", "notification_strict_https", "notification_ca_file",
+    *(option.field for option in SOFTWARE_OPTIONS if option.cachyos),
 }
 _CONTROLLER_OPTIONS = {"restart_if_needed", "wait_for_restart"}
 _CONFIG_OPTIONS = (_OPTIONS - {"no_agent_tools"}) | {

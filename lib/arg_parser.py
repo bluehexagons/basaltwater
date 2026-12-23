@@ -20,6 +20,7 @@ from lib.config import (
 from lib.kiosk_config import parse_kiosk_destination
 from lib.notifications import NOTIFICATION_LEVELS
 from lib.publishing_config import PUBLISHING_TOOLS
+from lib.software_options import SOFTWARE_OPTIONS
 from lib.validation import validate_network_port, validate_vm_storage_name
 
 
@@ -809,8 +810,6 @@ def add_setup_arguments(
         "--podman-ipv4-only", action=argparse.BooleanOptionalAction, default=None,
         help="Use IPv4 for Podman pasta networking on hosts with broken IPv6 connectivity",
     )
-    parser.add_argument("--audio-tools", dest="install_audio_tools", action="store_true", default=None,
-                        help="Install native audio processing and inspection clients (Debian or CachyOS KDE; preserves routing)")
     parser.add_argument("--flatpak-install", dest="flatpak_packages",
                        action="append",
                        metavar="PACKAGE",
@@ -830,123 +829,19 @@ def add_setup_arguments(
         ),
     )
     
-    # Development tools
-    parser.add_argument("--go", dest="install_go", 
-                       action=argparse.BooleanOptionalAction if not for_remote else "store_true", 
-                       default=None if not for_remote else False,
-                       help="Install latest Go version")
-    parser.add_argument("--node", dest="install_node", 
-                       action=argparse.BooleanOptionalAction if not for_remote else "store_true", 
-                       default=None if not for_remote else False,
-                       help="Install Node.js, npm and pnpm (native packages on CachyOS, NVM on Debian)")
-    parser.add_argument(
-        "--node-versions", dest="install_node_versions",
-        action=argparse.BooleanOptionalAction if not for_remote else "store_true",
-        default=None if not for_remote else False,
-        help="Prepare user-local NVM for explicit project Node installs without changing shell defaults (agent_cachyos)",
-    )
+    for option in SOFTWARE_OPTIONS:
+        switch = for_remote or not option.opt_out
+        parser.add_argument(
+            option.flag,
+            dest=option.field,
+            action="store_true" if switch else argparse.BooleanOptionalAction,
+            default=False if for_remote else None,
+            help=option.help,
+        )
     parser.add_argument(
         "--update-nvm-npm", metavar="NODE_VERSION|off",
         help="Bring npm on one installed NVM Node version up to the Pacman npm version, or stop updating it (agent_cachyos)",
     )
-    parser.add_argument(
-        "--game-dev", dest="install_game_dev",
-        action=argparse.BooleanOptionalAction if not for_remote else "store_true",
-        default=None if not for_remote else False,
-        help="Install native game build/debug tools, headers, captures, and Electron prerequisites (Debian or agent_cachyos)",
-    )
-    parser.add_argument("--python", dest="install_python",
-                        action=argparse.BooleanOptionalAction if not for_remote else "store_true",
-                        default=None if not for_remote else False,
-                        help="Install Python tooling (python aliases and uv). For shell autocompletion, use the local completions installer script.")
-    parser.add_argument(
-        "--data-analysis",
-        dest="install_data_analysis_tools",
-        action=argparse.BooleanOptionalAction if not for_remote else "store_true",
-        default=None if not for_remote else False,
-        help=(
-            "Install the larger Python data-analysis bundle (NumPy, pandas, "
-            "SciPy, Matplotlib, and csvkit); also enables --python"
-        ),
-    )
-    parser.add_argument("--jupyterlab", dest="install_jupyterlab",
-                        action=argparse.BooleanOptionalAction if not for_remote else "store_true",
-                        default=None if not for_remote else False,
-                        help="Install the Debian JupyterLab notebook environment and Python kernel")
-    parser.add_argument(
-        "--av-tools",
-        dest="install_av_tools",
-        action=argparse.BooleanOptionalAction if not for_remote else "store_true",
-        default=None if not for_remote else False,
-        help=(
-            "Install ImageMagick, FFmpeg (including ffprobe), and ExifTool for "
-            "image, audio, video, and metadata processing"
-        ),
-    )
-    parser.add_argument(
-        "--gl-tools",
-        dest="install_gl_tools",
-        action=argparse.BooleanOptionalAction if not for_remote else "store_true",
-        default=None if not for_remote else False,
-        help="Install Mesa OpenGL diagnostics and API tracing tools",
-    )
-    parser.add_argument(
-        "--godot",
-        dest="install_godot",
-        action=argparse.BooleanOptionalAction if not for_remote else "store_true",
-        default=None if not for_remote else False,
-        help="Install the latest stable Godot Engine for graphical and headless use",
-    )
-    parser.add_argument(
-        "--sunshine",
-        dest="install_sunshine",
-        action=argparse.BooleanOptionalAction if not for_remote else "store_true",
-        default=None if not for_remote else False,
-        help="Install the native CachyOS Sunshine game-stream host package",
-    )
-    parser.add_argument(
-        "--moonlight",
-        dest="install_moonlight",
-        action=argparse.BooleanOptionalAction if not for_remote else "store_true",
-        default=None if not for_remote else False,
-        help="Install the native CachyOS Moonlight Qt game-stream client package",
-    )
-    parser.add_argument(
-        "--gaming",
-        dest="install_gaming",
-        action=argparse.BooleanOptionalAction if not for_remote else "store_true",
-        default=None if not for_remote else False,
-        help="Install CachyOS's native gaming libraries, launchers, and tools",
-    )
-    for option, destination, description in (
-        ("--obs", "install_obs", "Install the native CachyOS OBS Studio package"),
-        ("--blender", "install_blender", "Install the latest official Blender on Debian x86_64, or the native CachyOS package (graphical or headless use)"),
-        ("--kdenlive", "install_kdenlive", "Install the native CachyOS Kdenlive package"),
-        ("--krita", "install_krita", "Install Krita for painting, sprites, and textures (Debian APT or native CachyOS package)"),
-        ("--inkscape", "install_inkscape", "Install Inkscape for SVG and vector asset editing (Debian APT or native CachyOS package)"),
-        ("--scribus", "install_scribus", "Install the native CachyOS Scribus package"),
-        ("--audacity", "install_audacity", "Install Audacity for audio touch-ups (Debian APT or native CachyOS package)"),
-        ("--musescore", "install_musescore", "Install MuseScore for score and MIDI inspection (Debian musescore3 or native CachyOS musescore package)"),
-        ("--ardour", "install_ardour", "Install the native CachyOS Ardour package"),
-        ("--lmms", "install_lmms", "Install the native CachyOS LMMS package"),
-        ("--freecad", "install_freecad", "Install the native CachyOS FreeCAD package"),
-        ("--kicad", "install_kicad", "Install the native CachyOS KiCad package"),
-        ("--shotcut", "install_shotcut", "Install Shotcut for short video edits (Debian APT or native CachyOS package)"),
-        ("--gimp", "install_gimp", "Install GIMP for raster image touch-ups (Debian APT or native CachyOS package)"),
-        ("--remmina", "install_remmina", "Install native CachyOS Remmina and common desktop plugins"),
-        ("--sysadmin-tools", "install_sysadmin_tools", "Install native CachyOS sysadmin desktop and network tools"),
-        ("--material-maker", "install_material_maker", "Install Material Maker via reviewed AUR package (agent_cachyos only)"),
-        ("--etcher", "install_etcher", "Install Balena Etcher from the CachyOS repository (agent_cachyos only)"),
-        ("--butler", "install_butler", "Install itch.io butler via reviewed AUR package (agent_cachyos only)"),
-        ("--steamcmd", "install_steamcmd", "Install SteamCMD via reviewed AUR package; no login or publishing (agent_cachyos only)"),
-    ):
-        parser.add_argument(
-            option,
-            dest=destination,
-            action=argparse.BooleanOptionalAction if not for_remote else "store_true",
-            default=None if not for_remote else False,
-            help=description,
-        )
     parser.add_argument(
         "--godot-bundle",
         dest="godot_bundles",

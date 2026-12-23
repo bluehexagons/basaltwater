@@ -6,7 +6,7 @@ before editing, then run the listed check while you work.
 | Change | Also update | Check |
 | --- | --- | --- |
 | [Add a CLI command](#add-a-cli-command) | Lazy import, dispatch and the command reference | `make docs-check` |
-| [Add a setup option or step](#add-a-setup-option-or-step) | Configuration, both serializers, the plugin plan and the flag reference | `make check-fast SUITE="core deployment"` |
+| [Add a setup option or step](#add-a-setup-option-or-step) | Configuration, both generated commands, the plugin plan and the flag reference | `make check-fast SUITE="core deployment"` |
 | Add a test module | A pattern in `TEST_SUITE_PATTERNS` in [run_tests.py](../../../run_tests.py) | `make suite-check` |
 | Change a panel page or its CSS | [Generated scripts and brand examples](web-panel.md#verify-the-change) | `make panel-check brand-check` |
 | Add or retire a skill | [Selecting catalogs and interface metadata](../agent-skill-maintenance.md#maintaining-the-catalog) | `make docs-check artifact-check` |
@@ -38,15 +38,27 @@ and options after a typing error.
 
 ## Add a setup option or step
 
-A missing serializer is easy to overlook. The option parses, then never reaches
-the target or disappears when the saved setup runs again.
+Setup writes its options out twice: `remote_arguments()` for the target and
+`setup_arguments()` for reruns, both in
+[lib/setup_arguments.py](../../../lib/setup_arguments.py). An option missing
+from one parses, then never reaches the target or disappears when the saved
+setup runs again.
 
-1. Add the flag to `add_setup_arguments()` in [lib/arg_parser.py](../../../lib/arg_parser.py).
-   Use `default=None` where an omitted flag must differ from an explicit opt-out.
+For a flag that installs one piece of software, add an entry to
+[lib/software_options.py](../../../lib/software_options.py) and a matching
+`bool` field to `SetupConfig`. The entry provides the parser flag, both
+commands, the saved value and the summaries. Continue with step 3.
+
+1. Add any other flag to `add_setup_arguments()` in [lib/arg_parser.py](../../../lib/arg_parser.py).
+   Use `default=None` so that an omitted flag differs from an explicit choice.
+   A patch keeps the saved value only when it can tell them apart. Name the
+   setting in `_KEPT_WHEN_OMITTED` in [basaltwater.py](../../../basaltwater.py)
+   if `from_args()` fills in a default.
 2. In `SetupConfig` in [lib/config.py](../../../lib/config.py) add the field,
-   validate it in `__post_init__()` and read it in `from_args()`. Write it in
-   `to_remote_args()` for the target and in `to_setup_command()` for reruns.
-   Add secrets and one-time values to the fields that `to_dict()` drops.
+   validate it in `__post_init__()` and read it in `from_args()`. Write it in a
+   shared section of [lib/setup_arguments.py](../../../lib/setup_arguments.py),
+   or in the remote or setup section when the two differ. Add secrets and
+   one-time values to the fields that `to_dict()` drops.
 3. Append the step in the plugin that owns the profile or capability. To
    support `--steps`, list its name in the plugin's `custom_steps` and
    map it in `get_custom_step_functions()`. [Setup composition](quick-reference.md#setup-composition)
@@ -54,5 +66,5 @@ the target or disappears when the saved setup runs again.
    leave files that Basaltwater does not own alone.
 5. Document the flag in the matching [setup reference](../../reference/cli-setup.md).
 
-Test the parsed option, both serializers and the generated step plan. Cover
+Test the parsed option, both generated commands and the step plan. Cover
 the opt-out, a rerun and an existing setup saved before the option existed.

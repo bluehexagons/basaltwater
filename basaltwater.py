@@ -71,6 +71,7 @@ _LAZY_IMPORTS: dict[str, tuple[str, str | None]] = {
     "subprocess": ("subprocess", None),
     "time": ("time", None),
     "add_setup_arguments": ("lib.arg_parser", "add_setup_arguments"),
+    "SOFTWARE_OPTIONS": ("lib.software_options", "SOFTWARE_OPTIONS"),
     "add_batch_subparser": ("lib.batch", "add_batch_subparser"),
     "run_batch_command": ("lib.batch", "run_batch_command"),
     "track_command": ("lib.batch", "track_command"),
@@ -1161,56 +1162,8 @@ def show_info(pattern: Optional[str] = None, *, compact: bool = False) -> int:
             features.append("SSL")
         if args.get("enable_cloudflare"):
             features.append("Cloudflare")
-        if args.get("install_node"):
-            features.append("Node")
-        if args.get("install_go"):
-            features.append("Go")
-        if args.get("install_python"):
-            features.append("Python")
-        if args.get("install_data_analysis_tools"):
-            features.append("Data analysis")
-        if args.get("install_jupyterlab"):
-            features.append("JupyterLab")
-        if args.get("install_av_tools"):
-            features.append("AV tools")
-        if args.get("install_gl_tools"):
-            features.append("OpenGL tools")
-        if args.get("install_sunshine"):
-            features.append("Sunshine")
-        if args.get("install_moonlight"):
-            features.append("Moonlight")
-        if args.get("install_gaming"):
-            features.append("CachyOS gaming bundle")
-        if args.get("install_obs"):
-            features.append("OBS Studio")
-        if args.get("install_blender"):
-            features.append("Blender")
-        if args.get("install_kdenlive"):
-            features.append("Kdenlive")
-        if args.get("install_krita"):
-            features.append("Krita")
-        if args.get("install_inkscape"):
-            features.append("Inkscape")
-        if args.get("install_scribus"):
-            features.append("Scribus")
-        if args.get("install_audacity"):
-            features.append("Audacity")
-        if args.get("install_ardour"):
-            features.append("Ardour")
-        if args.get("install_lmms"):
-            features.append("LMMS")
-        if args.get("install_freecad"):
-            features.append("FreeCAD")
-        if args.get("install_kicad"):
-            features.append("KiCad")
-        if args.get("install_shotcut"):
-            features.append("Shotcut")
-        if args.get("install_gimp"):
-            features.append("GIMP")
-        if args.get("install_remmina"):
-            features.append("Remmina")
-        if args.get("install_sysadmin_tools"):
-            features.append("Sysadmin tools")
+        _ensure_imports("SOFTWARE_OPTIONS")
+        features.extend(option.label for option in SOFTWARE_OPTIONS if args.get(option.field))
         # Current records store a list. Older records used per-tool flags.
         selected = args.get("agent_tools") or []
         removed = args.get("agent_tools_removed") or []

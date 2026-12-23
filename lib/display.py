@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Optional
 from lib.config import GODOT_WEB_HTTPS_PORT, SetupConfig
+from lib.software_options import selected_software
 from lib.notifications import (
     normalize_notification_level,
     notification_target_summary,
@@ -467,37 +468,11 @@ def print_setup_summary(config: SetupConfig, description: Optional[str] = None) 
         from lib.publishing_config import publishing_archive_mount
 
         print(f"Default GitHub release archive storage: {publishing_archive_mount(config) or 'local'}")
-    if config.install_sunshine:
-        print("Sunshine: Yes (native CachyOS package)")
-    if config.install_moonlight:
-        print("Moonlight: Yes (native CachyOS package)")
-    if config.install_gaming:
-        print("Gaming bundle: Yes (native CachyOS packages)")
-    if config.install_blender:
-        source = "native CachyOS package" if config.system_type == "agent_cachyos" else "latest official release"
-        print(f"Blender: Yes ({source})")
-    if config.install_musescore:
-        source = "native CachyOS package" if config.system_type == "agent_cachyos" else "Debian APT package"
-        print(f"MuseScore: Yes ({source})")
-    for enabled, name in (
-        (config.install_obs, "OBS Studio"),
-        (config.install_kdenlive, "Kdenlive"),
-        (config.install_krita, "Krita"),
-        (config.install_inkscape, "Inkscape"),
-        (config.install_scribus, "Scribus"),
-        (config.install_audacity, "Audacity"),
-        (config.install_ardour, "Ardour"),
-        (config.install_lmms, "LMMS"),
-        (config.install_freecad, "FreeCAD"),
-        (config.install_kicad, "KiCad"),
-        (config.install_shotcut, "Shotcut"),
-        (config.install_gimp, "GIMP"),
-        (config.install_remmina, "Remmina"),
-    ):
-        if enabled:
-            print(f"{name}: Yes (native CachyOS package)")
-    if config.install_sysadmin_tools:
-        print("Sysadmin tools: Yes (native CachyOS packages)")
+    software = selected_software(config)
+    if software:
+        print(f"Software: {', '.join(option.label for option in software)}")
+    if config.install_blender and config.system_type != "agent_cachyos":
+        print("Blender source: latest official release")
     effective_web_ports = config.effective_web_ports()
     if effective_web_ports:
         exposure = "source-restricted" if access_sources else "global"

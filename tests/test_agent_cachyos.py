@@ -524,14 +524,14 @@ class CachyOSSetupTests(unittest.TestCase):
         self.assertIn("--krita", config.to_remote_args())
         self.assertIn("--lmms", config.to_setup_command())
         self.assertTrue(config.to_dict()["install_sysadmin_tools"])
-        with self.assertRaisesRegex(ValueError, "require the agent_cachyos profile"):
+        with self.assertRaisesRegex(ValueError, "requires the agent_cachyos profile"):
             SetupConfig(
                 host="example.com",
                 username="human",
                 system_type="server_lite",
                 install_sunshine=True,
             )
-        with self.assertRaisesRegex(ValueError, "require the agent_cachyos profile"):
+        with self.assertRaisesRegex(ValueError, "requires the agent_cachyos profile"):
             SetupConfig(
                 host="example.com",
                 username="human",

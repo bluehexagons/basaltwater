@@ -7,7 +7,7 @@
 | JSON and collection aliases | `lib/types.py`: `JSONDict`, `StrList`, `MaybeStr`, `StepFunc` |
 | Initial setup configuration | `lib/config.py`: `SetupConfig` |
 | Periodic-operation configuration | `lib/runtime_config.py`: `RuntimeConfig` |
-| CLI arguments | `lib/arg_parser.py` |
+| CLI arguments | `lib/arg_parser.py`; software flags in `lib/software_options.py` |
 | Local bootstrap | `lib/orchestrator_bootstrap.py`, `install.sh` |
 
 ## Validation

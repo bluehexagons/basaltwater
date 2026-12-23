@@ -286,12 +286,12 @@ class TestBuildHostEnrollmentConfig(unittest.TestCase):
             '{"private":"-----BEGIN OPENSSH PRIVATE KEY-----"}',
         ):
             with self.subTest(value=value), self.assertRaises(ValueError):
-                from lib.config import _decode_build_host_enrollment_json
+                from lib.config import _decode_build_enrollment
 
-                _decode_build_host_enrollment_json(value)
+                _decode_build_enrollment(value, "host")
 
     def test_invalid_policy_files_large_duplicate_and_symlink_are_rejected(self):
-        from lib.config import BUILD_HOST_POLICY_MAX_BYTES
+        from lib.config import BUILD_POLICY_MAX_BYTES
 
         with tempfile.TemporaryDirectory() as directory:
             duplicate = os.path.join(directory, "duplicate.json")
@@ -299,7 +299,7 @@ class TestBuildHostEnrollmentConfig(unittest.TestCase):
                 policy_file.write('{"schema":1,"schema":1}')
             large = os.path.join(directory, "large.json")
             with open(large, "wb") as policy_file:
-                policy_file.write(b" " * (BUILD_HOST_POLICY_MAX_BYTES + 1))
+                policy_file.write(b" " * (BUILD_POLICY_MAX_BYTES + 1))
             for path in (duplicate, large):
                 with self.subTest(path=os.path.basename(path)), self.assertRaises(
                     ValueError
@@ -345,9 +345,9 @@ class TestBuildTargetEnrollmentConfig(unittest.TestCase):
         return SetupConfig(**values)
 
     def test_policy_file_and_hidden_json_decode(self):
-        from lib.config import _decode_build_target_enrollment_json
+        from lib.config import _decode_build_enrollment
 
-        self.assertEqual(_decode_build_target_enrollment_json(json.dumps(self.POLICY)), self.POLICY)
+        self.assertEqual(_decode_build_enrollment(json.dumps(self.POLICY), "target"), self.POLICY)
         args = self._setup_parser().parse_args([
             "target", "agent", "--build-target-enrollment-json",
             json.dumps(self.POLICY),
@@ -356,31 +356,28 @@ class TestBuildTargetEnrollmentConfig(unittest.TestCase):
         self.assertEqual(config.build_target_enrollment, self.POLICY)
 
     def test_file_errors_duplicate_keys_and_private_pem_are_rejected(self):
-        from lib.config import BUILD_TARGET_POLICY_MAX_BYTES, _read_build_target_enrollment_file
+        from lib.config import BUILD_POLICY_MAX_BYTES, _read_build_enrollment
         with tempfile.TemporaryDirectory() as directory:
             for filename, content in (
                 ("duplicate.json", b'{"schema":1,"schema":1}'),
                 ("pem.json", b'{"schema":1,"key":"-----BEGIN PRIVATE KEY-----"}'),
                 ("invalid.json", b"\xff"),
-                ("large.json", b" " * (BUILD_TARGET_POLICY_MAX_BYTES + 1)),
+                ("large.json", b" " * (BUILD_POLICY_MAX_BYTES + 1)),
             ):
                 path = os.path.join(directory, filename)
                 with open(path, "wb") as policy_file:
                     policy_file.write(content)
                 with self.subTest(filename=filename), self.assertRaises(ValueError):
-                    _read_build_target_enrollment_file(path)
+                    _read_build_enrollment(path, "target")
             link = os.path.join(directory, "link.json")
             os.symlink(os.path.join(directory, "duplicate.json"), link)
             with self.assertRaisesRegex(ValueError, "safely open"):
-                _read_build_target_enrollment_file(link)
+                _read_build_enrollment(link, "target")
 
     def test_policy_readers_open_fifos_nonblocking_before_rejecting_file_type(self):
         if not hasattr(os, "mkfifo") or not hasattr(os, "O_NONBLOCK"):
             self.skipTest("FIFO nonblocking flags are unavailable")
-        from lib.config import (
-            _read_build_host_enrollment_file,
-            _read_build_target_enrollment_file,
-        )
+        from lib.config import _read_build_enrollment
 
         original_open = os.open
         with tempfile.TemporaryDirectory() as directory:
@@ -391,14 +388,11 @@ class TestBuildTargetEnrollmentConfig(unittest.TestCase):
                 self.assertTrue(flags & os.O_NONBLOCK)
                 return original_open(path, flags, *args, **kwargs)
 
-            for reader in (
-                _read_build_host_enrollment_file,
-                _read_build_target_enrollment_file,
-            ):
-                with self.subTest(reader=reader.__name__), patch(
+            for role in ("host", "target"):
+                with self.subTest(role=role), patch(
                     "lib.config.os.open", side_effect=checked_open
                 ), self.assertRaisesRegex(ValueError, "regular file"):
-                    reader(fifo_path)
+                    _read_build_enrollment(fifo_path, role)
 
     def test_file_is_read_and_parser_validates_when_policy_present(self):
         with tempfile.TemporaryDirectory() as directory:
