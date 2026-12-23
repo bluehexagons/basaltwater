@@ -12,8 +12,9 @@ import stat
 from typing import TYPE_CHECKING
 
 from lib.atomic_io import write_bytes_atomic
-from lib.build_client import _file_identity, _open_private_directory
+from lib.build_client import _open_private_directory
 from lib.build_protocol import decode_document, encode_document
+from lib.build_values import file_identity
 from lib.validation import validate_ssl_email
 
 if TYPE_CHECKING:
@@ -61,8 +62,8 @@ def _read(directory: int, name: str) -> bytes | None:
         with os.fdopen(os.dup(descriptor), "rb") as source:
             raw = source.read(_MAX_BYTES + 1)
         if (len(raw) != before.st_size or len(raw) > _MAX_BYTES
-                or _file_identity(before) != _file_identity(os.fstat(descriptor))
-                or _file_identity(before) != _file_identity(os.stat(name, dir_fd=directory,
+                or file_identity(before) != file_identity(os.fstat(descriptor))
+                or file_identity(before) != file_identity(os.stat(name, dir_fd=directory,
                                                                    follow_symlinks=False))):
             raise ValueError("Retained target routing changed while reading")
         return raw

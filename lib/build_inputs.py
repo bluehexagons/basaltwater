@@ -29,7 +29,8 @@ from lib.build_protocol import (
     request_digest,
 )
 from lib.build_source import DEFAULT_SOURCE_LIMITS
-from lib.validation import validate_filesystem_path, validate_no_control_characters
+from lib.build_values import SHA256_PATTERN, bounded_integer, build_owner, hexadecimal
+from lib.validation import validate_filesystem_path
 
 
 DEFAULT_MAX_RECORDS = 128
@@ -40,9 +41,6 @@ MAX_INTENT_BYTES = 1024
 MAX_PRUNING_INTENT_BYTES = 4096
 READ_CHUNK_BYTES = 64 * 1024
 RENAME_NOREPLACE = 1
-_ID = re.compile(r"[0-9a-f]{32}")
-_SHA256 = re.compile(r"[0-9a-f]{64}")
-_OWNER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:@/-]{0,127}")
 _LOCK_NAME = ".build-inputs.lock"
 _INITIALIZED_NAME = ".build-inputs.initialized"
 _AUTOMATIC_SETTLEMENT_TEMP = ".build-inputs.settlement.tmp"
@@ -57,25 +55,6 @@ _DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | getattr(os, "O_CLOEX
 _READ = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0)
 
 
-def _owner(value: object) -> str:
-    if not isinstance(value, str) or _OWNER.fullmatch(value) is None:
-        raise ValueError("Owner must be a safe label of 1–128 characters")
-    validate_no_control_characters(value, "Owner")
-    return value
-
-
-def _identifier(value: object, label: str, pattern: re.Pattern[str] = _ID) -> str:
-    if not isinstance(value, str) or pattern.fullmatch(value) is None:
-        raise ValueError(f"{label} must be lowercase hexadecimal")
-    return value
-
-
-def _positive_integer(value: object, label: str, maximum: int) -> int:
-    if type(value) is not int or not 1 <= value <= maximum:
-        raise ValueError(f"{label} is outside supported limits")
-    return value
-
-
 def _prune_revision(revision: str, kinds: list[str]) -> str:
     return hashlib.sha256(encode_document({"previous_revision": revision, "pruned": kinds})).hexdigest()
 
@@ -88,7 +67,7 @@ def _validate_pruning(value: object, record: dict[str, Any]) -> dict[str, Any]:
     """Validate bounded disjoint payload operations, without reading payloads."""
     if not isinstance(value, dict) or set(value) != {"payloads", "operations", "job_sha256"}:
         raise ValueError("Build input pruning evidence is invalid")
-    _identifier(value["job_sha256"], "Pruning job identity", _SHA256)
+    hexadecimal(value["job_sha256"], "Pruning job identity", SHA256_PATTERN)
     payloads = value["payloads"]
     if not isinstance(payloads, dict) or set(payloads) != {"source", "bundle", "log"}:
         raise ValueError("Build input pruning payload evidence is invalid")
@@ -116,10 +95,10 @@ def _validate_pruning(value: object, record: dict[str, Any]) -> dict[str, Any]:
                    "log": 16 * 1024**2}[kind]
         if not 0 <= item["size"] <= maximum:
             raise ValueError("Build input pruning payload exceeds its byte bound")
-        _identifier(item["sha256"], "Pruning payload digest", _SHA256)
+        hexadecimal(item["sha256"], "Pruning payload digest", SHA256_PATTERN)
         if kind == "bundle":
-            _identifier(item["descriptor_sha256"], "Pruning descriptor digest", _SHA256)
-            _positive_integer(item["descriptor_bytes"], "Pruning descriptor size", MAX_DESCRIPTOR_BYTES)
+            hexadecimal(item["descriptor_sha256"], "Pruning descriptor digest", SHA256_PATTERN)
+            bounded_integer(item["descriptor_bytes"], 1, MAX_DESCRIPTOR_BYTES, "Pruning descriptor size")
         if kind == "source" and (item["size"] != record["source_size"]
                                  or item["sha256"] != record["source_sha256"]):
             raise ValueError("Build input pruning source identity changed")
@@ -145,9 +124,8 @@ def _validate_pruning(value: object, record: dict[str, Any]) -> dict[str, Any]:
                 or not isinstance(operation["state"], str) or operation["state"] not in {"pending", "completed"}
                 or operation["state"] == "pending" and index != len(operations) - 1):
             raise ValueError("Build input pruning operation identity is invalid")
-        old = _positive_integer(operation["previous_charge_bytes"], "Previous charge",
-                                record["reservation_bytes"])
-        new = _positive_integer(operation["charge_bytes"], "Pruned charge", old)
+        old = bounded_integer(operation["previous_charge_bytes"], 1, record["reservation_bytes"], "Previous charge")
+        new = bounded_integer(operation["charge_bytes"], 1, old, "Pruned charge")
         credit = sum(max(4096, payloads[kind]["size"]) for kind in kinds if payloads[kind] is not None)
         if not credit or new != old - credit or previous is not None and old != previous:
             raise ValueError("Build input pruning charge is invalid")
@@ -382,16 +360,14 @@ class BuildInputStore:
         if set(value) != {1: _INTENT_FIELDS, 2: _SETTLED_FIELDS,
                           3: _PRUNING_FIELDS, 4: _PRUNING_FIELDS}[schema]:
             raise ValueError("Build input store contains an invalid retained intent")
-        actual_id = _identifier(value["request_id"], "Request ID")
+        actual_id = hexadecimal(value["request_id"], "Request ID")
         if actual_id != request_id:
             raise ValueError("Build input intent filename does not match its request ID")
-        principal = _owner(value["owner"])
-        request_sha256 = _identifier(value["request_sha256"], "Request digest", _SHA256)
-        source_sha256 = _identifier(value["source_sha256"], "Source digest", _SHA256)
-        source_size = _positive_integer(
-            value["source_size"], "Source size", DEFAULT_SOURCE_LIMITS.max_snapshot_bytes,
-        )
-        reservation = _positive_integer(value["reservation_bytes"], "Input reservation", 2**63 - 1)
+        principal = build_owner(value["owner"])
+        request_sha256 = hexadecimal(value["request_sha256"], "Request digest", SHA256_PATTERN)
+        source_sha256 = hexadecimal(value["source_sha256"], "Source digest", SHA256_PATTERN)
+        source_size = bounded_integer(value["source_size"], 1, DEFAULT_SOURCE_LIMITS.max_snapshot_bytes, "Source size")
+        reservation = bounded_integer(value["reservation_bytes"], 1, 2**63 - 1, "Input reservation")
         if reservation < source_size + MAX_DESCRIPTOR_BYTES + 1024 + 256 * 1024**2 + 2:
             raise ValueError("Build input intent has an incomplete retention reservation")
         result = {
@@ -404,12 +380,12 @@ class BuildInputStore:
             "reservation_bytes": reservation,
         }
         if schema in {2, 3, 4}:
-            charge = _positive_integer(value["charge_bytes"], "Retained charge", reservation)
+            charge = bounded_integer(value["charge_bytes"], 1, reservation, "Retained charge")
             if schema == 2 and charge < source_size + MAX_INTENT_BYTES:
                 raise ValueError("Build input retained charge omits source or metadata")
             result["charge_bytes"] = charge
-            result["settlement_revision"] = _identifier(
-                value["settlement_revision"], "Settlement revision", _SHA256,
+            result["settlement_revision"] = hexadecimal(
+                value["settlement_revision"], "Settlement revision", SHA256_PATTERN,
             )
         if schema in {3, 4}:
             result["pruning"] = _validate_pruning(value["pruning"], result)
@@ -804,13 +780,11 @@ class BuildInputStore:
         consumed and verified. Pruned replay requires the exact terminal job
         and never calls submit or recreates source.
         """
-        principal = _owner(owner)
+        principal = build_owner(owner)
         job = parse_build_request(request)
         digest = request_digest(job)
         request_id = job["request_id"]
-        source_size = _positive_integer(
-            source_size, "Source size", DEFAULT_SOURCE_LIMITS.max_snapshot_bytes,
-        )
+        source_size = bounded_integer(source_size, 1, DEFAULT_SOURCE_LIMITS.max_snapshot_bytes, "Source size")
         if source is not None and not callable(getattr(source, "read", None)):
             raise ValueError("Build input source must be a binary stream")
         expected_source_sha256 = job["source"]["snapshot_sha256"]

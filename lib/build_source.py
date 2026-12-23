@@ -25,6 +25,7 @@ from contextlib import contextmanager
 from typing import Any, BinaryIO, Callable, Iterator, Mapping, Sequence
 
 from lib.build_commands import command_timeout
+from lib.build_values import REVISION_PATTERN
 from lib.project_manifest import MANIFEST_FILENAME
 from lib.validation import validate_filesystem_path, validate_no_control_characters
 
@@ -1296,7 +1297,7 @@ def _validate_expected_source(source: object) -> dict[str, str]:
     }:
         raise ValueError("Expected source identity has unsupported fields")
     revision = source["revision"]
-    if not isinstance(revision, str) or re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", revision) is None:
+    if not isinstance(revision, str) or REVISION_PATTERN.fullmatch(revision) is None:
         raise ValueError("Expected source revision is invalid")
     for field in ("snapshot_sha256", "manifest_sha256"):
         if not isinstance(source[field], str) or _MAX_SHA256.fullmatch(source[field]) is None:

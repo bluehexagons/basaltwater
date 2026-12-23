@@ -23,6 +23,7 @@ from lib.build_protocol import (
     parse_build_request,
     validate_artifact_path,
 )
+from lib.build_values import OWNER_PATTERN, SLUG_PATTERN
 from lib.nginx_validation import validate_nginx_path
 from lib.validation import validate_filesystem_path, validate_no_control_characters
 from lib.validators import validate_host
@@ -39,11 +40,7 @@ MAX_APPLICATION_GRANTS = 4096
 MAX_PROJECTS = 128
 MAX_COMPONENTS_PER_APPLICATION = 100
 
-_APPLICATION_SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
-_PROJECT_SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
-_COMPONENT_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 _STATIC_OUTPUT_PATH = re.compile(r"[A-Za-z0-9_./-]+")
-_PRINCIPAL_LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:@/-]{0,127}")
 _SUPPORTED_COMPONENT_TYPES = frozenset({"static", "service"})
 _SYSTEMD_PATH_META = frozenset("%$'\"\\{}")
 
@@ -69,7 +66,7 @@ def _slug(value: object, pattern: re.Pattern[str], where: str) -> str:
 
 
 def _principal(value: object) -> str:
-    if not isinstance(value, str) or _PRINCIPAL_LABEL.fullmatch(value) is None:
+    if not isinstance(value, str) or OWNER_PATTERN.fullmatch(value) is None:
         raise ValueError("Target principal must be a safe authenticated owner label")
     validate_no_control_characters(value, "Target principal")
     return value
@@ -175,7 +172,7 @@ def parse_target_policy(value: object) -> dict[str, Any]:
         raise ValueError(f"Target policy must contain 1 to {MAX_APPLICATIONS} applications")
 
     application_names = [
-        _slug(raw, _APPLICATION_SLUG, "Target application") for raw in applications_value
+        _slug(raw, SLUG_PATTERN, "Target application") for raw in applications_value
     ]
     applications: dict[str, Any] = {}
     all_principals: set[str] = set()
@@ -194,7 +191,7 @@ def parse_target_policy(value: object) -> dict[str, Any]:
             {"project", "principals", "deployment_root", "platform", "limits", "components"},
             f"application {application!r}",
         )
-        project = _slug(grant["project"], _PROJECT_SLUG,
+        project = _slug(grant["project"], SLUG_PATTERN,
                         f"application {application!r} project")
         all_projects.add(project)
         if len(all_projects) > MAX_PROJECTS:
@@ -253,7 +250,7 @@ def parse_target_policy(value: object) -> dict[str, Any]:
                 f"{MAX_COMPONENTS_PER_APPLICATION} component routes"
             )
         component_names = [
-            _slug(raw, _COMPONENT_NAME, f"Application {application!r} component name")
+            _slug(raw, SLUG_PATTERN, f"Application {application!r} component name")
             for raw in components_value
         ]
         components: dict[str, Any] = {}
@@ -351,7 +348,7 @@ def _component(value: object, where: str) -> dict[str, Any]:
             or not required <= set(raw) or not set(raw) <= allowed):
         raise ValueError(f"{where}: missing or unsupported fields")
 
-    name = _slug(raw["name"], _COMPONENT_NAME, where + " name")
+    name = _slug(raw["name"], SLUG_PATTERN, where + " name")
     normalized: dict[str, Any] = {
         "name": name,
         "type": component_type,
@@ -397,8 +394,8 @@ def parse_target_deployment(value: object, *, request: object) -> dict[str, Any]
                    "target deployment")
     if type(data["schema"]) is not int or data["schema"] != POLICY_SCHEMA:
         raise ValueError("Unsupported target deployment schema")
-    application = _slug(data["application"], _APPLICATION_SLUG, "Target application")
-    project = _slug(data["project"], _PROJECT_SLUG, "Target deployment project")
+    application = _slug(data["application"], SLUG_PATTERN, "Target application")
+    project = _slug(data["project"], SLUG_PATTERN, "Target deployment project")
     platform = _platform(data["platform"], "Target deployment platform")
     components_value = data["components"]
     if (not isinstance(components_value, list) or not components_value
@@ -466,7 +463,7 @@ def authorize_target_deployment(
     """
     configured = parse_target_policy(policy)
     owner = _principal(principal)
-    app_id = _slug(application, _APPLICATION_SLUG, "Target application")
+    app_id = _slug(application, SLUG_PATTERN, "Target application")
     job = parse_build_request(request)
     target = parse_target_deployment(deployment, request=job)
     if target["application"] != app_id:

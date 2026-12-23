@@ -15,8 +15,9 @@ import fcntl
 import hashlib
 import os
 
-from lib.build_inputs import _identifier, _private_root
+from lib.build_inputs import _private_root
 from lib.build_jobs import BuildJobStore
+from lib.build_values import hexadecimal
 
 
 class _Flock(ctypes.Structure):
@@ -34,7 +35,7 @@ def payload_lease(jobs: BuildJobStore, request_id: str, *, exclusive: bool) -> I
     Closing this independent open description releases only its record lock,
     including on BaseException; it cannot release another reader's protection.
     """
-    request_id = _identifier(request_id, "Request ID")
+    request_id = hexadecimal(request_id, "Request ID")
     if not hasattr(fcntl, "F_OFD_SETLK"):
         raise OSError("Build payload protection requires Linux OFD locks")
     with _private_root(jobs.parent) as directory:

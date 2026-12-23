@@ -10,9 +10,9 @@ import stat
 
 from lib.atomic_io import write_json_atomic
 from lib.build_coordinator import drained
-from lib.build_jobs import _owner
 from lib.build_protocol import decode_document
 from lib.build_runner_lease import MAX_MESSAGE, borrow, validate_proof, verify_proof
+from lib.build_values import build_owner
 from lib.setup_directories import directory_fd
 from lib.validation import validate_filesystem_path
 
@@ -82,7 +82,7 @@ class NestedRequests:
         if (not isinstance(value, dict) or set(value) != {"schema", "owner", "proof"}
                 or type(value["schema"]) is not int or value["schema"] != 1):
             raise ValueError("Invalid nested build evidence")
-        value["owner"] = _owner(value["owner"])
+        value["owner"] = build_owner(value["owner"])
         value["proof"] = validate_proof(value["proof"])
         if name != value["proof"]["request_id"] + ".json":
             raise ValueError("Nested build evidence has a mismatched request ID")
@@ -90,7 +90,7 @@ class NestedRequests:
 
     def register(self, request: dict, proof: object, *, owner: str) -> None:
         """Persist exact proof before admission, under unchanged SSH authority."""
-        value = {"schema": 1, "owner": _owner(owner), "proof": verify_proof(proof, request)}
+        value = {"schema": 1, "owner": build_owner(owner), "proof": verify_proof(proof, request)}
         name = request["request_id"] + ".json"
         with self._directory(create=True) as directory:
             with self._lock(directory):

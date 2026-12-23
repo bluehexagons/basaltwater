@@ -10,7 +10,8 @@ from typing import TypedDict
 
 from common.build_host_steps import _public_ed25519_key, parse_build_host_enrollment
 from common.build_target_steps import parse_build_target_enrollment
-from lib.build_client import _absolute_path, _file_identity, _open_trusted_file
+from lib.build_client import _absolute_path, _open_trusted_file
+from lib.build_values import file_identity
 from lib.cache import load_unique_setup_reference
 from lib.config import SetupConfig
 from lib.github_runner_config import PROFILE as RUNNER_PROFILE
@@ -98,8 +99,8 @@ def _public_companion(path: str) -> str:
             raw = source.read(MAX_PUBLIC_KEY_BYTES + 1)
         if len(raw) > MAX_PUBLIC_KEY_BYTES:
             raise ValueError("SSH public companion exceeds the bounded key-file limit")
-        if (_file_identity(os.fstat(descriptor)) != identity
-                or _file_identity(os.stat(path, follow_symlinks=False)) != identity):
+        if (file_identity(os.fstat(descriptor)) != identity
+                or file_identity(os.stat(path, follow_symlinks=False)) != identity):
             raise ValueError("SSH public companion changed during selection")
     finally:
         os.close(descriptor)

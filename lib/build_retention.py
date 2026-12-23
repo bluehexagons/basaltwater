@@ -19,12 +19,10 @@ from lib.build_inputs import (
     MAX_RETAINED_METADATA_BYTES,
     BuildInputStore,
     _check_regular,
-    _identifier,
     _intent_digest,
     _private_root,
     _prune_revision,
     _READ,
-    _SHA256,
 )
 from lib.build_jobs import MAX_STORE_BYTES, BuildJobStore, WorkerLease
 from lib.build_payloads import payload_lease
@@ -34,6 +32,7 @@ from lib.build_protocol import (
     encode_document,
     validate_artifact_for_request,
 )
+from lib.build_values import SHA256_PATTERN, hexadecimal
 
 
 MAX_PLAN_BYTES = 16 * 1024
@@ -165,7 +164,7 @@ class BuildRetentionStore:
     def settle_terminal(self, request_id: str, *, expected_revision: str) -> dict[str, Any]:
         """Reverify the inspected revision and atomically persist its charge."""
         _require_root()
-        revision = _identifier(expected_revision, "Expected revision", _SHA256)
+        revision = hexadecimal(expected_revision, "Expected revision", SHA256_PATTERN)
         return self._operate(request_id, expected_revision=revision)
 
     def unsettled_terminal_requests(self) -> list[str]:
@@ -241,7 +240,7 @@ class BuildRetentionStore:
         remain retained within the existing finite history limits.
         """
         _require_root()
-        revision = _identifier(expected_revision, "Expected revision", _SHA256)
+        revision = hexadecimal(expected_revision, "Expected revision", SHA256_PATTERN)
         if (not isinstance(kinds, (tuple, list)) or not kinds
                 or any(not isinstance(kind, str) or kind not in {"source", "log"} for kind in kinds)
                 or len(set(kinds)) != len(kinds)):
@@ -256,7 +255,7 @@ class BuildRetentionStore:
         never release a hold; job results and replay identities remain intact.
         """
         _require_root()
-        revision = _identifier(expected_revision, "Expected revision", _SHA256)
+        revision = hexadecimal(expected_revision, "Expected revision", SHA256_PATTERN)
         return self._operate(request_id, expected_revision=revision, prune_kinds=["bundle"])
 
     def _plan(self, request_id: str, record: dict[str, Any], job: dict[str, Any],
@@ -396,7 +395,7 @@ class BuildRetentionStore:
                  prune_kinds: list[str] | None = None, automatic: bool = False,
                  rotate_before: float | None = None) -> dict[str, Any]:
         _require_root()
-        request_id = _identifier(request_id, "Request ID")
+        request_id = hexadecimal(request_id, "Request ID")
         with self.jobs.worker() as lease, ExitStack() as stack:
             directories = {key: stack.enter_context(_private_root(path))
                            for key, path in self.roots.items()}

@@ -22,6 +22,7 @@ from lib.build_manifest import DEBIAN_PLATFORM, validate_manifest_request
 from lib.build_protocol import encode_document, parse_build_request, request_digest
 from lib.build_target_policy import authorize_target_deployment
 from lib.build_target_routing import load_target_routing, routing_for_config
+from lib.build_values import ID_PATTERN, SHA256_PATTERN, SLUG_PATTERN
 from lib.nginx_validation import validate_nginx_path
 from lib.deployment import DeploymentOrchestrator
 from lib.nginx_config import NginxPauseRecoveryRequired, create_nginx_sites_for_groups
@@ -36,9 +37,6 @@ MAX_REGISTRY_BYTES = 4 * 1024**2
 MAX_APPLICATIONS = 256
 MAX_EXPECTED_RELEASES = 16
 _INITIALIZED = b"basaltwater-target-releases-v1\n"
-_ID = re.compile(r"[0-9a-f]{32}")
-_DIGEST = re.compile(r"[0-9a-f]{64}")
-_SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 _DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 
 
@@ -67,10 +65,11 @@ def parse_expected_releases(value: object) -> list[dict[str, Any]] | None:
         if (not isinstance(item, dict) or set(item) != {
                 "application", "operation_id", "generation", "artifact_sha256",
             }
-                or not isinstance(item["application"], str) or _SLUG.fullmatch(item["application"]) is None
-                or not isinstance(item["operation_id"], str) or _ID.fullmatch(item["operation_id"]) is None
+                or not isinstance(item["application"], str) or SLUG_PATTERN.fullmatch(item["application"]) is None
+                or not isinstance(item["operation_id"], str) or ID_PATTERN.fullmatch(item["operation_id"]) is None
                 or type(item["generation"]) is not int or not 1 <= item["generation"] <= 2**63 - 1
-                or not isinstance(item["artifact_sha256"], str) or _DIGEST.fullmatch(item["artifact_sha256"]) is None):
+                or not isinstance(item["artifact_sha256"], str)
+                or SHA256_PATTERN.fullmatch(item["artifact_sha256"]) is None):
             raise ValueError("Invalid expected controller release identity")
         if item["application"] in applications or item["operation_id"] in operations:
             raise ValueError("Expected controller releases contain duplicate applications or operations")
@@ -245,15 +244,15 @@ class TargetReleaseActivator:
                 or len(state["applications"]) > MAX_APPLICATIONS):
             raise ValueError("Invalid target release registry")
         for app, record in state["applications"].items():
-            if (not isinstance(app, str) or _SLUG.fullmatch(app) is None
+            if (not isinstance(app, str) or SLUG_PATTERN.fullmatch(app) is None
                     or not isinstance(record, dict) or set(record) != {
                         "operation_id", "generation", "artifact_sha256", "request_sha256", "root", "deployments",
                         "request", "bindings",
                     }):
                 raise ValueError("Invalid target release registry record")
-            if (not isinstance(record["operation_id"], str) or _ID.fullmatch(record["operation_id"]) is None
+            if (not isinstance(record["operation_id"], str) or ID_PATTERN.fullmatch(record["operation_id"]) is None
                     or type(record["generation"]) is not int or record["generation"] < 1
-                    or any(not isinstance(record[key], str) or _DIGEST.fullmatch(record[key]) is None
+                    or any(not isinstance(record[key], str) or SHA256_PATTERN.fullmatch(record[key]) is None
                            for key in ("artifact_sha256", "request_sha256"))):
                 raise ValueError("Invalid target release registry identity")
             root = record["root"]
@@ -521,9 +520,9 @@ class TargetReleaseActivator:
     def __call__(self, *, bindings: object, request: object, operation_id: str,
                  generation: int, artifact_sha256: str, principal: str) -> dict[str, Any]:
         """Run only as the trusted callback of a current admission activation."""
-        if (not isinstance(operation_id, str) or _ID.fullmatch(operation_id) is None
+        if (not isinstance(operation_id, str) or ID_PATTERN.fullmatch(operation_id) is None
                 or type(generation) is not int or generation < 1
-                or not isinstance(artifact_sha256, str) or _DIGEST.fullmatch(artifact_sha256) is None):
+                or not isinstance(artifact_sha256, str) or SHA256_PATTERN.fullmatch(artifact_sha256) is None):
             raise ValueError("Invalid target activation identity")
         checked, manifest = _bindings_manifest(bindings, request, principal)
         binding = checked["bindings"]

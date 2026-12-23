@@ -10,7 +10,7 @@ import os
 import time
 from typing import Any
 
-from lib.build_admission import MAX_OPERATIONS, _source, _timestamp
+from lib.build_admission import MAX_OPERATIONS, _source
 from lib.build_client import (
     BuildClientError,
     BuildHostClient,
@@ -37,6 +37,7 @@ from lib.build_target_service import (
     _safe_id,
     _safe_slug,
 )
+from lib.build_values import timestamp
 
 
 REMOTE_COMMAND = "basaltwater-target-v1"
@@ -140,8 +141,8 @@ def _admission(value: object, action: str, fields: dict[str, Any]) -> dict[str, 
     _digest(result["bindings_sha256"], "Bindings digest")
     result["input"] = identity
     result["source"] = _source(result["source"])
-    created = _timestamp(result["created_at"], "Admission creation")
-    expires = _timestamp(result["expires_at"], "Admission expiry")
+    created = timestamp(result["created_at"], "Admission creation")
+    expires = timestamp(result["expires_at"], "Admission expiry")
     if expires <= created:
         raise ValueError("Invalid target expiry")
     state = result["state"]

@@ -13,7 +13,6 @@ import fcntl
 import hashlib
 import math
 import os
-import re
 import stat
 import time
 import uuid
@@ -21,8 +20,16 @@ from typing import Any
 
 from lib.atomic_io import read_json_file, write_bytes_atomic
 from lib.build_protocol import decode_document, encode_document, parse_build_request, request_digest
+from lib.build_values import (
+    REVISION_PATTERN,
+    SHA256_PATTERN,
+    SLUG_PATTERN,
+    build_owner,
+    hexadecimal,
+    timestamp,
+)
 from lib.setup_directories import directory_fd
-from lib.validation import validate_filesystem_path, validate_no_control_characters
+from lib.validation import validate_filesystem_path
 
 
 MAX_OPERATIONS = 4096
@@ -30,10 +37,6 @@ MAX_STORE_BYTES = 16 * 1024 * 1024
 MAX_RESULT_BYTES = 64 * 1024
 MAX_TTL_SECONDS = 30 * 24 * 60 * 60
 _MAX_GENERATION = 2**63 - 1
-_ID = re.compile(r"[0-9a-f]{32}")
-_SHA256 = re.compile(r"[0-9a-f]{64}")
-_SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
-_OWNER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:@/-]{0,127}")
 _STATES = frozenset({"reserved", "cancelled", "activating", "uncertain", "completed"})
 _INITIALIZED = b"basaltwater-build-admission-v1\n"
 _RECORD_FIELDS = frozenset({
@@ -44,34 +47,9 @@ _RECORD_FIELDS = frozenset({
 
 
 def _slug(value: object, label: str) -> str:
-    if not isinstance(value, str) or _SLUG.fullmatch(value) is None:
+    if not isinstance(value, str) or SLUG_PATTERN.fullmatch(value) is None:
         raise ValueError(f"{label} must be a lowercase application slug")
     return value
-
-
-def _owner(value: object) -> str:
-    if not isinstance(value, str) or _OWNER.fullmatch(value) is None:
-        raise ValueError("Owner must be a safe label of 1–128 characters")
-    validate_no_control_characters(value, "Owner")
-    return value
-
-
-def _hex(value: object, pattern: re.Pattern[str], label: str) -> str:
-    if not isinstance(value, str) or pattern.fullmatch(value) is None:
-        raise ValueError(f"{label} must be lowercase hexadecimal")
-    return value
-
-
-def _timestamp(value: object, label: str) -> float:
-    if type(value) not in (int, float) or value < 0:
-        raise ValueError(f"{label} must be a finite non-negative timestamp")
-    try:
-        converted = float(value)
-    except OverflowError as exc:
-        raise ValueError(f"{label} must be a finite non-negative timestamp") from exc
-    if not math.isfinite(converted):
-        raise ValueError(f"{label} must be a finite non-negative timestamp")
-    return converted
 
 
 def _source(value: object) -> dict[str, str]:
@@ -80,12 +58,12 @@ def _source(value: object) -> dict[str, str]:
     }:
         raise ValueError("Admission source identity is invalid")
     revision = value["revision"]
-    if not isinstance(revision, str) or re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", revision) is None:
+    if not isinstance(revision, str) or REVISION_PATTERN.fullmatch(revision) is None:
         raise ValueError("Admission source revision is invalid")
     return {
         "revision": revision,
-        "snapshot_sha256": _hex(value["snapshot_sha256"], _SHA256, "Source snapshot digest"),
-        "manifest_sha256": _hex(value["manifest_sha256"], _SHA256, "Source manifest digest"),
+        "snapshot_sha256": hexadecimal(value["snapshot_sha256"], "Source snapshot digest", SHA256_PATTERN),
+        "manifest_sha256": hexadecimal(value["manifest_sha256"], "Source manifest digest", SHA256_PATTERN),
     }
 
 
@@ -202,31 +180,31 @@ class DeploymentAdmissionStore:
         if not isinstance(value, dict) or set(value) != _RECORD_FIELDS:
             raise ValueError("Admission store contains an invalid operation record")
         record = copy.deepcopy(value)
-        record["operation_id"] = _hex(operation_id, _ID, "Operation ID")
+        record["operation_id"] = hexadecimal(operation_id, "Operation ID")
         if record["operation_id"] != value["operation_id"]:
             raise ValueError("Admission operation key does not match its record")
-        record["owner"] = _owner(record["owner"])
-        record["idempotency_key"] = _hex(record["idempotency_key"], _ID, "Idempotency key")
+        record["owner"] = build_owner(record["owner"])
+        record["idempotency_key"] = hexadecimal(record["idempotency_key"], "Idempotency key")
         record["application"] = _slug(record["application"], "Application")
         generation = record["generation"]
         if type(generation) is not int or not 1 <= generation <= _MAX_GENERATION:
             raise ValueError("Admission generation is invalid")
-        record["created_at"] = _timestamp(record["created_at"], "Admission creation time")
-        record["expires_at"] = _timestamp(record["expires_at"], "Admission expiry")
+        record["created_at"] = timestamp(record["created_at"], "Admission creation time")
+        record["expires_at"] = timestamp(record["expires_at"], "Admission expiry")
         if record["expires_at"] <= record["created_at"]:
             raise ValueError("Admission expiry must follow its creation time")
         record["project"] = _slug(record["project"], "Project")
-        record["request_id"] = _hex(record["request_id"], _ID, "Build request ID")
+        record["request_id"] = hexadecimal(record["request_id"], "Build request ID")
         if record["operation_id"] == record["request_id"]:
             raise ValueError("Operation ID must differ from the build request ID")
-        record["request_sha256"] = _hex(record["request_sha256"], _SHA256, "Build request digest")
+        record["request_sha256"] = hexadecimal(record["request_sha256"], "Build request digest", SHA256_PATTERN)
         record["source"] = _source(record["source"])
-        record["bindings_sha256"] = _hex(record["bindings_sha256"], _SHA256, "Target bindings digest")
+        record["bindings_sha256"] = hexadecimal(record["bindings_sha256"], "Target bindings digest", SHA256_PATTERN)
         if not isinstance(record["state"], str) or record["state"] not in _STATES:
             raise ValueError("Admission operation state is invalid")
         artifact = record["artifact_sha256"]
         if record["state"] in {"activating", "uncertain", "completed"}:
-            record["artifact_sha256"] = _hex(artifact, _SHA256, "Artifact digest")
+            record["artifact_sha256"] = hexadecimal(artifact, "Artifact digest", SHA256_PATTERN)
         elif artifact is not None:
             raise ValueError("Unstarted admission cannot bind an artifact")
         if record["state"] != "completed" and record["result"] is not None:
@@ -280,8 +258,8 @@ class DeploymentAdmissionStore:
                 raise ValueError("Admission generation history is incomplete")
         clean_replays: dict[str, str] = {}
         for replay_id, operation_id in replays.items():
-            _hex(replay_id, _SHA256, "Replay identity")
-            _hex(operation_id, _ID, "Replay operation ID")
+            hexadecimal(replay_id, "Replay identity", SHA256_PATTERN)
+            hexadecimal(operation_id, "Replay operation ID")
             clean_replays[replay_id] = operation_id
         if clean_replays != expected_replays:
             raise ValueError("Admission replay index does not match retained operations")
@@ -338,9 +316,9 @@ class DeploymentAdmissionStore:
     ) -> dict[str, Any]:
         """Persist a new desired generation, or return an exact-key replay."""
         application = _slug(application, "Application")
-        principal = _owner(owner)
-        key = _hex(idempotency_key, _ID, "Idempotency key")
-        bindings = _hex(bindings_sha256, _SHA256, "Target bindings digest")
+        principal = build_owner(owner)
+        key = hexadecimal(idempotency_key, "Idempotency key")
+        bindings = hexadecimal(bindings_sha256, "Target bindings digest", SHA256_PATTERN)
         if type(ttl_seconds) is not int or not 1 <= ttl_seconds <= MAX_TTL_SECONDS:
             raise ValueError("Admission TTL is outside supported limits")
         job = parse_build_request(request)
@@ -394,16 +372,16 @@ class DeploymentAdmissionStore:
 
     def status(self, operation_id: str, *, owner: str) -> dict[str, Any]:
         """Return detached owner-scoped admission metadata."""
-        operation_id = _hex(operation_id, _ID, "Operation ID")
-        principal = _owner(owner)
+        operation_id = hexadecimal(operation_id, "Operation ID")
+        principal = build_owner(owner)
         with self._locked() as state:
             record = self._owned_record(state, operation_id, principal)
             return self._metadata(record, state, self._now())
 
     def cancel(self, operation_id: str, *, owner: str) -> dict[str, Any]:
         """Durably cancel an admission that has not started activation."""
-        operation_id = _hex(operation_id, _ID, "Operation ID")
-        principal = _owner(owner)
+        operation_id = hexadecimal(operation_id, "Operation ID")
+        principal = build_owner(owner)
         with self._locked() as state:
             now = self._now()
             record = self._owned_record(state, operation_id, principal)
@@ -431,10 +409,10 @@ class DeploymentAdmissionStore:
         The action has no arguments and must return bounded JSON. Its effects
         are caller-owned and cannot be rolled back by this admission record.
         """
-        operation_id = _hex(operation_id, _ID, "Operation ID")
-        principal = _owner(owner)
-        artifact = _hex(artifact_sha256, _SHA256, "Artifact digest")
-        bindings = _hex(bindings_sha256, _SHA256, "Target bindings digest")
+        operation_id = hexadecimal(operation_id, "Operation ID")
+        principal = build_owner(owner)
+        artifact = hexadecimal(artifact_sha256, "Artifact digest", SHA256_PATTERN)
+        bindings = hexadecimal(bindings_sha256, "Target bindings digest", SHA256_PATTERN)
         if type(generation) is not int or not 1 <= generation <= _MAX_GENERATION:
             raise ValueError("Activation generation is invalid")
         if not callable(action):

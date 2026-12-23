@@ -15,6 +15,7 @@ import stat
 import subprocess
 from typing import Any
 
+from lib.build_values import ID_PATTERN
 from lib.setup_directories import directory_fd
 from lib.validation import validate_filesystem_path
 
@@ -22,7 +23,6 @@ from lib.validation import validate_filesystem_path
 MIB = 1024 * 1024
 MIN_SIZE_BYTES = 256 * MIB
 MAX_SIZE_BYTES = 128 * 1024 * MIB
-_REQUEST_ID = re.compile(r"[0-9a-f]{32}")
 _SAFE_ABSOLUTE_PATH = re.compile(r"/(?:[A-Za-z0-9._+-]+/)*[A-Za-z0-9._+-]+")
 _LOOP_SOURCE = re.compile(r"/dev/loop[0-9]+")
 _MAJOR_MINOR = re.compile(r"([0-9]+):([0-9]+)")
@@ -439,7 +439,7 @@ def create_scratch(
     blocks replay.
     """
     _require_root()
-    if not isinstance(request_id, str) or _REQUEST_ID.fullmatch(request_id) is None:
+    if not isinstance(request_id, str) or ID_PATTERN.fullmatch(request_id) is None:
         raise ValueError("Build request ID must be 32 lowercase hexadecimal digits")
     if (type(size_bytes) is not int or not MIN_SIZE_BYTES <= size_bytes <= MAX_SIZE_BYTES
             or size_bytes % MIB != 0):
@@ -577,7 +577,7 @@ def _empty_directory(parent_fd: int, name: str) -> os.stat_result:
 def _release(handle: ScratchHandle) -> None:
     _require_root()
     if (not isinstance(handle.request_id, str)
-            or _REQUEST_ID.fullmatch(handle.request_id) is None
+            or ID_PATTERN.fullmatch(handle.request_id) is None
             or type(handle.size_bytes) is not int
             or type(handle.capacity_bytes) is not int
             or type(handle._mount_id) is not int or handle._mount_id <= 0):

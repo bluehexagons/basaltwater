@@ -20,11 +20,10 @@ import socket
 import struct
 
 from lib.build_protocol import decode_document, encode_document, request_digest
+from lib.build_values import ID_PATTERN, SHA256_PATTERN
 
 MAX_MESSAGE = 2048
 MAX_REQUESTS = 128
-_ID = re.compile(r"[0-9a-f]{32}")
-_DIGEST = re.compile(r"[0-9a-f]{64}")
 _CGROUP = re.compile(r"0::(/system.slice/basaltwater-github-runner(?:-[a-f0-9]{16})?\.service)\n")
 
 
@@ -39,7 +38,7 @@ def validate_proof(value: object) -> dict:
             or set(value) != {"worker_pid", "request_id", "request_sha256", "token"}):
         raise ValueError("Invalid runner lease proof")
     _address(value["worker_pid"])
-    for key, pattern in (("request_id", _ID), ("request_sha256", _DIGEST), ("token", _DIGEST)):
+    for key, pattern in (("request_id", ID_PATTERN), ("request_sha256", SHA256_PATTERN), ("token", SHA256_PATTERN)):
         if not isinstance(value[key], str) or pattern.fullmatch(value[key]) is None:
             raise ValueError("Invalid runner lease proof")
     return dict(value)

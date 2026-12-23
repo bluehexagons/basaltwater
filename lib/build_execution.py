@@ -10,7 +10,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 import os
 from pathlib import Path
-import re
 import selectors
 import subprocess
 import sys
@@ -23,6 +22,7 @@ if __package__ in {None, ""}:
 from lib.build_protocol import MAX_REQUEST_BYTES, decode_document, parse_build_request, request_digest
 from lib.build_git import prepare_history
 from lib.build_commands import run_command
+from lib.build_values import ID_PATTERN
 from lib.setup_directories import directory_fd
 from lib.validation import validate_filesystem_path
 from lib.node_toolchain import NodeSelectionUnavailable
@@ -33,7 +33,6 @@ from lib.project_build_tools import (
 from lib.project_manifest import load_manifest
 
 
-_ID = re.compile(r"[0-9a-f]{32}")
 _FIELDS = {"LoadState", "ActiveState", "SubState", "Result", "ExecMainCode", "ExecMainStatus"}
 _ENVIRONMENT = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C", "HOME": "/"}
 WORK_ROOT = "/run/basaltwater-build-work"
@@ -51,7 +50,7 @@ class BuildExecutionResult:
 
 
 def unit_name(request_id: str) -> str:
-    if not isinstance(request_id, str) or _ID.fullmatch(request_id) is None:
+    if not isinstance(request_id, str) or ID_PATTERN.fullmatch(request_id) is None:
         raise ValueError("Invalid build request ID")
     return "basaltwater-build-" + request_id + ".service"
 

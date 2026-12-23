@@ -7,7 +7,6 @@ probe tools, execute commands, or mutate queue state.
 
 from __future__ import annotations
 
-import re
 from typing import Any
 
 from lib.build_manifest import DEBIAN_PLATFORM
@@ -17,6 +16,7 @@ from lib.build_protocol import (
     encode_document,
     parse_build_request,
 )
+from lib.build_values import OWNER_PATTERN, SLUG_PATTERN, exact_record
 from lib.validation import validate_no_control_characters
 
 
@@ -32,8 +32,6 @@ SUPPORTED_COMPONENT_TYPES = frozenset({"static", "service", "task"})
 
 # Keep principal labels compatible with the authenticated owner labels retained
 # by lib.build_jobs and lib.build_admission. Project names match build requests.
-_PRINCIPAL_LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:@/-]{0,127}")
-_PROJECT_SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 _POLICY_REQUEST_ID = "0" * 32
 _POLICY_SOURCE = {
     "revision": "0" * 40,
@@ -42,14 +40,8 @@ _POLICY_SOURCE = {
 }
 
 
-def _record(value: object, fields: set[str], where: str) -> dict[str, Any]:
-    if not isinstance(value, dict) or set(value) != fields:
-        raise ValueError(f"{where}: missing or unsupported fields")
-    return value
-
-
 def _principal_label(value: object) -> str:
-    if not isinstance(value, str) or _PRINCIPAL_LABEL.fullmatch(value) is None:
+    if not isinstance(value, str) or OWNER_PATTERN.fullmatch(value) is None:
         raise ValueError("Build principal must be a safe authenticated owner label")
     validate_no_control_characters(value, "Build principal")
     return value
@@ -58,7 +50,7 @@ def _principal_label(value: object) -> str:
 def _project_slug(value: object) -> str:
     if value == "*":
         return "*"
-    if not isinstance(value, str) or _PROJECT_SLUG.fullmatch(value) is None:
+    if not isinstance(value, str) or SLUG_PATTERN.fullmatch(value) is None:
         raise ValueError("Build policy project must be a lowercase project slug")
     validate_no_control_characters(value, "Build policy project")
     return value
@@ -66,7 +58,7 @@ def _project_slug(value: object) -> str:
 
 def _protocol_limits(value: object, where: str) -> dict[str, int]:
     """Validate limits through the shared version-1 request parser."""
-    _record(value, set(DEFAULT_LIMITS), where)
+    exact_record(value, set(DEFAULT_LIMITS), where)
     probe = {
         "schema": 1,
         "request_id": _POLICY_REQUEST_ID,
@@ -117,7 +109,7 @@ def parse_build_host_policy(value: object) -> dict[str, Any]:
     """
     if isinstance(value, bytes):
         value = decode_document(value, maximum=MAX_POLICY_BYTES)
-    data = _record(value, {"schema", "principals"}, "build host policy")
+    data = exact_record(value, {"schema", "principals"}, "build host policy")
     if type(data["schema"]) is not int or data["schema"] != POLICY_SCHEMA:
         raise ValueError("Unsupported build host policy schema")
 
@@ -130,7 +122,7 @@ def parse_build_host_policy(value: object) -> dict[str, Any]:
     principals: dict[str, Any] = {}
     total_projects = 0
     for principal in sorted(principal_names):
-        principal_data = _record(
+        principal_data = exact_record(
             principals_value[principal], {"projects"}, f"principal {principal!r}"
         )
         projects_value = principal_data["projects"]
@@ -144,7 +136,7 @@ def parse_build_host_policy(value: object) -> dict[str, Any]:
         project_names = [_project_slug(raw) for raw in projects_value]
         projects: dict[str, Any] = {}
         for project in sorted(project_names):
-            grant_data = _record(
+            grant_data = exact_record(
                 projects_value[project],
                 {"platform", "runtimes", "limits"},
                 f"project {project!r}",

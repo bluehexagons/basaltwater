@@ -6,7 +6,6 @@ from collections.abc import Mapping
 from contextlib import ExitStack, nullcontext
 import hashlib
 import os
-import re
 from typing import Any
 
 from lib.build_inputs import (
@@ -18,6 +17,7 @@ from lib.build_inputs import (
 )
 from lib.build_jobs import MAX_OPERATIONS, MAX_STORE_BYTES, BuildJobStore
 from lib.build_protocol import encode_document
+from lib.build_values import ID_PATTERN
 
 
 MAX_REPORT_BYTES = 64 * 1024
@@ -82,7 +82,7 @@ def inspect_build_capacity(config: Mapping[str, Any], *, request_id: str | None 
     """
     _require_root()
     try:
-        if request_id is not None and re.fullmatch(r"[0-9a-f]{32}", request_id) is None:
+        if request_id is not None and ID_PATTERN.fullmatch(request_id) is None:
             raise ValueError("Invalid build request ID")
         return _inspect(config, request_id)
     except RuntimeError:

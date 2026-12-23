@@ -15,7 +15,6 @@ import fcntl
 import hashlib
 import math
 import os
-import re
 import secrets
 import stat
 import threading
@@ -31,8 +30,9 @@ from lib.build_protocol import (
     parse_build_request_with_digest,
     validate_artifact_for_request,
 )
+from lib.build_values import SHA256_PATTERN, bounded_integer, build_owner, hexadecimal, timestamp
 from lib.setup_directories import directory_fd
-from lib.validation import validate_filesystem_path, validate_no_control_characters
+from lib.validation import validate_filesystem_path
 
 
 MAX_OPERATIONS = 4096
@@ -42,9 +42,6 @@ DEFAULT_QUEUE_TTL_SECONDS = 900
 DEFAULT_MAX_QUEUE_LENGTH = 8
 MAX_QUEUE_TTL_SECONDS = 7 * 24 * 60 * 60
 
-_ID = re.compile(r"[0-9a-f]{32}")
-_SHA256 = re.compile(r"[0-9a-f]{64}")
-_OWNER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:@/-]{0,127}")
 _STATES = frozenset({"queued", "running", "succeeded", "failed", "cancelled", "expired", "uncertain"})
 _REASONS = {
     "failed": "build_failed",
@@ -70,37 +67,6 @@ _ARCHIVE_ROW = ("SELECT owner, request_digest, source_size, intent_digest, recei
                 "FROM receipts WHERE request_id = ?")
 
 
-def _identifier(value: object, label: str, pattern: re.Pattern[str] = _ID) -> str:
-    if not isinstance(value, str) or pattern.fullmatch(value) is None:
-        raise ValueError(f"{label} must be lowercase hexadecimal")
-    return value
-
-
-def _owner(value: object) -> str:
-    if not isinstance(value, str) or _OWNER.fullmatch(value) is None:
-        raise ValueError("Owner must be a safe label of 1–128 characters")
-    validate_no_control_characters(value, "Owner")
-    return value
-
-
-def _timestamp(value: object, label: str) -> float:
-    if type(value) not in (int, float) or value < 0:
-        raise ValueError(f"{label} must be a finite non-negative timestamp")
-    try:
-        converted = float(value)
-    except OverflowError as exc:
-        raise ValueError(f"{label} must be a finite non-negative timestamp") from exc
-    if not math.isfinite(converted):
-        raise ValueError(f"{label} must be a finite non-negative timestamp")
-    return converted
-
-
-def _integer(value: object, minimum: int, maximum: int, label: str) -> int:
-    if type(value) is not int or not minimum <= value <= maximum:
-        raise ValueError(f"{label} is outside supported limits")
-    return value
-
-
 def _empty_state() -> dict[str, Any]:
     return {
         "schema": 1,
@@ -115,8 +81,8 @@ def _artifact_identity(value: object, request: dict[str, Any]) -> dict[str, Any]
     """Verify an artifact descriptor and retain only its bounded identity."""
     if not isinstance(value, dict) or set(value) != _ARTIFACT_FIELDS:
         raise ValueError("A successful build requires digest, size, and descriptor")
-    digest = _identifier(value["sha256"], "Artifact digest", _SHA256)
-    size = _integer(value["size"], 1, _ARTIFACT_SIZE_LIMIT, "Artifact bundle size")
+    digest = hexadecimal(value["sha256"], "Artifact digest", SHA256_PATTERN)
+    size = bounded_integer(value["size"], 1, _ARTIFACT_SIZE_LIMIT, "Artifact bundle size")
     descriptor = validate_artifact_for_request(value["descriptor"], request)
     descriptor_bytes = encode_document(descriptor, maximum=MAX_DESCRIPTOR_BYTES)
     return {
@@ -139,11 +105,11 @@ def _validate_artifact_identity(
     if not isinstance(value, dict) or set(value) != _ARTIFACT_IDENTITY_FIELDS:
         raise ValueError("Build store contains an invalid artifact identity")
     result = {
-        "sha256": _identifier(value["sha256"], "Artifact digest", _SHA256),
-        "size": _integer(value["size"], 1, _ARTIFACT_SIZE_LIMIT, "Artifact bundle size"),
-        "descriptor_sha256": _identifier(value["descriptor_sha256"], "Descriptor digest", _SHA256),
-        "request_id": _identifier(value["request_id"], "Request ID"),
-        "request_sha256": _identifier(value["request_sha256"], "Request digest", _SHA256),
+        "sha256": hexadecimal(value["sha256"], "Artifact digest", SHA256_PATTERN),
+        "size": bounded_integer(value["size"], 1, _ARTIFACT_SIZE_LIMIT, "Artifact bundle size"),
+        "descriptor_sha256": hexadecimal(value["descriptor_sha256"], "Descriptor digest", SHA256_PATTERN),
+        "request_id": hexadecimal(value["request_id"], "Request ID"),
+        "request_sha256": hexadecimal(value["request_sha256"], "Request digest", SHA256_PATTERN),
         "project": value["project"],
         "source": value["source"],
         "platform": value["platform"],
@@ -166,20 +132,20 @@ def _validate_record(key: object, value: object) -> dict[str, Any]:
     if not isinstance(value, dict) or set(value) != _RECORD_FIELDS:
         raise ValueError("Build store contains an invalid job record")
     record = dict(value)
-    record["request_id"] = _identifier(key, "Request ID")
+    record["request_id"] = hexadecimal(key, "Request ID")
     if record["request_id"] != value["request_id"]:
         raise ValueError("Build job key does not match its request ID")
-    record["owner"] = _owner(record["owner"])
+    record["owner"] = build_owner(record["owner"])
     request, computed_digest = parse_build_request_with_digest(record["request"])
     if request["request_id"] != record["request_id"]:
         raise ValueError("Build job request ID does not match its record")
     record["request"] = request
-    record["request_sha256"] = _identifier(record["request_sha256"], "Request digest", _SHA256)
+    record["request_sha256"] = hexadecimal(record["request_sha256"], "Request digest", SHA256_PATTERN)
     if record["request_sha256"] != computed_digest:
         raise ValueError("Build job request digest does not match its request")
-    record["sequence"] = _integer(record["sequence"], 1, MAX_SEQUENCE, "Submission sequence")
-    record["created_at"] = _timestamp(record["created_at"], "Build creation time")
-    record["expires_at"] = _timestamp(record["expires_at"], "Build expiry")
+    record["sequence"] = bounded_integer(record["sequence"], 1, MAX_SEQUENCE, "Submission sequence")
+    record["created_at"] = timestamp(record["created_at"], "Build creation time")
+    record["expires_at"] = timestamp(record["expires_at"], "Build expiry")
     if record["expires_at"] <= record["created_at"]:
         raise ValueError("Build expiry must follow its creation time")
     state = record["state"]
@@ -190,13 +156,13 @@ def _validate_record(key: object, value: object) -> dict[str, Any]:
     started = record["started_at"]
     finished = record["finished_at"]
     if started is not None:
-        record["started_at"] = _timestamp(started, "Build start time")
+        record["started_at"] = timestamp(started, "Build start time")
         if record["started_at"] < record["created_at"]:
             raise ValueError("Build start time precedes submission")
         if record["started_at"] >= record["expires_at"]:
             raise ValueError("Build start time follows queue expiry")
     if finished is not None:
-        record["finished_at"] = _timestamp(finished, "Build finish time")
+        record["finished_at"] = timestamp(finished, "Build finish time")
         if record["finished_at"] < record["created_at"]:
             raise ValueError("Build finish time precedes submission")
     if (record["started_at"] is not None and record["finished_at"] is not None
@@ -204,7 +170,7 @@ def _validate_record(key: object, value: object) -> dict[str, Any]:
         raise ValueError("Build finish time precedes its start")
     lease_id = record["lease_id"]
     if lease_id is not None:
-        record["lease_id"] = _identifier(lease_id, "Worker lease ID")
+        record["lease_id"] = hexadecimal(lease_id, "Worker lease ID")
     if state == "queued":
         if (started is not None or finished is not None or lease_id is not None
                 or record["artifact"] is not None or record["reason"] is not None
@@ -245,8 +211,8 @@ def _validate_state(value: object) -> dict[str, Any]:
         raise ValueError("Build store has an unsupported or invalid schema")
     if type(value["draining"]) is not bool:
         raise ValueError("Build store draining state is invalid")
-    last_sequence = _integer(value["last_sequence"], 0, MAX_SEQUENCE, "Last submission sequence")
-    last_time = _timestamp(value["last_time"], "Build store clock")
+    last_sequence = bounded_integer(value["last_sequence"], 0, MAX_SEQUENCE, "Last submission sequence")
+    last_time = timestamp(value["last_time"], "Build store clock")
     jobs = value["jobs"]
     if not isinstance(jobs, dict) or len(jobs) > MAX_OPERATIONS:
         raise ValueError("Build store exceeds its operation limit")
@@ -258,14 +224,14 @@ def _validate_state(value: object) -> dict[str, Any]:
         raise ValueError("Build store sequence does not match retained operations")
     rotation = value.get("rotation")
     if value["schema"] == 2:
-        checkpoint = _identifier(value["archive_checkpoint"], "Last archived request ID")
+        checkpoint = hexadecimal(value["archive_checkpoint"], "Last archived request ID")
         if last_sequence <= len(records) or checkpoint in records:
             raise ValueError("Build store rotation lacks archived sequence history")
     if rotation is not None:
         if not isinstance(rotation, dict) or set(rotation) != {"request_id", "intent_sha256"}:
             raise ValueError("Invalid pending build history rotation")
-        identifier = _identifier(rotation["request_id"], "Rotating request ID")
-        _identifier(rotation["intent_sha256"], "Rotating input digest", _SHA256)
+        identifier = hexadecimal(rotation["request_id"], "Rotating request ID")
+        hexadecimal(rotation["intent_sha256"], "Rotating input digest", SHA256_PATTERN)
         if identifier != checkpoint:
             raise ValueError("Rotating build job differs from the archive checkpoint")
     if any(record["created_at"] > last_time for record in records.values()):
@@ -588,7 +554,7 @@ class BuildJobStore:
                 pass
 
     def _now(self, state: dict[str, Any]) -> float:
-        raw = _timestamp(self._clock(), "Build store clock")
+        raw = timestamp(self._clock(), "Build store clock")
         return max(raw, state["last_time"])
 
     @staticmethod
@@ -684,16 +650,16 @@ class BuildJobStore:
                 return self._read_archived(parent_fd, state, request_id, readonly=not admission)
 
     def archived_request(self, request_id: str, *, intent_sha256: str | None = None) -> bool:
-        row = self._lookup_archived(_identifier(request_id, "Request ID"))
+        row = self._lookup_archived(hexadecimal(request_id, "Request ID"))
         return row is not None and (intent_sha256 is None or row[3] == bytes.fromhex(intent_sha256))
 
     def replay_archived(self, request_id: str, *, owner: str, digest: str,
                         source_size: int) -> dict[str, Any] | None:
-        request_id = _identifier(request_id, "Request ID")
+        request_id = hexadecimal(request_id, "Request ID")
         row = self._lookup_archived(request_id, admission=True)
         if row is not None:
-            return self._archived_receipt(row, request_id, _owner(owner),
-                                          digest=_identifier(digest, "Request digest", _SHA256),
+            return self._archived_receipt(row, request_id, build_owner(owner),
+                                          digest=hexadecimal(digest, "Request digest", SHA256_PATTERN),
                                           source_size=source_size)
         return None
 
@@ -748,7 +714,7 @@ class BuildJobStore:
 
     def submit(self, request: object, *, owner: str) -> dict[str, Any]:
         """Durably admit a validated request or return its exact replay."""
-        principal = _owner(owner)
+        principal = build_owner(owner)
         job, digest = parse_build_request_with_digest(request)
         with self._locked() as (state, parent_fd):
             existing = state["jobs"].get(job["request_id"])
@@ -807,9 +773,9 @@ class BuildJobStore:
 
     def matches_request(self, request_id: str, *, owner: str, request_sha256: str) -> bool:
         """Match trusted scheduling evidence without granting operation authority."""
-        request_id = _identifier(request_id, "Request ID")
-        owner = _owner(owner)
-        request_sha256 = _identifier(request_sha256, "Request digest", _SHA256)
+        request_id = hexadecimal(request_id, "Request ID")
+        owner = build_owner(owner)
+        request_sha256 = hexadecimal(request_sha256, "Request digest", SHA256_PATTERN)
         with self._locked() as (state, _parent_fd):
             record = state["jobs"].get(request_id)
             return (record is not None and record["owner"] == owner
@@ -817,8 +783,8 @@ class BuildJobStore:
 
     def status(self, request_id: str, *, owner: str) -> dict[str, Any]:
         """Return detached, owner-scoped status without commands or env values."""
-        request_id = _identifier(request_id, "Request ID")
-        principal = _owner(owner)
+        request_id = hexadecimal(request_id, "Request ID")
+        principal = build_owner(owner)
         with self._locked() as (state, parent_fd):
             if request_id not in state["jobs"]:
                 archived = self._read_archived(parent_fd, state, request_id)
@@ -838,7 +804,7 @@ class BuildJobStore:
         must hash files after returning. This never initializes or repairs job
         evidence, expires jobs, changes drain state, or supplies a public API.
         """
-        request_id = _identifier(request_id, "Request ID")
+        request_id = hexadecimal(request_id, "Request ID")
         with self._lease_guard(lease):
             with self._readonly_state() as state:
                 return self._record(state, request_id)
@@ -849,9 +815,9 @@ class BuildJobStore:
         Pruned input admission uses this short snapshot before consuming replay
         bytes. It neither expires queued work nor hashes files under state lock.
         """
-        principal = _owner(owner)
+        principal = build_owner(owner)
         job, digest = parse_build_request_with_digest(request)
-        expected_job_sha256 = _identifier(expected_job_sha256, "Terminal job identity", _SHA256)
+        expected_job_sha256 = hexadecimal(expected_job_sha256, "Terminal job identity", SHA256_PATTERN)
         with self._readonly_state() as state:
             record = self._owned_record(state, job["request_id"], principal)
             if record["request_sha256"] != digest:
@@ -864,8 +830,8 @@ class BuildJobStore:
 
     def cancel(self, request_id: str, *, owner: str) -> dict[str, Any]:
         """Cancel queued work or set a cooperative flag on running work."""
-        request_id = _identifier(request_id, "Request ID")
-        principal = _owner(owner)
+        request_id = hexadecimal(request_id, "Request ID")
+        principal = build_owner(owner)
         with self._locked() as (state, parent_fd):
             if request_id not in state["jobs"]:
                 archived = self._read_archived(parent_fd, state, request_id)
@@ -988,14 +954,14 @@ class BuildJobStore:
         for identity in excluded_requests:
             if not isinstance(identity, tuple) or len(identity) != 3:
                 raise ValueError("Invalid excluded build identity")
-            _identifier(identity[0], "Excluded request ID")
-            _owner(identity[1])
-            _identifier(identity[2], "Excluded request digest", _SHA256)
+            hexadecimal(identity[0], "Excluded request ID")
+            build_owner(identity[1])
+            hexadecimal(identity[2], "Excluded request digest", SHA256_PATTERN)
         selected = (request_id, owner, request_sha256)
         if any(value is not None for value in selected):
-            request_id = _identifier(request_id, "Request ID")
-            owner = _owner(owner)
-            request_sha256 = _identifier(request_sha256, "Request digest", _SHA256)
+            request_id = hexadecimal(request_id, "Request ID")
+            owner = build_owner(owner)
+            request_sha256 = hexadecimal(request_sha256, "Request digest", SHA256_PATTERN)
         with self._lease_guard(lease):
             with self._locked() as (state, parent_fd):
                 now = self._now(state)
@@ -1057,7 +1023,7 @@ class BuildJobStore:
         work_stopped: bool,
         artifact: object | None,
     ) -> dict[str, Any]:
-        request_id = _identifier(request_id, "Request ID")
+        request_id = hexadecimal(request_id, "Request ID")
         if not isinstance(outcome, str) or outcome not in {"succeeded", "failed", "cancelled", "uncertain"}:
             raise ValueError("Build outcome must be succeeded, failed, cancelled, or uncertain")
         if type(work_stopped) is not bool or not work_stopped:
@@ -1114,7 +1080,7 @@ class BuildJobStore:
         *,
         cleanup: Callable[[str, dict[str, Any]], bool],
     ) -> dict[str, Any]:
-        request_id = _identifier(request_id, "Request ID")
+        request_id = hexadecimal(request_id, "Request ID")
         if not callable(cleanup):
             raise ValueError("Recovery requires a trusted cleanup callback")
         with self._lease_guard(lease):

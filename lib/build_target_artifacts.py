@@ -14,7 +14,6 @@ import errno
 import fcntl
 import hashlib
 import os
-import re
 import shutil
 import stat
 from typing import Any, BinaryIO
@@ -29,7 +28,16 @@ from lib.build_protocol import (
     parse_build_request,
     request_digest,
 )
-from lib.validation import validate_filesystem_path, validate_no_control_characters
+from lib.build_values import (
+    ID_PATTERN,
+    REVISION_PATTERN,
+    SHA256_PATTERN,
+    SLUG_PATTERN,
+    bounded_integer,
+    build_owner,
+    hexadecimal,
+)
+from lib.validation import validate_filesystem_path
 
 
 DEFAULT_MAX_RECORDS = 128
@@ -40,10 +48,6 @@ MAX_RETAINED_METADATA_BYTES = MAX_RECORDS * MAX_INTENT_BYTES
 RETIRED_ARTIFACT_CHARGE = 4 * 4096
 READ_CHUNK_BYTES = 64 * 1024
 RENAME_NOREPLACE = 1
-_ID = re.compile(r"[0-9a-f]{32}")
-_SHA256 = re.compile(r"[0-9a-f]{64}")
-_OWNER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:@/-]{0,127}")
-_APPLICATION = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 _LOCK_NAME = ".build-target-artifacts.lock"
 _INITIALIZED_NAME = ".build-target-artifacts.initialized"
 _WITNESS = b"basaltwater-build-target-artifacts-v1\n"
@@ -65,28 +69,9 @@ class TargetArtifactCapacityError(ValueError):
         super().__init__(message)
 
 
-def _owner(value: object) -> str:
-    if not isinstance(value, str) or _OWNER.fullmatch(value) is None:
-        raise ValueError("Owner must be a safe label of 1–128 characters")
-    validate_no_control_characters(value, "Owner")
-    return value
-
-
-def _hex(value: object, label: str, pattern: re.Pattern[str] = _ID) -> str:
-    if not isinstance(value, str) or pattern.fullmatch(value) is None:
-        raise ValueError(f"{label} must be lowercase hexadecimal")
-    return value
-
-
 def _application(value: object) -> str:
-    if not isinstance(value, str) or _APPLICATION.fullmatch(value) is None:
+    if not isinstance(value, str) or SLUG_PATTERN.fullmatch(value) is None:
         raise ValueError("Application must be a lowercase slug")
-    return value
-
-
-def _positive_integer(value: object, label: str, maximum: int) -> int:
-    if type(value) is not int or not 1 <= value <= maximum:
-        raise ValueError(f"{label} is outside supported limits")
     return value
 
 
@@ -308,34 +293,34 @@ class BuildTargetArtifactStore:
             raise ValueError("Target artifact store contains an invalid staging intent")
         if type(value["schema"]) is not int or value["schema"] != 1:
             raise ValueError("Target artifact intent has an unsupported schema")
-        actual_id = _hex(value["operation_id"], "Operation ID")
+        actual_id = hexadecimal(value["operation_id"], "Operation ID")
         if actual_id != operation_id:
             raise ValueError("Target artifact intent filename does not match its operation ID")
-        principal = _owner(value["owner"])
+        principal = build_owner(value["owner"])
         application = _application(value["application"])
-        generation = _positive_integer(value["generation"], "Generation", 2**63 - 1)
-        request_id = _hex(value["request_id"], "Request ID")
+        generation = bounded_integer(value["generation"], 1, 2**63 - 1, "Generation")
+        request_id = hexadecimal(value["request_id"], "Request ID")
         if request_id == operation_id:
             raise ValueError("Admission operation ID must differ from the build request ID")
-        request_sha256 = _hex(value["request_sha256"], "Request digest", _SHA256)
+        request_sha256 = hexadecimal(value["request_sha256"], "Request digest", SHA256_PATTERN)
         source = value["source"]
         if not isinstance(source, dict) or set(source) != {
             "revision", "snapshot_sha256", "manifest_sha256",
         }:
             raise ValueError("Target artifact intent source identity is invalid")
         revision = source["revision"]
-        if not isinstance(revision, str) or re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", revision) is None:
+        if not isinstance(revision, str) or REVISION_PATTERN.fullmatch(revision) is None:
             raise ValueError("Target artifact intent source revision is invalid")
         clean_source = {
             "revision": revision,
-            "snapshot_sha256": _hex(source["snapshot_sha256"], "Source digest", _SHA256),
-            "manifest_sha256": _hex(source["manifest_sha256"], "Manifest digest", _SHA256),
+            "snapshot_sha256": hexadecimal(source["snapshot_sha256"], "Source digest", SHA256_PATTERN),
+            "manifest_sha256": hexadecimal(source["manifest_sha256"], "Manifest digest", SHA256_PATTERN),
         }
-        bindings_sha256 = _hex(value["bindings_sha256"], "Bindings digest", _SHA256)
-        artifact_sha256 = _hex(value["artifact_sha256"], "Artifact digest", _SHA256)
-        artifact_size = _positive_integer(value["artifact_size"], "Artifact size", 2**63 - 1)
-        expanded_limit = _positive_integer(value["expanded_limit"], "Expanded verification limit", MAX_ARTIFACT_BYTES)
-        reservation = _positive_integer(value["reservation_bytes"], "Retention reservation", 2**63 - 1)
+        bindings_sha256 = hexadecimal(value["bindings_sha256"], "Bindings digest", SHA256_PATTERN)
+        artifact_sha256 = hexadecimal(value["artifact_sha256"], "Artifact digest", SHA256_PATTERN)
+        artifact_size = bounded_integer(value["artifact_size"], 1, 2**63 - 1, "Artifact size")
+        expanded_limit = bounded_integer(value["expanded_limit"], 1, MAX_ARTIFACT_BYTES, "Expanded verification limit")
+        reservation = bounded_integer(value["reservation_bytes"], 1, 2**63 - 1, "Retention reservation")
         if reservation != cls._reservation(artifact_size, expanded_limit):
             raise ValueError("Target artifact intent has an incomplete retention reservation")
         if artifact_size > len(MAGIC) + 8 + MAX_DESCRIPTOR_BYTES + expanded_limit:
@@ -440,7 +425,7 @@ class BuildTargetArtifactStore:
             for suffix in suffixes:
                 if name.endswith(suffix):
                     operation_id = name[:-len(suffix)]
-                    if _ID.fullmatch(operation_id) is not None:
+                    if ID_PATTERN.fullmatch(operation_id) is not None:
                         entries.setdefault(operation_id, set()).add(suffix)
                         matched = True
                         break
@@ -541,9 +526,9 @@ class BuildTargetArtifactStore:
         dispatcher exposes this primitive. Revision binds immutable intent;
         exact retries finish only their recorded retirement.
         """
-        operation_id = _hex(operation_id, "Operation ID")
+        operation_id = hexadecimal(operation_id, "Operation ID")
         if expected_revision is not None:
-            _hex(expected_revision, "Retirement revision", _SHA256)
+            hexadecimal(expected_revision, "Retirement revision", SHA256_PATTERN)
         with self._locked(initialize=False) as root_fd:
             records, _, _ = self._scan(root_fd)
             record, _, suffixes = records[operation_id]
@@ -865,17 +850,17 @@ class BuildTargetArtifactStore:
         activation callback can safely acquire this store while holding the
         admission lock.
         """
-        operation_id = _hex(operation_id, "Operation ID")
+        operation_id = hexadecimal(operation_id, "Operation ID")
         if type(generation) is not int or not 1 <= generation <= 2**63 - 1:
             raise ValueError("Generation is outside supported limits")
         app = _application(application)
-        principal = _owner(owner)
-        bindings = _hex(bindings_sha256, "Bindings digest", _SHA256)
-        artifact = _hex(artifact_sha256, "Artifact digest", _SHA256)
+        principal = build_owner(owner)
+        bindings = hexadecimal(bindings_sha256, "Bindings digest", SHA256_PATTERN)
+        artifact = hexadecimal(artifact_sha256, "Artifact digest", SHA256_PATTERN)
         job = parse_build_request(request)
         if operation_id == job["request_id"]:
             raise ValueError("Admission operation ID must differ from the build request ID")
-        size = _positive_integer(artifact_size, "Artifact size", 2**63 - 1)
+        size = bounded_integer(artifact_size, 1, 2**63 - 1, "Artifact size")
         expanded_limit = job["limits"]["artifact_bytes"]
         if size > len(MAGIC) + 8 + MAX_DESCRIPTOR_BYTES + expanded_limit:
             raise ValueError("Artifact wire size exceeds the request bounds")
@@ -1011,13 +996,13 @@ class BuildTargetArtifactStore:
         and holds the staging lock and a read-only file descriptor while yielding
         the protected path.
         """
-        operation_id = _hex(operation_id, "Operation ID")
+        operation_id = hexadecimal(operation_id, "Operation ID")
         if type(generation) is not int or not 1 <= generation <= 2**63 - 1:
             raise ValueError("Generation is outside supported limits")
         app = _application(application)
-        principal = _owner(owner)
-        bindings = _hex(bindings_sha256, "Bindings digest", _SHA256)
-        artifact = _hex(artifact_sha256, "Artifact digest", _SHA256)
+        principal = build_owner(owner)
+        bindings = hexadecimal(bindings_sha256, "Bindings digest", SHA256_PATTERN)
+        artifact = hexadecimal(artifact_sha256, "Artifact digest", SHA256_PATTERN)
         job = parse_build_request(request)
         expected = {
             "schema": 1,

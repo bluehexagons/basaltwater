@@ -13,7 +13,6 @@ from contextlib import contextmanager
 import copy
 import hashlib
 import os
-import re
 import stat
 from typing import Any
 
@@ -33,12 +32,12 @@ from lib.build_manifest import DEBIAN_PLATFORM, check_tool_readiness, validate_m
 from lib.build_protocol import MAX_DESCRIPTOR_BYTES, MAX_REQUEST_BYTES, encode_document, parse_build_request
 from lib.build_scratch import ScratchHandle, create_scratch
 from lib.build_source import MAX_MANIFEST_BYTES, unpack_source_snapshot
+from lib.build_values import ID_PATTERN, SHA256_PATTERN
 from lib.project_manifest import MANIFEST_FILENAME, Manifest, parse_manifest
 from lib.setup_directories import directory_fd
 from lib.validation import validate_filesystem_path, validate_no_control_characters
 
 
-_REQUEST_ID = re.compile(r"[0-9a-f]{32}")
 _DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
 _READ = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0)
 _SAFE_FAILURE = "Build outcome is unconfirmed; the running claim and evidence were retained"
@@ -391,7 +390,7 @@ def _verify_artifact(root_fd: int, request_id: str, value: object, limit: int) -
     if not isinstance(value, dict) or set(value) != {"sha256", "size", "descriptor"}:
         raise RuntimeError("Build artifact publication returned an invalid identity")
     expected_digest, expected_size = value["sha256"], value["size"]
-    if (not isinstance(expected_digest, str) or re.fullmatch(r"[0-9a-f]{64}", expected_digest) is None
+    if (not isinstance(expected_digest, str) or SHA256_PATTERN.fullmatch(expected_digest) is None
             or type(expected_size) is not int or not 1 <= expected_size <= limit):
         raise RuntimeError("Build artifact publication returned an invalid identity")
     descriptor = os.open(request_id + ".bundle", _READ, dir_fd=root_fd)
@@ -499,7 +498,7 @@ def run_next(
                 return None
             request_id = claim.get("request_id")
             owner = claim.get("owner")
-            if (not isinstance(request_id, str) or _REQUEST_ID.fullmatch(request_id) is None
+            if (not isinstance(request_id, str) or ID_PATTERN.fullmatch(request_id) is None
                     or not isinstance(owner, str)):
                 raise RuntimeError("Build store returned an invalid private claim")
             job = parse_build_request(claim["request"])

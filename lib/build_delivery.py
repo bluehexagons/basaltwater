@@ -23,7 +23,6 @@ from lib.build_client import (
     BuildHostTransportError,
     BuildSubmissionUnconfirmed,
     _absolute_path,
-    _file_identity,
     _open_private_directory,
     _open_trusted_file,
     _validate_job_record,
@@ -36,6 +35,7 @@ from lib.build_target_client import (
     TargetRemoteError, TargetTransportError, _acknowledgement, _admission,
 )
 from lib.build_target_service import MAX_HEADER_LINE_BYTES, TARGET_ERROR_CODES, TARGET_STAGE_ERROR_CODES, _parse_header
+from lib.build_values import file_identity
 from lib.operation_state import OperationRecord, OperationStateError, OperationStateStore
 
 
@@ -178,8 +178,8 @@ def _hash_private(path: str, maximum: int, tick: Callable[[], None]) -> tuple[st
                 raise ValueError("Delivery input was truncated")
             digest.update(chunk)
             remaining -= len(chunk)
-        if (os.read(descriptor, 1) or _file_identity(os.fstat(descriptor)) != identity
-                or _file_identity(os.stat(path, follow_symlinks=False)) != identity):
+        if (os.read(descriptor, 1) or file_identity(os.fstat(descriptor)) != identity
+                or file_identity(os.stat(path, follow_symlinks=False)) != identity):
             raise ValueError("Delivery input changed")
         return digest.hexdigest(), size
     finally:

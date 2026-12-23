@@ -35,6 +35,14 @@ from lib.build_protocol import (
     parse_build_request,
 )
 from lib.build_source import MAX_SNAPSHOT_BYTES
+from lib.build_values import (
+    ID_PATTERN,
+    REVISION_PATTERN,
+    SHA256_PATTERN,
+    SLUG_PATTERN,
+    TOKEN_PATTERN,
+    file_identity,
+)
 from lib.ssh_control_session import SSHControlError, SSHControlSession
 from lib.validation import validate_filesystem_path
 from lib.validators import validate_host, validate_username
@@ -46,10 +54,6 @@ MAX_LOG_BYTES = 16 * 1024**2
 MAX_ARTIFACT_BUNDLE_BYTES = MAX_ARTIFACT_BYTES + MAX_DESCRIPTOR_BYTES + 1024
 MAX_TRANSFER_CHUNK_BYTES = 64 * 1024
 MAX_STDERR_CAPTURE_BYTES = 64 * 1024
-_ID = re.compile(r"[0-9a-f]{32}")
-_SHA256 = re.compile(r"[0-9a-f]{64}")
-_PROJECT = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
-_TOKEN = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 _VERSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._+()/\-]{0,255}")
 _RUNTIMES = frozenset({"go", "node", "python"})
 _JOB_FIELDS = frozenset({
@@ -158,13 +162,6 @@ class _Reply:
     error: str | None
 
 
-def _file_identity(info: os.stat_result) -> tuple[int, int, int, int, int, int, int, int]:
-    return (
-        info.st_dev, info.st_ino, info.st_mode, info.st_uid, info.st_nlink,
-        info.st_size, info.st_mtime_ns, info.st_ctime_ns,
-    )
-
-
 def _absolute_path(value: object, label: str) -> str:
     try:
         path = os.fspath(value)
@@ -188,7 +185,7 @@ def _open_trusted_file(path: str, label: str, *, private: bool) -> tuple[int, tu
                 or info.st_nlink != 1 or (stat.S_IMODE(info.st_mode) & 0o077 if private
                                           else stat.S_IMODE(info.st_mode) & 0o022)):
             raise ValueError(f"{label} must be a trusted regular file with safe permissions")
-        return descriptor, _file_identity(info)
+        return descriptor, file_identity(info)
     except BaseException:
         os.close(descriptor)
         raise
@@ -196,7 +193,7 @@ def _open_trusted_file(path: str, label: str, *, private: bool) -> tuple[int, tu
 
 def _verify_credential(descriptor: int, expected: tuple[int, ...], label: str) -> None:
     try:
-        current = _file_identity(os.fstat(descriptor))
+        current = file_identity(os.fstat(descriptor))
     except OSError as exc:
         raise BuildHostTransportError(f"Configured {label} is no longer available") from exc
     if current != expected:
@@ -263,13 +260,13 @@ def _private_temporary(parent_fd: int) -> tuple[str, int]:
 
 
 def _request_id(value: object) -> str:
-    if not isinstance(value, str) or _ID.fullmatch(value) is None:
+    if not isinstance(value, str) or ID_PATTERN.fullmatch(value) is None:
         raise ValueError("Request ID must be 32 lowercase hexadecimal characters")
     return value
 
 
 def _digest(value: object, label: str) -> str:
-    if not isinstance(value, str) or _SHA256.fullmatch(value) is None:
+    if not isinstance(value, str) or SHA256_PATTERN.fullmatch(value) is None:
         raise ValueError(f"{label} must be a lowercase SHA-256 digest")
     return value
 
@@ -279,7 +276,7 @@ def _validate_platform(value: object) -> dict[str, str]:
         raise ValueError("Invalid build platform")
     result: dict[str, str] = {}
     for key, item in value.items():
-        if not isinstance(item, str) or _TOKEN.fullmatch(item) is None:
+        if not isinstance(item, str) or TOKEN_PATTERN.fullmatch(item) is None:
             raise ValueError("Invalid build platform")
         result[key] = item
     return result
@@ -296,7 +293,7 @@ def _validate_capabilities(value: object) -> dict[str, Any]:
         raise ValueError("Invalid capabilities project map")
     checked_projects: dict[str, Any] = {}
     for name, grant in projects.items():
-        if not isinstance(name, str) or (name != "*" and _PROJECT.fullmatch(name) is None):
+        if not isinstance(name, str) or (name != "*" and SLUG_PATTERN.fullmatch(name) is None):
             raise ValueError("Invalid capabilities project name")
         if not isinstance(grant, dict) or set(grant) != {"platform", "runtimes", "limits"}:
             raise ValueError("Invalid capabilities grant")
@@ -375,14 +372,14 @@ def _validate_job_record(value: object, request_id: str,
     if type(sequence) is not int or not 1 <= sequence <= MAX_SEQUENCE:
         raise ValueError("Invalid build submission sequence")
     project = value["project"]
-    if not isinstance(project, str) or _PROJECT.fullmatch(project) is None:
+    if not isinstance(project, str) or SLUG_PATTERN.fullmatch(project) is None:
         raise ValueError("Invalid public build project")
     source = value["source"]
     if (not isinstance(source, dict)
             or set(source) != {"revision", "snapshot_sha256", "manifest_sha256"}):
         raise ValueError("Invalid public build source identity")
     revision = source["revision"]
-    if not isinstance(revision, str) or re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", revision) is None:
+    if not isinstance(revision, str) or REVISION_PATTERN.fullmatch(revision) is None:
         raise ValueError("Invalid public build source revision")
     source_identity = {
         "revision": revision,
@@ -833,8 +830,8 @@ class BuildHostClient:
             if expected_size is not None and before.st_size != expected_size:
                 raise ValueError("Transfer source size does not match the declared size")
             named_before = os.stat(path, follow_symlinks=False)
-            identity = _file_identity(before)
-            if _file_identity(named_before) != identity:
+            identity = file_identity(before)
+            if file_identity(named_before) != identity:
                 raise ValueError("Build source changed while being opened")
             calculated = hashlib.sha256()
             offset = 0
@@ -852,7 +849,7 @@ class BuildHostClient:
                 raise BuildHostTransportError("Build source verification exceeded the SSH timeout")
             after = os.fstat(descriptor)
             named_after = os.stat(path, follow_symlinks=False)
-            if (_file_identity(after) != identity or _file_identity(named_after) != identity
+            if (file_identity(after) != identity or file_identity(named_after) != identity
                     or calculated.hexdigest() != expected_sha256):
                 raise ValueError("Build source identity or SHA-256 does not match the request")
             os.lseek(descriptor, 0, os.SEEK_SET)
@@ -945,8 +942,8 @@ class BuildHostClient:
         def check_source_identity() -> None:
             if source is None:
                 return
-            current = _file_identity(os.fstat(source.descriptor))
-            named = _file_identity(os.stat(source.path, follow_symlinks=False))
+            current = file_identity(os.fstat(source.descriptor))
+            named = file_identity(os.stat(source.path, follow_symlinks=False))
             if current != source.identity or named != source.identity:
                 raise OSError("Build source changed while it was being sent")
             if source_digest.hexdigest() != source.digest:
@@ -1034,8 +1031,8 @@ class BuildHostClient:
                 ssh_command = self._connection.command(options[:-2], options[-2], deadline=deadline)
                 ssh_command.append(options[-1])
             if source is not None:
-                current_source = _file_identity(os.fstat(source.descriptor))
-                named_source = _file_identity(os.stat(source.path, follow_symlinks=False))
+                current_source = file_identity(os.fstat(source.descriptor))
+                named_source = file_identity(os.stat(source.path, follow_symlinks=False))
                 if current_source != source.identity or named_source != source.identity:
                     raise ValueError("Build source changed before SSH started")
             process = subprocess.Popen(

@@ -32,6 +32,7 @@ from lib.build_protocol import (
     parse_build_request,
 )
 from lib.build_source import MAX_SNAPSHOT_BYTES
+from lib.build_values import ID_PATTERN, SHA256_PATTERN, file_identity
 from lib.validation import validate_filesystem_path, validate_no_control_characters
 
 
@@ -41,8 +42,6 @@ MAX_LOG_CHUNK_BYTES = 64 * 1024
 MAX_LOG_BYTES = 16 * 1024**2
 MAX_ARTIFACT_BUNDLE_BYTES = MAX_ARTIFACT_BYTES + MAX_DESCRIPTOR_BYTES + 1024
 _HEADER_OVERHEAD_BYTES = MAX_HEADER_LINE_BYTES - MAX_REQUEST_BYTES
-_REQUEST_ID = re.compile(r"[0-9a-f]{32}")
-_SHA256 = re.compile(r"[0-9a-f]{64}")
 _SAFE_VERSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._+()\-]{0,255}")
 _SAFE_GO_VERSION = re.compile(
     r"go version (?:devel )?go[0-9][A-Za-z0-9._+\-]* "
@@ -87,7 +86,7 @@ def _write_all(stream: BinaryIO, value: bytes | memoryview) -> None:
 
 
 def _request_id(value: object) -> str:
-    if not isinstance(value, str) or _REQUEST_ID.fullmatch(value) is None:
+    if not isinstance(value, str) or ID_PATTERN.fullmatch(value) is None:
         raise ValueError("Invalid build request ID")
     return value
 
@@ -135,13 +134,6 @@ def _private_root(path: str) -> int:
         raise
 
 
-def _file_identity(info: os.stat_result) -> tuple[int, int, int, int, int, int, int, int]:
-    return (
-        info.st_dev, info.st_ino, info.st_mode, info.st_uid, info.st_nlink,
-        info.st_size, info.st_mtime_ns, info.st_ctime_ns,
-    )
-
-
 def _check_private_file(info: os.stat_result, *, maximum_size: int) -> None:
     if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
             or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600
@@ -158,7 +150,7 @@ def _open_private_file(root_fd: int, name: str, *, maximum_size: int,
         opened = os.fstat(descriptor)
         _check_private_file(opened, maximum_size=maximum_size)
         same_inode = (named.st_dev, named.st_ino) == (opened.st_dev, opened.st_ino)
-        stable = _file_identity(named) == _file_identity(opened)
+        stable = file_identity(named) == file_identity(opened)
         if not same_inode or (not stable and (not allow_growth or opened.st_size < named.st_size)):
             raise ValueError("Build storage file changed while being opened")
         return descriptor, opened
@@ -171,7 +163,7 @@ def _assert_same_named_file(root_fd: int, name: str, expected: os.stat_result,
                             *, maximum_size: int) -> os.stat_result:
     named = os.stat(name, dir_fd=root_fd, follow_symlinks=False)
     _check_private_file(named, maximum_size=maximum_size)
-    if _file_identity(named) != _file_identity(expected):
+    if file_identity(named) != file_identity(expected):
         raise OSError("Build storage file identity changed")
     return named
 
@@ -214,7 +206,7 @@ class _ArtifactPayload:
     def verify_identity(self) -> None:
         info = os.fstat(self.descriptor)
         _check_private_file(info, maximum_size=MAX_ARTIFACT_BUNDLE_BYTES)
-        if _file_identity(info) != _file_identity(self.identity):
+        if file_identity(info) != file_identity(self.identity):
             raise OSError("Build artifact identity changed")
         _assert_same_named_file(
             self.root_fd, self.name, self.identity, maximum_size=MAX_ARTIFACT_BUNDLE_BYTES,
@@ -486,16 +478,16 @@ class BuildHostService:
             raise ValueError("Build artifact is unavailable")
         digest = artifact.get("sha256")
         size = artifact.get("size")
-        if (not isinstance(digest, str) or _SHA256.fullmatch(digest) is None
+        if (not isinstance(digest, str) or SHA256_PATTERN.fullmatch(digest) is None
                 or type(size) is not int or not 1 <= size <= MAX_ARTIFACT_BUNDLE_BYTES
                 or artifact.get("request_id") != request_id
                 or artifact.get("project") != status.get("project")
                 or artifact.get("source") != status.get("source")
                 or artifact.get("platform") != status.get("platform")
                 or not isinstance(artifact.get("descriptor_sha256"), str)
-                or _SHA256.fullmatch(artifact["descriptor_sha256"]) is None
+                or SHA256_PATTERN.fullmatch(artifact["descriptor_sha256"]) is None
                 or not isinstance(artifact.get("request_sha256"), str)
-                or _SHA256.fullmatch(artifact["request_sha256"]) is None):
+                or SHA256_PATTERN.fullmatch(artifact["request_sha256"]) is None):
             raise ValueError("Build store returned an invalid artifact identity")
 
         name = request_id + ".bundle"
@@ -519,7 +511,7 @@ class BuildHostService:
                 offset += len(block)
             after = os.fstat(descriptor)
             _check_private_file(after, maximum_size=MAX_ARTIFACT_BUNDLE_BYTES)
-            if _file_identity(after) != _file_identity(before):
+            if file_identity(after) != file_identity(before):
                 raise OSError("Build artifact changed during verification")
             _assert_same_named_file(
                 root_fd, name, before, maximum_size=MAX_ARTIFACT_BUNDLE_BYTES,

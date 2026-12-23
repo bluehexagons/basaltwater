@@ -16,6 +16,14 @@ import unicodedata
 from typing import Any
 
 from lib.atomic_io import parse_json
+from lib.build_values import (
+    ID_PATTERN,
+    REVISION_PATTERN,
+    SHA256_PATTERN,
+    SLUG_PATTERN,
+    TOKEN_PATTERN,
+    exact_record,
+)
 from lib.validation import (
     has_control_characters,
     validate_environment_variable_name,
@@ -28,11 +36,6 @@ MAX_REQUEST_BYTES = 1024 * 1024
 MAX_DESCRIPTOR_BYTES = 64 * 1024 * 1024
 MAX_FILES = 100_000
 MAX_ARTIFACT_BYTES = 32 * 1024**3
-_SHA256 = re.compile(r"[0-9a-f]{64}")
-_REVISION = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
-_ID = re.compile(r"[0-9a-f]{32}")
-_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
-_TOKEN = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 CONTROL_NAMES = frozenset({
     ".git", ".gitconfig", ".git-credentials", ".gitmodules", ".gitattributes", ".gitignore", ".hg", ".svn",
 })
@@ -45,12 +48,6 @@ DEFAULT_LIMITS = {
     "artifact_entries": MAX_FILES,
     "log_bytes": 4 * 1024**2,
 }
-
-
-def _record(value: object, fields: set[str], where: str) -> dict[str, Any]:
-    if not isinstance(value, dict) or set(value) != fields:
-        raise ValueError(f"{where}: missing or unsupported fields")
-    return value
 
 
 def _text(value: object, where: str, maximum: int = 4096, *, multiline: bool = False) -> str:
@@ -108,24 +105,24 @@ def _exports(value: object) -> list[str]:
 
 
 def _source(value: object) -> dict[str, str]:
-    data = _record(value, {"revision", "snapshot_sha256", "manifest_sha256"}, "source")
+    data = exact_record(value, {"revision", "snapshot_sha256", "manifest_sha256"}, "source")
     revision = data["revision"]
-    if not isinstance(revision, str) or _REVISION.fullmatch(revision) is None:
+    if not isinstance(revision, str) or REVISION_PATTERN.fullmatch(revision) is None:
         raise ValueError("source revision: expected a complete Git object identity")
     return {
         "revision": revision,
-        "snapshot_sha256": _pattern(data["snapshot_sha256"], _SHA256, "source snapshot"),
-        "manifest_sha256": _pattern(data["manifest_sha256"], _SHA256, "source manifest"),
+        "snapshot_sha256": _pattern(data["snapshot_sha256"], SHA256_PATTERN, "source snapshot"),
+        "manifest_sha256": _pattern(data["manifest_sha256"], SHA256_PATTERN, "source manifest"),
     }
 
 
 def _platform(value: object) -> dict[str, str]:
-    data = _record(value, {"os", "architecture", "baseline"}, "platform")
-    return {key: _pattern(data[key], _TOKEN, "platform " + key) for key in sorted(data)}
+    data = exact_record(value, {"os", "architecture", "baseline"}, "platform")
+    return {key: _pattern(data[key], TOKEN_PATTERN, "platform " + key) for key in sorted(data)}
 
 
 def _limits(value: object) -> dict[str, int]:
-    data = _record(value, set(DEFAULT_LIMITS), "limits")
+    data = exact_record(value, set(DEFAULT_LIMITS), "limits")
     bounds = {
         "timeout_seconds": (1, 4 * 3600),
         "memory_bytes": (64 * 1024**2, 64 * 1024**3),
@@ -145,11 +142,11 @@ def _component(value: object, *, build: bool) -> dict[str, Any]:
     fields = {"name", "type", "artifacts"}
     if build:
         fields |= {"commands", "env"}
-    data = _record(value, fields, "component")
+    data = exact_record(value, fields, "component")
     if data["type"] not in ("static", "godot-web", "service", "task"):
         raise ValueError("component: unsupported type")
     result: dict[str, Any] = {
-        "name": _pattern(data["name"], _NAME, "component name"),
+        "name": _pattern(data["name"], SLUG_PATTERN, "component name"),
         "type": data["type"], "artifacts": ([] if data["type"] == "task" and data["artifacts"] == []
                                            else _exports(data["artifacts"])),
     }
@@ -188,13 +185,13 @@ def parse_build_components(value: object) -> list[dict[str, Any]]:
 
 def _build_request_document(value: object) -> tuple[dict[str, Any], bytes]:
     """Validate once and retain the bounded canonical encoding for hashing."""
-    data = _record(value, {
+    data = exact_record(value, {
         "schema", "request_id", "project", "source", "platform", "components", "limits",
     }, "build request")
     result = {
         "schema": _schema(data["schema"]),
-        "request_id": _pattern(data["request_id"], _ID, "request ID"),
-        "project": _pattern(data["project"], _NAME, "project"),
+        "request_id": _pattern(data["request_id"], ID_PATTERN, "request ID"),
+        "project": _pattern(data["project"], SLUG_PATTERN, "project"),
         "source": _source(data["source"]), "platform": _platform(data["platform"]),
         "components": parse_build_components(data["components"]),
         "limits": _limits(data["limits"]),
@@ -219,7 +216,7 @@ def request_digest(value: object) -> str:
 
 
 def _entry(value: object) -> dict[str, Any]:
-    data = _record(value, {"path", "kind", "size", "sha256", "executable"}, "artifact entry")
+    data = exact_record(value, {"path", "kind", "size", "sha256", "executable"}, "artifact entry")
     if data["kind"] not in ("file", "directory") or type(data["executable"]) is not bool:
         raise ValueError("artifact entry: unsupported type or mode")
     size = _integer(data["size"], 0, MAX_ARTIFACT_BYTES, "artifact entry size")
@@ -228,14 +225,14 @@ def _entry(value: object) -> dict[str, Any]:
         if size != 0 or digest != "" or data["executable"]:
             raise ValueError("artifact directory: invalid metadata")
     else:
-        _pattern(digest, _SHA256, "artifact file digest")
+        _pattern(digest, SHA256_PATTERN, "artifact file digest")
     return {"path": validate_artifact_path(data["path"]), "kind": data["kind"],
             "size": size, "sha256": digest, "executable": data["executable"]}
 
 
 def parse_artifact_descriptor(value: object) -> dict[str, Any]:
     """Validate retained metadata, excluding commands and environment values."""
-    data = _record(value, {
+    data = exact_record(value, {
         "schema", "request_id", "project", "request_sha256", "source", "platform",
         "components", "toolchains", "entries",
     }, "artifact descriptor")
@@ -280,13 +277,13 @@ def parse_artifact_descriptor(value: object) -> dict[str, Any]:
     tools = data["toolchains"]
     if not isinstance(tools, dict) or len(tools) > 128:
         raise ValueError("toolchains: expected a bounded version object")
-    tools = {_pattern(key, _TOKEN, "toolchain name"): _text(val, "toolchain version", 1024)
+    tools = {_pattern(key, TOKEN_PATTERN, "toolchain name"): _text(val, "toolchain version", 1024)
              for key, val in tools.items()}
     result = {
         "schema": _schema(data["schema"]),
-        "request_id": _pattern(data["request_id"], _ID, "request ID"),
-        "project": _pattern(data["project"], _NAME, "project"),
-        "request_sha256": _pattern(data["request_sha256"], _SHA256, "request digest"),
+        "request_id": _pattern(data["request_id"], ID_PATTERN, "request ID"),
+        "project": _pattern(data["project"], SLUG_PATTERN, "project"),
+        "request_sha256": _pattern(data["request_sha256"], SHA256_PATTERN, "request digest"),
         "source": _source(data["source"]), "platform": _platform(data["platform"]),
         "components": components, "toolchains": tools,
         "entries": entries,

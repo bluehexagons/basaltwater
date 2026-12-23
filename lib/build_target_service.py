@@ -12,7 +12,6 @@ from collections.abc import Callable
 from contextlib import redirect_stdout
 import errno
 import math
-import re
 import sys
 from typing import Any, BinaryIO
 
@@ -35,6 +34,13 @@ from lib.build_target_policy import (
     capabilities_for_principal,
     parse_target_deployment,
 )
+from lib.build_values import (
+    ID_PATTERN,
+    OWNER_PATTERN,
+    REVISION_PATTERN,
+    SHA256_PATTERN,
+    SLUG_PATTERN,
+)
 from lib.runtime_bindings import check_target_runtime_bindings
 
 
@@ -46,11 +52,6 @@ TARGET_ERROR_CODES = frozenset({"rejected", "unavailable"})
 _ARTIFACT_CAPACITY_CODES = frozenset({"artifact_byte_limit", "artifact_record_limit"})
 TARGET_STAGE_ERROR_CODES = TARGET_ERROR_CODES | _ARTIFACT_CAPACITY_CODES | {"storage_exhausted"}
 _MAX_GENERATION = 2**63 - 1
-_ID = re.compile(r"[0-9a-f]{32}")
-_SHA256 = re.compile(r"[0-9a-f]{64}")
-_SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
-_PRINCIPAL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:@/-]{0,127}")
-_REVISION = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 _OPERATION_STATES = frozenset({"reserved", "cancelled", "activating", "uncertain", "completed"})
 _EFFECTIVE_STATES = frozenset({
     "reserved", "cancelled", "superseded", "expired", "uncertain", "completed",
@@ -99,19 +100,19 @@ def _require_eof(stream: BinaryIO) -> None:
 
 
 def _safe_id(value: object, label: str) -> str:
-    if not isinstance(value, str) or _ID.fullmatch(value) is None:
+    if not isinstance(value, str) or ID_PATTERN.fullmatch(value) is None:
         raise ValueError(f"Invalid {label}")
     return value
 
 
 def _safe_slug(value: object, label: str) -> str:
-    if not isinstance(value, str) or _SLUG.fullmatch(value) is None:
+    if not isinstance(value, str) or SLUG_PATTERN.fullmatch(value) is None:
         raise ValueError(f"Invalid {label}")
     return value
 
 
 def _safe_principal(value: object) -> str:
-    if not isinstance(value, str) or _PRINCIPAL.fullmatch(value) is None:
+    if not isinstance(value, str) or OWNER_PATTERN.fullmatch(value) is None:
         raise ValueError("Invalid authenticated principal")
     return value
 
@@ -171,7 +172,7 @@ def _parse_header(header: bytes) -> tuple[str, dict[str, Any]]:
             fields["deployment"], request=fields["request"],
         )
         if (not isinstance(fields["artifact_sha256"], str)
-                or _SHA256.fullmatch(fields["artifact_sha256"]) is None):
+                or SHA256_PATTERN.fullmatch(fields["artifact_sha256"]) is None):
             raise ValueError("Invalid artifact digest")
         if action == "stage":
             size = fields["artifact_size"]
@@ -199,18 +200,18 @@ def _public_admission(record: object) -> dict[str, Any]:
     request_id = _safe_id(record["request_id"], "request ID")
     request_sha256 = record["request_sha256"]
     bindings_sha256 = record["bindings_sha256"]
-    if (not isinstance(request_sha256, str) or _SHA256.fullmatch(request_sha256) is None
-            or not isinstance(bindings_sha256, str) or _SHA256.fullmatch(bindings_sha256) is None):
+    if (not isinstance(request_sha256, str) or SHA256_PATTERN.fullmatch(request_sha256) is None
+            or not isinstance(bindings_sha256, str) or SHA256_PATTERN.fullmatch(bindings_sha256) is None):
         raise ValueError("Admission store returned invalid operation digests")
     source = record["source"]
     if (not isinstance(source, dict)
             or set(source) != {"revision", "snapshot_sha256", "manifest_sha256"}
             or not isinstance(source["revision"], str)
-            or _REVISION.fullmatch(source["revision"]) is None
+            or REVISION_PATTERN.fullmatch(source["revision"]) is None
             or not isinstance(source["snapshot_sha256"], str)
-            or _SHA256.fullmatch(source["snapshot_sha256"]) is None
+            or SHA256_PATTERN.fullmatch(source["snapshot_sha256"]) is None
             or not isinstance(source["manifest_sha256"], str)
-            or _SHA256.fullmatch(source["manifest_sha256"]) is None):
+            or SHA256_PATTERN.fullmatch(source["manifest_sha256"]) is None):
         raise ValueError("Admission store returned invalid source identity")
     generation = record["generation"]
     if type(generation) is not int or not 1 <= generation <= _MAX_GENERATION:
