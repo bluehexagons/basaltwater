@@ -217,6 +217,10 @@ def main(argv: list[str] | None = None) -> int:
                                         "BASALTW_BROWSER_HEADED": "1" if args.headed else "0",
                                         "BASALTW_BROWSER_TRACE": "1" if args.trace else "0", "BASALTW_BROWSER_PYTHON": sys.executable,
                                         "BASALTW_BROWSER_GUACAMOLE_ASSETS": str(asset.resolve()) if asset else ""})
+                    if not args.headed:
+                        # Headless browsers would otherwise start desktop services
+                        # that fail without a display.
+                        environment["DBUS_SESSION_BUS_ADDRESS"] = "disabled:"
                     engines = list(dict.fromkeys(args.engine or ("chromium", "firefox")))
                     stage = "run_tests"
                     result = run([node, runtime["cli"], "test", "--config", str(ROOT / "tests/browser/playwright.config.cjs"),
