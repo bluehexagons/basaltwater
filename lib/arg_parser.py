@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from typing import Any
 
 
 from lib.config import (
@@ -156,42 +157,46 @@ class DeployLatestSpecAction(_DeploySpecActionBase):
     set_deploy_latest = True
 
 
-def add_setup_arguments(
-    parser: argparse.ArgumentParser,
-    for_remote: bool = False,
-    allow_steps: bool = False,
-    include_system_type: bool = False,
-    include_host: bool = True,
-) -> None:
-    """Add the shared setup/patch argument surface to an argparse parser."""
+def _add_toggle(parser: argparse.ArgumentParser, flag: str, *, for_remote: bool, **options: Any) -> None:
+    """Add an on/off choice that stays None when a controller command omits it.
 
-    from lib.headscale_config import add_headscale_arguments
+    The target receives resolved settings, so there the flag is a plain switch.
+    """
+    parser.add_argument(
+        flag,
+        action="store_true" if for_remote else argparse.BooleanOptionalAction,
+        default=False if for_remote else None,
+        **options,
+    )
 
-    add_headscale_arguments(parser, for_remote=for_remote)
 
-    if not for_remote:
-        if include_system_type:
-            parser.add_argument(
-                "system_type",
-                choices=get_system_type_names(),
-                help="Type of system to set up",
-            )
-        if include_host:
-            parser.add_argument(
-                "host",
-                help=(
-                    "IP address or hostname of the remote host; with --provision-on, "
-                    "use IPv4 or IPv4/PREFIX (bare IPv4 defaults to /24)"
-                ),
-            )
-            parser.add_argument("username", nargs="?", default=None,
-                               help="Username (defaults to current user)")
-        parser.add_argument("-k", "--key", dest="ssh_key", help="SSH private key path")
+def _add_target_arguments(parser: argparse.ArgumentParser, *, include_system_type: bool, include_host: bool) -> None:
+    """Identify the machine, for commands on the controller."""
+    if include_system_type:
         parser.add_argument(
-            "--workspace",
-            help="Workspace root for saved setups, credentials, known_hosts, and history"
+            "system_type",
+            choices=get_system_type_names(),
+            help="Type of system to set up",
         )
-    
+    if include_host:
+        parser.add_argument(
+            "host",
+            help=(
+                "IP address or hostname of the remote host; with --provision-on, "
+                "use IPv4 or IPv4/PREFIX (bare IPv4 defaults to /24)"
+            ),
+        )
+        parser.add_argument("username", nargs="?", default=None,
+                           help="Username (defaults to current user)")
+    parser.add_argument("-k", "--key", dest="ssh_key", help="SSH private key path")
+    parser.add_argument(
+        "--workspace",
+        help="Workspace root for saved setups, credentials, known_hosts, and history"
+    )
+
+
+def _add_account_arguments(parser: argparse.ArgumentParser, *, for_remote: bool) -> None:
+    """Setup account, sudo policy and SSH login."""
     parser.add_argument(
         "-p",
         "--password",
@@ -200,28 +205,22 @@ def add_setup_arguments(
             "and process arguments"
         ),
     )
-    parser.add_argument(
-        "--nopasswd",
-        action=argparse.BooleanOptionalAction if not for_remote else "store_true",
-        default=None if not for_remote else False,
+    _add_toggle(
+        parser, "--nopasswd", for_remote=for_remote,
         help=(
             "Enable or disable unrestricted passwordless sudo for the non-root "
             "VM setup user (capability/compatibility mode; disabled by default)"
         ),
     )
-    parser.add_argument(
-        "--harden-agent",
-        action=argparse.BooleanOptionalAction if not for_remote else "store_true",
-        default=None if not for_remote else False,
+    _add_toggle(
+        parser, "--harden-agent", for_remote=for_remote,
         help=(
             "Remove privileged supplementary groups and apply the hardened "
             "coding-agent policy; cannot be combined with --nopasswd"
         ),
     )
-    parser.add_argument(
-        "--harden-user",
-        action=argparse.BooleanOptionalAction if not for_remote else "store_true",
-        default=None if not for_remote else False,
+    _add_toggle(
+        parser, "--harden-user", for_remote=for_remote,
         help=(
             "Also lock password login, make the home private, remove sensitive "
             "system-data and device groups, disable SSH forwarding/user rc, "
@@ -247,6 +246,10 @@ def add_setup_arguments(
         "--ssh-password-window", type=int, choices=range(1, 61), metavar="MINUTES",
         help="Open a one-shot SSH password window for 1-60 minutes (CachyOS; requires --ssh and private access)",
     )
+
+
+def _add_network_arguments(parser: argparse.ArgumentParser) -> None:
+    """Hostname, addresses and interface."""
     parser.add_argument(
         "--hostname",
         dest="system_hostname",
@@ -308,6 +311,10 @@ def add_setup_arguments(
             "new address, and persist only after verification"
         ),
     )
+
+
+def _add_machine_arguments(parser: argparse.ArgumentParser) -> None:
+    """Machine type and node-level policy."""
     parser.add_argument("--machine", dest="machine_type",
                        choices=MACHINE_TYPES,
                        default=None,
@@ -329,6 +336,10 @@ def add_setup_arguments(
         action="store_true",
         help="Install common administrator and Linux control-plane tools in addition to the selected profile",
     )
+
+
+def _add_access_arguments(parser: argparse.ArgumentParser) -> None:
+    """Trusted sources for managed inbound services."""
     ssh_source_group = parser.add_mutually_exclusive_group()
     ssh_source_group.add_argument(
         "--ssh-access-source",
@@ -372,6 +383,9 @@ def add_setup_arguments(
         ),
     )
 
+
+def _add_storage_arguments(parser: argparse.ArgumentParser, *, for_remote: bool) -> None:
+    """Named disks, mounts and caches."""
     parser.add_argument(
         "--storage",
         dest="container_storage",
@@ -413,6 +427,10 @@ def add_setup_arguments(
             else argparse.SUPPRESS
         ),
     )
+
+
+def _add_swap_arguments(parser: argparse.ArgumentParser) -> None:
+    """Swap areas and kernel swap settings."""
     parser.add_argument(
         "--swap-mode",
         choices=("auto", "preserve", "none"),
@@ -496,216 +514,220 @@ def add_setup_arguments(
         ),
     )
 
+
+def _add_label_arguments(parser: argparse.ArgumentParser, *, for_remote: bool) -> None:
+    """Name and tags for the saved setup."""
+    parser.add_argument("--name", dest="friendly_name", help="Friendly name for this configuration")
     if not for_remote:
-        parser.add_argument("--name", dest="friendly_name", help="Friendly name for this configuration")
         parser.add_argument("--tags", dest="tags", help="Comma-separated list of tags for this configuration")
 
-        # Proxmox guest provisioning as part of the regular setup flow.
-        parser.add_argument(
-            "--provision-on",
-            dest="hosted_node",
-            metavar="HOST",
-            help="Create the setup target on this Proxmox node or registered host",
-        )
-        parser.add_argument(
-            "--provision-user",
-            dest="hosted_user",
-            default=argparse.SUPPRESS,
-            metavar="USER",
-            help="SSH user for Proxmox node (default: root)",
-        )
-        parser.add_argument(
-            "--provision-key",
-            dest="hosted_key",
-            default=argparse.SUPPRESS,
-            metavar="PATH",
-            help="SSH key for Proxmox node (default: saved host key, --key, or SSH config)",
-        )
-        parser.add_argument(
-            "--bridge",
-            dest="hosted_bridge",
-            metavar="NAME",
-            help="Proxmox bridge for the new guest (default: node default-route bridge)",
-        )
-        parser.add_argument(
-            "--autostart",
-            dest="guest_autostart",
-            action=argparse.BooleanOptionalAction,
-            default=argparse.SUPPRESS,
-            help="Start the guest at Proxmox node boot (default: enabled for new guests)",
-        )
-        parser.add_argument(
-            "--start-order", dest="guest_start_order", type=int,
-            default=argparse.SUPPRESS, metavar="N",
-            help="Guest startup order at node boot (non-negative; lower starts first)",
-        )
-        parser.add_argument(
-            "--start-delay", dest="guest_start_delay", type=int,
-            default=argparse.SUPPRESS, metavar="SECONDS",
-            help="Delay after starting this guest before starting the next guest",
-        )
-        parser.add_argument(
-            "--shutdown-timeout", dest="guest_shutdown_timeout", type=int,
-            default=argparse.SUPPRESS, metavar="SECONDS",
-            help="Proxmox guest shutdown timeout during node shutdown",
-        )
-        parser.add_argument(
-            "--protection", dest="guest_protection",
-            action=argparse.BooleanOptionalAction,
-            default=argparse.SUPPRESS,
-            help="Protect the guest against accidental deletion (default: disabled for new guests)",
-        )
-        parser.add_argument(
-            "--memory",
-            dest="container_memory",
-            metavar="SIZE",
-            help="Provisioned guest memory (e.g. 2G, 1.5G, 512M)",
-        )
-        parser.add_argument(
-            "--balloon-min",
-            dest="vm_balloon_min",
-            metavar="SIZE",
-            help=(
-                "Provisioned VM balloon minimum (decimals allowed); defaults "
-                "to --memory for fixed allocation"
-            ),
-        )
-        parser.add_argument(
-            "--balloon-shares",
-            dest="vm_balloon_shares",
-            type=int,
-            default=argparse.SUPPRESS,
-            metavar="N",
-            help="Relative memory priority for a ballooned VM (1-50000; default: 1000)",
-        )
-        parser.add_argument(
-            "--allow-memory-overcommit",
-            action="store_true",
-            default=argparse.SUPPRESS,
-            help=(
-                "Allow running VM memory floors to exceed the Proxmox node "
-                "balloon target"
-            ),
-        )
-        parser.add_argument(
-            "--cores",
-            dest="container_cores",
-            type=int,
-            default=argparse.SUPPRESS,
-            metavar="N",
-            help="Provisioned guest CPU cores (default: 1)",
-        )
-        parser.add_argument(
-            "--cpu-type",
-            dest="vm_cpu_type",
-            default=argparse.SUPPRESS,
-            metavar="MODEL",
-            help=(
-                "Proxmox VM CPU model (default: host; use a common x86-64-* "
-                "model when migration compatibility is more important)"
-            ),
-        )
-        parser.add_argument(
-            "--disk-discard",
-            "--no-disk-discard",
-            dest="vm_disk_discard",
-            action=VMDiskSettingAction,
-            setting="discard",
-            nargs="?",
-            default=argparse.SUPPRESS,
-            metavar="NAME",
-            help=(
-                "Expose discard/TRIM on provisioned VM disks; optionally name "
-                "root or a declared data disk to override only that device "
-                "(default: enabled)"
-            ),
-        )
-        parser.add_argument(
-            "--disk-ssd",
-            "--no-disk-ssd",
-            dest="vm_disk_ssd",
-            action=VMDiskSettingAction,
-            setting="ssd",
-            nargs="?",
-            default=argparse.SUPPRESS,
-            metavar="NAME",
-            help=(
-                "Advertise provisioned VM disks as SSDs; optionally name root "
-                "or a declared data disk to override only that device (default: "
-                "disabled; enable only for SSD-like backing storage)"
-            ),
-        )
-        parser.add_argument(
-            "--disk-backup",
-            "--no-disk-backup",
-            dest="vm_disk_backup",
-            action=VMDiskSettingAction,
-            setting="backup",
-            nargs="?",
-            default=argparse.SUPPRESS,
-            metavar="NAME",
-            help=(
-                "Include provisioned VM disks in Proxmox backups; optionally "
-                "name root or a declared data disk (default: enabled for "
-                "non-swap disks and disabled for swap disks)"
-            ),
-        )
-        parser.add_argument(
-            "--base",
-            dest="container_base",
-            default=argparse.SUPPRESS,
-            metavar="NAME",
-            help="Base OS family for the LXC template or VM image catalog (default: debian)",
-        )
-        parser.add_argument(
-            "--image",
-            dest="vm_image",
-            default=None,
-            metavar="SOURCE",
-            help=(
-                "VM cloud image override: HTTPS URL to a qcow2, or a Proxmox "
-                "storage reference like 'local:import/foo.qcow2'. Used by VM "
-                "provisioning. Defaults to the curated Debian catalog "
-                "(lib/cloud_images.py)."
-            ),
-        )
-        parser.add_argument(
-            "--image-sha512",
-            dest="vm_image_sha512",
-            metavar="HEX",
-            help=(
-                "Expected SHA-512 for a custom HTTPS VM image (128 hexadecimal "
-                "characters); required with --image SOURCE URL"
-            ),
-        )
-        parser.add_argument(
-            "--image-storage",
-            dest="vm_image_storage",
-            default=None,
-            metavar="STORAGE",
-            help=(
-                "Storage for downloaded VM images; prefers the 'import' content "
-                "type and falls back to 'iso' (default: auto-detect)"
-            ),
-        )
-    else:
-        parser.add_argument("--name", dest="friendly_name", default=None,
-                           help="Friendly name for this configuration")
-    
-    if for_remote:
-        parser.add_argument("--target-host", default=None, help=argparse.SUPPRESS)
-        parser.add_argument("--system-type", dest="system_type", 
-                           choices=get_system_type_names(),
-                           help="System type to setup")
-        parser.add_argument("--username", default=None,
-                           help="Username (defaults to current user, not used for server_proxmox)")
-    
-    if allow_steps or for_remote:
-        parser.add_argument("--steps", dest="custom_steps", 
-                           help="Space-separated list of steps to run (e.g., 'install_node install_python')")
-    parser.add_argument("--rdp", dest="enable_rdp", 
-                       action=argparse.BooleanOptionalAction, 
-                       default=None if not for_remote else False,
+
+def _add_provisioning_arguments(parser: argparse.ArgumentParser) -> None:
+    """Create the setup target on a Proxmox node."""
+    parser.add_argument(
+        "--provision-on",
+        dest="hosted_node",
+        metavar="HOST",
+        help="Create the setup target on this Proxmox node or registered host",
+    )
+    parser.add_argument(
+        "--provision-user",
+        dest="hosted_user",
+        default=argparse.SUPPRESS,
+        metavar="USER",
+        help="SSH user for Proxmox node (default: root)",
+    )
+    parser.add_argument(
+        "--provision-key",
+        dest="hosted_key",
+        default=argparse.SUPPRESS,
+        metavar="PATH",
+        help="SSH key for Proxmox node (default: saved host key, --key, or SSH config)",
+    )
+    parser.add_argument(
+        "--bridge",
+        dest="hosted_bridge",
+        metavar="NAME",
+        help="Proxmox bridge for the new guest (default: node default-route bridge)",
+    )
+    parser.add_argument(
+        "--autostart",
+        dest="guest_autostart",
+        action=argparse.BooleanOptionalAction,
+        default=argparse.SUPPRESS,
+        help="Start the guest at Proxmox node boot (default: enabled for new guests)",
+    )
+    parser.add_argument(
+        "--start-order", dest="guest_start_order", type=int,
+        default=argparse.SUPPRESS, metavar="N",
+        help="Guest startup order at node boot (non-negative; lower starts first)",
+    )
+    parser.add_argument(
+        "--start-delay", dest="guest_start_delay", type=int,
+        default=argparse.SUPPRESS, metavar="SECONDS",
+        help="Delay after starting this guest before starting the next guest",
+    )
+    parser.add_argument(
+        "--shutdown-timeout", dest="guest_shutdown_timeout", type=int,
+        default=argparse.SUPPRESS, metavar="SECONDS",
+        help="Proxmox guest shutdown timeout during node shutdown",
+    )
+    parser.add_argument(
+        "--protection", dest="guest_protection",
+        action=argparse.BooleanOptionalAction,
+        default=argparse.SUPPRESS,
+        help="Protect the guest against accidental deletion (default: disabled for new guests)",
+    )
+    parser.add_argument(
+        "--memory",
+        dest="container_memory",
+        metavar="SIZE",
+        help="Provisioned guest memory (e.g. 2G, 1.5G, 512M)",
+    )
+    parser.add_argument(
+        "--balloon-min",
+        dest="vm_balloon_min",
+        metavar="SIZE",
+        help=(
+            "Provisioned VM balloon minimum (decimals allowed); defaults "
+            "to --memory for fixed allocation"
+        ),
+    )
+    parser.add_argument(
+        "--balloon-shares",
+        dest="vm_balloon_shares",
+        type=int,
+        default=argparse.SUPPRESS,
+        metavar="N",
+        help="Relative memory priority for a ballooned VM (1-50000; default: 1000)",
+    )
+    parser.add_argument(
+        "--allow-memory-overcommit",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help=(
+            "Allow running VM memory floors to exceed the Proxmox node "
+            "balloon target"
+        ),
+    )
+    parser.add_argument(
+        "--cores",
+        dest="container_cores",
+        type=int,
+        default=argparse.SUPPRESS,
+        metavar="N",
+        help="Provisioned guest CPU cores (default: 1)",
+    )
+    parser.add_argument(
+        "--cpu-type",
+        dest="vm_cpu_type",
+        default=argparse.SUPPRESS,
+        metavar="MODEL",
+        help=(
+            "Proxmox VM CPU model (default: host; use a common x86-64-* "
+            "model when migration compatibility is more important)"
+        ),
+    )
+    parser.add_argument(
+        "--disk-discard",
+        "--no-disk-discard",
+        dest="vm_disk_discard",
+        action=VMDiskSettingAction,
+        setting="discard",
+        nargs="?",
+        default=argparse.SUPPRESS,
+        metavar="NAME",
+        help=(
+            "Expose discard/TRIM on provisioned VM disks; optionally name "
+            "root or a declared data disk to override only that device "
+            "(default: enabled)"
+        ),
+    )
+    parser.add_argument(
+        "--disk-ssd",
+        "--no-disk-ssd",
+        dest="vm_disk_ssd",
+        action=VMDiskSettingAction,
+        setting="ssd",
+        nargs="?",
+        default=argparse.SUPPRESS,
+        metavar="NAME",
+        help=(
+            "Advertise provisioned VM disks as SSDs; optionally name root "
+            "or a declared data disk to override only that device (default: "
+            "disabled; enable only for SSD-like backing storage)"
+        ),
+    )
+    parser.add_argument(
+        "--disk-backup",
+        "--no-disk-backup",
+        dest="vm_disk_backup",
+        action=VMDiskSettingAction,
+        setting="backup",
+        nargs="?",
+        default=argparse.SUPPRESS,
+        metavar="NAME",
+        help=(
+            "Include provisioned VM disks in Proxmox backups; optionally "
+            "name root or a declared data disk (default: enabled for "
+            "non-swap disks and disabled for swap disks)"
+        ),
+    )
+    parser.add_argument(
+        "--base",
+        dest="container_base",
+        default=argparse.SUPPRESS,
+        metavar="NAME",
+        help="Base OS family for the LXC template or VM image catalog (default: debian)",
+    )
+    parser.add_argument(
+        "--image",
+        dest="vm_image",
+        default=None,
+        metavar="SOURCE",
+        help=(
+            "VM cloud image override: HTTPS URL to a qcow2, or a Proxmox "
+            "storage reference like 'local:import/foo.qcow2'. Used by VM "
+            "provisioning. Defaults to the curated Debian catalog "
+            "(lib/cloud_images.py)."
+        ),
+    )
+    parser.add_argument(
+        "--image-sha512",
+        dest="vm_image_sha512",
+        metavar="HEX",
+        help=(
+            "Expected SHA-512 for a custom HTTPS VM image (128 hexadecimal "
+            "characters); required with --image SOURCE URL"
+        ),
+    )
+    parser.add_argument(
+        "--image-storage",
+        dest="vm_image_storage",
+        default=None,
+        metavar="STORAGE",
+        help=(
+            "Storage for downloaded VM images; prefers the 'import' content "
+            "type and falls back to 'iso' (default: auto-detect)"
+        ),
+    )
+
+
+def _add_remote_identity_arguments(parser: argparse.ArgumentParser) -> None:
+    """Identify the setup once it runs on its target."""
+    parser.add_argument("--target-host", default=None, help=argparse.SUPPRESS)
+    parser.add_argument("--system-type", dest="system_type",
+                       choices=get_system_type_names(),
+                       help="System type to setup")
+    parser.add_argument("--username", default=None,
+                       help="Username (defaults to current user, not used for server_proxmox)")
+
+
+def _add_desktop_arguments(parser: argparse.ArgumentParser, *, for_remote: bool) -> None:
+    """Desktop session, RDP and graphical applications."""
+    parser.add_argument("--rdp", dest="enable_rdp",
+                       action=argparse.BooleanOptionalAction,
+                       default=False if for_remote else None,
                        help="Enable RDP/XRDP setup" + ("" if for_remote else " (default: disabled)"))
     parser.add_argument(
         "--rdp-existing-password",
@@ -767,10 +789,10 @@ def add_setup_arguments(
         metavar="SECONDS",
         help="Seconds before disconnecting an idle session; 0 disables (default: 0)",
     )
-    parser.add_argument("--desktop", choices=["xfce", "i3", "cinnamon", "lxqt"], 
+    parser.add_argument("--desktop", choices=["xfce", "i3", "cinnamon", "lxqt"],
                        default=None,
                        help="Environment for the one shared desktop session (default: xfce)")
-    parser.add_argument("--browser", dest="browsers", 
+    parser.add_argument("--browser", dest="browsers",
                        action="append",
                        choices=SETUP_BROWSERS,
                        help="Web browser to install (can be used multiple times; profile defaults vary)")
@@ -780,16 +802,18 @@ def add_setup_arguments(
         metavar="EDITOR",
         help="Install an explicit graphical editor (geany or vscode; desktop setups only)",
     )
-    parser.add_argument("--flatpak", dest="use_flatpak", 
-                       action=argparse.BooleanOptionalAction if not for_remote else "store_true", 
-                       default=None if not for_remote else False,
-                       help="Install desktop apps via Flatpak when available (non-containerized environments)")
-    parser.add_argument("--office", dest="install_office", 
-                       action=argparse.BooleanOptionalAction if not for_remote else "store_true", 
-                       default=None if not for_remote else False,
-                       help="Install LibreOffice (desktop only)")
-    
-    # Package installation
+    _add_toggle(
+        parser, "--flatpak", for_remote=for_remote, dest="use_flatpak",
+        help="Install desktop apps via Flatpak when available (non-containerized environments)",
+    )
+    _add_toggle(
+        parser, "--office", for_remote=for_remote, dest="install_office",
+        help="Install LibreOffice (desktop only)",
+    )
+
+
+def _add_package_arguments(parser: argparse.ArgumentParser, *, for_remote: bool) -> None:
+    """Distribution packages, package bundles and theme."""
     parser.add_argument("--apt-install", dest="apt_packages",
                        action="append",
                        metavar="PACKAGE",
@@ -814,12 +838,11 @@ def add_setup_arguments(
                        action="append",
                        metavar="PACKAGE",
                        help="Install package via flatpak (can be used multiple times)")
-    
-    # Theme customization
-    parser.add_argument("--dark", dest="dark_theme",
-                       action=argparse.BooleanOptionalAction if not for_remote else "store_true",
-                       default=None if not for_remote else False,
-                       help="Configure desktop to use dark theme")
+
+    _add_toggle(
+        parser, "--dark", for_remote=for_remote, dest="dark_theme",
+        help="Configure desktop to use dark theme",
+    )
     parser.add_argument(
         "--refresh-packages",
         action="store_true",
@@ -828,7 +851,10 @@ def add_setup_arguments(
             "unchanged setup work is reused on reruns"
         ),
     )
-    
+
+
+def _add_software_arguments(parser: argparse.ArgumentParser, *, for_remote: bool) -> None:
+    """Software from the shared option table."""
     for option in SOFTWARE_OPTIONS:
         switch = for_remote or not option.opt_out
         parser.add_argument(
@@ -854,6 +880,9 @@ def add_setup_arguments(
         ),
     )
 
+
+def _add_publishing_arguments(parser: argparse.ArgumentParser) -> None:
+    """Game and release publishing."""
     parser.add_argument("--publishing-tool", dest="publishing_tools", action="append", choices=PUBLISHING_TOOLS,
                         help="Install a Debian VM publishing tool independently of Godot; repeat for butler and steamcmd")
     publishing_storage = parser.add_mutually_exclusive_group()
@@ -866,6 +895,9 @@ def add_setup_arguments(
     parser.add_argument("--publishing-inbox", nargs=3, metavar=("INCOMING", "RELEASES", "READ_GROUP"),
                         help="Automatically verify build submissions from a writable Samba inbox into a release directory")
 
+
+def _add_agent_tool_arguments(parser: argparse.ArgumentParser, *, for_remote: bool) -> None:
+    """Coding agents, their integrations and browser automation."""
     parser.add_argument("--gh", dest="agent_tools", action="append_const", const="gh",
                         help="Install GitHub CLI")
     parser.add_argument("--no-gh", dest="no_agent_tools", action="append_const", const="gh",
@@ -879,7 +911,7 @@ def add_setup_arguments(
     parser.add_argument(
         "--experimental-claude-tasks",
         action=argparse.BooleanOptionalAction,
-        default=None if not for_remote else False,
+        default=False if for_remote else None,
         help=(
             "Record opt-in for highly experimental, live-untested Claude task support; "
             "requires appropriate Anthropic approval or separately billed API usage. "
@@ -892,7 +924,7 @@ def add_setup_arguments(
                         help="Install Google Antigravity CLI (Debian agents, CachyOS, or Ubuntu WSL)")
     parser.add_argument(
         "--antigravity-keyring", action=argparse.BooleanOptionalAction,
-        default=None if not for_remote else False,
+        default=False if for_remote else None,
         help="Provision desktop Secret Service for --antigravity on Debian (off by default)",
     )
     parser.add_argument(
@@ -915,6 +947,23 @@ def add_setup_arguments(
         metavar="TOOL",
         help="Disable one or more default or saved agent tools",
     )
+    browser_automation_group = parser.add_mutually_exclusive_group()
+    browser_automation_group.add_argument(
+        "--browser-automation",
+        choices=BROWSER_AUTOMATION_PROVIDERS,
+        metavar="PROVIDER",
+        help="Install and register browser automation for selected compatible agents",
+    )
+    browser_automation_group.add_argument(
+        "--no-browser-automation",
+        dest="disable_browser_automation",
+        action="store_true",
+        help="Disable profile-provided browser automation",
+    )
+
+
+def _add_web_interface_arguments(parser: argparse.ArgumentParser, *, for_remote: bool) -> None:
+    """Agent web interfaces, web ports and device pairing."""
     parser.add_argument(
         "--t3code-ready",
         dest="t3code_ready",
@@ -1056,6 +1105,10 @@ def add_setup_arguments(
                 "shell history and process arguments"
             ),
         )
+
+
+def _add_panel_arguments(parser: argparse.ArgumentParser, *, for_remote: bool) -> None:
+    """Web panel, approvals and maintenance agent."""
     web_panel_group = parser.add_mutually_exclusive_group()
     from lib.maintenance_agent_config import add_policy_arguments
 
@@ -1105,6 +1158,35 @@ def add_setup_arguments(
         default=None,
         help="Install an embedded browser desktop in the HTTPS web panel; enables a shared desktop without opening RDP ingress. --no-guacamole removes browser access",
     )
+    parser.add_argument(
+        "--web-panel-payload",
+        action="store_true",
+        help=argparse.SUPPRESS,
+    )
+    _add_toggle(
+        parser, "--web-panel-notification-ingest", for_remote=for_remote,
+        help=(
+            "Enable the HTTPS bearer-token notification ingest endpoint at "
+            "/api/v1/notifications"
+        ),
+    )
+    if not for_remote:
+        parser.add_argument(
+            "--web-panel-password",
+            dest="web_panel_auth_password",
+            nargs="?",
+            const=True,
+            metavar="PASSWORD",
+            help=(
+                "Prompt for the web panel password, or supply it explicitly. "
+                "The password is hashed before staging. A command-line value "
+                "may appear in shell history and process arguments"
+            ),
+        )
+
+
+def _add_kiosk_arguments(parser: argparse.ArgumentParser) -> None:
+    """Local browser kiosk on a Proxmox host."""
     kiosk_group = parser.add_mutually_exclusive_group()
     kiosk_group.add_argument(
         "--kiosk", dest="kiosk_mode", choices=("cli", "web"), default=None,
@@ -1129,46 +1211,10 @@ def add_setup_arguments(
         action="store_const", const=[],
         help="Clear saved Proxmox kiosk links and return to the direct homepage",
     )
-    parser.add_argument(
-        "--web-panel-payload",
-        action="store_true",
-        help=argparse.SUPPRESS,
-    )
-    parser.add_argument(
-        "--web-panel-notification-ingest",
-        action=argparse.BooleanOptionalAction if not for_remote else "store_true",
-        default=None if not for_remote else False,
-        help=(
-            "Enable the HTTPS bearer-token notification ingest endpoint at "
-            "/api/v1/notifications"
-        ),
-    )
-    if not for_remote:
-        parser.add_argument(
-            "--web-panel-password",
-            dest="web_panel_auth_password",
-            nargs="?",
-            const=True,
-            metavar="PASSWORD",
-            help=(
-                "Prompt for the web panel password, or supply it explicitly. "
-                "The password is hashed before staging. A command-line value "
-                "may appear in shell history and process arguments"
-            ),
-        )
-    browser_automation_group = parser.add_mutually_exclusive_group()
-    browser_automation_group.add_argument(
-        "--browser-automation",
-        choices=BROWSER_AUTOMATION_PROVIDERS,
-        metavar="PROVIDER",
-        help="Install and register browser automation for selected compatible agents",
-    )
-    browser_automation_group.add_argument(
-        "--no-browser-automation",
-        dest="disable_browser_automation",
-        action="store_true",
-        help="Disable profile-provided browser automation",
-    )
+
+
+def _add_git_arguments(parser: argparse.ArgumentParser, *, for_remote: bool) -> None:
+    """Git access, identity and staged credentials."""
     parser.add_argument(
         "--git-access",
         choices=GIT_ACCESS_POLICIES,
@@ -1249,6 +1295,10 @@ def add_setup_arguments(
         action="store_true",
         help=argparse.SUPPRESS,
     )
+
+
+def _add_agent_auth_arguments(parser: argparse.ArgumentParser, *, for_remote: bool) -> None:
+    """Sign-in for the Git and agent tools."""
     if not for_remote:
         git_auth_group = parser.add_mutually_exclusive_group()
         git_auth_group.add_argument(
@@ -1321,15 +1371,16 @@ def add_setup_arguments(
         parser.add_argument("--agent-auth-mode", dest="agent_auth_source",
                             choices=("login", "check", "none"), default="none",
                             help=argparse.SUPPRESS)
+
+
+def _add_repository_arguments(parser: argparse.ArgumentParser, *, for_remote: bool) -> None:
+    """Repositories cloned for the agent."""
     parser.add_argument("--repo", dest="agent_repos",
                        action="append",
                        metavar="GIT_URL",
                        help="Clone an HTTPS repository on the target VM; repeat as needed")
-    parser.add_argument(
-        "--git-lfs",
-        dest="install_git_lfs",
-        action=argparse.BooleanOptionalAction if not for_remote else "store_true",
-        default=None if not for_remote else False,
+    _add_toggle(
+        parser, "--git-lfs", for_remote=for_remote, dest="install_git_lfs",
         help="Install Git LFS and initialize it for the target user before repository clones",
     )
     parser.add_argument(
@@ -1340,8 +1391,10 @@ def add_setup_arguments(
             "the target user's ~/repos"
         ),
     )
-    
-    # Deployment options
+
+
+def _add_deployment_arguments(parser: argparse.ArgumentParser, *, for_remote: bool) -> None:
+    """Deployed applications, TLS and Cloudflare."""
     parser.add_argument("--deploy", dest="deploy_specs",
                        action=DeploySpecAction, nargs="+", metavar="DEPLOY",
                        help="Deploy git repositories as DOMAIN_OR_PATH GIT_URL pairs (can be used multiple times)")
@@ -1370,41 +1423,45 @@ def add_setup_arguments(
         action="store_true",
         help=argparse.SUPPRESS,
     )
-    
+
     deployment_mode_group = parser.add_mutually_exclusive_group()
     deployment_mode_group.add_argument("--deployment-lite", dest="deployment_mode", action="store_const", const="lite",
                                        help="Use uploaded repository files only (skip if not available)")
     deployment_mode_group.add_argument("--deployment-full", dest="deployment_mode", action="store_const", const="full",
                                        help="Upload a fresh repository copy and rebuild everything (force redeploy)")
-    
+
     parser.add_argument("--full-deploy", dest="full_deploy", action="store_true",
                        help="Always rebuild deployments even if they haven't changed (default: skip unchanged deployments)")
-    parser.add_argument("--deploy-latest", action=DeployLatestSpecAction, nargs=2, 
+    parser.add_argument("--deploy-latest", action=DeployLatestSpecAction, nargs=2,
                         metavar=("DOMAIN_OR_PATH", "GIT_URL"),
                         help="Deploy latest packages and releases (bypassing age policy); requires DOMAIN_OR_PATH and GIT_URL")
-    parser.add_argument("--ssl", dest="enable_ssl", 
-                       action=argparse.BooleanOptionalAction if not for_remote else "store_true", 
-                       default=None if not for_remote else False,
-                       help="Enable SSL/TLS: Let's Encrypt for deployed domains and a self-signed certificate for hostless Gogs")
+    _add_toggle(
+        parser, "--ssl", for_remote=for_remote, dest="enable_ssl",
+        help="Enable SSL/TLS: Let's Encrypt for deployed domains and a self-signed certificate for hostless Gogs",
+    )
     parser.add_argument("--ssl-email", dest="ssl_email",
                        help="Email address for Let's Encrypt registration (optional)")
-    parser.add_argument("--cloudflare", dest="enable_cloudflare", 
-                       action=argparse.BooleanOptionalAction if not for_remote else "store_true", 
-                       default=None if not for_remote else False,
-                       help="Configure Cloudflare Tunnel; close unrestricted HTTP/HTTPS after activation, retaining --lan-access / --access-source access")
+    _add_toggle(
+        parser, "--cloudflare", for_remote=for_remote, dest="enable_cloudflare",
+        help="Configure Cloudflare Tunnel; close unrestricted HTTP/HTTPS after activation, retaining --lan-access / --access-source access",
+    )
     parser.add_argument(
         "--cloudflare-allow-direct",
         action=argparse.BooleanOptionalAction,
-        default=None if not for_remote else False,
+        default=False if for_remote else None,
         help=(
             "With --cloudflare, also allow unrestricted direct HTTP/HTTPS on TCP 80/443. "
             "Otherwise only --lan-access / --access-source networks retain direct access"
         ),
     )
-    parser.add_argument("--webhook-builds", dest="enable_webhook_builds",
-                       action=argparse.BooleanOptionalAction if not for_remote else "store_true", 
-                       default=None if not for_remote else False,
-                       help="Accept signed GitHub push webhooks into the managed build worker; requires --build-server")
+
+
+def _add_webhook_arguments(parser: argparse.ArgumentParser, *, for_remote: bool) -> None:
+    """Builds started by signed GitHub webhooks."""
+    _add_toggle(
+        parser, "--webhook-builds", for_remote=for_remote, dest="enable_webhook_builds",
+        help="Accept signed GitHub push webhooks into the managed build worker; requires --build-server",
+    )
     parser.add_argument("--webhook-repository", dest="webhook_repositories", action="append", metavar="OWNER/REPO",
                         help="Repository allowed to submit signed webhook builds; repeat as needed")
     parser.add_argument("--webhook-branch", dest="webhook_branches", action="append", metavar="BRANCH",
@@ -1415,9 +1472,13 @@ def add_setup_arguments(
                         help="Set or rotate the webhook signing secret; transient, or generated on the builder when omitted")
     parser.add_argument("--webhook-github-token", metavar="TOKEN",
                         help="Read-only GitHub token for private webhook repositories; retained only by the builder's source broker")
+
+
+def _add_github_runner_arguments(parser: argparse.ArgumentParser, *, for_remote: bool) -> None:
+    """Self-hosted GitHub Actions runner."""
     parser.add_argument("--github-runner", dest="enable_github_runner", action=argparse.BooleanOptionalAction,
                         default=None, help="Add a GitHub Actions runner with shared host build capacity")
-    
+
     runner_scope = parser.add_mutually_exclusive_group()
     runner_scope.add_argument("--ci-repository", action="append", metavar="OWNER/REPO",
                        help="Private github.com repository; repeat for multiple repositories sharing one job slot")
@@ -1440,6 +1501,9 @@ def add_setup_arguments(
         runner_auth.add_argument("--ci-register-with-gh", action="store_true",
                                  help="Request a runner registration token using the controller's GitHub CLI login")
 
+
+def _add_build_arguments(parser: argparse.ArgumentParser, *, for_remote: bool) -> None:
+    """Managed build host and build target roles."""
     parser.add_argument("--build-server", dest="is_build_server",
                        action=argparse.BooleanOptionalAction if not for_remote else "store_true",
                        default=None,
@@ -1513,11 +1577,14 @@ def add_setup_arguments(
             action="store_true",
             help="Remove managed typed target authority while preserving applications and their data",
         )
-    
-    parser.add_argument("--samba", dest="enable_samba", 
-                       action=argparse.BooleanOptionalAction if not for_remote else "store_true", 
-                       default=None if not for_remote else False,
-                       help="Install and configure Samba for SMB file sharing")
+
+
+def _add_samba_arguments(parser: argparse.ArgumentParser, *, for_remote: bool) -> None:
+    """Samba shares and SMB mounts."""
+    _add_toggle(
+        parser, "--samba", for_remote=for_remote, dest="enable_samba",
+        help="Install and configure Samba for SMB file sharing",
+    )
     samba_source_group = parser.add_mutually_exclusive_group()
     samba_source_group.add_argument(
         "--samba-source",
@@ -1572,12 +1639,12 @@ def add_setup_arguments(
                             "arguments. Use basaltw credentials set with a service and "
                             "destination for hidden entry. Repeat as needed"
                         ))
-    
-    parser.add_argument("--smbclient", dest="enable_smbclient", 
-                       action=argparse.BooleanOptionalAction if not for_remote else "store_true", 
-                       default=None if not for_remote else False,
-                       help="Install SMB/CIFS client packages for connecting to network shares (default: enabled for pc_dev)")
-    
+
+    _add_toggle(
+        parser, "--smbclient", for_remote=for_remote, dest="enable_smbclient",
+        help="Install SMB/CIFS client packages for connecting to network shares (default: enabled for pc_dev)",
+    )
+
     parser.add_argument(
         "--mount-smb",
         dest="smb_mounts",
@@ -1593,12 +1660,15 @@ def add_setup_arguments(
         ),
     )
 
+
+def _add_syncthing_arguments(parser: argparse.ArgumentParser, *, for_remote: bool) -> None:
+    """Managed Syncthing endpoint."""
     syncthing_group = parser.add_mutually_exclusive_group()
     syncthing_group.add_argument(
         "--syncthing",
         dest="enable_syncthing",
         action="store_true",
-        default=None if not for_remote else False,
+        default=False if for_remote else None,
         help=(
             "Install a managed Syncthing endpoint with an authenticated HTTPS "
             "admin UI"
@@ -1633,8 +1703,11 @@ def add_setup_arguments(
             "(default: /srv/syncthing)"
         ),
     )
-    
-    parser.add_argument("--sync", dest="sync_specs", 
+
+
+def _add_storage_job_arguments(parser: argparse.ArgumentParser) -> None:
+    """Scheduled sync, backup and scrub jobs."""
+    parser.add_argument("--sync", dest="sync_specs",
                        action="append", nargs=3, metavar=("SOURCE", "DESTINATION", "INTERVAL"),
                        help="Configure directory synchronization: source_path, destination_path, interval (hourly|daily|weekly|biweekly|monthly|bimonthly). Uses rsync with systemd timer (can be used multiple times)")
 
@@ -1649,11 +1722,14 @@ def add_setup_arguments(
             "rsync storage service; repeat as needed"
         ),
     )
-    
+
     parser.add_argument("--scrub", dest="scrub_specs",
                        action="append", nargs=4, metavar=("DIRECTORY", "DATABASE_PATH", "REDUNDANCY", "FREQUENCY"),
                        help="Configure data integrity checking: /path/to/directory, relative/or/absolute/path/to/.pardatabase, redundancy%%, frequency (hourly|daily|weekly|biweekly|monthly|bimonthly). Uses par2 with systemd timer (can be used multiple times)")
-    
+
+
+def _add_notification_arguments(parser: argparse.ArgumentParser) -> None:
+    """Notification targets and delivery policy."""
     parser.add_argument("--notify", dest="notify_specs",
                        action="append", nargs=2, metavar=("TYPE", "TARGET"),
                        help=("Repeat for each webhook URL or mailbox address. Use --notify webhook - for hidden entry. "
@@ -1685,7 +1761,10 @@ def add_setup_arguments(
         metavar="PATH",
         help="Enable webhook HTTPS verification with an additional sender-local PEM CA bundle; use an empty value to clear",
     )
-    
+
+
+def _add_service_arguments(parser: argparse.ArgumentParser) -> None:
+    """Antistatic, Gogs and HomeBox services."""
     parser.add_argument("--antistatic-server", dest="antistatic_server",
                         metavar="[DOMAIN][:PORT]",
                         help="Deploy the antistatic lobby server behind nginx. "
@@ -1738,7 +1817,7 @@ def add_setup_arguments(
             "repeat as needed"
         ),
     )
-    
+
     homebox_group = parser.add_mutually_exclusive_group()
     homebox_group.add_argument("--homebox", nargs="+", metavar="HOMEBOX",
                               help="Install native HomeBox: DOMAIN[:PORT] [DATA_PATH]; hostname requires --ssl, :PORT is loopback-only")
@@ -1749,10 +1828,13 @@ def add_setup_arguments(
     parser.add_argument("--homebox-admin", metavar="EMAIL", help="Initial HomeBox account email (default: admin@homebox.local); password generated on target")
     parser.add_argument("--homebox-port", type=int, metavar="PORT", help="Loopback backend port for hostname-based HomeBox (default: 7745)")
 
+
+def _add_restart_arguments(parser: argparse.ArgumentParser, *, for_remote: bool) -> None:
+    """Automatic restarts after updates."""
     restart_group = parser.add_mutually_exclusive_group()
     restart_group.add_argument("--auto-restart", dest="auto_restart",
                                action="store_true",
-                               default=None if not for_remote else False,
+                               default=False if for_remote else None,
                                help="Allow automatic restarts after updates when no users are active.")
     restart_group.add_argument("--no-auto-restart", dest="auto_restart",
                                action="store_false",
@@ -1769,7 +1851,57 @@ def add_setup_arguments(
                         type=int,
                         default=None,
                         help="Minutes of warning before an automatic restart starts.")
-    
+
+
+def add_setup_arguments(
+    parser: argparse.ArgumentParser,
+    for_remote: bool = False,
+    allow_steps: bool = False,
+    include_system_type: bool = False,
+    include_host: bool = True,
+) -> None:
+    """Add the shared setup/patch argument surface to an argparse parser."""
+
+    from lib.headscale_config import add_headscale_arguments
+
+    add_headscale_arguments(parser, for_remote=for_remote)
+    if not for_remote:
+        _add_target_arguments(parser, include_system_type=include_system_type, include_host=include_host)
+    _add_account_arguments(parser, for_remote=for_remote)
+    _add_network_arguments(parser)
+    _add_machine_arguments(parser)
+    _add_access_arguments(parser)
+    _add_storage_arguments(parser, for_remote=for_remote)
+    _add_swap_arguments(parser)
+    _add_label_arguments(parser, for_remote=for_remote)
+    if not for_remote:
+        _add_provisioning_arguments(parser)
+    if for_remote:
+        _add_remote_identity_arguments(parser)
+    if allow_steps or for_remote:
+        parser.add_argument("--steps", dest="custom_steps",
+                           help="Space-separated list of steps to run (e.g., 'install_node install_python')")
+    _add_desktop_arguments(parser, for_remote=for_remote)
+    _add_package_arguments(parser, for_remote=for_remote)
+    _add_software_arguments(parser, for_remote=for_remote)
+    _add_publishing_arguments(parser)
+    _add_agent_tool_arguments(parser, for_remote=for_remote)
+    _add_web_interface_arguments(parser, for_remote=for_remote)
+    _add_panel_arguments(parser, for_remote=for_remote)
+    _add_kiosk_arguments(parser)
+    _add_git_arguments(parser, for_remote=for_remote)
+    _add_agent_auth_arguments(parser, for_remote=for_remote)
+    _add_repository_arguments(parser, for_remote=for_remote)
+    _add_deployment_arguments(parser, for_remote=for_remote)
+    _add_webhook_arguments(parser, for_remote=for_remote)
+    _add_github_runner_arguments(parser, for_remote=for_remote)
+    _add_build_arguments(parser, for_remote=for_remote)
+    _add_samba_arguments(parser, for_remote=for_remote)
+    _add_syncthing_arguments(parser, for_remote=for_remote)
+    _add_storage_job_arguments(parser)
+    _add_notification_arguments(parser)
+    _add_service_arguments(parser)
+    _add_restart_arguments(parser, for_remote=for_remote)
     parser.add_argument("--dry-run", action="store_true",
                        help="Show what would be done without executing commands")
 
