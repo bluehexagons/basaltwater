@@ -33,7 +33,7 @@ import secrets
 import shlex
 import time
 from dataclasses import dataclass
-from typing import Optional, cast
+from typing import Any, Optional, cast
 
 from lib.cloud_images import (
     CloudImage,
@@ -809,63 +809,44 @@ def _list_existing_vms(
     return existing
 
 
-def _reconcile_existing_vm(
-    node_ip: str,
-    target_ip: str,
-    desired_name: Optional[str],
-    user: str,
-    ssh_opts: StrList,
-    *,
-    desired_cores: Optional[int] = None,
-    desired_memory_mib: Optional[int] = None,
-    desired_balloon_min_mib: Optional[int] = None,
-    desired_balloon_shares: Optional[int] = None,
-    desired_cpu_type: Optional[str] = None,
-    desired_disk_hardware: Optional[dict[str, VMDiskHardware]] = None,
-    desired_storage_layout: Optional[dict[str, VMDataDisk]] = None,
-    desired_bridge: Optional[str] = None,
-    lifecycle_config: Optional[SetupConfig] = None,
-    require_existing: bool = False,
-    require_existing_name: bool = False,
-    saved_existing_name: str | None = None,
-    start_existing: bool = False,
-    allow_managed_data_disks: bool = False,
-    attach_missing_data_disks: Optional[set[str]] = None,
-    allow_memory_overcommit: bool = False,
-    dry_run: bool = False,
-) -> int | None:
-    """Reuse the VM at ``target_ip`` and reconcile safe provider settings.
+def _command_error(result: Any) -> str:
+    """Return what a failed Proxmox command printed."""
 
-    A desired name owned by another VM is rejected before provisioning so a
-    typo or copied setup command cannot create ambiguous duplicate names.
-    """
+    return (result.stderr or result.stdout or "").strip() or "unknown error"
 
-    if dry_run:
-        return None
-    if desired_cores is not None and desired_cores < 1:
-        raise ProvisionError("VM cores must be at least 1")
-    if (desired_memory_mib is None) != (desired_balloon_min_mib is None):
-        raise ProvisionError(
-            "VM memory reconciliation requires both a maximum and balloon minimum"
-        )
-    if (
-        desired_memory_mib is not None
-        and desired_balloon_min_mib is not None
-        and (
-            desired_memory_mib < 1
-            or desired_balloon_min_mib < 0
-            or desired_balloon_min_mib > desired_memory_mib
-        )
-    ):
-        raise ProvisionError("Invalid VM memory reconciliation values")
-    if desired_balloon_shares is not None and not (
-        1 <= desired_balloon_shares <= 50000
-    ):
-        raise ProvisionError("VM balloon shares must be between 1 and 50000")
-    if desired_cpu_type is not None:
-        desired_cpu_type = _validate_cpu_type(desired_cpu_type)
-    if desired_disk_hardware is not None:
-        for name, hardware in desired_disk_hardware.items():
+
+@dataclass(frozen=True)
+class _DesiredVM:
+    """Provider settings an existing VM should have. None leaves a setting as it is."""
+
+    name: Optional[str] = None
+    cores: Optional[int] = None
+    memory_mib: Optional[int] = None
+    balloon_min_mib: Optional[int] = None
+    balloon_shares: Optional[int] = None
+    cpu_type: Optional[str] = None
+    disk_hardware: Optional[dict[str, VMDiskHardware]] = None
+    storage_layout: Optional[dict[str, VMDataDisk]] = None
+    bridge: Optional[str] = None
+
+    def validate(self, attachments: set[str]) -> None:
+        """Reject incomplete or impossible settings before reading the node."""
+
+        if self.cores is not None and self.cores < 1:
+            raise ProvisionError("VM cores must be at least 1")
+        if (self.memory_mib is None) != (self.balloon_min_mib is None):
+            raise ProvisionError(
+                "VM memory reconciliation requires both a maximum and balloon minimum"
+            )
+        if (
+            self.memory_mib is not None
+            and self.balloon_min_mib is not None
+            and not (self.memory_mib >= 1 and 0 <= self.balloon_min_mib <= self.memory_mib)
+        ):
+            raise ProvisionError("Invalid VM memory reconciliation values")
+        if self.balloon_shares is not None and not 1 <= self.balloon_shares <= 50000:
+            raise ProvisionError("VM balloon shares must be between 1 and 50000")
+        for name, hardware in (self.disk_hardware or {}).items():
             if (
                 not isinstance(hardware, VMDiskHardware)
                 or hardware.name != name
@@ -874,19 +855,152 @@ def _reconcile_existing_vm(
                 or not isinstance(hardware.backup, bool)
             ):
                 raise ProvisionError("Invalid per-device VM disk hardware settings")
-    authorized_attachments = set(attach_missing_data_disks or set())
-    if "root" in authorized_attachments:
-        raise ProvisionError("The existing VM root disk cannot be created additively")
-    if authorized_attachments and (
-        desired_disk_hardware is None
-        or desired_storage_layout is None
-        or not authorized_attachments.issubset(desired_disk_hardware)
-        or not authorized_attachments.issubset(desired_storage_layout)
-    ):
-        raise ProvisionError(
-            "Additive VM disks require complete storage and hardware declarations"
+        if "root" in attachments:
+            raise ProvisionError("The existing VM root disk cannot be created additively")
+        if attachments and not (
+            attachments <= set(self.disk_hardware or {})
+            and attachments <= set(self.storage_layout or {})
+        ):
+            raise ProvisionError(
+                "Additive VM disks require complete storage and hardware declarations"
+            )
+
+
+@dataclass(frozen=True)
+class _DiskChange:
+    """A managed disk whose device options differ from the requested ones."""
+
+    name: str
+    device: str
+    value: str
+    hardware: VMDiskHardware
+
+    @property
+    def options(self) -> dict[str, bool]:
+        return {
+            "discard": self.hardware.discard,
+            "ssd": self.hardware.ssd,
+            "backup": self.hardware.backup,
+        }
+
+    @property
+    def changes_model(self) -> bool:
+        """Return whether the guest sees the change only after a restart."""
+
+        return (
+            (_disk_option(self.value, "discard") == "on") != self.hardware.discard
+            or (_disk_option(self.value, "ssd") == "1") != self.hardware.ssd
+            or _disk_option(self.value, "iothread") != "1"
         )
-    existing = _list_existing_vms(node_ip, user, ssh_opts)
+
+    def describe(self) -> str:
+        return (
+            f"{self.name} (discard={'on' if self.hardware.discard else 'off'}, "
+            f"SSD={'on' if self.hardware.ssd else 'off'}, "
+            f"backup={'on' if self.hardware.backup else 'off'})"
+        )
+
+
+@dataclass(frozen=True)
+class _VMChanges:
+    """The settings that differ between a VM and its declaration."""
+
+    name: bool
+    cores: bool
+    memory: bool
+    shares: bool
+    cpu: bool
+    disks: tuple[_DiskChange, ...]
+
+    @classmethod
+    def between(
+        cls, vm: _ExistingVM, desired: _DesiredVM, managed_disks: dict[str, tuple[str, str]],
+    ) -> _VMChanges:
+        hardware = desired.disk_hardware or {}
+        return cls(
+            name=bool(desired.name and vm.name.lower() != desired.name.lower()),
+            cores=desired.cores is not None and vm.cores != desired.cores,
+            memory=_memory_differs(vm, desired),
+            shares=(
+                desired.balloon_shares is not None
+                and (vm.balloon_shares or 1000) != desired.balloon_shares
+            ),
+            cpu=desired.cpu_type is not None and vm.cpu_type != desired.cpu_type,
+            disks=tuple(
+                _DiskChange(name, device, value, hardware[name])
+                for name, (device, value) in managed_disks.items()
+                if name in hardware
+                and not _disk_hardware_matches(
+                    value,
+                    discard=hardware[name].discard,
+                    ssd=hardware[name].ssd,
+                    backup=hardware[name].backup,
+                )
+            ),
+        )
+
+    def set_options(self, desired: _DesiredVM) -> list[str]:
+        """Return the ``qm set`` options that apply everything except disks."""
+
+        options: list[str] = []
+        if self.name:
+            options += ["--name", shlex.quote(cast(str, desired.name))]
+        if self.cores:
+            options += ["--cores", str(desired.cores)]
+        if self.memory:
+            options += [
+                "--memory", str(desired.memory_mib),
+                "--balloon", str(desired.balloon_min_mib),
+            ]
+        if self.shares:
+            options += ["--shares", str(desired.balloon_shares)]
+        if self.cpu:
+            options += ["--cpu", shlex.quote(cast(str, desired.cpu_type))]
+        return options
+
+    def applied_to(self, observed: _ExistingVM, desired: _DesiredVM) -> bool:
+        """Return whether Proxmox kept every requested change."""
+
+        remaining = _VMChanges.between(observed, desired, {})
+        observed_disks = dict(observed.scsi_disks)
+        return not (
+            (self.name and remaining.name)
+            or (self.cores and remaining.cores)
+            or (self.memory and remaining.memory)
+            or (self.shares and remaining.shares)
+            or (self.cpu and remaining.cpu)
+        ) and all(
+            change.device in observed_disks
+            and _disk_hardware_update_verified(
+                change.value, observed_disks[change.device], **change.options,
+            )
+            for change in self.disks
+        )
+
+
+def _memory_differs(vm: _ExistingVM, desired: _DesiredVM) -> bool:
+    return desired.memory_mib is not None and (
+        vm.memory_mib != desired.memory_mib
+        or vm.balloon_min_mib != desired.balloon_min_mib
+    )
+
+
+def _match_existing_vm(
+    existing: list[_ExistingVM],
+    node_ip: str,
+    target_ip: str,
+    desired_name: Optional[str],
+    *,
+    require_existing: bool,
+    require_existing_name: bool,
+    saved_existing_name: str | None,
+) -> _ExistingVM | None:
+    """Return the one VM at ``target_ip``, or None when the address is unused.
+
+    A desired name owned by another VM is rejected before provisioning so a
+    typo or copied setup command cannot create ambiguous duplicate names.
+    """
+
     ip_matches = [vm for vm in existing if target_ip in vm.ipv4_addresses]
     if len(ip_matches) > 1:
         ids = ", ".join(str(vm.vmid) for vm in ip_matches)
@@ -939,456 +1053,411 @@ def _reconcile_existing_vm(
             f"VM {matched.vmid} at {target_ip} is named '{matched.name}', "
             f"expected saved name '{desired_name}'"
         )
+    return matched
 
+
+def _verify_existing_hardware(
+    vm: _ExistingVM, desired: _DesiredVM, attachments: set[str], *, allow_managed_data_disks: bool,
+) -> dict[str, tuple[str, str]]:
+    """Check the VM's disks and bridge, and return its managed disks by name."""
+
+    hardware, layout = desired.disk_hardware, desired.storage_layout
     if (
-        desired_disk_hardware is not None
-        and any(name != "root" for name in desired_disk_hardware)
+        hardware is not None
+        and any(name != "root" for name in hardware)
         and not allow_managed_data_disks
     ):
         raise ProvisionError(
             "named VM data disks, caches, and swap disks are provisioning-only; "
             "refusing to adopt disks on an existing unsaved VM"
         )
-
     managed_disks = (
-        _existing_managed_disks(
-            matched,
-            desired_disk_hardware,
-            allow_missing=authorized_attachments,
-        )
-        if desired_disk_hardware is not None
+        _existing_managed_disks(vm, hardware, allow_missing=attachments)
+        if hardware is not None
         else {}
     )
-    if desired_storage_layout is not None:
-        if (
-            desired_disk_hardware is None
-            or set(desired_storage_layout) != set(desired_disk_hardware)
-        ):
-            raise ProvisionError(
-                "VM storage verification requires every declared disk"
-            )
+    if layout is not None:
+        if hardware is None or set(layout) != set(hardware):
+            raise ProvisionError("VM storage verification requires every declared disk")
         _verify_existing_storage_layout(
-            matched,
-            managed_disks,
-            {
-                name: desired_storage_layout[name]
-                for name in managed_disks
-            },
+            vm, managed_disks, {name: layout[name] for name in managed_disks},
         )
-    if desired_bridge is not None:
-        _verify_existing_bridge(matched, desired_bridge)
+    if desired.bridge is not None:
+        _verify_existing_bridge(vm, desired.bridge)
+    return managed_disks
 
-    status = _ssh_run(
-        node_ip, user, ssh_opts, f"qm status {matched.vmid}", dry_run=False
-    )
+
+def _required_power_action(
+    vm: _ExistingVM,
+    node_ip: str,
+    target_ip: str,
+    user: str,
+    ssh_opts: StrList,
+    *,
+    start_existing: bool,
+) -> str | None:
+    """Return ``start`` or ``resume`` if the VM needs it, or None if it is reachable."""
+
+    status = _ssh_run(node_ip, user, ssh_opts, f"qm status {vm.vmid}", dry_run=False)
     if status.returncode != 0:
-        detail = (status.stderr or status.stdout or "").strip() or "unknown error"
         raise ProvisionError(
-            f"Could not verify VM {matched.vmid} on {node_ip}: {detail}"
+            f"Could not verify VM {vm.vmid} on {node_ip}: {_command_error(status)}"
         )
     status_text = (status.stdout or "").strip()
-    start_after_reconcile = False
-    resume_after_reconcile = False
     if status_text == "status: stopped" and start_existing:
-        start_after_reconcile = True
-    elif status_text == "status: paused" and start_existing:
-        resume_after_reconcile = True
-    elif status_text == "status: running":
-        probe = _ssh_run(
-            node_ip,
-            user,
-            ssh_opts,
-            f"timeout 3 bash -c '</dev/tcp/{shlex.quote(target_ip)}/22' && echo READY",
-            dry_run=False,
-        )
-        if (
-            probe.returncode != 0 or "READY" not in (probe.stdout or "")
-        ) and not _guest_ssh_reachable_from_controller(target_ip):
-            if start_existing:
-                _wait_for_guest_ssh(
-                    target_ip, node_ip, user, ssh_opts,
-                    timeout=300, dry_run=False, label="VM",
-                )
-            else:
-                raise ProvisionError(
-                    f"VM {matched.vmid} is configured with IP {target_ip} but is not "
-                    "reachable on SSH; repair it before retrying provisioning"
-                )
-    else:
+        return "start"
+    if status_text == "status: paused" and start_existing:
+        return "resume"
+    if status_text != "status: running":
         raise ProvisionError(
-            f"VM {matched.vmid} is not reachable because it is not running; "
+            f"VM {vm.vmid} is not reachable because it is not running; "
             "start or repair it before retrying provisioning"
         )
 
-    missing_attachments = [
-        name
-        for name in (desired_storage_layout or {})
-        if name not in managed_disks
-    ]
-    memory_changed = bool(
-        desired_memory_mib is not None
-        and desired_balloon_min_mib is not None
-        and (
-            matched.memory_mib != desired_memory_mib
-            or matched.balloon_min_mib != desired_balloon_min_mib
-        )
+    probe = _ssh_run(
+        node_ip,
+        user,
+        ssh_opts,
+        f"timeout 3 bash -c '</dev/tcp/{shlex.quote(target_ip)}/22' && echo READY",
+        dry_run=False,
     )
-    if memory_changed or start_after_reconcile:
-        if start_after_reconcile:
-            # A stopped destination is absent from the running-guest budget,
-            # even when its saved hardware declaration has not changed.
-            inspected = _ssh_run(
-                node_ip, user, ssh_opts, f"qm config {matched.vmid}", dry_run=False,
-            )
-            if inspected.returncode != 0:
-                detail = (inspected.stderr or inspected.stdout or "").strip() or "unknown error"
-                raise ProvisionError(
-                    f"Could not inspect memory before starting VM {matched.vmid}: {detail}"
-                )
-            try:
-                allocation = parse_guest_memory_config(
-                    inspected.stdout or "", guest_type="qemu", vmid=matched.vmid,
-                )
-            except ValueError as exc:
-                raise ProvisionError(
-                    f"Could not inspect memory before starting VM {matched.vmid}: {exc}"
-                ) from exc
-            maximum_mib = (
-                desired_memory_mib
-                if desired_memory_mib is not None
-                else allocation.maximum_mib
-            )
-            minimum_mib = (
-                desired_balloon_min_mib
-                if desired_balloon_min_mib is not None
-                else allocation.minimum_mib
-            )
-        else:
-            assert desired_memory_mib is not None
-            assert desired_balloon_min_mib is not None
-            maximum_mib = desired_memory_mib
-            minimum_mib = desired_balloon_min_mib
-        memory_floor_safe = _report_memory_capacity(
-            node_ip=node_ip,
-            user=user,
-            ssh_opts=ssh_opts,
-            proposed_minimum_mib=minimum_mib,
-            proposed_maximum_mib=maximum_mib,
-            replacing_vmid=matched.vmid,
-        )
-        _enforce_memory_floor(memory_floor_safe, allow_memory_overcommit)
-
-    attached_disks: list[tuple[str, str]] = []
-    if missing_attachments:
-        assert desired_storage_layout is not None
-        assert desired_disk_hardware is not None
-        used_devices = {device for device, _value in matched.scsi_disks}
-        available_devices = [
-            f"scsi{index}"
-            for index in range(1, 31)
-            if f"scsi{index}" not in used_devices
-        ]
-        if len(available_devices) < len(missing_attachments):
+    reachable = probe.returncode == 0 and "READY" in (probe.stdout or "")
+    if not reachable and not _guest_ssh_reachable_from_controller(target_ip):
+        if not start_existing:
             raise ProvisionError(
-                f"VM {matched.vmid} has only {len(available_devices)} free "
-                f"SCSI slot(s) for {len(missing_attachments)} requested disks: "
-                + ", ".join(missing_attachments)
-            )
-        _preflight_data_disk_capacity(
-            [desired_storage_layout[name] for name in missing_attachments],
-            node_ip,
-            user,
-            ssh_opts,
-        )
-        for logical_name, available_device in zip(
-            missing_attachments,
-            available_devices,
-        ):
-            disk = desired_storage_layout[logical_name]
-            hardware = desired_disk_hardware[logical_name]
-            disk_value = _disk_hardware_value(
-                f"{disk.pool}:{_parse_disk_size_gib(disk.size)}",
-                discard=hardware.discard,
-                ssd=hardware.ssd,
-                backup=hardware.backup,
-                serial=disk.serial,
-            )
-            attach = _ssh_run(
-                node_ip,
-                user,
-                ssh_opts,
-                f"qm set {matched.vmid} --{available_device} "
-                f"{shlex.quote(disk_value)}",
-                dry_run=False,
-            )
-            if attach.returncode != 0:
-                detail = (attach.stderr or attach.stdout or "").strip()
-                raise ProvisionError(
-                    f"Could not attach VM data disk '{logical_name}' at "
-                    f"{available_device}: {detail or 'unknown error'}"
-                )
-            attached_disks.append((logical_name, available_device))
-
-        verify_attachments = _ssh_run(
-            node_ip,
-            user,
-            ssh_opts,
-            f"qm config {matched.vmid}",
-            dry_run=False,
-        )
-        if verify_attachments.returncode != 0:
-            detail = (
-                verify_attachments.stderr or verify_attachments.stdout or ""
-            ).strip()
-            raise ProvisionError(
-                f"Could not verify attached disks on VM {matched.vmid}: "
-                f"{detail or 'unknown error'}"
-            )
-        matched = _parse_existing_vm(
-            matched.vmid,
-            verify_attachments.stdout or "",
-        )
-        managed_disks = _existing_managed_disks(
-            matched,
-            desired_disk_hardware,
-        )
-        _verify_existing_storage_layout(
-            matched,
-            managed_disks,
-            desired_storage_layout,
-        )
-
-    name_changed = bool(
-        desired_name and matched.name.lower() != desired_name.lower()
-    )
-    cores_changed = bool(
-        desired_cores is not None and matched.cores != desired_cores
-    )
-    shares_changed = bool(
-        desired_balloon_shares is not None
-        and (matched.balloon_shares or 1000) != desired_balloon_shares
-    )
-    cpu_changed = bool(
-        desired_cpu_type is not None and matched.cpu_type != desired_cpu_type
-    )
-    disk_changes = [
-        (logical_name, device, value, desired_disk_hardware[logical_name])
-        for logical_name, (device, value) in managed_disks.items()
-        if desired_disk_hardware is not None
-        and not _disk_hardware_matches(
-            value,
-            discard=desired_disk_hardware[logical_name].discard,
-            ssd=desired_disk_hardware[logical_name].ssd,
-            backup=desired_disk_hardware[logical_name].backup,
-        )
-    ]
-    set_options: list[str] = []
-    if name_changed:
-        set_options.extend(["--name", shlex.quote(cast(str, desired_name))])
-    if cores_changed:
-        set_options.extend(["--cores", str(desired_cores)])
-    if memory_changed:
-        set_options.extend(
-            [
-                "--memory",
-                str(desired_memory_mib),
-                "--balloon",
-                str(desired_balloon_min_mib),
-            ]
-        )
-    if shares_changed:
-        set_options.extend(["--shares", str(desired_balloon_shares)])
-    if cpu_changed:
-        set_options.extend(["--cpu", shlex.quote(cast(str, desired_cpu_type))])
-
-    if set_options:
-        update = _ssh_run(
-            node_ip,
-            user,
-            ssh_opts,
-            f"qm set {matched.vmid} {' '.join(set_options)}",
-            dry_run=False,
-        )
-        if update.returncode != 0:
-            detail = (update.stderr or update.stdout or "").strip() or "unknown error"
-            raise ProvisionError(
-                f"Failed to reconcile VM {matched.vmid} provider settings: {detail}"
-            )
-
-    for _logical_name, disk_name, disk_value, hardware in disk_changes:
-        updated_value = _disk_hardware_value(
-            disk_value,
-            discard=hardware.discard,
-            ssd=hardware.ssd,
-            backup=hardware.backup,
-        )
-        update = _ssh_run(
-            node_ip,
-            user,
-            ssh_opts,
-            f"qm set {matched.vmid} --{disk_name} {shlex.quote(updated_value)}",
-            dry_run=False,
-        )
-        if update.returncode != 0:
-            detail = (update.stderr or update.stdout or "").strip() or "unknown error"
-            raise ProvisionError(
-                f"Failed to reconcile VM {matched.vmid} disk {disk_name}: {detail}"
-            )
-
-    if set_options or disk_changes:
-        verify = _ssh_run(
-            node_ip,
-            user,
-            ssh_opts,
-            f"qm config {matched.vmid}",
-            dry_run=False,
-        )
-        observed = _parse_existing_vm(matched.vmid, verify.stdout or "")
-        name_verified = (
-            not name_changed
-            or observed.name.lower() == cast(str, desired_name).lower()
-        )
-        cores_verified = not cores_changed or observed.cores == desired_cores
-        memory_verified = not memory_changed or (
-            observed.memory_mib == desired_memory_mib
-            and observed.balloon_min_mib == desired_balloon_min_mib
-        )
-        shares_verified = not shares_changed or (
-            (observed.balloon_shares or 1000) == desired_balloon_shares
-        )
-        cpu_verified = not cpu_changed or observed.cpu_type == desired_cpu_type
-        observed_disks = dict(observed.scsi_disks)
-        disks_verified = not disk_changes or all(
-            disk_name in observed_disks
-            and _disk_hardware_update_verified(
-                _disk_value,
-                observed_disks[disk_name],
-                discard=hardware.discard,
-                ssd=hardware.ssd,
-                backup=hardware.backup,
-            )
-            for _logical_name, disk_name, _disk_value, hardware in disk_changes
-        )
-        if (
-            verify.returncode != 0
-            or not name_verified
-            or not cores_verified
-            or not memory_verified
-            or not shares_verified
-            or not cpu_verified
-            or not disks_verified
-        ):
-            raise ProvisionError(
-                f"Proxmox did not preserve the requested provider settings "
-                f"for VM {matched.vmid}"
-            )
-
-    if start_after_reconcile or resume_after_reconcile:
-        action = "start" if start_after_reconcile else "resume"
-        started = _ssh_run(
-            node_ip,
-            user,
-            ssh_opts,
-            f"qm {action} {matched.vmid}",
-            dry_run=False,
-        )
-        if started.returncode != 0:
-            detail = (started.stderr or started.stdout or "").strip() or "unknown error"
-            raise ProvisionError(
-                f"Failed to {action} VM {matched.vmid} on {node_ip}: {detail}"
+                f"VM {vm.vmid} is configured with IP {target_ip} but is not "
+                "reachable on SSH; repair it before retrying provisioning"
             )
         _wait_for_guest_ssh(
-            target_ip,
-            node_ip,
-            user,
-            ssh_opts,
-            timeout=300,
-            dry_run=False,
-            label="VM",
+            target_ip, node_ip, user, ssh_opts, timeout=300, dry_run=False, label="VM",
         )
-        verb = "Started" if start_after_reconcile else "Resumed"
-        print(f"  ✓ {verb} VM {matched.vmid} on {node_ip}")
+    return None
 
-    if name_changed:
-        print(
-            f"  ✓ Renamed existing VM {matched.vmid} from "
-            f"'{matched.name or '<unnamed>'}' to '{desired_name}'"
+
+def _admit_memory(
+    vm: _ExistingVM,
+    desired: _DesiredVM,
+    node_ip: str,
+    user: str,
+    ssh_opts: StrList,
+    *,
+    starting: bool,
+    allow_memory_overcommit: bool,
+) -> None:
+    """Refuse a memory change or start that the host's budget cannot hold."""
+
+    maximum_mib, minimum_mib = desired.memory_mib, desired.balloon_min_mib
+    if starting:
+        # A stopped destination is absent from the running-guest budget,
+        # even when its saved hardware declaration has not changed.
+        inspected = _ssh_run(node_ip, user, ssh_opts, f"qm config {vm.vmid}", dry_run=False)
+        if inspected.returncode != 0:
+            raise ProvisionError(
+                f"Could not inspect memory before starting VM {vm.vmid}: "
+                f"{_command_error(inspected)}"
+            )
+        try:
+            allocation = parse_guest_memory_config(
+                inspected.stdout or "", guest_type="qemu", vmid=vm.vmid,
+            )
+        except ValueError as exc:
+            raise ProvisionError(
+                f"Could not inspect memory before starting VM {vm.vmid}: {exc}"
+            ) from exc
+        if maximum_mib is None:
+            maximum_mib = allocation.maximum_mib
+        if minimum_mib is None:
+            minimum_mib = allocation.minimum_mib
+    assert maximum_mib is not None
+    assert minimum_mib is not None
+    memory_floor_safe = _report_memory_capacity(
+        node_ip=node_ip,
+        user=user,
+        ssh_opts=ssh_opts,
+        proposed_minimum_mib=minimum_mib,
+        proposed_maximum_mib=maximum_mib,
+        replacing_vmid=vm.vmid,
+    )
+    _enforce_memory_floor(memory_floor_safe, allow_memory_overcommit)
+
+
+def _attach_missing_disks(
+    vm: _ExistingVM,
+    desired: _DesiredVM,
+    missing: list[str],
+    node_ip: str,
+    user: str,
+    ssh_opts: StrList,
+) -> tuple[_ExistingVM, dict[str, tuple[str, str]], list[str]]:
+    """Create the missing data disks, then return the VM as Proxmox now reports it."""
+
+    layout, hardware = desired.storage_layout, desired.disk_hardware
+    assert layout is not None
+    assert hardware is not None
+    used_devices = {device for device, _value in vm.scsi_disks}
+    available_devices = [
+        f"scsi{index}"
+        for index in range(1, 31)
+        if f"scsi{index}" not in used_devices
+    ]
+    if len(available_devices) < len(missing):
+        raise ProvisionError(
+            f"VM {vm.vmid} has only {len(available_devices)} free "
+            f"SCSI slot(s) for {len(missing)} requested disks: "
+            + ", ".join(missing)
         )
-    if cores_changed:
-        print(
-            f"  ✓ Reconfigured existing VM {matched.vmid} from "
-            f"{matched.cores or 'an unspecified number of'} to {desired_cores} cores"
+    _preflight_data_disk_capacity([layout[name] for name in missing], node_ip, user, ssh_opts)
+
+    attached: list[str] = []
+    for name, device in zip(missing, available_devices):
+        disk = layout[name]
+        disk_value = _disk_hardware_value(
+            f"{disk.pool}:{_parse_disk_size_gib(disk.size)}",
+            discard=hardware[name].discard,
+            ssd=hardware[name].ssd,
+            backup=hardware[name].backup,
+            serial=disk.serial,
         )
-        if not start_after_reconcile:
+        attach = _ssh_run(
+            node_ip, user, ssh_opts,
+            f"qm set {vm.vmid} --{device} {shlex.quote(disk_value)}",
+            dry_run=False,
+        )
+        if attach.returncode != 0:
+            raise ProvisionError(
+                f"Could not attach VM data disk '{name}' at "
+                f"{device}: {_command_error(attach)}"
+            )
+        attached.append(f"{name} ({device})")
+
+    verify = _ssh_run(node_ip, user, ssh_opts, f"qm config {vm.vmid}", dry_run=False)
+    if verify.returncode != 0:
+        raise ProvisionError(
+            f"Could not verify attached disks on VM {vm.vmid}: {_command_error(verify)}"
+        )
+    observed = _parse_existing_vm(vm.vmid, verify.stdout or "")
+    managed_disks = _existing_managed_disks(observed, hardware)
+    _verify_existing_storage_layout(observed, managed_disks, layout)
+    return observed, managed_disks, attached
+
+
+def _apply_vm_changes(
+    vm: _ExistingVM,
+    desired: _DesiredVM,
+    changes: _VMChanges,
+    node_ip: str,
+    user: str,
+    ssh_opts: StrList,
+) -> None:
+    """Apply the changes and check that Proxmox kept them."""
+
+    set_options = changes.set_options(desired)
+    if set_options:
+        update = _ssh_run(
+            node_ip, user, ssh_opts,
+            f"qm set {vm.vmid} {' '.join(set_options)}",
+            dry_run=False,
+        )
+        if update.returncode != 0:
+            raise ProvisionError(
+                f"Failed to reconcile VM {vm.vmid} provider settings: {_command_error(update)}"
+            )
+    for change in changes.disks:
+        updated_value = _disk_hardware_value(change.value, **change.options)
+        update = _ssh_run(
+            node_ip, user, ssh_opts,
+            f"qm set {vm.vmid} --{change.device} {shlex.quote(updated_value)}",
+            dry_run=False,
+        )
+        if update.returncode != 0:
+            raise ProvisionError(
+                f"Failed to reconcile VM {vm.vmid} disk {change.device}: {_command_error(update)}"
+            )
+    if set_options or changes.disks:
+        verify = _ssh_run(node_ip, user, ssh_opts, f"qm config {vm.vmid}", dry_run=False)
+        observed = _parse_existing_vm(vm.vmid, verify.stdout or "")
+        if verify.returncode != 0 or not changes.applied_to(observed, desired):
+            raise ProvisionError(
+                f"Proxmox did not preserve the requested provider settings "
+                f"for VM {vm.vmid}"
+            )
+
+
+def _power_on_vm(
+    vm: _ExistingVM, action: str, node_ip: str, target_ip: str, user: str, ssh_opts: StrList,
+) -> None:
+    """Start or resume the VM and wait for SSH."""
+
+    result = _ssh_run(node_ip, user, ssh_opts, f"qm {action} {vm.vmid}", dry_run=False)
+    if result.returncode != 0:
+        raise ProvisionError(
+            f"Failed to {action} VM {vm.vmid} on {node_ip}: {_command_error(result)}"
+        )
+    _wait_for_guest_ssh(
+        target_ip, node_ip, user, ssh_opts, timeout=300, dry_run=False, label="VM",
+    )
+    verb = "Started" if action == "start" else "Resumed"
+    print(f"  ✓ {verb} VM {vm.vmid} on {node_ip}")
+
+
+def _print_vm_changes(
+    vm: _ExistingVM,
+    desired: _DesiredVM,
+    changes: _VMChanges,
+    attached: list[str],
+    *,
+    cold_started: bool,
+) -> None:
+    """Report what changed and which changes still need a guest restart."""
+
+    if changes.name:
+        print(
+            f"  ✓ Renamed existing VM {vm.vmid} from "
+            f"'{vm.name or '<unnamed>'}' to '{desired.name}'"
+        )
+    if changes.cores:
+        print(
+            f"  ✓ Reconfigured existing VM {vm.vmid} from "
+            f"{vm.cores or 'an unspecified number of'} to {desired.cores} cores"
+        )
+        if not cold_started:
             print(
-                f"  ⚠ VM {matched.vmid} is running; restart it for the vCPU "
+                f"  ⚠ VM {vm.vmid} is running; restart it for the vCPU "
                 "change to take effect in the guest"
             )
-    if memory_changed:
-        previous_maximum = matched.memory_mib or "an unspecified maximum"
+    if changes.memory:
+        previous_maximum = vm.memory_mib or "an unspecified maximum"
         previous_minimum = (
-            matched.balloon_min_mib
-            if matched.balloon_min_mib is not None
+            vm.balloon_min_mib
+            if vm.balloon_min_mib is not None
             else "an unspecified floor"
         )
         print(
-            f"  ✓ Reconfigured existing VM {matched.vmid} memory from "
+            f"  ✓ Reconfigured existing VM {vm.vmid} memory from "
             f"{previous_maximum}/{previous_minimum} MiB max/floor to "
-            f"{desired_memory_mib}/{desired_balloon_min_mib} MiB"
+            f"{desired.memory_mib}/{desired.balloon_min_mib} MiB"
         )
-        if matched.memory_mib != desired_memory_mib and not start_after_reconcile:
+        if vm.memory_mib != desired.memory_mib and not cold_started:
             print(
-                f"  ⚠ VM {matched.vmid} is running; restart it if the guest "
+                f"  ⚠ VM {vm.vmid} is running; restart it if the guest "
                 "does not observe the new memory maximum"
             )
-    if shares_changed:
+    if changes.shares:
         print(
-            f"  ✓ Reconfigured existing VM {matched.vmid} balloon shares from "
-            f"{matched.balloon_shares or 1000} to {desired_balloon_shares}"
+            f"  ✓ Reconfigured existing VM {vm.vmid} balloon shares from "
+            f"{vm.balloon_shares or 1000} to {desired.balloon_shares}"
         )
-    if cpu_changed:
+    if changes.cpu:
         print(
-            f"  ✓ Reconfigured existing VM {matched.vmid} CPU model from "
-            f"{matched.cpu_type or 'the Proxmox default'} to {desired_cpu_type}"
+            f"  ✓ Reconfigured existing VM {vm.vmid} CPU model from "
+            f"{vm.cpu_type or 'the Proxmox default'} to {desired.cpu_type}"
         )
-    if disk_changes:
-        details = ", ".join(
-            f"{logical_name} (discard={'on' if hardware.discard else 'off'}, "
-            f"SSD={'on' if hardware.ssd else 'off'}, "
-            f"backup={'on' if hardware.backup else 'off'})"
-            for logical_name, _device, _value, hardware in disk_changes
-        )
+    if changes.disks:
         print(
-            f"  ✓ Reconfigured {len(disk_changes)} managed disk(s) on VM "
-            f"{matched.vmid}: {details}"
+            f"  ✓ Reconfigured {len(changes.disks)} managed disk(s) on VM "
+            f"{vm.vmid}: {', '.join(change.describe() for change in changes.disks)}"
         )
-    if attached_disks:
-        details = ", ".join(
-            f"{name} ({device})" for name, device in attached_disks
-        )
+    if attached:
         print(
-            f"  ✓ Attached {len(attached_disks)} managed data disk(s) to "
-            f"VM {matched.vmid}: {details}"
+            f"  ✓ Attached {len(attached)} managed data disk(s) to "
+            f"VM {vm.vmid}: {', '.join(attached)}"
         )
-    disk_model_changed = any(
-        ((_disk_option(value, "discard") == "on") != hardware.discard)
-        or ((_disk_option(value, "ssd") == "1") != hardware.ssd)
-        or _disk_option(value, "iothread") != "1"
-        for _logical_name, _device, value, hardware in disk_changes
-    )
-    if (cpu_changed or disk_model_changed) and not start_after_reconcile:
+    model_changed = changes.cpu or any(change.changes_model for change in changes.disks)
+    if model_changed and not cold_started:
         print(
-            f"  ⚠ VM {matched.vmid} is running; restart it for all hardware "
+            f"  ⚠ VM {vm.vmid} is running; restart it for all hardware "
             "model changes to take effect in the guest"
         )
 
+
+def _reconcile_existing_vm(
+    node_ip: str,
+    target_ip: str,
+    desired_name: Optional[str],
+    user: str,
+    ssh_opts: StrList,
+    *,
+    desired_cores: Optional[int] = None,
+    desired_memory_mib: Optional[int] = None,
+    desired_balloon_min_mib: Optional[int] = None,
+    desired_balloon_shares: Optional[int] = None,
+    desired_cpu_type: Optional[str] = None,
+    desired_disk_hardware: Optional[dict[str, VMDiskHardware]] = None,
+    desired_storage_layout: Optional[dict[str, VMDataDisk]] = None,
+    desired_bridge: Optional[str] = None,
+    lifecycle_config: Optional[SetupConfig] = None,
+    require_existing: bool = False,
+    require_existing_name: bool = False,
+    saved_existing_name: str | None = None,
+    start_existing: bool = False,
+    allow_managed_data_disks: bool = False,
+    attach_missing_data_disks: Optional[set[str]] = None,
+    allow_memory_overcommit: bool = False,
+) -> int | None:
+    """Reuse the VM at ``target_ip`` and reconcile safe provider settings.
+
+    Returns its VMID, or None when no VM uses the address. Everything that can
+    refuse the VM runs before the first change to it.
+    """
+
+    desired = _DesiredVM(
+        name=desired_name,
+        cores=desired_cores,
+        memory_mib=desired_memory_mib,
+        balloon_min_mib=desired_balloon_min_mib,
+        balloon_shares=desired_balloon_shares,
+        cpu_type=_validate_cpu_type(desired_cpu_type) if desired_cpu_type is not None else None,
+        disk_hardware=desired_disk_hardware,
+        storage_layout=desired_storage_layout,
+        bridge=desired_bridge,
+    )
+    attachments = set(attach_missing_data_disks or ())
+    desired.validate(attachments)
+    vm = _match_existing_vm(
+        _list_existing_vms(node_ip, user, ssh_opts),
+        node_ip,
+        target_ip,
+        desired_name,
+        require_existing=require_existing,
+        require_existing_name=require_existing_name,
+        saved_existing_name=saved_existing_name,
+    )
+    if vm is None:
+        return None
+
+    managed_disks = _verify_existing_hardware(
+        vm, desired, attachments, allow_managed_data_disks=allow_managed_data_disks,
+    )
+    power_action = _required_power_action(
+        vm, node_ip, target_ip, user, ssh_opts, start_existing=start_existing,
+    )
+    cold_started = power_action == "start"
+    if cold_started or _memory_differs(vm, desired):
+        _admit_memory(
+            vm, desired, node_ip, user, ssh_opts,
+            starting=cold_started, allow_memory_overcommit=allow_memory_overcommit,
+        )
+
+    attached: list[str] = []
+    missing = [name for name in desired.storage_layout or {} if name not in managed_disks]
+    if missing:
+        vm, managed_disks, attached = _attach_missing_disks(
+            vm, desired, missing, node_ip, user, ssh_opts,
+        )
+    changes = _VMChanges.between(vm, desired, managed_disks)
+    _apply_vm_changes(vm, desired, changes, node_ip, user, ssh_opts)
+    if power_action:
+        _power_on_vm(vm, power_action, node_ip, target_ip, user, ssh_opts)
+    _print_vm_changes(vm, desired, changes, attached, cold_started=cold_started)
+
     if lifecycle_config is not None:
         reconcile_guest_lifecycle(
-            lifecycle_config, tool="qm", vmid=matched.vmid, node_ip=node_ip,
+            lifecycle_config, tool="qm", vmid=vm.vmid, node_ip=node_ip,
             user=user, ssh_opts=ssh_opts, ssh_run=_ssh_run,
         )
-    print(f"  ✓ VM {matched.vmid} already exists and is reachable at IP {target_ip}")
-    return matched.vmid
+    print(f"  ✓ VM {vm.vmid} already exists and is reachable at IP {target_ip}")
+    return vm.vmid
+
 
 
 def ensure_vm_running(config: SetupConfig) -> int | None:
@@ -1432,26 +1501,6 @@ def ensure_vm_running(config: SetupConfig) -> int | None:
                     start_existing=True,
                     allow_memory_overcommit=config.allow_memory_overcommit,
                 )
-
-
-def check_vm_exists(
-    node_ip: str,
-    target_ip: str,
-    user: str,
-    ssh_opts: StrList,
-    *,
-    dry_run: bool = False,
-) -> bool:
-    """Return True if a reachable VM is configured with ``target_ip``."""
-
-    return bool(_reconcile_existing_vm(
-        node_ip,
-        target_ip,
-        None,
-        user,
-        ssh_opts,
-        dry_run=dry_run,
-    ))
 
 
 def verify_vm_rebind_source_stopped(

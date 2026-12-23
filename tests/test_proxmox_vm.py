@@ -1,4 +1,4 @@
-"""Tests for lib/proxmox_vm.py: parsers and check_vm_exists."""
+"""Tests for lib/proxmox_vm.py: parsers, image staging and reuse of existing VMs."""
 
 from __future__ import annotations
 
@@ -34,7 +34,6 @@ from lib.proxmox_vm import (
     _upload_user_data,
     _wait_for_guest_agent,
     _verify_cloud_init_bootstrap,
-    check_vm_exists,
 )
 from lib.config import SetupConfig
 from lib.vm_storage import VMDataDisk, VMDiskHardware, disk_hardware
@@ -1008,7 +1007,7 @@ class TestVMDataDisks(unittest.TestCase):
             )
 
 
-class TestCheckVMExists(unittest.TestCase):
+class TestReuseExistingVM(unittest.TestCase):
     @patch("lib.proxmox_vm._ssh_run")
     def test_finds_match(self, mock_run):
         # First call: qm list. Second call: qm config 100 (no match).
@@ -1020,7 +1019,7 @@ class TestCheckVMExists(unittest.TestCase):
             MagicMock(returncode=0, stdout="status: running\n"),
             MagicMock(returncode=0, stdout="READY\n"),
         ]
-        self.assertTrue(check_vm_exists("10.0.0.1", "10.0.0.50", "root", []))
+        self.assertEqual(_reconcile_existing_vm("10.0.0.1", "10.0.0.50", None, "root", []), 101)
 
     @patch("lib.proxmox_vm._ssh_run")
     def test_no_match(self, mock_run):
@@ -1028,7 +1027,7 @@ class TestCheckVMExists(unittest.TestCase):
             MagicMock(returncode=0, stdout="VMID NAME STATUS\n100 a running\n"),
             MagicMock(returncode=0, stdout="ipconfig0: ip=10.0.0.99/24,gw=10.0.0.254\n"),
         ]
-        self.assertFalse(check_vm_exists("10.0.0.1", "10.0.0.50", "root", []))
+        self.assertIsNone(_reconcile_existing_vm("10.0.0.1", "10.0.0.50", None, "root", []))
 
     @patch("lib.proxmox_vm._ssh_run")
     def test_vm_list_failure_is_not_treated_as_no_match(self, mock_run):
@@ -1039,7 +1038,7 @@ class TestCheckVMExists(unittest.TestCase):
         )
 
         with self.assertRaisesRegex(ProvisionError, "Failed to query VMs"):
-            check_vm_exists("10.0.0.1", "10.0.0.50", "root", [])
+            _reconcile_existing_vm("10.0.0.1", "10.0.0.50", None, "root", [])
 
     @patch("lib.proxmox_vm._ssh_run")
     def test_unreachable_match_is_not_silently_reused(self, mock_run):
@@ -1050,12 +1049,7 @@ class TestCheckVMExists(unittest.TestCase):
             MagicMock(returncode=1, stdout=""),
         ]
         with self.assertRaisesRegex(ProvisionError, "not reachable"):
-            check_vm_exists("10.0.0.1", "10.0.0.50", "root", [])
-
-    @patch("lib.proxmox_vm._ssh_run")
-    def test_dry_run_returns_false_without_calls(self, mock_run):
-        self.assertFalse(check_vm_exists("10.0.0.1", "10.0.0.50", "root", [], dry_run=True))
-        mock_run.assert_not_called()
+            _reconcile_existing_vm("10.0.0.1", "10.0.0.50", None, "root", [])
 
     @patch("lib.proxmox_vm._ssh_run")
     def test_existing_target_is_renamed_and_verified(self, mock_run):
@@ -1253,7 +1247,7 @@ class TestCheckVMExists(unittest.TestCase):
         ]
 
         with self.assertRaisesRegex(ProvisionError, "Multiple VMs.*112, 113"):
-            check_vm_exists("10.0.0.1", "10.0.0.50", "root", [])
+            _reconcile_existing_vm("10.0.0.1", "10.0.0.50", None, "root", [])
 
 
 if __name__ == "__main__":
