@@ -630,7 +630,7 @@ class TestAgentStorage(unittest.TestCase):
         config = SimpleNamespace(username="agent")
         with (
             patch("common.agent_steps.os.geteuid", return_value=1000),
-            patch("common.agent_steps._user_home", return_value="/home/agent"),
+            patch("common.agent_steps.get_user_home", return_value="/home/agent"),
             patch("common.agent_steps.is_dry_run", return_value=False),
             patch(
                 "common.agent_steps._run_as_login_user",

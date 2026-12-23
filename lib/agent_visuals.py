@@ -14,7 +14,7 @@ import subprocess
 import time
 import uuid
 
-from lib import agent_workspace
+from lib import agent_workspace, user_paths
 from lib.atomic_io import read_json_file, write_json_atomic
 from lib.remote_utils import run
 from lib.tool_results import exception_issue, exit_status, from_report, report_artifacts, write_result
@@ -187,7 +187,7 @@ def _directory(output: str | None, run_id: str) -> str:
         validate_filesystem_path(destination)
         os.makedirs(os.path.dirname(destination), exist_ok=True)
     else:
-        home = agent_workspace._effective_home()
+        home = user_paths.effective_home()
         parent = agent_workspace._managed_root(
             home, os.path.join(home, ".local/state/basaltwater/visuals"), create=True,
         )

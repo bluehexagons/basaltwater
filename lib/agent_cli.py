@@ -20,6 +20,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterator, Optional
 
+from lib import user_paths
 from lib.antigravity import DISABLE_AUTO_UPDATE
 from lib.antigravity_auth_sources import (
     describe_antigravity_auth_source,
@@ -604,14 +605,6 @@ def _save_update_state(path: str, state: JSONDict) -> None:
     write_json_atomic(path, state, mode=0o600, sort_keys=True)
 
 
-def _within_home(path: str, home: str) -> bool:
-    try:
-        resolved_home = os.path.realpath(home)
-        return os.path.commonpath((os.path.realpath(path), resolved_home)) == resolved_home
-    except ValueError:
-        return False
-
-
 def _default_user_managed_update_tools(home: str) -> list[str]:
     """Return installed terminal agents owned by the current agent home."""
 
@@ -619,7 +612,7 @@ def _default_user_managed_update_tools(home: str) -> list[str]:
         tool
         for tool in DEFAULT_UPDATE_TOOLS
         if (path := _tool_path(tool, home)) is not None
-        and _within_home(path, home)
+        and user_paths.path_within(path, home)
         and (tool != "codex" or codex_update_supported(home, path))
     ]
 
@@ -1023,7 +1016,7 @@ def _update_agent_tools_locked(
             record["status"] = "failed"
             results.append(record)
             continue
-        if not _within_home(path, user_home) or (
+        if not user_paths.path_within(path, user_home) or (
             tool == "codex" and not codex_update_supported(user_home, path)
         ):
             record["failure"] = "not_user_managed"

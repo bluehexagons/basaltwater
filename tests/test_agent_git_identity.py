@@ -26,7 +26,7 @@ class GitIdentityTests(unittest.TestCase):
             self.assertTrue(config.git_identity_payload)
             self.assertFalse(config.github_auth_payload)
             self.assertEqual(json.loads((payload / "config/git/identity.json").read_text()), {"name": "Controller", "email": "controller@example.test"})
-            with patch("common.agent_steps.REMOTE_AGENT_PAYLOAD_DIR", str(payload)), patch("common.agent_steps._user_home", return_value=directory), patch("common.agent_steps.is_dry_run", return_value=False), patch("common.agent_steps._configure_git_identity") as configure:
+            with patch("common.agent_steps.REMOTE_AGENT_PAYLOAD_DIR", str(payload)), patch("common.agent_steps.get_user_home", return_value=directory), patch("common.agent_steps.is_dry_run", return_value=False), patch("common.agent_steps._configure_git_identity") as configure:
                 copy_agent_tooling_payload(config)
             configure.assert_called_once_with(config)
             self.assertFalse(payload.exists())

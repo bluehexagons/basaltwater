@@ -16,7 +16,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 import zlib
 
-from lib import agent_blender, agent_cli, agent_workspace
+from lib import agent_blender, agent_cli, user_paths
 
 
 class BlenderSmokeTests(unittest.TestCase):
@@ -26,7 +26,7 @@ class BlenderSmokeTests(unittest.TestCase):
         self.enterContext(patch.object(agent_blender, "is_dry_run", return_value=False))
         self.which = self.enterContext(patch.object(agent_blender.shutil, "which", return_value="/usr/bin/blender"))
         self.run = self.enterContext(patch.object(agent_blender, "run", side_effect=self.render))
-        self.enterContext(patch.object(agent_workspace, "_effective_home", return_value=str(self.home)))
+        self.enterContext(patch.object(user_paths, "effective_home", return_value=str(self.home)))
 
     def test_fixture_saves_uncompressed_regardless_of_blender_defaults(self) -> None:
         bpy = MagicMock()

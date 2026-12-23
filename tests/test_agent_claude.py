@@ -31,7 +31,7 @@ class ClaudeSetupTests(unittest.TestCase):
         self.payload = self.home / "payload"
         self.source = self.payload / "config/claude"
         self.source.mkdir(parents=True)
-        self.enterContext(patch.object(agent_steps, "_user_home", return_value=str(self.home)))
+        self.enterContext(patch.object(agent_steps, "get_user_home", return_value=str(self.home)))
         self.enterContext(patch.object(agent_steps, "REMOTE_AGENT_PAYLOAD_DIR", str(self.payload)))
         self.enterContext(patch.object(agent_steps, "is_dry_run", return_value=False))
         self.enterContext(patch.object(agent_steps, "_ensure_agent_shell_path"))

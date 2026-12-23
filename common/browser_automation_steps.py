@@ -18,7 +18,7 @@ from lib.atomic_io import DEFAULT_JSON_MAX_BYTES, read_json_file, rename_path_du
 from lib.config import SetupConfig
 from lib.maintenance_defaults import DEFAULT_SETUP_TMPDIR
 from lib.opencode_config import parse_opencode_config, register_opencode_browser
-from lib.remote_utils import is_dry_run, run
+from lib.remote_utils import get_user_home, is_dry_run, run
 from lib.service_node import (
     SERVICE_NODE, SERVICE_NPM_CLI, _root_owned_path, install_service_node, node_environment, verify_service_node,
 )
@@ -30,7 +30,6 @@ from .agent_steps import (
     _reject_symlinked_agent_destination,
     _tool_available,
     _tool_path,
-    _user_home,
     reconcile_agent_workflow_skills,
 )
 from .common_steps import _run_as_login_user
@@ -399,7 +398,7 @@ def _existing_firefox_payload(config: SetupConfig, root: Path) -> bool:
         return False
     executable = _browser_executable_command(root, "firefox")
     result = _run_as_login_user(
-        config.username, _user_home(config),
+        config.username, get_user_home(config.username),
         'export PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/ms-playwright" && unset NODE_OPTIONS NODE_PATH && '
         f'browser_path="$({executable})" && test -f "$browser_path" && test -x "$browser_path"',
         check=False,
@@ -409,7 +408,7 @@ def _existing_firefox_payload(config: SetupConfig, root: Path) -> bool:
 
 def _install_browser(config: SetupConfig, *, root: Path, version: str, engine: str = "chromium") -> bool:
     """Install the user-owned payload and the standard Chromium dependencies."""
-    user_home = _user_home(config)
+    user_home = get_user_home(config.username)
     cli = os.path.join(root, "node_modules/playwright/cli.js")
     executable_command = _browser_executable_command(root, engine)
     deps_marker = f"/var/lib/basaltwater/state/playwright-deps-{version}"
@@ -471,7 +470,7 @@ def _configure_codex(config: SetupConfig) -> None:
     executable = _tool_path(config, "codex")
     if not executable:
         raise RuntimeError("Codex was selected but is not available for MCP registration")
-    user_home = _user_home(config)
+    user_home = get_user_home(config.username)
     # Codex replaces a same-name entry. Removing it first loses a working
     # registration if the new command fails.
     command = shlex.join([executable, "mcp", "add", PLAYWRIGHT_MCP_SERVER_NAME, "--", PLAYWRIGHT_MCP_WRAPPER])
@@ -491,7 +490,7 @@ def _configure_opencode(config: SetupConfig) -> None:
     """Merge the managed local MCP server into stable OpenCode configuration."""
     if not _tool_available(config, "opencode"):
         raise RuntimeError("OpenCode was selected but is not available for MCP registration")
-    user_home = _user_home(config)
+    user_home = get_user_home(config.username)
     config_dir = os.path.join(user_home, ".config", "opencode")
     _ensure_agent_directory(config_dir)
     _reject_symlinked_agent_destination(config_dir)
@@ -526,7 +525,7 @@ def _run_smoke_test(config: SetupConfig, *, candidate: Path | None = None, engin
                    f'{SYSTEM_NODE} -e {shlex.quote(script)} {engine}')
     result = _run_as_login_user(
         config.username,
-        _user_home(config),
+        get_user_home(config.username),
         command,
         check=False,
         capture_output=True,

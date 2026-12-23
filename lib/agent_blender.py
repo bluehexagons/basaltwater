@@ -14,7 +14,7 @@ import tempfile
 import time
 
 from desktop import blender_smoke_scene
-from lib import agent_workspace
+from lib import agent_workspace, user_paths
 from lib.agent_visuals import _image
 from lib.atomic_io import read_json_file, write_json_atomic
 from lib.remote_utils import is_dry_run, run
@@ -60,7 +60,7 @@ def _directory(output: str | None) -> str:
         validate_filesystem_path(os.path.dirname(destination), must_exist=True, check_writable=True)
         os.mkdir(destination, mode=0o700)  # Refuse existing files, directories and symlinks.
         return destination
-    home = agent_workspace._effective_home()
+    home = user_paths.effective_home()
     parent = agent_workspace._managed_root(
         home, os.path.join(home, ".local/state/basaltwater/blender"), create=True,
     )

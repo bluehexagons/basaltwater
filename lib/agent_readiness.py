@@ -9,6 +9,7 @@ import stat
 from datetime import datetime, timezone
 from typing import Any, Optional
 
+from lib import user_paths
 from lib.atomic_io import write_json_atomic
 from lib.agent_containers import sanitize_container_storage
 from lib.agent_resources import sanitize_t3_resources, sanitize_workload_limits
@@ -90,17 +91,6 @@ _DEVELOPMENT_TOOLCHAIN_FIELDS = {
     "node": ("installed", "healthy", "version", "npm", "pnpm", "corepack"),
     "native": ("installed", "healthy", "selected"),
 }
-
-
-def _within(path: str, parent: str) -> bool:
-    try:
-        resolved_parent = os.path.realpath(parent)
-        return (
-            os.path.commonpath((os.path.realpath(path), resolved_parent))
-            == resolved_parent
-        )
-    except ValueError:
-        return False
 
 
 def _state_path(home: str) -> str:
@@ -419,10 +409,10 @@ def write_agent_readiness_record(record: JSONDict, *, home: str) -> str:
 
     path = _state_path(user_home)
     parent = os.path.dirname(path)
-    if not _within(parent, user_home):
+    if not user_paths.path_within(parent, user_home):
         raise RuntimeError("Agent readiness state must remain below the user's home")
     os.makedirs(parent, mode=0o700, exist_ok=True)
-    if os.path.islink(parent) or not _within(parent, user_home):
+    if os.path.islink(parent) or not user_paths.path_within(parent, user_home):
         raise RuntimeError("Agent readiness state directory is unsafe")
     os.chmod(parent, 0o700)
     write_json_atomic(path, record, mode=0o600, sort_keys=True)
@@ -478,7 +468,7 @@ def load_agent_readiness_record(
             or metadata.st_uid != home_owner
             or stat.S_IMODE(metadata.st_mode) & 0o077
             or metadata.st_size > _MAX_RECORD_BYTES
-            or not _within(resolved_descriptor, user_home)
+            or not user_paths.path_within(resolved_descriptor, user_home)
         ):
             raise RuntimeError("Agent readiness record permissions or location are unsafe")
         with os.fdopen(descriptor, encoding="utf-8") as file_obj:

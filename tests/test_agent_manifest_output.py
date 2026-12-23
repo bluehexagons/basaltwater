@@ -58,7 +58,7 @@ class ManifestOutputTests(unittest.TestCase):
         ):
             with (self.subTest(scope=scope), tempfile.TemporaryDirectory() as root,
                   patch("lib.agent_workspace._repository_root", return_value=root),
-                  patch("lib.agent_workspace._effective_home", return_value=root),
+                  patch("lib.user_paths.effective_home", return_value=root),
                   patch("lib.agent_workspace._git", return_value=CompletedProcess([], 0)) as git,
                   patch("lib.agent_workspace._worktree_record",
                         return_value={"branch": "main", "head": "a" * 40, "dirty": False}) as worktree,

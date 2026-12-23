@@ -15,7 +15,7 @@ import subprocess
 import urllib.parse
 
 from desktop.browser_session import BROWSERS, supervised_browser_argv
-from lib import agent_workspace
+from lib import agent_workspace, user_paths
 from lib.agent_browser import browser_context_inventory
 from lib.agent_skill_catalog import inspect_skill_catalogs
 from lib.atomic_io import read_json_file
@@ -505,7 +505,7 @@ def inspect_environment(repository: str, *, project_runtime: bool = False,
         for name, guidance in DESKTOP_APPLICATIONS.items() if include_desktop and tools[name]
     }
     include_skills = report_skill_provenance or ("desktop" in scopes and bool(desktop))
-    home = agent_workspace._effective_home() if include_skills or include_workspace else ""
+    home = user_paths.effective_home() if include_skills or include_workspace else ""
     desktop_names = (("basaltwater-wsl-workspace",) if wsl else
                      ("basaltwater-cachyos-desktop", "basaltwater-cachyos-workstation")
                      if native_desktop else ("basaltwater-desktop",))

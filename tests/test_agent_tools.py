@@ -24,7 +24,6 @@ from common.agent_steps import (
     _configure_git_default_branch,
     _configure_git_identity,
     _merge_github_credentials,
-    _user_home,
     copy_agent_tooling_payload,
     clone_agent_repositories,
     install_antigravity,
@@ -193,7 +192,7 @@ class TestOfficialAgentInstallers(unittest.TestCase):
             completed = subprocess.CompletedProcess([], 0, '1.5.27\n', '')
             account = type('Account', (), {'pw_dir': home, 'pw_uid': os.getuid(), 'pw_gid': os.getgid()})()
             with (
-                patch('common.agent_steps._user_home', return_value=home),
+                patch('common.agent_steps.get_user_home', return_value=home),
                 patch('common.agent_steps.pwd.getpwnam', return_value=account),
                 patch('lib.agent_skill_bundles.os.chown'),
                 patch('common.agent_steps._prepare_agent_local_bin') as prepare_bin,
@@ -229,7 +228,7 @@ class TestOfficialAgentInstallers(unittest.TestCase):
             custom = os.path.join(home, 'custom', 'agy')
             completed = subprocess.CompletedProcess([], 0, '1.4.9\n', '')
             with (
-                patch('common.agent_steps._user_home', return_value=home),
+                patch('common.agent_steps.get_user_home', return_value=home),
                 patch('common.agent_steps._ensure_agent_shell_path'),
                 patch('common.agent_steps._tool_path', return_value=custom),
                 patch('common.agent_steps._run_as_login_user', return_value=completed),
@@ -241,7 +240,7 @@ class TestOfficialAgentInstallers(unittest.TestCase):
             self.assertIn("outside T3 Code's default service PATH", rendered)
 
             with (
-                patch('common.agent_steps._user_home', return_value=home),
+                patch('common.agent_steps.get_user_home', return_value=home),
                 patch('common.agent_steps._ensure_agent_shell_path'),
                 patch('common.agent_steps._tool_path', return_value=os.path.join(home, '.local', 'bin', 'agy')),
                 patch('common.agent_steps._run_as_login_user', side_effect=TimeoutError),
@@ -271,7 +270,7 @@ class TestOfficialAgentInstallers(unittest.TestCase):
                 )
 
             with (
-                patch('common.agent_steps._user_home', return_value=home),
+                patch('common.agent_steps.get_user_home', return_value=home),
                 patch('common.agent_steps._ensure_agent_shell_path'),
                 patch('common.agent_steps._run_as_login_user', side_effect=login_user),
                 patch('common.agent_steps.run') as root_command,
@@ -289,7 +288,7 @@ class TestOfficialAgentInstallers(unittest.TestCase):
             binary = os.path.join(bin_dir, 'agy')
             os.symlink(os.path.join(home, 'missing'), binary)
             with (
-                patch('common.agent_steps._user_home', return_value=home),
+                patch('common.agent_steps.get_user_home', return_value=home),
                 patch('common.agent_steps._tool_path', return_value=None),
                 patch('common.agent_steps.platform.machine', return_value='aarch64'),
                 patch('common.agent_steps._run_as_login_user') as user_command,
@@ -300,11 +299,6 @@ class TestOfficialAgentInstallers(unittest.TestCase):
             self.assertTrue(os.path.islink(binary))
             user_command.assert_not_called()
             root_command.assert_not_called()
-
-    def test_user_home_comes_from_account_database(self):
-        account = type('Account', (), {'pw_dir': '/srv/agent'})()
-        with patch('common.agent_steps.pwd.getpwnam', return_value=account):
-            self.assertEqual(_user_home(self.config), '/srv/agent')
 
     def test_agent_paths_use_primary_group_and_fail_on_ownership_error(self):
         account = type(
@@ -338,7 +332,7 @@ class TestOfficialAgentInstallers(unittest.TestCase):
         with (
             patch('common.agent_steps.shutil.which', return_value=None),
             patch('common.agent_steps.install_package', return_value=True) as install,
-            patch('common.agent_steps._user_home', return_value='/home/agent'),
+            patch('common.agent_steps.get_user_home', return_value='/home/agent'),
             patch(
                 'common.agent_steps._run_as_login_user',
                 return_value=completed,
@@ -367,7 +361,7 @@ class TestOfficialAgentInstallers(unittest.TestCase):
         )()
         with (
             patch('common.agent_steps.shutil.which', return_value='/usr/bin/git'),
-            patch('common.agent_steps._user_home', return_value='/home/agent'),
+            patch('common.agent_steps.get_user_home', return_value='/home/agent'),
             patch(
                 'common.agent_steps._run_as_login_user',
                 side_effect=[missing, completed],
@@ -390,7 +384,7 @@ class TestOfficialAgentInstallers(unittest.TestCase):
             {'returncode': 0, 'stdout': 'trunk\n', 'stderr': ''},
         )()
         with (
-            patch('common.agent_steps._user_home', return_value='/home/agent'),
+            patch('common.agent_steps.get_user_home', return_value='/home/agent'),
             patch(
                 'common.agent_steps._run_as_login_user',
                 return_value=existing,
@@ -412,7 +406,7 @@ class TestOfficialAgentInstallers(unittest.TestCase):
         )()
         with (
             patch('common.agent_steps.shutil.which', return_value='/usr/bin/git-lfs'),
-            patch('common.agent_steps._user_home', return_value='/home/agent'),
+            patch('common.agent_steps.get_user_home', return_value='/home/agent'),
             patch('common.agent_steps._run_as_login_user', return_value=failed),
         ):
             with self.assertRaisesRegex(RuntimeError, 'config failed'):
@@ -435,7 +429,7 @@ class TestOfficialAgentInstallers(unittest.TestCase):
 
             with (
                 patch('common.agent_steps.AGENT_CLI_SOURCE', source),
-                patch('common.agent_steps._user_home', return_value=home),
+                patch('common.agent_steps.get_user_home', return_value=home),
                 patch('common.agent_steps._chown_path') as chown_path,
                 patch('common.agent_steps._ensure_agent_shell_path'),
             ):
@@ -461,7 +455,7 @@ class TestOfficialAgentInstallers(unittest.TestCase):
         events: list[str] = []
 
         with (
-            patch('common.agent_steps._user_home', return_value='/home/agent'),
+            patch('common.agent_steps.get_user_home', return_value='/home/agent'),
             patch(
                 'common.agent_steps._tool_available',
                 side_effect=[False, True],
@@ -507,7 +501,7 @@ class TestOfficialAgentInstallers(unittest.TestCase):
             {"returncode": 0, "stdout": "updated\n", "stderr": ""},
         )()
         with (
-            patch("common.agent_steps._user_home", return_value="/home/agent"),
+            patch("common.agent_steps.get_user_home", return_value="/home/agent"),
             patch(
                 "common.agent_steps._tool_path",
                 side_effect=lambda _config, tool: f"/home/agent/.local/bin/{tool}",
@@ -541,7 +535,7 @@ class TestOfficialAgentInstallers(unittest.TestCase):
             {"returncode": 1, "stdout": "", "stderr": "network unavailable"},
         )()
         with (
-            patch("common.agent_steps._user_home", return_value="/home/agent"),
+            patch("common.agent_steps.get_user_home", return_value="/home/agent"),
             patch(
                 "common.agent_steps._run_as_login_user",
                 return_value=failed,
@@ -567,7 +561,7 @@ class TestOfficialAgentInstallers(unittest.TestCase):
             },
         )()
         with (
-            patch("common.agent_steps._user_home", return_value="/home/agent"),
+            patch("common.agent_steps.get_user_home", return_value="/home/agent"),
             patch("common.agent_steps._run_as_login_user", return_value=failed),
         ):
             with self.assertRaisesRegex(
@@ -594,7 +588,7 @@ class TestOfficialAgentInstallers(unittest.TestCase):
         )()
         output = io.StringIO()
         with (
-            patch("common.agent_steps._user_home", return_value="/home/agent"),
+            patch("common.agent_steps.get_user_home", return_value="/home/agent"),
             patch("common.agent_steps._tool_path", return_value=None),
             patch("common.agent_steps._run_as_login_user", return_value=completed),
             redirect_stdout(output),
@@ -626,7 +620,7 @@ class TestOfficialAgentInstallers(unittest.TestCase):
             agent_tools=["codex"],
         )
         with (
-            patch("common.agent_steps._user_home", return_value="/home/agent"),
+            patch("common.agent_steps.get_user_home", return_value="/home/agent"),
             patch("common.agent_steps._tool_path", return_value="/usr/bin/codex"),
             patch("common.agent_steps._run_as_login_user") as run_as_user,
         ):
@@ -646,7 +640,7 @@ class TestOfficialAgentInstallers(unittest.TestCase):
 
             with (
                 patch('common.agent_steps.AGENT_CLI_SOURCE', source),
-                patch('common.agent_steps._user_home', return_value=home),
+                patch('common.agent_steps.get_user_home', return_value=home),
             ):
                 with self.assertRaisesRegex(RuntimeError, 'symlinked agent destination'):
                     install_agent_cli_launcher(self.config)
@@ -1682,7 +1676,7 @@ class TestAgentPayloadInstallation(unittest.TestCase):
                 file_obj.write('github.com:\n  oauth_token: secret\n')
 
             with (
-                patch('common.agent_steps._user_home', return_value=home),
+                patch('common.agent_steps.get_user_home', return_value=home),
                 patch('common.agent_steps.pwd.getpwnam', return_value=account),
                 patch('common.agent_steps.run', return_value=completed) as run_command,
             ):
@@ -1721,7 +1715,7 @@ class TestAgentPayloadInstallation(unittest.TestCase):
                 file_obj.write(target_content)
 
             with (
-                patch('common.agent_steps._user_home', return_value=home),
+                patch('common.agent_steps.get_user_home', return_value=home),
                 patch('common.agent_steps._chown_user_directory_chain'),
                 patch('common.agent_steps._chown_path'),
             ):
@@ -1746,7 +1740,7 @@ class TestAgentPayloadInstallation(unittest.TestCase):
             os.symlink(os.path.join(directory, 'missing'), destination)
 
             with (
-                patch('common.agent_steps._user_home', return_value=home),
+                patch('common.agent_steps.get_user_home', return_value=home),
                 patch('common.agent_steps._chown_user_directory_chain'),
             ):
                 with self.assertRaisesRegex(
@@ -1772,7 +1766,7 @@ class TestAgentPayloadInstallation(unittest.TestCase):
                 file_obj.write('github.com:\n  oauth_token: source-token\n')
 
             with (
-                patch('common.agent_steps._user_home', return_value=home),
+                patch('common.agent_steps.get_user_home', return_value=home),
                 patch('common.agent_steps._chown_user_directory_chain'),
             ):
                 with self.assertRaisesRegex(
@@ -1798,7 +1792,7 @@ class TestAgentPayloadInstallation(unittest.TestCase):
                 file_obj.write('{"token":"target-refreshed-token"}\n')
 
             with (
-                patch('common.agent_steps._user_home', return_value=home),
+                patch('common.agent_steps.get_user_home', return_value=home),
                 patch('common.agent_steps._chown_user_directory_chain'),
                 patch('common.agent_steps._chown_path'),
             ):
@@ -1854,7 +1848,7 @@ class TestAgentPayloadInstallation(unittest.TestCase):
                 file_obj.write(target_content)
 
             with (
-                patch('common.agent_steps._user_home', return_value=home),
+                patch('common.agent_steps.get_user_home', return_value=home),
                 patch('common.agent_steps._chown_user_directory_chain'),
                 patch('common.agent_steps._chown_path'),
                 patch('builtins.print') as print_output,
@@ -1899,7 +1893,7 @@ class TestAgentPayloadInstallation(unittest.TestCase):
                 'last_refresh': '2020-01-01T00:00:00Z',
             }
             with (
-                patch('common.agent_steps._user_home', return_value=home),
+                patch('common.agent_steps.get_user_home', return_value=home),
                 patch('common.agent_steps._chown_user_directory_chain'),
                 patch('common.agent_steps._chown_path'),
                 patch(
@@ -1957,7 +1951,7 @@ class TestAgentPayloadInstallation(unittest.TestCase):
             ]
             with (
                 patch('common.agent_steps.REMOTE_AGENT_PAYLOAD_DIR', payload_dir),
-                patch('common.agent_steps._user_home', return_value='/home/agent'),
+                patch('common.agent_steps.get_user_home', return_value='/home/agent'),
                 patch(
                     'common.agent_steps._run_as_login_user',
                     side_effect=responses,
@@ -1999,7 +1993,7 @@ class TestAgentPayloadInstallation(unittest.TestCase):
             )(),
         ]
         with (
-            patch('common.agent_steps._user_home', return_value='/home/agent'),
+            patch('common.agent_steps.get_user_home', return_value='/home/agent'),
             patch(
                 'common.agent_steps._run_as_login_user',
                 side_effect=responses,
@@ -2048,7 +2042,7 @@ class TestAgentPayloadInstallation(unittest.TestCase):
         with tempfile.TemporaryDirectory() as payload_dir:
             with (
                 patch('common.agent_steps.REMOTE_AGENT_PAYLOAD_DIR', payload_dir),
-                patch('common.agent_steps._user_home', return_value='/home/agent'),
+                patch('common.agent_steps.get_user_home', return_value='/home/agent'),
                 patch(
                     'common.agent_steps._run_as_login_user',
                     side_effect=responses,
@@ -2082,7 +2076,7 @@ class TestAgentPayloadInstallation(unittest.TestCase):
             os.symlink('/bin/true', os.path.join(runtime_dir, 'codex-linux-sandbox'))
 
             with (
-                patch('common.agent_steps._user_home', return_value=home),
+                patch('common.agent_steps.get_user_home', return_value=home),
                 patch('common.agent_steps._chown_user_directory_chain'),
                 patch('common.agent_steps._chown_path'),
             ):
@@ -2129,7 +2123,7 @@ class TestAgentPayloadInstallation(unittest.TestCase):
                 file_obj.write('model = "test"\n')
             os.symlink(os.path.join(directory, 'outside'), os.path.join(destination, 'config.toml'))
 
-            with patch('common.agent_steps._user_home', return_value=home):
+            with patch('common.agent_steps.get_user_home', return_value=home):
                 with self.assertRaisesRegex(RuntimeError, 'symlinked agent destination'):
                     _copy_payload_directory(config, source, destination, 'Codex')
 
@@ -2152,7 +2146,7 @@ class TestAgentPayloadInstallation(unittest.TestCase):
 
             with (
                 patch('common.agent_steps.REMOTE_AGENT_PAYLOAD_DIR', payload_dir),
-                patch('common.agent_steps._user_home', return_value=home),
+                patch('common.agent_steps.get_user_home', return_value=home),
                 patch('common.agent_steps._chown_user_directory_chain'),
                 patch('common.agent_steps._chown_path'),
             ):
@@ -2204,7 +2198,7 @@ class TestAgentPayloadInstallation(unittest.TestCase):
             home = os.path.join(directory, 'home')
             os.makedirs(home)
             with (
-                patch('common.agent_steps._user_home', return_value=home),
+                patch('common.agent_steps.get_user_home', return_value=home),
                 patch('common.agent_steps._chown_path'),
                 patch('common.agent_steps._run_as_login_user') as run_as_user,
             ):
@@ -2231,7 +2225,7 @@ class TestAgentPayloadInstallation(unittest.TestCase):
                 patch(
                     'common.storage_steps.assert_declared_storage_mount'
                 ) as assert_mount,
-                patch('common.agent_steps._user_home', return_value=directory),
+                patch('common.agent_steps.get_user_home', return_value=directory),
                 patch('common.agent_steps._chown_path'),
                 patch('common.agent_steps._run_as_login_user') as run_as_user,
             ):
@@ -2268,7 +2262,7 @@ class TestAgentPayloadInstallation(unittest.TestCase):
                 file_obj.write('{}')
             with (
                 patch('common.agent_steps.REMOTE_AGENT_PAYLOAD_DIR', payload_dir),
-                patch('common.agent_steps._user_home', return_value=home),
+                patch('common.agent_steps.get_user_home', return_value=home),
                 patch('common.agent_steps._copy_secret_file', side_effect=OSError('copy failed')),
             ):
                 with self.assertRaisesRegex(OSError, 'copy failed'):

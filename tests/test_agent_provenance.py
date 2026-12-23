@@ -144,7 +144,7 @@ class ProvenanceTests(unittest.TestCase):
             patch.object(agent_environment, "__file__", str(self.root / "lib/agent_environment.py")),
             patch.object(agent_support, "_INSTALLATION_ROOT", str(self.root)),
             patch("lib.agent_workspace._repository_root", return_value=str(self.root)),
-            patch("lib.agent_workspace._effective_home", return_value=str(self.root)),
+            patch("lib.user_paths.effective_home", return_value=str(self.root)),
             patch("lib.agent_workspace._worktree_record", return_value={"branch": "private-branch", "head": "a" * 40, "dirty": False}),
             patch.object(agent_environment, "is_cachyos", return_value=False),
             patch.object(agent_environment.shutil, "which", return_value=None),

@@ -334,7 +334,7 @@ class TestCodexAuthMaintenanceSetup(unittest.TestCase):
             with (
                 patch.object(setup_payloads, "PAYLOAD_ROOT", os.path.join(directory, "run")),
                 patch("common.agent_steps.REMOTE_AGENT_PAYLOAD_DIR", alias),
-                patch("common.agent_steps._user_home", return_value=home),
+                patch("common.agent_steps.get_user_home", return_value=home),
                 patch("common.agent_steps._chown_path"),
                 patch("common.agent_steps._chown_user_directory_chain"),
                 patch("common.agent_steps._tool_path", return_value=sys.executable),
@@ -428,7 +428,7 @@ class TestCodexAuthMaintenanceSetup(unittest.TestCase):
                 config = SetupConfig(host="host", username="agent", system_type="server_dev")
                 output = io.StringIO()
                 with (
-                    patch("common.agent_steps._user_home", return_value=home),
+                    patch("common.agent_steps.get_user_home", return_value=home),
                     patch("common.agent_steps._chown_path"),
                     patch("common.agent_steps._chown_user_directory_chain"),
                     patch("common.agent_steps._tool_path", return_value=sys.executable),
@@ -457,7 +457,7 @@ class TestCodexAuthMaintenanceSetup(unittest.TestCase):
                         stream.write(content)
                 config = SetupConfig(host="host", username="agent", system_type="server_dev")
                 with (
-                    patch("common.agent_steps._user_home", return_value=home),
+                    patch("common.agent_steps.get_user_home", return_value=home),
                     patch("common.agent_steps._chown_path"),
                     patch("common.agent_steps._chown_user_directory_chain"),
                     patch("common.agent_steps.inspect_codex_auth_file", side_effect=(
@@ -513,7 +513,7 @@ class TestCodexAuthMaintenanceSetup(unittest.TestCase):
         )
         with (
             patch(
-                "common.agent_steps._user_home",
+                "common.agent_steps.get_user_home",
                 return_value="/home/agent",
             ),
             patch(
@@ -543,7 +543,7 @@ class TestCodexAuthMaintenanceSetup(unittest.TestCase):
         )
         error_output = io.StringIO()
         with (
-            patch("common.agent_steps._user_home", return_value="/home/agent"),
+            patch("common.agent_steps.get_user_home", return_value="/home/agent"),
             patch("common.agent_steps._run_as_login_user", return_value=result),
             redirect_stderr(error_output),
         ):

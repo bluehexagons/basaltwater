@@ -25,7 +25,7 @@ class AgentDiscoveryTests(unittest.TestCase):
               patch("lib.agent_discovery.platform.freedesktop_os_release", return_value={"ID": distro}),
               patch("lib.agent_discovery.is_cachyos", return_value=distro == "cachyos"),
               patch("lib.agent_discovery.inspect_skill_catalogs", return_value=catalog) as inventory,
-              patch("lib.agent_workspace._effective_home", return_value="/home/example"),
+              patch("lib.user_paths.effective_home", return_value="/home/example"),
               patch("lib.agent_discovery.shutil.which", side_effect=lambda name: "/usr/bin/" + name if name in installed else None),
               patch("subprocess.Popen", side_effect=AssertionError("Discovery must not execute tools"))):
             result = inspect_context()
@@ -98,7 +98,7 @@ class AgentDiscoveryTests(unittest.TestCase):
                 entrypoint.chmod(0o644)
             (home / names[2] / "SKILL.md").chmod(0o666)
             (home / ".agents/skills/basaltwater-t3code").symlink_to(home / names[0])
-            with (patch("lib.agent_workspace._effective_home", return_value=temporary),
+            with (patch("lib.user_paths.effective_home", return_value=temporary),
                   patch("lib.agent_discovery.shutil.which", return_value=None),
                   patch("lib.agent_skill_catalog._read", side_effect=AssertionError("Skill file read")),
                   patch("lib.agent_skill_catalog._source_bundle", side_effect=AssertionError("Bundle loaded")),

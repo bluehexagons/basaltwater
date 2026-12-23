@@ -77,6 +77,7 @@ TEST_SUITE_PATTERNS: dict[str, tuple[str, ...]] = {
         "tests/test_t3code_steps.py",
         "tests/test_t3code_systemd_paths.py",
         "tests/test_workspace_cli.py",
+        "tests/test_user_paths.py",
     ),
     "core": (
         "tests/test_batch.py",

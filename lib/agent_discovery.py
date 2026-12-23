@@ -8,7 +8,7 @@ import shutil
 
 from desktop.browser_session import BROWSERS
 
-from lib import agent_workspace
+from lib import user_paths
 from lib.agent_skill_catalog import inspect_skill_catalogs, installed_skill_names
 from lib.agent_environment import DESKTOP_APPLICATIONS, MUSESCORE_EXECUTABLES, TERMINAL_EDITING_TOOLS
 from lib.cachyos import is_cachyos
@@ -74,7 +74,7 @@ def inspect_context(*, detailed: bool = True) -> dict[str, object]:
         "details_command": "basaltw agent manifest --help",
         "guide": GUIDE,
     }
-    home = agent_workspace._effective_home()
+    home = user_paths.effective_home()
     if not detailed:
         result["guidance_entrypoints"] = installed_skill_names(home)
         return result

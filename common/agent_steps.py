@@ -14,6 +14,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+from lib import user_paths
 from lib.agent_credentials import (
     MAX_AGENT_CREDENTIAL_BYTES,
     codex_auth_warning,
@@ -41,7 +42,7 @@ from lib.github_api import github_git_url
 from lib.github_clone import github_clone_command
 from lib.maintenance_systemd import configure_maintenance_timer
 from lib.orchestrator_bootstrap import LAUNCHER_NAME
-from lib.remote_utils import install_package, install_with_verify, is_dry_run, run
+from lib.remote_utils import get_user_home, install_package, install_with_verify, is_dry_run, run
 from lib.types import StrList
 from lib.validation import (
     validate_filesystem_path,
@@ -63,13 +64,6 @@ _FRESH_AGENT_TOOLS_ATTRIBUTE = "_freshly_installed_agent_tools"
 _GIT_IDENTITY_PAYLOAD_PATH = os.path.join("config", "git", "identity.json")
 _MAX_GIT_IDENTITY_PAYLOAD_BYTES = 16 * 1024
 _T3_GITHUB_CLI_MINIMUM = "2.81.0"
-
-
-def _user_home(config: SetupConfig) -> str:
-    try:
-        return pwd.getpwnam(config.username).pw_dir
-    except KeyError as exc:
-        raise RuntimeError(f"Target user does not exist: {config.username}") from exc
 
 
 def _chown_path(config: SetupConfig, path: str) -> None:
@@ -250,7 +244,7 @@ def install_agent_cli_launcher(config: SetupConfig) -> None:
             f"Agent management source is not a regular file: {AGENT_CLI_SOURCE}"
         )
 
-    user_home = _user_home(config)
+    user_home = get_user_home(config.username)
     bin_dir = os.path.join(user_home, ".local", "bin")
     launcher_paths = [
         os.path.join(bin_dir, name)
@@ -415,7 +409,7 @@ def _configure_git_default_branch(config: SetupConfig) -> None:
         print("  [DRY-RUN] Would ensure new Git repositories default to main")
         return
 
-    user_home = _user_home(config)
+    user_home = get_user_home(config.username)
     existing = _run_as_login_user(
         config.username,
         user_home,
@@ -458,7 +452,7 @@ def install_git_lfs_for_agent_repositories(config: SetupConfig) -> None:
 
     result = _run_as_login_user(
         config.username,
-        _user_home(config),
+        get_user_home(config.username),
         "git lfs install",
         check=False,
         capture_output=True,
@@ -469,7 +463,7 @@ def install_git_lfs_for_agent_repositories(config: SetupConfig) -> None:
 
     verification = _run_as_login_user(
         config.username,
-        _user_home(config),
+        get_user_home(config.username),
         "git lfs version",
         check=False,
         capture_output=True,
@@ -486,7 +480,7 @@ def _tool_path(
 ) -> str | None:
     """Return the executable resolved by the target user's managed PATH."""
 
-    user_home = _user_home(config)
+    user_home = get_user_home(config.username)
     path_prefix = '$HOME/.local/bin:$HOME/.opencode/bin'
     if extra_path:
         path_prefix = f"{extra_path}:{path_prefix}"
@@ -512,7 +506,7 @@ def _tool_available(config: SetupConfig, command: str, extra_path: str = "") -> 
         return path is not None
     label = "Codex CLI" if command == "codex" else "Claude Code"
     if path is None:
-        destination = os.path.join(_user_home(config), ".local", "bin", command)
+        destination = os.path.join(get_user_home(config.username), ".local", "bin", command)
         if os.path.lexists(destination):
             raise RuntimeError(f"{label} cannot run from {destination}. Inspect the existing entry.")
         return False
@@ -522,7 +516,7 @@ def _tool_available(config: SetupConfig, command: str, extra_path: str = "") -> 
     validate_filesystem_path(path)
     try:
         result = _run_as_login_user(
-            config.username, _user_home(config), shlex.join([path, "--version"]),
+            config.username, get_user_home(config.username), shlex.join([path, "--version"]),
             check=False, capture_output=True, timeout=20, command_stdout_only=True,
         )
     except (TimeoutError, UnicodeError):
@@ -536,18 +530,8 @@ def _tool_available(config: SetupConfig, command: str, extra_path: str = "") -> 
     return True
 
 
-def _path_within(path: str, parent: str) -> bool:
-    """Return whether a resolved path remains below the expected parent."""
-
-    try:
-        resolved_parent = os.path.realpath(parent)
-        return os.path.commonpath((os.path.realpath(path), resolved_parent)) == resolved_parent
-    except ValueError:
-        return False
-
-
 def _ensure_agent_shell_path(config: SetupConfig) -> None:
-    user_home = _user_home(config)
+    user_home = get_user_home(config.username)
     _ensure_user_tool_shell_environment(config.username, user_home)
 
 
@@ -567,7 +551,7 @@ def _install_script_tool(
         print(f"  {label} already installed")
         return
 
-    user_home = _user_home(config)
+    user_home = get_user_home(config.username)
     if command == "opencode":
         destination = os.path.join(user_home, ".opencode", "bin", command)
         _reject_symlinked_agent_destination(destination)
@@ -616,7 +600,7 @@ def install_codex(config: SetupConfig) -> None:
 def configure_codex_auth_maintenance(config: SetupConfig) -> None:
     """Keep file-backed Codex ChatGPT authentication fresh on live VMs."""
 
-    user_home = _user_home(config)
+    user_home = get_user_home(config.username)
     user_path = os.pathsep.join(
         (
             os.path.join(user_home, ".local", "bin"),
@@ -676,7 +660,7 @@ def run_codex_auth_maintenance(config: SetupConfig) -> None:
             f"{maintenance_script}"
         )
 
-    user_home = _user_home(config)
+    user_home = get_user_home(config.username)
     result = _run_as_login_user(
         config.username,
         user_home,
@@ -748,9 +732,9 @@ def install_opencode(config: SetupConfig) -> None:
 
     # The provider hook and its dependencies are version-specific. Refresh
     # the existing vendor install before qualifying the hook and starting T3.
-    home = _user_home(config)
+    home = get_user_home(config.username)
     path = _tool_path(config, "opencode")
-    if path != os.path.join(home, ".opencode", "bin", "opencode") or not _path_within(path, home):
+    if path != os.path.join(home, ".opencode", "bin", "opencode") or not user_paths.path_within(path, home):
         return
     validate_filesystem_path(path)
     try:
@@ -783,7 +767,7 @@ def install_antigravity(config: SetupConfig) -> None:
         print("  [DRY-RUN] Would ensure Antigravity CLI is available for the target user")
         return
 
-    user_home = _user_home(config)
+    user_home = get_user_home(config.username)
     path = _tool_path(config, "agy")
     if path is None:
         if platform.machine() not in {"x86_64", "amd64", "aarch64", "arm64"}:
@@ -840,7 +824,7 @@ def install_antigravity(config: SetupConfig) -> None:
             "/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin",
         }
         nvm_dir = os.path.join(user_home, ".nvm")
-        if os.path.dirname(path) not in t3_dirs and not _path_within(path, nvm_dir):
+        if os.path.dirname(path) not in t3_dirs and not user_paths.path_within(path, nvm_dir):
             print(
                 "  Warning: agy is outside T3 Code's default service PATH; set its binary path "
                 "in T3 Code's Antigravity provider settings if you want T3 to reuse it."
@@ -880,12 +864,12 @@ def _update_selected_agent_tools(config: SetupConfig, selected: list[str]) -> No
             + ", ".join(selected)
         )
         return
-    user_home = _user_home(config)
+    user_home = get_user_home(config.username)
     externally_managed = [
         tool
         for tool in selected
         if (path := _tool_path(config, tool)) is not None
-        and not _path_within(path, user_home)
+        and not user_paths.path_within(path, user_home)
     ]
     if externally_managed:
         selected = [tool for tool in selected if tool not in externally_managed]
@@ -1053,7 +1037,7 @@ def _copy_payload_directory(config: SetupConfig, source: str, destination: str, 
     _ensure_agent_directory(destination)
     entries = _agent_payload_entries(source, destination)
     _reject_symlinked_agent_destination(destination)
-    _chown_user_directory_chain(config, _user_home(config), destination)
+    _chown_user_directory_chain(config, get_user_home(config.username), destination)
     account = pwd.getpwnam(config.username)
     for original, target, mode in entries:
         _reject_symlinked_agent_destination(target)
@@ -1095,7 +1079,7 @@ def _copy_secret_file(
     _reject_symlinked_agent_destination(destination_parent)
     _ensure_agent_directory(destination_parent)
     _reject_symlinked_agent_destination(destination)
-    _chown_user_directory_chain(config, _user_home(config), destination_parent)
+    _chown_user_directory_chain(config, get_user_home(config.username), destination_parent)
     if os.path.lexists(destination):
         existing = os.lstat(destination)
         if not stat.S_ISREG(existing.st_mode) or existing.st_nlink != 1:
@@ -1240,7 +1224,7 @@ def _recover_staged_codex_credential(
     if not codex_path:
         print("  Codex is unavailable to renew the supplied credential; retained target")
         return False
-    user_home = _user_home(config)
+    user_home = get_user_home(config.username)
     # Work under the user's home so a failed probe never touches live auth.
     with tempfile.TemporaryDirectory(prefix=".basaltwater-auth-recovery-", dir=user_home) as staged_home:
         staged_codex = os.path.join(staged_home, ".codex")
@@ -1276,7 +1260,7 @@ def _recover_staged_codex_credential(
 
 def _configure_github_git_credentials(config: SetupConfig) -> None:
     """Wire Git HTTPS auth through the selected GitHub CLI host."""
-    user_home = _user_home(config)
+    user_home = get_user_home(config.username)
     result = _run_as_login_user(
         config.username,
         user_home,
@@ -1334,7 +1318,7 @@ def _configured_git_identity_value(config: SetupConfig, key: str) -> str | None:
 
     result = _run_as_login_user(
         config.username,
-        _user_home(config),
+        get_user_home(config.username),
         f"git config --get {shlex.quote(key)}",
         check=False,
         capture_output=True,
@@ -1353,7 +1337,7 @@ def _github_git_identity(config: SetupConfig) -> dict[str, str]:
 
     result = _run_as_login_user(
         config.username,
-        _user_home(config),
+        get_user_home(config.username),
         'export PATH="$HOME/.opencode/bin:$HOME/.local/bin:$PATH" && '
         f"gh api user --hostname {shlex.quote(config.git_host)}",
         check=False,
@@ -1404,7 +1388,7 @@ def _github_git_identity(config: SetupConfig) -> dict[str, str]:
 def _set_git_identity_value(config: SetupConfig, key: str, value: str) -> None:
     result = _run_as_login_user(
         config.username,
-        _user_home(config),
+        get_user_home(config.username),
         f"git config --global {shlex.quote(key)} {shlex.quote(value)}",
         check=False,
         capture_output=True,
@@ -1482,7 +1466,7 @@ def _payload_host_entry(source: str, host: str) -> str:
 
 def _merge_github_credentials(config: SetupConfig, source: str) -> bool:
     """Seed a missing selected host without replacing target-maintained auth."""
-    user_home = _user_home(config)
+    user_home = get_user_home(config.username)
     destination = os.path.join(user_home, ".config", "gh", "hosts.yml")
     _reject_symlinked_agent_destination(os.path.dirname(destination))
     _ensure_agent_directory(os.path.dirname(destination))
@@ -1546,7 +1530,7 @@ def copy_agent_tooling_payload(config: SetupConfig) -> None:
         print("  [DRY-RUN] Would apply agent config and reconcile credentials")
         return
 
-    user_home = _user_home(config)
+    user_home = get_user_home(config.username)
 
     try:
         if config.install_codex:
@@ -1635,7 +1619,7 @@ def clone_agent_repositories(config: SetupConfig) -> None:
     """Clone requested HTTPS repositories as the target login user."""
     if not config.agent_repos:
         return
-    repos_dir = config.agent_workspace or os.path.join(_user_home(config), "repos")
+    repos_dir = config.agent_workspace or os.path.join(get_user_home(config.username), "repos")
     if is_dry_run():
         for git_url in config.agent_repos:
             print(f"  [DRY-RUN] Would clone {git_url} to {repos_dir}")
@@ -1657,7 +1641,7 @@ def clone_agent_repositories(config: SetupConfig) -> None:
                 raise RuntimeError(f"Repository destination is not a directory: {destination}")
             result = _run_as_login_user(
                 config.username,
-                _user_home(config),
+                get_user_home(config.username),
                 f"git -C {shlex.quote(destination)} remote get-url origin",
                 check=False,
                 capture_output=True,
@@ -1673,7 +1657,7 @@ def clone_agent_repositories(config: SetupConfig) -> None:
 
         if github_git_url(git_url):
             result = _run_as_login_user(
-                config.username, _user_home(config),
+                config.username, get_user_home(config.username),
                 github_clone_command(git_url, destination),
                 check=False, capture_output=True, command_stdout_only=True,
             )
@@ -1683,7 +1667,7 @@ def clone_agent_repositories(config: SetupConfig) -> None:
                     github_warnings.add(warning)
         else:
             result = _run_as_login_user(
-                config.username, _user_home(config),
+                config.username, get_user_home(config.username),
                 f"GIT_TERMINAL_PROMPT=0 git clone -- {shlex.quote(git_url)} {shlex.quote(destination)}",
                 check=False, capture_output=True,
             )
@@ -1698,7 +1682,7 @@ def reconcile_agent_storage(config: SetupConfig) -> None:
     if not validate_username(config.username):
         raise ValueError(f"Invalid agent storage username: {config.username}")
     privileged = os.geteuid() == 0
-    user_home = _user_home(config)
+    user_home = get_user_home(config.username)
     maintenance_script = os.path.join(
         os.path.dirname(__file__),
         "service_tools",

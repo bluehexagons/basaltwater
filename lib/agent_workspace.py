@@ -5,12 +5,12 @@ from __future__ import annotations
 import argparse
 import hashlib
 import os
-import pwd
 import re
 import stat
 import subprocess
 from typing import Optional
 
+from lib import user_paths
 from lib.types import JSONDict
 from lib.atomic_io import read_json_file, write_json_atomic
 from lib.tool_results import exception_issue, exit_status, failure, success, write_result
@@ -73,25 +73,10 @@ def _ownership_status(record: JSONDict, primary: str) -> JSONDict:
     return {
         "managed": bool(ownership and ownership["branch"] == record["branch"]
                         and ownership["repository"] == primary
-                        and _within(str(record["path"]), ownership["root"])),
+                        and user_paths.path_within(str(record["path"]), ownership["root"])),
         "task": ownership["task"] if ownership else None,
         "ownership_branch": ownership["branch"] if ownership else None,
     }
-
-
-def _effective_home() -> str:
-    try:
-        return pwd.getpwuid(os.geteuid()).pw_dir
-    except KeyError as exc:
-        raise RuntimeError("Could not resolve the current agent user's home") from exc
-
-
-def _expand_home_path(path: str, home: str) -> str:
-    if path == "~":
-        return home
-    if path.startswith(f"~{os.path.sep}"):
-        return os.path.join(home, path[2:])
-    return path
 
 
 def _git(
@@ -115,7 +100,7 @@ def _git(
 
 
 def _repository_root(repository: str) -> str:
-    candidate = os.path.abspath(_expand_home_path(repository, _effective_home()))
+    candidate = os.path.abspath(user_paths.expand_home_path(repository, user_paths.effective_home()))
     validate_filesystem_path(candidate, must_exist=True)
     if not os.path.isdir(candidate):
         raise ValueError(f"Repository path is not a directory: {candidate}")
@@ -125,16 +110,6 @@ def _repository_root(repository: str) -> str:
     if not os.path.isdir(root):
         raise ValueError(f"Git repository root is not a directory: {root}")
     return root
-
-
-def _within(path: str, parent: str) -> bool:
-    try:
-        resolved_parent = os.path.realpath(parent)
-        return os.path.commonpath(
-            (os.path.realpath(path), resolved_parent)
-        ) == resolved_parent
-    except ValueError:
-        return False
 
 
 def primary_agent_repository(path: str) -> str:
@@ -172,12 +147,12 @@ def inspect_agent_worktree(path: str) -> JSONDict:
 def _managed_root(home: str, override: Optional[str], *, create: bool) -> str:
     resolved_home = os.path.realpath(os.path.abspath(home))
     candidate = os.path.abspath(
-        _expand_home_path(override, resolved_home)
+        user_paths.expand_home_path(override, resolved_home)
         if override
         else os.path.join(resolved_home, _DEFAULT_WORKTREE_RELATIVE)
     )
     validate_filesystem_path(candidate, must_exist=False)
-    if candidate == resolved_home or not _within(candidate, resolved_home):
+    if candidate == resolved_home or not user_paths.path_within(candidate, resolved_home):
         raise ValueError("Agent worktree root must remain below the current user's home")
 
     relative = os.path.relpath(candidate, resolved_home)
@@ -253,7 +228,7 @@ def create_agent_worktree(
     branch: Optional[str] = None,
 ) -> JSONDict:
     """Create one isolated, explicitly owned worktree and a new task branch."""
-    user_home = os.path.abspath(home or _effective_home())
+    user_home = os.path.abspath(home or user_paths.effective_home())
     repository_root = primary_agent_repository(repository)
     default_branch = _validate_task(task)
     branch = _validate_branch(repository_root, branch) if branch is not None else default_branch
@@ -333,10 +308,10 @@ def _validate_branch(repository: str, branch: str) -> str:
 def adopt_agent_worktree(path: str, *, task: Optional[str] = None, root: Optional[str] = None,
                         home: Optional[str] = None) -> JSONDict:
     """Explicitly register an existing owned worktree without moving or cleaning it."""
-    managed_root = _managed_root(os.path.abspath(home or _effective_home()), root, create=False)
+    managed_root = _managed_root(os.path.abspath(home or user_paths.effective_home()), root, create=False)
     worktree = _repository_root(path)
     primary = primary_agent_repository(worktree)
-    if worktree == managed_root or not _within(worktree, managed_root) or os.path.samefile(worktree, primary):
+    if worktree == managed_root or not user_paths.path_within(worktree, managed_root) or os.path.samefile(worktree, primary):
         raise ValueError("Only secondary worktrees below the managed agent root can be adopted")
     if os.stat(worktree).st_uid != os.geteuid():
         raise ValueError("Workspace must be owned by the current user")
@@ -372,10 +347,10 @@ def remove_agent_worktree(
     dry_run: bool = False,
 ) -> JSONDict:
     """Remove a clean, merged, basaltwater-managed agent worktree and branch."""
-    user_home = os.path.abspath(home or _effective_home())
+    user_home = os.path.abspath(home or user_paths.effective_home())
     managed_root = _managed_root(user_home, root, create=False)
     worktree = _repository_root(path)
-    if worktree == managed_root or not _within(worktree, managed_root):
+    if worktree == managed_root or not user_paths.path_within(worktree, managed_root):
         raise ValueError("Only worktrees below the managed agent root can be removed")
 
     primary = primary_agent_repository(worktree)

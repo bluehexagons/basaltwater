@@ -30,7 +30,7 @@ class AgentRepositoryTests(unittest.TestCase):
                 host="localhost", username="human", system_type="agent_code_vm",
                 agent_repos=[GITHUB_REPOSITORY, "https://github.com/example/second.git"],
             )
-            stack.enter_context(patch.object(agent_steps, "_user_home", return_value=directory))
+            stack.enter_context(patch.object(agent_steps, "get_user_home", return_value=directory))
             stack.enter_context(patch.object(agent_steps, "_chown_path"))
             stack.enter_context(patch("common.storage_steps.assert_declared_storage_mount"))
             run = stack.enter_context(patch.object(
@@ -142,7 +142,7 @@ class AgentRepositoryTests(unittest.TestCase):
                                           side_effect=lambda argv, account_home, **kwargs: run(argv, **kwargs)))
                 operation = cachyos_steps.prepare_cachyos_workspace
             else:
-                stack.enter_context(patch.object(agent_steps, "_user_home", return_value=str(home)))
+                stack.enter_context(patch.object(agent_steps, "get_user_home", return_value=str(home)))
                 stack.enter_context(patch.object(agent_steps, "_chown_path"))
                 stack.enter_context(patch.object(agent_steps, "is_dry_run", return_value=False))
                 stack.enter_context(patch("common.storage_steps.assert_declared_storage_mount"))

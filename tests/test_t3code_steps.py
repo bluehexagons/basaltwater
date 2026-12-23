@@ -294,7 +294,7 @@ class T3CodeWebTest(unittest.TestCase):
         if installed:
             os.symlink(paths["DEVICE_PAIRING_NGINX_SITE"], paths["DEVICE_PAIRING_NGINX_LINK"])
         stack.enter_context(patch("common.t3code_steps.is_dry_run", return_value=False))
-        stack.enter_context(patch("common.t3code_steps._user_home", return_value=home))
+        stack.enter_context(patch("common.t3code_steps.get_user_home", return_value=home))
         stack.enter_context(patch("common.t3code_steps.os.geteuid", return_value=0))
         stack.enter_context(patch(
             "common.t3code_steps.shutil.which", return_value="/usr/sbin/nginx"
@@ -318,7 +318,7 @@ class T3CodeWebTest(unittest.TestCase):
             with open(service, "w", encoding="utf-8") as file_obj:
                 file_obj.write("T3 fixture\n")
             stack.enter_context(patch("common.t3code_steps.is_dry_run", return_value=False))
-            stack.enter_context(patch("common.t3code_steps._user_home", return_value=home))
+            stack.enter_context(patch("common.t3code_steps.get_user_home", return_value=home))
             stack.enter_context(patch("common.t3code_steps.pwd.getpwnam", return_value=account))
             stack.enter_context(patch("common.t3code_steps.can_manage_system_services", return_value=True))
             stack.enter_context(patch("common.t3code_steps._t3_reconciliation_path"))
@@ -540,7 +540,7 @@ class T3CodeWebTest(unittest.TestCase):
             os.symlink(destination, config_dir)
             with (
                 patch("common.t3code_steps.is_dry_run", return_value=False),
-                patch("common.t3code_steps._user_home", return_value=home),
+                patch("common.t3code_steps.get_user_home", return_value=home),
                 patch("common.t3code_steps.DEVICE_PAIRING_CONFIG_DIR", config_dir),
                 patch("common.t3code_steps.run") as run_command,
             ):
@@ -552,7 +552,7 @@ class T3CodeWebTest(unittest.TestCase):
     def test_pairing_removal_dry_run_has_no_side_effects(self) -> None:
         with (
             patch("common.t3code_steps.is_dry_run", return_value=True),
-            patch("common.t3code_steps._user_home") as user_home,
+            patch("common.t3code_steps.get_user_home") as user_home,
             patch("common.t3code_steps._remove_device_pairing") as remove_portal,
             patch("common.t3code_steps._remove_connect_restart_units") as remove_units,
             patch("common.t3code_steps.run") as run_command,
@@ -821,7 +821,7 @@ class T3CodeWebTest(unittest.TestCase):
 
     def test_unsupported_t3_bind_is_rejected_before_target_operations(self) -> None:
         with (
-            patch("common.t3code_steps._user_home") as home,
+            patch("common.t3code_steps.get_user_home") as home,
             patch("common.t3code_steps._configure_firewall") as firewall,
             patch("common.t3code_steps._t3_reconciliation_path") as lock,
             patch("common.t3code_steps.install_package") as packages,

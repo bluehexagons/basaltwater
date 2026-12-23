@@ -5,10 +5,10 @@ from __future__ import annotations
 import argparse
 import os
 import platform
-import pwd
 from datetime import datetime, timezone
 from typing import Optional
 
+from lib import user_paths
 from lib.atomic_io import write_json_atomic
 from lib.agent_readiness import sanitize_agent_storage, sanitize_browser_context, sanitize_development_readiness
 from lib.agent_containers import sanitize_container_storage
@@ -61,13 +61,6 @@ _BROWSER_REMEDIATIONS = frozenset(
 )
 
 
-def _effective_home() -> str:
-    try:
-        return pwd.getpwuid(os.geteuid()).pw_dir
-    except KeyError as exc:
-        raise RuntimeError("Could not resolve the current agent user's home") from exc
-
-
 def _sanitize_browser_processes(value: object) -> JSONDict:
     processes = value if isinstance(value, dict) else {}
     sanitized: JSONDict = {}
@@ -78,14 +71,6 @@ def _sanitize_browser_processes(value: object) -> JSONDict:
     if isinstance(processes.get("inspected"), bool):
         sanitized["inspected"] = processes["inspected"]
     return sanitized
-
-
-def _expand_home_path(path: str, home: str) -> str:
-    if path == "~":
-        return home
-    if path.startswith(f"~{os.path.sep}"):
-        return os.path.join(home, path[2:])
-    return path
 
 
 def _t3_log_summary(storage: JSONDict, metadata: JSONDict) -> JSONDict:
@@ -121,7 +106,7 @@ def build_agent_support_bundle(
     )
     from lib.t3code_readiness import inspect_t3code
 
-    user_home = os.path.abspath(home or _effective_home())
+    user_home = os.path.abspath(home or user_paths.effective_home())
     installation = inspect_installation_provenance(_INSTALLATION_ROOT)
     tools = inspect_agent_tools(list(DEFAULT_DOCTOR_TOOLS), home=user_home)
     host = inspect_host_readiness(user_home, container_storage=True) if container_storage else inspect_host_readiness(user_home)
@@ -252,7 +237,7 @@ def build_agent_support_bundle(
 def write_agent_support_bundle(bundle: JSONDict, output: str, home: str) -> str:
     """Write a new private support snapshot below the current user's home."""
     user_home = os.path.realpath(os.path.abspath(home))
-    path = os.path.abspath(_expand_home_path(output, user_home))
+    path = os.path.abspath(user_paths.expand_home_path(output, user_home))
     validate_filesystem_path(path, must_exist=False)
     try:
         contained = os.path.commonpath((os.path.realpath(path), user_home)) == user_home
@@ -277,7 +262,7 @@ def write_agent_support_bundle(bundle: JSONDict, output: str, home: str) -> str:
 def run_agent_support_command(args: argparse.Namespace) -> int:
     """Build and optionally save a redacted local support snapshot."""
     try:
-        home = os.path.abspath(_effective_home())
+        home = os.path.abspath(user_paths.effective_home())
         bundle = build_agent_support_bundle(
             home,
             browser_smoke=args.browser_smoke,

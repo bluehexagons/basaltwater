@@ -165,7 +165,7 @@ class TestAgentStorageSetupCommand(unittest.TestCase):
             with (
                 self.subTest(uid=uid, dry_run=dry_run),
                 patch.object(agent_steps.os, "geteuid", return_value=uid),
-                patch.object(agent_steps, "_user_home", return_value="/home/agent"),
+                patch.object(agent_steps, "get_user_home", return_value="/home/agent"),
                 patch.object(agent_steps, "is_dry_run", return_value=dry_run),
                 patch.object(agent_steps, "validate_filesystem_path"),
                 patch.object(agent_steps.os.path, "islink", return_value=False),

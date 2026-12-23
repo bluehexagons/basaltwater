@@ -298,7 +298,7 @@ class BrowserAutomationProvisioningTests(unittest.TestCase):
         config = _config("codex")
         completed = SimpleNamespace(returncode=0, stdout="", stderr="")
         with (
-            patch.object(browser_automation_steps, "_user_home", return_value="/home/agent"),
+            patch.object(browser_automation_steps, "get_user_home", return_value="/home/agent"),
             patch.object(browser_automation_steps.os.path, "exists", return_value=True),
             patch.object(
                 browser_automation_steps,
@@ -323,7 +323,7 @@ class BrowserAutomationProvisioningTests(unittest.TestCase):
             (cache / ".basaltwater-chromium-1.2.3.installed").touch()
             # The native registry key for /fixture/node_modules/playwright-core.
             link = cache / ".links/b9ee657d741233981a01e597eed0c09657464cc1"
-            with (patch.object(b, "_user_home", return_value=home),
+            with (patch.object(b, "get_user_home", return_value=home),
                   patch.object(b.os.path, "exists", return_value=True),
                   patch.object(b, "_browser_executable_command", return_value="printf /bin/sh"),
                   patch.object(b, "_run_as_login_user", return_value=SimpleNamespace(returncode=0)) as login):
@@ -342,7 +342,7 @@ class BrowserAutomationProvisioningTests(unittest.TestCase):
         missing_executable = SimpleNamespace(returncode=1, stdout="", stderr="")
         installed = SimpleNamespace(returncode=0, stdout="", stderr="")
         with (
-            patch.object(browser_automation_steps, "_user_home", return_value="/home/agent"),
+            patch.object(browser_automation_steps, "get_user_home", return_value="/home/agent"),
             patch.object(browser_automation_steps.os.path, "exists", return_value=True),
             patch.object(
                 browser_automation_steps,
@@ -381,7 +381,7 @@ class BrowserAutomationProvisioningTests(unittest.TestCase):
             )
             with (
                 patch.object(browser_automation_steps, "_tool_available", return_value=True),
-                patch.object(browser_automation_steps, "_user_home", return_value=str(home)),
+                patch.object(browser_automation_steps, "get_user_home", return_value=str(home)),
                 patch.object(browser_automation_steps, "_chown_user_directory_chain"),
                 patch.object(browser_automation_steps.pwd, "getpwnam", return_value=SimpleNamespace(
                     pw_uid=os.getuid(), pw_gid=os.getgid())),
@@ -407,7 +407,7 @@ class BrowserAutomationProvisioningTests(unittest.TestCase):
         successful = SimpleNamespace(returncode=0, stdout="", stderr="")
         with (
             patch.object(browser_automation_steps, "_tool_path", return_value="/opt/agent tools/codex"),
-            patch.object(browser_automation_steps, "_user_home", return_value="/home/agent"),
+            patch.object(browser_automation_steps, "get_user_home", return_value="/home/agent"),
             patch.object(
                 browser_automation_steps,
                 "_run_as_login_user",
@@ -432,7 +432,7 @@ class BrowserAutomationProvisioningTests(unittest.TestCase):
         )
         with (
             patch.object(browser_automation_steps, "_tool_path", return_value="/usr/bin/codex"),
-            patch.object(browser_automation_steps, "_user_home", return_value="/home/agent"),
+            patch.object(browser_automation_steps, "get_user_home", return_value="/home/agent"),
             patch.object(
                 browser_automation_steps,
                 "_run_as_login_user",
@@ -462,7 +462,7 @@ class BrowserAutomationProvisioningTests(unittest.TestCase):
             )
             with (
                 patch.object(browser_automation_steps, "_tool_available", return_value=True),
-                patch.object(browser_automation_steps, "_user_home", return_value=str(home)),
+                patch.object(browser_automation_steps, "get_user_home", return_value=str(home)),
                 patch.object(browser_automation_steps, "_chown_user_directory_chain"),
                 patch.object(browser_automation_steps.pwd, "getpwnam", return_value=SimpleNamespace(
                     pw_uid=os.getuid(), pw_gid=os.getgid())),
@@ -488,7 +488,7 @@ class BrowserAutomationProvisioningTests(unittest.TestCase):
                 path.write_text(content, encoding='utf-8')
                 with (
                     patch.object(browser_automation_steps, '_tool_available', return_value=True),
-                    patch.object(browser_automation_steps, '_user_home', return_value=str(home)),
+                    patch.object(browser_automation_steps, 'get_user_home', return_value=str(home)),
                     patch.object(browser_automation_steps, 'write_json_atomic') as write,
                     patch.object(browser_automation_steps, '_chown_user_directory_chain') as chown,
                 ):
@@ -526,7 +526,7 @@ class BrowserAutomationProvisioningTests(unittest.TestCase):
                     original_stat = path.lstat()
                     with (
                         patch.object(browser_automation_steps, "_tool_available", return_value=True),
-                        patch.object(browser_automation_steps, "_user_home", return_value=str(home)),
+                        patch.object(browser_automation_steps, "get_user_home", return_value=str(home)),
                         patch.object(browser_automation_steps, "write_json_atomic") as write,
                         patch.object(browser_automation_steps, "_chown_user_directory_chain") as chown,
                     ):
@@ -656,7 +656,7 @@ class BrowserAutomationProvisioningTests(unittest.TestCase):
         config = _config("opencode")
         timed_out = SimpleNamespace(returncode=124, stdout="", stderr="")
         with (
-            patch.object(browser_automation_steps, "_user_home", return_value="/home/agent"),
+            patch.object(browser_automation_steps, "get_user_home", return_value="/home/agent"),
             patch.object(
                 browser_automation_steps,
                 "_run_as_login_user",

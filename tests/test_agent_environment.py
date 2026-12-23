@@ -14,7 +14,7 @@ import unittest
 from unittest.mock import patch
 
 from desktop.browser_session import BROWSERS
-from lib import agent_cli, agent_environment, agent_workspace
+from lib import agent_cli, agent_environment, agent_workspace, user_paths
 from lib.installation_info import inspect_installation_provenance
 from lib.agent_probe import ProbeResult
 
@@ -37,7 +37,7 @@ class TestAgentEnvironment(unittest.TestCase):
     def test_missing_declarations_do_not_invent_deployments(self) -> None:
         with (
             patch.object(agent_workspace, "_repository_root", return_value=self.directory),
-            patch.object(agent_workspace, "_effective_home", return_value=self.directory),
+            patch.object(user_paths, "effective_home", return_value=self.directory),
             patch.object(agent_workspace, "_worktree_record", return_value={"branch": "dev", "head": "a" * 40, "dirty": False}),
             patch.object(agent_environment.shutil, "which", side_effect=lambda name: "/bin/agy" if name == "agy" else None),
             patch.object(agent_environment.subprocess, "run") as execute,
@@ -90,7 +90,7 @@ class TestAgentEnvironment(unittest.TestCase):
 
         with (
             patch.object(agent_workspace, "_repository_root", return_value=self.directory),
-            patch.object(agent_workspace, "_effective_home", return_value=self.directory),
+            patch.object(user_paths, "effective_home", return_value=self.directory),
             patch.object(agent_environment.subprocess, "run", side_effect=AssertionError("Unexpected process")),
             patch("lib.publishing_auth.credential_paths", side_effect=AssertionError("Authentication inspection")),
         ):
@@ -119,7 +119,7 @@ class TestAgentEnvironment(unittest.TestCase):
     def test_publishing_discovery_and_guidance_never_inspect_authentication(self) -> None:
         with (
             patch.object(agent_workspace, "_repository_root", return_value=self.directory),
-            patch.object(agent_workspace, "_effective_home", return_value=self.directory),
+            patch.object(user_paths, "effective_home", return_value=self.directory),
             patch.object(agent_workspace, "_worktree_record", return_value={"branch": "main", "head": "a" * 40, "dirty": False}),
             patch.object(agent_environment.shutil, "which", side_effect=lambda name: "/bin/" + name if name in ("butler", "steamcmd") else None),
             patch.object(agent_environment.subprocess, "run") as execute,
@@ -146,7 +146,7 @@ class TestAgentEnvironment(unittest.TestCase):
             skill.chmod(0o644)
         with (
             patch.object(agent_workspace, "_repository_root", return_value=self.directory),
-            patch.object(agent_workspace, "_effective_home", return_value=self.directory),
+            patch.object(user_paths, "effective_home", return_value=self.directory),
             patch.object(agent_workspace, "_worktree_record", return_value={"branch": "main", "head": "a" * 40, "dirty": False}),
             patch.object(agent_environment.shutil, "which", side_effect=lambda name: "/usr/bin/" + name),
             patch.object(agent_environment.subprocess, "run") as execute,
@@ -184,7 +184,7 @@ class TestAgentEnvironment(unittest.TestCase):
         legacy.mkdir(parents=True)
         with (
             patch.object(agent_workspace, "_repository_root", return_value=self.directory),
-            patch.object(agent_workspace, "_effective_home", return_value=self.directory),
+            patch.object(user_paths, "effective_home", return_value=self.directory),
             patch.object(agent_workspace, "_worktree_record", return_value={"branch": "main", "head": "a" * 40, "dirty": False}),
             patch.object(agent_environment.shutil, "which", return_value=None),
             redirect_stdout(output := StringIO()),
@@ -222,7 +222,7 @@ class TestAgentEnvironment(unittest.TestCase):
         self.kernel.return_value = "6.6.87.2-microsoft-standard-WSL2"
         with (
             patch.object(agent_workspace, "_repository_root", return_value=self.directory),
-            patch.object(agent_workspace, "_effective_home", return_value=self.directory),
+            patch.object(user_paths, "effective_home", return_value=self.directory),
             patch.object(agent_workspace, "_worktree_record", return_value={"branch": "main", "head": "a" * 40, "dirty": False}),
             patch.object(agent_environment.shutil, "which", side_effect=lambda name: "/usr/bin/" + name),
             patch.object(agent_environment.subprocess, "run") as execute,
@@ -247,7 +247,7 @@ class TestAgentEnvironment(unittest.TestCase):
         skill.chmod(0o644)
         with (
             patch.object(agent_workspace, "_repository_root", return_value=self.directory),
-            patch.object(agent_workspace, "_effective_home", return_value=self.directory),
+            patch.object(user_paths, "effective_home", return_value=self.directory),
             patch.object(agent_workspace, "_worktree_record", return_value={"branch": "main", "head": "a" * 40, "dirty": False}),
             patch.object(agent_environment.shutil, "which", side_effect=lambda name: "/bin/" + name if name in (
                 "blender", "krita", "gimp", "inkscape", "audacity", "shotcut",
@@ -286,7 +286,7 @@ class TestAgentEnvironment(unittest.TestCase):
                 skill.chmod(0o644)
                 with (
                     patch.object(agent_workspace, "_repository_root", return_value=self.directory),
-                    patch.object(agent_workspace, "_effective_home", return_value=self.directory),
+                    patch.object(user_paths, "effective_home", return_value=self.directory),
                     patch.object(agent_workspace, "_worktree_record", return_value={"branch": "main", "head": "a" * 40, "dirty": False}),
                     patch.object(agent_environment.shutil, "which", return_value="/bin/tool"),
                     patch.object(agent_environment.subprocess, "run") as execute,
@@ -322,7 +322,7 @@ class TestAgentEnvironment(unittest.TestCase):
         self.declaration(deployments={"staging": mapping}, artifact_directories=[".artifacts", ".artifacts"])
         with (
             patch.object(agent_workspace, "_repository_root", return_value=self.directory),
-            patch.object(agent_workspace, "_effective_home", return_value=self.directory),
+            patch.object(user_paths, "effective_home", return_value=self.directory),
             patch.object(agent_workspace, "_worktree_record", return_value={"branch": "staging", "head": "b" * 40, "dirty": True}),
             patch.object(agent_environment.shutil, "which", side_effect=lambda name: "/bin/git" if name == "git" else None),
         ):
@@ -346,7 +346,7 @@ class TestAgentEnvironment(unittest.TestCase):
         )
         with (
             patch.object(agent_workspace, "_repository_root", return_value=self.directory),
-            patch.object(agent_workspace, "_effective_home", return_value=self.directory),
+            patch.object(user_paths, "effective_home", return_value=self.directory),
             patch.object(agent_workspace, "_worktree_record", return_value={"branch": "main", "head": "a" * 40, "dirty": False}),
             patch.object(agent_environment.shutil, "which", side_effect=lambda name: "/bin/blender" if name == "blender" else None),
             patch.object(agent_environment.subprocess, "run") as execute,
@@ -473,7 +473,7 @@ class TestAgentEnvironment(unittest.TestCase):
         }})
         with (
             patch.object(agent_workspace, "_repository_root", return_value=self.directory),
-            patch.object(agent_workspace, "_effective_home", return_value=self.directory),
+            patch.object(user_paths, "effective_home", return_value=self.directory),
             patch.object(agent_workspace, "_worktree_record", return_value={"branch": "main", "head": "b" * 40, "dirty": False}),
             patch.object(agent_environment.shutil, "which", side_effect=lambda name: "/bin/" + name),
             patch.object(agent_environment.subprocess, "run") as execute,
@@ -504,7 +504,7 @@ class TestAgentEnvironment(unittest.TestCase):
         with (
             patch.object(agent_environment, "inspect_installation_provenance", wraps=inspect_installation_provenance),
             patch.object(agent_workspace, "_repository_root", return_value=self.directory),
-            patch.object(agent_workspace, "_effective_home", return_value=self.directory),
+            patch.object(user_paths, "effective_home", return_value=self.directory),
             patch.object(agent_workspace, "_worktree_record", return_value={"branch": "main", "head": "b" * 40, "dirty": False}),
             patch.object(agent_environment, "__file__", str(Path(self.directory, "lib/agent_environment.py"))),
             patch.object(agent_environment.shutil, "which", return_value=None),
@@ -522,7 +522,7 @@ class TestAgentEnvironment(unittest.TestCase):
     def test_unrecorded_source_does_not_confuse_project_commit_with_installation(self) -> None:
         with (
             patch.object(agent_workspace, "_repository_root", return_value=self.directory),
-            patch.object(agent_workspace, "_effective_home", return_value=self.directory),
+            patch.object(user_paths, "effective_home", return_value=self.directory),
             patch.object(agent_workspace, "_worktree_record", return_value={"branch": "main", "head": "b" * 40, "dirty": False}),
             patch.object(agent_environment.shutil, "which", return_value=None),
         ):
@@ -543,7 +543,7 @@ class TestAgentEnvironment(unittest.TestCase):
         node.chmod(0o700)
         with (
             patch.object(agent_workspace, "_repository_root", return_value=self.directory),
-            patch.object(agent_workspace, "_effective_home", return_value=self.directory),
+            patch.object(user_paths, "effective_home", return_value=self.directory),
             patch.object(agent_workspace, "_worktree_record", return_value={"branch": "main", "head": "b" * 40, "dirty": False}),
             patch.object(agent_environment.shutil, "which", side_effect=lambda name: "/usr/bin/" + name if name in ("node", "npm") else None),
             patch.dict(os.environ, {"NVM_DIR": str(nvm)}),
@@ -582,7 +582,7 @@ class TestAgentEnvironment(unittest.TestCase):
                                           "--capability", "development", "--json"])
                 with (
                     patch.object(agent_workspace, "_repository_root", return_value=self.directory),
-                    patch.object(agent_workspace, "_effective_home", return_value=self.directory),
+                    patch.object(user_paths, "effective_home", return_value=self.directory),
                     patch.object(agent_workspace, "_worktree_record", return_value={"branch": "main", "head": "b" * 40, "dirty": False}),
                     patch.object(agent_environment.shutil, "which", return_value=None),
                     patch.dict(os.environ, {"NVM_DIR": str(root / "missing-nvm")}),
@@ -608,7 +608,7 @@ class TestAgentEnvironment(unittest.TestCase):
                    "same_revision": {"invoked_managed": False, "managed_service": None}}
         with (
             patch.object(agent_workspace, "_repository_root", return_value=self.directory),
-            patch.object(agent_workspace, "_effective_home", return_value=self.directory),
+            patch.object(user_paths, "effective_home", return_value=self.directory),
             patch.object(agent_workspace, "_worktree_record", return_value={"branch": "main", "head": "b" * 40, "dirty": False}),
             patch.object(agent_environment.shutil, "which", return_value=None),
             patch.object(agent_environment, "inspect_installation_context", return_value=context) as inspect,

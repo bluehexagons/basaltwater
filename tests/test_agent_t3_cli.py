@@ -32,7 +32,7 @@ class T3HostCliTests(unittest.TestCase):
             admin = home / "admin-pair.py"
             admin.write_text("# fixture\n")
             stack.enter_context(patch.object(t3code_steps, "is_dry_run", return_value=False))
-            stack.enter_context(patch.object(t3code_steps, "_user_home", return_value=directory))
+            stack.enter_context(patch.object(t3code_steps, "get_user_home", return_value=directory))
             stack.enter_context(patch.object(t3code_steps.pwd, "getpwnam", return_value=account))
             stack.enter_context(patch.object(t3code_steps.os, "chown"))
             link_owner = stack.enter_context(patch.object(t3code_steps.os, "lchown"))

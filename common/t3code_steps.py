@@ -43,7 +43,7 @@ from lib.config import SetupConfig
 from lib.local_http import open_loopback
 from lib.machine_state import can_manage_system_services
 from lib.node_toolchain import SUPPORTED_NODE_RANGE, is_supported_node
-from lib.remote_utils import install_package, is_dry_run, run
+from lib.remote_utils import get_user_home, install_package, is_dry_run, run
 from lib.setup_directories import directory_fd
 from lib.ufw_ingress import verify_live_ufw_ingress
 from lib.t3code_runtime import (
@@ -138,13 +138,6 @@ _T3_COMMAND_OUTPUT_EXCERPT_LIMIT = 1200
 _T3_NATIVE_PROBE_TIMEOUT = 30
 _T3_NATIVE_REBUILD_TIMEOUT = 10 * 60
 _T3_TUNNEL_HANDOFF_MIN_VERSION = (0, 1, 12)
-
-
-def _user_home(config: SetupConfig) -> str:
-    try:
-        return pwd.getpwnam(config.username).pw_dir
-    except KeyError as exc:
-        raise RuntimeError(f"Target user does not exist: {config.username}") from exc
 
 
 def _workspace(config: SetupConfig, home: str) -> str:
@@ -2287,7 +2280,7 @@ def remove_device_pairing(config: SetupConfig) -> None:
         print("  [DRY-RUN] Would remove the managed device-pairing portal and credentials")
         return
 
-    home = _user_home(config)
+    home = get_user_home(config.username)
     _remove_device_pairing()
     _remove_connect_restart_units(os.path.join(home, ".t3"))
     _remove_t3_https(config, pairing_only=True)
@@ -2300,7 +2293,7 @@ def disable_t3code_web(config: SetupConfig) -> None:
         print("  [DRY-RUN] Would close T3 Code ingress and stop its managed user service")
         return
 
-    home = _user_home(config)
+    home = get_user_home(config.username)
     _remove_t3_https(config)
     _configure_firewall(config, config.web_interface_port, "127.0.0.1")
     _remove_device_pairing()
@@ -2329,7 +2322,7 @@ def install_t3code_web(config: SetupConfig) -> None:
         print("  [DRY-RUN] Would install the T3 Code headless web service")
         return
 
-    home = _user_home(config)
+    home = get_user_home(config.username)
     account = pwd.getpwnam(config.username)
     port = config.web_interface_port
     workspace = _workspace(config, home)

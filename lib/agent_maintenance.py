@@ -11,6 +11,7 @@ import time
 from datetime import datetime, timezone
 from typing import Any, Optional
 
+from lib import user_paths
 from lib.atomic_io import remove_file_durable, write_json_atomic
 from lib.tool_results import exception_issue, exit_status, failure, from_report, write_result
 from lib.types import JSONDict
@@ -37,25 +38,14 @@ def agent_maintenance_path(home: str) -> str:
     return path
 
 
-def _within(path: str, parent: str) -> bool:
-    try:
-        resolved_parent = os.path.realpath(parent)
-        return (
-            os.path.commonpath((os.path.realpath(path), resolved_parent))
-            == resolved_parent
-        )
-    except ValueError:
-        return False
-
-
 def _state_parent(home: str, *, create: bool) -> str:
     path = agent_maintenance_path(home)
     parent = os.path.dirname(path)
-    if not _within(parent, home):
+    if not user_paths.path_within(parent, home):
         raise RuntimeError("Agent maintenance state must remain below the user's home")
     if create:
         os.makedirs(parent, mode=0o700, exist_ok=True)
-    if not os.path.isdir(parent) or not _within(parent, home):
+    if not os.path.isdir(parent) or not user_paths.path_within(parent, home):
         raise RuntimeError("Agent maintenance state must remain below the user's home")
     if os.path.islink(parent):
         raise RuntimeError("Agent maintenance state directory must not be a symbolic link")
@@ -119,7 +109,7 @@ def inspect_agent_maintenance(
     if not math.isfinite(current_time):
         return _result("invalid")
     path = agent_maintenance_path(user_home)
-    if not _within(path, user_home):
+    if not user_paths.path_within(path, user_home):
         return _result("invalid")
     descriptor = -1
     try:
@@ -141,7 +131,7 @@ def inspect_agent_maintenance(
             or metadata.st_uid != home_owner
             or stat.S_IMODE(metadata.st_mode) & 0o077
             or metadata.st_size > _MAX_HOLD_BYTES
-            or not _within(resolved_descriptor, user_home)
+            or not user_paths.path_within(resolved_descriptor, user_home)
         ):
             return _result("invalid")
         with os.fdopen(descriptor, encoding="utf-8") as file_obj:

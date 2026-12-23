@@ -17,7 +17,7 @@ from unittest.mock import patch
 from basaltwater import _patch_preserve_keys
 from common import cachyos_steps
 from desktop import apps_steps
-from lib import agent_environment, agent_workspace, cachyos, cachyos_refresh, reconstruct
+from lib import agent_environment, agent_workspace, cachyos, cachyos_refresh, reconstruct, user_paths
 from lib.arg_parser import add_setup_arguments, create_setup_argument_parser
 from lib.config import SetupConfig
 from lib.cache import merge_setup_configs
@@ -182,7 +182,7 @@ class MusicToolsTests(unittest.TestCase):
                     executable = "/bin/" + alias
                     with (
                         patch.object(agent_workspace, "_repository_root", return_value=root),
-                        patch.object(agent_workspace, "_effective_home", return_value=root),
+                        patch.object(user_paths, "effective_home", return_value=root),
                         patch.object(agent_workspace, "_worktree_record", return_value={
                             "branch": "main", "head": "a" * 40, "dirty": False,
                         }),

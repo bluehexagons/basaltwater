@@ -76,7 +76,7 @@ class OpenCodeDiscoveryTests(unittest.TestCase):
         path.parent.mkdir(parents=True)
         path.write_text("keep")
         with (
-            patch.object(agent_steps, "_user_home", return_value=self.home),
+            patch.object(agent_steps, "get_user_home", return_value=self.home),
             patch.object(agent_steps, "is_dry_run", return_value=False),
             patch.object(agent_steps, "_tool_path", return_value=None),
             patch.object(agent_steps, "run") as run,
@@ -92,7 +92,7 @@ class OpenCodeDiscoveryTests(unittest.TestCase):
         with (
             patch.object(agent_steps, "_install_script_tool"),
             patch.object(agent_steps, "_tool_path", return_value=self.path),
-            patch.object(agent_steps, "_user_home", return_value=self.home),
+            patch.object(agent_steps, "get_user_home", return_value=self.home),
             patch.object(agent_steps, "is_dry_run", return_value=False),
             patch.object(agent_steps, "_run_as_login_user", return_value=subprocess.CompletedProcess(
                 [], 0, "opencode v2.5.1\n", ""
@@ -111,7 +111,7 @@ class OpenCodeDiscoveryTests(unittest.TestCase):
         with (
             patch.object(agent_steps, "_install_script_tool"),
             patch.object(agent_steps, "_tool_path", return_value=self.path),
-            patch.object(agent_steps, "_user_home", return_value=self.home),
+            patch.object(agent_steps, "get_user_home", return_value=self.home),
             patch.object(agent_steps, "is_dry_run", return_value=False),
             patch.object(agent_steps, "_run_as_login_user", return_value=subprocess.CompletedProcess(
                 [], 0, "1.19.6\n", ""
@@ -133,7 +133,7 @@ class OpenCodeDiscoveryTests(unittest.TestCase):
                 self.subTest(path=path, fresh=fresh),
                 patch.object(agent_steps, "_install_script_tool"),
                 patch.object(agent_steps, "_tool_path", return_value=path),
-                patch.object(agent_steps, "_user_home", return_value=self.home),
+                patch.object(agent_steps, "get_user_home", return_value=self.home),
                 patch.object(agent_steps, "is_dry_run", return_value=False),
                 patch.object(agent_steps, "_run_as_login_user", return_value=subprocess.CompletedProcess(
                     [], 0, "opencode v3.0.0\n", ""
@@ -348,7 +348,7 @@ class OpenCodeDiagnosticsTests(unittest.TestCase):
         seed.write_text("fixture")
         config = SetupConfig(host="fixture", username="fixture", system_type="agent_vm", install_opencode=True)
         with (
-            patch.object(agent_steps, "_user_home", return_value=self.home),
+            patch.object(agent_steps, "get_user_home", return_value=self.home),
             patch.object(agent_steps, "REMOTE_AGENT_PAYLOAD_DIR", str(payload)),
             patch.object(agent_steps, "is_dry_run", return_value=False),
             patch.object(agent_steps, "_copy_payload_directory"),

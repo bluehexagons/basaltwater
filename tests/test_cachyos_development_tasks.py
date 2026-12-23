@@ -19,7 +19,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from desktop import control_state, debian_development, development, development_worker, evidence, native_session, session_runtime
-from lib import desktop_cli
+from lib import desktop_cli, user_paths
 from lib import agent_environment, agent_workspace
 from lib.atomic_io import write_json_atomic
 
@@ -1003,7 +1003,7 @@ class TestDevelopmentManifest(unittest.TestCase):
         request.assert_not_called()
 
     def test_native_task_commands_are_discovered_without_project_execution(self):
-        with tempfile.TemporaryDirectory() as temporary, patch.object(agent_workspace, "_repository_root", return_value=temporary), patch.object(agent_workspace, "_effective_home", return_value=temporary), patch.object(agent_workspace, "_worktree_record", return_value={"branch": "main", "head": "a" * 40, "dirty": False}), patch.object(agent_environment, "is_cachyos", return_value=True), patch.object(agent_environment.shutil, "which", return_value=None), patch.object(agent_environment.subprocess, "run") as execute:
+        with tempfile.TemporaryDirectory() as temporary, patch.object(agent_workspace, "_repository_root", return_value=temporary), patch.object(user_paths, "effective_home", return_value=temporary), patch.object(agent_workspace, "_worktree_record", return_value={"branch": "main", "head": "a" * 40, "dirty": False}), patch.object(agent_environment, "is_cachyos", return_value=True), patch.object(agent_environment.shutil, "which", return_value=None), patch.object(agent_environment.subprocess, "run") as execute:
             Path(temporary, "project.godot").write_text('[application]\nconfig/features=PackedStringArray("4.7")\n')
             Path(temporary, "package.json").write_text('{"scripts":{"test":"must never execute"}}')
             result = agent_environment.inspect_environment(temporary)
@@ -1021,7 +1021,7 @@ class TestDevelopmentManifest(unittest.TestCase):
         execute.assert_not_called()
 
     def test_non_godot_projects_do_not_advertise_engine_tasks(self):
-        with tempfile.TemporaryDirectory() as temporary, patch.object(agent_workspace, "_repository_root", return_value=temporary), patch.object(agent_workspace, "_effective_home", return_value=temporary), patch.object(agent_workspace, "_worktree_record", return_value={"branch": "main", "head": "a" * 40, "dirty": False}), patch.object(agent_environment, "is_cachyos", return_value=True), patch.object(agent_environment.shutil, "which", return_value=None), patch.object(agent_environment.subprocess, "run") as execute, patch.object(development, "session_environment") as session:
+        with tempfile.TemporaryDirectory() as temporary, patch.object(agent_workspace, "_repository_root", return_value=temporary), patch.object(user_paths, "effective_home", return_value=temporary), patch.object(agent_workspace, "_worktree_record", return_value={"branch": "main", "head": "a" * 40, "dirty": False}), patch.object(agent_environment, "is_cachyos", return_value=True), patch.object(agent_environment.shutil, "which", return_value=None), patch.object(agent_environment.subprocess, "run") as execute, patch.object(development, "session_environment") as session:
             for node in (False, True):
                 with self.subTest(node=node):
                     if node:

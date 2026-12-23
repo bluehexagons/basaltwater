@@ -454,7 +454,7 @@ class SetupLoginTests(unittest.TestCase):
 
     def test_setup_keeps_current_auth_or_logs_in_after_refresh_failure(self):
         config = SetupConfig(system_type='agent_code_vm', host='vm.example', username='agent', agent_auth_source='login')
-        with patch.object(agent_steps, 'is_dry_run', return_value=False), patch.object(agent_steps, '_user_home', return_value='/fake/agent'), patch.object(agent_steps, 'inspect_codex_auth_file', return_value={'status': 'current'}), patch.object(agent_steps, '_run_as_login_user') as run, redirect_stdout(io.StringIO()):
+        with patch.object(agent_steps, 'is_dry_run', return_value=False), patch.object(agent_steps, 'get_user_home', return_value='/fake/agent'), patch.object(agent_steps, 'inspect_codex_auth_file', return_value={'status': 'current'}), patch.object(agent_steps, '_run_as_login_user') as run, redirect_stdout(io.StringIO()):
             run.return_value = subprocess.CompletedProcess([], 0, '', '')
             agent_steps.run_codex_auth_maintenance(config)
             self.assertEqual(run.call_count, 1)
@@ -466,7 +466,7 @@ class SetupLoginTests(unittest.TestCase):
 
     def test_unattended_missing_auth_fails_without_starting_login(self):
         config = SetupConfig(system_type='agent_code_vm', host='vm.example', username='agent', agent_auth_source='check')
-        with patch.object(agent_steps, 'is_dry_run', return_value=False), patch.object(agent_steps, '_user_home', return_value='/fake/agent'), patch.object(agent_steps, 'inspect_codex_auth_file', return_value={'status': 'invalid'}), patch.object(agent_steps, '_run_as_login_user', return_value=subprocess.CompletedProcess([], 0, '', '')) as run:
+        with patch.object(agent_steps, 'is_dry_run', return_value=False), patch.object(agent_steps, 'get_user_home', return_value='/fake/agent'), patch.object(agent_steps, 'inspect_codex_auth_file', return_value={'status': 'invalid'}), patch.object(agent_steps, '_run_as_login_user', return_value=subprocess.CompletedProcess([], 0, '', '')) as run:
             with self.assertRaisesRegex(RuntimeError, 'agent auth login vm.example agent'):
                 agent_steps.run_codex_auth_maintenance(config)
         run.assert_called_once()

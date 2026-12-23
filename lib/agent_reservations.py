@@ -17,7 +17,8 @@ import sys
 from typing import Iterator
 import uuid
 
-from lib.agent_workspace import _effective_home, _managed_root
+from lib import user_paths
+from lib.agent_workspace import _managed_root
 from lib.atomic_io import read_json_file, write_json_atomic
 from lib.remote_utils import is_dry_run
 from lib.streamed_process import run_streamed
@@ -49,7 +50,7 @@ def _label(value: str, name: str) -> str:
 
 
 def _root() -> Path:
-    home = _effective_home()
+    home = user_paths.effective_home()
     root = Path(_managed_root(home, os.path.join(home, ".local/state/basaltwater/reservations"), create=True))
     if root.stat().st_mode & 0o077:
         raise ValueError("Reservation state must be private (mode 0700)")

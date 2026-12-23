@@ -28,7 +28,7 @@ class ProviderSetupTests(unittest.TestCase):
             git_identity_source="none",
         )
         self.enterContext(patch.object(setup_common, "_local_user_home", return_value=str(self.home)))
-        self.enterContext(patch.object(agent_steps, "_user_home", return_value=str(self.home)))
+        self.enterContext(patch.object(agent_steps, "get_user_home", return_value=str(self.home)))
         self.enterContext(patch.object(agent_steps, "is_dry_run", return_value=False))
         self.output = self.enterContext(redirect_stdout(io.StringIO()))
 
