@@ -18,6 +18,8 @@ import subprocess
 import sys
 import threading
 import urllib.parse
+from collections.abc import Iterator
+from contextlib import contextmanager, nullcontext
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import Any
@@ -849,6 +851,42 @@ class WebPanelState:
         return self.status_cache.read("trust", 60, collect).value
 
 
+_PROJECT_FORMS = {page.ACTION: page for page in (publishing_github, publishing_git, publishing_workflow)}
+_PUBLISHING_ACTIONS = tuple("/actions/publishing/" + action for action in PUBLISHING_FIELDS)
+# What reading a project, release or rollout can raise.
+_READ_ERRORS = (OSError, RuntimeError, ValueError)
+
+
+class _Refusal(Exception):
+    """A plain-text error response for the current request."""
+
+    def __init__(self, message: str, status: HTTPStatus = HTTPStatus.BAD_REQUEST) -> None:
+        super().__init__(message)
+        self.message = message
+        self.status = status
+
+
+@contextmanager
+def _refuse(
+    message: str,
+    status: HTTPStatus = HTTPStatus.BAD_REQUEST,
+    errors: type[Exception] | tuple[type[Exception], ...] = ValueError,
+) -> Iterator[None]:
+    """Answer the listed errors with ``message`` instead of their own text."""
+    try:
+        yield
+    except errors:
+        raise _Refusal(message, status) from None
+
+
+def _review_steps(area: str) -> tuple[str, ...]:
+    return tuple(f"/actions/{area}/{step}" for step in ("review", "submit", "cancel"))
+
+
+def _refuse_query(query: str, message: str) -> None:
+    if query:
+        raise _Refusal(message)
+
 
 class WebPanelHandler(BaseHTTPRequestHandler):
     server_version = "basaltwater-web-panel/1"
@@ -1015,141 +1053,135 @@ class WebPanelHandler(BaseHTTPRequestHandler):
 
     def _get(self) -> None:
         parsed = urllib.parse.urlsplit(self.path)
-        path = parsed.path
+        path, query = parsed.path, parsed.query
         if path.startswith(status_model.API_PREFIX):
-            status_model.serve(self, path.removeprefix(status_model.API_PREFIX), parsed.query)
+            status_model.serve(self, path.removeprefix(status_model.API_PREFIX), query)
             return
+        if self._get_asset(path, query):
+            return
+        if not self._feature_available(path):
+            self._send(HTTPStatus.NOT_FOUND, "Feature is not installed on this machine\n", "text/plain")
+            return
+        page = self._PAGES.get(path)
+        if page is None:
+            self._send(HTTPStatus.NOT_FOUND, "Not found\n", "text/plain")
+            return
+        try:
+            page(self, path, query)
+        except _Refusal as refusal:
+            self._send(refusal.status, refusal.message + "\n", "text/plain")
+
+    def _get_asset(self, path: str, query: str) -> bool:
+        """Send a file or public page that needs no feature, and return whether the path was one."""
         # Static assets share the proxy's request budget with navigation and live reads.
         # Only the URL pinned to the current script bytes can be cached across upgrades.
         if self.path == refresh_ui.SCRIPT_URL:
             self._send(HTTPStatus.OK, refresh_ui.SCRIPT, "text/javascript",
                        headers={"Cache-Control": "private, max-age=31536000, immutable"})
-            return
-        if path == refresh_ui.SCRIPT_PATH and not parsed.query:
+        elif path == refresh_ui.SCRIPT_PATH and not query:
             self._send(HTTPStatus.OK, refresh_ui.SCRIPT, "text/javascript")
-            return
-        if path == "/favicon.svg" and not parsed.query:
+        elif path == "/favicon.svg" and not query:
             self._send(HTTPStatus.OK, render_favicon(), "image/svg+xml",
                        headers={"Cache-Control": "private, max-age=86400"})
-            return
-        if path == "/healthz":
+        elif path == "/healthz":
             self._send(HTTPStatus.OK, "ok\n", "text/plain")
-            return
-        if path == PUBLIC_TRUST_PATH:
+        elif path == PUBLIC_TRUST_PATH:
             # Public: Nginx also returns this page as the body of each 401 response.
-            self._send(HTTPStatus.OK, render_public_trust(self.state), "text/html")
+            self._send_page(render_public_trust(self.state))
+        else:
+            return False
+        return True
+
+    def _send_page(self, body: str) -> None:
+        self._send(HTTPStatus.OK, body, "text/html")
+
+    @contextmanager
+    def _status_request(self) -> Iterator[None]:
+        """Hold one of the slots shared by slow reads, or report that the panel is busy."""
+        if not self.state.status.requests.acquire(blocking=False):
+            raise status_model.StatusBusy
+        try:
+            yield
+        finally:
+            self.state.status.requests.release()
+
+    def _get_media(self, _path: str, query: str) -> None:
+        serve_media(self, self.state.data.previews, query)
+
+    def _get_headscale(self, _path: str, query: str) -> None:
+        if not self._require_https_operator():
             return
-        if not self._feature_available(path):
-            self._send(HTTPStatus.NOT_FOUND, "Feature is not installed on this machine\n", "text/plain")
+        _refuse_query(query, "Invalid Headscale query")
+        self._send_page(web_panel_headscale.render(self.state, _PAGE_STYLE))
+
+    def _get_shares_data(self, _path: str, query: str) -> None:
+        with _refuse("Invalid Shares & Data view"):
+            view = parse_shares_data_query(query)
+        self._send_page(render_shares_data(self.state, _PAGE_STYLE, view))
+
+    def _get_storage(self, _path: str, query: str) -> None:
+        with _refuse("Invalid storage view"):
+            view = parse_storage_query(query)
+        self._send_page(storage_cleanup.render_storage_cleanup(self.state, _PAGE_STYLE) if view == "cleanup"
+                        else render_storage_usage(self.state, _PAGE_STYLE, view))
+
+    def _get_maintenance_agent(self, _path: str, query: str) -> None:
+        _refuse_query(query, "Invalid maintenance query")
+        self._send_page(render_maintenance(self.state, _PAGE_STYLE))
+
+    def _get_agent_inbox(self, _path: str, query: str) -> None:
+        with _refuse("Invalid mailbox query"):
+            fields = urllib.parse.parse_qs(query, keep_blank_values=True, max_num_fields=1)
+            if set(fields) - {"mailbox"} or len(query) > 256:
+                raise ValueError("Invalid mailbox query")
+            recipient = mailbox_name(fields.get("mailbox", ["operator"])[0])
+        self._send_page(render_inbox(self.state, _PAGE_STYLE, recipient))
+
+    def _get_agents(self, _path: str, query: str) -> None:
+        with _refuse("Invalid agent view"):
+            view = parse_agent_query(query)
+        summary = "" if view.get("view") == "diagnostics" else refresh_ui.agent_summary(self.state)
+        self._send_page(render_agents(self.state, _PAGE_STYLE, view, summary=summary))
+
+    def _get_t3_devices(self, _path: str, query: str) -> None:
+        _refuse_query(query, "Invalid pairing page")
+        if self._require_https_operator():
+            route = t3_panel.pairing_route(discover_basaltwater_web_services(forwards_only=True))
+            self._send_page(t3_panel.render_devices(self.state, _PAGE_STYLE, route,
+                                                    local_browser=self._local_pairing_browser(route)))
+
+    def _get_agent_tools(self, _path: str, query: str) -> None:
+        with _refuse("Invalid agent tool view"):
+            view = parse_tools_query(query)
+        self._send_page(render_tools(self.state, _PAGE_STYLE, view))
+
+    def _get_admin(self, _path: str, query: str) -> None:
+        with _refuse("Invalid administration view"):
+            view = parse_admin_query(query)
+        notices = None
+        if view.get("view", "actions") == "actions":
+            from lib.setup_release_notice import release_notices
+            notices = release_notices()
+        self._send_page(render_admin(self.state, _PAGE_STYLE, view, release_notices=notices))
+
+    def _get_credentials(self, _path: str, query: str) -> None:
+        with _refuse("Invalid account settings view"):
+            view = parse_credentials_query(query)
+        self._send_page(render_credentials(self.state, _PAGE_STYLE, view, github_sign_in=self._https_operator()))
+
+    def _get_github_login(self, _path: str, query: str) -> None:
+        if not self._require_https_operator():
             return
-        if path == MEDIA_PATH:
-            serve_media(self, self.state.data.previews, parsed.query)
+        _refuse_query(query, "Invalid GitHub request")
+        if not self.state.git_settings.available():
+            raise _Refusal("GitHub sign-in requires the VM’s setup account", HTTPStatus.FORBIDDEN)
+        self._send_page(render_github_login(self.state))
+
+    def _get_github_repositories(self, _path: str, query: str) -> None:
+        if not self._require_https_operator():
             return
-        if path == "/headscale":
-            if not self._require_https_operator():
-                return
-            if parsed.query:
-                self._send(HTTPStatus.BAD_REQUEST, "Invalid Headscale query\n", "text/plain")
-                return
-            self._send(HTTPStatus.OK, web_panel_headscale.render(self.state, _PAGE_STYLE), "text/html")
-            return
-        if path == "/shares-data":
-            try:
-                query = parse_shares_data_query(parsed.query)
-            except ValueError:
-                self._send(HTTPStatus.BAD_REQUEST, "Invalid Shares & Data view\n", "text/plain")
-                return
-            self._send(HTTPStatus.OK, render_shares_data(self.state, _PAGE_STYLE, query), "text/html")
-            return
-        if path == "/storage":
-            try:
-                view = parse_storage_query(parsed.query)
-            except ValueError:
-                self._send(HTTPStatus.BAD_REQUEST, "Invalid storage view\n", "text/plain")
-                return
-            body = (storage_cleanup.render_storage_cleanup(self.state, _PAGE_STYLE) if view == "cleanup"
-                    else render_storage_usage(self.state, _PAGE_STYLE, view))
-            self._send(HTTPStatus.OK, body, "text/html")
-            return
-        if path == "/maintenance-agent":
-            if parsed.query:
-                self._send(HTTPStatus.BAD_REQUEST, "Invalid maintenance query\n", "text/plain")
-                return
-            self._send(HTTPStatus.OK, render_maintenance(self.state, _PAGE_STYLE), "text/html")
-            return
-        if path == "/agent-inbox":
-            try:
-                query = urllib.parse.parse_qs(parsed.query, keep_blank_values=True, max_num_fields=1)
-                if set(query) - {"mailbox"} or len(parsed.query) > 256:
-                    raise ValueError("Invalid mailbox query")
-                recipient = mailbox_name(query.get("mailbox", ["operator"])[0])
-            except ValueError:
-                self._send(HTTPStatus.BAD_REQUEST, "Invalid mailbox query\n", "text/plain")
-                return
-            self._send(HTTPStatus.OK, render_inbox(self.state, _PAGE_STYLE, recipient), "text/html")
-            return
-        if path == "/agents":
-            try:
-                query = parse_agent_query(parsed.query)
-            except ValueError:
-                self._send(HTTPStatus.BAD_REQUEST, "Invalid agent view\n", "text/plain")
-                return
-            summary = "" if query.get("view") == "diagnostics" else refresh_ui.agent_summary(self.state)
-            body = render_agents(self.state, _PAGE_STYLE, query, summary=summary)
-            self._send(HTTPStatus.OK, body, "text/html")
-            return
-        if path == t3_panel.PAIRING_PAGE:
-            if parsed.query:
-                self._send(HTTPStatus.BAD_REQUEST, "Invalid pairing page\n", "text/plain")
-            elif self._require_https_operator():
-                route = t3_panel.pairing_route(discover_basaltwater_web_services(forwards_only=True))
-                body = t3_panel.render_devices(self.state, _PAGE_STYLE, route,
-                                              local_browser=self._local_pairing_browser(route))
-                self._send(HTTPStatus.OK, body, "text/html")
-            return
-        if path == "/agent-tools":
-            try:
-                query = parse_tools_query(parsed.query)
-            except ValueError:
-                self._send(HTTPStatus.BAD_REQUEST, "Invalid agent tool view\n", "text/plain")
-                return
-            self._send(HTTPStatus.OK, render_tools(self.state, _PAGE_STYLE, query), "text/html")
-            return
-        if path == "/admin":
-            try:
-                query = parse_admin_query(parsed.query)
-            except ValueError:
-                self._send(HTTPStatus.BAD_REQUEST, "Invalid administration view\n", "text/plain")
-                return
-            notices = None
-            if query.get("view", "actions") == "actions":
-                from lib.setup_release_notice import release_notices
-                notices = release_notices()
-            self._send(HTTPStatus.OK, render_admin(self.state, _PAGE_STYLE, query, release_notices=notices), "text/html")
-            return
-        if path == "/credentials":
-            try:
-                query = parse_credentials_query(parsed.query)
-            except ValueError:
-                self._send(HTTPStatus.BAD_REQUEST, "Invalid account settings view\n", "text/plain")
-                return
-            page = render_credentials(self.state, _PAGE_STYLE, query, github_sign_in=self._https_operator())
-            self._send(HTTPStatus.OK, page, "text/html")
-            return
-        if path in {GITHUB_LOGIN_STATUS, GITHUB_REPOSITORIES}:
-            if not self._require_https_operator():
-                return
-            if parsed.query:
-                self._send(HTTPStatus.BAD_REQUEST, "Invalid GitHub request\n", "text/plain")
-                return
-            if path == GITHUB_LOGIN_STATUS:
-                if not self.state.git_settings.available():
-                    self._send(HTTPStatus.FORBIDDEN, "GitHub sign-in requires the VM’s setup account\n", "text/plain")
-                    return
-                self._send(HTTPStatus.OK, render_github_login(self.state), "text/html")
-                return
-            if not self.state.status.requests.acquire(blocking=False):
-                raise status_model.StatusBusy
+        _refuse_query(query, "Invalid GitHub request")
+        with self._status_request():
             try:
                 repositories = self.state.git_settings.github_repositories()
             except (GitSettingsError, GitHubRepositoryLookupError) as exc:
@@ -1158,220 +1190,192 @@ class WebPanelHandler(BaseHTTPRequestHandler):
                 self._send_json(HTTPStatus.UNPROCESSABLE_ENTITY, {"error": "Could not list repositories. Try again or enter a repository URL."})
             else:
                 self._send_json(HTTPStatus.OK, {"repositories": repositories})
-            finally:
-                self.state.status.requests.release()
+
+    def _publishing_selection(self, path: str, query: str) -> dict[str, Any]:
+        if not query:
+            return {}
+        with _refuse("Invalid publishing query"):
+            return publishing_navigation.parse_query(query, workflow_only=path == PUBLISHING_WORKFLOW_STATUS_PATH)
+
+    def _get_publishing(self, path: str, query: str) -> None:
+        selection = self._publishing_selection(path, query)
+        https = self.headers.get_all("X-Forwarded-Proto") == ["https"]
+        self._send_page(render_publishing(self.state, _PAGE_STYLE, read_only=not https, **selection))
+
+    def _get_itch_editor(self, _path: str, query: str) -> None:
+        publishing_requests.open_itch_editor(self, query)
+
+    def _get_publishing_workflow(self, path: str, query: str) -> None:
+        if not self._require_https_operator() or not self._secure_publishing_discovery():
             return
-        selection = {}
-        if path in {"/publishing", PUBLISHING_WORKFLOW_STATUS_PATH} and parsed.query:
-            try:
-                selection = publishing_navigation.parse_query(parsed.query, workflow_only=path == PUBLISHING_WORKFLOW_STATUS_PATH)
-            except ValueError:
-                self._send(HTTPStatus.BAD_REQUEST, "Invalid publishing query\n", "text/plain")
-                return
-        if path == "/publishing":
-            https = self.headers.get_all("X-Forwarded-Proto") == ["https"]
-            self._send(HTTPStatus.OK, render_publishing(self.state, _PAGE_STYLE, read_only=not https, **selection), "text/html")
+        fragment = path == publishing_workflow.STATUS_PATH
+        with _refuse("Invalid release request"):
+            group, workspace, tag, scope, stage = publishing_workflow.parse_query(query)
+            if fragment and not workspace:
+                raise ValueError("Choose a prepared release")
+        with self._status_request(), _refuse(
+            "Open the release from its publishing project and try again.",
+            HTTPStatus.UNPROCESSABLE_ENTITY, _READ_ERRORS,
+        ):
+            body = publishing_workflow.render_request(self.state, _PAGE_STYLE, group, workspace, tag, scope, stage,
+                                                      fragment=fragment)
+        self._send_page(body)
+
+    def _get_rollout(self, path: str, query: str) -> None:
+        if not self._secure_publishing_discovery():
             return
-        if path == "/publishing/itch-editor":
-            publishing_requests.open_itch_editor(self, parsed.query)
-            return
-        if path in {publishing_workflow.PATH, publishing_workflow.STATUS_PATH}:
-            if not self._require_https_operator() or not self._secure_publishing_discovery():
-                return
-            try:
-                group, workspace, tag, scope, stage = publishing_workflow.parse_query(parsed.query)
-                if path == publishing_workflow.STATUS_PATH and not workspace:
-                    raise ValueError("Choose a prepared release")
-            except ValueError:
-                self._send(HTTPStatus.BAD_REQUEST, "Invalid release request\n", "text/plain")
-                return
-            if not self.state.status.requests.acquire(blocking=False):
-                raise status_model.StatusBusy
-            try:
-                body = publishing_workflow.render_request(self.state, _PAGE_STYLE, group, workspace, tag, scope, stage,
-                                                           fragment=path == publishing_workflow.STATUS_PATH)
-            except (OSError, RuntimeError, ValueError):
-                self._send(HTTPStatus.UNPROCESSABLE_ENTITY, "Open the release from its publishing project and try again.\n", "text/plain")
-                return
-            finally:
-                self.state.status.requests.release()
-            self._send(HTTPStatus.OK, body, "text/html")
-            return
-        if path in {publishing_rollouts.PATH, publishing_rollouts.STATUS_PATH}:
-            if not self._secure_publishing_discovery():
-                return
-            try:
-                query = urllib.parse.parse_qs(parsed.query, strict_parsing=True, max_num_fields=1)
-                if set(query) != {"id"}:
-                    raise ValueError("Invalid rollout ID")
-                rollout_id = identifier(query["id"][0])
-            except ValueError:
-                self._send(HTTPStatus.BAD_REQUEST, "Invalid rollout request\n", "text/plain")
-                return
-            if not self.state.status.requests.acquire(blocking=False):
-                raise status_model.StatusBusy
-            try:
-                details = rollout_details(self.state.publishing, rollout_id)
-                if path == publishing_rollouts.PATH:
-                    body = publishing_rollouts.render_rollout(self.state, _PAGE_STYLE, details, secure=True)
-                else:
-                    body = publishing_rollouts.render_status(self.state, details, secure=True)
-            except RolloutError:
-                self._send(HTTPStatus.NOT_FOUND, "Rollout not found\n", "text/plain")
-                return
-            except (OSError, RuntimeError, ValueError):
-                self._send(HTTPStatus.SERVICE_UNAVAILABLE, "Rollout is temporarily unavailable\n", "text/plain")
-                return
-            finally:
-                self.state.status.requests.release()
-            self._send(HTTPStatus.OK, body, "text/html")
-            return
-        if path == PUBLISHING_IMPORT_PATH:
-            if not self._secure_publishing_discovery():
-                return
-            if parsed.query:
-                self._send(HTTPStatus.BAD_REQUEST, "Invalid publishing import query\n", "text/plain")
-                return
-            self._send(HTTPStatus.OK, publishing_import.render_import(self.state, _PAGE_STYLE), "text/html")
-            return
-        if path == publishing_github.PATH:
-            if not self._require_https_operator():
-                return
-            try:
-                group, service, track = publishing_github.parse_query(parsed.query)
-            except ValueError:
-                self._send(HTTPStatus.BAD_REQUEST, "Invalid GitHub publishing project query\n", "text/plain")
-                return
-            tool = service if service and service != "setup" else "gh"
-            if tool not in self.state.features().tools:
-                self._send(HTTPStatus.NOT_FOUND, "Publishing tool is unavailable\n", "text/plain")
-                return
-            if service == "setup" and not self.state.status.requests.acquire(blocking=False):
-                raise status_model.StatusBusy
-            try:
-                body = publishing_github.render_setup(self.state, _PAGE_STYLE, group, service, track)
-            except (OSError, RuntimeError, ValueError):
-                self._send(HTTPStatus.UNPROCESSABLE_ENTITY, "Open the project from Publishing and try again.\n", "text/plain")
-                return
-            finally:
-                if service == "setup":
-                    self.state.status.requests.release()
-            self._send(HTTPStatus.OK, body, "text/html")
-            return
-        if path == publishing_github.PLAN_PATH:
-            if not self._require_https_operator():
-                return
-            try:
-                group, service, track = publishing_github.parse_query(parsed.query)
-                if not group or service or track:
-                    raise ValueError("Choose a GitHub project")
-                body = publishing_github.render_plan(self.state, _PAGE_STYLE, github_group(self.state.publishing, group))
-            except (OSError, RuntimeError, ValueError):
-                self._send(HTTPStatus.UNPROCESSABLE_ENTITY, "Open the GitHub project from Publishing and try again.\n", "text/plain")
-                return
-            self._send(HTTPStatus.OK, body, "text/html")
-            return
-        if path in {PUBLISHING_ACCOUNT_STATUS_PATH, PUBLISHING_WORKFLOW_STATUS_PATH, PUBLISHING_BUILD_STATUS_PATH}:
-            account = path == PUBLISHING_ACCOUNT_STATUS_PATH
-            https = self.headers.get_all("X-Forwarded-Proto") == ["https"]
-            if (self.headers.get_all("X-Basaltwater-User") != [self.state.manifest["username"]]
-                    or account and (os.geteuid() == 0 or not self.state.credential_transport_available() or not https)):
-                self._send(HTTPStatus.FORBIDDEN, "Authenticated panel proxy required\n", "text/plain")
-            elif parsed.query and not selection:
-                self._send(HTTPStatus.BAD_REQUEST, "Invalid publishing status query\n", "text/plain")
+        with _refuse("Invalid rollout request"):
+            fields = urllib.parse.parse_qs(query, strict_parsing=True, max_num_fields=1)
+            if set(fields) != {"id"}:
+                raise ValueError("Invalid rollout ID")
+            rollout_id = identifier(fields["id"][0])
+        with (
+            self._status_request(),
+            _refuse("Rollout is temporarily unavailable", HTTPStatus.SERVICE_UNAVAILABLE, _READ_ERRORS),
+            _refuse("Rollout not found", HTTPStatus.NOT_FOUND, RolloutError),
+        ):
+            details = rollout_details(self.state.publishing, rollout_id)
+            if path == publishing_rollouts.PATH:
+                body = publishing_rollouts.render_rollout(self.state, _PAGE_STYLE, details, secure=True)
             else:
-                if not self.state.status.requests.acquire(blocking=False):
-                    raise status_model.StatusBusy
-                try:
-                    if account:
-                        body = render_publishing_account_status(self.state)
-                    elif path == PUBLISHING_BUILD_STATUS_PATH:
-                        body = render_build_jobs(self.state, refresh=True)
-                    else:
-                        body = render_publishing(self.state, _PAGE_STYLE, workflow_only=True, read_only=not https, **selection)
-                except (OSError, RuntimeError, ValueError):
-                    raise status_model.StatusBusy from None
-                finally:
-                    self.state.status.requests.release()
-                self._send(HTTPStatus.OK, body, "text/html")
+                body = publishing_rollouts.render_status(self.state, details, secure=True)
+        self._send_page(body)
+
+    def _get_publishing_import(self, _path: str, query: str) -> None:
+        if not self._secure_publishing_discovery():
             return
-        if path == "/logs":
+        _refuse_query(query, "Invalid publishing import query")
+        self._send_page(publishing_import.render_import(self.state, _PAGE_STYLE))
+
+    def _get_github_project(self, _path: str, query: str) -> None:
+        if not self._require_https_operator():
+            return
+        with _refuse("Invalid GitHub publishing project query"):
+            group, service, track = publishing_github.parse_query(query)
+        tool = service if service and service != "setup" else "gh"
+        if tool not in self.state.features().tools:
+            raise _Refusal("Publishing tool is unavailable", HTTPStatus.NOT_FOUND)
+        with self._status_request() if service == "setup" else nullcontext(), _refuse(
+            "Open the project from Publishing and try again.", HTTPStatus.UNPROCESSABLE_ENTITY, _READ_ERRORS,
+        ):
+            body = publishing_github.render_setup(self.state, _PAGE_STYLE, group, service, track)
+        self._send_page(body)
+
+    def _get_github_plan(self, _path: str, query: str) -> None:
+        if not self._require_https_operator():
+            return
+        with _refuse("Open the GitHub project from Publishing and try again.",
+                     HTTPStatus.UNPROCESSABLE_ENTITY, _READ_ERRORS):
+            group, service, track = publishing_github.parse_query(query)
+            if not group or service or track:
+                raise ValueError("Choose a GitHub project")
+            body = publishing_github.render_plan(self.state, _PAGE_STYLE, github_group(self.state.publishing, group))
+        self._send_page(body)
+
+    def _get_publishing_status(self, path: str, query: str) -> None:
+        account = path == PUBLISHING_ACCOUNT_STATUS_PATH
+        selection = self._publishing_selection(path, query) if path == PUBLISHING_WORKFLOW_STATUS_PATH else {}
+        https = self.headers.get_all("X-Forwarded-Proto") == ["https"]
+        if (self.headers.get_all("X-Basaltwater-User") != [self.state.manifest["username"]]
+                or account and (os.geteuid() == 0 or not self.state.credential_transport_available() or not https)):
+            raise _Refusal("Authenticated panel proxy required", HTTPStatus.FORBIDDEN)
+        if query and not selection:
+            raise _Refusal("Invalid publishing status query")
+        with self._status_request():
             try:
-                query = parse_diagnostic_query(parsed.query)
-            except ValueError:
-                self._send(HTTPStatus.BAD_REQUEST, "Invalid diagnostic filters\n", "text/plain")
-                return
-            if query.service == "t3code.service" and not self.state.features().t3:
-                self._send(HTTPStatus.NOT_FOUND, "Feature is not configured on this machine\n", "text/plain")
-                return
-            self._send(
-                HTTPStatus.OK,
-                render_diagnostics(
-                    query,
-                    _PAGE_STYLE,
-                    self.state.manifest["host"],
-                    navigation=self.state.navigation("logs"),
-                    agent_tools=self.state.features().prompts,
-                    sources=self.state.diagnostic_sources(),
-                ),
-                "text/html",
-            )
-            return
-        if path == "/jobs":
-            try:
-                load = parse_job_query(parsed.query)
-            except ValueError:
-                self._send(HTTPStatus.BAD_REQUEST, "Invalid scheduled job query\n", "text/plain")
-                return
-            self._send(
-                HTTPStatus.OK,
-                render_jobs(
-                    load,
-                    _PAGE_STYLE,
-                    self.state.manifest["host"],
-                    navigation=self.state.navigation("jobs"),
-                    agent_tools=self.state.features().prompts,
-                ),
-                "text/html",
-            )
-            return
-        if path == "/github-runner":
-            try:
-                load = parse_runner_query(parsed.query)
-            except ValueError:
-                self._send(HTTPStatus.BAD_REQUEST, "Invalid runner query\n", "text/plain")
-                return
-            self._send(HTTPStatus.OK, render_runner_page(
-                load, _PAGE_STYLE, self.state.manifest["host"],
-                navigation=self.state.navigation("github-runner"),
-                csrf=self.state.csrf_token,
-                secure=self.state.credential_transport_available() and self.headers.get("X-Forwarded-Proto", "").lower() == "https",
-            ), "text/html")
-            return
-        if path == "/services":
-            try:
-                load = _parse_on_demand_query(parsed.query)
-            except ValueError:
-                self._send(HTTPStatus.BAD_REQUEST, "Invalid local service query\n", "text/plain")
-                return
-            self._send(HTTPStatus.OK, render_service_status(self.state, load), "text/html")
-            return
-        if path != "/":
-            self._send(HTTPStatus.NOT_FOUND, "Not found\n", "text/plain")
-            return
+                if account:
+                    body = render_publishing_account_status(self.state)
+                elif path == PUBLISHING_BUILD_STATUS_PATH:
+                    body = render_build_jobs(self.state, refresh=True)
+                else:
+                    body = render_publishing(self.state, _PAGE_STYLE, workflow_only=True, read_only=not https, **selection)
+            except _READ_ERRORS:
+                raise status_model.StatusBusy from None
+        self._send_page(body)
+
+    def _get_logs(self, _path: str, query: str) -> None:
+        with _refuse("Invalid diagnostic filters"):
+            filters = parse_diagnostic_query(query)
+        if filters.service == "t3code.service" and not self.state.features().t3:
+            raise _Refusal("Feature is not configured on this machine", HTTPStatus.NOT_FOUND)
+        self._send_page(render_diagnostics(
+            filters,
+            _PAGE_STYLE,
+            self.state.manifest["host"],
+            navigation=self.state.navigation("logs"),
+            agent_tools=self.state.features().prompts,
+            sources=self.state.diagnostic_sources(),
+        ))
+
+    def _get_jobs(self, _path: str, query: str) -> None:
+        with _refuse("Invalid scheduled job query"):
+            load = parse_job_query(query)
+        self._send_page(render_jobs(
+            load,
+            _PAGE_STYLE,
+            self.state.manifest["host"],
+            navigation=self.state.navigation("jobs"),
+            agent_tools=self.state.features().prompts,
+        ))
+
+    def _get_github_runner(self, _path: str, query: str) -> None:
+        with _refuse("Invalid runner query"):
+            load = parse_runner_query(query)
+        self._send_page(render_runner_page(
+            load, _PAGE_STYLE, self.state.manifest["host"],
+            navigation=self.state.navigation("github-runner"),
+            csrf=self.state.csrf_token,
+            secure=self.state.credential_transport_available() and self.headers.get("X-Forwarded-Proto", "").lower() == "https",
+        ))
+
+    def _get_services(self, _path: str, query: str) -> None:
+        with _refuse("Invalid local service query"):
+            load = _parse_on_demand_query(query)
+        self._send_page(render_service_status(self.state, load))
+
+    def _get_overview(self, _path: str, query: str) -> None:
         # Alternate a fixed marker so a section reload cannot become a
         # same-document fragment jump, including with applied Proxmox filters.
-        marker = parsed.query == "reload=1" or parsed.query.startswith("reload=1&")
-        query = parsed.query.partition("&")[2] if marker else parsed.query
+        marker = query == "reload=1" or query.startswith("reload=1&")
+        filters = query.partition("&")[2] if marker else query
         proxmox_query = None
         if self.state.manifest["system_type"] == "server_proxmox":
-            try:
-                proxmox_query = parse_proxmox_query(query)
-            except (UnicodeError, ValueError):
-                self._send(HTTPStatus.BAD_REQUEST, "Invalid Proxmox filters\n", "text/plain")
-                return
-        body = render_page(self.state, proxmox_query=proxmox_query, reload_marker=marker)
-        self._send(HTTPStatus.OK, body, "text/html")
+            with _refuse("Invalid Proxmox filters"):
+                proxmox_query = parse_proxmox_query(filters)
+        self._send_page(render_page(self.state, proxmox_query=proxmox_query, reload_marker=marker))
+
+    _PAGES = {
+        "/": _get_overview,
+        "/admin": _get_admin,
+        "/agent-inbox": _get_agent_inbox,
+        "/agent-tools": _get_agent_tools,
+        "/agents": _get_agents,
+        "/credentials": _get_credentials,
+        "/github-runner": _get_github_runner,
+        "/headscale": _get_headscale,
+        "/jobs": _get_jobs,
+        "/logs": _get_logs,
+        "/maintenance-agent": _get_maintenance_agent,
+        "/publishing": _get_publishing,
+        "/publishing/itch-editor": _get_itch_editor,
+        "/services": _get_services,
+        "/shares-data": _get_shares_data,
+        "/storage": _get_storage,
+        GITHUB_LOGIN_STATUS: _get_github_login,
+        GITHUB_REPOSITORIES: _get_github_repositories,
+        MEDIA_PATH: _get_media,
+        PUBLISHING_ACCOUNT_STATUS_PATH: _get_publishing_status,
+        PUBLISHING_BUILD_STATUS_PATH: _get_publishing_status,
+        PUBLISHING_IMPORT_PATH: _get_publishing_import,
+        PUBLISHING_WORKFLOW_STATUS_PATH: _get_publishing_status,
+        publishing_github.PATH: _get_github_project,
+        publishing_github.PLAN_PATH: _get_github_plan,
+        publishing_rollouts.PATH: _get_rollout,
+        publishing_rollouts.STATUS_PATH: _get_rollout,
+        publishing_workflow.PATH: _get_publishing_workflow,
+        publishing_workflow.STATUS_PATH: _get_publishing_workflow,
+        t3_panel.PAIRING_PAGE: _get_t3_devices,
+    }
 
     def do_POST(self) -> None:
         parsed = urllib.parse.urlsplit(self.path)
@@ -1382,21 +1386,8 @@ class WebPanelHandler(BaseHTTPRequestHandler):
         if path == WEB_PANEL_NOTIFICATION_ENDPOINT:
             self._handle_notification_ingest()
             return
-        agent_paths = {"/actions/agent-task/save", "/actions/agent-task", "/actions/agent-diagnostics", "/actions/agent-tool/prepare"}
-        admin_paths = {"/actions/admin/cancel", "/actions/headscale"}
-        data_paths = {"/actions/data/review", "/actions/data/submit", COMPARE_ACTION, VERIFY_ACTION}
-        samba_paths = {"/actions/samba/review", "/actions/samba/submit", "/actions/samba/cancel"}
-        share_paths = {"/actions/shares/review", "/actions/shares/submit", "/actions/shares/cancel"}
-        routine_paths = {"/actions/routines/review", "/actions/routines/submit", "/actions/routines/cancel"}
-        credential_paths = {"/actions/credentials/identity", "/actions/credentials/github", "/actions/credentials/github-remove",
-                            GITHUB_LOGIN_ACTION, GITHUB_CANCEL_ACTION, GITHUB_CHECK_ACTION}
-        publishing_paths = {"/actions/publishing/" + action for action in PUBLISHING_FIELDS}
-        maintenance_paths = {"/actions/maintenance-agent", "/actions/agent-inbox"}
-        storage_paths = {"/actions/storage-scan", storage_cleanup.ACTION}
-        publishing_read_paths = {publishing_releases.ACTION, publishing_releases.ITCH_CHANNELS_ACTION, publishing_rollouts.RELEASES_ACTION,
-                                 "/actions/publishing/steam-catalog"}
-        project_forms = {page.ACTION: page for page in (publishing_github, publishing_git, publishing_workflow)}
-        if path not in storage_paths | agent_paths | admin_paths | data_paths | samba_paths | share_paths | routine_paths | credential_paths | publishing_paths | maintenance_paths | project_forms.keys() | {publishing_import.ACTION, t3_panel.PAIRING_ACTION} | publishing_read_paths:
+        action = self._ACTIONS.get(path)
+        if action is None:
             self._send(HTTPStatus.NOT_FOUND, "Not found\n", "text/plain")
             return
         if parsed.query:
@@ -1405,7 +1396,7 @@ class WebPanelHandler(BaseHTTPRequestHandler):
         if not self._feature_available(path):
             self._send(HTTPStatus.NOT_FOUND, "Feature is not installed on this machine\n", "text/plain")
             return
-        if path in project_forms and not self._require_https_operator():
+        if path in _PROJECT_FORMS and not self._require_https_operator():
             return
         if path in {publishing_git.ACTION, publishing_workflow.ACTION} and not self._secure_publishing_discovery():
             return
@@ -1424,7 +1415,7 @@ class WebPanelHandler(BaseHTTPRequestHandler):
         request_limit = _MAX_REQUEST_BYTES
         if path == t3_panel.PAIRING_ACTION:
             request_limit = t3_panel.PAIRING_MAX_BYTES
-        elif path in publishing_paths:
+        elif path in _PUBLISHING_ACTIONS:
             # Percent encoding can triple a 64 KiB draft before transport.
             request_limit = 256 * 1024
         elif path in {"/actions/agent-task/save", "/actions/agent-inbox", "/actions/data/review", VERIFY_ACTION, COMPARE_ACTION}:
@@ -1437,7 +1428,7 @@ class WebPanelHandler(BaseHTTPRequestHandler):
                        "/actions/publishing/project": len(PUBLISHING_FIELDS["project"]) + 1,
                        "/actions/publishing/rollout-start": len(PUBLISHING_FIELDS["rollout-start"]) + 1 + MAX_ITCH_CHANNELS + MAX_STEAM_DEPOTS,
                        publishing_import.ACTION: len(publishing_import.FIELDS) + 1,
-                       **{route: len(page.FIELDS) + 1 for route, page in project_forms.items()},
+                       **{route: len(page.FIELDS) + 1 for route, page in _PROJECT_FORMS.items()},
                        t3_panel.PAIRING_ACTION: 3}.get(path, 18)
         try:
             values = urllib.parse.parse_qs(
@@ -1453,110 +1444,82 @@ class WebPanelHandler(BaseHTTPRequestHandler):
         ):
             self._send(HTTPStatus.FORBIDDEN, "Invalid request\n", "text/plain")
             return
-        if path == t3_panel.PAIRING_ACTION:
-            self._handle_t3_pairing(values)
-            return
-        if path == "/actions/headscale":
-            if any(len(entries) != 1 for entries in values.values()):
-                self._send(HTTPStatus.BAD_REQUEST, "Invalid Headscale form\n", "text/plain")
-                return
-            try:
-                web_panel_headscale.submit({key: entries[0] for key, entries in values.items() if key != "csrf"})
-            except (OSError, ValueError, RuntimeError):
-                self._send(HTTPStatus.CONFLICT, "Request was not confirmed. Inspect requests and enrolled nodes before starting a fresh verified registration.\n", "text/plain")
-                return
-            self._send(HTTPStatus.SEE_OTHER, "", "text/plain", headers={"Location": "/admin?view=requests"})
-            return
-        if path == publishing_import.ACTION:
-            publishing_requests.handle_publishing_import(self, values)
-            return
-        if path in project_forms:
-            publishing_requests.handle_project_form(self, values, project_forms[path])
-            return
-        if path in publishing_read_paths:
-            publishing_requests.handle_publishing_lookup(self, path, values)
-            return
-        if path == "/actions/storage-scan":
-            try:
-                mode, view = parse_storage_scan(values)
-            except ValueError:
-                self._send(HTTPStatus.BAD_REQUEST, "Invalid storage request\n", "text/plain")
-                return
-            self.state.storage_diagnostics.start(mode=mode)
-            target = "/storage" if view == "areas" else f"/storage?view={view}"
-            self._send(HTTPStatus.SEE_OTHER, "", "text/plain", headers={"Location": target})
-            return
-        if path == storage_cleanup.ACTION:
-            try:
-                fields = storage_cleanup.parse_cleanup_action(values)
-            except ValueError as exc:
-                body = storage_cleanup.render_storage_cleanup(self.state, _PAGE_STYLE, error=str(exc))
-                self._send(HTTPStatus.BAD_REQUEST, body, "text/html")
-                return
-            try:
-                self.state.storage_cleanup.start(fields, diagnostics=self.state.storage_diagnostics,
-                    managed=fields["command"] == "managed" and self.state.features().maintenance)
-            except (ValueError, RuntimeError) as exc:
-                message = str(exc) if isinstance(exc, ValueError) else "Could not start cleanup. Refresh status and try again."
-                body = storage_cleanup.render_storage_cleanup(self.state, _PAGE_STYLE, error=message)
-                self._send(HTTPStatus.CONFLICT, body, "text/html")
-                return
-            self._send(HTTPStatus.SEE_OTHER, "", "text/plain", headers={"Location": storage_cleanup.URL})
-            return
-        if path in agent_paths:
-            agent_requests.handle_agent_action(self, path, values)
-            return
-        if path in maintenance_paths:
-            if any(len(entries) != 1 for entries in values.values()):
-                self._send(HTTPStatus.BAD_REQUEST, "Invalid agent settings request\n", "text/plain")
-                return
-            submitted = {key: entries[0] for key, entries in values.items() if key != "csrf"}
-            try:
-                if path.endswith("maintenance-agent"):
-                    maintenance_action(submitted)
-                else:
-                    inbox_action(self.state, submitted)
-            except (OSError, RuntimeError, ValueError) as exc:
-                body = render_maintenance(self.state, _PAGE_STYLE, error=str(exc), submitted=submitted) if path.endswith("maintenance-agent") else render_inbox(self.state, _PAGE_STYLE, error=str(exc), submitted=submitted)
-                self._send(HTTPStatus.UNPROCESSABLE_ENTITY, body, "text/html")
-                return
-            self.send_response(HTTPStatus.SEE_OTHER)
-            if path.endswith("maintenance-agent"):
-                location = "/maintenance-agent"
-                if submitted.get("submit") in {"hold", "release"}:
-                    location += "#restart-hold-heading"
-            else:
-                location = "/agent-inbox?mailbox=" + urllib.parse.quote(submitted.get("recipient", "operator"), safe="")
-            self.send_header("Location", location)
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            return
-        if path in admin_paths:
-            agent_requests.handle_admin_cancel(self, values)
-            return
-        if path in data_paths:
-            if path == COMPARE_ACTION:
-                data_requests.handle_data_comparison(self, values)
-            else:
-                data_requests.handle_data_action(self, path, values)
-            return
-        if path in samba_paths:
-            data_requests.handle_samba_action(self, path, values)
-            return
-        if path in share_paths:
-            data_requests.handle_share_action(self, path, values)
-            return
-        if path in routine_paths:
-            data_requests.handle_routine_action(self, path, values)
-            return
-        if path in credential_paths:
-            publishing_requests.handle_credential_action(self, path, values)
-            return
-        if path in publishing_paths:
-            publishing_requests.handle_publishing_action(self, path, values)
-            return
+        action(self, path, values)
 
-    def _handle_t3_pairing(self, values: dict[str, list[str]]) -> None:
+    def _post_headscale(self, _path: str, values: dict[str, list[str]]) -> None:
+        if any(len(entries) != 1 for entries in values.values()):
+            self._send(HTTPStatus.BAD_REQUEST, "Invalid Headscale form\n", "text/plain")
+            return
+        try:
+            web_panel_headscale.submit({key: entries[0] for key, entries in values.items() if key != "csrf"})
+        except (OSError, ValueError, RuntimeError):
+            self._send(HTTPStatus.CONFLICT, "Request was not confirmed. Inspect requests and enrolled nodes before starting a fresh verified registration.\n", "text/plain")
+            return
+        self._redirect("/admin?view=requests")
+
+    def _post_storage_scan(self, _path: str, values: dict[str, list[str]]) -> None:
+        try:
+            mode, view = parse_storage_scan(values)
+        except ValueError:
+            self._send(HTTPStatus.BAD_REQUEST, "Invalid storage request\n", "text/plain")
+            return
+        self.state.storage_diagnostics.start(mode=mode)
+        self._redirect("/storage" if view == "areas" else f"/storage?view={view}")
+
+    def _post_storage_cleanup(self, _path: str, values: dict[str, list[str]]) -> None:
+        try:
+            fields = storage_cleanup.parse_cleanup_action(values)
+        except ValueError as exc:
+            body = storage_cleanup.render_storage_cleanup(self.state, _PAGE_STYLE, error=str(exc))
+            self._send(HTTPStatus.BAD_REQUEST, body, "text/html")
+            return
+        try:
+            self.state.storage_cleanup.start(fields, diagnostics=self.state.storage_diagnostics,
+                managed=fields["command"] == "managed" and self.state.features().maintenance)
+        except (ValueError, RuntimeError) as exc:
+            message = str(exc) if isinstance(exc, ValueError) else "Could not start cleanup. Refresh status and try again."
+            body = storage_cleanup.render_storage_cleanup(self.state, _PAGE_STYLE, error=message)
+            self._send(HTTPStatus.CONFLICT, body, "text/html")
+            return
+        self._redirect(storage_cleanup.URL)
+
+    def _agent_settings(self, values: dict[str, list[str]]) -> dict[str, str] | None:
+        """Return a settings form with one value per field, or refuse the request."""
+        if any(len(entries) != 1 for entries in values.values()):
+            self._send(HTTPStatus.BAD_REQUEST, "Invalid agent settings request\n", "text/plain")
+            return None
+        return {key: entries[0] for key, entries in values.items() if key != "csrf"}
+
+    def _post_maintenance_agent(self, _path: str, values: dict[str, list[str]]) -> None:
+        submitted = self._agent_settings(values)
+        if submitted is None:
+            return
+        try:
+            maintenance_action(submitted)
+        except _READ_ERRORS as exc:
+            body = render_maintenance(self.state, _PAGE_STYLE, error=str(exc), submitted=submitted)
+            self._send(HTTPStatus.UNPROCESSABLE_ENTITY, body, "text/html")
+            return
+        held = submitted.get("submit") in {"hold", "release"}
+        self._redirect("/maintenance-agent" + ("#restart-hold-heading" if held else ""))
+
+    def _post_agent_inbox(self, _path: str, values: dict[str, list[str]]) -> None:
+        submitted = self._agent_settings(values)
+        if submitted is None:
+            return
+        try:
+            inbox_action(self.state, submitted)
+        except _READ_ERRORS as exc:
+            body = render_inbox(self.state, _PAGE_STYLE, error=str(exc), submitted=submitted)
+            self._send(HTTPStatus.UNPROCESSABLE_ENTITY, body, "text/html")
+            return
+        self._redirect("/agent-inbox?mailbox=" + urllib.parse.quote(submitted.get("recipient", "operator"), safe=""))
+
+    def _redirect(self, location: str) -> None:
+        """Send the browser to a page after an accepted form."""
+        self._send(HTTPStatus.SEE_OTHER, "", "text/plain", headers={"Location": location})
+
+    def _post_t3_pairing(self, _path: str, values: dict[str, list[str]]) -> None:
         if (set(values) != {"csrf", "nonce", "device"} or any(len(items) != 1 for items in values.values())
                 or values["device"][0] not in {"browser", "other"}):
             self._send(HTTPStatus.BAD_REQUEST, "Invalid T3 device pairing request\n", "text/plain")
@@ -1639,7 +1602,7 @@ class WebPanelHandler(BaseHTTPRequestHandler):
                 error=registration_error_message(exc),
             ), "text/html")
             return
-        self._send(HTTPStatus.SEE_OTHER, "", "text/plain", headers={"Location": "/github-runner?load=1"})
+        self._redirect("/github-runner?load=1")
 
     def _secure_publishing_discovery(self) -> bool:
         if (os.geteuid() == 0 or not self.state.credential_transport_available()
@@ -1712,6 +1675,39 @@ class WebPanelHandler(BaseHTTPRequestHandler):
 
     def log_message(self, format_string: str, *args: object) -> None:
         return
+
+    # Every form, after do_POST has checked its size, fields and CSRF token.
+    _ACTIONS = {
+        "/actions/admin/cancel": lambda self, _path, values: agent_requests.handle_admin_cancel(self, values),
+        "/actions/agent-inbox": _post_agent_inbox,
+        "/actions/headscale": _post_headscale,
+        "/actions/maintenance-agent": _post_maintenance_agent,
+        "/actions/storage-scan": _post_storage_scan,
+        storage_cleanup.ACTION: _post_storage_cleanup,
+        t3_panel.PAIRING_ACTION: _post_t3_pairing,
+        COMPARE_ACTION: lambda self, _path, values: data_requests.handle_data_comparison(self, values),
+        publishing_import.ACTION: lambda self, _path, values: publishing_requests.handle_publishing_import(self, values),
+        **dict.fromkeys(
+            ("/actions/agent-task", "/actions/agent-task/save", "/actions/agent-diagnostics", "/actions/agent-tool/prepare"),
+            agent_requests.handle_agent_action,
+        ),
+        **dict.fromkeys(("/actions/data/review", "/actions/data/submit", VERIFY_ACTION), data_requests.handle_data_action),
+        **dict.fromkeys(_review_steps("samba"), data_requests.handle_samba_action),
+        **dict.fromkeys(_review_steps("shares"), data_requests.handle_share_action),
+        **dict.fromkeys(_review_steps("routines"), data_requests.handle_routine_action),
+        **dict.fromkeys(
+            ("/actions/credentials/identity", "/actions/credentials/github", "/actions/credentials/github-remove",
+             GITHUB_LOGIN_ACTION, GITHUB_CANCEL_ACTION, GITHUB_CHECK_ACTION),
+            publishing_requests.handle_credential_action,
+        ),
+        **dict.fromkeys(_PUBLISHING_ACTIONS, publishing_requests.handle_publishing_action),
+        **dict.fromkeys(_PROJECT_FORMS, lambda self, path, values: publishing_requests.handle_project_form(self, values, _PROJECT_FORMS[path])),
+        **dict.fromkeys(
+            (publishing_releases.ACTION, publishing_releases.ITCH_CHANNELS_ACTION, publishing_rollouts.RELEASES_ACTION,
+             "/actions/publishing/steam-catalog"),
+            publishing_requests.handle_publishing_lookup,
+        ),
+    }
 
 
 class _BoundedThreadingMixIn(socketserver.ThreadingMixIn):
