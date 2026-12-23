@@ -40,6 +40,9 @@ path. Verify editor launch and rendering in the Windows session when needed.
 `-Blender` / `basaltw refresh --blender` installs the newest stable Blender from
 WinGet and keeps it current. It is not on PATH. Run the executable path that
 `basaltw doctor` reports, and use a project's own pinned copy when it has one.
+The first launch of each feature version opens a startup screen that blocks
+viewport shortcuts. Press Escape to close it, and leave its import and save
+buttons to the owner. If a window stays blank, compare with `--gpu-backend opengl`.
 [Blender setup](https://github.com/bluehexagons/basaltwater/blob/main/docs/workstations/windows-game-development.md#blender).
 
 With `-NodeVersions`, use fnm for the reviewed project runtime and

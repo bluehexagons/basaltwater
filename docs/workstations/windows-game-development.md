@@ -133,7 +133,11 @@ if ($blender.State -eq 'ok') { & $blender.Command --version }
 ```
 
 Doctor confirms the version. Open Blender and render a project scene to check
-the graphics driver. `basaltw agent blender` checks are available on Linux only.
+the graphics driver. Blender 5.3 and later draw with Vulkan by default. If a
+window stays blank, compare with `& $blender.Command --gpu-backend opengl`.
+`basaltw agent blender` checks are available on Linux only.
+[Editing, export and render workflows](desktop-development.md#blender) cover
+the parts that work the same on every platform.
 
 ## Storage
 

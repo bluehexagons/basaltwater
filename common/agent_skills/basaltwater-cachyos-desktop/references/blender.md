@@ -18,6 +18,8 @@ Wait for a window title with the file name. The first launch of each feature
 version opens a startup screen that blocks viewport shortcuts. Press Escape to
 close it and confirm with a capture. Leave its import and save buttons to the
 owner: saving new preferences removes the offer to import earlier ones.
+Blender 5.3 and later draw with Vulkan by default. If a window stays blank,
+compare with `blender --gpu-backend opengl`.
 Combine task-relevant viewport inspection with trusted `bpy` scripts for
 repeatable geometry, material and scene changes. Check selection, mode and
 active editor before context-sensitive operators or shortcuts.

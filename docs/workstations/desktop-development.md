@@ -221,7 +221,7 @@ Blender can recover through another context. Check exit status, logs and the
 actual rendered image together. Conversely, `blender --version` alone proves
 neither context creation nor rendering. Do not change drivers or force a GPU
 backend solely to suppress a warning. Blender 5.3 and later draw with Vulkan by
-default. The tested interface works with Mesa's software Vulkan and OpenGL
+default. On Debian, the interface works with Mesa's software Vulkan and OpenGL
 drivers. If a window does not draw, compare with `blender --gpu-backend opengl`.
 
 Test opening, editing and rendering through the native desktop separately.
