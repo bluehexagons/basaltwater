@@ -38,7 +38,7 @@ from lib.workspace import (
 
 CREDENTIALS_VERSION = 2
 MAX_CREDENTIAL_STORE_BYTES = 1024 * 1024
-CREDENTIAL_SERVICES = ("git", "gogs", "smb", "samba", "syncthing", "antistatic", "github")
+CREDENTIAL_SERVICES = ("git", "gogs", "smb", "samba", "syncthing", "antistatic", "antistatic-deploy", "github")
 CredentialKey = tuple[str, str, str]
 
 
@@ -316,6 +316,9 @@ def _collect_credential_inputs(
 
     for origin, username in config.git_credentials or []:
         requests.add(_credential_key("git", origin, username))
+    for domain, username in config.deploy_antistatic_admin or []:
+        if username:
+            requests.add(_credential_key("antistatic-deploy", domain, username))
     if config.git_auth_credential is not None:
         requests.add(_credential_key("github", config.host, config.git_auth_credential))
 
@@ -344,7 +347,7 @@ def get_runtime_credential(
 
     # Direct target invocations can still pass an explicit --credential to a
     # local service when that username identifies exactly one consumer.
-    if service == "git" or config.resolved_credentials is not None:
+    if service in {"git", "antistatic-deploy"} or config.resolved_credentials is not None:
         return None
     local_services = [
         name for name, user in _local_users(config) if user == username
@@ -372,9 +375,10 @@ def parse_resolved_credential(value: str) -> list[str]:
         ):
             raise ValueError
         service, origin, username, password = record
-        if (service not in {"git", "gogs", "syncthing", "antistatic"}
+        if (service not in {"git", "gogs", "syncthing", "antistatic", "antistatic-deploy"}
                 or (service == "git" and normalize_git_https_origin(origin) != origin)
-                or (service != "git" and origin)
+                or (service == "antistatic-deploy" and (not validate_host(origin) or origin != origin.lower()))
+                or (service not in {"git", "antistatic-deploy"} and origin)
                 or _normalize_credential_username(username) != username
                 or not password.strip()):
             raise ValueError
@@ -389,6 +393,7 @@ def _missing_credential(
     service, destination, username = key
     label = {
         "antistatic": "Antistatic admin:",
+        "antistatic-deploy": "Antistatic deployment admin:",
         "git": "Git user",
         "github": "GitHub credential:",
         "samba": "share user:",
@@ -561,13 +566,17 @@ def prepare_runtime_config(config: SetupConfig, workspace: str | None = None) ->
             runtime_config.git_auth_credential = None
             runtime_config.copy_agent_keys = True
         elif service != "smb":
-            # Server-side setup runs locally on its selected target. Only Git
-            # still needs a destination selector there to distinguish origins.
-            selector = destination if service == "git" else ""
+            # Repository credentials and per-domain deployments keep their
+            # selector on the target, where there can be multiple consumers.
+            selector = destination if service in {"git", "antistatic-deploy"} else ""
             scoped_credentials.append([service, selector, username, password])
 
     runtime_config.share_credentials = samba_credentials or None
     runtime_config.resolved_credentials = scoped_credentials or None
+    if config.deploy_antistatic_admin:
+        from game.antistatic_deploy_admin import validate_deploy_admin
+
+        validate_deploy_admin(runtime_config)
     runtime_config.smb_mounts = _resolve_named_smb_mounts(config.smb_mounts, passwords)
     runtime_config.git_ca_pems = _prepare_git_ca_pems(runtime_config, workspace)
     runtime_config.git_ca_certificates = None

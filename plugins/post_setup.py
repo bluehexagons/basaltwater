@@ -154,6 +154,12 @@ def build_post_setup_steps(
 
         steps.append(("Verifying Cloudflare tunnel activation", activate_cloudflare))
 
+    if config.deploy_antistatic_admin:
+        from game.antistatic_deploy_admin import configure_deploy_admin, validate_deploy_admin
+
+        validate_deploy_admin(config, allow_retained=True)
+        steps.append(("Configuring Antistatic report administration", configure_deploy_admin))
+
     if config.enable_samba:
         def configure_samba(_config: SetupConfig) -> None:
             from smb.samba_steps import (

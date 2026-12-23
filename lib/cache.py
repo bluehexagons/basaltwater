@@ -767,6 +767,11 @@ def merge_setup_configs(
                     if deploy_tuple not in existing_deploys:
                         merged_dict[key].append(deploy_spec)
                         existing_deploys.add(deploy_tuple)
+        elif key == 'deploy_antistatic_admin':
+            if value is not None:
+                admin_by_domain = dict(merged_dict[key] or [])
+                admin_by_domain.update(value)
+                merged_dict[key] = [[domain, user] for domain, user in admin_by_domain.items()]
         elif key == 'samba_shares' and key in merged_dict:
             if merged_dict[key] is None:
                 merged_dict[key] = value

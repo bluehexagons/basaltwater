@@ -683,6 +683,7 @@ class SetupConfig:
     install_git_lfs: bool = False
     custom_steps: Optional[str] = None
     deploy_specs: Optional[NestedStrList] = None
+    deploy_antistatic_admin: Optional[NestedStrList] = None
     deployment_mode: str = "default"  # "default" (smart cache), "lite" (cached only), "full" (always fresh)
     full_deploy: bool = False
     deploy_latest: bool = False
@@ -803,6 +804,10 @@ class SetupConfig:
         from lib.headscale_config import validate_headscale_settings
 
         validate_headscale_settings(self)
+        if self.deploy_antistatic_admin is not None:
+            from game.antistatic_deploy_admin import normalize_admin_specs
+
+            self.deploy_antistatic_admin = normalize_admin_specs(self.deploy_antistatic_admin)
         if self.podman_ipv4_only is not None and type(self.podman_ipv4_only) is not bool:
             raise ValueError("podman_ipv4_only must be a boolean")
         if self.install_audio_tools is not None and type(self.install_audio_tools) is not bool:
@@ -1862,6 +1867,9 @@ class SetupConfig:
             for deploy_spec, git_url in self.deploy_specs:
                 args.append(f"{flag} {shlex.quote(deploy_spec)} {shlex.quote(git_url)}")
 
+        for domain, username in self.deploy_antistatic_admin or []:
+            args.append(f"--deploy-antistatic-admin {shlex.quote(domain)} {shlex.quote(username)}")
+
         if self.artifact_deployments:
             args.append("--artifact-deployments")
         
@@ -2473,6 +2481,9 @@ class SetupConfig:
             for deploy_spec, git_url in self.deploy_specs:
                 cmd_parts.append(f"{flag} {shlex.quote(deploy_spec)} {shlex.quote(git_url)}")
         
+        for domain, username in self.deploy_antistatic_admin or []:
+            cmd_parts.append(f"--deploy-antistatic-admin {shlex.quote(domain)} {shlex.quote(username)}")
+
         # SSL
         if self.enable_ssl:
             cmd_parts.append("--ssl")
@@ -3525,6 +3536,7 @@ class SetupConfig:
             install_git_lfs=getattr(args, 'install_git_lfs', False),
             custom_steps=getattr(args, 'custom_steps', None),
             deploy_specs=getattr(args, 'deploy_specs', None),
+            deploy_antistatic_admin=vars(args).get('deploy_antistatic_admin'),
             deployment_mode=getattr(args, 'deployment_mode', 'default'),
             full_deploy=getattr(args, 'full_deploy', False),
             deploy_latest=getattr(args, 'deploy_latest', False),

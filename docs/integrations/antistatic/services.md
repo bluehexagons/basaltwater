@@ -109,6 +109,29 @@ Basic Auth attempts, without the Authorization header; five failures within
 ten minutes trigger a one-hour Fail2ban source ban. Check the active jail with
 `sudo fail2ban-client status basaltwater-antistatic`.
 
+### Report administration for repository deployments
+
+For a server installed with `--deploy`, use the exact deployment domain in
+both the credential and setup commands. A repeated flag configures a second
+deployment on the same target. The saved setup must use `--ssl` or
+`--cloudflare`.
+
+```bash
+basaltw credentials set operator --service antistatic-deploy --destination beta.example.com
+basaltw patch web.example.com deploy --deploy-antistatic-admin beta.example.com operator
+```
+
+The first command prompts for the password. Setup saves the domain and username
+and delivers the password through the private target setup payload. It applies
+the root-only environment file after deploying releases, including selected
+builder releases. The flag expects the standard Antistatic `server` component
+with a trusted loopback proxy. Applying a credential change restarts that
+instance and clears its in-memory matchmaking state. Verify that `/health`
+responds and open `/admin/` over HTTPS.
+
+Use the same commands to rotate a password. To clear credentials managed by
+setup, run `basaltw patch web.example.com deploy --deploy-antistatic-admin beta.example.com ''`.
+
 ## antistatic-db
 
 Deploy the database service behind Nginx:

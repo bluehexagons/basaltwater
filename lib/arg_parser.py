@@ -1452,6 +1452,11 @@ def add_setup_arguments(
     parser.add_argument("--deploy", dest="deploy_specs",
                        action=DeploySpecAction, nargs="+", metavar="DEPLOY",
                        help="Deploy git repositories as DOMAIN_OR_PATH GIT_URL pairs (can be used multiple times)")
+    parser.add_argument(
+        "--deploy-antistatic-admin", action="append", nargs=2, metavar=("DOMAIN", "USERNAME"),
+        help="Enable Antistatic report administration for this deployment domain. "
+             "Use an empty username to remove managed admin credentials.",
+    )
 
     if not for_remote:
         build_selection = parser.add_mutually_exclusive_group()

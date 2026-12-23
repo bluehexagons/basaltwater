@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from contextlib import nullcontext
 import json
 import os
 import shlex
@@ -299,6 +300,91 @@ class TestAntistaticAdminEnvironment(unittest.TestCase):
             _configure_antistatic_environment(config)
 
             self.assertFalse(os.path.exists(env_path))
+
+
+class TestDeployedAntistaticAdmin(unittest.TestCase):
+    def test_scope_setup_replay_and_private_password_delivery(self):
+        from lib.arg_parser import create_setup_argument_parser
+        from lib.cache import merge_setup_configs
+        from lib.credentials import get_runtime_credential, prepare_runtime_config, set_workspace_credential
+        from plugins.post_setup import build_post_setup_steps
+        from remote_setup import config_from_remote_args
+
+        domains = ["beta.example.com", "game.example.com"]
+        parser = create_setup_argument_parser("Test target setup", for_remote=True)
+        config = SetupConfig(host="host", username="root", system_type="server_lite", enable_ssl=True,
+                             deploy_specs=[[domain, "https://example.com/game.git"] for domain in domains])
+        with tempfile.TemporaryDirectory() as workspace:
+            for domain in domains:
+                set_workspace_credential("operator", f"test-password-for-{domain}", workspace,
+                                         service="antistatic-deploy", destination=domain)
+                patch_config = SetupConfig(host="host", username="root", system_type="server_lite",
+                                           deploy_antistatic_admin=[[domain, "operator"]])
+                config = merge_setup_configs(config, patch_config, preserve_keys={"enable_ssl"})
+            runtime = prepare_runtime_config(config, workspace)
+
+        remote = config_from_remote_args(parser.parse_args(shlex.split(" ".join(runtime.to_remote_args()))))
+        for domain in domains:
+            self.assertEqual(get_runtime_credential(remote, "operator", service="antistatic-deploy", origin=domain),
+                             f"test-password-for-{domain}")
+            self.assertIn(f"--deploy-antistatic-admin {domain} operator", runtime.to_setup_command())
+        self.assertNotIn("test-password-for-", str(runtime.to_dict()))
+        self.assertNotIn("test-password-for-", " ".join(runtime.to_setup_command()))
+        with patch("common.build_target_refresh.validate_artifact_refresh"):
+            remote.artifact_deployments = True
+            names = [name for name, _ in build_post_setup_steps(remote, None)]
+        self.assertEqual(names, ["Reconciling retained target artifacts", "Configuring Antistatic report administration"])
+
+    def test_rotation_retry_and_disable_preserve_other_units(self):
+        from game import antistatic_deploy_admin as admin
+        from lib.deployment import DeploymentOrchestrator
+        from lib.unit_transaction import snapshot_unit_file
+
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            units = base / "units"
+            units.mkdir()
+            env = base / "credentials"
+            deployment = DeploymentOrchestrator(base_dir=directory)
+            release = base / "beta_example_com"
+            unit = "app-beta_example_com-server.service"
+            (units / unit).write_text(
+                "[Unit]\nDescription=basaltwater.json service: server\n[Service]\n"
+                f"WorkingDirectory={release}\nExecStart={release}/.basaltwater/bin/antistatic-server "
+                "-host 127.0.0.1 -port 8250 -trust-proxy\n",
+            )
+            (units / unit).chmod(0o644)
+            env_file = env / f"{unit}.env"
+
+            def snapshot(path):
+                result = snapshot_unit_file(path)
+                return dict(result, uid=0) if result else None
+
+            with patch.object(admin, "UNIT_DIR", units), patch.object(admin, "CREDENTIAL_DIR", env), \
+                 patch.object(admin, "_owned_directory", side_effect=lambda path, mode, **_: path.mkdir(mode=mode, exist_ok=True)), \
+                 patch.object(admin, "_running_admin_matches", return_value=True), \
+                 patch.object(deployment, "_open_deployment_lock", side_effect=lambda _: nullcontext()), \
+                 patch.object(deployment, "_poll_health"), patch("lib.deployment.DeploymentOrchestrator", return_value=deployment), \
+                 patch("lib.unit_transaction.unit_ownership", return_value=nullcontext()), \
+                 patch("lib.unit_transaction.snapshot_unit_file", side_effect=snapshot), patch("lib.remote_utils.run") as run:
+                admin._apply_admin("beta.example.com", "operator", "original-password")
+                self.assertEqual(env_file.stat().st_mode & 0o777, 0o600)
+                self.assertEqual(run.call_count, 2)
+                admin._apply_admin("beta.example.com", "operator", "original-password")
+                self.assertEqual(run.call_count, 2)
+                admin._apply_admin("beta.example.com", "operator", None)
+                self.assertEqual(run.call_count, 2)
+
+                deployment._poll_health.side_effect = [RuntimeError("candidate unhealthy"), None]
+                with self.assertRaisesRegex(RuntimeError, "candidate unhealthy"):
+                    admin._apply_admin("beta.example.com", "operator", "replacement-password")
+                self.assertIn('ANTISTATIC_ADMIN_PASSWORD="original-password"', env_file.read_text())
+
+                deployment._poll_health.side_effect = None
+                admin._apply_admin("beta.example.com", "", "")
+                self.assertIn('ANTISTATIC_ADMIN_PASSWORD=""', env_file.read_text())
+                self.assertNotIn("password", str(run.call_args_list))
+                self.assertEqual([path.name for path in env.iterdir()], [env_file.name])
 
 
 class TestConfigureAntistaticNginx(unittest.TestCase):

@@ -84,6 +84,7 @@ hostless specs such as `:8080` or `:8081` listen directly on the target port.
 | `--antistatic-server [DOMAIN][:PORT]` | Deploy the lobby server |
 | `--antistatic-admin USERNAME` | Enable HTTPS-only report administration using the matching workspace credential |
 | `--no-antistatic-admin` | Disable administration and remove its remote credential file |
+| `--deploy-antistatic-admin DOMAIN USERNAME` | Enable report administration for an Antistatic manifest deployment. Repeat per domain. Pass an empty username to clear its managed credentials. |
 | `--antistatic-db [DOMAIN][:PORT]` | Deploy antistatic-db |
 
 The lobby server stores bounded report collections under
