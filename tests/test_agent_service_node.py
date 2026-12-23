@@ -26,7 +26,7 @@ class ServiceNodeTests(unittest.TestCase):
         self.enterContext(patch.object(service_node, "SERVICE_NODE_PARENT", str(self.root)))
         self.enterContext(patch.object(service_node, "SERVICE_NODE_ROOT", str(self.current)))
 
-    def archive(self, extra: tuple[str, str] | None = None, *, member_root: str = "node") -> tuple[Path, str]:
+    def archive(self, member_root: str) -> tuple[Path, str]:
         path = self.root / "node.tar.xz"
         with tarfile.open(path, "w:xz") as archive:
             for name in (f"{member_root}/bin/node", f"{member_root}/lib/node_modules/npm/bin/npm-cli.js"):
@@ -38,40 +38,13 @@ class ServiceNodeTests(unittest.TestCase):
             link.type = tarfile.SYMTYPE
             link.linkname = "../lib/node_modules/npm/bin/npm-cli.js"
             archive.addfile(link)
-            if extra:
-                member = tarfile.TarInfo(extra[0])
-                member.type = tarfile.SYMTYPE
-                member.linkname = extra[1]
-                archive.addfile(member)
         return path, hashlib.sha256(path.read_bytes()).hexdigest()
-
-    def extract(self, path: Path, digest: str) -> Path:
-        return service_node._extract_node_archive(path, self.root / "extracted", digest=digest, member_root="node")
-
-    def test_checksum_failure_precedes_extraction(self) -> None:
-        path, _ = self.archive()
-        with self.assertRaisesRegex(RuntimeError, "checksum"):
-            self.extract(path, "0" * 64)
-        self.assertFalse((self.root / "extracted").exists())
-
-    def test_archive_keeps_internal_npm_link_and_removes_write_permissions(self) -> None:
-        root = self.extract(*self.archive())
-        self.assertEqual((root / "bin/npm").read_bytes(), b"code")
-        self.assertEqual((root / "bin/node").stat().st_mode & 0o777, 0o755)
-
-    def test_archive_rejects_escaping_paths_and_links_before_extraction(self) -> None:
-        for member in (("../escape", "node/bin/node"), ("node/bin/bad", "../../../escape"),
-                       ("/node/bad", "/etc/passwd")):
-            with self.subTest(member=member):
-                with self.assertRaisesRegex(RuntimeError, "Unsafe|Escaping"):
-                    self.extract(*self.archive(member))
-                self.assertFalse((self.root / "extracted").exists())
 
     def test_untrusted_ownership_mode_or_symlink_prevents_execution(self) -> None:
         for mode, uid in ((stat.S_IFREG | 0o755, 1000), (stat.S_IFREG | 0o775, 0),
                           (stat.S_IFLNK | 0o777, 0)):
             with self.subTest(mode=mode, uid=uid), \
-                    patch.object(service_node, "validate_filesystem_path"), \
+                    patch("lib.release_archive.validate_filesystem_path"), \
                     patch.object(Path, "lstat", return_value=SimpleNamespace(st_mode=mode, st_uid=uid)), \
                     patch.object(service_node, "run") as run:
                 with self.assertRaisesRegex(RuntimeError, "root-owned"):
@@ -121,7 +94,7 @@ class ServiceNodeTests(unittest.TestCase):
 
     def test_rolling_update_validates_before_replacing_active_link(self) -> None:
         member_root = f"node-{self.version}-linux-x64"
-        archive, digest = self.archive(member_root=member_root)
+        archive, digest = self.archive(member_root)
         previous = "v24.23.0"
         (self.root / previous).mkdir()
         self.current.symlink_to(previous)

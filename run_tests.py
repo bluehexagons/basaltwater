@@ -117,6 +117,7 @@ TEST_SUITE_PATTERNS: dict[str, tuple[str, ...]] = {
         "tests/test_sysadmin_handlers.py",
         "tests/test_sysadmin_user*.py",
         "tests/test_update_policy.py",
+        "tests/test_release_archive.py",
         "tests/test_user_rename.py",
         "tests/test_validation.py",
         "tests/test_validators.py",

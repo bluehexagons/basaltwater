@@ -2,22 +2,21 @@
 
 from __future__ import annotations
 
-import hashlib
 import os
 from pathlib import Path
 import platform
-import posixpath
 import re
 import stat
-import tarfile
 import tempfile
 
 from lib.atomic_io import rename_path_durable
 from lib.concurrency import resource_lock
 from lib.node_toolchain import is_supported_node, resolve_node_release
+from lib.release_archive import (
+    download_release_file, extract_release_archive, release_checksum, require_root_owned,
+)
 from lib.remote_utils import run
 from lib.setup_directories import directory_fd
-from lib.validation import validate_filesystem_path
 
 
 SERVICE_NODE_PARENT = "/opt/basaltwater-node"
@@ -38,13 +37,7 @@ def node_environment() -> dict[str, str]:
 
 
 def _root_owned_path(path: Path, *, directory: bool = False) -> None:
-    validate_filesystem_path(str(path), must_exist=True)
-    for current in (path, *path.parents):
-        metadata = current.lstat()
-        expected_type = stat.S_ISDIR if current != path or directory else stat.S_ISREG
-        if (not expected_type(metadata.st_mode) or metadata.st_uid != 0
-                or stat.S_IMODE(metadata.st_mode) & 0o022):
-            raise RuntimeError(f"Service Node path must be root-owned and not writable by others: {current}")
+    require_root_owned(path, directory=directory, label="Service Node")
 
 
 def _verify_runtime(root: Path, version: str) -> None:
@@ -71,47 +64,16 @@ def verify_service_node() -> str:
 
 
 def _extract_node_archive(archive_path: Path, destination: Path, *, digest: str, member_root: str) -> Path:
-    """Validate bytes and archive paths before making any executable available."""
-    with archive_path.open("rb") as stream:
-        if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
-            raise RuntimeError("Service Node archive checksum verification failed")
-    with tarfile.open(archive_path, "r:xz") as archive:
-        for member in archive.getmembers():
-            parts = Path(member.name).parts
-            if (not parts or parts[0] != member_root or ".." in parts
-                    or not (member.isfile() or member.isdir() or member.issym())):
-                raise RuntimeError(f"Unsafe service Node archive member: {member.name}")
-            if member.issym():
-                target = posixpath.normpath(posixpath.join(posixpath.dirname(member.name), member.linkname))
-                if target != member_root and not target.startswith(member_root + "/"):
-                    raise RuntimeError(f"Escaping service Node archive link: {member.name}")
-        # The data filter also rejects absolute/escaping link targets and strips
-        # unsafe ownership/mode metadata. Extraction is into a private directory.
-        archive.extractall(destination, filter="data")
-    root = destination / member_root
+    root = extract_release_archive(archive_path, destination, digest=digest,
+                                   member_root=member_root, label="Service Node")
     for executable in (root / "bin/node", root / "lib/node_modules/npm/bin/npm-cli.js"):
         if executable.is_symlink() or not executable.is_file():
             raise RuntimeError(f"Service Node archive is missing a regular executable: {executable.name}")
-    for current, directories, files in os.walk(root, followlinks=False):
-        for name in [*directories, *files]:
-            path = Path(current) / name
-            if not path.is_symlink():
-                path.chmod(stat.S_IMODE(path.stat().st_mode) & ~0o022)
     return root
 
 
 def _download(url: str, path: Path, *, maximum: int) -> None:
-    run(["/usr/bin/curl", "-q", "--fail", "--silent", "--show-error", "--proto", "=https",
-         "--connect-timeout", "15", "--max-time", "180", "--max-filesize", str(maximum),
-         "--output", str(path), url], env=node_environment(), timeout=185)
-
-
-def _release_checksum(manifest: Path, filename: str) -> str:
-    matches = [parts[0] for line in manifest.read_text(encoding="ascii").splitlines()
-               if len(parts := line.split()) == 2 and parts[1] == filename]
-    if len(matches) != 1 or not re.fullmatch(r"[0-9a-f]{64}", matches[0]):
-        raise RuntimeError(f"Official Node checksum manifest has no unique SHA-256 for {filename}")
-    return matches[0]
+    download_release_file(url, path, maximum=maximum, env=node_environment())
 
 
 def install_service_node() -> bool:
@@ -144,10 +106,9 @@ def install_service_node() -> bool:
                 manifest = stage / "SHASUMS256.txt"
                 archive = stage / filename
                 _download(f"{base}/{manifest.name}", manifest, maximum=64 * 1024)
-                digest = _release_checksum(manifest, filename)
+                digest = release_checksum(manifest, filename, label="Node")
                 _download(f"{base}/{filename}", archive, maximum=MAX_ARCHIVE_BYTES)
                 extracted = _extract_node_archive(archive, stage, digest=digest, member_root=archive_root)
-                extracted.chmod(0o755)
                 _verify_runtime(extracted, version)
                 rename_path_durable(str(extracted), str(destination))
             link = stage / "current"
