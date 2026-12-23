@@ -6,6 +6,8 @@ have separate lifecycles.
 - **Server only** — use **Update server** in the client or the native
   updater below. Verify the managed home and `t3 --version`. If shadowed,
   use `~/.local/bin/basaltwater-t3code-pairing-provider`.
+- **Skills only** — `basaltw agent skills refresh` as the T3 account. The
+  service keeps running. Restart the agent session afterwards.
 - **Setup and skills** — rerun saved setup or [refresh](#refresh-from-a-t3-terminal).
   Setup resolves stable `t3@latest` and queues a reload even for an unchanged
   runtime. `basaltw agent update` handles terminal agents only.

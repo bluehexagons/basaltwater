@@ -47,5 +47,6 @@ basaltw agent doctor --last-record --json
 The updater covers Codex, Claude Code and OpenCode. It verifies, retains
 one prior executable, rolls back breakage and records redacted readiness.
 Preserve the installer unless asked to switch. GitHub CLI, T3, system
-packages and Basaltwater have separate owners. For skills preserve personal
-changes before [setup](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/agent-skill-maintenance.md#reconciliation-and-ownership).
+packages and Basaltwater have separate owners. Update installed skills with
+`basaltw agent skills refresh`. Preview with `--dry-run`. For a blocked or
+missing skill see [refresh and setup](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/agent-skill-maintenance.md#reconciliation-and-ownership).

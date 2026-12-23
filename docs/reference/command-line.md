@@ -130,6 +130,7 @@ basaltw agent manifest [REPOSITORY] [--json]
 basaltw agent blender smoke [--output NEW_DIRECTORY] [--timeout SECONDS] [--json]
 basaltw agent visuals compare BEFORE.png AFTER.png [options]
 basaltw agent visuals capture --before REV --after REV --settings JSON [options] -- COMMAND...
+basaltw agent skills refresh [NAME]... [--dry-run] [--json]
 basaltw agent doctor [HOST USER] [options]
 basaltw agent resources [--json]
 basaltw agent storage inspect [--path ABSOLUTE_DIRECTORY]... [--max-entries N] [--timeout SECONDS] [--json]

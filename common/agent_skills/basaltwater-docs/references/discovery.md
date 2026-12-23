@@ -32,8 +32,11 @@ Basaltwater source and skills, follow the installer resume flow in
 
 1. **Absent or different files** — check the profile, provider selection,
    source revision and interrupted setup. Preserve personal files and edited
-   resources. Use the platform installer from updated source for an authorized
-   refresh. A CLI binary update alone leaves the bundles unchanged.
+   resources. On Linux, preview with `basaltw agent skills refresh --dry-run`,
+   then run it without `--dry-run` when a refresh is authorized. It copies from
+   the source that runs it, so check the printed revision. Adding a skill, or
+   any refresh on Windows, needs the platform installer from updated source.
+   A CLI binary update alone leaves the bundles unchanged.
 2. **Current files, missing in the session** — compare the actual provider
    home, overrides, policies and enabled skill list after initialization.
    Verify in a fresh session. For stale T3 guidance follow

@@ -77,6 +77,13 @@ Undeclared mappings remain unknown. See
 [environment manifests](../agents/agent-environment.md) and
 [desktop development](../workstations/desktop-development.md), including Blender instructions.
 
+`agent skills refresh` updates the current account's installed Basaltwater skills
+from the invoked source without running setup. `--dry-run` lists outdated copies.
+Each JSON `skills` entry has an `outcome` of `current`, `updated`, `outdated`
+(preview only), `skipped` (personal) or `blocked`, with a `reason` for the last
+two. Any blocked copy returns exit 1 with `issue: skills_blocked`. See
+[ownership and recovery](../agents/agent-skill-maintenance.md#reconciliation-and-ownership).
+
 `agent blender smoke` deliberately runs the active PATH's Blender without a
 desktop, using a bundled 128 × 128 Cycles CPU scene, eight samples, a fixed seed,
 two render threads and disabled denoising. It isolates configuration, scripts,

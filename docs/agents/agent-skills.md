@@ -92,5 +92,5 @@ Check the [provider account and loaded session](agent-skill-access.md) on the
 
 - Linux and WSL — `basaltw agent manifest . --capability skills --json` compares with the invoked source.
 - Windows — `basaltw doctor --skills --json` compares with saved setup.
-- Refresh — [review collisions and rerun setup](agent-skill-maintenance.md#reconciliation-and-ownership).
+- Refresh — on Linux, [`basaltw agent skills refresh`](agent-skill-maintenance.md#reconciliation-and-ownership). On Windows, `basaltw refresh`.
 - Author or package a skill — [maintain and test the catalog](agent-skill-maintenance.md).

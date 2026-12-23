@@ -238,5 +238,5 @@ def inspect_skill_catalogs(home: str, *, names: Collection[str] | None = None) -
         "delivered_revision": None,
         "instructions": "Catalog presence does not prove that a session enabled or loaded a skill. "
                         "Check the active agent's skill list and configuration; pass relevant absolute "
-                        "skill paths to fresh subagents. Refresh managed guidance through the platform's setup.",
+                        "skill paths to fresh subagents. On Linux, update installed guidance with 'basaltw agent skills refresh'.",
     }

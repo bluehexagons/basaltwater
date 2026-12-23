@@ -181,6 +181,9 @@ def add_agent_subparser(subparsers: argparse._SubParsersAction) -> None:
     add_secrets_parser(commands)
     from lib.agent_software import add_software_parser
     add_software_parser(commands)
+    from lib.agent_skill_refresh import add_skills_parser
+
+    add_skills_parser(commands)
     from lib.agent_environment import add_manifest_parser
 
     add_manifest_parser(commands)
@@ -2374,6 +2377,10 @@ def run_agent_command(args: argparse.Namespace) -> int:
     if args.agent_command == "software":
         from lib.agent_software import run_software
         return run_software(args)
+    if args.agent_command == "skills":
+        from lib.agent_skill_refresh import run_skills_command
+
+        return run_skills_command(args)
     if args.agent_command == "maintenance":
         try:
             target = _remote_agent_target(

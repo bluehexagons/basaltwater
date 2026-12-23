@@ -117,8 +117,26 @@ reads, rework and measured cost, and keep raw evidence private.
 
 ## Reconciliation and ownership
 
-Rerun saved setup from updated source to refresh skills. Provider configuration
-is copied first. A terminal-agent executable update alone leaves skills unchanged.
+On Linux, update the skills that setup installed for your account:
+
+```bash
+basaltw agent skills refresh --dry-run
+basaltw agent skills refresh
+```
+
+The command copies from the Basaltwater source that runs it and prints that
+path and revision. Update the source first with `git pull` or, for a release
+install, `basaltw upgrade`. To use another checkout, run
+`python3 basaltwater.py agent skills refresh` there. An older source installs
+its older text. Name one or more skills to update only those.
+
+Run it as the account that uses the agent, without `sudo`. It covers each
+provider's catalog and starts no service. A collision leaves that copy
+unchanged, updates the others and exits 1. Restart open agent sessions afterwards.
+
+Rerun saved setup from updated source to add or remove skills. Setup also
+refreshes them after it copies provider configuration. A terminal-agent
+executable update alone leaves skills unchanged.
 For an explicit Debian step selection include `install_agent_cli_launcher` before
 `install_agent_workflow_skills` or a capability step that refreshes guidance.
 Use the current platform installer for CachyOS and Windows.
@@ -132,7 +150,8 @@ Keep the ownership marker on its own line under `metadata` in the opening
 front matter. Close the header with `---` before writing instructions.
 The Linux installer and catalog check stop at the first delimiter and reject
 an unclosed header containing a fenced example. Quoting the marker in the
-body does not authorize replacement or removal.
+body does not authorize replacement or removal. An edited `SKILL.md` that keeps
+the marker is replaced, so make lasting changes in the source.
 If the resource inventory is writable by group or others, inspect
 its contents and ownership before restoring its private mode and retrying.
 
@@ -140,7 +159,7 @@ its contents and ownership before restoring its private mode and retrying.
 | --- | --- |
 | Same-name personal entrypoint or unsafe path | Inspect ownership and the managed marker. Resolve symlinks, special files or wrong owners before retrying. Never relabel personal content to force setup. |
 | Resource collision | Compare with the private SHA-256 inventory `.basaltwater-files.json`. Preserve local edits and move conflicting personal files out of the way. Setup refuses to overwrite edited or untracked resources. |
-| Interrupted refresh | Check the reported bundle and rerun setup. Writes are atomic per file. Pending digests and the completion flag distinguish an interrupted install from a personal collision. |
+| Interrupted refresh | Check the reported bundle and run the refresh or setup again. Writes are atomic per file. Pending digests and the completion flag distinguish an interrupted install from a personal collision. |
 | Retired resource or capability | Reconciliation removes managed entrypoints, unchanged tracked resources and empty directories. Edited resources remain. |
 
 Readiness checks recorded files for presence, ownership, safe modes and

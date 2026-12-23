@@ -110,7 +110,7 @@ In a Git checkout, inspect the detailed catalog and invoked source with
 - Codex and OpenCode share `~/.agents/skills`. Claude uses `~/.claude/skills`.
   Setup and refresh install Antigravity skills in `~/.gemini/config/skills`.
 - `different` compares installed files with the invoked source. Check for
-  local edits before refresh. Preserve personal files and investigate
+  local edits, then run `basaltw agent skills refresh`. Preserve personal files and investigate
   `unsafe` or `incomplete` entries using the [ownership guide](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/agent-skill-maintenance.md#reconciliation-and-ownership).
 - `current` describes files on disk. Check the active session's advertised
   skills separately. In T3, confirm the connection and provider account.
