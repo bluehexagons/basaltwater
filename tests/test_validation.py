@@ -10,28 +10,28 @@ import unittest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
 from lib.config import SetupConfig
+from lib.setup_rules.agent_git import validate_agent_repositories, validate_agent_git_settings
+from lib.setup_rules.antistatic import validate_antistatic_settings
+from lib.setup_rules.deployments import validate_deploy_specs
+from lib.setup_rules.gogs import validate_gogs_settings
+from lib.setup_rules.storage import (
+    validate_samba_share_specs,
+    validate_scrub_specs,
+    validate_sync_specs,
+    validate_smb_mount_specs,
+)
+from lib.setup_rules.virtual_machines import validate_hosted_flags, validate_vm_storage_settings
 from lib.validation import (
     has_control_characters,
     parse_memory_mib,
     validate_apt_packages,
-    validate_agent_repositories,
-    validate_agent_git_settings,
-    validate_antistatic_settings,
-    validate_deploy_specs,
-    validate_gogs_settings,
-    validate_samba_share_specs,
-    validate_scrub_specs,
-    validate_sync_specs,
     validate_positive_integer,
     validate_memory_string,
     validate_no_control_characters,
     validate_package_name,
-    validate_hosted_flags,
-    validate_smb_mount_specs,
     validate_ssl_email,
     validate_timezone_name,
     validate_workspace_dir,
-    validate_vm_storage_settings,
 )
 
 

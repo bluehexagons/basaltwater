@@ -37,7 +37,8 @@ Repeat the failed check through the original launcher.
 
 Do not assume every operation is unavailable in a container. Select the
 capability helper that represents the action being changed. For invalid input,
-inspect `lib.validation` and `lib.validators` before changing command flow.
+inspect `lib.validation`, `lib.validators` and `lib.setup_rules` before changing
+command flow.
 
 Mock the target distribution, account, package manager, and service capabilities
 explicitly. Parsing and validation should not discover the controller's account,

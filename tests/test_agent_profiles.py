@@ -17,7 +17,8 @@ from lib.config import SetupConfig
 from lib.interactive_setup import run_interactive_setup
 from lib.plugin_registry import get_system_type_definition, get_system_type_names
 from lib.system_types import get_steps_for_system_type
-from lib.validation import validate_agent_git_settings, validate_web_interface_settings
+from lib.setup_rules.agent_git import validate_agent_git_settings
+from lib.setup_rules.web_access import validate_web_interface_settings
 
 
 def _setup_args(**overrides: object) -> Namespace:

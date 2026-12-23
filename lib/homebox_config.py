@@ -113,9 +113,9 @@ def validate_homebox_settings(config: SetupConfig) -> None:
         if spec:
             reserved.add(int(spec.rsplit(":", 1)[1]) if ":" in spec else default)
     if config.gogs:
-        from web.gogs_steps import parse_gogs_spec, _gogs_backend_port
+        from lib.gogs_config import parse_gogs_spec, gogs_backend_port
         _, gogs_port = parse_gogs_spec(config.gogs[0], strict=True)
-        reserved.update((gogs_port, _gogs_backend_port(config, gogs_port)))
+        reserved.update((gogs_port, gogs_backend_port(config, gogs_port)))
     if port in reserved or (desired["domain"] and port == desired["public_port"]):
         raise ValueError("HomeBox backend port conflicts with a managed service; choose --homebox-port")
     if desired["domain"] and desired["public_port"] in reserved - {443}:

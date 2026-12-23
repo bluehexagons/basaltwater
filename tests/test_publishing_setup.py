@@ -30,7 +30,7 @@ from lib.release_management import GitHubReleaseUnavailable
 from lib.setup_report import SetupReport
 from lib.setup_common import _normalize_provisioned_target
 from lib.system_types import get_steps_for_system_type
-from lib.validation import validate_hosted_flags
+from lib.setup_rules.virtual_machines import validate_hosted_flags
 from lib.vm_storage import disk_hardware, has_home_mount
 
 

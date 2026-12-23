@@ -23,7 +23,7 @@ from lib.credentials import (
     set_workspace_credential,
     store_cli_credentials,
 )
-from lib.validation import validate_agent_git_settings
+from lib.setup_rules.agent_git import validate_agent_git_settings
 from lib.workspace import get_credentials_path
 
 

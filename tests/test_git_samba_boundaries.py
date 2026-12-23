@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from lib.config import SetupConfig
-from lib.validation import validate_gogs_settings
+from lib.setup_rules.gogs import validate_gogs_settings
 from web import gogs_steps
 
 

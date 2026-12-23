@@ -11,7 +11,7 @@ from unittest.mock import patch
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from lib.config import SetupConfig
-from lib.validation import validate_rdp_settings
+from lib.setup_rules.desktop import validate_rdp_settings
 
 
 class TestValidateRdpSettings(unittest.TestCase):
@@ -46,9 +46,9 @@ class TestValidateRdpSettings(unittest.TestCase):
             rdp_existing_password=True,
         )
 
-        with patch("lib.validation.pwd.getpwnam", return_value=object()), \
+        with patch("lib.setup_rules.desktop.pwd.getpwnam", return_value=object()), \
              patch(
-                 "lib.validation.subprocess.run",
+                 "lib.setup_rules.desktop.subprocess.run",
                  return_value=SimpleNamespace(
                      returncode=0,
                      stdout="agent P 2026-01-01\n",
@@ -65,9 +65,9 @@ class TestValidateRdpSettings(unittest.TestCase):
             rdp_existing_password=True,
         )
 
-        with patch("lib.validation.pwd.getpwnam", return_value=object()), \
+        with patch("lib.setup_rules.desktop.pwd.getpwnam", return_value=object()), \
              patch(
-                 "lib.validation.subprocess.run",
+                 "lib.setup_rules.desktop.subprocess.run",
                  return_value=SimpleNamespace(
                      returncode=0,
                      stdout="agent L 2026-01-01\n",
@@ -85,9 +85,9 @@ class TestValidateRdpSettings(unittest.TestCase):
             rdp_existing_password=True,
         )
 
-        with patch("lib.validation.pwd.getpwnam", return_value=object()), \
+        with patch("lib.setup_rules.desktop.pwd.getpwnam", return_value=object()), \
              patch(
-                 "lib.validation.subprocess.run",
+                 "lib.setup_rules.desktop.subprocess.run",
                  return_value=SimpleNamespace(
                      returncode=0,
                      stdout="agent NP 2026-01-01\n",
@@ -105,7 +105,7 @@ class TestValidateRdpSettings(unittest.TestCase):
             rdp_existing_password=True,
         )
 
-        with patch("lib.validation.pwd.getpwnam", side_effect=KeyError("agent")):
+        with patch("lib.setup_rules.desktop.pwd.getpwnam", side_effect=KeyError("agent")):
             with self.assertRaisesRegex(ValueError, "existing local desktop account"):
                 validate_rdp_settings(config)
 

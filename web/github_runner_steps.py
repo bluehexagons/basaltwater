@@ -38,7 +38,8 @@ from lib.release_management import GitHubReleaseUnavailable, fetch_latest_verifi
 from lib.remote_utils import is_dry_run, read_os_release, run
 from lib.setup_directories import check_directory_path, directory_fd
 from lib.unit_transaction import replace_units, snapshot_unit_file
-from lib.validation import validate_filesystem_path, validate_github_runner_settings, validate_runner_registration_token
+from lib.setup_rules.github_runner import validate_github_runner_settings
+from lib.validation import validate_filesystem_path, validate_runner_registration_token
 
 
 def check_runner_platform(config: SetupConfig) -> None:

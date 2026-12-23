@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 import basaltwater
 from lib.config import SetupConfig
-from lib.validation import validate_rdp_settings
+from lib.setup_rules.desktop import validate_rdp_settings
 
 
 HOST = "192.0.2.10"

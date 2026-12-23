@@ -70,9 +70,9 @@ from lib.proxmox_manage import (
     start_container,
     stop_container,
 )
+from lib.setup_rules.network import validate_network_setup_settings
 from lib.validation import (
     validate_network_interface_name,
-    validate_network_setup_settings,
     validate_proxmox_storage_name,
     validate_system_hostname,
 )

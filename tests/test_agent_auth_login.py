@@ -21,7 +21,7 @@ from lib import agent_login, setup_common
 from lib.agent_cli import add_agent_subparser, run_agent_command
 from lib.arg_parser import create_setup_argument_parser
 from lib.config import SetupConfig
-from lib.validation import validate_agent_git_settings
+from lib.setup_rules.agent_git import validate_agent_git_settings
 
 
 class TargetLoginTests(unittest.TestCase):

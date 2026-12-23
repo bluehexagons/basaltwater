@@ -27,8 +27,6 @@ from game.antistatic_steps import (
     ANTISTATIC_DB_USER,
     ANTISTATIC_SERVICE,
     ANTISTATIC_USER,
-    DEFAULT_DB_INTERNAL_PORT,
-    DEFAULT_INTERNAL_PORT,
     DEFAULT_STUN_PORT,
     PROXY_LISTEN_HOST,
     TRUSTED_NGINX_PROXY_CIDRS,
@@ -47,6 +45,10 @@ from game.antistatic_steps import (
     generate_antistatic_db_service,
     generate_antistatic_nginx_config,
     generate_antistatic_service,
+)
+from lib.antistatic_config import (
+    DEFAULT_DB_INTERNAL_PORT,
+    DEFAULT_INTERNAL_PORT,
     parse_antistatic_db_spec,
     parse_antistatic_spec,
 )

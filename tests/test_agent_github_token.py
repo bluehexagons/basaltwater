@@ -17,7 +17,8 @@ from lib.config import SetupConfig
 from lib.credentials import prepare_runtime_config, set_workspace_credential
 from lib.display import print_setup_summary
 from lib.setup_common import prepare_agent_payload
-from lib.validation import validate_agent_git_settings, validate_github_token
+from lib.setup_rules.agent_git import validate_agent_git_settings
+from lib.validation import validate_github_token
 
 
 TOKEN = "github_pat_fixture_only"

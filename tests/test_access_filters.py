@@ -17,7 +17,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from lib.arg_parser import create_setup_argument_parser
 from lib.config import SetupConfig
 from lib.cache import load_setup_command, merge_setup_configs, save_setup_command
-from lib.validation import validate_samba_settings, validate_web_interface_settings
+from lib.setup_rules.storage import validate_samba_settings
+from lib.setup_rules.web_access import validate_web_interface_settings
 from plugins.proxmox import build_server_proxmox_steps
 from plugins.server import build_server_steps
 from security.security_steps import (

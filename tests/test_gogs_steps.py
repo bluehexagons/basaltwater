@@ -23,25 +23,26 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 import common.common_steps as common_steps
 from lib.config import SetupConfig
 from lib.arg_parser import add_setup_arguments
+from lib.gogs_config import parse_gogs_spec
 from web import gogs_steps, service_storage
 
 
 class TestParseGogsSpec(unittest.TestCase):
     def test_domain_defaults_port(self):
-        domain, port = gogs_steps.parse_gogs_spec("git.example.com")
+        domain, port = parse_gogs_spec("git.example.com")
         self.assertEqual((domain, port), ("git.example.com", 3000))
 
     def test_domain_and_port(self):
-        domain, port = gogs_steps.parse_gogs_spec("git.example.com:8080", strict=True)
+        domain, port = parse_gogs_spec("git.example.com:8080", strict=True)
         self.assertEqual((domain, port), ("git.example.com", 8080))
 
     def test_hostless_port(self):
-        domain, port = gogs_steps.parse_gogs_spec("8080", strict=True)
+        domain, port = parse_gogs_spec("8080", strict=True)
         self.assertEqual((domain, port), ("", 8080))
 
     def test_invalid_port_rejected_in_strict_mode(self):
         with self.assertRaisesRegex(ValueError, "Invalid Gogs port: nope"):
-            gogs_steps.parse_gogs_spec("git.example.com:nope", strict=True)
+            parse_gogs_spec("git.example.com:nope", strict=True)
 
     def test_ssl_uses_dedicated_loopback_backend_port(self):
         config = SetupConfig(
@@ -52,7 +53,7 @@ class TestParseGogsSpec(unittest.TestCase):
             enable_ssl=True,
         )
 
-        self.assertEqual(gogs_steps._gogs_backend_port(config, 3000), 13000)
+        self.assertEqual(gogs_steps.gogs_backend_port(config, 3000), 13000)
 
     def test_ssl_backend_avoids_same_public_port(self):
         config = SetupConfig(
@@ -63,7 +64,7 @@ class TestParseGogsSpec(unittest.TestCase):
             enable_ssl=True,
         )
 
-        self.assertEqual(gogs_steps._gogs_backend_port(config, 13000), 13001)
+        self.assertEqual(gogs_steps.gogs_backend_port(config, 13000), 13001)
 
     def test_parser_and_config_preserve_repeatable_sources(self):
         parser = argparse.ArgumentParser()
@@ -1242,7 +1243,7 @@ class TestGogsNginx(unittest.TestCase):
                 run.assert_not_called()
 
     def test_dedicated_data_subdirectories_remain_valid(self):
-        from lib.validation import validate_gogs_settings
+        from lib.setup_rules.gogs import validate_gogs_settings
 
         for path in ("/srv/gogs", "/var/lib/gogs", "/data", "/home/git/gogs", "/opt/gogs-data"):
             with self.subTest(path=path):
@@ -1271,7 +1272,7 @@ class TestGogsNginx(unittest.TestCase):
                 filesystem.assert_not_called()
 
     def test_cloudflare_and_direct_tls_accept_lan_sources_but_public_acme_stays_unrestricted(self):
-        from lib.validation import validate_gogs_settings
+        from lib.setup_rules.gogs import validate_gogs_settings
 
         config = SetupConfig(
             host="192.168.0.51", username="admin", system_type="server_web",
@@ -1284,7 +1285,7 @@ class TestGogsNginx(unittest.TestCase):
             validate_gogs_settings(config)
 
     def test_double_leading_slashes_do_not_hide_shared_data_overlap(self):
-        from lib.validation import validate_gogs_settings
+        from lib.setup_rules.gogs import validate_gogs_settings
 
         for data, share in (("//srv/gogs", "/srv/gogs/repositories"),
                             ("/srv/gogs", "//srv/gogs/repositories")):

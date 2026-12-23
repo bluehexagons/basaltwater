@@ -38,7 +38,7 @@ from common.t3code_steps import (
 from lib.config import SetupConfig
 from lib.remote_utils import CommandExecutionError, CommandTimeoutError
 from lib.t3code_state import t3_v2_database
-from lib.validation import validate_web_interface_settings
+from lib.setup_rules.web_access import validate_web_interface_settings
 from plugins.common import extend_agent_steps
 
 

@@ -210,7 +210,7 @@ class SyncthingShareRootTest(unittest.TestCase):
         self.config = SimpleNamespace(username="agent", syncthing_root=self.root, storage_mounts=None)
         # Only temporary test paths bypass the CLI prefix policy. Reserved
         # paths have separate tests that exercise the real validator first.
-        self.enterContext(patch("sync.syncthing_steps._validate_syncthing_root"))
+        self.enterContext(patch("sync.syncthing_steps.validate_syncthing_root"))
         self.enterContext(patch("sync.syncthing_steps._account", return_value=(os.getuid(), os.getgid(), "agent")))
         self.mount = self.enterContext(patch("sync.syncthing_steps.assert_declared_storage_mount"))
         self.chown = self.enterContext(patch("sync.syncthing_steps.os.fchown"))
@@ -464,7 +464,7 @@ class SyncthingCompositionTest(unittest.TestCase):
                 storage_mounts=None,
             )
             with (
-                patch("sync.syncthing_steps._validate_syncthing_root"),
+                patch("sync.syncthing_steps.validate_syncthing_root"),
                 patch("sync.syncthing_steps.assert_declared_storage_mount"),
                 patch("sync.syncthing_steps.run") as run_command,
             ):

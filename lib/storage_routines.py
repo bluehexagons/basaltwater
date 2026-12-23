@@ -9,10 +9,8 @@ import math
 import os
 
 from lib.samba_accounts import HEX_ID, HEX_REVISION
-from lib.validation import (
-    has_control_characters, validate_backup_specs, validate_filesystem_path,
-    validate_scrub_specs, validate_sync_specs,
-)
+from lib.setup_rules.storage import validate_backup_specs, validate_scrub_specs, validate_sync_specs
+from lib.validation import has_control_characters, validate_filesystem_path
 
 ROUTINE_HELPER = "/opt/basaltwater/sync/routine_job.py"
 ROUTINE_STATE = "/var/lib/basaltwater-privilege-broker/storage-routine.json"

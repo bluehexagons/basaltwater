@@ -19,10 +19,10 @@ from lib.config import SetupConfig
 from lib.machine_state import can_manage_mdns
 from lib.remote_utils import install_package, is_dry_run, run
 from lib.types import JSONDict, MaybeStr, StrList
+from lib.setup_rules.network import validate_network_setup_settings
 from lib.validation import (
     validate_filesystem_path,
     validate_network_interface_name,
-    validate_network_setup_settings,
     validate_system_hostname,
 )
 

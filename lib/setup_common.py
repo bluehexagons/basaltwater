@@ -49,27 +49,30 @@ from lib.opencode_config import parse_opencode_config
 from lib.proxmox_hosts import ProxmoxHost, find_proxmox_host, sync_proxmox_host
 from lib.storage_routines import validate_configured_storage_specs
 from lib.validators import validate_host, validate_username
-from lib.validation import (
-    validate_apt_packages,
-    validate_agent_repositories,
-    validate_agent_git_settings,
-    validate_github_runner_settings,
-    validate_git_author_email,
-    validate_git_author_name,
+from lib.setup_rules.agent_git import validate_agent_repositories, validate_agent_git_settings
+from lib.setup_rules.antistatic import validate_antistatic_settings
+from lib.setup_rules.deployments import validate_deploy_specs
+from lib.setup_rules.desktop import (
     validate_browser_automation_settings,
-    validate_antistatic_settings,
     validate_blender_profile,
-    validate_deploy_specs,
-    validate_deploy_git_url,
-    validate_gogs_settings,
-    validate_hosted_flags,
-    validate_network_setup_settings,
     validate_rdp_settings,
+)
+from lib.setup_rules.github_runner import validate_github_runner_settings
+from lib.setup_rules.gogs import validate_gogs_settings
+from lib.setup_rules.network import validate_network_setup_settings
+from lib.setup_rules.storage import (
     validate_samba_settings,
     validate_samba_share_credentials,
     validate_samba_share_specs,
     validate_smb_mount_specs,
-    validate_web_interface_settings,
+)
+from lib.setup_rules.virtual_machines import validate_hosted_flags
+from lib.setup_rules.web_access import validate_web_interface_settings
+from lib.validation import (
+    validate_apt_packages,
+    validate_git_author_email,
+    validate_git_author_name,
+    validate_deploy_git_url,
     validate_ssl_email,
     validate_memory_string,
     validate_filesystem_path,

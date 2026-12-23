@@ -5,7 +5,8 @@ from __future__ import annotations
 import os
 
 from lib.samba_accounts import HEX_ID, HEX_REVISION
-from lib.validation import validate_filesystem_path, validate_samba_share_name
+from lib.setup_rules.storage import validate_samba_share_name
+from lib.validation import validate_filesystem_path
 from lib.validators import validate_username
 
 SHARE_HELPER = "/opt/basaltwater/smb/share_job.py"

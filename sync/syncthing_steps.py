@@ -30,7 +30,8 @@ from lib.operation_state import OperationStateError, OperationStateStore
 from lib.remote_utils import is_dry_run, is_package_installed, run
 from lib.setup_directories import directory_fd
 from lib.unit_transaction import inspect_unit_state, snapshot_unit_file
-from lib.validation import _validate_syncthing_root, validate_filesystem_path
+from lib.setup_rules.syncthing import validate_syncthing_root
+from lib.validation import validate_filesystem_path
 from lib.vm_storage import storage_mounts
 from sync.service_tools.syncthing_guard import (
     GUI_ADDRESS, MAX_CONFIG, _check_folder_paths, _check_storage_mounts,
@@ -339,7 +340,7 @@ def _remove_syncthing_https(config: SetupConfig) -> None:
 
 def _prepare_share_root(config: SetupConfig, group_name: str) -> None:
     share_root = _share_root(config)
-    _validate_syncthing_root(share_root)
+    validate_syncthing_root(share_root)
     if os.path.lexists(share_root) and (
         os.path.islink(share_root)
         or not os.path.isdir(share_root)

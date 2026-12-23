@@ -15,7 +15,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../
 from lib.machine_state import load_setup_config
 from lib.runtime_config import RuntimeConfig
 from lib.scrub_cli import ACTIONS, MUTATIONS, add_target_arguments
-from lib.validation import validate_filesystem_path, validate_scrub_specs
+from lib.setup_rules.storage import validate_scrub_specs
+from lib.validation import validate_filesystem_path
 from sync.service_tools import scrub_findings
 from sync.service_tools.scrub_findings import Findings, examine, file_identity, remediate
 from sync.service_tools.scrub_par2 import _confined_path

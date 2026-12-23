@@ -26,6 +26,7 @@ from lib.credentials import get_runtime_credential
 from lib.remote_utils import install_package, run, user_exists
 from lib.unit_transaction import replace_units
 from lib.atomic_io import write_bytes_atomic, write_text_atomic
+from lib.antistatic_config import parse_antistatic_db_spec, parse_antistatic_spec
 
 
 NGINX_SITES_AVAILABLE_DIR = "/etc/nginx/sites-available"
@@ -44,7 +45,6 @@ ANTISTATIC_AUTH_FAILURE_LOG = (
 )
 MIN_ANTISTATIC_RELEASE = (0, 10, 0)
 GITHUB_REPO = "bluehexagons/antistatic-server"
-DEFAULT_INTERNAL_PORT = 8080
 DEFAULT_STUN_PORT = 3478
 PROXY_LISTEN_HOST = "127.0.0.1"
 TRUSTED_NGINX_PROXY_CIDRS = "127.0.0.1/32,::1/128"
@@ -56,48 +56,7 @@ ANTISTATIC_DB_RELEASE_STATE_FILE = "/opt/basaltwater/state/antistatic_db_release
 ANTISTATIC_DB_GITHUB_REPO = "bluehexagons/antistatic-db"
 ANTISTATIC_DB_DATA_DIR = "/var/lib/antistatic-db"
 ANTISTATIC_DB_PATH = f"{ANTISTATIC_DB_DATA_DIR}/antistatic.db"
-DEFAULT_DB_INTERNAL_PORT = 8081
 FirewallRule = tuple[int, str, str]
-
-
-def parse_antistatic_spec(spec: str, *, strict: bool = False) -> tuple[str, int]:
-    """Parse a 'DOMAIN[:port]' spec into (domain, port).
-
-    The port defaults to DEFAULT_INTERNAL_PORT when omitted. Strict mode rejects
-    malformed and out-of-range ports instead of applying the legacy fallback.
-    """
-    spec = spec.strip()
-    if spec.isdigit():
-        port = int(spec)
-        if strict and not 1 <= port <= 65535:
-            raise ValueError(f"Antistatic server port must be between 1 and 65535: {port}")
-        return "", port
-    if ":" in spec:
-        domain, _, raw_port = spec.rpartition(":")
-        try:
-            port = int(raw_port)
-        except ValueError:
-            if strict:
-                raise ValueError(f"Invalid Antistatic server port: {raw_port}") from None
-            return domain.strip(), DEFAULT_INTERNAL_PORT
-        if strict and not 1 <= port <= 65535:
-            raise ValueError(f"Antistatic server port must be between 1 and 65535: {port}")
-        return domain.strip(), port
-    return spec.strip(), DEFAULT_INTERNAL_PORT
-
-
-def parse_antistatic_db_spec(spec: str) -> tuple[str, int]:
-    """Parse an antistatic-db 'DOMAIN[:port]' spec into (domain, port)."""
-    spec = spec.strip()
-    if spec.isdigit():
-        return "", int(spec)
-    if ":" in spec:
-        domain, _, raw_port = spec.rpartition(":")
-        try:
-            return domain.strip(), int(raw_port)
-        except ValueError:
-            return domain.strip(), DEFAULT_DB_INTERNAL_PORT
-    return spec.strip(), DEFAULT_DB_INTERNAL_PORT
 
 
 def _detect_arch() -> str:

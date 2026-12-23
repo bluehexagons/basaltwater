@@ -7,7 +7,7 @@ from subprocess import CompletedProcess
 from typing import TYPE_CHECKING, Callable
 
 from lib.proxmox_guest import ProvisionError
-from lib.validation import validate_guest_lifecycle_settings
+from lib.setup_rules.virtual_machines import validate_guest_lifecycle_settings
 
 if TYPE_CHECKING:
     from lib.config import SetupConfig

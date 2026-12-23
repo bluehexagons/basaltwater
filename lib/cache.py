@@ -19,9 +19,15 @@ from lib.build_setup_state import BuildSetupRecoveryRequired, require_no_pending
 from lib.nginx_validation import validate_nginx_path
 from lib.deploy_utils import parse_deploy_spec
 from lib.validators import validate_host, validate_username
+from lib.setup_rules.deployments import validate_deploy_specs
 from lib.validation import (
-    _memory_string_kib, validate_deploy_specs, validate_filesystem_path, validate_network_interface_name, validate_network_ip,
-    validate_no_control_characters, validate_proxmox_storage_name, validate_system_hostname,
+    memory_string_kib,
+    validate_filesystem_path,
+    validate_network_interface_name,
+    validate_network_ip,
+    validate_no_control_characters,
+    validate_proxmox_storage_name,
+    validate_system_hostname,
     validate_vm_storage_name,
 )
 from lib.workspace import get_history_dir, get_setup_cache_dir
@@ -162,7 +168,7 @@ def validate_setup_provider_binding(args: dict[str, Any]) -> list[list[str]]:
             raise ValueError("Invalid saved disk declaration")
         if len(spec) == 3:
             validate_proxmox_storage_name(spec[1], "Saved disk pool")
-        _memory_string_kib(spec[-1], "Saved disk size")
+        memory_string_kib(spec[-1], "Saved disk size")
     if "root" not in seen:
         raise ValueError("Saved guest has no root disk declaration")
     return specs

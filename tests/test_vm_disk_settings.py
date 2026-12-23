@@ -5,7 +5,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 import unittest
 
-from lib.validation import validate_vm_storage_settings
+from lib.setup_rules.virtual_machines import validate_vm_storage_settings
 
 
 class TestVMDiskSettingsValidation(unittest.TestCase):

@@ -336,7 +336,7 @@ def remote_arguments(config: SetupConfig) -> StrList:
     from lib.headscale_config import headscale_args
     from lib.kiosk_config import validate_kiosk_settings
     from lib.maintenance_agent_config import setup_policy_args
-    from lib.validation import validate_syncthing_settings
+    from lib.setup_rules.syncthing import validate_syncthing_settings
 
     # Loading legacy settings for inspection/correction must not authorize
     # sending an unchanged reserved root to the target for activation.

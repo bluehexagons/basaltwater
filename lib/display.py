@@ -217,7 +217,7 @@ def print_service_access_summary(
             )
 
     if config.gogs:
-        from web.gogs_steps import effective_gogs_ipv4_sources
+        from lib.gogs_config import effective_gogs_ipv4_sources
 
         gogs_spec = str(config.gogs[0])
         scheme = "https" if config.enable_ssl or config.enable_cloudflare else "http"

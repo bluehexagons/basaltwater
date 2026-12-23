@@ -47,7 +47,7 @@ def collect_storage_snapshot(*, catalog_path: str | None = None) -> dict:
     """Read configured reports only; never run PAR2 or change storage state."""
     from lib.machine_state import load_setup_config
     from lib.runtime_config import RuntimeConfig
-    from lib.validation import validate_scrub_specs
+    from lib.setup_rules.storage import validate_scrub_specs
     from sync.service_tools.scrub_findings import ADVICE, Findings
     from sync.service_tools.scrub_manage import require_scrub_mounts
     from sync.service_tools.storage_ops import resolve_scrub_database_path

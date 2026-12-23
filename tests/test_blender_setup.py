@@ -18,7 +18,7 @@ from unittest.mock import patch
 from common.service_tools import auto_update_blender
 from desktop import blender_steps
 from lib.config import SetupConfig
-from lib.validation import validate_blender_profile
+from lib.setup_rules.desktop import validate_blender_profile
 from plugins.common import extend_package_steps
 
 

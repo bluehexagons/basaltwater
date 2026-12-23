@@ -18,7 +18,9 @@ from lib.build_selection import _check_private_identity, _local_path, _public_co
 from lib.build_setup import _private_directory, validate_build_setup_selection
 from lib.build_setup_sources import prepare_setup_sources
 from lib.config import SetupConfig
-from lib.validation import validate_deploy_specs, validate_hosted_flags, validate_positive_integer
+from lib.setup_rules.deployments import validate_deploy_specs
+from lib.setup_rules.virtual_machines import validate_hosted_flags
+from lib.validation import validate_positive_integer
 from lib.validators import validate_host
 from lib.workspace import get_workspace_dir
 

@@ -37,7 +37,8 @@ from lib.github_api import (
     rejected_github_credential, resolve_github_credential,
 )
 from lib.setup_directories import directory_fd
-from lib.validation import validate_deploy_specs, validate_filesystem_path
+from lib.setup_rules.deployments import validate_deploy_specs
+from lib.validation import validate_filesystem_path
 from lib.validators import validate_host
 
 

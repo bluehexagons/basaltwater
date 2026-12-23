@@ -20,7 +20,7 @@ from lib import agent_cli
 from lib.arg_parser import add_setup_arguments
 from lib.agent_skill_bundles import install_skill_bundle
 from lib.config import SetupConfig
-from lib.validation import validate_browser_automation_settings
+from lib.setup_rules.desktop import validate_browser_automation_settings
 from plugins.common import extend_agent_steps
 from plugins.common import get_custom_step_functions
 

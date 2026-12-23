@@ -38,21 +38,21 @@ from lib.remote_utils import detect_os, is_dry_run, set_dry_run
 from lib.security_activity import record_setup_activity
 from lib.setup_report import SetupReport, get_setup_report
 from lib.storage_routines import validate_configured_storage_specs
-from lib.validation import (
-    validate_agent_repositories,
-    validate_agent_git_settings,
+from lib.setup_rules.agent_git import validate_agent_repositories, validate_agent_git_settings
+from lib.setup_rules.desktop import (
     validate_blender_profile,
     validate_browser_automation_settings,
-    validate_web_interface_settings,
-    validate_gogs_settings,
-    validate_network_setup_settings,
     validate_rdp_settings,
+)
+from lib.setup_rules.gogs import validate_gogs_settings
+from lib.setup_rules.network import validate_network_setup_settings
+from lib.setup_rules.storage import (
     validate_samba_share_credentials,
     validate_samba_share_specs,
     validate_smb_mount_specs,
-    validate_swap_settings,
-    validate_vm_storage_settings,
 )
+from lib.setup_rules.virtual_machines import validate_swap_settings, validate_vm_storage_settings
+from lib.setup_rules.web_access import validate_web_interface_settings
 from lib.validators import validate_username
 from lib.progress import progress_bar
 from lib.project_manifest import load_manifest

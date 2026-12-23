@@ -7,8 +7,8 @@ import stat
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from lib.validation import validate_network_port, validate_no_control_characters
-from lib.validators import validate_host
+from lib.setup_rules.antistatic import validate_deploy_admin
+from lib.validation import validate_network_port
 
 if TYPE_CHECKING:
     from lib.config import SetupConfig
@@ -18,49 +18,6 @@ UNIT_DIR = Path("/etc/systemd/system")
 CREDENTIAL_DIR = Path("/etc/basaltwater-antistatic-deploy-admin")
 USERNAME = "ANTISTATIC_ADMIN_USERNAME"
 PASSWORD = "ANTISTATIC_ADMIN_PASSWORD"
-
-
-def normalize_admin_specs(specs: list[list[str]]) -> list[list[str]]:
-    if not isinstance(specs, list):
-        raise ValueError("Antistatic deployment admin settings must be a list")
-    by_domain: dict[str, str] = {}
-    for spec in specs:
-        if (not isinstance(spec, list) or len(spec) != 2
-                or not all(isinstance(item, str) for item in spec)):
-            raise ValueError("Antistatic deployment admin requires DOMAIN USERNAME")
-        domain, username = spec
-        if not validate_host(domain) or "." not in domain or domain.endswith("."):
-            raise ValueError("Antistatic deployment admin requires a deployment hostname")
-        domain = domain.lower()
-        if username != username.strip() or username.startswith("-") or any(c in username for c in ":,"):
-            raise ValueError(f"Invalid Antistatic admin username for {domain}")
-        validate_no_control_characters(username, "Antistatic admin username")
-        if domain in by_domain and by_domain[domain] != username:
-            raise ValueError(f"Conflicting Antistatic admin settings for {domain}")
-        by_domain[domain] = username
-    return [[domain, username] for domain, username in by_domain.items()]
-
-
-def validate_deploy_admin(config: SetupConfig, *, allow_retained: bool = False) -> None:
-    from lib.credentials import get_runtime_credential
-
-    destinations = {
-        destination.strip().lower().removesuffix("/")
-        for spec, _ in config.deploy_specs or [] for destination in spec.split(",")
-    }
-    if config.custom_steps:
-        raise ValueError("Antistatic deployment admin requires a full setup or patch")
-    for domain, username in config.deploy_antistatic_admin or []:
-        if domain not in destinations:
-            raise ValueError(f"Antistatic admin requires a matching --deploy destination for {domain}")
-        if username:
-            if not (config.enable_ssl or config.enable_cloudflare):
-                raise ValueError("Antistatic deployment admin requires --ssl or --cloudflare")
-            password = get_runtime_credential(config, username, service="antistatic-deploy", origin=domain)
-            if password is None and not allow_retained:
-                raise ValueError(f"Missing Antistatic deployment admin credential for {domain}")
-            if password is not None:
-                validate_no_control_characters(password, "Antistatic admin password")
 
 
 def _owned_directory(path: Path, *, mode: int, private: bool = False) -> None:

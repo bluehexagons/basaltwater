@@ -14,7 +14,7 @@ from typing import Any, Optional
 from lib.config import SetupConfig
 from lib.remote_utils import run
 from lib.unit_transaction import replace_units, snapshot_unit_file
-from lib.validation import validate_smb_mount_specs
+from lib.setup_rules.storage import validate_smb_mount_specs
 from lib.validators import validate_username
 from lib.setup_directories import check_directory_path, directory_fd
 

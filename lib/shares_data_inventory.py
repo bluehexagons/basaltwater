@@ -5,7 +5,8 @@ from __future__ import annotations
 import os
 
 from lib.task_utils import validate_frequency, validate_sync_paths
-from lib.validation import validate_filesystem_path, validate_samba_share_name
+from lib.setup_rules.storage import validate_samba_share_name
+from lib.validation import validate_filesystem_path
 from lib.validators import validate_username
 
 MAX_SHARES = 64

@@ -19,7 +19,8 @@ from lib.operation_state import OperationStateStore
 from lib.privilege_policy import protected_path
 from lib.samba_shares import validate_share, validate_share_action
 from lib.shares_data_inventory import configuration_inventory
-from lib.validation import validate_gogs_settings, validate_samba_settings, validate_samba_share_specs
+from lib.setup_rules.gogs import validate_gogs_settings
+from lib.setup_rules.storage import validate_samba_settings, validate_samba_share_specs
 from smb.account_management import _accounts
 from smb.samba_steps import (
     harden_samba_password_policy, parse_share_credentials, parse_share_spec,

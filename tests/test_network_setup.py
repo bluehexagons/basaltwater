@@ -12,7 +12,8 @@ from unittest.mock import MagicMock, patch
 from common import network_steps
 from basaltwater import create_basaltwater_parser, run_setup_command
 from lib.config import SetupConfig
-from lib.validation import validate_network_setup_settings, validate_system_hostname
+from lib.setup_rules.network import validate_network_setup_settings
+from lib.validation import validate_system_hostname
 
 
 def _config(**overrides: object) -> SetupConfig:

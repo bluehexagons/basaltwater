@@ -20,7 +20,7 @@ from lib.mount_utils import is_path_under_mnt, get_mount_ancestor
 from lib.remote_utils import run, is_package_installed
 from lib.setup_directories import directory_fd
 from lib.ufw_ingress import verify_live_ufw_ingress
-from lib.validation import validate_samba_share_specs
+from lib.setup_rules.storage import validate_samba_share_specs
 from lib.validators import validate_username
 from smb.unix_accounts import is_share_identity
 

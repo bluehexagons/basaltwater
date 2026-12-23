@@ -11,9 +11,8 @@ import subprocess
 from lib.atomic_io import write_bytes_atomic, write_json_atomic
 from lib.github_runner_config import runner_repositories
 from lib.config import SetupConfig
-from lib.validation import (
-    validate_filesystem_path, validate_github_runner_settings, validate_runner_registration_token,
-)
+from lib.setup_rules.github_runner import validate_github_runner_settings
+from lib.validation import validate_filesystem_path, validate_runner_registration_token
 
 
 def _token_from_gh(config: SetupConfig) -> bytes:

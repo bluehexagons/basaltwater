@@ -18,7 +18,8 @@ from lib.maintenance_lock import maintenance_lock
 from lib.operation_state import OperationStateStore
 from lib.refresh import saved_setup_revision
 from lib.remote_utils import is_dry_run, run
-from lib.validation import validate_network_port, validate_t3_bind_host, validate_web_interface_settings
+from lib.setup_rules.web_access import validate_web_interface_settings
+from lib.validation import validate_network_port, validate_t3_bind_host
 from lib.validators import validate_username
 
 

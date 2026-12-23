@@ -28,7 +28,7 @@ from lib.git_credentials import (
     normalize_git_https_origin,
     parse_git_ca_ssh_source,
 )
-from lib.validation import validate_agent_git_settings
+from lib.setup_rules.agent_git import validate_agent_git_settings
 from plugins.common import extend_agent_steps
 from web.service_storage import StorageBoundaryError
 

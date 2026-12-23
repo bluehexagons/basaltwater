@@ -19,7 +19,8 @@ from lib.deploy_utils import repository_stage_name, validate_repository_source_t
 from lib.project_manifest import Component, Manifest, _parse_component
 from lib.setup_common import prepare_deployments
 from lib.state_read import StateReadError
-from lib.validation import validate_agent_repositories, validate_deploy_specs
+from lib.setup_rules.agent_git import validate_agent_repositories
+from lib.setup_rules.deployments import validate_deploy_specs
 from lib import setup_common, sysadmin_svc
 import remote_setup
 from plugins.post_setup import build_post_setup_steps

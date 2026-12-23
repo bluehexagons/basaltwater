@@ -30,7 +30,7 @@ from lib.proxmox_vm import (
     _report_memory_capacity,
     _running_guest_memory,
 )
-from lib.validation import validate_hosted_flags
+from lib.setup_rules.virtual_machines import validate_hosted_flags
 
 
 class TestAutomaticBalloonTarget(unittest.TestCase):

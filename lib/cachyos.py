@@ -16,11 +16,8 @@ import subprocess
 
 from lib.config import SetupConfig
 from lib.software_options import SOFTWARE_OPTIONS
-from lib.validation import (
-    validate_agent_repositories,
-    validate_filesystem_path,
-    validate_network_ip_or_cidr,
-)
+from lib.setup_rules.agent_git import validate_agent_repositories
+from lib.validation import validate_filesystem_path, validate_network_ip_or_cidr
 from lib.validators import validate_host, validate_username
 
 

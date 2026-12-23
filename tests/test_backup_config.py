@@ -11,7 +11,7 @@ from lib.config import SetupConfig
 from lib.runtime_config import RuntimeConfig
 from lib.setup_common import prepare_validated_runtime_config
 from lib.task_utils import get_all_storage_paths
-from lib.validation import validate_backup_specs
+from lib.setup_rules.storage import validate_backup_specs
 from remote_setup import config_from_remote_args
 
 

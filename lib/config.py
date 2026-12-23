@@ -730,7 +730,7 @@ class SetupConfig:
 
         validate_headscale_settings(self)
         if self.deploy_antistatic_admin is not None:
-            from game.antistatic_deploy_admin import normalize_admin_specs
+            from lib.antistatic_config import normalize_admin_specs
 
             self.deploy_antistatic_admin = normalize_admin_specs(self.deploy_antistatic_admin)
         if self.podman_ipv4_only is not None and type(self.podman_ipv4_only) is not bool:
@@ -911,13 +911,10 @@ class SetupConfig:
             if self.git_access == "none":
                 self.git_access = "read-write"
 
-        from lib.validation import (
-            validate_godot_bundle_settings,
-            validate_guest_lifecycle_settings,
-            validate_notification_level,
-            validate_setup_browsers,
-            validate_syncthing_settings,
-        )
+        from lib.setup_rules.desktop import validate_godot_bundle_settings, validate_setup_browsers
+        from lib.setup_rules.syncthing import validate_syncthing_settings
+        from lib.setup_rules.virtual_machines import validate_guest_lifecycle_settings
+        from lib.validation import validate_notification_level
 
         validate_godot_bundle_settings(self)
         validate_guest_lifecycle_settings(self, require_provisioning=False)
@@ -1124,7 +1121,7 @@ class SetupConfig:
                     "device_pairing_port must differ from web_interface_port"
                 )
 
-        from lib.validation import (
+        from lib.setup_rules.web_access import (
             validate_web_panel_settings,
             validate_web_port_settings,
         )
@@ -1157,7 +1154,7 @@ class SetupConfig:
 
         validate_broker_settings(self)
         self.web_ports = list(dict.fromkeys(self.web_ports or [])) or None
-        from lib.validation import validate_github_runner_settings
+        from lib.setup_rules.github_runner import validate_github_runner_settings
 
         validate_github_runner_settings(self)
         from lib.webhook_builds import validate_webhook_settings

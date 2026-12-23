@@ -537,11 +537,8 @@ def _resolve_named_smb_mounts(
 
 def prepare_runtime_config(config: SetupConfig, workspace: str | None = None) -> SetupConfig:
     """Return a runtime config with workspace credentials resolved."""
-    from lib.validation import (
-        validate_agent_git_settings,
-        validate_github_auth_sources,
-        validate_github_token,
-    )
+    from lib.setup_rules.agent_git import validate_agent_git_settings, validate_github_auth_sources
+    from lib.validation import validate_github_token
 
     validate_github_auth_sources(config)
     runtime_config = copy.deepcopy(config)
@@ -574,7 +571,7 @@ def prepare_runtime_config(config: SetupConfig, workspace: str | None = None) ->
     runtime_config.share_credentials = samba_credentials or None
     runtime_config.resolved_credentials = scoped_credentials or None
     if config.deploy_antistatic_admin:
-        from game.antistatic_deploy_admin import validate_deploy_admin
+        from lib.setup_rules.antistatic import validate_deploy_admin
 
         validate_deploy_admin(runtime_config)
     runtime_config.smb_mounts = _resolve_named_smb_mounts(config.smb_mounts, passwords)

@@ -38,7 +38,7 @@ from lib.config import SetupConfig
 from lib.cache import merge_setup_configs
 from lib.interactive_setup import run_interactive_setup
 from lib.setup_common import prepare_device_pairing_payload
-from lib.validation import validate_web_interface_settings
+from lib.setup_rules.web_access import validate_web_interface_settings
 
 
 def _config(**overrides: object) -> SetupConfig:

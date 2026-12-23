@@ -383,7 +383,7 @@ def validate_sync_integrity(
 ) -> SyncIntegrity:
     """Reject parity destinations and collect precautions for recorded findings."""
     from sync.service_tools.scrub_findings import Findings, QUARANTINE_DIR
-    from lib.validation import validate_scrub_specs
+    from lib.setup_rules.storage import validate_scrub_specs
 
     def overlaps(first: Path, second: Path) -> bool:
         return first.is_relative_to(second) or second.is_relative_to(first)
@@ -716,7 +716,7 @@ def execute_storage_operations(*, selection: dict | None = None) -> dict:
         # The controller checks only scrub syntax. Mount and filesystem calls
         # run after launch in the deadline-supervised worker.
         try:
-            from lib.validation import validate_scrub_specs
+            from lib.setup_rules.storage import validate_scrub_specs
 
             validate_scrub_specs([list(spec)])
         except (OSError, ValueError, RuntimeError) as exc:
@@ -784,7 +784,7 @@ def execute_storage_operations(*, selection: dict | None = None) -> dict:
             continue
         
         try:
-            from lib.validation import validate_scrub_specs
+            from lib.setup_rules.storage import validate_scrub_specs
 
             validate_scrub_specs([list(spec)])
         except (OSError, ValueError, RuntimeError) as exc:

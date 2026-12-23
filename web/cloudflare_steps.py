@@ -28,11 +28,8 @@ def _allow_antistatic_direct_access_for_cloudflare(config: SetupConfig) -> bool:
     if not config.antistatic_server:
         return False
 
-    from game.antistatic_steps import (
-        DEFAULT_STUN_PORT,
-        get_antistatic_public_firewall_rules,
-        parse_antistatic_spec,
-    )
+    from game.antistatic_steps import DEFAULT_STUN_PORT, get_antistatic_public_firewall_rules
+    from lib.antistatic_config import parse_antistatic_spec
 
     domain, port = parse_antistatic_spec(config.antistatic_server)
     if not domain:
@@ -163,8 +160,8 @@ def install_cloudflared_service_helper(config: SetupConfig) -> None:
 
 def _managed_hostnames(config: SetupConfig, deployed_hostnames: Iterable[str]) -> list[str]:
     """Select public routes declared by this Cloudflare setup."""
-    from game.antistatic_steps import parse_antistatic_db_spec, parse_antistatic_spec
-    from web.gogs_steps import parse_gogs_spec
+    from lib.antistatic_config import parse_antistatic_db_spec, parse_antistatic_spec
+    from lib.gogs_config import parse_gogs_spec
 
     hostnames = set(deployed_hostnames)
     if config.artifact_deployments:

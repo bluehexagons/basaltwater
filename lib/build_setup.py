@@ -46,7 +46,8 @@ from lib.config import SetupConfig
 from lib.operation_state import OperationStateStore
 from lib.ssh_control_session import SSHControlError
 from lib.ssh_utils import build_ssh_command, reuse_strict_root_connection, strict_ssh_transport
-from lib.validation import validate_deploy_specs, validate_network_ip, validate_network_ip_or_cidr
+from lib.setup_rules.deployments import validate_deploy_specs
+from lib.validation import validate_network_ip, validate_network_ip_or_cidr
 from lib.workspace import get_workspace_dir
 
 

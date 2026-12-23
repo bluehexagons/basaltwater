@@ -21,7 +21,7 @@ from unittest.mock import patch, MagicMock
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
 from lib.config import SetupConfig
-from lib.validation import validate_samba_share_specs
+from lib.setup_rules.storage import validate_samba_share_specs
 from smb import samba_steps
 from smb import unix_accounts
 

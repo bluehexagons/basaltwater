@@ -22,7 +22,7 @@ from common.service_tools import web_panel_samba as samba
 from common.service_tools import web_panel_share_actions as shares
 from common.service_tools import web_panel_routine_actions as routines
 from lib.samba_accounts import HEX_REVISION
-from lib.validation import validate_samba_share_name
+from lib.setup_rules.storage import validate_samba_share_name
 
 VIEWS = {"overview": "Overview", "shares": "Samba shares", "routines": "Backups & sync", "scrubs": "Scrubs & findings"}
 SEARCH_LIMIT = 200

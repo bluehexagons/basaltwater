@@ -78,7 +78,7 @@ def validate_webhook_settings(config) -> None:
         if not config.webhook_domain or not config.enable_ssl:
             raise ValueError("--webhook-builds requires --webhook-domain DOMAIN and --ssl")
         from lib.deploy_utils import parse_deploy_spec
-        from lib.validation import validate_deploy_specs
+        from lib.setup_rules.deployments import validate_deploy_specs
 
         specs = getattr(config, "deploy_specs", None)
         validate_deploy_specs(specs)

@@ -23,7 +23,7 @@ import basaltwater
 from lib.config import SetupConfig
 from lib.proxmox_vm import _disk_hardware_value, _warn_zfs_swap_storage
 from lib.swap_config import swap_devices, swap_files, swap_zram
-from lib.validation import validate_swap_settings, validate_vm_storage_settings
+from lib.setup_rules.virtual_machines import validate_swap_settings, validate_vm_storage_settings
 from lib.vm_storage import VMDataDisk, VMDiskHardware, disk_hardware
 
 

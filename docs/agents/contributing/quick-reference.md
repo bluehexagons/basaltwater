@@ -14,7 +14,8 @@
 
 | Input | Use |
 | --- | --- |
-| Paths, package names, network values, setup configuration | `lib.validation` |
+| Paths, package names, sizes and network values | `lib.validation` |
+| Rules that compare setup settings with each other | `lib.setup_rules`, one module per feature |
 | Hosts, IP addresses, usernames | `lib.validators` |
 
 Validate before remote or system mutations.

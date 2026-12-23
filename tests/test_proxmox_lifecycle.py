@@ -23,7 +23,10 @@ from lib.proxmox_vm import (
     _provision_vm_locked,
     _reconcile_existing_vm,
 )
-from lib.validation import validate_guest_lifecycle_settings, validate_hosted_flags
+from lib.setup_rules.virtual_machines import (
+    validate_guest_lifecycle_settings,
+    validate_hosted_flags,
+)
 
 
 def _config(**overrides: object) -> SetupConfig:
