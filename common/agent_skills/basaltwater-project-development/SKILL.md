@@ -20,6 +20,7 @@ and check effects before retrying. Before handoff or context loss,
 [checkpoint](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/handoffs.md)
 the revision, dirty state, open jobs and next action. Update plans in place.
 Use Git for prior versions and keep individual run evidence private.
+Give trial copies and builds you leave behind a [lifespan](references/tool-output.md#give-finished-work-a-lifespan).
 
 ## Iterate on the outcome
 

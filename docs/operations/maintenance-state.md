@@ -268,6 +268,22 @@ are unlinked without following their targets. A protected process using any
 child of the pool can defer the whole pool. Dry runs report selections and
 deferrals without creating or removing directories.
 
+### Directory lifespans
+
+Full user-cache maintenance also removes directories whose
+[lifespan](../reference/cli-agent-diagnostics.md#directory-lifespans) ended.
+Rules are saved in `~/.local/state/basaltwater/lifespans.json`, and a user
+extended attribute ties each one to its original directory. A directory that
+was recreated or copied to the same path is kept.
+
+Before removal, maintenance requires a complete inventory, one owner, no nested
+mounts and no recent changes or active process. Every Git repository inside must
+have no uncommitted or stashed work, no commits missing from its remotes and no
+other worktree that depends on it. A linked worktree is removed through Git, and
+its branch stays in the main repository. Processes that hide their open files do
+not block removal. The log records each outcome. A blocked directory is tried
+again the next day.
+
 ### Disposal safeguards
 
 Standalone Codex release, T3 runtime, numbered T3 log rotation, tool download,

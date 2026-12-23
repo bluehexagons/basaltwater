@@ -43,6 +43,7 @@ STORAGE_REVIEW_PROMPT = (
     "Check inspection_context: owners/proc reflect this observer; ID maps describe a parent namespace, not necessarily the host. "
     "Unavailable ownership/process checks or Go/Podman previews need host-side verification, not chown/reinstallation. "
     "Follow project instructions, native cleanup rules and VM-triage storage guidance. "
+    "Check lifespans: for each review item, compare its condition with current project evidence and report whether it is met. "
     "Inspect project rules with storage project /absolute/repo --json; review scripts before previews. "
     "Classify exact children now; preserve ambiguous mixed build/evidence roots and select a smaller proven disposable target. "
     "Preserve source, Git data, dirty/unmerged worktrees, sessions, attachments, backups and active runtimes. "

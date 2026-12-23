@@ -7,6 +7,7 @@ Repeat `--path` for multiple targets.
 basaltw agent storage inspect --summary --json
 basaltw agent storage inspect --path /exact/directory --json
 basaltw agent storage list-artifacts --json
+basaltw agent storage lifespan list
 ```
 
 - Check `inspection_context` before comparing owners. `1000 0 1` alone cannot
@@ -16,6 +17,10 @@ basaltw agent storage list-artifacts --json
 - Use `basaltw agent storage keep-artifact ID --json` before relying on
   [scratch data](https://github.com/bluehexagons/basaltwater/blob/main/docs/reference/cli-agent-diagnostics.md#disposable-output)
   registered for daily removal.
+- For each lifespan with status `review`, check its written condition against
+  current project evidence. If it is met, record why with `lifespan met`.
+  Suggest a [lifespan](https://github.com/bluehexagons/basaltwater/blob/main/docs/reference/cli-agent-diagnostics.md#directory-lifespans)
+  for finished trials and review copies that should stay for now.
 - Bound file count and bytes. For [authorized workers](../../basaltwater-subagents/references/model-selection.md#current-workload-choices)
   send metadata or redacted excerpts with offsets. Keep transcripts, databases,
   base64 and raw logs private.

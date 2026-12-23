@@ -22,6 +22,7 @@ from typing import Literal
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../.."))
 
 from lib.agent_disposable_artifacts import CACHE as ARTIFACT_CACHE, clean_artifacts
+from lib.agent_lifespans import clean_lifespans
 from lib.agent_storage import (
     cleanup_codex_standalone_releases as reconcile_codex_standalone_releases,
     cleanup_codex_update_backups as reconcile_codex_update_backups,
@@ -1244,6 +1245,22 @@ def cleanup_agent_storage(context: UserContext, *, dry_run: bool) -> list[str]:
     return failures
 
 
+def cleanup_lifespans(context: UserContext, *, dry_run: bool) -> list[str]:
+    """Remove directories whose saved lifespan ended."""
+    try:
+        # Requiring full open-file coverage would defer every directory while an
+        # SSH agent runs. These directories have also been idle for a day or more.
+        report = clean_lifespans(context.home, apply=not dry_run,
+                                 busy=lambda path: _cache_activity(path, ()) == "active")
+    except (OSError, ValueError) as exc:
+        return [f"Directory lifespans: {exc}"]
+    for item in report["items"]:
+        log_event(logger, "Directory lifespan ended", dry_run=dry_run, path=item["path"],
+                  outcome=item["status"], reason=item.get("reason", ""))
+    return [f"{item.get('recovery_path', item['path'])}: {item['reason']}"
+            for item in report["items"] if item["status"] == "failed"]
+
+
 def cleanup_podman_images(context: UserContext, *, dry_run: bool) -> list[str]:
     """Prune only safe rootless Podman images through the dedicated helper."""
     # Keep this optional integration lazy so systems without the helper can
@@ -1309,6 +1326,7 @@ def run_user_cache_maintenance(context: UserContext, *, dry_run: bool, include_p
     log_event(logger, "Disposable artifact cleanup", dry_run=dry_run,
               selected=artifacts["selected"], deferred=artifacts["deferred"])
     failures.extend(artifacts["failures"])
+    failures.extend(cleanup_lifespans(context, dry_run=dry_run))
     if include_podman:
         failures.extend(cleanup_podman_images(context, dry_run=dry_run))
     for result in download_caches(context.home, apply=not dry_run):

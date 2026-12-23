@@ -559,6 +559,23 @@ def add_storage_parser(commands: argparse._SubParsersAction) -> None:
     actions.add_parser("list-artifacts", help="List disposable directories and earliest cleanup times")
     keep = actions.add_parser("keep-artifact", help="Cancel one registration without deleting files")
     keep.add_argument("id", metavar="ID", help="Artifact ID returned by register-artifact")
+    lifespan = actions.add_parser("lifespan", help="Set when an existing directory can be removed: after a date or a written condition")
+    rules = lifespan.add_subparsers(dest="lifespan_command", required=True)
+    put = rules.add_parser("set", help="Save or replace the lifespan of one directory in your home")
+    put.add_argument("path", metavar="ABSOLUTE_DIRECTORY")
+    rule = put.add_mutually_exclusive_group(required=True)
+    rule.add_argument("--days", type=int, help="Remove after this many days without changes (1-3650)")
+    rule.add_argument("--until", metavar="YYYY-MM-DD", help="Keep through this date, then remove")
+    rule.add_argument("--when", metavar="CONDITION", help="Keep until this written condition is met. An agent decides with 'lifespan met'")
+    put.add_argument("--note", help="What the directory holds or who needs it")
+    rules.add_parser("list", help="List lifespans, with those needing a decision first")
+    met = rules.add_parser("met", help="Record that a written condition is met. Daily cleanup removes the directory a day later")
+    met.add_argument("path", metavar="ABSOLUTE_DIRECTORY")
+    met.add_argument("--evidence", required=True, help="What shows the condition is met")
+    forget = rules.add_parser("clear", help="Forget a lifespan and keep the directory")
+    forget.add_argument("path", metavar="ABSOLUTE_DIRECTORY")
+    end = rules.add_parser("clean", help="Preview directories whose lifespan ended. Remove them only with --apply")
+    end.add_argument("--apply", action="store_true", help="Remove them now instead of waiting for daily cleanup")
     inspect = actions.add_parser("inspect", help="Measure caches, temporary data and project artifacts without deleting")
     inspect.add_argument("--path", action="append", help="Inspect one exact absolute directory instead of default candidates; repeat up to eight times")
     inspect.add_argument("--max-entries", type=int, default=250000)
@@ -587,8 +604,36 @@ def add_storage_parser(commands: argparse._SubParsersAction) -> None:
     add_json_to_leaves(parser, default=True)
 
 
+def _run_lifespan(args: argparse.Namespace) -> int:
+    from lib import agent_lifespans as lifespans
+
+    home = pwd.getpwuid(os.geteuid()).pw_dir
+    if args.lifespan_command == "set":
+        return write_result(success(**lifespans.set_lifespan(
+            home, args.path, days=args.days, until=args.until, when=args.when, note=args.note)))
+    if args.lifespan_command == "met":
+        return write_result(success(**lifespans.meet_lifespan(home, args.path, args.evidence)))
+    if args.lifespan_command == "clear":
+        return write_result(success(**lifespans.clear_lifespan(home, args.path)))
+    if args.lifespan_command == "list":
+        return write_result(success(**lifespans.list_lifespans(home)))
+    from lib.cleanup_paths import process_uses_path
+
+    unseen: list[bool] = []
+    result = lifespans.clean_lifespans(home, apply=args.apply, busy=lambda path: process_uses_path(
+        path, include_open_files=True, on_incomplete=lambda: unseen.append(True)))
+    result["process_coverage"] = "partial" if unseen else "complete"
+    failed = any(item["status"] == "failed" for item in result["items"])
+    if args.apply and failed:
+        result.update(stage="lifespan_clean", effect="partial")
+    return write_result(from_report(result, ok=not failed, issue="cleanup_failed",
+                                    error="Inspect the failed items and any recovery_path"))
+
+
 def run_storage_command(args: argparse.Namespace) -> int:
     try:
+        if args.agent_storage_command == "lifespan":
+            return _run_lifespan(args)
         if args.agent_storage_command in ("register-artifact", "list-artifacts", "keep-artifact"):
             from lib.agent_disposable_artifacts import keep_artifact, list_artifacts, register_artifact
 
@@ -640,7 +685,8 @@ def run_storage_command(args: argparse.Namespace) -> int:
                                         issue="storage_inspection_incomplete", error="Inspect storage issues and candidate status"))
     except (OSError, ValueError) as exc:
         issue = exception_issue(exc)
-        applying = bool(getattr(args, "apply", False)) or args.agent_storage_command in ("register-artifact", "keep-artifact")
+        applying = (bool(getattr(args, "apply", False)) or args.agent_storage_command in ("register-artifact", "keep-artifact")
+                    or getattr(args, "lifespan_command", None) in ("set", "met", "clear"))
         details = {"stage": args.agent_storage_command.replace("-", "_"),
                    "effect": "none" if issue == "invalid_input" else "unknown"} if applying else {}
         return write_result(failure(issue, str(exc), read_only=not applying, **details))

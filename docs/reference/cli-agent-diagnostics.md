@@ -350,6 +350,50 @@ further. The directory requires local storage with user extended attributes.
 
 See [maintenance safeguards](../operations/maintenance-state.md#disposable-agent-output).
 
+## Directory lifespans
+
+Set the retention of an existing directory in your home with an end date or a
+written condition, so finished projects, review copies and builds do not stay
+forever:
+
+```bash
+basaltw agent storage lifespan set /home/agent/repos/example-trial --days 30 --note "Upgrade trial"
+basaltw agent storage lifespan set /home/agent/repos/example-lab --until 2030-01-31
+basaltw agent storage lifespan set /home/agent/repos/example-copy --when "Search has shipped and its first bug-fix release is out"
+basaltw agent storage lifespan list
+```
+
+| Rule | When it ends |
+| --- | --- |
+| `--days N` | After N days without file changes, counted from the day you set it |
+| `--until DATE` | After that date, once files have been unchanged for a day |
+| `--when TEXT` | A day after someone records that the condition is met |
+
+Setting a lifespan approves later removal of the whole directory, including
+ignored files. Setting it again replaces the rule. `clear PATH` forgets the
+rule and keeps the directory.
+
+Nothing evaluates a written condition automatically. `list` shows those rules
+first with the status `review`. Check the condition against current evidence,
+then record what you found:
+
+```bash
+basaltw agent storage lifespan met /home/agent/repos/example-copy --evidence "v2.1.1 released, issue 42 closed"
+```
+
+[Daily cleanup](../operations/maintenance-state.md#directory-lifespans) removes
+directories whose lifespan ended. To do it sooner, preview with
+`lifespan clean` and add `--apply`. Each result has a status:
+
+- **`removed`** or **`preview`** · The directory was, or would be, removed.
+- **`blocked`** · Something could be lost. The `reason` says what, such as
+  uncommitted, stashed or unpushed Git work, recent changes or a running process.
+- **`failed`** · Removal stopped. `recovery_path` locates anything already moved.
+
+`list` also reports `replaced` when a different directory now has that path.
+Its old rule no longer applies. The command refuses credentials, agent and tool
+state, shared roots such as `~/repos`, and directories outside your home.
+
 ## Tool download retention
 
 `basaltw agent storage downloads --json` previews the current user's

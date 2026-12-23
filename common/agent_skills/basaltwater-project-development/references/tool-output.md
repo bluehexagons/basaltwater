@@ -17,6 +17,22 @@ Keep evidence, recovery copies, source and handoffs elsewhere. To cancel
 automatic cleanup, run `basaltw agent storage keep-artifact ID --json` with
 the returned `id`. [Retention and inspection](https://github.com/bluehexagons/basaltwater/blob/main/docs/reference/cli-agent-diagnostics.md#disposable-output)
 
+## Give finished work a lifespan
+
+When you create a trial checkout, review copy or build that will outlive the
+task, set when it can go. Setting a lifespan approves later removal, so use it
+for your own output or with the owner's agreement:
+
+```bash
+basaltw agent storage lifespan set /absolute/directory --days 30 --note "Upgrade trial"
+basaltw agent storage lifespan set /absolute/directory --when "Search has shipped and its first bug-fix release is out"
+```
+
+Write a condition another agent can check, naming the feature, release or
+decision. When you finish a phase, run `basaltw agent storage lifespan list`.
+For each `review` item you can verify, run `lifespan met PATH --evidence "..."`.
+Leave it alone if the evidence is unclear. [Rules and safeguards](https://github.com/bluehexagons/basaltwater/blob/main/docs/reference/cli-agent-diagnostics.md#directory-lifespans)
+
 ## Capture and inspect
 
 With an existing Python 3.11+ interpreter, use the scripts shipped with this skill:

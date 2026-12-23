@@ -14,6 +14,7 @@ import sys
 import time
 from collections.abc import Callable
 
+from lib.agent_lifespans import list_lifespans
 from lib.agent_storage_inventory import _inspection_context, _mounts, _summarize_inventory, inspect_storage
 from lib.cleanup_paths import remove_checked_path
 from lib.streamed_process import caller_process_group
@@ -145,7 +146,12 @@ def storage_operation(operation: str, home: str) -> dict:
 
     started = time.time()
     if operation == "review":
+        try:
+            lifespans = list_lifespans(home, limit=40)
+        except (OSError, ValueError) as exc:
+            lifespans = {"error": str(exc)}
         data = {"inventory": _summarize_inventory(inspect_storage(home=home)),
+                "lifespans": lifespans,
                 "npm-content-cache": npm_content_cache(home),
                 "go-build-cache": clean_go_build_cache(expected_home=home),
                 "podman-images": clean_podman_images()}
