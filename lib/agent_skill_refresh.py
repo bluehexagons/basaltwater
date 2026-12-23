@@ -73,6 +73,7 @@ def refresh_skills(home: str, names: list[str], *, dry_run: bool = False) -> JSO
     if Path(home).stat().st_uid != os.geteuid():
         raise PermissionError("Run this command as the account that owns the skills, without sudo")
     selected = _selected_names(names)
+    source = _source()
     skills = []
     for entry in catalog.inspect_skill_catalogs(home, names=selected)["catalogs"]:
         for skill in entry["skills"]:
@@ -80,7 +81,7 @@ def refresh_skills(home: str, names: list[str], *, dry_run: bool = False) -> JSO
             outcome, reason = _refresh_bundle(skill["name"], destination, skill["status"], dry_run=dry_run)
             skills.append({"name": skill["name"], "path": str(destination), "providers": entry["providers"],
                            "outcome": outcome, **({"reason": reason} if reason else {})})
-    report = {"source": _source(), "dry_run": dry_run, "skills": skills}
+    report = {"source": source, "dry_run": dry_run, "skills": skills}
     if not skills:
         return failure("not_installed", "No matching skills are installed for this account. "
                        "Run setup with a coding agent to install them.", **report)
