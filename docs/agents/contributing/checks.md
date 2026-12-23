@@ -49,6 +49,31 @@ with about five for plain `make check-ci`. Use the plain form on a small or
 busy machine. [CI](ci.md) runs the suite in one process, so it still
 catches state that leaks from one module to the next.
 
+### Check Windows changes
+
+Branch CI does not run the Windows tests. After you change `install.ps1`,
+`windows/` or Python code that the native suite runs, push and start the
+[manual workflow](../../workstations/windows-wsl.md#run-manual-windows-ci):
+
+```bash
+gh workflow run windows-manual.yml --ref main -f suite=native
+```
+
+- The suite stops at its first failure, which can hide later ones. Fix it and
+  run the workflow again, even if your change did not cause it.
+- The runner uses Windows PowerShell 5.1 and an earlier Python than branch CI.
+  Calls that need Python 3.13 fail there and on Debian 12.
+- PowerShell 7 on Linux can parse the scripts and run some fixtures. Some 5.1
+  behavior differs. For example, `Out-String` wraps long lines and can split a
+  JSON name. Read records with `ForEach-Object { "$_" }` before `ConvertFrom-Json`.
+
+### Check the minimum Python
+
+Branch CI runs the suite on Python 3.13. Only [release CI](ci.md#debian-and-runner-compatibility)
+runs it on 3.11, the minimum. Run affected modules on 3.11 when you use a
+recent standard library feature. Portable builds from `uv` omit the `fcntl`
+OFD lock constants, so build retention tests fail there for that reason alone.
+
 ### Measure and maintain the suite
 
 `make suite-check` finds test modules that no suite selects. Fast and full

@@ -23,9 +23,9 @@ Agentic Blender desktop editing is a primary workflow: model touch-ups,
 material/UV adjustments, scene work and asset preparation, usually completed
 fully autonomously. Read
 [Blender workflows](blender.md) for native edit/save/reopen checks,
-software graphics, embedded Python and isolated test preferences. Launch the
-working scene with `basaltw desktop exec -- blender /absolute/project/scene.blend`
-using the project's intended preferences, add-ons and embedded-script policy.
+software graphics, embedded Python and isolated test preferences.
+[Open the model](blender.md#open-a-model-on-the-desktop) and clear the startup
+screen before sending shortcuts.
 Combine viewport interaction with `bpy` for repeatable changes, verify saved or
 exported results, and report the completed artifacts. Human handoff is optional
 when requested; autonomous Blender tasks do not require human review.

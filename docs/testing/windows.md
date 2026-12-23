@@ -18,7 +18,10 @@ existing x86-64 account. Use the
 | Sunshine and runner | Installed Sunshine service was present. Native runner has offline setup coverage. | Fresh firewall/pairing/streaming, scoped registration, real jobs, cancellation and reboot. |
 
 The native PowerShell 5.1 suite covers PowerShell 7 and native process fixtures with
-explicit POSIX-only skips. Use the [native baseline](../workstations/windows-qualification.md#verified-baseline)
+explicit POSIX-only skips. It passed on a hosted Windows Server runner at
+`d604fe41`, including `-Blender` selection, refresh and version discovery with
+simulated packages. A real WinGet install of Blender remains untested. Use the
+[native baseline](../workstations/windows-qualification.md#verified-baseline)
 to choose checks. Managed native build hosts remain proposed.
 
 ## Ubuntu WSL

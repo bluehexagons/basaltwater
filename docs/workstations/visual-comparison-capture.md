@@ -151,9 +151,13 @@ Add an optional `version_check` object to the recipe in `basaltwater-agent.json`
 ```json
 "version_check": {
   "executable": "./tools/blender",
-  "expected": "Blender 4.5.2"
+  "expected": "Blender 5.3.1"
 }
 ```
+
+Copy the complete first line that the tool prints. Blender's long-term releases
+add a suffix, such as `Blender 5.2.6 LTS`. Use a project copy for an exact match,
+because Basaltwater updates the system `blender` weekly.
 
 Select an installed command name, a path relative to the recipe directory,
 or an absolute path. Keep private host paths out of shared declarations.

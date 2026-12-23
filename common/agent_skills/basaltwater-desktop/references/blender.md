@@ -16,6 +16,27 @@ The release bundles Python, NumPy and Draco. Preserve a project's
 `KHR_draco_mesh_compression` requirement, and confirm the exported file declares
 it and imports again. A CPU render does not exercise import or export.
 
+## Open a model on the desktop
+
+Wait for the document's file name. Blender first shows a window titled
+`(Unsaved)`, so waiting for `Blender` returns before the model loads.
+
+```bash
+basaltw desktop exec --wait-window model.blend --timeout 45 -- \
+  blender /absolute/project/model.blend
+```
+
+Take a screenshot before you send a shortcut. A startup screen covers the
+viewport on the first launch of each feature version, including one that the
+weekly update installed. While it is open, Blender ignores viewport shortcuts
+and input commands still report success. Move the pointer over the viewport,
+press Escape and confirm that the screen is gone.
+
+Leave the buttons on that screen to the profile's owner. Escape keeps the offer
+to import earlier preferences for the next launch. **Save New Preferences**
+removes the offer. **Continue** opens a second startup screen, which needs its
+own Escape.
+
 ## Touch up models on the desktop
 
 Agentic native editing is a primary use case on desktop VMs: model touch-ups,
@@ -26,15 +47,18 @@ transfer of control.
 
 Work in a task copy or versioned `.blend` file. Inspect the model and its
 dependencies first; preserve object identities, hierarchy, modifiers,
-materials, UVs and rigging as appropriate to the requested change. Launch the
-working scene through `basaltw desktop exec -- blender /absolute/project/model.blend`
-with the project's intended preferences, add-ons and embedded-script policy.
+materials, UVs and rigging as appropriate to the requested change. Use the
+project's intended preferences, add-ons and embedded-script policy.
 
 Use native selection, viewport inspection and editing for visual work, and
 `bpy` where it makes scene changes repeatable. Check the active editor, object
 selection and mode before shortcuts or context-sensitive operators. Blender's
 custom UI can be absent from AT-SPI; fresh application screenshots and desktop
 input remain usable. Inspect geometry or materials from task-relevant views.
+
+For an exact move, keep the pointer over the viewport and send `g`, an axis
+key such as `x`, the distance as text, then Return. The viewport header shows
+the pending value before Return.
 
 For Blender's Python Console, use `desktop input ... text --delay-ms 10`:
 the default fast typing can drop characters in long commands. Write longer
@@ -146,8 +170,16 @@ and resolve external assets relative to the blend file when necessary.
 
 ## Isolate disposable UI experiments
 
-For disposable UI experiments, launch with a new private `BLENDER_USER_CONFIG`
-directory, `--factory-startup` and `--disable-autoexec`. Quick Setup can still
-appear on first run; complete it only after isolating the profile. Keep ordinary
-project launches on their intended preferences/add-ons. Close only your own
-test windows, inspect unsaved-work dialogs, and leave the shared session running.
+For disposable UI experiments, point `BLENDER_USER_RESOURCES` at a new private
+directory. It holds preferences, scripts and extensions, so the owner's profile
+stays unchanged. Add `--factory-startup` and `--disable-autoexec` as needed.
+
+```bash
+basaltw desktop exec --wait-window model.blend --timeout 45 -- \
+  env BLENDER_USER_RESOURCES=/absolute/private/profile \
+  blender /absolute/project/model.blend
+```
+
+Keep ordinary project launches on their intended preferences and add-ons. Close
+only your own test windows, inspect unsaved-work dialogs, and leave the shared
+session running. Blender saves the last scene to `/tmp/quit.blend` when it closes.

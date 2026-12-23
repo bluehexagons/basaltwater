@@ -57,9 +57,20 @@ desktop skill's launch, observation, control and handoff rules.
 Work from a task copy or versioned `.blend` file and inspect the model before
 editing. Preserve the project's object identities, hierarchy, modifiers,
 materials, UVs, rigging and external asset references as appropriate to the
-requested change. Open that working file with
-`basaltw desktop exec -- blender /absolute/project/model.blend`, using the
-project's intended add-ons and embedded-script policy.
+requested change. Use the project's intended add-ons and embedded-script policy.
+
+Open the working file and wait for its name in the window title. A window named
+`(Unsaved)` appears before the model loads.
+
+```bash
+basaltw desktop exec --wait-window model.blend --timeout 45 -- \
+  blender /absolute/project/model.blend
+```
+
+The first launch of each feature version covers the viewport with a startup
+screen. Blender ignores viewport shortcuts until Escape closes it. Escape also
+keeps the offer to [import earlier preferences](blender.md#upgrade-from-debians-package),
+so agents should leave that choice to the profile's owner.
 
 Combine viewport inspection and native editing with `bpy` automation where it
 makes changes repeatable. Check the active editor, selected object and mode
@@ -216,11 +227,11 @@ drivers. If a window does not draw, compare with `blender --gpu-backend opengl`.
 Test opening, editing and rendering through the native desktop separately.
 Blender's custom UI may expose no AT-SPI controls; use recent application
 screenshots and desktop input when accessibility inspection is unavailable.
-Use `bpy` alongside native editing for repeatable scene changes. Test launches
-can show the first-run Quick Setup dialog even with `--factory-startup`; use a
-private `BLENDER_USER_CONFIG` directory before completing it so personal preferences
-remain untouched. Factory startup is for isolated tests; ordinary project work
-may require the user's configured add-ons and preferences.
+Use `bpy` alongside native editing for repeatable scene changes. For isolated
+tests, set `BLENDER_USER_RESOURCES` to a private directory so personal preferences
+and add-ons remain untouched. The startup screen can appear even with
+`--factory-startup`. Ordinary project work may require the user's configured
+add-ons and preferences.
 
 Compare PNG results with `basaltw agent visuals compare`. Compare decoded
 pixels for Blender captures: PNG metadata can include the blend

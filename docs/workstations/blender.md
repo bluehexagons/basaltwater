@@ -24,7 +24,16 @@ blender.org is unreachable.
 
 Rerun setup with `--blender`. It removes the older `blender` package after the
 new release starts. Your files, preferences and add-ons in `~/.config/blender`
-stay in place. Blender offers to import earlier preferences on first launch.
+stay in place.
+
+The first launch of each feature version offers to import your earlier
+preferences. Choose the import button, such as **Import Blender 4.3
+Preferences**, to keep your settings, or press Escape to decide later. **Save
+New Preferences** starts fresh and removes the offer.
+
+[Weekly cleanup](../operations/maintenance-state.md#cleanup-and-state-safety)
+later removes libraries that only Debian's package used. The new release does
+not need them.
 
 Upgrade every host that shares `.blend` files. Blender 5 saves a format that
 4.3 and earlier cannot open. Add-ons written for Blender 4 can need an update.

@@ -14,6 +14,10 @@ Work in a task copy or versioned `.blend`. Inspect existing objects, hierarchy,
 modifiers, material nodes, UVs, rigging and external references before the edit.
 Preserve those identities/dependencies as appropriate to the requested change.
 Launch with `blender /absolute/project/model.blend` in KDE for native work.
+Wait for a window title with the file name. The first launch of each feature
+version opens a startup screen that blocks viewport shortcuts. Press Escape to
+close it and confirm with a capture. Leave its import and save buttons to the
+owner: saving new preferences removes the offer to import earlier ones.
 Combine task-relevant viewport inspection with trusted `bpy` scripts for
 repeatable geometry, material and scene changes. Check selection, mode and
 active editor before context-sensitive operators or shortcuts.
