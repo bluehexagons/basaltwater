@@ -1478,23 +1478,41 @@ def _swap_preserve_keys(args: argparse.Namespace) -> set[str]:
     return preserve_keys
 
 
+# Settings a patch replaces only when it names their option. Each option parses
+# to None when omitted, but SetupConfig.from_args() turns that into the profile
+# default, which must not overwrite the saved choice.
+_KEPT_WHEN_OMITTED = (
+    "auto_restart", "auto_restart_force_days", "auto_restart_grace",
+    "default_web_ports", "desktop", "device_pairing_port",
+    "enable_github_runner", "enable_webhook_builds", "is_build_server",
+    "machine_type", "nopasswd", "proxmox_balloon_target",
+    "rdp_audio", "rdp_bind_address", "rdp_clipboard",
+    "rdp_drive_redirection", "rdp_idle_timeout",
+    "timezone", "web_interface_port",
+)
+
+
 def _patch_preserve_keys(args: argparse.Namespace) -> set[str]:
     preserve_keys = _swap_preserve_keys(args)
+    preserve_keys.update(field for field in _KEPT_WHEN_OMITTED if getattr(args, field, None) is None)
+    # Every software choice follows the same rule.
+    preserve_keys.update(
+        field for field, value in vars(args).items() if field.startswith("install_") and value is None
+    )
+    if getattr(args, "browsers", None) is None:
+        preserve_keys.update({"browser", "browsers"})
+    if getattr(args, "enable_smbclient", None) is None and not getattr(args, "smb_mounts", None):
+        preserve_keys.add("enable_smbclient")
+    if not getattr(args, "control_plane", False):
+        preserve_keys.add("include_control_plane_tools")
+    if not getattr(args, "rdp_existing_password", False) and getattr(args, "password", None) is None:
+        preserve_keys.add("rdp_existing_password")
     if getattr(args, "kiosk_mode", None) in {"cli", "web"} and getattr(args, "desktop", None) is None:
         # Enabling a kiosk must still see a saved shared desktop so validation
         # rejects the conflict instead of treating omission as its removal.
         preserve_keys.add("include_desktop")
-    for field in ("is_build_server", "enable_github_runner", "enable_webhook_builds"):
-        if getattr(args, field, None) is None:
-            preserve_keys.add(field)
     if getattr(args, "privilege_broker", None) is None and not getattr(args, "disable_privilege_broker", False):
         preserve_keys.update({"privilege_broker_port", "disable_privilege_broker"})
-    if getattr(args, "nopasswd", None) is None:
-        preserve_keys.add("nopasswd")
-    if getattr(args, "proxmox_balloon_target", None) is None:
-        preserve_keys.add("proxmox_balloon_target")
-    if getattr(args, "machine_type", None) is None:
-        preserve_keys.add("machine_type")
     if getattr(args, "hosted_node", None) is None:
         preserve_keys.update(
             {
@@ -1519,10 +1537,6 @@ def _patch_preserve_keys(args: argparse.Namespace) -> set[str]:
                 "vm_image",
             }
         )
-    if getattr(args, "device_pairing_port", None) is None:
-        preserve_keys.add("device_pairing_port")
-    if getattr(args, "default_web_ports", None) is None:
-        preserve_keys.add("default_web_ports")
     if not getattr(args, "agent_tools", None) and not getattr(args, "no_agent_tools", None):
         preserve_keys.update({"agent_tools", "agent_tools_removed", "install_gh"})
     if (
@@ -1549,6 +1563,13 @@ def _patch_preserve_keys(args: argparse.Namespace) -> set[str]:
         and not getattr(args, "clear_rdp_sources", False)
     ):
         preserve_keys.update({"rdp_allowed_sources", "clear_rdp_sources"})
+    if not getattr(args, "samba_sources", None) and not getattr(args, "clear_samba_sources", False):
+        preserve_keys.update({"samba_sources", "clear_samba_sources"})
+    if (
+        getattr(args, "samba_metadata_cache", None) is None
+        and not getattr(args, "clear_samba_metadata_cache", False)
+    ):
+        preserve_keys.update({"samba_metadata_cache", "clear_samba_metadata_cache"})
     if (
         not getattr(args, "browser_automation", None)
         and not getattr(args, "disable_browser_automation", False)
@@ -2682,6 +2703,12 @@ def run_patch_command(args: argparse.Namespace) -> int:
         print(f"Please run the initial setup first using 'basaltw setup <system_type> {args.host}'")
         return 1
 
+    # A saved desktop stays unless this patch changes what selects it.
+    keeps_desktop = (
+        getattr(args, "desktop", None) is None
+        and getattr(args, "enable_rdp", None) is None
+        and getattr(args, "guacamole", None) is not False
+    )
     if getattr(args, "enable_rdp", None) is None:
         args.enable_rdp = cached_config.enable_rdp
     if getattr(args, "git_access", None) is None:
@@ -2746,6 +2773,8 @@ def run_patch_command(args: argparse.Namespace) -> int:
                 tool for tool in cached_config.agent_tools_removed or [] if tool not in requested_tools
             ] + disabled_tools
         preserve_keys = _patch_preserve_keys(args)
+        if keeps_desktop:
+            preserve_keys.add("include_desktop")
         # Validate desktop and T3 options against the saved providers even
         # when this patch only changes a provider's optional integration.
         if "agent_tools" in preserve_keys and cached_config.system_type.startswith("agent_"):

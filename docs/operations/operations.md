@@ -147,6 +147,11 @@ basaltw patch production --ssl --ssl-email admin@example.com
 basaltw patch production --deploy api.example.com https://github.com/user/api.git
 ```
 
+Settings you do not name keep their saved values. Use the opposite flag to turn
+one off, for example `--no-blender`. Turning RDP off with `--no-rdp` also clears
+its saved bind address, sources and redirection choices. `--dry-run` and
+`--full-deploy` apply only to the patch that names them.
+
 Use `deploy` to rerun saved configurations:
 
 ```bash

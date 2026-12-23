@@ -713,7 +713,6 @@ def add_setup_arguments(
     )
     parser.add_argument(
         "--rdp-bind-address",
-        default="0.0.0.0",
         metavar="IP",
         help="IP address XRDP listens on (default: 0.0.0.0)",
     )
@@ -735,19 +734,19 @@ def add_setup_arguments(
     parser.add_argument(
         "--rdp-clipboard",
         action=argparse.BooleanOptionalAction,
-        default=True,
+        default=None,
         help="Allow RDP clipboard redirection (default: enabled)",
     )
     parser.add_argument(
         "--rdp-drive-redirection",
         action=argparse.BooleanOptionalAction,
-        default=False,
+        default=None,
         help="Allow RDP drive, printer, and device redirection (default: disabled)",
     )
     parser.add_argument(
         "--rdp-audio",
         action=argparse.BooleanOptionalAction,
-        default=False,
+        default=None,
         help="Allow RDP audio redirection (default: disabled)",
     )
     for flag, nargs in (
@@ -764,7 +763,6 @@ def add_setup_arguments(
     parser.add_argument(
         "--rdp-idle-timeout",
         type=int,
-        default=0,
         metavar="SECONDS",
         help="Seconds before disconnecting an idle session; 0 disables (default: 0)",
     )
@@ -1068,7 +1066,6 @@ def add_setup_arguments(
         "--web-interface-port",
         dest="web_interface_port",
         type=int,
-        default=3773,
         metavar="PORT",
         help="TCP port for web interfaces (default: 3773)",
     )
@@ -1436,7 +1433,8 @@ def add_setup_arguments(
     parser.add_argument(
         "--git-lfs",
         dest="install_git_lfs",
-        action="store_true",
+        action=argparse.BooleanOptionalAction if not for_remote else "store_true",
+        default=None if not for_remote else False,
         help="Install Git LFS and initialize it for the target user before repository clones",
     )
     parser.add_argument(

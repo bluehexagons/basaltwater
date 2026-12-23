@@ -3293,6 +3293,9 @@ class SetupConfig:
             if clear_samba_metadata_cache
             else _optional_str_arg(args, 'samba_metadata_cache')
         )
+        rdp_bind_address = _optional_str_arg(args, 'rdp_bind_address')
+        rdp_clipboard = _optional_bool_arg(args, 'rdp_clipboard')
+        web_interface_port = _optional_int_arg(args, 'web_interface_port')
         disable_device_pairing = bool(
             getattr(args, 'disable_device_pairing', False)
         )
@@ -3335,13 +3338,13 @@ class SetupConfig:
             clear_lan_access=clear_lan_access,
             enable_rdp=enable_rdp,
             rdp_existing_password=getattr(args, 'rdp_existing_password', False),
-            rdp_bind_address=getattr(args, 'rdp_bind_address', '0.0.0.0'),
+            rdp_bind_address='0.0.0.0' if rdp_bind_address is None else rdp_bind_address,
             rdp_allowed_sources=rdp_allowed_sources,
             clear_rdp_sources=clear_rdp_sources,
-            rdp_clipboard=getattr(args, 'rdp_clipboard', True),
-            rdp_drive_redirection=getattr(args, 'rdp_drive_redirection', False),
-            rdp_audio=getattr(args, 'rdp_audio', False),
-            rdp_idle_timeout=getattr(args, 'rdp_idle_timeout', 0),
+            rdp_clipboard=True if rdp_clipboard is None else rdp_clipboard,
+            rdp_drive_redirection=_optional_bool_arg(args, 'rdp_drive_redirection') is True,
+            rdp_audio=_optional_bool_arg(args, 'rdp_audio') is True,
+            rdp_idle_timeout=_optional_int_arg(args, 'rdp_idle_timeout') or 0,
             desktop=desktop,
             browser=browser,
             browsers=browsers,
@@ -3419,7 +3422,7 @@ class SetupConfig:
             t3code_desktop=_optional_bool_arg(args, 't3code_desktop') is True,
             disable_web_interface=disable_web_interface,
             web_interface_host=getattr(args, 'web_interface_host', None),
-            web_interface_port=getattr(args, 'web_interface_port', 3773),
+            web_interface_port=3773 if web_interface_port is None else web_interface_port,
             web_interface_sources=web_interface_sources,
             clear_web_interface_sources=clear_web_interface_sources,
             web_ports=web_ports,
@@ -3514,7 +3517,7 @@ class SetupConfig:
                 _optional_bool_arg(args, 'git_identity_payload') is True
             ),
             agent_workspace=_optional_str_arg(args, 'agent_workspace'),
-            install_git_lfs=getattr(args, 'install_git_lfs', False),
+            install_git_lfs=_optional_bool_arg(args, 'install_git_lfs') is True,
             custom_steps=getattr(args, 'custom_steps', None),
             deploy_specs=getattr(args, 'deploy_specs', None),
             deploy_antistatic_admin=vars(args).get('deploy_antistatic_admin'),

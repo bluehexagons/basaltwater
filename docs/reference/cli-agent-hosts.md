@@ -176,7 +176,7 @@ sudo basaltw setup workstation_dev localhost "$USER" \
 | `--agent-config active` | Copy known non-secret config from the active controller; does not copy auth files |
 | `--interactive` | Prompt for tools, HTTPS repositories, Git policy, and credential sources |
 | `--repo GIT_URL` | Clone an HTTPS repository below the selected agent workspace; repeatable |
-| `--git-lfs` | Install Git LFS, initialize it for the target user, and do so before every requested repository clone |
+| `--git-lfs` / `--no-git-lfs` | Install Git LFS, initialize it for the target user, and do so before every requested repository clone; the opt-out clears a saved choice |
 | `--agent-workspace PATH` | Set the repository clone root; defaults to the target user's `~/repos` and may use a verified named-disk mount |
 | `--backup SOURCE DESTINATION INTERVAL` | Configure a generic rsync-backed path mirror through the existing storage-ops service; repeatable |
 

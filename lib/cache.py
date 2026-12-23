@@ -859,6 +859,14 @@ def merge_setup_configs(
         ):
             merged_dict[field] = new_dict[field]
 
+    if not merged_dict["enable_rdp"]:
+        # Turning RDP off also clears its saved policy, which requires RDP.
+        for field in (
+            "rdp_allowed_sources", "rdp_audio", "rdp_bind_address", "rdp_clipboard",
+            "rdp_drive_redirection", "rdp_existing_password", "rdp_idle_timeout",
+        ):
+            merged_dict[field] = new_dict[field]
+
     if new_config.disable_build_host:
         merged_dict["is_build_server"] = False
         merged_dict["build_host_enrollment"] = None
