@@ -332,6 +332,20 @@ class OpenCodeDiagnosticsTests(unittest.TestCase):
             self.assertEqual("Console sign-in saved" in opencode_auth_summary(details), expected)
             self.assertNotIn("private-", json.dumps([local, remote]))
 
+    def test_remote_status_names_an_installation_from_another_version(self):
+        self.auth.write_text('{"opencode":{"type":"api","key":"private-key"}}')
+        for replacement, warning in (
+            (patch.dict(sys.modules, {"lib.agent.credentials": None}), "different_basaltwater_version"),
+            (patch("lib.agent.credentials.inspect_opencode_auth_file", side_effect=OSError), "metadata_unavailable"),
+        ):
+            with self.subTest(warning=warning), patch.dict(os.environ, {"HOME": self.home}, clear=True), \
+                 patch.object(sys, "path", sys.path.copy()), patch("shutil.which", return_value=None), \
+                 replacement, redirect_stdout(io.StringIO()) as output:
+                exec(agent_auth._remote_status_script("opencode", "github.com"), {})
+            self.assertNotIn("private-key", output.getvalue())
+            self.assertEqual(json.loads(output.getvalue())["credential"]["details"],
+                             {"status": "unavailable", "warnings": [warning]})
+
     def test_unreadable_database_does_not_fall_back_to_stale_key(self):
         self.auth.write_text('{"opencode":{"type":"api","key":"stale-key"}}')
         self.auth.with_name("opencode.db").write_bytes(b"invalid database")

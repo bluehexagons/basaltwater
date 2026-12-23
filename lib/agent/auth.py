@@ -234,10 +234,10 @@ if tool == 'opencode' or (tool == 'codex' and credential['present']):
             elif credential['present']:
                 from lib.agent.credentials import inspect_opencode_auth_file
                 credential['details'] = inspect_opencode_auth_file(credential_path)
-    except (ImportError, OSError, ValueError):
+    except (ImportError, OSError, ValueError) as error:
         credential['details'] = {{
             'status': 'unavailable',
-            'warnings': ['metadata_unavailable'],
+            'warnings': ['different_basaltwater_version' if isinstance(error, ImportError) else 'metadata_unavailable'],
         }}
 
 authentication = None

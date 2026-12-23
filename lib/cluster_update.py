@@ -41,9 +41,14 @@ _HA_WAIT_TIMEOUT = 1800
 # Wait for systemd's initial transaction before looking for a new boot ID.
 # The role-specific audit checks health separately, including degraded states.
 _BOOT_ID_COMMAND = "systemctl is-system-running --wait >/dev/null; cat /proc/sys/kernel/random/boot_id"
-_PROXMOX_RELEASE_CHECK = """import sys
+# A node on another version exits with EX_UNAVAILABLE. Its patch run uploads
+# this version and repeats these checks before upgrading packages.
+_PROXMOX_RELEASE_CHECK = """import os, sys
 sys.path.insert(0, '/opt/basaltwater')
-from lib.proxmox.preflight import check_proxmox_installation, check_proxmox_package_state, check_proxmox_upgrade_candidate
+try:
+    from lib.proxmox.preflight import check_proxmox_installation, check_proxmox_package_state, check_proxmox_upgrade_candidate
+except ImportError:
+    sys.exit(os.EX_UNAVAILABLE)
 try:
     check_proxmox_installation()
     check_proxmox_package_state()
@@ -471,7 +476,10 @@ def run_cluster_update(
                 if include_debian:
                     command = shlex.join(["/usr/bin/python3", "-IB", "-c", _PROXMOX_RELEASE_CHECK])
                     probe = _ssh_result(config, command, timeout=90)
-                    if probe.returncode:
+                    if probe.returncode == os.EX_UNAVAILABLE:
+                        print(f"  Warning: {target} [{config.host}] runs a different Basaltwater version. "
+                              "Its update will check the Proxmox release and package state first.")
+                    elif probe.returncode:
                         raise _command_error(probe, "Proxmox release or package state check failed")
             else:
                 debian_codename, packages, reboot = _debian_probe(config, "health" if resume else "plan")

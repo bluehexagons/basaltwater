@@ -95,6 +95,12 @@ class TestClusterUpdate(unittest.TestCase):
     def test_proxmox_release_preflight_checks_candidate(self) -> None:
         self.assertIn("    check_proxmox_upgrade_candidate()", cluster_update._PROXMOX_RELEASE_CHECK)
 
+    def test_proxmox_release_check_identifies_another_version(self) -> None:
+        with patch.object(sys, "path", sys.path[:]), patch.dict(sys.modules, {"lib.proxmox.preflight": None}), \
+             self.assertRaises(SystemExit) as stopped:
+            exec(cluster_update._PROXMOX_RELEASE_CHECK, {})
+        self.assertEqual(stopped.exception.code, os.EX_UNAVAILABLE)
+
     def test_dry_run_reports_cached_package_versions_without_checkpointing(self) -> None:
         configs = {"pve1": _config("192.0.2.10"), "pve2": _config("192.0.2.11")}
         with patch("lib.cluster_update.load_setup_command", side_effect=lambda target, **_: configs.get(target)), \
@@ -529,6 +535,18 @@ class TestClusterUpdate(unittest.TestCase):
         self.assertEqual(events, ["plan", "pve-preflight", "health", "apply", "health", "reboot", "health", "pve-apply"])
         reboot.assert_called_once_with(guest, 300)
         apply.assert_called_once_with(pve)
+
+    @patch("lib.cluster_update._maintenance_report", return_value=_maintenance_report())
+    @patch("lib.cluster_update.prepare_validated_runtime_config")
+    @patch("lib.cluster_update.load_setup_command", return_value=_config("192.0.2.10"))
+    def test_node_on_another_version_warns_and_updates(self, _load, _prepare, _report):
+        for code, updated in ((os.EX_UNAVAILABLE, True), (1, False)):
+            with self.subTest(code=code), redirect_stdout(io.StringIO()) as output, \
+                 patch.object(cluster_update, "_ssh_result", return_value=subprocess.CompletedProcess([], code, "", "")), \
+                 patch("basaltwater._execute_patch_config", return_value=0) as apply:
+                self.assertEqual(run_cluster_update(["pve1"], include_debian=True), int(not updated))
+            self.assertEqual(apply.called, updated)
+            self.assertEqual("different Basaltwater version" in output.getvalue(), updated)
 
     @patch("lib.cluster_update.load_setup_command", return_value=_config("192.0.2.20", "server_lite"))
     def test_debian_preview_reads_cached_plan_without_applying(self, _load):

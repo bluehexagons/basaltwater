@@ -81,7 +81,9 @@ def observe():
 
 try:
     print(observe())
-except (ImportError, KeyError, OSError, ValueError, subprocess.SubprocessError):
+except ImportError:
+    print("different_version")
+except (KeyError, OSError, ValueError, subprocess.SubprocessError):
     print("unavailable")
 '''
 _WORKER_STATUS_TEXT = {
@@ -89,6 +91,8 @@ _WORKER_STATUS_TEXT = {
     "busy": "Queued while shared build capacity is in use",
     "starting": "Queued while the managed build worker starts",
     "unavailable": "Queued, builder worker status unavailable",
+    "different_version": "Queued. The builder runs a different Basaltwater version, so its worker status is "
+                         "unknown. Update the builder with setup",
 }
 _WORKER_BLOCKS = {
     "stopped": "the managed build worker is stopped. "
@@ -152,7 +156,9 @@ for path in requests:
 print(json.dumps(rows))
 '''
 
-# Use existing store readers so preflight works before uploading a new runtime.
+# These programs use the target's installed store readers. Preflight runs them
+# before setup uploads this version, so a target on another version exits with
+# EX_UNAVAILABLE and the controller warns instead of blocking its update.
 _TARGET_RUNTIME = r'''from __future__ import annotations
 
 import json
@@ -208,7 +214,10 @@ def retained_usage():
             return charged, len(records), payload_records
 
 
-charged, records, payloads = retained_usage()
+try:
+    charged, records, payloads = retained_usage()
+except ImportError:
+    sys.exit(os.EX_UNAVAILABLE)
 print(json.dumps({"schema": 1, "retained_bytes": charged, "retained_records": records, "payload_records": payloads}))
 '''
 
@@ -255,7 +264,7 @@ def recover():
             # The collector owns its own storage and target locks. Release the
             # cache-cleanup lease before calling it, keeping setup excluded.
             from common.service_tools.build_target import load_config
-            from lib import build_storage_maintenance
+            from lib.builds.storage_maintenance import reclaim_target_for_setup
 
             root = load_config()["roots"]["artifacts"]
             observed = filesystem(root)
@@ -266,19 +275,7 @@ def recover():
                         if (mount, dev) == (observed["mount"], device)
                         and observed["free_bytes"] < size <= observed["total_bytes"]]
             if relevant or artifact_budgets is not None:
-                reclaim = getattr(build_storage_maintenance, "reclaim_target_for_setup", None)
-                if reclaim is not None:
-                    report = reclaim(relevant, artifact_budgets)
-                else:
-                    # Older installed runtimes already verify and retire
-                    # superseded bundles. They lack a logical goal, so give
-                    # their bounded pass a physical budget of zero for a
-                    # logical shortfall.
-                    free_target = max((size for _, _, size in relevant), default=0)
-                    report = build_storage_maintenance.maintain_target(
-                        apply=True, budget=0 if artifact_budgets is not None else 2**63 - 1,
-                        target=free_target, min_age=0,
-                    )
+                report = reclaim_target_for_setup(relevant, artifact_budgets)
                 retired = sum(row["status"] == "retired" for row in report["candidates"])
                 print(f"  Target artifact cleanup retired {retired} superseded bundle(s).", flush=True)
     return os.EX_OK
@@ -479,7 +476,8 @@ def _check_builder_capacity(endpoint: SSHEndpoint, report: dict, required_bytes:
           f"{slots} requests, {input_slots} input slots and {job_slots} job slots available.")
 
 
-def _read_target_usage(endpoint: SSHEndpoint) -> dict:
+def _read_target_usage(endpoint: SSHEndpoint) -> dict | None:
+    """Read retained artifact charges, or warn and return None for a target on another version."""
     arguments = ["/usr/bin/python3", "-BI", "-c", TARGET_CAPACITY, TARGET_ROOT + "artifacts"]
     try:
         command = build_ssh_command(endpoint.host, "root", remote_command=shlex.join(arguments))
@@ -494,7 +492,11 @@ def _read_target_usage(endpoint: SSHEndpoint) -> dict:
                 or not usage["payload_records"] <= usage["retained_records"] <= MAX_RECORDS):
             raise ValueError
         return usage
-    except (OSError, subprocess.SubprocessError, ValueError, RecursionError):
+    except (OSError, subprocess.SubprocessError, ValueError, RecursionError) as error:
+        if isinstance(error, subprocess.CalledProcessError) and error.returncode == os.EX_UNAVAILABLE:
+            print(f"  Warning: {endpoint.host} runs a different Basaltwater version, so its retained artifact capacity "
+                  "was not checked. Staging still enforces the enrollment limits.", flush=True)
+            return None
         raise ValueError(
             f"Could not inspect retained artifact capacity on {endpoint.host} over pinned root SSH. "
             "Check whether target enrollment or staging is active and inspect the retained artifact store."
@@ -607,6 +609,9 @@ def probe(endpoint: SSHEndpoint, requests: list[StorageRequest], *, phase: str, 
                 status = _read_builder_worker(endpoint)
                 if status in _WORKER_BLOCKS:
                     raise ValueError(f"Builder {endpoint.host} cannot start builds because {_WORKER_BLOCKS[status]}")
+                if status == "different_version":
+                    print(f"  Warning: {endpoint.host} runs a different Basaltwater version, so its build worker was "
+                          "not checked. Update the builder with setup.", flush=True)
                 capacity = _read_builder_capacity(endpoint)
     except subprocess.TimeoutExpired:
         raise ValueError(f"Storage preflight for {phase} timed out on {endpoint.host}.") from None

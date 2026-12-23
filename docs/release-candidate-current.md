@@ -29,6 +29,15 @@ qualification for v2.0.0.
 - `--blender` on Debian now installs the [official release](workstations/blender.md)
   and removes Debian's package. On an ARM host with `--blender` in its saved
   setup, pass `--no-blender` in the next setup run.
+- Recovery and maintenance modules moved into packages. Use
+  `python3 -m lib.builds.setup_recovery`, `lib.builds.setup_history`,
+  `lib.builds.controller_storage`, `lib.builds.storage_maintenance` and
+  `lib.headscale.maintenance_cli`. Finish a recovery with the version that
+  printed its command.
+- Run the same version on controllers, builders and deployment targets. Update
+  builders first. Setup and rolling updates warn when a host runs a different
+  version, then update it without the checks that need matching modules. A
+  delivery retry needs the version that started the setup.
 - If an infra-tools cutover left a converted checkout without the managed
   installer marker, install RC 7 over it before moving to a post-cut build.
   Follow the [pinned recovery guide](migration-guide.md).

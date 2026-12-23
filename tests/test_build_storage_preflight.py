@@ -16,7 +16,7 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 from lib.builds.artifacts import MAGIC
 from lib.builds.enrollment import DEFAULT_POLICY_LIMITS
@@ -25,7 +25,7 @@ from lib.builds.selection import SSHEndpoint
 from lib.builds.storage_preflight import (
     BUILDER_WORKER_STATUS, BUILDER_WORKER_UNIT, INODE_RESERVE, RESERVE, SETUP_FREE_MINIMUM,
     TARGET_CAPACITY, TARGET_RECOVERY, StorageRequest,
-    check_observations, preflight_delivery_storage, probe, require_unadmitted_request,
+    check_observations, observe_builder_queue, preflight_delivery_storage, probe, require_unadmitted_request,
 )
 from lib.builds.target_artifacts import BuildTargetArtifactStore
 
@@ -289,7 +289,7 @@ class StoragePreflightTests(unittest.TestCase):
                                         ["deploy"])
         reclaim.assert_not_called()
 
-    def test_target_recovery_runs_verified_bundle_collection_on_current_and_older_runtimes(self):
+    def test_target_recovery_runs_verified_bundle_collection_for_a_logical_shortfall(self):
         root = "/var/lib/basaltwater/build-target/artifacts"
         volume = dict(mount="/", free_bytes=1000, total_bytes=2000,
                       free_inodes=1000, total_inodes=1000, inodes_supported=True)
@@ -298,29 +298,58 @@ class StoragePreflightTests(unittest.TestCase):
             mode = stat.S_IFREG | 0o644 if path.name == "build_target.py" else stat.S_IFDIR | 0o755
             return SimpleNamespace(st_mode=mode, st_uid=0)
 
-        for legacy in (False, True):
-            reclaim = None if legacy else Mock(return_value={"candidates": []})
-            with self.subTest(legacy=legacy), patch.dict(os.environ, clear=True), \
-                 patch.object(sys, "argv", ["-c", "", "[]", "[8000, 10]"]), patch.object(sys, "path", sys.path[:]), \
-                 patch.object(Path, "lstat", runtime_path), patch("os.geteuid", return_value=0), \
+        with patch.dict(os.environ, clear=True), \
+             patch.object(sys, "argv", ["-c", "", "[]", "[8000, 10]"]), patch.object(sys, "path", sys.path[:]), \
+             patch.object(Path, "lstat", runtime_path), patch("os.geteuid", return_value=0), \
+             patch("runpy.run_path", return_value={"_trusted_libraries": lambda _root: None}), \
+             patch("os.path.lexists", side_effect=lambda path: path.endswith("/config.json")), \
+             patch("os.stat", return_value=SimpleNamespace(st_dev=1)), \
+             patch("lib.maintenance_lock.maintenance_lock", return_value=nullcontext(True)), \
+             patch("lib.managed_storage.storage_lock") as storage_lock, \
+             patch("lib.managed_storage.filesystem", return_value=volume), \
+             patch("common.service_tools.build_target.load_config", return_value={"roots": {"artifacts": root}}), \
+             patch("lib.builds.storage_maintenance.reclaim_target_for_setup",
+                   return_value={"candidates": []}) as reclaim, \
+             self.assertRaises(SystemExit) as result:
+            exec(compile(TARGET_RECOVERY, "<target-recovery>", "exec"), {})
+        self.assertEqual(result.exception.code, os.EX_OK)
+        storage_lock.assert_not_called()
+        reclaim.assert_called_once_with([], [8000, 10])
+
+    def test_target_programs_identify_an_installation_from_another_version(self):
+        def runtime_path(path):
+            mode = stat.S_IFREG | 0o644 if path.name == "build_target.py" else stat.S_IFDIR | 0o755
+            return SimpleNamespace(st_mode=mode, st_uid=0)
+
+        for program, arguments, missing in (
+            (TARGET_CAPACITY, ["/"], "lib.builds.target_artifacts"),
+            (TARGET_RECOVERY, ["", "[]", "[8000, 10]"], "lib.managed_storage"),
+        ):
+            with self.subTest(missing=missing), patch.object(sys, "argv", ["-c", *arguments]), \
+                 patch.object(sys, "path", sys.path[:]), patch.dict(os.environ, clear=True), \
+                 patch("os.geteuid", return_value=0), patch.object(Path, "lstat", runtime_path), \
                  patch("runpy.run_path", return_value={"_trusted_libraries": lambda _root: None}), \
-                 patch("os.path.lexists", side_effect=lambda path: path.endswith("/config.json")), \
-                 patch("os.stat", return_value=SimpleNamespace(st_dev=1)), \
-                 patch("lib.maintenance_lock.maintenance_lock", return_value=nullcontext(True)), \
-                 patch("lib.managed_storage.storage_lock") as storage_lock, \
-                 patch("lib.managed_storage.filesystem", return_value=volume), \
-                 patch("common.service_tools.build_target.load_config", return_value={"roots": {"artifacts": root}}), \
-                 patch("lib.builds.storage_maintenance.reclaim_target_for_setup", reclaim), \
-                 patch("lib.builds.storage_maintenance.maintain_target", return_value={"candidates": []}) as collect:
-                with self.assertRaises(SystemExit) as result:
-                    exec(compile(TARGET_RECOVERY, "<target-recovery>", "exec"), {})
-                self.assertEqual(result.exception.code, os.EX_OK)
-                storage_lock.assert_not_called()
-                if legacy:
-                    collect.assert_called_once_with(apply=True, budget=0, target=0, min_age=0)
+                 patch.dict(sys.modules, {missing: None}), self.assertRaises(SystemExit) as result:
+                exec(compile(program, "<target-program>", "exec"), {})
+            self.assertEqual(result.exception.code, os.EX_UNAVAILABLE)
+
+    def test_target_on_another_version_warns_so_setup_can_update_it(self):
+        endpoint = SSHEndpoint("target.example", "unused", "/private/key", "/private/pins", "deploy")
+        physical = SimpleNamespace(stdout=json.dumps([self.row("/var/www")]).encode())
+        admission = (dict(max_bytes=1, max_records=1), 1024, 6)
+        for code in (os.EX_UNAVAILABLE, 1):
+            with self.subTest(code=code), patch("lib.builds.storage_preflight.subprocess.run", side_effect=[
+                physical, subprocess.CalledProcessError(code, "private command"),
+            ]) as run, redirect_stdout(io.StringIO()) as output:
+                options = dict(phase="target delivery", role="target", recover=True, target_admission=admission)
+                if code == os.EX_UNAVAILABLE:
+                    rows, logical = probe(endpoint, [StorageRequest("/var/www")], **options)
+                    self.assertEqual((len(rows), logical), (1, None))
+                    self.assertIn("Warning: target.example runs a different Basaltwater version", output.getvalue())
                 else:
-                    reclaim.assert_called_once_with([], [8000, 10])
-                    collect.assert_not_called()
+                    with self.assertRaisesRegex(ValueError, "Could not inspect retained artifact capacity"):
+                        probe(endpoint, [StorageRequest("/var/www")], **options)
+                self.assertEqual(run.call_count, 2)
 
     def test_builder_storage_ssh_failure_reports_endpoint_and_omits_subprocess_data(self):
         endpoint = SSHEndpoint("builder.example", "unused", "/private/key", "/private/pins", "deploy")
@@ -428,6 +457,31 @@ class StoragePreflightTests(unittest.TestCase):
                         exec(compile(BUILDER_WORKER_STATUS, "<builder-worker-status>", "exec"), {})
                         self.assertEqual(output.getvalue().strip(), state)
                         self.assertEqual(slot.read_bytes(), before)
+
+    def test_builder_on_another_version_is_reported_without_blocking(self):
+        observed = SimpleNamespace(returncode=0, stdout="LoadState=loaded\nActiveState=active\nSubState=running\n")
+        with patch.object(sys, "argv", ["-c", BUILDER_WORKER_UNIT]), patch.object(sys, "path", sys.path[:]), \
+             patch("subprocess.run", return_value=observed), \
+             patch.dict(sys.modules, {"lib.builds.coordinator": None}), redirect_stdout(io.StringIO()) as output:
+            exec(compile(BUILDER_WORKER_STATUS, "<builder-worker-status>", "exec"), {})
+        status = output.getvalue()
+        self.assertEqual(status.strip(), "different_version")
+
+        endpoint = SSHEndpoint("builder.example", "unused", "/private/key", "/private/pins", "deploy")
+        path = "/var/lib/store"
+        capacity = {"inputs": {"byte_headroom": 1024, "slot_ceiling": 2, "slot_headroom": 2},
+                    "jobs": {"record_headroom": 2, "draining": False}}
+        with patch("lib.builds.storage_preflight.subprocess.run", side_effect=[
+                 SimpleNamespace(stdout=json.dumps([self.row(path)]).encode()), SimpleNamespace(stdout=status.encode())]), \
+             patch("lib.builds.storage_preflight._read_builder_capacity", return_value=capacity), \
+             redirect_stdout(io.StringIO()) as output:
+            probe(endpoint, [StorageRequest(path)], phase="builder admission", role="host", builder_admission=(1, 1))
+        self.assertIn("Warning: builder.example runs a different Basaltwater version", output.getvalue())
+
+        with patch("lib.builds.storage_preflight.subprocess.run", return_value=SimpleNamespace(stdout=status.encode())):
+            message, stop = observe_builder_queue(endpoint, 10)
+        self.assertIn("different Basaltwater version", message)
+        self.assertFalse(stop)
 
     def test_target_logical_headroom_covers_the_whole_cohort(self):
         endpoint = SSHEndpoint("target.example", "unused", "/private/key", "/private/pins", "deploy")

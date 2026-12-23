@@ -25,7 +25,8 @@ from lib.builds.admission import DeploymentAdmissionStore
 from lib.builds.artifacts import unpack_artifact
 from lib.builds.client import ArtifactPublicationUncertain
 from lib.builds.delivery import DeliveryRecoveryRequired
-from lib.builds.setup import RENEW_STAGE_RESERVATIONS
+from lib.builds.selection import SSHEndpoint
+from lib.builds.setup import RENEW_STAGE_RESERVATIONS, _renew_staging_reservations
 from lib.builds.setup_state import BuildSetupRecoveryRequired, require_no_pending_build_setup
 from lib.builds.target_client import TargetConnectionError
 from lib.builds.protocol import encode_document
@@ -370,6 +371,15 @@ class BuildSetupRecoveryTests(BuildDeliveryFixture, unittest.TestCase):
             self.assertEqual(current["effective_status"], "reserved")
             self.assertEqual(current["expires_at"], 80)
             self.assertEqual(current["generation"], entry["generation"])
+
+    def test_reservation_renewal_names_a_target_on_another_version(self):
+        endpoint = SSHEndpoint("target.example", "unused", "/private/key", "/private/pins", "deploy")
+        for code, different in ((os.EX_UNAVAILABLE, True), (os.EX_TEMPFAIL, False)):
+            with self.subTest(code=code), patch("lib.builds.setup.subprocess.run",
+                                                side_effect=subprocess.CalledProcessError(code, "private command")), \
+                 self.assertRaisesRegex(ValueError, "Could not confirm renewal") as refusal:
+                _renew_staging_reservations(endpoint, [])
+            self.assertEqual("different Basaltwater version" in str(refusal.exception), different)
 
     def test_lost_submit_reply_retains_request_without_inventing_build_state(self) -> None:
         self.failed_delivery("submit")

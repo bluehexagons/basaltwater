@@ -111,6 +111,11 @@ and unretired payload records, including incomplete intents, and compares the
 total planned reservation and new record count with the proposed enrollment
 limits. A pristine store can be observed without initialization. The stage
 operation still enforces its limits under the artifact lock.
+Controllers, builders and targets are expected to run the same version. The
+probes import this version's module names from the installed runtime and have no
+fallbacks for older ones. Because the target probe runs before setup uploads the
+new runtime, a target on another version gets a warning in place of the logical
+check, and setup continues. A builder on another version gets the same warning.
 Physical admission probes target and builder roots (including installed custom
 roots), deployment parents and temporary mounts, aggregating concurrent allocation
 by device with byte/inode reserves. Target admission counts every new staged

@@ -54,8 +54,9 @@ from lib.workspace import get_workspace_dir
 MAX_RETAINED_ATTEMPTS = 32
 MAX_PREPARED_BYTES = 32 * 1024**2
 
-# Run against the installed ledger even when the interrupted setup used an
-# earlier runtime. Only root setup access can extend a still-desired lease.
+# Run against the target's installed ledger. Setup has already updated it to
+# this version, except when a delivery is retried from a newer controller.
+# Only root setup access can extend a still-desired lease.
 RENEW_STAGE_RESERVATIONS = _TARGET_RUNTIME + r'''
 
 def renew():
@@ -103,7 +104,9 @@ def renew():
 
 try:
     renew()
-except (OSError, ValueError, RuntimeError, ImportError, KeyError, TypeError):
+except ImportError:
+    sys.exit(os.EX_UNAVAILABLE)
+except (OSError, ValueError, RuntimeError, KeyError, TypeError):
     sys.exit(os.EX_TEMPFAIL)
 '''
 
@@ -116,8 +119,11 @@ def _renew_staging_reservations(endpoint: SSHEndpoint, entries: list[dict[str, A
         command = build_ssh_command(endpoint.host, "root", remote_command=shlex.join(arguments))
         try:
             subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, timeout=60, check=True)
-        except (OSError, subprocess.SubprocessError):
-            raise ValueError("Could not confirm renewal of the original target reservations.") from None
+        except (OSError, subprocess.SubprocessError) as error:
+            message = "Could not confirm renewal of the original target reservations."
+            if isinstance(error, subprocess.CalledProcessError) and error.returncode == os.EX_UNAVAILABLE:
+                message += " The target runs a different Basaltwater version. Retry with the version that started this setup."
+            raise ValueError(message) from None
 
 
 def _prepare_sources(specs: list[list[str]], destination: str) -> list[Any]:
