@@ -90,6 +90,23 @@ class SkillSearchTest(unittest.TestCase):
         self.assertIn("godot", result["items"][0]["missing_terms"])
         self.assertNotIn("windows", result["items"][0]["missing_terms"])
 
+    def test_everyday_questions_find_guides_that_use_other_words(self):
+        for query, scope, expected in (
+            ("How do I run the tests?", "all", "contributing/checks.md"),
+            ("add a new CLI command", "all", "contributing/common-changes.md"),
+            ("My disk is full", "all", "references/diagnostics.md"),
+            ("upgrading the codex CLI", "skills", "agent-operations/references/readiness.md"),
+            ("commit and push", "all", "references/publishing.md"),
+            ("clean up old docker images", "skills", "references/containers.md"),
+        ):
+            with self.subTest(query=query):
+                items = self.query("--scope", scope, "--limit", "3", query)["items"]
+                self.assertTrue(any(Path(item["path"]).as_posix().endswith(expected) for item in items), items)
+        # Report the words in the question, not their stems or related terms.
+        hit = self.query("upgrading absentkeywords")["items"][0]
+        self.assertIn("absentkeywords", hit["missing_terms"])
+        self.assertTrue(set(hit["missing_terms"]) <= {"upgrading", "absentkeywords"})
+
     def test_path_narrows_the_checkout_scope_from_another_working_directory(self):
         for prefix in ("docs/workstations/", r".\docs\workstations"):
             with self.subTest(prefix=prefix):

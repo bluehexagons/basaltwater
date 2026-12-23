@@ -83,7 +83,9 @@ make artifact-check
   installation. Check the skill description with `--list`, the guide names
   with `--list --skill NAME` and the first section returned for a realistic
   question. Try a path filter and include an unrelated question or mistyped
-  flag as a control. The [manual Windows workflow](../../.github/workflows/windows-manual.yml)
+  flag as a control. When a common question misses its guide, first use the
+  reader's words in that guide's heading or opening sentence. Extend the
+  synonyms in the search script only for words that mean the same in every guide. The [manual Windows workflow](../../.github/workflows/windows-manual.yml)
   also runs search against a disposable native catalog delivered by the installer.
 - Contract tests parse fenced bash, sh and fish examples for `basaltw` and
   `basaltwater-web` without executing operations. They also parse inline Linux

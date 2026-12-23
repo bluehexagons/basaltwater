@@ -1,5 +1,8 @@
 # Storage cleanup reviews
 
+When a disk is full or close to it, run `basaltw agent doctor --capability host --json`
+first. Compare home with root and measure before removing anything.
+
 Start a one-time inspection in **Agents → Agent tools → Review disk cleanup**
 or use a fresh **Review storage cleanup** template. Saved prompts stay unchanged.
 

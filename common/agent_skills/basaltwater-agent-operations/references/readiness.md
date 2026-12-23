@@ -36,7 +36,7 @@ basaltw agent doctor --capability development --tool codex --json
 
 ## Update terminal agents
 
-Preview first. Apply only on request as the installation owner.
+Preview a CLI upgrade first. Apply only on request as the installation owner.
 
 ```bash
 basaltw agent update --tool codex --dry-run

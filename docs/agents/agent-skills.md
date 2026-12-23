@@ -14,11 +14,14 @@ missing skill or disambiguate overlapping descriptions.
 
 For a known task follow the skill's links. If the owner is unclear, the
 [docs skill](../../common/agent_skills/basaltwater-docs/SKILL.md) ranks matching
-sections by keyword coverage, rarity, headings and terms appearing together
-on a line. Use a few specific terms.
+sections by keyword coverage, rarity, headings, file names and terms appearing
+together on a line. Long sections rank lower when they only mention a term
+in passing. Ask in ordinary words. Word forms match each other and common
+synonyms such as “disk” and “storage” add a weaker match.
 Open the returned path at the given lines and check the owning skill for
 prerequisites. Each hit's `partial` and `missing_terms` show whether its section,
-heading ancestry and path cover the query's normalized terms. A focused partial
+heading ancestry and path contain the words you asked for. A hit through a
+synonym still lists your word as missing. A focused partial
 hit can rank above a broad match. Shorten the query or narrow by path when
 results span platforms. Flags like `--installation-context` must occur exactly,
 including case. Put them after `--`.

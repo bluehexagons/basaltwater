@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
+from functools import lru_cache
 from hashlib import sha256
 import json
 import math
@@ -15,9 +16,19 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT.name == "agent_skills" and ROOT.parent.name == "common"
-FILLER = set(("a actually an are can could do does for from get how i in inside is my of on or please see "
-              "should the to use using what where which why will with would").split())
+FILLER = set(("a actually an and any are can could do does for from get how i in inside is it me my need new not "
+              "of old on only or please see should some that the this to use using want what when where which why "
+              "will with would").split())
+# Everyday words and the terms these guides use. A related word counts for less than the word itself.
+RELATED = [set(group.split()) for group in (
+    "disk storage space", "full space headroom", "upgrade update refresh", "clean cleanup prune remove delete",
+    "screenshot capture image", "save keep retain capture", "output log", "login auth credential",
+    "docker podman container", "slow pressure performance", "phone mobile device", "sudo privilege root",
+    "key secret credential token", "deploy release publish", "undo rollback restore recover", "resume continue catch",
+    "parallel subagent worker", "error fail failure", "server service", "site website page", "ci check workflow",
+    "schedule recur timer", "note memory", "package software tool", "css style theme", "certificate trust ca tls")]
 WORDS = re.compile(r"[^\W_]+")
+LOGIN = re.compile(r"\b(?:log|sign)(?:ged|ging)?[ -]in\b")
 FLAG = re.compile(r"(?<![\w-])--?[a-zA-Z0-9][\w-]*")
 HEADING = re.compile(r"^ {0,3}(#{1,6})\s+(.+)")
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
@@ -153,10 +164,32 @@ def sections(text: str):
         yield start + 1, len(lines), list(headings.values()), lines[start:]
 
 
-def words(text: str, *, skip_filler: bool = False) -> set[str]:
-    return {word[:-1] if len(word) >= 4 and word.endswith("s")
-            and not word.endswith(("ss", "us", "os")) and word != "windows" else word
-            for word in WORDS.findall(text.casefold()) if not skip_filler or word not in FILLER}
+@lru_cache(maxsize=None)
+def stem(word: str) -> str:
+    """Join plain word forms, such as schedule, schedules, scheduled and scheduling."""
+    if len(word) < 4 or word == "windows":
+        return word
+    if word.endswith("ies") and len(word) > 4:
+        word = word[:-3] + "y"
+    elif word.endswith("s") and not word.endswith(("ss", "us", "os", "is")):
+        word = word[:-1]
+    for suffix in ("ing", "ed"):
+        if word.endswith(suffix) and len(word) - len(suffix) >= 4:
+            word = word[:-len(suffix)]
+            if word[-1] == word[-2] and word[-1] not in "ls":
+                word = word[:-1]
+            break
+    return word[:-1] if len(word) >= 5 and word.endswith("e") else word
+
+
+def words(text: str, *, skip_filler: bool = False) -> dict[str, str]:
+    """Map each stem to the word that produced it."""
+    text = LOGIN.sub("login", text.casefold())
+    return {stem(word): word for word in WORDS.findall(text) if not skip_filler or word not in FILLER}
+
+
+def related(term: str) -> set[str]:
+    return {stem(word) for group in RELATED if term in map(stem, group) for word in group} - {term}
 
 
 def excerpt(line: str, terms: set[str], phrase: str) -> str:
@@ -191,55 +224,71 @@ def catalog(sources, skill, *, include_guides: bool):
                    line=1, end_line=len(text.splitlines()), excerpt=summary[:180])
 
 
-def rank(documents, terms: set[str], phrase: str, flags: set[str]) -> list[dict]:
-    """Weight rare terms, with extra credit for headings and nearby matches."""
+def rank(documents, terms: dict[str, str], phrase: str, flags: set[str]) -> list[dict]:
+    """Weight rare terms, with extra credit for headings, nearby matches and focused sections."""
+    # Exact flags are looked up literally, so related words would only add noise.
+    variants = {term: {term: 1.0} | ({} if flags else dict.fromkeys(related(term), 0.5)) for term in terms}
+    wanted = {word for options in variants.values() for word in options}
     candidates = []
     frequency = Counter()
-    count = 0
+    count = length = 0
     for path, text in documents:
-        labels = terms & words(path.relative_to(ROOT if path.is_relative_to(ROOT) else ROOT.parents[1]).as_posix())
+        relative = path.relative_to(ROOT if path.is_relative_to(ROOT) else ROOT.parents[1])
+        labels = wanted & words(relative.as_posix()).keys()
+        name = wanted & words(relative.stem).keys()
         for first, last, titles, lines in sections(text):
             # Keep example queries in the usage guide from answering themselves.
             lines = ["" if "scripts/search.py" in line and "python" in line else line for line in lines]
             if not any(line.strip() and not HEADING.match(line) for line in lines):
                 continue
-            count += 1
             content = "\n".join(lines)
+            count += 1
+            length += len(content)
             if flags and not flags.issubset(FLAG.findall(content)):
                 continue
+            size = len(content)
             content = content.casefold()
-            if not any(term in content for term in terms):
+            if not any(term in content for term in wanted):
                 continue
-            body = terms & words(content)
+            body = wanted & words(content).keys()
             if not body:
                 continue
-            title = terms & words(titles[-1]) if titles else set()
-            context = labels | (terms & words(" ".join(titles[:-1])))
+            title = wanted & words(titles[-1]).keys() if titles else set()
+            context = labels | (wanted & words(" ".join(titles[:-1])).keys())
             frequency.update(body | context)
-            candidates.append((path, first, last, titles, lines, body, title, context))
-    weights = {term: math.log((count + 1) / (frequency[term] + 1)) + 1 for term in terms}
+            candidates.append((path, relative, first, last, titles, lines, size, body, title, name, context))
+    weights = {term: math.log((count + 1) / (frequency[term] + 1)) + 1 for term in wanted}
 
     def score(found):
-        return sum(weights[t] for t in sorted(found))
+        return sum(max((weights[word] * share for word, share in options.items() if word in found), default=0.0)
+                   for options in variants.values())
 
     # A section spanning many topics can cover more terms than a focused guide.
     # Rank both so the focused guide remains visible, and report omitted terms.
     hits = []
-    for path, first, last, titles, lines, body, title, context in candidates:
+    for path, relative, first, last, titles, lines, size, body, title, name, context in candidates:
         line = max(lines, key=lambda s: (len(flags.intersection(FLAG.findall(s))) if flags else 0,
-                                         phrase in s.casefold(), score(terms & words(s))))
-        nearby = score(terms & words(line))
+                                         phrase in s.casefold(), score(words(s))))
         title_score = score(title)
-        if title == terms and words(titles[-1], skip_filler=not flags) == terms:
+        if titles and title >= terms.keys() and words(titles[-1], skip_filler=not flags).keys() == terms.keys():
             title_score *= 1.5
-        relevance = score(body) + 1.1 * title_score + 0.4 * score(context - body) + 1.2 * nearby
-        missing = sorted(terms - (body | context))
-        priority = (phrase in line.casefold(), relevance, -len(missing))
+        # Long sections mention many words in passing. Very short ones earn no extra credit.
+        focus = 1 / (0.4 + 0.6 * math.sqrt(max(0.5, size * count / length)))
+        relevance = (score(body) * focus + 1.1 * title_score + 0.8 * score(name - title) + 0.4 * score(context - body)
+                     + score(words(line)))
+        exact = phrase in line.casefold()
+        if exact:
+            relevance += 0.5 * score(terms)
+        if relative.parts[:2] == ("docs", "plans"):
+            relevance *= 0.8  # Unfinished work, not current procedure.
+        missing = sorted(terms[term] for term in terms.keys() - (body | context))
+        # A flag or file name is a lookup. Words in a task can sit together by chance.
+        priority = (exact and (bool(flags) or " " not in phrase), relevance, -len(missing))
         entrypoint = None
         if path.is_relative_to(ROOT):
             entrypoint = str(ROOT / path.relative_to(ROOT).parts[0] / "SKILL.md")
         item = dict(path=str(path), line=first, end_line=last, match_line=first + lines.index(line),
-                    entrypoint=entrypoint, heading=" / ".join(titles)[:180], excerpt=excerpt(line, terms, phrase),
+                    entrypoint=entrypoint, heading=" / ".join(titles)[:180], excerpt=excerpt(line, wanted, phrase),
                     partial=bool(missing), missing_terms=missing)
         hits.append((priority, item))
     hits.sort(key=lambda hit: (tuple(-n for n in hit[0]), hit[1]["path"], hit[1]["line"]))

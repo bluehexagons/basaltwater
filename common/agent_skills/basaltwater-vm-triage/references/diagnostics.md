@@ -24,7 +24,7 @@ Check memory, swap, agent storage, timers and pending reboot warnings independen
 
 ## Space and storage
 
-Check root and home independently. Rank [storage candidates](storage-cleanup.md)
+When a disk is full or low on space, check root and home independently. Rank [storage candidates](storage-cleanup.md)
 by measured size, active use, retention and rebuild cost. Partial results
 are lower bounds. Allocated bytes can exceed reclaimable space.
 

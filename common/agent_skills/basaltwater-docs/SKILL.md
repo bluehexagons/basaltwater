@@ -21,10 +21,10 @@ python3 <skill-directory>/scripts/search.py "KEYWORDS" --skill NAME --json
 ```
 
 Browse task descriptions with `--list`, then one skill's guides with
-`--list --skill NAME`. Search with distinctive words or exact flags after
+`--list --skill NAME`. Search with a short question or exact flags after
 `--`. Use `--path FILE_OR_DIRECTORY` to focus on a catalog-relative path,
 or a checkout-relative path with the source script. Check `missing_terms`
-on partial hits. Read the best matching section and its owning skill for
+on partial hits. A synonym may have matched. Read the best matching section and its owning skill for
 prerequisites and authority. Check the live command help on the intended host.
 If Python is absent, open the relevant managed entrypoint and follow its links.
 
