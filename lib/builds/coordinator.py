@@ -365,22 +365,22 @@ def relocated_worker_upgrade(root: Path = Path("/")):
         yield
         return
     print("  Stopping idle build services for runtime upgrade: " + ", ".join(active), flush=True)
-    run(["systemctl", "stop", *active], timeout=120)
-    for service in active:
-        after = _service_systemd_state(
-            service,
-            detailed=True,
-            query_error=f"Could not confirm {service} stopped before runtime upgrade; source unchanged",
-            invalid_error=f"Could not confirm {service} stopped before runtime upgrade; source unchanged",
-        )
-        if after["ActiveState"] not in _STOPPED_STATES or after.get("MainPID") not in {"0", ""}:
-            raise RuntimeError(f"Could not confirm {service} stopped before runtime upgrade; source unchanged")
     try:
+        run(["systemctl", "stop", *active], timeout=120)
+        for service in active:
+            after = _service_systemd_state(
+                service,
+                detailed=True,
+                query_error=f"Could not confirm {service} stopped before runtime upgrade; source unchanged",
+                invalid_error=f"Could not confirm {service} stopped before runtime upgrade; source unchanged",
+            )
+            if after["ActiveState"] not in _STOPPED_STATES or after.get("MainPID") not in {"0", ""}:
+                raise RuntimeError(f"Could not confirm {service} stopped before runtime upgrade; source unchanged")
         yield
     except BaseException:
-        # If activation rolled back (or failed after replacement while the tree
-        # is still intact), restore stopped services under the retained drain so
-        # a retried non-builder setup does not leave them silently inactive.
+        # A partial stop, or an activation that failed with the tree intact,
+        # must not leave services inactive: a retry records only active ones.
+        # Restored workers stay idle under the retained drain.
         if (root / _BUILD_HOST_ENTRYPOINT).is_file():
             try:
                 run(["systemctl", "start", *active], check=False, timeout=120)

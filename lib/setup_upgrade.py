@@ -118,6 +118,24 @@ def repair_syncthing_state_access(root: Path) -> None:
     )
 
 
+def _restart_relocated_web_panel(root: Path) -> None:
+    """Reload a running panel whose later imports name modules that have moved.
+
+    Partial setup replaces the runtime without running the panel step. Activation
+    already succeeded, so a failed restart only warns.
+    """
+    from lib.remote_utils import run
+
+    unit = "basaltwater-web-panel.service"
+    if not os.path.lexists(root / "etc/systemd/system" / unit):
+        return
+    try:
+        run(["systemctl", "try-restart", unit], timeout=120)
+    except (OSError, RuntimeError):
+        print(f"  Warning: could not restart {unit} on the new runtime; "
+              f"run `sudo systemctl restart {unit}`", flush=True)
+
+
 def prepare_target_runtime(source: str, username: str, *, bootstrap_build_target: bool = False,
                            upgrade_github_runner: bool = False,
                            upgrade_build_host: bool = False) -> None:
@@ -174,8 +192,14 @@ def prepare_target_runtime(source: str, username: str, *, bootstrap_build_target
         with (maintenance(release_drain=False) if builder else nullcontext()), \
              (target_lease(installer=True) if enrolled else nullcontext()), \
              (relocated_worker_upgrade(root) if builder else nullcontext()):
+            # The agent modules were the last to move into packages. A managed
+            # checkout keeps its own source, so compare both sides of activation.
+            old_module = runtime / "lib/agent_inbox.py"
+            old_layout = old_module.is_file()
             setup_common._activate_local_runtime(source)
             repair_syncthing_state_access(root)
+            if old_layout and not old_module.is_file():
+                _restart_relocated_web_panel(root)
 
 
 def main() -> int:

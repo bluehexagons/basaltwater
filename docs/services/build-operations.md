@@ -273,7 +273,8 @@ Rerun your normal builder setup, `patch`, or `refresh` to upgrade a managed
 build host. Coordinated workers (including installations from before the
 `lib.builds` package move) drain through shared host capacity; when upgrading
 across that package move, setup stops idle pre-move build services under the
-maintenance drain and starts them on the new runtime. For an older worker that
+maintenance drain and starts them on the new runtime. If they cannot all be
+stopped, setup starts them again and leaves the source unchanged. For an older worker that
 predates shared build capacity, builder setup and `refresh` verify the managed
 unit and job ledger, wait up to 60 seconds for active builds to finish, and
 stop the idle worker under its job lock before replacing source. If a build is

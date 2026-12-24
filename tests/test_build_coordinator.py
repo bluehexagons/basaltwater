@@ -402,6 +402,29 @@ class LegacyWorkerGuardTests(unittest.TestCase):
             ["systemctl", "start", "basaltwater-build-host.service", "basaltwater-build-webhook-admission.service"],
         ])
 
+        # A failed or unconfirmed stop never replaces source and restores every service.
+        for failure in ("command", "unconfirmed"):
+            with self.subTest(failure=failure):
+                events.clear()
+
+                def failed_stop(command, **kwargs):
+                    if command[1] != "stop":
+                        return systemctl(command, **kwargs)
+                    events.append(command)
+                    states["basaltwater-build-host.service"].update(ActiveState="inactive", MainPID="0")
+                    if failure == "command":
+                        raise RuntimeError("stop failed")
+                    return subprocess.CompletedProcess(command, 0, "", "")
+
+                self.query.side_effect = failed_stop
+                with patch("sys.stdout", new_callable=io.StringIO), \
+                     self.assertRaisesRegex(RuntimeError, "stop failed|Could not confirm"):
+                    with coordinator.relocated_worker_upgrade(self.root):
+                        self.fail("runtime replaced after a failed stop")
+                self.assertEqual([event[1] for event in events], ["stop", "start"])
+                self.assertEqual(states["basaltwater-build-host.service"]["ActiveState"], "active")
+        self.query.side_effect = systemctl
+
         # If activation failed without a remaining entrypoint, do not restart broken services.
         events.clear()
         with patch("sys.stdout", new_callable=io.StringIO), self.assertRaisesRegex(OSError, "recovery incomplete"):

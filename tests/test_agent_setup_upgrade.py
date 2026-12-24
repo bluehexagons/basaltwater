@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from contextlib import contextmanager
 import fcntl
+import io
 import os
 from pathlib import Path
 import stat
@@ -139,6 +140,38 @@ class SetupUpgradeTests(unittest.TestCase):
              patch.object(setup_upgrade, "repair_syncthing_state_access", side_effect=lambda _: events.append("repair")):
             setup_upgrade.prepare_target_runtime(str(self.source), "agent")
         self.assertEqual(events, ["drain", "stop-worker", "activate", "repair", "start-worker", "retained"])
+
+    def test_module_move_restarts_only_a_managed_web_panel(self):
+        old_module = self.runtime / "lib/agent_inbox.py"
+        old_module.parent.mkdir(parents=True)
+        unit = self.root / "etc/systemd/system/basaltwater-web-panel.service"
+        unit.parent.mkdir(parents=True)
+
+        def activate(_source):
+            old_module.unlink(missing_ok=True)
+
+        restart = ["systemctl", "try-restart", unit.name]
+        cases = (
+            ("no panel", True, False, activate, None, []),
+            ("current layout", False, True, activate, None, []),
+            ("source kept", True, True, lambda _: None, None, []),
+            ("moved", True, True, activate, None, [restart]),
+            ("restart failed", True, True, activate, RuntimeError("failed"), [restart]),
+        )
+        for name, old_layout, panel, activation, error, expected in cases:
+            with self.subTest(name), \
+                 patch.object(setup_common, "_activate_local_runtime", side_effect=activation), \
+                 patch("lib.remote_utils.run", side_effect=error) as run, \
+                 patch("sys.stdout", new_callable=io.StringIO) as output:
+                old_module.unlink(missing_ok=True)
+                unit.unlink(missing_ok=True)
+                if old_layout:
+                    old_module.touch()
+                if panel:
+                    unit.touch()
+                setup_upgrade.prepare_target_runtime(str(self.source), "agent")
+                self.assertEqual([call.args[0] for call in run.call_args_list], expected)
+                self.assertEqual("could not restart" in output.getvalue(), error is not None)
 
     def test_retired_runtime_or_state_is_untouched(self):
         for relative in ("opt/infra_tools", "opt/infra-tools", "var/lib/infra_tools", "var/lib/infra-tools"):
