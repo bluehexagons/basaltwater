@@ -354,7 +354,7 @@ def _render_audit_section(reading: status_model.Reading, summary: dict[str, Any]
     if status == "not_applicable":
         return (f'<section aria-labelledby="audit-heading">{heading}'
                 '<p class="endpoint">Not applicable on this machine. Basaltwater configures kernel auditing '
-                'on VMs and hardware.</p></section>')
+                'on standard Debian VMs and hardware.</p></section>')
     if events:
         rows = []
         for event in events:

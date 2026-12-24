@@ -148,7 +148,8 @@ def _audit_health() -> tuple[str, list[str]]:
             "unavailable",
             ["auditctl is unavailable, so kernel audit coverage cannot be verified."],
         )
-    status_result = _run_bounded([auditctl, "-s"], timeout=10)
+    audit_env = {**os.environ, "LC_ALL": "C"}
+    status_result = _run_bounded([auditctl, "-s"], timeout=10, env=audit_env)
     if status_result is None or status_result[0] != 0:
         return (
             "unavailable",
@@ -168,7 +169,7 @@ def _audit_health() -> tuple[str, list[str]]:
     if daemon_pid <= 0:
         return "unavailable", ["auditd is not running."]
 
-    rules_result = _run_bounded([auditctl, "-l"], timeout=10)
+    rules_result = _run_bounded([auditctl, "-l"], timeout=10, env=audit_env)
     if rules_result is None or rules_result[0] != 0:
         return "degraded", ["The loaded audit rules could not be verified."]
     loaded_keys = set(

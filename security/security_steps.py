@@ -1447,6 +1447,18 @@ def _audit_rules_match(managed_rules: str, current_rules: str) -> bool:
     return True
 
 
+def _audit_tool_env() -> dict[str, str]:
+    """Ensure packaged audit tools in sbin are reachable during setup."""
+    env = os.environ.copy()
+    entries = [part for part in env.get("PATH", "").split(os.pathsep) if part]
+    for directory in ("/usr/sbin", "/sbin", "/usr/bin", "/bin"):
+        if directory not in entries:
+            entries.append(directory)
+    env["PATH"] = os.pathsep.join(entries)
+    env["LC_ALL"] = "C"
+    return env
+
+
 def configure_auditd(config: SetupConfig) -> None:
     if is_dry_run():
         print("  [DRY-RUN] Would configure auditd rules")
@@ -1458,12 +1470,13 @@ def configure_auditd(config: SetupConfig) -> None:
 
     os.environ["DEBIAN_FRONTEND"] = "noninteractive"
     run(f"{_APT_GET} install -y -qq auditd audispd-plugins")
-    ausearch_check = run("ausearch --version", capture_output=True, check=False)
+    audit_env = _audit_tool_env()
+    ausearch_check = run("ausearch --version", capture_output=True, check=False, env=audit_env)
     if ausearch_check.returncode != 0:
         # Repair a damaged package installation where dpkg still lists auditd
         # installed even though ausearch is missing or unusable.
         run(f"{_APT_GET} install -y -qq --reinstall auditd")
-        ausearch_check = run("ausearch --version", capture_output=True, check=False)
+        ausearch_check = run("ausearch --version", capture_output=True, check=False, env=audit_env)
         if ausearch_check.returncode != 0:
             raise RuntimeError("auditd is required on this host but ausearch is unavailable")
 
@@ -1531,17 +1544,17 @@ def configure_auditd(config: SetupConfig) -> None:
     service_result = run("systemctl start auditd", check=False)
     if service_result.returncode != 0:
         raise RuntimeError("auditd is required on this host but its service did not start")
-    load_result = run("augenrules --load", check=False)
+    load_result = run("augenrules --load", check=False, env=audit_env)
     if load_result.returncode != 0:
         raise RuntimeError("auditd is required on this host but its rules did not load")
-    status = run("auditctl -s", capture_output=True, check=False)
+    status = run("auditctl -s", capture_output=True, check=False, env=audit_env)
     enabled = re.search(r"^enabled\s+([012])\s*$", status.stdout or "", re.MULTILINE)
     if status.returncode != 0 or enabled is None:
         raise RuntimeError("Could not verify the kernel audit enable mode")
     if enabled.group(1) == "0":
         print("  ⚠ Kernel auditing is disabled by host policy. Managed rules are staged for auditd.")
         return
-    listed = run("auditctl -l", capture_output=True, check=False)
+    listed = run("auditctl -l", capture_output=True, check=False, env=audit_env)
     if listed.returncode != 0:
         raise RuntimeError("Could not verify the kernel audit rules")
     if not _audit_rules_match(audit_rules, listed.stdout or ""):

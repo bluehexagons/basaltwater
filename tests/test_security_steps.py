@@ -723,13 +723,22 @@ class TestConfigureAuditd(unittest.TestCase):
                 return SimpleNamespace(returncode=0, stdout="")
 
             mock_run.side_effect = repaired
-            with patch("security.security_steps._AUDIT_RULES_FILE", rules_file):
+            with (
+                patch.dict(os.environ, {"PATH": "/usr/bin:/bin"}, clear=False),
+                patch("security.security_steps._AUDIT_RULES_FILE", rules_file),
+            ):
                 configure_auditd(config)
             commands = [call.args[0] for call in mock_run.call_args_list]
             self.assertIn(
                 "apt-get -o DPkg::Lock::Timeout=300 install -y -qq --reinstall auditd",
                 commands,
             )
+            for call in mock_run.call_args_list:
+                if call.args[0] in {"ausearch --version", "augenrules --load", "auditctl -s", "auditctl -l"}:
+                    path_entries = call.kwargs["env"]["PATH"].split(os.pathsep)
+                    self.assertIn("/usr/sbin", path_entries)
+                    self.assertIn("/sbin", path_entries)
+                    self.assertEqual(call.kwargs["env"]["LC_ALL"], "C")
 
             mock_run.reset_mock()
             mock_run.side_effect = lambda command, **_kwargs: SimpleNamespace(
