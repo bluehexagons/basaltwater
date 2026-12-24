@@ -15,7 +15,12 @@ from pathlib import Path
 from urllib.parse import quote
 
 from common.build_ssh_admission import (
-    admission_content, build_host_recovery_groups, managed_transport_groups, ssh_admission_lock,
+    SSH_ADMISSION_LOCK_DIR,
+    admission_content,
+    build_host_recovery_groups,
+    cleanup_legacy_ssh_admission_lock,
+    managed_transport_groups,
+    ssh_admission_lock,
 )
 from lib.atomic_io import write_text_atomic
 from lib.audit_rules import audit_permission_syscalls
@@ -48,6 +53,7 @@ from lib.validators import validate_ip_address, validate_username
 _JOURNAL_CONF_DIR = "/etc/systemd/journald.conf.d"
 _JOURNAL_CONF_FILE = f"{_JOURNAL_CONF_DIR}/basaltwater.conf"
 _SSHD_DROPIN_DIR = "/etc/ssh/sshd_config.d"
+_SSH_ADMISSION_LOCK_DIR = SSH_ADMISSION_LOCK_DIR
 _SSHD_CONFIG = "/etc/ssh/sshd_config"
 _SSHD_DROPIN_FILE = f"{_SSHD_DROPIN_DIR}/00-basaltwater-hardening.conf"
 _LEGACY_SSHD_DROPIN_FILE = f"{_SSHD_DROPIN_DIR}/99-basaltwater-hardening.conf"
@@ -931,7 +937,7 @@ def refresh_transport_ssh_admission(role: str, usernames: list[str]) -> None:
     admission_content(role, usernames)
     if read_protected(_SSHD_DROPIN_FILE, mode=0o600, maximum=1024 * 1024) is None:
         return
-    with ssh_admission_lock(os.path.dirname(_SSHD_DROPIN_FILE)):
+    with ssh_admission_lock(_SSH_ADMISSION_LOCK_DIR):
         _refresh_transport_ssh_admission_locked(role, usernames)
 
 
@@ -1146,7 +1152,7 @@ Match all
         )
         return
 
-    with ssh_admission_lock(os.path.dirname(_SSHD_DROPIN_FILE)):
+    with ssh_admission_lock(_SSH_ADMISSION_LOCK_DIR):
         _apply_ssh_hardening(config, sshd_path, hardening_content)
 
 
@@ -1206,6 +1212,7 @@ def _apply_ssh_hardening(config: SetupConfig, sshd_path: str, hardening_content:
             os.remove(_LEGACY_SSHD_DROPIN_FILE)
             legacy_removed = True
             _validate_ssh_config(sshd_path)
+        cleanup_legacy_ssh_admission_lock(os.path.dirname(_SSHD_DROPIN_FILE))
         _verify_ssh_policy(sshd_path, config, transport_groups)
         if can_manage_system_services(config.machine_type):
             activation_attempted = True

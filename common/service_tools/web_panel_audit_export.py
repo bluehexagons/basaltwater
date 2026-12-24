@@ -24,7 +24,12 @@ if SOURCE_ROOT not in sys.path:
 from common.web_panel_events import WEB_PANEL_AUDIT_SNAPSHOT
 from lib.atomic_io import _fsync_directory, write_json_atomic
 from lib.machine_state import can_manage_auditd
-from lib.security_activity import managed_setup_audit_windows
+from lib.security_activity import (
+    audit_record_has_unset_auid,
+    is_routine_kernel_module_autoload,
+    managed_maintenance_audit_windows,
+    managed_setup_audit_windows,
+)
 from lib.types import JSONDict
 from lib.validation import validate_filesystem_path
 
@@ -44,6 +49,7 @@ _MAX_EVENTS = 100
 _MAX_PRIVILEGED_EVENTS = 25
 _MAX_VALUES = 10
 _AUDIT_PATH = "/usr/sbin:/sbin:/usr/bin:/bin"
+_AUDIT_LINE_TYPE = re.compile(r"^(?:node=\S+\s+)?type=(\w+)\s")
 
 
 def _audit_tool(name: str) -> str | None:
@@ -258,17 +264,46 @@ def _parse_record(key: str, record: str) -> JSONDict | None:
         "severity": "warning" if key in _CRITICAL_KEYS else "info",
         "timestamp": timestamp.isoformat(timespec="seconds"),
     }
-    for output_name, field_name in (
-        ("paths", "name"),
-        ("operations", "syscall"),
-        ("executables", "exe"),
+    path_source = record
+    syscall_source = record
+    if key == "modules":
+        grouped: dict[str, list[str]] = {"PATH": [], "KERN_MODULE": [], "SYSCALL": []}
+        for line in record.splitlines():
+            match = _AUDIT_LINE_TYPE.match(line)
+            if match and match[1] in grouped:
+                grouped[match[1]].append(line)
+        path_source = "\n".join(grouped["PATH"])
+        syscall_source = "\n".join(grouped["SYSCALL"]) or record
+        module_names = _safe_values("\n".join(grouped["KERN_MODULE"]), "name")
+        if module_names:
+            event["module_names"] = module_names
+        outcomes_map = {"yes": "succeeded", "no": "failed"}
+        outcomes = [
+            outcomes_map[value]
+            for value in _safe_values(syscall_source, "success")
+            if value in outcomes_map
+        ]
+        if outcomes:
+            event["outcomes"] = outcomes
+        login_context = [
+            "No audit login identity" if value in {"unset", "4294967295", "-1"} else value
+            for value in _safe_values(syscall_source, "auid")
+        ]
+        if login_context:
+            event["login_context"] = login_context
+    for output_name, source, field_name in (
+        ("paths", path_source, "name"),
+        ("operations", syscall_source, "syscall"),
+        ("executables", syscall_source, "exe"),
     ):
-        values = _safe_values(record, field_name)
+        values = _safe_values(source, field_name)
+        if output_name == "paths":
+            values = [value for value in values if value != "(null)"]
         if values:
             event[output_name] = values
     actors: list[str] = []
     for field_name in ("acct", "auid", "uid"):
-        for value in _safe_values(record, field_name):
+        for value in _safe_values(syscall_source, field_name):
             if value not in actors:
                 actors.append(value)
             if len(actors) >= _MAX_VALUES:
@@ -289,6 +324,8 @@ def collect_audit_snapshot(*, now: datetime | None = None) -> dict[str, Any]:
         "issues": [],
         "events": [],
         "suppressed_setup_events": 0,
+        "suppressed_maintenance_events": 0,
+        "suppressed_routine_module_events": 0,
     }
     if not _audit_applicable():
         snapshot["status"] = "not_applicable"
@@ -310,7 +347,10 @@ def collect_audit_snapshot(*, now: datetime | None = None) -> dict[str, Any]:
     local_generated = _local_naive(generated)
     since = local_generated - timedelta(hours=24)
     setup_windows = managed_setup_audit_windows(since, local_generated)
+    maintenance_windows = managed_maintenance_audit_windows(since, local_generated)
     suppressed_setup_events = 0
+    suppressed_maintenance_events = 0
+    suppressed_routine_module_events = 0
     events: list[JSONDict] = []
     query_env = {**os.environ, "LC_ALL": "C"}
     for key in _AUDIT_KEYS:
@@ -359,6 +399,16 @@ def collect_audit_snapshot(*, now: datetime | None = None) -> dict[str, Any]:
             if _timestamp_in_window(timestamp, setup_windows):
                 suppressed_setup_events += 1
                 continue
+            if (
+                maintenance_windows
+                and audit_record_has_unset_auid(record)
+                and _timestamp_in_window(timestamp, maintenance_windows)
+            ):
+                suppressed_maintenance_events += 1
+                continue
+            if key == "modules" and is_routine_kernel_module_autoload(record):
+                suppressed_routine_module_events += 1
+                continue
             event = _parse_record(key, record)
             if event is not None:
                 events.append(event)
@@ -374,6 +424,8 @@ def collect_audit_snapshot(*, now: datetime | None = None) -> dict[str, Any]:
     )
     snapshot["events"] = retained_events[:_MAX_EVENTS]
     snapshot["suppressed_setup_events"] = suppressed_setup_events
+    snapshot["suppressed_maintenance_events"] = suppressed_maintenance_events
+    snapshot["suppressed_routine_module_events"] = suppressed_routine_module_events
     return snapshot
 
 

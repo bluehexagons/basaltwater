@@ -124,17 +124,21 @@ class TestAutoUpdateApt(unittest.TestCase):
     def test_successful_update(self, _configs, _update, _upgrade):
         events = []
         _upgrade.side_effect = lambda: (events.append("upgrade") or True, "")
-        with patch.object(auto_update_apt, "refresh_cloudflared_service", side_effect=lambda: events.append("restart") or True), \
+        with patch.object(auto_update_apt, "managed_maintenance_activity") as activity, \
+                patch.object(auto_update_apt, "refresh_cloudflared_service", side_effect=lambda: events.append("restart") or True), \
                 self.assertLogs(auto_update_apt.logger, level="INFO") as logs:
+            activity.return_value.__enter__.side_effect = lambda: events.append("window_start")
+            activity.return_value.__exit__.side_effect = lambda *_args: events.append("window_end") or False
             result = auto_update_apt.main()
         self.assertEqual(result, 0)
+        activity.assert_called_once_with("apt_update")
         _update.assert_called_once()
         _upgrade.assert_called_once()
         joined = "\n".join(logs.output)
         self.assertIn("Starting APT package update", joined)
         self.assertIn("APT package update completed successfully", joined)
         self.assertIn("Restarted cloudflared", joined)
-        self.assertEqual(events, ["upgrade", "restart"])
+        self.assertEqual(events, ["window_start", "upgrade", "restart", "window_end"])
 
     @patch("common.service_tools.auto_update_apt.send_notification_safe")
     @patch("common.service_tools.auto_update_apt.refresh_cloudflared_service", side_effect=RuntimeError("cloudflared restart failed"))

@@ -101,6 +101,80 @@ class TestSecurityActivity(unittest.TestCase):
             (datetime(2026, 10, 4, 16), datetime(2026, 10, 4, 16, 10, 1)),
         ])
 
+    def test_managed_maintenance_activity_records_bounded_apt_window(self) -> None:
+        now = datetime.now()
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+            security_activity,
+            "MAINTENANCE_ACTIVITY_FILE",
+            os.path.join(directory, "maintenance.json"),
+        ):
+            with security_activity.managed_maintenance_activity("apt_update", operation_id="apt-1"):
+                active = security_activity.managed_maintenance_audit_windows(
+                    now - timedelta(minutes=15), datetime.now()
+                )
+            finished = security_activity.managed_maintenance_audit_windows(
+                now - timedelta(minutes=15), datetime.now()
+            )
+            self.assertEqual(len(active), 1)
+            self.assertEqual(len(finished), 1)
+            self.assertLessEqual(finished[0][0], finished[0][1])
+
+    def test_audit_record_has_unset_auid_fails_closed(self) -> None:
+        self.assertTrue(security_activity.audit_record_has_unset_auid(
+            'type=SYSCALL msg=audit(12/24/26 06:29:53.100:1): syscall=openat auid=unset uid=root exe="/usr/bin/dpkg"\n'
+        ))
+        self.assertTrue(security_activity.audit_record_has_unset_auid(
+            'type=SYSCALL msg=audit(12/24/26 06:29:53.100:1): syscall=openat auid=4294967295 uid=0 exe="/usr/bin/dpkg"\n'
+        ))
+        self.assertFalse(security_activity.audit_record_has_unset_auid(
+            'type=SYSCALL msg=audit(12/24/26 06:29:53.100:1): syscall=openat auid=1000 uid=root exe="/usr/bin/visudo"\n'
+        ))
+        self.assertFalse(security_activity.audit_record_has_unset_auid(
+            'type=PATH msg=audit(12/24/26 06:29:53.100:1): name="/etc/sudoers"\n'
+        ))
+
+    def test_routine_kernel_module_autoload_distinguishes_benign_from_suspicious(self) -> None:
+        for module in ("loop", "inet_diag", "tcp_diag", "nft_limit", "xt_recent", "nf_log_syslog", "xt_LOG"):
+            record = (
+                f'type=KERN_MODULE msg=audit(1766400000.100:1): name="{module}"\n'
+                'type=SYSCALL msg=audit(1766400000.100:1): syscall=finit_module '
+                'success=yes auid=unset uid=root exe="/usr/bin/kmod"\n'
+            )
+            with self.subTest(routine=module):
+                self.assertTrue(security_activity.is_routine_kernel_module_autoload(record))
+
+        suspicious_cases = (
+            # Interactive user load of an otherwise routine module
+            'type=KERN_MODULE msg=audit(1766400000.100:1): name="loop"\n'
+            'type=SYSCALL msg=audit(1766400000.100:1): syscall=finit_module '
+            'success=yes auid=1000 uid=root exe="/usr/bin/kmod"\n',
+            # Failed module load
+            'type=KERN_MODULE msg=audit(1766400000.100:1): name="loop"\n'
+            'type=SYSCALL msg=audit(1766400000.100:1): syscall=finit_module '
+            'success=no auid=unset uid=root exe="/usr/bin/kmod"\n',
+            # init_module (raw memory load) or delete_module
+            'type=KERN_MODULE msg=audit(1766400000.100:1): name="loop"\n'
+            'type=SYSCALL msg=audit(1766400000.100:1): syscall=init_module '
+            'success=yes auid=unset uid=root exe="/usr/bin/kmod"\n',
+            'type=KERN_MODULE msg=audit(1766400000.100:1): name="loop"\n'
+            'type=SYSCALL msg=audit(1766400000.100:1): syscall=delete_module '
+            'success=yes auid=unset uid=root exe="/usr/bin/kmod"\n',
+            # Non-kmod binary
+            'type=KERN_MODULE msg=audit(1766400000.100:1): name="loop"\n'
+            'type=SYSCALL msg=audit(1766400000.100:1): syscall=finit_module '
+            'success=yes auid=unset uid=root exe="/tmp/loader"\n',
+            # Unrecognized or tunnel module
+            'type=KERN_MODULE msg=audit(1766400000.100:1): name="custom_lkm"\n'
+            'type=SYSCALL msg=audit(1766400000.100:1): syscall=finit_module '
+            'success=yes auid=unset uid=root exe="/usr/bin/kmod"\n',
+            'type=KERN_MODULE msg=audit(1766400000.100:1): name="tun"\n'
+            'type=SYSCALL msg=audit(1766400000.100:1): syscall=finit_module '
+            'success=yes auid=unset uid=root exe="/usr/bin/kmod"\n',
+        )
+        for index, record in enumerate(suspicious_cases):
+            with self.subTest(suspicious=index):
+                self.assertFalse(security_activity.is_routine_kernel_module_autoload(record))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -451,6 +451,74 @@ type=PATH msg=audit(1766400300.100:2): name=\"/etc/passwd\"
         self.assertIn("not confirmation that the host was compromised", details)
         self.assertIn("Confirm recent sudo policy changes were approved", details)
 
+    def test_maintenance_window_suppresses_only_unset_auid_and_filters_routine_modules(self):
+        maintenance = [(datetime(2026, 12, 24, 6, 29, 0), datetime(2026, 12, 24, 6, 30, 5))]
+        output = (
+            '----\n'
+            'type=PATH msg=audit(12/24/26 06:29:53.100:1): name="(null)"\n'
+            'type=PATH msg=audit(12/24/26 06:29:53.100:1): name="/etc/sudoers.d/README.dpkg-new"\n'
+            'type=SYSCALL msg=audit(12/24/26 06:29:53.100:1): syscall=openat auid=unset uid=root exe="/usr/bin/dpkg"\n'
+            '----\n'
+            'type=PATH msg=audit(12/24/26 06:29:54.100:2): name="(null)"\n'
+            'type=PATH msg=audit(12/24/26 06:29:54.100:2): name="/etc/sudoers"\n'
+            'type=SYSCALL msg=audit(12/24/26 06:29:54.100:2): syscall=openat auid=1000 uid=root exe="/usr/bin/visudo"\n'
+        )
+        events = security_monitor._parse_audit_events(
+            "sudoers", output, maintenance_windows=maintenance
+        )
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["event_count"], 1)
+        self.assertEqual(events[0]["paths"], ["/etc/sudoers"])
+        self.assertEqual(events[0]["executables"], ["/usr/bin/visudo"])
+
+        routine_modules = (
+            '----\n'
+            'type=KERN_MODULE msg=audit(12/24/26 06:35:00.100:3): name="nft_limit"\n'
+            'type=SYSCALL msg=audit(12/24/26 06:35:00.100:3): syscall=finit_module '
+            'success=yes auid=unset uid=root exe="/usr/bin/kmod"\n'
+            '----\n'
+            'type=KERN_MODULE msg=audit(12/24/26 06:35:01.100:4): name="loop"\n'
+            'type=PATH msg=audit(12/24/26 06:35:01.100:4): name="(null)"\n'
+            'type=SYSCALL msg=audit(12/24/26 06:35:01.100:4): syscall=finit_module '
+            'success=yes auid=unset uid=root exe="/usr/bin/kmod"\n'
+        )
+        self.assertEqual(security_monitor._parse_audit_events("modules", routine_modules), [])
+
+    def test_ssh_notification_summary_preserves_acronym_and_uses_scoped_dedup_key(self):
+        summary = security_monitor._audit_notification_summary({
+            "key": "sshd_config",
+            "event_count": 1,
+            "meaning": "SSH server configuration changed",
+            "paths": ["/etc/ssh/sshd_config"],
+            "operations": ["openat"],
+        })
+        self.assertTrue(summary.startswith("SSH server configuration changed (1 audit event)"))
+        self.assertNotIn("Ssh ", summary)
+
+        with patch.object(
+            security_monitor, "load_notification_configs_from_state", return_value=["cfg"]
+        ), patch.object(
+            security_monitor, "_load_state", return_value={}
+        ), patch.object(
+            security_monitor, "_check_fail2ban", return_value=security_monitor.Fail2banScan()
+        ), patch.object(
+            security_monitor, "_check_auditd", return_value=([{
+                "type": "auditd", "key": "sudoers", "severity": "warning",
+                "event_count": 1, "meaning": "administrator access policy changed",
+            }], True, [])
+        ), patch.object(
+            security_monitor, "_check_ssh_failures", return_value=(0, None)
+        ), patch.object(
+            security_monitor, "inspect_xrdp_certificate",
+            return_value=XrdpCertificateHealth("not_configured", "", ""),
+        ), patch.object(
+            security_monitor, "_save_state"
+        ), patch.object(
+            security_monitor, "send_notification_safe"
+        ) as notify:
+            self.assertEqual(security_monitor.main(), 0)
+        self.assertEqual(notify.call_args.kwargs["dedup_key"], "security_monitor:activity:audit-sudoers")
+
     @patch("security.service_tools.security_monitor.shutil.which")
     def test_missing_ausearch_is_reported_when_auditd_is_installed(self, mock_which):
         mock_which.side_effect = lambda command, **_kwargs: "/usr/sbin/auditd" if command == "auditd" else None

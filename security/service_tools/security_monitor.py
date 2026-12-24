@@ -40,7 +40,12 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '../
 from lib.logging_utils import get_service_logger, log_event
 from lib.atomic_io import write_json_atomic
 from lib.notifications import load_notification_configs_from_state, send_notification_safe
-from lib.security_activity import managed_setup_audit_windows
+from lib.security_activity import (
+    audit_record_has_unset_auid,
+    is_routine_kernel_module_autoload,
+    managed_maintenance_audit_windows,
+    managed_setup_audit_windows,
+)
 from lib.streamed_process import run_streamed
 from lib.types import JSONDict
 from lib.validation import validate_filesystem_path
@@ -162,20 +167,37 @@ def _parse_audit_events(
     key: str,
     output: str,
     excluded_windows: list[tuple[datetime, datetime]] | None = None,
+    *,
+    maintenance_windows: list[tuple[datetime, datetime]] | None = None,
 ) -> list[JSONDict]:
     """Summarise ausearch records without forwarding raw audit log text."""
     records = [
         record for record in output.split('----')
         if 'type=' in record and not re.search(r'\btype=CONFIG_CHANGE\b', record)
     ]
-    if excluded_windows:
+    if excluded_windows or maintenance_windows:
+        filtered: list[str] = []
+        for record in records:
+            timestamp = _audit_record_timestamp(record)
+            if timestamp is not None:
+                if excluded_windows and any(
+                    start <= timestamp <= end for start, end in excluded_windows
+                ):
+                    continue
+                if (
+                    maintenance_windows
+                    and audit_record_has_unset_auid(record)
+                    and any(
+                        start <= timestamp <= end for start, end in maintenance_windows
+                    )
+                ):
+                    continue
+            filtered.append(record)
+        records = filtered
+    if key == 'modules':
         records = [
-            record
-            for record in records
-            if (
-                (timestamp := _audit_record_timestamp(record)) is None
-                or not any(start <= timestamp <= end for start, end in excluded_windows)
-            )
+            record for record in records
+            if not is_routine_kernel_module_autoload(record)
         ]
     if not records:
         return []
@@ -214,7 +236,10 @@ def _parse_audit_events(
             ('executables', syscall_records, ('exe',)),
         ):
             for audit_field in audit_fields:
-                _extend_audit_evidence(evidence[field], _audit_field_values(source, audit_field))
+                extracted = _audit_field_values(source, audit_field)
+                if field == 'paths':
+                    extracted = [value for value in extracted if value != '(null)']
+                _extend_audit_evidence(evidence[field], extracted)
 
     event: JSONDict = {
         'type': 'auditd',
@@ -294,6 +319,8 @@ def _ausearch_events(
     since: datetime,
     until: datetime,
     excluded_windows: list[tuple[datetime, datetime]] | None = None,
+    *,
+    maintenance_windows: list[tuple[datetime, datetime]] | None = None,
 ) -> tuple[list[JSONDict], str | None]:
     """Return summarised auditd events for a key and any collection error."""
     ausearch = _audit_tool('ausearch')
@@ -306,7 +333,12 @@ def _ausearch_events(
     def finish_record() -> None:
         nonlocal summary, record_bytes
         if record_lines:
-            events = _parse_audit_events(key, ''.join(record_lines), excluded_windows)
+            events = _parse_audit_events(
+                key,
+                ''.join(record_lines),
+                excluded_windows,
+                maintenance_windows=maintenance_windows,
+            )
             if events:
                 summary = _merge_audit_event(summary, events[0])
         record_lines.clear()
@@ -349,6 +381,8 @@ def _check_auditd(
     since: datetime,
     until: datetime,
     excluded_windows: list[tuple[datetime, datetime]] | None = None,
+    *,
+    maintenance_windows: list[tuple[datetime, datetime]] | None = None,
 ) -> tuple[list[JSONDict], bool, list[str]]:
     """Return triggered keys, critical status, and collection errors."""
     if not _audit_tool('ausearch'):
@@ -370,7 +404,13 @@ def _check_auditd(
     has_critical = False
     errors: list[str] = []
     for key in _CRITICAL_KEYS + _INFO_KEYS:
-        key_events, error = _ausearch_events(key, since, until, excluded_windows)
+        key_events, error = _ausearch_events(
+            key,
+            since,
+            until,
+            excluded_windows,
+            maintenance_windows=maintenance_windows,
+        )
         if error:
             errors.append(error)
         if key_events:
@@ -819,7 +859,8 @@ def _format_audit_event(event: JSONDict) -> str:
 
 def _audit_notification_summary(event: JSONDict) -> str:
     count = event['event_count']
-    meaning = str(event['meaning']).capitalize()
+    raw_meaning = str(event['meaning'])
+    meaning = raw_meaning[:1].upper() + raw_meaning[1:]
     facts = []
     for label, field in (
         ('modules', 'module_names'), ('paths', 'paths'), ('operations', 'operations'),
@@ -1205,10 +1246,19 @@ def main() -> int:
             audit_window_start=start.isoformat(),
             audit_window_end=end.isoformat(),
         )
+    maintenance_exclusions = managed_maintenance_audit_windows(since, now)
+    for start, end in maintenance_exclusions:
+        log_event(
+            logger,
+            "Excluding non-interactive auditd events from a managed maintenance window",
+            audit_window_start=start.isoformat(),
+            audit_window_end=end.isoformat(),
+        )
     audit_results, _, audit_errors = _check_auditd(
         since,
         now,
         excluded_windows=audit_exclusions,
+        maintenance_windows=maintenance_exclusions,
     )
     audit_events = [_normalise_audit_event(event) for event in audit_results]
     audit_keys = _audit_event_keys(audit_events)
@@ -1455,7 +1505,23 @@ def main() -> int:
     else:
         event_type = 'security.activity'
         notification_state = 'firing'
-        dedup_key = 'security_monitor:activity'
+        activity_categories: list[str] = []
+        if bans:
+            activity_categories.append('fail2ban')
+        if has_lockouts:
+            activity_categories.append('lockout')
+        if ssh_failures >= _SSH_FAILURE_THRESHOLD:
+            activity_categories.append('ssh-auth')
+        activity_categories.extend(
+            f'audit-{key}' for key in sorted(set(critical_audit_keys))
+        )
+        if certificate_event:
+            activity_categories.append('xrdp-certificate')
+        dedup_key = (
+            'security_monitor:activity:' + '+'.join(activity_categories)
+            if activity_categories
+            else 'security_monitor:activity'
+        )
 
     actions = _security_actions(
         bans=bans,

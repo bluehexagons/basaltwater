@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import nullcontext
 import fcntl
 import math
 import os
@@ -26,6 +27,7 @@ from lib.installation_info import INSTALLATION_METADATA_FILENAME, read_installat
 from lib.privilege_policy import protected_path
 from lib.refresh import SOURCE_ACTIVATION_MARKER_FILENAME
 from lib.remote_utils import read_os_release
+from lib.security_activity import managed_maintenance_activity
 from lib.validation import validate_channel
 
 
@@ -303,18 +305,24 @@ def run_action(action: str) -> int:
                 trusted_refresh_source()
             deadline = time.monotonic() + ADMIN_TIMEOUT
             exit_code = 0
-            for index, argv in enumerate(commands(action), 1):
-                value.update(stage="command", command_index=index)
-                write_json_atomic(ADMIN_STATE, value, mode=0o600)
-                result = subprocess.run(
-                    argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                    cwd="/", env={**ENVIRONMENT, **({JOB_ID_ENV: value["job_id"]} if action == "refresh" else {})}, close_fds=True, check=False,
-                    timeout=max(1, deadline - time.monotonic()),
-                )
-                exit_code = result.returncode
-                if exit_code:
-                    value["failure"] = "command_signal" if exit_code < 0 else "nonzero_exit"
-                    break
+            activity_guard = (
+                managed_maintenance_activity("apt_update", operation_id=value["job_id"])
+                if action == "update-packages"
+                else nullcontext()
+            )
+            with activity_guard:
+                for index, argv in enumerate(commands(action), 1):
+                    value.update(stage="command", command_index=index)
+                    write_json_atomic(ADMIN_STATE, value, mode=0o600)
+                    result = subprocess.run(
+                        argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                        cwd="/", env={**ENVIRONMENT, **({JOB_ID_ENV: value["job_id"]} if action == "refresh" else {})}, close_fds=True, check=False,
+                        timeout=max(1, deadline - time.monotonic()),
+                    )
+                    exit_code = result.returncode
+                    if exit_code:
+                        value["failure"] = "command_signal" if exit_code < 0 else "nonzero_exit"
+                        break
             value.update(status="failed" if exit_code else "succeeded", exit_code=exit_code)
         except subprocess.TimeoutExpired:
             value.update(status="failed", failure="command_timeout")

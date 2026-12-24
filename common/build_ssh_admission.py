@@ -13,11 +13,16 @@ from types import ModuleType
 from typing import TYPE_CHECKING, Any
 
 from lib.builds.target_maintenance import read_protected, trusted_path
+from lib.concurrency import ROOT_LOCK_DIRECTORY
 from lib.setup_directories import directory_fd
 from lib.validators import validate_username
 
 if TYPE_CHECKING:
     from lib.config import SetupConfig
+
+
+SSH_ADMISSION_LOCK_DIR = ROOT_LOCK_DIRECTORY
+SSH_ADMISSION_LOCK_NAME = ".basaltwater-ssh-admission.lock"
 
 
 def build_host_recovery_groups(config: SetupConfig) -> list[str] | None:
@@ -56,11 +61,13 @@ def build_host_recovery_groups(config: SetupConfig) -> list[str] | None:
 
 
 @contextmanager
-def ssh_admission_lock(parent: str) -> Iterator[None]:
+def ssh_admission_lock(parent: str = SSH_ADMISSION_LOCK_DIR) -> Iterator[None]:
     """Serialize shared daemon policy edits; retain the protected lock inode."""
+    if parent == SSH_ADMISSION_LOCK_DIR and not os.path.lexists(parent):
+        os.makedirs(parent, mode=0o700, exist_ok=True)
     trusted_path(parent, directory=True)
     with directory_fd(parent) as parent_fd:
-        descriptor = os.open(".basaltwater-ssh-admission.lock",
+        descriptor = os.open(SSH_ADMISSION_LOCK_NAME,
                              os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC,
                              0o600, dir_fd=parent_fd)
         try:
@@ -76,6 +83,42 @@ def ssh_admission_lock(parent: str) -> Iterator[None]:
             yield
         finally:
             os.close(descriptor)
+
+
+def cleanup_legacy_ssh_admission_lock(sshd_dropin_dir: str) -> None:
+    """Remove the retired lock file under sshd_config.d once it is unused.
+
+    Keeping a mutable lock file inside /etc/ssh/sshd_config.d triggers auditd's
+    sshd_config watch on every acquisition. Remove only a verified, empty,
+    root-owned lock file while no older process holds its advisory flock.
+    """
+    legacy_path = os.path.join(sshd_dropin_dir, SSH_ADMISSION_LOCK_NAME)
+    if not os.path.lexists(legacy_path):
+        return
+    try:
+        trusted_path(sshd_dropin_dir, directory=True)
+        with directory_fd(sshd_dropin_dir) as parent_fd:
+            descriptor = os.open(
+                SSH_ADMISSION_LOCK_NAME,
+                os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC,
+                dir_fd=parent_fd,
+            )
+            try:
+                info = os.fstat(descriptor)
+                if (not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_gid != 0
+                        or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600
+                        or info.st_size != 0):
+                    return
+                try:
+                    fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    return
+                os.unlink(SSH_ADMISSION_LOCK_NAME, dir_fd=parent_fd)
+                os.fsync(parent_fd)
+            finally:
+                os.close(descriptor)
+    except (OSError, ValueError):
+        return
 
 
 def admission_content(role: str, usernames: list[str]) -> bytes:

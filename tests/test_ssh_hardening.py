@@ -13,7 +13,12 @@ import unittest
 from unittest.mock import patch
 
 from lib.config import SetupConfig
-from common.build_ssh_admission import admission_content, ssh_admission_lock
+from common.build_ssh_admission import (
+    SSH_ADMISSION_LOCK_DIR,
+    admission_content,
+    cleanup_legacy_ssh_admission_lock,
+    ssh_admission_lock,
+)
 from security import security_steps as ssh
 
 
@@ -62,6 +67,8 @@ def transport_ssh_fixture(base: Path, role: str):
     with ExitStack() as stack:
         stack.enter_context(patch.object(other, "MARKER_PATH", str(base / "other-role/missing")))
         stack.enter_context(patch.object(ssh, "_SSHD_DROPIN_DIR", str(base)))
+        stack.enter_context(patch.object(ssh, "_SSH_ADMISSION_LOCK_DIR", str(base / "locks")))
+        (base / "locks").mkdir(mode=0o700, exist_ok=True)
         stack.enter_context(patch.object(ssh, "_SSHD_DROPIN_FILE", str(path)))
         stack.enter_context(patch.object(ssh, "_LEGACY_SSHD_DROPIN_FILE", str(base / "legacy.conf")))
         stack.enter_context(patch.object(ssh.shutil, "which", return_value="/usr/sbin/sshd"))
@@ -148,6 +155,25 @@ class TestManagedSSHGroupSyntax(unittest.TestCase):
                 with ssh_admission_lock(str(parent)):
                     self.fail("Accepted unsafe SSH policy lock")
             self.assertEqual(path.stat().st_ino, inode)
+
+    def test_lock_default_dir_is_outside_sshd_config_d_and_legacy_lock_is_cleaned(self):
+        from tests.test_build_target_maintenance import root_view
+
+        self.assertFalse(SSH_ADMISSION_LOCK_DIR.startswith("/etc/ssh"))
+        with tempfile.TemporaryDirectory() as temporary, root_view():
+            dropin_dir = Path(temporary)
+            dropin_dir.chmod(0o755)
+            legacy_lock = dropin_dir / ".basaltwater-ssh-admission.lock"
+            legacy_lock.write_bytes(b"")
+            legacy_lock.chmod(0o600)
+            cleanup_legacy_ssh_admission_lock(str(dropin_dir))
+            self.assertFalse(legacy_lock.exists())
+
+            # Non-empty or non-0600 files are left untouched.
+            legacy_lock.write_bytes(b"operator data")
+            legacy_lock.chmod(0o600)
+            cleanup_legacy_ssh_admission_lock(str(dropin_dir))
+            self.assertTrue(legacy_lock.exists())
 
     def test_literal_groups_only_and_role_separation(self):
         for role, prefix in (("build-host", "bw-build-"), ("build-target", "bw-target-")):

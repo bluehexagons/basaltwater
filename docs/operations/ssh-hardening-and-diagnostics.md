@@ -70,8 +70,9 @@ line, followed by syntax/effective-policy checks and service reconciliation.
 Other SSH settings are preserved. Without that drop-in, enrollment records
 intent for later hardening and leaves administrator SSH policy untouched.
 Daemon policy edits share the nonblocking, root-owned mode-`0600` lock
-`/etc/ssh/sshd_config.d/.basaltwater-ssh-admission.lock`; busy ownership refuses
-the update. The lock inode is retained.
+`/var/lib/basaltwater-root-locks/.basaltwater-ssh-admission.lock`; busy
+ownership refuses the update. The lock inode is retained, and setup removes any
+retired empty lock file left under `/etc/ssh/sshd_config.d/`.
 
 Existing schema-2 installs need one explicit installer enrollment rerun under
 those guards to add the admission inventory. Hardening alone refuses active

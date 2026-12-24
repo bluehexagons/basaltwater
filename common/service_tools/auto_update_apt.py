@@ -31,6 +31,7 @@ from lib.maintenance_defaults import (
 )
 from lib.notifications import load_notification_configs_from_state, send_notification_safe
 from lib.maintenance_lock import maintenance_lock
+from lib.security_activity import managed_maintenance_activity
 from lib.proxmox.preflight import (
     check_proxmox_installation,
     check_proxmox_update_safety,
@@ -158,7 +159,8 @@ def main() -> int:
             if not acquired:
                 log_event(logger, "APT update deferred while setup or maintenance is running")
                 return 0
-            return _update_packages(notification_configs)
+            with managed_maintenance_activity("apt_update"):
+                return _update_packages(notification_configs)
     except (OSError, TimeoutError, RuntimeError, ValueError) as exc:
         log_event(logger, "APT maintenance stopped", level=ERROR, error=str(exc))
         send_notification_safe(
