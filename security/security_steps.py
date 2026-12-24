@@ -24,6 +24,7 @@ from common.build_ssh_admission import (
 )
 from lib.atomic_io import write_text_atomic
 from lib.audit_rules import audit_permission_syscalls
+from lib.auth_failure_bans import reconcile_fail2ban_jails
 from lib.command_results import command_error
 from lib.maintenance_systemd import configure_maintenance_timer
 from lib.kernel_restart import install_kernel_restart_hook
@@ -1040,16 +1041,8 @@ ignoreregex =
     else:
         changed = _remove_managed_xrdp_jail() or changed
 
-    already_active = _service_is_active("fail2ban")
-    already_enabled = _service_is_enabled("fail2ban")
-    if changed or not already_active:
-        # systemd can report a successful restart before Fail2ban's asynchronous
-        # configuration fails. Reject missing log sources and invalid jails first.
-        run("fail2ban-client -t")
-    if not already_enabled:
-        run("systemctl enable fail2ban")
-    if changed or not already_active:
-        run("systemctl restart fail2ban")
+    jails = ("sshd", "xrdp") if config.enable_rdp else ("sshd",)
+    reconcile_fail2ban_jails(jails, config_changed=changed)
 
     if config.enable_rdp:
         print("  ✓ fail2ban configured (sshd + xrdp jails, 1 hour ban)")

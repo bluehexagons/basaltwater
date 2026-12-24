@@ -1,9 +1,10 @@
-"""Fail2ban integration for privacy-preserving Nginx authentication logs."""
+"""Fail2ban setup for managed authentication jails."""
 
 from __future__ import annotations
 
 import os
 import re
+import time
 
 from lib.atomic_io import write_text_atomic
 from lib.remote_utils import install_package, run
@@ -13,6 +14,9 @@ from lib.validation import validate_filesystem_path, validate_network_port
 FAIL2BAN_FILTER_PATH = "/etc/fail2ban/filter.d/basaltwater-nginx-auth.conf"
 FAIL2BAN_JAIL_DIR = "/etc/fail2ban/jail.d"
 _JAIL_NAME_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+_JAIL_LIST_RE = re.compile(r"^(?:`-|\|-)[ \t]+Jail list:[ \t]*(.*)$", re.MULTILINE)
+_STATUS_TIMEOUT_SECONDS = 2
+_JAIL_START_TIMEOUT_SECONDS = 10
 
 
 def _file_matches(path: str, expected: str) -> bool:
@@ -21,6 +25,46 @@ def _file_matches(path: str, expected: str) -> bool:
             return file_obj.read() == expected
     except OSError:
         return False
+
+
+def _jails_loaded(jails: tuple[str, ...], *, timeout: float = _STATUS_TIMEOUT_SECONDS) -> bool:
+    try:
+        status = run("fail2ban-client status", check=False, capture_output=True, timeout=timeout)
+    except TimeoutError:
+        return False
+    if status.returncode != 0:
+        return False
+    listed = _JAIL_LIST_RE.search(status.stdout or "")
+    return listed is not None and set(jails).issubset(name.strip() for name in listed[1].split(","))
+
+
+def reconcile_fail2ban_jails(jails: tuple[str, ...], *, config_changed: bool) -> None:
+    """Keep healthy jails running and verify managed jails after a restart."""
+    restart = config_changed
+    if not restart:
+        active = run("systemctl is-active fail2ban", check=False, capture_output=True)
+        restart = active.returncode != 0 or (active.stdout or "").strip() != "active" or not _jails_loaded(jails)
+
+    if restart:
+        # Validate log sources and jail configuration before stopping the daemon.
+        run("fail2ban-client -t")
+    enabled = run("systemctl is-enabled fail2ban", check=False, capture_output=True)
+    if enabled.returncode != 0 or (enabled.stdout or "").strip() != "enabled":
+        run("systemctl enable fail2ban")
+    if not restart:
+        return
+
+    run("systemctl restart fail2ban")
+    # Type=simple can return from restart before the daemon loads its jails.
+    deadline = time.monotonic() + _JAIL_START_TIMEOUT_SECONDS
+    while (remaining := deadline - time.monotonic()) > 0:
+        if _jails_loaded(jails, timeout=min(_STATUS_TIMEOUT_SECONDS, remaining)):
+            return
+        time.sleep(min(0.2, max(0, deadline - time.monotonic())))
+    raise RuntimeError(
+        f"Could not verify Fail2ban jails after restart: {', '.join(jails)}. "
+        "Inspect fail2ban-client status and journalctl -u fail2ban."
+    )
 
 
 def configure_nginx_auth_failure_ban(
@@ -48,10 +92,11 @@ datepattern = {NONE}
 failregex = ^<HOST> \[[^]]+\] basaltwater-auth-failure$
 ignoreregex =
 """
-    jail_path = os.path.join(FAIL2BAN_JAIL_DIR, f"basaltwater-{jail_name}.local")
+    managed_jail = f"basaltwater-{jail_name}"
+    jail_path = os.path.join(FAIL2BAN_JAIL_DIR, f"{managed_jail}.local")
     port_setting = f"port = {port}\n" if port is not None else ""
     jail_content = f"""# Managed by basaltwater
-[basaltwater-{jail_name}]
+[{managed_jail}]
 enabled = true
 filter = basaltwater-nginx-auth
 logpath = {log_path}
@@ -67,19 +112,7 @@ bantime = 1h
         write_text_atomic(jail_path, jail_content, mode=0o644)
         changed = True
 
-    enabled_check = run("systemctl is-enabled fail2ban", check=False, capture_output=True)
-    if enabled_check.returncode != 0 or (getattr(enabled_check, "stdout", None) or "").strip() != "enabled":
-        run("systemctl enable fail2ban")
-    active_check = run("systemctl is-active fail2ban", check=False, capture_output=True)
-    is_active = active_check.returncode == 0 and (getattr(active_check, "stdout", None) or "").strip() == "active"
-    if changed or not is_active:
-        restart = run("systemctl restart fail2ban", check=False, capture_output=True)
-        if restart.returncode != 0:
-            detail = (restart.stderr or restart.stdout or "").strip()
-            raise RuntimeError(
-                "Fail2ban rejected the authentication protection configuration"
-                + (f": {detail}" if detail else "")
-            )
+    reconcile_fail2ban_jails((managed_jail,), config_changed=changed)
     print(f"  ✓ Fail2ban protects {jail_name} authentication (5 failures per 10 minutes)")
 
 
@@ -104,5 +137,6 @@ def remove_nginx_auth_failure_ban(jail_name: str) -> None:
 
 __all__ = [
     "configure_nginx_auth_failure_ban",
+    "reconcile_fail2ban_jails",
     "remove_nginx_auth_failure_ban",
 ]

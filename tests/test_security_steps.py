@@ -549,6 +549,12 @@ class TestHardenKernel(unittest.TestCase):
 
 
 class TestConfigureFail2Ban(unittest.TestCase):
+    def setUp(self):
+        self.service_run = self.enterContext(patch("lib.auth_failure_bans.run"))
+        self.service_run.return_value = SimpleNamespace(
+            returncode=0, stdout="Status\n`- Jail list:\tsshd, xrdp\n",
+        )
+
     def test_only_owned_xrdp_jails_are_removed(self):
         with tempfile.TemporaryDirectory() as directory:
             jail = Path(directory) / "xrdp.local"
@@ -579,37 +585,58 @@ class TestConfigureFail2Ban(unittest.TestCase):
 
     @patch("security.security_steps.missing_packages", return_value=[])
     @patch("security.security_steps.is_container", return_value=False)
-    @patch("security.security_steps.run")
-    def test_skips_restart_and_enable_when_jails_unchanged_and_service_active(self, mock_run, _ic, _missing):
+    def test_only_restarts_when_a_configured_jail_is_missing_or_files_change(self, _ic, _missing):
+        live_jails = ""
+
         def run_command(command, **_kwargs):
+            nonlocal live_jails
             if command == "systemctl is-active fail2ban":
                 return SimpleNamespace(returncode=0, stdout="active\n")
             if command == "systemctl is-enabled fail2ban":
                 return SimpleNamespace(returncode=0, stdout="enabled\n")
+            if command == "fail2ban-client status":
+                return SimpleNamespace(returncode=0, stdout=f"Status\n`- Jail list:\t{live_jails}\n")
+            if command == "systemctl restart fail2ban":
+                live_jails = "sshd, xrdp"
             return SimpleNamespace(returncode=0, stdout="")
 
-        mock_run.side_effect = run_command
+        self.service_run.side_effect = run_command
+        config = SetupConfig(username="u", host="h", system_type="workstation_dev", enable_rdp=True)
         with tempfile.TemporaryDirectory() as directory:
             sshd_jail = os.path.join(directory, "sshd.local")
             xrdp_jail = os.path.join(directory, "xrdp.local")
             with (
                 patch.object(security_steps, "_FAIL2BAN_SSHD_JAIL", sshd_jail),
                 patch.object(security_steps, "_FAIL2BAN_XRDP_JAIL", xrdp_jail),
+                patch.object(security_steps, "_FAIL2BAN_XRDP_FILTER", os.path.join(directory, "xrdp.conf")),
                 patch("security.security_steps.os.makedirs"),
             ):
-                configure_fail2ban(SetupConfig(username="u", host="h", system_type="server_lite"))
-                first_commands = [call.args[0] for call in mock_run.call_args_list]
+                configure_fail2ban(config)
+                first_commands = [call.args[0] for call in self.service_run.call_args_list]
                 self.assertIn("fail2ban-client -t", first_commands)
                 self.assertIn("systemctl restart fail2ban", first_commands)
                 self.assertNotIn("systemctl enable fail2ban", first_commands)
 
-                mock_run.reset_mock()
-                configure_fail2ban(SetupConfig(username="u", host="h", system_type="server_lite"))
-                rerun_commands = [call.args[0] for call in mock_run.call_args_list]
+                self.service_run.reset_mock()
+                configure_fail2ban(config)
                 self.assertEqual(
-                    rerun_commands,
-                    ["systemctl is-active fail2ban", "systemctl is-enabled fail2ban"],
+                    [call.args[0] for call in self.service_run.call_args_list],
+                    ["systemctl is-active fail2ban", "fail2ban-client status", "systemctl is-enabled fail2ban"],
                 )
+
+                for missing in ("sshd", "xrdp"):
+                    with self.subTest(missing=missing):
+                        live_jails = "xrdp" if missing == "sshd" else "sshd"
+                        self.service_run.reset_mock()
+                        configure_fail2ban(config)
+                        self.assertEqual(
+                            [call.args[0] for call in self.service_run.call_args_list],
+                            [
+                                "systemctl is-active fail2ban", "fail2ban-client status",
+                                "fail2ban-client -t", "systemctl is-enabled fail2ban",
+                                "systemctl restart fail2ban", "fail2ban-client status",
+                            ],
+                        )
 
     @patch("security.security_steps.missing_packages", return_value=["fail2ban"])
     @patch("security.security_steps.is_container", return_value=False)
@@ -629,15 +656,14 @@ class TestConfigureFail2Ban(unittest.TestCase):
         # informational connection lines.
         written = "".join(call.args[0] for call in mock_file().write.call_args_list)
         self.assertIn("AUTHFAIL", written)
-        commands = [call.args[0] for call in mock_run.call_args_list]
+        commands = [call.args[0] for call in self.service_run.call_args_list]
         self.assertLess(commands.index("fail2ban-client -t"), commands.index("systemctl restart fail2ban"))
 
     @patch("security.security_steps.missing_packages", return_value=[])
     @patch("security.security_steps.is_container", return_value=False)
-    @patch("security.security_steps.run")
     @patch("security.security_steps.os.makedirs")
     @patch("security.security_steps.open", new_callable=mock_open)
-    def test_missing_log_validation_stops_before_service_activation(self, _file, _md, command, _ic, _missing):
+    def test_missing_log_validation_stops_before_service_activation(self, _file, _md, _ic, _missing):
         failure = CommandExecutionError("fail2ban-client -t", 255, "Have not found any log file for xrdp jail")
 
         def run_command(value, **_kwargs):
@@ -645,7 +671,7 @@ class TestConfigureFail2Ban(unittest.TestCase):
                 raise failure
             return SimpleNamespace(returncode=0, stdout="")
 
-        command.side_effect = run_command
+        self.service_run.side_effect = run_command
         config = SetupConfig(username="u", host="h", system_type="server_lite", enable_rdp=True)
         with patch("builtins.print") as output, self.assertRaises(CommandExecutionError) as raised:
             configure_fail2ban(config)
@@ -653,7 +679,7 @@ class TestConfigureFail2Ban(unittest.TestCase):
         self.assertFalse(
             any(
                 call.args[0] in {"systemctl enable fail2ban", "systemctl restart fail2ban"}
-                for call in command.call_args_list
+                for call in self.service_run.call_args_list
             )
         )
         output.assert_not_called()
