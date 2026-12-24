@@ -198,6 +198,7 @@ class TestOfficialAgentInstallers(unittest.TestCase):
                 patch('common.agent_steps._prepare_agent_local_bin') as prepare_bin,
                 patch('common.agent_steps._ensure_agent_shell_path') as ensure_path,
                 patch('common.agent_steps._tool_path', side_effect=[None, binary, binary]),
+                patch('common.agent_steps.missing_packages', return_value=['ca-certificates', 'curl', 'bash']),
                 patch('common.agent_steps.platform.machine', return_value='x86_64'),
                 patch('common.agent_steps._run_as_login_user', return_value=completed) as user_command,
                 patch('common.agent_steps.run') as root_command,

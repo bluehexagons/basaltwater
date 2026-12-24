@@ -723,9 +723,12 @@ def _configure_mdns_firewall(
         if result.returncode != 0:
             raise _ufw_failure("Failed to install the mDNS firewall rule", result)
         mutated = True
-    pruned = _remove_stale_managed_rules(
-        _MDNS_RULE_COMMENT_PREFIX, {comment}, numbered_stdout=None if mutated else numbered_stdout
-    )
+    if not mutated and numbered_stdout is not None:
+        pruned = _remove_stale_managed_rules(
+            _MDNS_RULE_COMMENT_PREFIX, {comment}, numbered_stdout=numbered_stdout
+        )
+    else:
+        pruned = _remove_stale_managed_rules(_MDNS_RULE_COMMENT_PREFIX, {comment})
     return mutated or pruned
 
 

@@ -91,6 +91,7 @@ class BoundedMaintenanceTests(unittest.TestCase):
     def test_cleanup_output_overflow_is_reported_without_retry_or_partial_output(self):
         error = streamed_process.CommandOutputLimitError("Command output exceeded 262144 bytes")
         with patch.object(cleanup_maintenance, "run_captured", side_effect=error) as root, \
+                patch.object(user_cache_maintenance.shutil, "which", return_value="/usr/bin/fixture"), \
                 patch.object(user_cache_maintenance, "run_captured", side_effect=error) as user:
             result = cleanup_maintenance.run_cleanup_command(["fixture"], "Fixture cleanup")
             context = user_cache_maintenance.UserContext("fixture", "/fixture", 1000)
