@@ -52,6 +52,7 @@ class LauncherTests(unittest.TestCase):
         root = Path("/opt/basaltwater")
         for preview, cache_status, podman_status in ((True, 0, 0), (False, 0, 2), (False, 7, 2)):
             with self.subTest(preview=preview, cache_status=cache_status, podman_status=podman_status), \
+                    patch.object(launcher.shutil, "which", return_value="/usr/bin/podman"), \
                     patch.object(launcher, "_launch_observed", return_value=cache_status) as cache, \
                     patch.object(launcher.subprocess, "run", return_value=SimpleNamespace(returncode=podman_status)) as podman:
                 self.assertEqual(launcher.launch(account, root, dry_run=preview, agent_storage_only=False),
@@ -68,6 +69,15 @@ class LauncherTests(unittest.TestCase):
                 cwd=account.pw_dir, env=cache.call_args.args[2], close_fds=True,
                 stdin=subprocess.DEVNULL, timeout=launcher.PODMAN_WORKER_TIMEOUT, check=False,
             )
+
+    def test_full_run_skips_podman_worker_when_podman_is_absent(self):
+        account = SimpleNamespace(pw_uid=1000, pw_gid=1001, pw_name="agent", pw_dir="/home/agent")
+        root = Path("/opt/basaltwater")
+        with patch.object(launcher.shutil, "which", return_value=None), \
+                patch.object(launcher, "_launch_observed", return_value=0), \
+                patch.object(launcher.subprocess, "run") as podman:
+            self.assertEqual(launcher.launch(account, root, dry_run=False, agent_storage_only=False), 0)
+        podman.assert_not_called()
 
     def test_drop_failure_preserves_exit_and_observer_failure_reaps_worker(self):
         account = SimpleNamespace(pw_uid=1000, pw_gid=1000, pw_name="agent", pw_dir="/home/agent")

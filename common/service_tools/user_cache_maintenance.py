@@ -176,6 +176,18 @@ def run_tool_command(
     if not command:
         raise ValueError("Tool command must not be empty")
 
+    tool_env = _tool_environment(context)
+    if not load_nvm:
+        executable = shutil.which(command[0], path=tool_env["PATH"])
+        if executable is None:
+            return subprocess.CompletedProcess(command, _TOOL_NOT_FOUND_EXIT, "", "")
+        return run_captured(
+            [executable, *command[1:]],
+            cwd=context.home,
+            env=tool_env,
+            timeout=CLEANUP_COMMAND_TIMEOUT_SECONDS,
+        )
+
     path_prefix = os.pathsep.join(
         (
             os.path.join(context.home, ".local", "bin"),
@@ -183,28 +195,20 @@ def run_tool_command(
             "/usr/local/go/bin",
         )
     )
-    shell_parts = [f"export PATH={shlex.quote(path_prefix)}:$PATH"]
-    if load_nvm:
-        nvm_dir = os.path.join(context.home, ".nvm")
-        shell_parts.extend(
-            (
-                f"export NVM_DIR={shlex.quote(nvm_dir)}",
-                '[ ! -s "$NVM_DIR/nvm.sh" ] || . "$NVM_DIR/nvm.sh"',
-            )
-        )
-    shell_parts.extend(
-        (
-            f"command -v {shlex.quote(command[0])} >/dev/null || "
-            f"exit {_TOOL_NOT_FOUND_EXIT}",
-            f"exec {shlex.join(command)}",
-        )
-    )
+    nvm_dir = os.path.join(context.home, ".nvm")
+    shell_parts = [
+        f"export PATH={shlex.quote(path_prefix)}:$PATH",
+        f"export NVM_DIR={shlex.quote(nvm_dir)}",
+        '[ ! -s "$NVM_DIR/nvm.sh" ] || . "$NVM_DIR/nvm.sh"',
+        f"command -v {shlex.quote(command[0])} >/dev/null || exit {_TOOL_NOT_FOUND_EXIT}",
+        f"exec {shlex.join(command)}",
+    ]
     return run_captured(
         # Do not use a login shell here. Unattended maintenance must not depend
         # on, execute, or have its output polluted by interactive profile files.
         ["/bin/bash", "-c", "; ".join(shell_parts)],
         cwd=context.home,
-        env=_tool_environment(context),
+        env=tool_env,
         timeout=CLEANUP_COMMAND_TIMEOUT_SECONDS,
     )
 

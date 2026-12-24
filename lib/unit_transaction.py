@@ -154,6 +154,29 @@ def _activators_unchanged(units: dict[str, str], activate: tuple[str, ...], unit
     return True
 
 
+def _units_loaded_unchanged(
+    units: dict[str, str], snapshots: dict[str, dict | None], unit_dir: str,
+) -> bool:
+    """Return whether every staged unit already matches disk and systemd's cache."""
+    if not units or any(name.endswith("@.service") for name in units):
+        return False
+    expected_uid, expected_gid = os.geteuid(), os.getegid()
+    for name, content in units.items():
+        if snapshots.get(name) != dict(content=content, mode=0o644, uid=expected_uid, gid=expected_gid):
+            return False
+    for name in units:
+        path = os.path.abspath(os.path.join(unit_dir, name))
+        output = _command(
+            "systemctl", "show", name,
+            "--property=LoadState,FragmentPath,NeedDaemonReload", "--no-pager",
+        )
+        state = dict(line.split("=", 1) for line in output.splitlines() if "=" in line)
+        if (state.get("LoadState") != "loaded" or state.get("FragmentPath") != path
+                or state.get("NeedDaemonReload") != "no"):
+            return False
+    return True
+
+
 def _reconcile_units(units: dict[str, str], *, activate: tuple[str, ...], remove: tuple[str, ...], unit_dir: str,
                      deactivate: tuple[str, ...] = (), prepare: Callable[[], None] | None = None,
                      preserve_unchanged: bool = False, verify: Callable[[], None] | None = None,
@@ -239,14 +262,20 @@ def _reconcile_units(units: dict[str, str], *, activate: tuple[str, ...], remove
             context = {"units": list(names), "backup_dir": backup_dir}
             if start_once:
                 context["start_once"] = list(start_once)
-            store.transition(record.operation_id, "validating", context=context)
-            candidates = []
-            for name, content in units.items():
-                path = os.path.join(backup_dir, name)
-                write_text_atomic(path, content, mode=0o644)
-                candidates.append(path)
-            if candidates:
-                _command("systemd-analyze", "verify", *candidates)
+            units_unchanged_loaded = (
+                not remove
+                and prepare is None
+                and _units_loaded_unchanged(units, snapshots, unit_dir)
+            )
+            if not units_unchanged_loaded:
+                store.transition(record.operation_id, "validating", context=context)
+                candidates = []
+                for name, content in units.items():
+                    path = os.path.join(backup_dir, name)
+                    write_text_atomic(path, content, mode=0o644)
+                    candidates.append(path)
+                if candidates:
+                    _command("systemd-analyze", "verify", *candidates)
             store.transition(record.operation_id, "removing" if remove else "replacing", context=context)
             modified = True
 
@@ -262,23 +291,31 @@ def _reconcile_units(units: dict[str, str], *, activate: tuple[str, ...], remove
 
             # Stop activators before their service, but retain every file until
             # the entire group is quiescent. A timed-out stop may have acted.
+            disabled_during_deactivate: set[str] = set()
             for name in (*deactivate, *managed_removals):
                 previous = states[name]
                 # Reloading an unlinked unit can report not-found while its
                 # processes remain active. Enablement is independent too.
                 stop_required = previous["LoadState"] != "not-found" or previous["ActiveState"] != "inactive"
-                disable_required = previous["UnitFileState"] in {"enabled", "enabled-runtime"}
+                keep_enabled = (
+                    units_unchanged_loaded
+                    and name in activate
+                    and previous["UnitFileState"] == "enabled"
+                )
+                disable_required = previous["UnitFileState"] in {"enabled", "enabled-runtime"} and not keep_enabled
                 if not stop_required and not disable_required:
                     continue
                 touched.append(name)
                 if stop_required:
                     _command("systemctl", "stop", name)
                 if disable_required:
+                    disabled_during_deactivate.add(name)
                     state = disable_unit_links(name, previous["UnitFileState"],
                                                before_runtime_disable=lambda: record_runtime_enablement(name))
                 else:
                     state = inspect_unit_state(name)
-                if state["ActiveState"] in {"active", "activating"} or state["UnitFileState"] in {"enabled", "enabled-runtime"}:
+                if (state["ActiveState"] in {"active", "activating"}
+                        or (not keep_enabled and state["UnitFileState"] in {"enabled", "enabled-runtime"})):
                     raise RuntimeError(f"Unit removal failed verification: {name}")
             # A job can start while its old timer is being stopped. Preserve
             # jobs observed running either before or after that stop; a job
@@ -293,11 +330,12 @@ def _reconcile_units(units: dict[str, str], *, activate: tuple[str, ...], remove
                 store.transition(record.operation_id, "preparing-oneshots", context=context)
             if prepare is not None:
                 prepare()
-            for name in removals:
-                remove_file_durable(os.path.join(unit_dir, name))
-            for name, content in units.items():
-                write_text_atomic(os.path.join(unit_dir, name), content, mode=0o644)
-            _command("systemctl", "daemon-reload")
+            if not units_unchanged_loaded:
+                for name in removals:
+                    remove_file_durable(os.path.join(unit_dir, name))
+                for name, content in units.items():
+                    write_text_atomic(os.path.join(unit_dir, name), content, mode=0o644)
+                _command("systemctl", "daemon-reload")
             for name in managed_removals:
                 state = inspect_unit_state(name)
                 if state["ActiveState"] in {"active", "activating"} or state["UnitFileState"] in {"enabled", "enabled-runtime"}:
@@ -322,7 +360,12 @@ def _reconcile_units(units: dict[str, str], *, activate: tuple[str, ...], remove
             for name in activate:
                 if name not in touched:
                     touched.append(name)
-                _command("systemctl", "enable", name)
+                if not (
+                    units_unchanged_loaded
+                    and states[name]["UnitFileState"] == "enabled"
+                    and name not in disabled_during_deactivate
+                ):
+                    _command("systemctl", "enable", name)
                 _command("systemctl", "restart", name)
                 state = inspect_unit_state(name)
                 if state["ActiveState"] != "active" or state["UnitFileState"] != "enabled":

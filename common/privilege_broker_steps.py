@@ -56,6 +56,39 @@ def _managed_write(path: str, content: str) -> None:
     write_text_atomic(path, content, mode=0o644)
 
 
+def _account_is_locked(username: str) -> bool:
+    """Return whether /etc/shadow already records a locked password field."""
+    try:
+        fd = os.open("/etc/shadow", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return False
+    try:
+        with os.fdopen(fd, "r", encoding="utf-8", errors="replace") as shadow:
+            info = os.fstat(shadow.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != 0:
+                return False
+            prefix = username + ":"
+            for line in shadow:
+                if line.startswith(prefix):
+                    parts = line.split(":", 2)
+                    return len(parts) >= 2 and parts[1].startswith(("!", "*"))
+    except OSError:
+        return False
+    return False
+
+
+def _protected_entry(path: str, *, directory: bool = False) -> None:
+    """Validate one child entry beneath an already-verified protected directory."""
+    info = os.lstat(path)
+    if (
+        info.st_uid != 0
+        or info.st_mode & 0o022
+        or (directory and not stat.S_ISDIR(info.st_mode))
+        or (not directory and not stat.S_ISREG(info.st_mode))
+    ):
+        raise ValueError(f"Unsafe privileged path: {path}")
+
+
 def _approval_account():
     if not validate_username(WEB_USER):
         raise ValueError("Invalid approval service username")
@@ -73,7 +106,8 @@ def _approval_account():
         or any(p.pw_uid == account.pw_uid and p.pw_name != WEB_USER for p in pwd.getpwall())
         or any(p.pw_gid == account.pw_gid and p.pw_name != WEB_USER for p in pwd.getpwall())):
         raise ValueError("Approval service requires a dedicated locked identity and private group")
-    run(["usermod", "--lock", WEB_USER])
+    if not _account_is_locked(WEB_USER):
+        run(["usermod", "--lock", WEB_USER])
     return account
 
 
@@ -145,7 +179,11 @@ WantedBy=multi-user.target
     }
 
 
-def _stop(before_runtime_disable: Callable[[str], None]) -> None:
+def _stop(
+    before_runtime_disable: Callable[[str], None],
+    *,
+    preserve_enabled: bool = False,
+) -> None:
     # A missing fragment does not mean the manager unloaded the running unit
     # (including its LoadCredential copies). Inspect both names regardless.
     _check_managed_fragments()
@@ -156,13 +194,51 @@ def _stop(before_runtime_disable: Callable[[str], None]) -> None:
         state = states[name]
         if state["LoadState"] != "not-found" or state["ActiveState"] != "inactive":
             run(["systemctl", "stop", unit])
-        if os.path.lexists(path) or state["UnitFileState"] in {"enabled", "enabled-runtime"}:
+        keep_enabled = preserve_enabled and state["UnitFileState"] == "enabled"
+        if not keep_enabled and (os.path.lexists(path) or state["UnitFileState"] in {"enabled", "enabled-runtime"}):
             actual = disable_unit_links(unit, state["UnitFileState"],
                                         before_runtime_disable=lambda: before_runtime_disable(name))
         else:
             actual = inspect_unit_state(unit)
-        if actual["ActiveState"] != "inactive" or actual["UnitFileState"] in {"enabled", "enabled-runtime"}:
+        if (actual["ActiveState"] != "inactive"
+                or (not keep_enabled and actual["UnitFileState"] in {"enabled", "enabled-runtime"})):
             raise RuntimeError("Privilege approval service did not stop and disable: " + name)
+
+
+def _broker_units_loaded_unchanged(
+    units: dict[str, str],
+    files: dict[str, dict | None],
+    states: dict[str, dict[str, str]],
+) -> bool:
+    """Return whether both broker units already match disk, systemd cache, and enablement."""
+    expected_uid, expected_gid = os.geteuid(), os.getegid()
+    for name in (BROKER, WEB):
+        content = units.get(name)
+        path = f"{UNIT_ROOT}/{name}.service"
+        if (
+            content is None
+            or files.get(path) != dict(content=content, mode=0o644, uid=expected_uid, gid=expected_gid)
+            or states[name].get("LoadState") != "loaded"
+            or states[name].get("UnitFileState") != "enabled"
+        ):
+            return False
+    for name in (BROKER, WEB):
+        unit = name + ".service"
+        path = os.path.abspath(f"{UNIT_ROOT}/{unit}")
+        result = run(
+            ["systemctl", "show", unit, "--property=LoadState,FragmentPath,NeedDaemonReload,UnitFileState", "--no-pager"],
+            capture_output=True,
+            timeout=120,
+        )
+        loaded = dict(line.split("=", 1) for line in (getattr(result, "stdout", None) or "").splitlines() if "=" in line)
+        if (
+            loaded.get("LoadState") != "loaded"
+            or loaded.get("FragmentPath") != path
+            or loaded.get("NeedDaemonReload") != "no"
+            or loaded.get("UnitFileState") != "enabled"
+        ):
+            return False
+    return True
 
 
 def _check_managed_fragments() -> None:
@@ -235,12 +311,13 @@ def _broker_transaction():
                                      context={**context, "also_runtime_enabled": updated})
                     context["also_runtime_enabled"] = updated
 
-            def stop() -> None:
-                _stop(record_runtime_enablement)
+            def stop(*, preserve_enabled: bool = False) -> None:
+                _stop(record_runtime_enablement, preserve_enabled=preserve_enabled)
 
             def begin_changes(units=None):
                 nonlocal modified, directories
-                if units:
+                units_unchanged_loaded = bool(units) and _broker_units_loaded_unchanged(units, files, states)
+                if units and not units_unchanged_loaded:
                     candidates = []
                     for name, content in units.items():
                         path = backup_dir + "/" + name + ".service"
@@ -254,6 +331,7 @@ def _broker_transaction():
                 write_json_atomic(backup_dir + "/previous.json", dict(files=files, directories=directories, states=states), mode=0o600)
                 store.transition(record.operation_id, "replacing")
                 modified = True
+                stop.units_unchanged_loaded = units_unchanged_loaded
                 return stop
 
             yield begin_changes
@@ -470,11 +548,12 @@ def _configure_privilege_broker(config, begin_changes) -> None:
     for directory in ("/opt/basaltwater/lib", "/opt/basaltwater/common", "/opt/basaltwater/plugins", "/opt/basaltwater/sync", "/opt/basaltwater/smb"):
         protected_path(directory, directory=True)
         for root, directories, files in os.walk(directory):
-            protected_path(root, directory=True)
+            if root != directory:
+                _protected_entry(root, directory=True)
             for name in directories:
-                protected_path(os.path.join(root, name), directory=True)
+                _protected_entry(os.path.join(root, name), directory=True)
             for name in files:
-                protected_path(os.path.join(root, name))
+                _protected_entry(os.path.join(root, name))
     if standalone:
         from common.godot_web_steps import configure_internal_certificate, identities_for_config
 
@@ -495,7 +574,8 @@ def _configure_privilege_broker(config, begin_changes) -> None:
                          standalone=standalone, standalone_origin=privilege_broker_origin(config) if standalone else None,
                          username=config.username, panel_origins=panel_origins)
     stop = begin_changes(units)
-    stop()
+    units_unchanged_loaded = getattr(stop, "units_unchanged_loaded", False)
+    stop(preserve_enabled=units_unchanged_loaded)
     for directory in _configuration_directories():
         if not os.path.lexists(directory):
             protected_path(os.path.dirname(directory), directory=True)
@@ -530,12 +610,14 @@ def _configure_privilege_broker(config, begin_changes) -> None:
                    '});\n')
     elif os.path.lexists(POLKIT_PATH):
         remove_file_durable(POLKIT_PATH)
-    for name, unit in units.items():
-        _managed_write(f"{UNIT_ROOT}/{name}.service", unit)
-    run(["systemctl", "daemon-reload"])
+    if not units_unchanged_loaded:
+        for name, unit in units.items():
+            _managed_write(f"{UNIT_ROOT}/{name}.service", unit)
+        run(["systemctl", "daemon-reload"])
     # Explicit restarts load new credentials and expire old broker requests.
     for name in (BROKER, WEB):
-        run(["systemctl", "enable", name + ".service"])
+        if not units_unchanged_loaded:
+            run(["systemctl", "enable", name + ".service"])
         run(["systemctl", "restart", name + ".service"])
         state = inspect_unit_state(name + ".service")
         if state["ActiveState"] != "active" or state["UnitFileState"] != "enabled":

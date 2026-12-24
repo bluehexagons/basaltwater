@@ -113,6 +113,7 @@ WantedBy=timers.target
     replace_units(
         {os.path.basename(SERVICE_FILE): service_content, os.path.basename(TIMER_FILE): timer_content},
         activate=(f"{SERVICE_NAME}.timer",), unit_dir=os.path.dirname(SERVICE_FILE),
+        preserve_unchanged=True,
     )
 
     print(f"    ✓ Storage operations timer started")

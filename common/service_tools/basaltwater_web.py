@@ -835,16 +835,26 @@ def _run_checked(command: list[str], label: str) -> subprocess.CompletedProcess[
     return result
 
 
-def _ufw_rules() -> list[tuple[int, str, str]]:
-    result = _run_checked(["ufw", "status", "numbered"], "Could not inspect UFW")
+def _parse_ufw_rules(stdout: str) -> list[tuple[int, str, str]]:
     rules: list[tuple[int, str, str]] = []
-    for line in result.stdout.splitlines():
+    for line in stdout.splitlines():
         match = _UFW_NUMBERED_RULE_RE.match(line.strip())
         if not match:
             continue
         comment = line.split("#", 1)[1].strip() if "#" in line else ""
         rules.append((int(match.group(1)), comment, line))
     return rules
+
+
+def _ufw_rules() -> list[tuple[int, str, str]]:
+    result = _run_checked(["ufw", "status", "numbered"], "Could not inspect UFW")
+    return _parse_ufw_rules(result.stdout)
+
+
+def _ufw_status_and_rules() -> tuple[bool, list[tuple[int, str, str]]]:
+    result = _run_checked(["ufw", "status", "numbered"], "Could not inspect UFW status")
+    active = "Status: active" in result.stdout
+    return active, (_parse_ufw_rules(result.stdout) if active else [])
 
 
 def _desired_firewall_rules(
@@ -895,12 +905,11 @@ def _reconcile_firewall(
         if not routes:
             return
         raise RuntimeError("HTTPS forwarding requires UFW")
-    status = _run_checked(["ufw", "status"], "Could not inspect UFW status")
-    if "Status: active" not in status.stdout:
+    active, existing = _ufw_status_and_rules()
+    if not active:
         if not routes:
             return
         raise RuntimeError("HTTPS forwarding requires an active UFW firewall")
-    existing = _ufw_rules()
     managed_comments = {
         comment for _number, comment, _line in existing if comment.startswith(_FORWARD_RULE_PREFIX)
     }
@@ -919,11 +928,13 @@ def _reconcile_firewall(
             )
 
     desired = _desired_firewall_rules(routes, policy)
+    added = False
     for comment, command in desired.items():
         if comment not in managed_comments:
             _run_checked(command, f"Could not add UFW rule for {comment}")
+            added = True
 
-    observed = _ufw_rules()
+    observed = _ufw_rules() if added else existing
     observed_comments = {comment for _number, comment, _line in observed}
     missing = set(desired) - observed_comments
     if missing:
@@ -992,17 +1003,29 @@ def _apply_forwards(
     except FileNotFoundError:
         pass
 
+    desired_site = render_forward_nginx(routes, policy)
+    desired_state = json.dumps({"routes": routes, "version": 1}, indent=2, sort_keys=True) + "\n"
+    site_changed = previous_site != desired_site
+    state_changed = previous_state != desired_state
+
     link_created = False
     try:
-        _write_text_atomic(FORWARD_NGINX_SITE, render_forward_nginx(routes, policy), 0o644)
+        if site_changed:
+            _write_text_atomic(FORWARD_NGINX_SITE, desired_site, 0o644)
         link_created = _ensure_forward_link()
-        _run_checked(["nginx", "-t"], "Nginx rejected HTTPS forwarding")
+        nginx_changed = site_changed or link_created
+        if nginx_changed:
+            _run_checked(["nginx", "-t"], "Nginx rejected HTTPS forwarding")
         _reconcile_firewall(routes, policy)
-        _write_forward_state(routes)
-        _run_checked(["systemctl", "reload", "nginx"], "Could not reload Nginx")
+        if state_changed:
+            _write_text_atomic(FORWARD_STATE_FILE, desired_state, 0o644)
+        if nginx_changed:
+            _run_checked(["systemctl", "reload", "nginx"], "Could not reload Nginx")
     except Exception as activation_error:
-        _restore_file(FORWARD_NGINX_SITE, previous_site, 0o644)
-        _restore_file(FORWARD_STATE_FILE, previous_state, 0o644)
+        if site_changed:
+            _restore_file(FORWARD_NGINX_SITE, previous_site, 0o644)
+        if state_changed:
+            _restore_file(FORWARD_STATE_FILE, previous_state, 0o644)
         if link_created:
             try:
                 os.unlink(FORWARD_NGINX_LINK)
@@ -1012,7 +1035,8 @@ def _apply_forwards(
             restore_policy = policy if rollback_policy is None else rollback_policy
             old_routes = _load_forwards(restore_policy) if previous_state is not None else []
             _reconcile_firewall(old_routes, restore_policy)
-            _run_checked(["systemctl", "reload", "nginx"], "Could not restore Nginx")
+            if site_changed or link_created:
+                _run_checked(["systemctl", "reload", "nginx"], "Could not restore Nginx")
         except Exception as rollback_error:
             raise RuntimeError(
                 f"{activation_error}; HTTPS forwarding rollback failed: {rollback_error}"

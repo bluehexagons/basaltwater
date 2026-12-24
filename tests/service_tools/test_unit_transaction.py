@@ -146,7 +146,12 @@ class TestUnitTransaction(unittest.TestCase):
                 ):
                     units.replace_units({"demo.timer": "new unit" if before == "content" else "old unit"},
                                         activate=("demo.timer",), unit_dir=str(self.root), preserve_unchanged=True)
-                self.assertIn(["systemctl", "daemon-reload"], self.commands)
+                if before in {"inactive", "disabled", "runtime-enabled"}:
+                    self.assertNotIn(["systemctl", "daemon-reload"], self.commands)
+                    if before != "inactive":
+                        self.assertIn(["systemctl", "enable", "demo.timer"], self.commands)
+                else:
+                    self.assertIn(["systemctl", "daemon-reload"], self.commands)
                 self.assertIn(["systemctl", "restart", "demo.timer"], self.commands)
                 result = json.loads((self.root / ".basaltwater-unit-operation.json.last.json").read_text())
                 self.assertEqual(result["outcome"], "succeeded")
@@ -184,6 +189,51 @@ class TestUnitTransaction(unittest.TestCase):
                                 unit_dir=str(self.root), preserve_unchanged=True)
         self.assertEqual(store.load(), record)
         self.assertEqual(self.commands, [])
+
+    def test_unchanged_loaded_service_restarts_without_verify_reload_or_enable(self):
+        service = self.root / "demo.service"
+        service.write_text("current service")
+        service.chmod(0o644)
+        verify = Mock()
+        units.replace_units({"demo.service": "current service"}, activate=("demo.service",),
+                            unit_dir=str(self.root), verify=verify)
+        verify.assert_called_once_with()
+        self.assertIn(["systemctl", "restart", "demo.service"], self.commands)
+        self.assertFalse(any(command[0] == "systemd-analyze" for command in self.commands))
+        self.assertNotIn(["systemctl", "daemon-reload"], self.commands)
+        self.assertNotIn(["systemctl", "enable", "demo.service"], self.commands)
+
+    def test_unchanged_loaded_quiesced_timer_skips_disable_reload_and_enable(self):
+        service = self.root / "demo.service"
+        service.write_text("[Service]\nType=oneshot\n")
+        service.chmod(0o644)
+        self.path.chmod(0o644)
+        original = self.run_command
+
+        def command(args, **kwargs):
+            result = original(args, **kwargs)
+            if args[:3] == ["systemctl", "show", "demo.service"]:
+                result.stdout = (
+                    f"LoadState=loaded\nActiveState=inactive\nSubState=dead\nUnitFileState=static\n"
+                    f"FragmentPath={service}\nNeedDaemonReload=no\nType=oneshot\n"
+                )
+            return result
+
+        with patch.object(units, "run", side_effect=command):
+            units.replace_units(
+                {"demo.service": "[Service]\nType=oneshot\n", "demo.timer": "old unit"},
+                activate=("demo.timer",),
+                deactivate=("demo.timer",),
+                start_once=("demo.service",),
+                unit_dir=str(self.root),
+            )
+        self.assertIn(["systemctl", "stop", "demo.timer"], self.commands)
+        self.assertIn(["systemctl", "start", "demo.service"], self.commands)
+        self.assertIn(["systemctl", "restart", "demo.timer"], self.commands)
+        self.assertFalse(any(command[0] == "systemd-analyze" for command in self.commands))
+        self.assertNotIn(["systemctl", "disable", "demo.timer"], self.commands)
+        self.assertNotIn(["systemctl", "daemon-reload"], self.commands)
+        self.assertNotIn(["systemctl", "enable", "demo.timer"], self.commands)
 
     def test_preservation_rejects_service_activation_and_callback_shortcuts(self):
         for settings in ({"activate": ("demo.service",)}, {"deactivate": ("demo.timer",)},

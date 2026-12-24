@@ -226,7 +226,7 @@ Unit={SERVICE_NAME}.service
 WantedBy=multi-user.target
 """
     replace_units({SERVICE_NAME + ".service": service, SERVICE_NAME + ".timer": timer, SERVICE_NAME + ".path": path_unit},
-                  activate=(SERVICE_NAME + ".timer", SERVICE_NAME + ".path"))
+                  activate=(SERVICE_NAME + ".timer", SERVICE_NAME + ".path"), preserve_unchanged=True)
     print(f"  ✓ Maintenance agent {'enabled' if policy['enabled'] else 'ready to enable in the panel'}; AI identity: {owner.pw_name}")
     if policy["enabled"]:
         print(f"  Sign in to Codex as {owner.pw_name} before AI reviews; deterministic checks work without credentials")

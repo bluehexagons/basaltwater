@@ -11,13 +11,14 @@ import pwd
 import secrets
 import shlex
 import socket
+import stat
 import sys
 import tempfile
 from collections.abc import Mapping, Sequence
 
 from common.agent_steps import install_managed_agent_skills
 from lib.agent.skill_bundles import BASE_AGENT_SKILL_NAMES
-from lib.atomic_io import write_text_atomic
+from lib.atomic_io import _fsync_directory, write_text_atomic
 from lib.command_results import command_error
 from lib.config import GODOT_WEB_HTTPS_PORT
 from lib.nginx_config import certificate_matches_identity
@@ -140,24 +141,58 @@ def discover_local_web_identities() -> list[str]:
     return identities
 
 
+def _extract_pem_public_key(text: str) -> str:
+    begin = "-----BEGIN PUBLIC KEY-----"
+    end = "-----END PUBLIC KEY-----"
+    start = text.find(begin)
+    finish = text.find(end, start) if start >= 0 else -1
+    if start < 0 or finish < 0:
+        return ""
+    return text[start : finish + len(end)].strip()
+
+
+def _parse_openssl_san_identities(text: str) -> set[str]:
+    identities: set[str] = set()
+    lines = text.splitlines()
+    for index, line in enumerate(lines):
+        if "Subject Alternative Name:" not in line:
+            continue
+        san_lines = []
+        for candidate in lines[index + 1 :]:
+            if not candidate.startswith((" ", "\t")):
+                break
+            san_lines.append(candidate.strip())
+        for token in ",".join(san_lines).split(","):
+            entry = token.strip()
+            if entry.startswith("DNS:"):
+                identities.add(entry[4:].strip().rstrip(".").lower())
+            elif entry.startswith("IP Address:"):
+                raw_ip = entry[11:].strip()
+                try:
+                    identities.add(str(ipaddress.ip_address(raw_ip)))
+                except ValueError:
+                    pass
+    return identities
+
+
 def _certificate_key_matches(cert_path: str, key_path: str) -> bool:
-    cert_digest = run(
-        f"openssl x509 -in {shlex.quote(cert_path)} -pubkey -noout | "
-        "openssl pkey -pubin -outform DER | openssl sha256",
+    cert_pubkey = run(
+        ["openssl", "x509", "-in", cert_path, "-pubkey", "-noout"],
         check=False,
         capture_output=True,
     )
-    key_digest = run(
-        f"openssl pkey -in {shlex.quote(key_path)} -pubout -outform DER | "
-        "openssl sha256",
+    key_pubkey = run(
+        ["openssl", "pkey", "-in", key_path, "-pubout"],
         check=False,
         capture_output=True,
     )
+    cert_pem = _extract_pem_public_key(getattr(cert_pubkey, "stdout", None) or "")
+    key_pem = _extract_pem_public_key(getattr(key_pubkey, "stdout", None) or "")
     return (
-        cert_digest.returncode == 0
-        and key_digest.returncode == 0
-        and bool(cert_digest.stdout)
-        and cert_digest.stdout == key_digest.stdout
+        cert_pubkey.returncode == 0
+        and key_pubkey.returncode == 0
+        and bool(cert_pem)
+        and cert_pem == key_pem
     )
 
 
@@ -168,18 +203,53 @@ def _certificate_is_usable(
 ) -> bool:
     if not os.path.isfile(cert_path) or not os.path.isfile(key_path):
         return False
-    current = run(
-        "openssl x509 "
-        f"-checkend {_CERTIFICATE_RENEWAL_SECONDS} -noout "
-        f"-in {shlex.quote(cert_path)}",
+    cert_info = run(
+        [
+            "openssl",
+            "x509",
+            "-noout",
+            "-checkend",
+            str(_CERTIFICATE_RENEWAL_SECONDS),
+            "-pubkey",
+            "-ext",
+            "subjectAltName",
+            "-in",
+            cert_path,
+        ],
         check=False,
         capture_output=True,
     )
-    return (
-        current.returncode == 0
-        and _certificate_key_matches(cert_path, key_path)
-        and all(certificate_matches_identity(cert_path, identity) for identity in identities)
+    if cert_info.returncode != 0:
+        return False
+    stdout = getattr(cert_info, "stdout", None) or ""
+    cert_pem = _extract_pem_public_key(stdout)
+    key_pubkey = run(
+        ["openssl", "pkey", "-in", key_path, "-pubout"],
+        check=False,
+        capture_output=True,
     )
+    key_pem = _extract_pem_public_key(getattr(key_pubkey, "stdout", None) or "")
+    if key_pubkey.returncode != 0 or not cert_pem or cert_pem != key_pem:
+        return False
+    san_identities = _parse_openssl_san_identities(stdout)
+    for identity in identities:
+        try:
+            normalized = str(ipaddress.ip_address(identity))
+        except ValueError:
+            normalized = identity.strip().rstrip(".").lower()
+        if normalized in san_identities:
+            continue
+        if not certificate_matches_identity(cert_path, identity):
+            return False
+    return True
+
+
+def _fsync_and_replace(source: str, destination: str) -> None:
+    """Flush a newly generated file to disk before atomically publishing it."""
+    with open(source, "rb") as file_obj:
+        os.fsync(file_obj.fileno())
+    os.replace(source, destination)
+    _fsync_directory(os.path.dirname(destination) or ".")
 
 
 def _managed_pair_is_partial(cert_path: str, key_path: str) -> bool:
@@ -240,8 +310,8 @@ def _ensure_local_ca() -> bool:
         )
         os.chmod(key_path, 0o600)
         os.chmod(cert_path, 0o644)
-        os.replace(key_path, GODOT_WEB_CA_KEY)
-        os.replace(cert_path, GODOT_WEB_CA_CERT)
+        _fsync_and_replace(key_path, GODOT_WEB_CA_KEY)
+        _fsync_and_replace(cert_path, GODOT_WEB_CA_CERT)
     return True
 
 
@@ -293,8 +363,8 @@ def _ensure_local_server_certificate(identities: list[str]) -> bool:
         )
         os.chmod(key_path, 0o600)
         os.chmod(cert_path, 0o644)
-        os.replace(key_path, GODOT_WEB_KEY)
-        os.replace(cert_path, GODOT_WEB_CERT)
+        _fsync_and_replace(key_path, GODOT_WEB_KEY)
+        _fsync_and_replace(cert_path, GODOT_WEB_CERT)
     return True
 
 
@@ -362,14 +432,27 @@ def _install_chromium_ca_trust(users: list[str]) -> bool:
         safe_database_dir = shlex.quote(database_dir)
         database = shlex.quote(f"sql:{database_dir}")
         user_command = f"runuser -u {safe_username} -- env HOME={safe_home}"
-        run(
-            f"{user_command} mkdir -p -- {safe_database_dir}",
-            check=True,
-        )
-        run(
-            f"{user_command} chmod 700 -- {safe_database_dir}",
-            check=True,
-        )
+        database_dir_ready = False
+        try:
+            dir_stat = os.lstat(database_dir)
+            expected_uid = getattr(account, "pw_uid", None)
+            database_dir_ready = (
+                stat.S_ISDIR(dir_stat.st_mode)
+                and stat.S_IMODE(dir_stat.st_mode) == 0o700
+                and expected_uid is not None
+                and dir_stat.st_uid == expected_uid
+            )
+        except OSError:
+            pass
+        if not database_dir_ready:
+            run(
+                f"{user_command} mkdir -p -- {safe_database_dir}",
+                check=True,
+            )
+            run(
+                f"{user_command} chmod 700 -- {safe_database_dir}",
+                check=True,
+            )
         database_created = not os.path.isfile(os.path.join(database_dir, "cert9.db"))
         if database_created:
             run(
@@ -805,7 +888,13 @@ WantedBy=multi-user.target
     changed = _write_if_changed(GODOT_WEB_CONTROL_UNIT, content, 0o644)
     if changed:
         run("systemctl daemon-reload", check=True)
-    run("systemctl enable basaltwater-web-control.service", check=True)
+    enabled = run(
+        "systemctl is-enabled basaltwater-web-control.service",
+        check=False,
+        capture_output=True,
+    )
+    if enabled.returncode != 0 or (getattr(enabled, "stdout", None) or "").strip() != "enabled":
+        run("systemctl enable basaltwater-web-control.service", check=True)
     if changed:
         run("systemctl restart basaltwater-web-control.service", check=True)
     elif not is_service_active("basaltwater-web-control.service"):
@@ -964,6 +1053,7 @@ def configure_godot_web_host(
         normalized_identities,
         normalized_users,
         normalized_sources,
+        _discover_local=False,
     )
     changed = certificate_changed or changed
     changed = _configure_site_host(
@@ -1026,11 +1116,13 @@ def configure_internal_web_host(
     install_utility: bool = False,
     route_access_sources: Mapping[str, Sequence[str]] | None = None,
     upstream_access_sources: Mapping[int, Sequence[str]] | None = None,
+    _discover_local: bool = True,
 ) -> tuple[str, bool, str, str, bool]:
     """Ensure the shared internal HTTPS origin and forwarding policy exist."""
 
+    local_identities = discover_local_web_identities() if _discover_local else []
     normalized_identities = validate_web_identities(
-        [*identities, *discover_local_web_identities()]
+        [*identities, *local_identities]
     )
     existing_users, existing_sources = _existing_internal_web_policy_values()
     normalized_users = list(dict.fromkeys([*existing_users, *users]))

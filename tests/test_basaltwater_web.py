@@ -203,11 +203,13 @@ class TestInfraWebForwarding(unittest.TestCase):
             "target_host": "::1", "target_port": 3773,
         }
         policy = {**_policy(), "upstream_access_sources": {"3773": []}}
-        stale = [(3, "basaltwater HTTPS forward alias 8444/tcp global", "[ 3] 8444/tcp ALLOW IN Anywhere")]
+        numbered = (
+            "Status: active\n\n"
+            "[ 3] 8444/tcp ALLOW IN Anywhere # basaltwater HTTPS forward alias 8444/tcp global\n"
+        )
         with (
             patch.object(basaltwater_web.shutil, "which", return_value="/usr/sbin/ufw"),
-            patch.object(basaltwater_web, "_ufw_rules", return_value=stale),
-            patch.object(basaltwater_web, "_run_checked", return_value=SimpleNamespace(stdout="Status: active")) as run,
+            patch.object(basaltwater_web, "_run_checked", return_value=SimpleNamespace(stdout=numbered)) as run,
             patch.object(
                 basaltwater_web, "run_command",
                 return_value=SimpleNamespace(returncode=0, stdout="*filter\n:INPUT DROP [0:0]\nCOMMIT\n"),
@@ -215,7 +217,7 @@ class TestInfraWebForwarding(unittest.TestCase):
         ):
             basaltwater_web._reconcile_firewall([route], policy)
         self.assertEqual([call.args[0] for call in run.call_args_list], [
-            ["ufw", "status"], ["ufw", "--force", "delete", "3"],
+            ["ufw", "status", "numbered"], ["ufw", "--force", "delete", "3"],
         ])
         self.assertEqual([call.args[0] for call in filter_table.call_args_list], [
             ["iptables-save", "-t", "filter"], ["ip6tables-save", "-t", "filter"],
@@ -1624,9 +1626,11 @@ class TestInfraWebPolicyReconciliation(unittest.TestCase):
         self.assertEqual(basaltwater_web._load_policy(), self.desired)
         self.assertEqual(basaltwater_web._load_forwards(self.desired), [self.route])
         self.firewall.assert_called_once_with([self.route], self.desired)
+        self.run_checked.reset_mock()
         status, result = self.reconcile()
         self.assertEqual(status, 0)
         self.assertFalse(result["policy_changed"])
+        self.run_checked.assert_not_called()
 
     def test_admin_sources_replace_and_clear_independently_of_shared_policy(self) -> None:
         admin = {**self.route, "listen": 8445, "name": "t3code", "target_port": 3773}

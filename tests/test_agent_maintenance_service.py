@@ -718,6 +718,7 @@ class MaintenanceExecutionTest(unittest.TestCase):
                 self.assertIn("NoNewPrivileges=true", units["basaltwater-maintenance-agent.service"])
                 self.assertIn("wake.json", units["basaltwater-maintenance-agent.path"])
                 self.assertEqual(len(replace.call_args.kwargs["activate"]), 2)
+                self.assertTrue(replace.call_args.kwargs["preserve_unchanged"])
                 write_json_atomic(str(control / "settings.json"), {**DEFAULTS, "interval": 120, "daily_calls": 0})
                 retained = {"checked_at": "earlier", "issues": [], "routines": [], "review": {"status": "skipped"}}
                 write_json_atomic(str(root / "reports.json"), {"version": 1, "context": {}, "reports": [retained]})

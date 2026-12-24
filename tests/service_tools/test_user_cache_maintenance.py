@@ -124,6 +124,20 @@ class TestUserCacheHelpers(unittest.TestCase):
         self.assertNotIn("/home/developer", environment["PATH"])
         self.assertEqual(environment["CODEX_HOME"], "/home/agent/.codex")
 
+    @patch("common.service_tools.user_cache_maintenance.run_captured")
+    def test_tool_command_without_nvm_avoids_shell_when_missing_or_present(self, mock_run):
+        context = self._context("/home/agent")
+        with patch.object(user_cache_maintenance.shutil, "which", return_value=None):
+            missing = user_cache_maintenance.run_tool_command(context, ["pip3", "cache", "dir"])
+        self.assertEqual(missing.returncode, user_cache_maintenance._TOOL_NOT_FOUND_EXIT)
+        mock_run.assert_not_called()
+
+        mock_run.return_value = subprocess.CompletedProcess([], 0, "/home/agent/.cache/uv\n", "")
+        with patch.object(user_cache_maintenance.shutil, "which", return_value="/home/agent/.local/bin/uv"):
+            found = user_cache_maintenance.run_tool_command(context, ["uv", "cache", "dir"])
+        self.assertEqual(found.returncode, 0)
+        self.assertEqual(mock_run.call_args.args[0], ["/home/agent/.local/bin/uv", "cache", "dir"])
+
     @patch("common.service_tools.user_cache_maintenance.run_tool_command")
     def test_query_cache_path_uses_first_available_tool(self, mock_run):
         mock_run.side_effect = [

@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import pwd
 import select
+import shutil
 import socket
 import stat
 import subprocess
@@ -265,6 +266,9 @@ def launch(account, root: Path, *, dry_run: bool, agent_storage_only: bool) -> i
     if agent_storage_only:
         return _launch_observed(account, [*observed, "--agent-storage-only"], environment)
     cache_status = _launch_observed(account, observed, environment)
+
+    if shutil.which("podman", path="/usr/local/bin:/usr/bin:/bin") is None:
+        return cache_status
 
     # Rootless Podman needs its system UID/GID mapping helpers on cold startup.
     # This process has the account identity and no observer socket.

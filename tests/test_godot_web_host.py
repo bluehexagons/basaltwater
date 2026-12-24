@@ -366,6 +366,52 @@ class TestGodotWebHost(unittest.TestCase):
             self.assertEqual(commands.count("systemctl daemon-reload"), 1)
             self.assertEqual(commands.count("systemctl restart basaltwater-web-control.service"), 1)
 
+    def test_control_service_skips_enable_when_already_enabled(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            helper = os.path.join(directory, "control.py")
+            utility = os.path.join(directory, "web.py")
+            for path in (helper, utility):
+                with open(path, "w", encoding="utf-8") as file_obj:
+                    file_obj.write("# original source\n")
+            with (
+                patch.object(godot_web_steps, "GODOT_WEB_CONTROL", helper),
+                patch.object(godot_web_steps, "GODOT_WEB_UTILITY", utility),
+                patch.object(godot_web_steps, "_write_if_changed", return_value=False),
+                patch.object(godot_web_steps, "is_service_active", return_value=True),
+                patch.object(
+                    godot_web_steps,
+                    "run",
+                    return_value=SimpleNamespace(returncode=0, stdout="enabled\n"),
+                ) as run,
+            ):
+                self.assertFalse(godot_web_steps._configure_web_control_service())
+        commands = [call.args[0] for call in run.call_args_list]
+        self.assertEqual(commands, ["systemctl is-enabled basaltwater-web-control.service"])
+
+    def test_certificate_is_usable_checks_expiry_key_and_sans_in_two_openssl_calls(self) -> None:
+        import subprocess
+        with tempfile.TemporaryDirectory() as directory:
+            key = os.path.join(directory, "server.key")
+            cert = os.path.join(directory, "server.crt")
+            subprocess.run(
+                [
+                    "openssl", "req", "-x509", "-newkey", "rsa:2048", "-sha256", "-nodes",
+                    "-days", "90", "-subj", "/CN=test",
+                    "-addext", "subjectAltName=DNS:vm.example,DNS:localhost,IP:127.0.0.1,IP:::1,IP:192.0.2.10",
+                    "-keyout", key, "-out", cert,
+                ],
+                check=True,
+                capture_output=True,
+            )
+            with patch.object(godot_web_steps, "run", wraps=godot_web_steps.run) as wrapped_run:
+                self.assertTrue(
+                    godot_web_steps._certificate_is_usable(
+                        cert, key, ["vm.example", "localhost", "127.0.0.1", "::1", "192.0.2.10"]
+                    )
+                )
+            self.assertEqual(wrapped_run.call_count, 2)
+            self.assertFalse(godot_web_steps._certificate_is_usable(cert, key, ["missing.example"]))
+
     def test_unchanged_inactive_control_service_is_started(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             helper = os.path.join(directory, "control.py")

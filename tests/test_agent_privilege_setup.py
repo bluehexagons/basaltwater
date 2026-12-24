@@ -1116,3 +1116,22 @@ class LifecycleTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "First installation"):
             self.steps.configure_privilege_broker(self.config)
         self.assertFalse(self.policy_path.exists())
+
+    def test_unchanged_loaded_broker_units_skip_verify_disable_reload_and_enable_while_restarting(self):
+        self.steps.configure_privilege_broker(self.config)
+        for name, state in self.states.items():
+            state["FragmentPath"] = str(self.units / (name + ".service"))
+            state["NeedDaemonReload"] = "no"
+        self.config.privilege_broker_auth = None
+        self.run.reset_mock()
+
+        self.steps.configure_privilege_broker(self.config)
+
+        commands = [call.args[0] for call in self.run.call_args_list]
+        self.assertFalse(any(cmd[0] == "systemd-analyze" for cmd in commands), commands)
+        self.assertNotIn(["systemctl", "daemon-reload"], commands)
+        self.assertFalse(any(cmd[:2] == ["systemctl", "disable"] for cmd in commands), commands)
+        self.assertFalse(any(cmd[:2] == ["systemctl", "enable"] for cmd in commands), commands)
+        for name in (self.steps.BROKER, self.steps.WEB):
+            self.assertIn(["systemctl", "stop", name + ".service"], commands)
+            self.assertIn(["systemctl", "restart", name + ".service"], commands)
