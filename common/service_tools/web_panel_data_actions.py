@@ -171,7 +171,10 @@ def recovery_form(job: dict, finding: dict, csrf: str, submitted: dict | None = 
     if parity_unavailable:
         return f'<div class="scrub-actions">{comparison}{main}</div>'
     return (f'<div class="scrub-actions">{comparison}{main}</div>'
-            f'<details class="scrub-other"><summary>Other recovery options</summary>{rest}<details><summary>Restore from backup</summary>{restore}</details></details>')
+            '<details class="event-disclosure scrub-other"><summary><span class="disclosure-title">Other recovery options</span></summary>'
+            f'<div class="event-disclosure-body">{rest}'
+            '<details class="event-disclosure event-disclosure-raw"><summary><span class="disclosure-title">Restore from backup</span></summary>'
+            f'<div class="event-disclosure-body">{restore}</div></details></div></details>')
 
 
 def render_review(manager: PanelData, fields: dict[str, str], csrf: str) -> str:
@@ -206,7 +209,7 @@ def batch_form(job: dict, csrf: str) -> str:
 <p>Select up to {BATCH_LIMIT} files on this page.</p>
 <div class="scrub-actions"><button name="action" value="verify" formaction="{VERIFY_ACTION}">Verify selected files</button>
 <button name="action" value="quarantine">Review quarantine</button></div>
-<details><summary>Permanent deletion</summary><button name="action" value="delete">Review permanent deletion</button></details></form>'''
+<details class="event-disclosure event-disclosure-raw"><summary><span class="disclosure-title">Permanent deletion</span></summary><div class="event-disclosure-body"><button name="action" value="delete">Review permanent deletion</button></div></details></form>'''
 
 
 def batch_checkbox(finding: dict) -> str:

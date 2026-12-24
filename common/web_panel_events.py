@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -19,10 +21,15 @@ WEB_PANEL_AUDIT_DIR = f"{WEB_PANEL_DATA_DIR}/audit"
 WEB_PANEL_AUDIT_SNAPSHOT = f"{WEB_PANEL_AUDIT_DIR}/events.json"
 WEB_PANEL_NOTIFICATION_DIR = f"{WEB_PANEL_DATA_DIR}/notifications"
 WEB_PANEL_NOTIFICATION_LOG = f"{WEB_PANEL_NOTIFICATION_DIR}/events.jsonl"
+WEB_PANEL_NOTIFICATION_ACKNOWLEDGMENTS = (
+    f"{WEB_PANEL_NOTIFICATION_DIR}/acknowledgments.json"
+)
 WEB_PANEL_INGEST_TOKEN = "/etc/basaltwater/web-panel/notification-ingest.token"
 WEB_PANEL_NOTIFICATION_ENDPOINT = "/api/v1/notifications"
+NOTIFICATION_ACK_ACTION = "/actions/notifications/acknowledge"
 
 _MAX_FILE_BYTES = 5 * 1024 * 1024
+_MAX_ACK_BYTES = 128 * 1024
 _MAX_NOTIFICATION_BYTES = 32 * 1024
 _MAX_NOTIFICATION_EVENTS = 100
 _MAX_AUDIT_EVENTS = 100
@@ -32,6 +39,7 @@ _MAX_DATA_DEPTH = 6
 _MAX_DATA_ITEMS = 100
 _MAX_AUDIT_SNAPSHOT_AGE = timedelta(minutes=15)
 _MAX_AUDIT_CLOCK_SKEW = timedelta(minutes=5)
+_HEX32_RE = re.compile(r"^[0-9a-f]{32}$")
 _EVENT_ID_CHARACTERS = frozenset(
     "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_"
 )
@@ -267,13 +275,21 @@ def load_audit_snapshot(
         events, list
     ):
         return unavailable()
-    suppressed_setup_events = payload.get("suppressed_setup_events", 0)
-    if (
-        not isinstance(suppressed_setup_events, int)
-        or isinstance(suppressed_setup_events, bool)
-        or not 0 <= suppressed_setup_events <= _MAX_AUDIT_SUPPRESSED_EVENTS
-    ):
-        suppressed_setup_events = 0
+    def _bounded_count(field_name: str) -> int:
+        raw_value = payload.get(field_name, 0)
+        if (
+            not isinstance(raw_value, int)
+            or isinstance(raw_value, bool)
+            or not 0 <= raw_value <= _MAX_AUDIT_SUPPRESSED_EVENTS
+        ):
+            return 0
+        return raw_value
+
+    suppressed_setup_events = _bounded_count("suppressed_setup_events")
+    suppressed_maintenance_events = _bounded_count("suppressed_maintenance_events")
+    suppressed_routine_module_events = _bounded_count(
+        "suppressed_routine_module_events"
+    )
     if (
         not isinstance(generated_at, str)
         or not generated_at
@@ -329,7 +345,15 @@ def load_audit_snapshot(
             "timestamp": timestamp[:64],
             "severity": "warning" if event.get("severity") == "warning" else "info",
         }
-        for name in ("paths", "operations", "actors", "executables"):
+        for name in (
+            "paths",
+            "operations",
+            "actors",
+            "executables",
+            "module_names",
+            "outcomes",
+            "login_context",
+        ):
             values = event.get(name)
             if isinstance(values, list):
                 record[name] = [
@@ -344,6 +368,8 @@ def load_audit_snapshot(
         "issues": safe_issues,
         "events": safe_events,
         "suppressed_setup_events": suppressed_setup_events,
+        "suppressed_maintenance_events": suppressed_maintenance_events,
+        "suppressed_routine_module_events": suppressed_routine_module_events,
     }
 
 
@@ -381,17 +407,128 @@ def load_notification_events(
     return events
 
 
+def notification_acknowledgments_path(
+    log_path: str = WEB_PANEL_NOTIFICATION_LOG,
+) -> str:
+    """Place review acknowledgments beside the bounded notification log."""
+
+    return os.path.join(os.path.dirname(log_path), "acknowledgments.json")
+
+
+def notification_episode_token(record: dict[str, Any]) -> str:
+    """Return a stable, opaque 32-hex identifier for one notification episode."""
+
+    notification = record["notification"]
+    event = notification["event"]
+    operator = notification["operator"]
+    key = event.get("deduplication_key")
+    source = record.get("source_ip")
+    if key and source and source != "unknown":
+        parts = ["keyed", str(source), str(operator["system"]), str(event["type"]), str(key)]
+    else:
+        parts = [
+            "single",
+            str(record.get("received_at", "")),
+            str(source or ""),
+            str(operator["system"]),
+            str(event["type"]),
+            str(event.get("id") or ""),
+            str(operator["subject"]),
+            str(operator["what_happened"])[:256],
+        ]
+    return hashlib.sha256(
+        json.dumps(parts, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()[:32]
+
+
+def notification_receipt_marker(record: dict[str, Any]) -> str:
+    """Return a 32-hex marker identifying a received notification record."""
+
+    notification = record["notification"]
+    event = notification["event"]
+    operator = notification["operator"]
+    parts = [
+        str(record.get("received_at", "")),
+        str(record.get("source_ip", "")),
+        str(operator["system"]),
+        str(event["type"]),
+        str(event.get("id") or ""),
+        str(operator["subject"]),
+        str(operator["what_happened"])[:256],
+    ]
+    return hashlib.sha256(
+        json.dumps(parts, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()[:32]
+
+
+def load_notification_acknowledgments(
+    path: str = WEB_PANEL_NOTIFICATION_ACKNOWLEDGMENTS,
+) -> dict[str, dict[str, Any]]:
+    """Load bounded operator review markers, failing closed on invalid files."""
+
+    content = _read_regular_text(path, maximum=_MAX_ACK_BYTES)
+    if content is None:
+        return {}
+    try:
+        payload = json.loads(content)
+    except (RecursionError, ValueError):
+        return {}
+    if not isinstance(payload, dict) or payload.get("version") != 1:
+        return {}
+    raw_episodes = payload.get("episodes")
+    if not isinstance(raw_episodes, dict):
+        return {}
+    validated: dict[str, dict[str, Any]] = {}
+    for token, entry in raw_episodes.items():
+        if len(validated) >= _MAX_NOTIFICATION_EVENTS:
+            break
+        if (
+            not isinstance(token, str)
+            or not _HEX32_RE.fullmatch(token)
+            or not isinstance(entry, dict)
+        ):
+            continue
+        receipt = entry.get("receipt")
+        received_at = entry.get("received_at")
+        reviewed_at = entry.get("reviewed_at")
+        count = entry.get("count", 1)
+        if (
+            not isinstance(receipt, str)
+            or not _HEX32_RE.fullmatch(receipt)
+            or not isinstance(received_at, str)
+            or not 0 < len(received_at) <= 64
+            or not isinstance(reviewed_at, str)
+            or not 0 < len(reviewed_at) <= 64
+            or type(count) is not int
+            or not 1 <= count <= _MAX_NOTIFICATION_EVENTS
+        ):
+            continue
+        validated[token] = {
+            "receipt": receipt,
+            "received_at": received_at,
+            "reviewed_at": reviewed_at,
+            "count": count,
+        }
+    return validated
+
+
 def unresolved_notification_alerts(
     newest_first: list[dict[str, Any]],
+    *,
+    acknowledgments: dict[str, dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """Summarize unresolved warning/error episodes within retained history.
 
     Receipt order is authoritative: sender clocks and occurrence times are not
     trusted. Only explicit keys from the same source, system, and event type
     can coalesce or clear an episode. Unkeyed or unattributed events stand alone.
+    Operator acknowledgments clear an episode through the reviewed receipt; any
+    newer firing receipt reopens it immediately.
     """
 
+    acks = acknowledgments if isinstance(acknowledgments, dict) else {}
     episodes: dict[tuple[object, ...], dict[str, Any]] = {}
+    seen_markers: dict[tuple[str, str], int] = {}
     for index, record in enumerate(reversed(newest_first)):
         notification = record["notification"]
         event = notification["event"]
@@ -405,14 +542,111 @@ def unresolved_notification_alerts(
         if event["state"] != "firing" or event["status"] not in {"warning", "error"}:
             episodes.pop(identity, None)
             continue
+        token = notification_episode_token(record)
+        marker = notification_receipt_marker(record)
+        seen_key = (token, marker)
+        seen_count = seen_markers.get(seen_key, 0) + 1
+        seen_markers[seen_key] = seen_count
+        ack = acks.get(token)
+        if isinstance(ack, dict) and ack.get("receipt") == marker:
+            ack_count = ack.get("count", 1)
+            if type(ack_count) is int and seen_count <= ack_count:
+                episodes.pop(identity, None)
+                continue
         previous = episodes.get(identity)
         episodes[identity] = {
             "record": record,
             "count": previous["count"] + 1 if previous else 1,
             "first_received_at": previous["first_received_at"] if previous else record["received_at"],
             "order": index,
+            "episode_token": token,
+            "receipt_marker": marker,
         }
     return sorted(episodes.values(), key=lambda episode: episode["order"], reverse=True)
+
+
+def acknowledge_notification_alerts(
+    log_path: str = WEB_PANEL_NOTIFICATION_LOG,
+    *,
+    episode_token: str | None = None,
+    receipt_marker: str | None = None,
+    before_received_at: str | None = None,
+    ack_path: str | None = None,
+) -> int:
+    """Mark one or all currently visible unresolved alerts as reviewed.
+
+    Retains the underlying notification history untouched. A single-alert review
+    checks both the episode token and latest receipt marker so a newly arrived
+    report cannot be dismissed unseen. Bulk review honors ``before_received_at``
+    so newer arrivals after page load remain unresolved.
+    """
+
+    target_ack_path = ack_path or notification_acknowledgments_path(log_path)
+    validate_filesystem_path(target_ack_path, must_exist=False)
+    if os.path.lexists(target_ack_path) and (
+        os.path.islink(target_ack_path) or not os.path.isfile(target_ack_path)
+    ):
+        raise RuntimeError(f"Refusing unsafe notification acknowledgments file: {target_ack_path}")
+    parent = os.path.dirname(target_ack_path)
+    if os.path.islink(parent) or not os.path.isdir(parent):
+        raise RuntimeError(f"Notification acknowledgments directory is unavailable: {parent}")
+
+    if episode_token is not None:
+        if not isinstance(episode_token, str) or not _HEX32_RE.fullmatch(episode_token):
+            raise ValueError("Invalid notification episode identifier")
+        if not isinstance(receipt_marker, str) or not _HEX32_RE.fullmatch(receipt_marker):
+            raise ValueError("Invalid notification receipt marker")
+    elif before_received_at is not None:
+        before_received_at = _bounded_string(
+            before_received_at, "notification review cutoff", maximum=64
+        )
+
+    events = list(reversed(load_notification_events(log_path)))
+    acks = load_notification_acknowledgments(target_ack_path)
+    unresolved = unresolved_notification_alerts(events, acknowledgments=acks)
+
+    marker_counts: dict[tuple[str, str], int] = {}
+    retained_tokens: set[str] = set()
+    for record in events:
+        token = notification_episode_token(record)
+        marker = notification_receipt_marker(record)
+        retained_tokens.add(token)
+        marker_counts[(token, marker)] = marker_counts.get((token, marker), 0) + 1
+
+    reviewed_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    acknowledged = 0
+    for alert in unresolved:
+        token = str(alert["episode_token"])
+        marker = str(alert["receipt_marker"])
+        received_at = str(alert["record"]["received_at"])
+        if episode_token is not None:
+            if token != episode_token or marker != receipt_marker:
+                continue
+        elif before_received_at is not None and received_at > before_received_at:
+            continue
+        acks[token] = {
+            "receipt": marker,
+            "received_at": received_at[:64],
+            "reviewed_at": reviewed_at,
+            "count": min(
+                marker_counts.get((token, marker), 1), _MAX_NOTIFICATION_EVENTS
+            ),
+        }
+        acknowledged += 1
+
+    pruned = {
+        token: entry
+        for token, entry in acks.items()
+        if token in retained_tokens
+    }
+    if acknowledged or pruned != acks:
+        content = json.dumps(
+            {"version": 1, "episodes": pruned},
+            separators=(",", ":"),
+            sort_keys=True,
+        ) + "\n"
+        write_text_atomic(target_ack_path, content, mode=0o600)
+    return acknowledged
 
 
 def append_notification_event(

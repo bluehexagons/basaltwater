@@ -134,8 +134,13 @@ def render_security_findings(notification: dict[str, Any]) -> tuple[str, str]:
     omitted = len(findings) - _MAX_FINDINGS
     note = f'<p class="event-meta">Showing {_MAX_FINDINGS} of {len(findings)} structured findings.</p>' if omitted > 0 else ""
     summary = " · ".join(titles[:3]) or "Security monitor findings"
+    count_label = f"{len(findings)} {'finding' if len(findings) == 1 else 'findings'}"
     return summary, (
-        '<details><summary>Security findings</summary>'
+        '<details class="event-disclosure"><summary>'
+        '<span class="disclosure-title">Security findings</span>'
+        f'<span class="disclosure-meta">{count_label}</span>'
+        '</summary><div class="event-disclosure-body">'
         '<p class="event-meta">Times without a timezone are shown as reported by the sender.</p>'
-        f'{window_facts}<ul class="event-findings">{"".join(findings[:_MAX_FINDINGS])}</ul>{note}</details>'
+        f'{window_facts}<ul class="event-findings">{"".join(findings[:_MAX_FINDINGS])}</ul>{note}'
+        '</div></details>'
     )

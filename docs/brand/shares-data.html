@@ -43,7 +43,79 @@ header .refresh-link:not(.agent-primary) { background: var(--panel); }
 header .refresh-link:not(.agent-primary):hover { background: var(--accent-soft); }
 .metric-value.active { color: var(--ok); }
 .metric-value.failed, .metric-value.unavailable { color: var(--bad); }
+.panel-drawers { display: grid; gap: 10px; margin-top: 14px; }
+.panel-drawer {
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  overflow: hidden;
+}
+.panel-drawer > summary {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 16px;
+  color: var(--text);
+  font-weight: 650;
+  list-style: none;
+}
+.panel-drawer > summary::-webkit-details-marker { display: none; }
+.panel-drawer > summary:hover { background: var(--accent-soft); }
+.panel-drawer > summary::after {
+  content: "Show +";
+  flex: none;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: .78rem;
+  font-weight: 700;
+}
+.panel-drawer[open] > summary {
+  border-bottom: 1px solid var(--divider);
+  background: var(--panel);
+}
+.panel-drawer[open] > summary::after { content: "Hide −"; }
+.panel-drawer-body {
+  padding: 14px 16px;
+  background: var(--bg);
+}
+.panel-drawer-body > :first-child { margin-top: 0; }
+.panel-drawer-body > :last-child { margin-bottom: 0; }
+.disclosure-more {
+  margin-top: 10px;
+}
+.disclosure-more > summary {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  border: 1px dashed var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--accent);
+  font-weight: 650;
+  list-style: none;
+}
+.disclosure-more > summary::-webkit-details-marker { display: none; }
+.disclosure-more > summary:hover { border-color: var(--accent); background: var(--accent-soft); }
+.disclosure-more > summary::after {
+  content: "+";
+  font-size: 1.1rem;
+  line-height: 1;
+}
+.disclosure-more[open] > summary {
+  margin-bottom: 10px;
+  border-style: solid;
+}
+.disclosure-more[open] > summary::after { content: "−"; }
 .history > summary { margin: 10px 0; }
+.panel-drawer.history > summary { margin: 0; }
 .diagnostic-filters {
   display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
   gap: 14px; align-items: end; padding: 18px; margin-bottom: 18px;
@@ -270,9 +342,10 @@ meter::-moz-meter-bar { background: var(--accent); }
 .trust-summary-note { display: block; color: var(--muted); font-size: .85rem; }
 .trust-panel > strong { display: block; }
 .trust-panel > p { margin: 5px 0 0; color: var(--muted); }
-.trust-panel details { margin-top: 14px; }
-.trust-panel details > summary { width: auto; font-weight: 700; }
-.trust-panel details[open] > summary { margin-bottom: 10px; }
+.trust-panel details:not(.event-disclosure) { margin-top: 14px; }
+.trust-panel details:not(.event-disclosure) > summary { width: auto; font-weight: 700; }
+.trust-panel details:not(.event-disclosure)[open] > summary { margin-bottom: 10px; }
+.trust-panel .event-disclosure { margin-top: 14px; }
 .trust-panel .trust-actions + .fingerprint { margin-top: 13px; }
 .trust-gui { margin: 0; padding-left: 22px; }
 .trust-gui li { margin-top: 8px; }
@@ -333,21 +406,111 @@ meter::-moz-meter-bar { background: var(--accent); }
   background: var(--panel);
   box-shadow: var(--shadow);
 }
+.event.severity-warning { border-left: 4px solid var(--warning); }
+.event.severity-error { border-left: 4px solid var(--bad); }
 .event-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 12px;
+}
+.event-head-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+.event-ack-form { margin: 0; }
+.event-ack-button {
+  background: var(--panel);
+  color: var(--accent);
+  border: 1px solid var(--line);
+  font-size: .82rem;
+  font-weight: 650;
+  padding: 8px 12px;
+}
+.event-ack-button:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.notifications-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  margin: 0 0 10px;
 }
 .event-meta { margin: 3px 0 0; color: var(--muted); font-size: .82rem; }
 .event-detail { margin: 8px 0 0; }
 .event-values { margin: 8px 0 0; color: var(--muted); font-size: .85rem; }
+.audit-facts {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--divider);
+}
 .event-timing { display: flex; flex-wrap: wrap; gap: 2px 16px; }
 .event-actions { margin: 8px 0 0; padding-left: 20px; }
+.event-drawers {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--divider);
+}
+.event-disclosure {
+  margin: 0;
+  border: 1px solid var(--divider);
+  border-radius: 8px;
+  background: var(--bg);
+  overflow: hidden;
+}
+.event-disclosure > summary {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  color: var(--text);
+  font-size: .86rem;
+  font-weight: 650;
+  list-style: none;
+}
+.event-disclosure > summary::-webkit-details-marker { display: none; }
+.event-disclosure > summary:hover { background: var(--accent-soft); }
+.event-disclosure > summary .disclosure-title { margin-right: auto; }
+.event-disclosure > summary .disclosure-meta {
+  flex: none;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: .78rem;
+  font-weight: 500;
+}
+.event-disclosure > summary::after {
+  content: "Show +";
+  flex: none;
+  color: var(--accent);
+  font-size: .78rem;
+  font-weight: 700;
+}
+.event-disclosure[open] > summary { border-bottom: 1px solid var(--divider); }
+.event-disclosure[open] > summary::after { content: "Hide −"; }
+.event-disclosure-raw > summary { color: var(--muted); }
+.event-disclosure-body { padding: 12px; }
+.event-disclosure-body > :first-child { margin-top: 0; }
+.event-disclosure-body > :last-child { margin-bottom: 0; }
+.event-disclosure-body pre {
+  margin: 0;
+  border: 1px solid var(--divider);
+  background: var(--panel);
+}
 .event > details { margin-top: 0; }
 .event > details > pre { margin-top: 0; }
-.event-findings { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
-.event-findings > li { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; }
+.event-findings { display: grid; gap: 8px; margin: 10px 0 0; padding: 0; list-style: none; }
+.event-findings > li {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px 12px;
+  background: var(--panel);
+}
 .event-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 12px;
   margin: 4px 0 0; font-size: .85rem; }
 .event-facts dt { color: var(--muted); }
@@ -413,7 +576,7 @@ button {
 button:disabled { opacity: .65; cursor: not-allowed; }
 @media (forced-colors: active) {
   :root { --focus-ring: 3px solid Highlight; }
-  button { border-color: ButtonText; }
+  button, .panel-drawer, .event-disclosure, .disclosure-more > summary { border-color: ButtonText; }
   button:disabled { border-color: GrayText; opacity: 1; }
 }
 
@@ -471,6 +634,8 @@ footer {
   .metric, .host-overview .metric, section[aria-labelledby="agent-activity-heading"] .metric { padding: 12px; }
   .metric-value, .host-overview .metric-value { font-size: 1.12rem; }
   .section-heading, .event-head { align-items: start; flex-direction: column; gap: 6px; }
+  .event-head-controls { width: 100%; justify-content: space-between; }
+  .event-head-controls .event-ack-button { width: auto; }
   .meta div { flex-wrap: wrap; border-radius: 12px; }
   .access-list li { grid-template-columns: 1fr; }
   .access-list span { grid-column: 1; }
@@ -486,9 +651,14 @@ footer {
   border:1px solid var(--line); border-radius:8px; color:var(--accent); text-decoration:none; }
 .data-tabs a[aria-current=page] { color:var(--panel); background:var(--accent); font-weight:700; }
 .data-header-links { display:flex; flex-wrap:wrap; gap:8px 20px; align-items:center; }
-.data-activity { border:1px solid var(--line); border-radius:8px; padding:0 16px; margin:16px 0; }
-.data-activity > summary { width:100%; font-weight:700; }
-.data-activity > section { margin:16px 0; }
+.data-activity { border:1px solid var(--line); border-radius:10px; background:var(--panel); margin:16px 0; overflow:hidden; }
+.data-activity > summary { display:flex; align-items:center; justify-content:space-between; gap:12px; width:100%; padding:12px 16px; color:var(--text); font-weight:700; list-style:none; }
+.data-activity > summary::-webkit-details-marker { display:none; }
+.data-activity > summary:hover { background:var(--accent-soft); }
+.data-activity > summary::after { content:"Show +"; flex:none; padding:3px 10px; border-radius:999px; background:var(--accent-soft); color:var(--accent); font-size:.78rem; font-weight:700; }
+.data-activity[open] > summary { border-bottom:1px solid var(--divider); }
+.data-activity[open] > summary::after { content:"Hide −"; }
+.data-activity > section, .data-activity > p { margin:16px; }
 .data-activity .event + .event { margin-top:12px; }
 .data-activity .event > :first-child { margin-top:0; }
 .data-activity .event > :last-child { margin-bottom:0; }
@@ -582,11 +752,11 @@ footer {
 
 <p>Run repair to reconstruct a staged copy using existing parity.</p>
 
-<details><summary>Evidence</summary>
+<details class="event-disclosure"><summary><span class="disclosure-title">Evidence</span></summary><div class="event-disclosure-body">
 <p class="event-meta">First detected: <time data-local-time datetime="2026-01-01T09:00:00+00:00" title="2026-01-01T09:00:00+00:00">2026-01-01 09:00:00 UTC</time> · Last checked: <time data-local-time datetime="2026-01-01T09:00:00+00:00" title="2026-01-01T09:00:00+00:00">2026-01-01 09:00:00 UTC</time></p>
 <p>Inspect the saved PAR2 evidence and file identity on the controller.</p>
 <pre><code>basaltw scrub inspect workshop.example.test --directory /srv/archive --database /srv/parity/archive --file /srv/archive/photos/holiday.jpg</code></pre>
-<a class="refresh-link" href="https://github.com/bluehexagons/basaltwater/blob/main/docs/storage/scrub-recovery.md">Read the scrub recovery guide ↗</a></details></li><li class="event data-finding">
+<a class="refresh-link" href="https://github.com/bluehexagons/basaltwater/blob/main/docs/storage/scrub-recovery.md">Read the scrub recovery guide ↗</a></div></details></li><li class="event data-finding">
 <div class="data-finding-head"><h3>notes.txt</h3>
 <span class="badge warning">Content needs verification</span>
 </div>
@@ -594,11 +764,11 @@ footer {
 
 <p>Verify against existing parity; timestamps do not prove an intentional edit.</p>
 
-<details><summary>Evidence</summary>
+<details class="event-disclosure"><summary><span class="disclosure-title">Evidence</span></summary><div class="event-disclosure-body">
 <p class="event-meta">First detected: <time data-local-time datetime="2026-01-01T09:00:00+00:00" title="2026-01-01T09:00:00+00:00">2026-01-01 09:00:00 UTC</time> · Last checked: <time data-local-time datetime="2026-01-01T09:00:00+00:00" title="2026-01-01T09:00:00+00:00">2026-01-01 09:00:00 UTC</time></p>
 <p>Inspect the saved PAR2 evidence and file identity on the controller.</p>
 <pre><code>basaltw scrub inspect workshop.example.test --directory /srv/archive --database /srv/parity/archive --file /srv/archive/documents/notes.txt</code></pre>
-<a class="refresh-link" href="https://github.com/bluehexagons/basaltwater/blob/main/docs/storage/scrub-recovery.md">Read the scrub recovery guide ↗</a></details></li><li class="event data-finding">
+<a class="refresh-link" href="https://github.com/bluehexagons/basaltwater/blob/main/docs/storage/scrub-recovery.md">Read the scrub recovery guide ↗</a></div></details></li><li class="event data-finding">
 <div class="data-finding-head"><h3>missing.flac</h3>
 <span class="badge warning">File missing</span>
 </div>
@@ -606,11 +776,11 @@ footer {
 
 <p>Restore or repair the missing file; recovery evidence has been retained.</p>
 
-<details><summary>Evidence</summary>
+<details class="event-disclosure"><summary><span class="disclosure-title">Evidence</span></summary><div class="event-disclosure-body">
 <p class="event-meta">First detected: <time data-local-time datetime="2026-01-01T09:00:00+00:00" title="2026-01-01T09:00:00+00:00">2026-01-01 09:00:00 UTC</time> · Last checked: <time data-local-time datetime="2026-01-01T09:00:00+00:00" title="2026-01-01T09:00:00+00:00">2026-01-01 09:00:00 UTC</time></p>
 <p>Inspect the saved PAR2 evidence and file identity on the controller.</p>
 <pre><code>basaltw scrub inspect workshop.example.test --directory /srv/archive --database /srv/parity/archive --file /srv/archive/media/missing.flac</code></pre>
-<a class="refresh-link" href="https://github.com/bluehexagons/basaltwater/blob/main/docs/storage/scrub-recovery.md">Read the scrub recovery guide ↗</a></details></li></ul><nav class="data-pagination" aria-label="Findings pages"></nav></section><section aria-labelledby="scrub-health"><h2 id="scrub-health" class="section-title"><span class="section-icon tone-sea"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l8 5v9l-8 6-8-6V7Z M8 12l3 3 5-6"/></svg></span>Task health</h2><form class="diagnostic-filters data-filters" method="get" action="/shares-data#scrub-health">
+<a class="refresh-link" href="https://github.com/bluehexagons/basaltwater/blob/main/docs/storage/scrub-recovery.md">Read the scrub recovery guide ↗</a></div></details></li></ul><nav class="data-pagination" aria-label="Findings pages"></nav></section><section aria-labelledby="scrub-health"><h2 id="scrub-health" class="section-title"><span class="section-icon tone-sea"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l8 5v9l-8 6-8-6V7Z M8 12l3 3 5-6"/></svg></span>Task health</h2><form class="diagnostic-filters data-filters" method="get" action="/shares-data#scrub-health">
 <input type="hidden" name="view" value="scrubs">
 <div><label for="scrub-task-search">Scrub root contains</label><input id="scrub-task-search" name="task" value="" maxlength="400" pattern=".{0,200}" title="Use at most 200 characters" type="search"></div>
 <button>Filter tasks</button><a class="refresh-link" href="shares-data.html?view=scrubs#scrub-health">Clear task filter</a></form><p class="count">Showing 1–1 of 1 matching scrub tasks</p><ul class="data-list"><li class="event"><h3>/srv/archive</h3><p><span class="badge warning">Unresolved findings</span></p><dl class="job-facts"><div><dt>Full scan interval</dt><dd>weekly</dd></div><div><dt>Open findings</dt><dd>3</dd></div><div><dt>Parity directory</dt><dd>/srv/parity/archive</dd></div><div><dt>Last full scan</dt><dd><time data-local-time datetime="2026-01-01T09:00:00+00:00" title="2026-01-01T09:00:00+00:00">2026-01-01 09:00:00 UTC</time></dd></div></dl><p><a class="refresh-link" href="shares-data.html?view=scrubs&amp;scope=d6929074008ae97fd93a3008448a7b21121988482510d3e3ef5161aee53e5098#findings-heading">Browse this task’s findings →</a></p></li></ul><nav class="data-pagination" aria-label="Tasks pages"></nav></section><h2 id="routine-list-heading" class="section-title"><span class="section-icon tone-workspace"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2h12l4 4v14H2V6Z M2 8h20 M2 14h20 M8 8v12 M15 8v12"/></svg></span>Scrub tasks</h2><p class="data-notice">Active scrubs verify and attempt staged repair on their full scan interval, and maintain parity daily. Pausing skips both while retaining mirror safeguards for open findings.</p><ul class="data-list"><li class="event"><div class="event-head"><h3>/srv/archive</h3><span class="badge">Active</span></div><dl class="job-facts"><div><dt>Kind</dt><dd>Scrub task</dd></div><div><dt>Scrub root</dt><dd>/srv/archive</dd></div><div><dt>Parity directory</dt><dd>/srv/parity/archive</dd></div><div><dt>Full scan interval</dt><dd>weekly</dd></div><div><dt>Schedule</dt><dd>Active</dd></div><div><dt>Redundancy</dt><dd>10%</dd></div></dl><p class="event-meta">Scan cadence marker: <time data-local-time datetime="2026-01-01T09:00:00+00:00" title="2026-01-01 09:00:00 UTC">2026-01-01 09:00:00 UTC</time></p><p class="event-meta">A scan cadence marker can record initial deferral. Check Task health for the last recorded full scan.</p><p class="event-meta">Last completed parity maintenance: <time data-local-time datetime="2026-01-01T09:00:00+00:00" title="2026-01-01 09:00:00 UTC">2026-01-01 09:00:00 UTC</time></p></li></ul><p class="data-notice">The hourly timer checks due routines. Saved configuration and dispatch do not prove completion or a recoverable backup. History reflects the export time; it does not verify later file changes.</p><p><a class="refresh-link" href="jobs.html?load=1">Inspect timer and last service result →</a> · <a class="refresh-link" href="logs.html?service=storage-ops.service">Open storage job logs →</a></p><details class="data-activity" open><summary>Activity &amp; approvals</summary><section aria-labelledby="recovery-status"><h2 id="recovery-status" class="section-title"><span class="section-icon tone-stone"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3l-3 3 4 4 3-3 3 3V4Z M12 9l-9 9v3h3l9-9 M5 18h.01"/></svg></span>Recovery activity</h2><p class="data-notice" role="status">Recovery requires the separate privilege approval service.</p></section><section aria-labelledby="routine-activity"><h2 id="routine-activity" class="section-title"><span class="section-icon tone-stone"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3l-3 3 4 4 3-3 3 3V4Z M12 9l-9 9v3h3l9-9 M5 18h.01"/></svg></span>Routine activity</h2><p class="data-notice" role="status">Routine approvals are disabled. Re-enable the panel approval service with --privilege-broker.</p></section></details><section aria-labelledby="filesystem-observations"><h2 id="filesystem-observations" class="section-title"><span class="section-icon tone-stone"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12l3 4v13H3V7Z M3 12h18 M3 16h18 M17 9h.01 M17 14h.01 M17 18h.01"/></svg></span>Linux filesystems</h2><p class="empty">Filesystem observations unavailable. Check or update the snapshot exporter.</p></section><section aria-labelledby="btrfs-health"><h2 id="btrfs-health" class="section-title"><span class="section-icon tone-stone"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12l3 4v13H3V7Z M3 12h18 M3 16h18 M17 9h.01 M17 14h.01 M17 18h.01"/></svg></span>Btrfs filesystem health</h2><p>Native filesystem checks are separate from PAR2 file checks. This view reads exported metadata; it does not start or schedule a native scrub.</p><p class="empty">Btrfs inventory unavailable. Check or update the snapshot exporter.</p><p>Device counters retain historical errors. Zero counters or a completed record do not prove current health. Records can cover only selected devices and do not confirm a currently running scrub. Native scrub needs a good replica to repair damage; single-copy data has no replica. Files with NODATASUM are not data-checksummed. Snapshots and reflinks share blocks and are not independent backups.</p><a class="refresh-link" href="https://github.com/bluehexagons/basaltwater/blob/main/docs/storage/storage-operations.md#btrfs-filesystem-scrub">Inspect or run a native Btrfs scrub →</a></section><footer><a href="admin.html">Admin controls</a><span>Configuration and recorded integrity · no automatic refresh</span><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 128" width="192" height="128" aria-hidden="true" focusable="false" preserveAspectRatio="xMidYMid slice" class="brand-texture brand-texture-water"><defs><pattern id="brand-footer" width="96" height="32" patternUnits="userSpaceOnUse"><path d="M0 8h12l12-6h24l12 6h36 M0 24h36l12 6h24l12-6h12" fill="none" stroke="currentColor" stroke-width="1"/></pattern></defs><path fill="url(#brand-footer)" d="M0 0h192v128H0Z"/></svg></footer></main></body></html>

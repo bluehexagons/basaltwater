@@ -393,6 +393,118 @@ class DashboardTest(unittest.TestCase):
         render.assert_not_called()
         self.assertEqual(handler._send.call_args.args[0].value, 400)
 
+    def test_audit_export_suppresses_maintenance_and_routine_modules_and_renders_summary(self) -> None:
+        from datetime import datetime, timedelta, timezone
+        from common.service_tools.web_panel_audit_export import collect_audit_snapshot
+
+        now = datetime(2026, 12, 24, 12, 0, tzinfo=timezone.utc)
+        local_now = now.astimezone().replace(tzinfo=None)
+        maint_window = (local_now - timedelta(minutes=20), local_now - timedelta(minutes=10))
+        in_window = (local_now - timedelta(minutes=15)).strftime("%m/%d/%y %H:%M:%S")
+        outside = (local_now - timedelta(minutes=5)).strftime("%m/%d/%y %H:%M:%S")
+
+        def run_audit(command: list[str], **kwargs: object) -> SimpleNamespace:
+            if command == ["/usr/sbin/auditctl", "-s"]:
+                kwargs["stdout"].write(b"enabled 1\npid 123\n")
+                return SimpleNamespace(returncode=0)
+            if command == ["/usr/sbin/auditctl", "-l"]:
+                rules = "\n".join(f"-w /example/{k} -p wa -k {k}" for k in (
+                    "identity", "sudoers", "sshd_config", "modules", "privileged",
+                ))
+                kwargs["stdout"].write(rules.encode("utf-8"))
+                return SimpleNamespace(returncode=0)
+            if "sudoers" in command:
+                kwargs["stdout"].write((
+                    f"----\ntype=PATH msg=audit({in_window}.100:1): name=\"/etc/sudoers.d/README.dpkg-new\"\n"
+                    f"type=SYSCALL msg=audit({in_window}.100:1): syscall=openat auid=unset uid=root exe=\"/usr/bin/dpkg\"\n"
+                    f"----\ntype=PATH msg=audit({in_window}.200:2): name=\"(null)\"\n"
+                    f"type=PATH msg=audit({in_window}.200:2): name=\"/etc/sudoers\"\n"
+                    f"type=SYSCALL msg=audit({in_window}.200:2): syscall=openat auid=1000 uid=root exe=\"/usr/bin/visudo\"\n"
+                ).encode("utf-8"))
+                return SimpleNamespace(returncode=0)
+            if "modules" in command:
+                kwargs["stdout"].write((
+                    f"----\ntype=KERN_MODULE msg=audit({outside}.100:3): name=\"nft_limit\"\n"
+                    f"type=SYSCALL msg=audit({outside}.100:3): syscall=finit_module success=yes auid=unset uid=root exe=\"/usr/bin/kmod\"\n"
+                    f"----\ntype=KERN_MODULE msg=audit({outside}.200:4): name=\"custom_lkm\"\n"
+                    f"type=SYSCALL msg=audit({outside}.200:4): syscall=init_module success=yes auid=1000 uid=root exe=\"/usr/sbin/insmod\"\n"
+                ).encode("utf-8"))
+                return SimpleNamespace(returncode=0)
+            kwargs["stderr"].write(b"<no matches>\n")
+            return SimpleNamespace(returncode=1)
+
+        with (
+            patch("common.service_tools.web_panel_audit_export._audit_applicable", return_value=True),
+            patch("common.service_tools.web_panel_audit_export.shutil.which", side_effect=lambda name, **_: f"/usr/sbin/{name}"),
+            patch("common.service_tools.web_panel_audit_export.subprocess.run", side_effect=run_audit),
+            patch("common.service_tools.web_panel_audit_export.managed_setup_audit_windows", return_value=[]),
+            patch("common.service_tools.web_panel_audit_export.managed_maintenance_audit_windows", return_value=[maint_window]),
+        ):
+            snapshot = collect_audit_snapshot(now=now)
+
+        self.assertEqual(snapshot["status"], "ok")
+        self.assertEqual(snapshot["suppressed_maintenance_events"], 1)
+        self.assertEqual(snapshot["suppressed_routine_module_events"], 1)
+        self.assertEqual(len(snapshot["events"]), 2)
+        by_key = {event["key"]: event for event in snapshot["events"]}
+        self.assertEqual(by_key["sudoers"]["paths"], ["/etc/sudoers"])
+        self.assertEqual(by_key["modules"]["module_names"], ["custom_lkm"])
+        self.assertEqual(by_key["modules"]["outcomes"], ["succeeded"])
+
+        state = panel.WebPanelState({
+            "title": "Example", "host": "example.test", "username": "agent",
+            "system_type": "server_dev", "features": {}, "services": [], "access": [],
+        })
+        with (
+            patch.object(panel, "discover_basaltwater_web_services", return_value=[]),
+            patch.object(panel, "discover_certificate_trust", return_value=None),
+            patch.object(panel, "collect_system_overview", return_value=[]),
+            patch.object(state, "audit_snapshot", return_value=snapshot),
+        ):
+            page = panel.render_page(state)
+        self.assertIn("Omitted 2 routine audit events (1 during automatic package updates, 1 routine kernel module autoload).", page)
+        self.assertIn("<dt>Modules</dt><dd>custom_lkm</dd>", page)
+        self.assertNotIn("(null)", page)
+
+    def test_notification_history_drawer_does_not_nest_show_more_details(self) -> None:
+        records = [
+            {
+                "received_at": f"2026-10-04T12:{index:02d}:00+00:00",
+                "source_ip": f"192.0.2.{index + 10}",
+                "notification": {
+                    "schema_version": 2,
+                    "event": {
+                        "id": f"{index:032x}",
+                        "type": "backup",
+                        "state": "success",
+                        "status": "good",
+                        "deduplication_key": f"backup:host-{index}",
+                    },
+                    "operator": {
+                        "subject": f"Backup ok {index}",
+                        "job": "backup",
+                        "system": f"host-{index}",
+                        "what_happened": "Completed cleanly.",
+                        "suggested_actions": [],
+                        "details": "",
+                    },
+                    "data": {},
+                },
+            }
+            for index in range(8)
+        ]
+        state = Mock()
+        state.notification_ingest_enabled.return_value = True
+        state.notification_events.return_value = records
+        state.notification_acknowledgments.return_value = {}
+        state.notification_ingest_url.return_value = None
+        state.csrf_token = "csrf-token"
+        section, unresolved = panel._render_notification_section(state)
+        self.assertEqual(unresolved, 0)
+        self.assertIn("Notification history (8 received)", section)
+        self.assertIn("Sender health and last contact (8 machines)", section)
+        self.assertNotIn("Show 3 more", section)
+
 
 if __name__ == "__main__":
     unittest.main()

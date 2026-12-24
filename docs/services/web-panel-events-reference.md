@@ -29,6 +29,10 @@ reported system, event type, and deduplication key appear once with an episode
 count and first/latest receipt times. A matching recovery or successful report
 clears the episode; a later failure starts a new count. The latest receipt wins,
 including a change to an informational status, independently of sender clocks.
+Administrators can also mark an individual alert or all visible alerts reviewed
+(`POST /actions/notifications/acknowledge`, CSRF-protected); acknowledgments
+are stored beside `events.jsonl` in bounded `acknowledgments.json` without
+removing history, and any newer firing report reopens the episode immediately.
 Unkeyed reports and reports without a known source address remain separate.
 The summary covers retained history only: it is not a durable incident tracker,
 and a quiet sender is not evidence of recovery. Sender address changes create a
@@ -83,7 +87,15 @@ automatic audit requests.
 
 Setup activity is omitted and counted in the page notice. Up to 64 recent setup
 attempts retain separate bounded windows, including failed runs; activity between
-runs remains visible. Window boundaries account for audit timestamps rounded to
+runs remains visible. Managed non-interactive package updates (`auto-update-apt`
+and approved panel `update-packages` runs) record separate bounded maintenance
+windows (up to 4 hours) that omit only records without an interactive audit
+login identity (`auid` unset), so interactive edits during an update remain
+visible. Non-interactive kernel autoloads of standard in-tree modules via
+`finit_module` and `kmod` (`auid` unset, succeeded) are also omitted from
+warnings and counted in the notice, while interactive loads, failed loads,
+`init_module`, `delete_module`, non-`kmod` binaries, and unrecognized modules
+continue to alert. Window boundaries account for audit timestamps rounded to
 seconds. Audit-rule configuration records are excluded from keyed activity
 because their rule keys do not indicate a protected-file or module operation.
 Missing audit coverage and failed collection are warnings, not a clean result. A setup rerun

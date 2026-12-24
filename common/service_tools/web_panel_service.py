@@ -117,14 +117,18 @@ from common.service_tools.web_panel_maintenance import (
 from lib.agent.inbox import mailbox_name
 from lib.local_http import read_loopback_json
 from common.web_panel_events import (
+    NOTIFICATION_ACK_ACTION,
     WEB_PANEL_AUDIT_SNAPSHOT,
     WEB_PANEL_INGEST_TOKEN,
     WEB_PANEL_NOTIFICATION_ENDPOINT,
     WEB_PANEL_NOTIFICATION_LOG,
+    acknowledge_notification_alerts,
     append_notification_event,
     load_audit_snapshot,
     load_ingest_token,
+    load_notification_acknowledgments,
     load_notification_events,
+    notification_acknowledgments_path,
     validate_notification_payload,
 )
 
@@ -797,6 +801,26 @@ class WebPanelState:
     def notification_events(self) -> list[dict[str, Any]]:
         return list(reversed(load_notification_events(self._notification_log_path)))
 
+    def notification_acknowledgments(self) -> dict[str, dict[str, Any]]:
+        return load_notification_acknowledgments(
+            notification_acknowledgments_path(self._notification_log_path)
+        )
+
+    def acknowledge_notifications(
+        self,
+        *,
+        episode_token: str | None = None,
+        receipt_marker: str | None = None,
+        before_received_at: str | None = None,
+    ) -> int:
+        with self._lock:
+            return acknowledge_notification_alerts(
+                self._notification_log_path,
+                episode_token=episode_token,
+                receipt_marker=receipt_marker,
+                before_received_at=before_received_at,
+            )
+
     def authorized_for_ingest(self, authorization: str) -> bool:
         prefix = "Bearer "
         if self._ingest_token is None or not authorization.startswith(prefix):
@@ -909,6 +933,8 @@ class WebPanelHandler(BaseHTTPRequestHandler):
         self.connection.settimeout(15)
 
     def _feature_available(self, path: str) -> bool:
+        if path == NOTIFICATION_ACK_ACTION:
+            return self.state.notification_ingest_enabled()
         if path in {"/headscale", "/actions/headscale"}:
             return self.state.features().headscale
         if path in {t3_panel.PAIRING_PAGE, t3_panel.PAIRING_ACTION}:
@@ -1468,6 +1494,42 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             return
         self._redirect("/admin?view=requests")
 
+    def _post_notification_acknowledge(
+        self, _path: str, values: dict[str, list[str]]
+    ) -> None:
+        if any(len(entries) != 1 for entries in values.values()):
+            self._send(HTTPStatus.BAD_REQUEST, "Invalid notification review request\n", "text/plain")
+            return
+        fields = {key: entries[0] for key, entries in values.items() if key != "csrf"}
+        scope = fields.get("scope", "single")
+        if scope == "all":
+            if set(fields) - {"scope", "before"}:
+                self._send(HTTPStatus.BAD_REQUEST, "Invalid notification review request\n", "text/plain")
+                return
+            try:
+                self.state.acknowledge_notifications(
+                    before_received_at=fields.get("before") or None,
+                )
+            except (OSError, RuntimeError, ValueError):
+                self._send(HTTPStatus.BAD_REQUEST, "Could not record notification review\n", "text/plain")
+                return
+        elif scope == "single":
+            if set(fields) - {"scope", "episode", "receipt"} or "episode" not in fields or "receipt" not in fields:
+                self._send(HTTPStatus.BAD_REQUEST, "Invalid notification review request\n", "text/plain")
+                return
+            try:
+                self.state.acknowledge_notifications(
+                    episode_token=fields["episode"],
+                    receipt_marker=fields["receipt"],
+                )
+            except (OSError, RuntimeError, ValueError):
+                self._send(HTTPStatus.BAD_REQUEST, "Could not record notification review\n", "text/plain")
+                return
+        else:
+            self._send(HTTPStatus.BAD_REQUEST, "Invalid notification review request\n", "text/plain")
+            return
+        self._redirect("/#notifications-heading")
+
     def _post_storage_scan(self, _path: str, values: dict[str, list[str]]) -> None:
         try:
             mode, view = parse_storage_scan(values)
@@ -1693,6 +1755,7 @@ class WebPanelHandler(BaseHTTPRequestHandler):
         "/actions/agent-inbox": _post_agent_inbox,
         "/actions/headscale": _post_headscale,
         "/actions/maintenance-agent": _post_maintenance_agent,
+        NOTIFICATION_ACK_ACTION: _post_notification_acknowledge,
         "/actions/storage-scan": _post_storage_scan,
         storage_cleanup.ACTION: _post_storage_cleanup,
         t3_panel.PAIRING_ACTION: _post_t3_pairing,

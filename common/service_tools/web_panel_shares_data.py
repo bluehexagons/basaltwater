@@ -39,9 +39,14 @@ STYLE = """
   border:1px solid var(--line); border-radius:8px; color:var(--accent); text-decoration:none; }
 .data-tabs a[aria-current=page] { color:var(--panel); background:var(--accent); font-weight:700; }
 .data-header-links { display:flex; flex-wrap:wrap; gap:8px 20px; align-items:center; }
-.data-activity { border:1px solid var(--line); border-radius:8px; padding:0 16px; margin:16px 0; }
-.data-activity > summary { width:100%; font-weight:700; }
-.data-activity > section { margin:16px 0; }
+.data-activity { border:1px solid var(--line); border-radius:10px; background:var(--panel); margin:16px 0; overflow:hidden; }
+.data-activity > summary { display:flex; align-items:center; justify-content:space-between; gap:12px; width:100%; padding:12px 16px; color:var(--text); font-weight:700; list-style:none; }
+.data-activity > summary::-webkit-details-marker { display:none; }
+.data-activity > summary:hover { background:var(--accent-soft); }
+.data-activity > summary::after { content:"Show +"; flex:none; padding:3px 10px; border-radius:999px; background:var(--accent-soft); color:var(--accent); font-size:.78rem; font-weight:700; }
+.data-activity[open] > summary { border-bottom:1px solid var(--divider); }
+.data-activity[open] > summary::after { content:"Hide −"; }
+.data-activity > section, .data-activity > p { margin:16px; }
 .data-activity .event + .event { margin-top:12px; }
 .data-activity .event > :first-child { margin-top:0; }
 .data-activity .event > :last-child { margin-bottom:0; }
@@ -517,11 +522,11 @@ def _scrubs(snapshot: dict, query: dict[str, str], host: str, *, csrf: str = "",
 {f'<p class="scrub-outcome">{html.escape(outcome)}</p>' if outcome and not resolved else ''}
 {f'<p>{html.escape(ADVICE[finding["category"]])}</p>' if not resolved else ''}
 {actions}
-<details><summary>Evidence</summary>
+<details class="event-disclosure"><summary><span class="disclosure-title">Evidence</span></summary><div class="event-disclosure-body">
 <p class="event-meta">First detected: {_date(finding["first_seen"])} · Last checked: {_date(finding["last_checked"])}</p>
 <p>Inspect the saved PAR2 evidence and file identity on the controller.</p>
 <pre><code>{html.escape(shlex.join(command))}</code></pre>
-<a class="refresh-link" href="https://github.com/bluehexagons/basaltwater/blob/main/docs/storage/scrub-recovery.md">Read the scrub recovery guide ↗</a></details></li>'''
+<a class="refresh-link" href="https://github.com/bluehexagons/basaltwater/blob/main/docs/storage/scrub-recovery.md">Read the scrub recovery guide ↗</a></div></details></li>'''
         body += '</ul>'
     return body + _pagination(query, page, total, "page", "findings") + '</section>' + health
 

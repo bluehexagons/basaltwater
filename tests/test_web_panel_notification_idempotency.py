@@ -21,9 +21,13 @@ from common.service_tools.web_panel_service import (
     render_page,
 )
 from common.web_panel_events import (
+    NOTIFICATION_ACK_ACTION,
     WEB_PANEL_NOTIFICATION_ENDPOINT,
+    acknowledge_notification_alerts,
     append_notification_event,
+    load_notification_acknowledgments,
     load_notification_events,
+    notification_acknowledgments_path,
     validate_notification_payload,
     unresolved_notification_alerts,
 )
@@ -342,6 +346,114 @@ class WebPanelNotificationIdempotencyTest(unittest.TestCase):
         self.assertIn("Received <time data-local-time", rendered)
         self.assertIn(SCRIPT_TAG, rendered)
         self.assertIn("from 192.0.2.45", rendered)
+
+    def test_notification_acknowledgment_clears_reviewed_and_reopens_on_newer_report(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            notification_path = os.path.join(temporary, "events.jsonl")
+            ack_path = notification_acknowledgments_path(notification_path)
+            first = _notification("a" * 32)
+            second = _notification("b" * 32)
+            second["event"]["deduplication_key"] = "security_monitor:activity:audit-sudoers"
+            second["operator"]["subject"] = "Security warning: administrator access policy changed"
+            append_notification_event(first, "192.0.2.10", path=notification_path)
+            append_notification_event(second, "192.0.2.10", path=notification_path)
+
+            events = list(reversed(load_notification_events(notification_path)))
+            unresolved = unresolved_notification_alerts(events)
+            self.assertEqual(len(unresolved), 2)
+            first_alert = next(a for a in unresolved if a["record"]["notification"]["event"]["id"] == "a" * 32)
+
+            # Wrong receipt marker refuses to dismiss unseen updates.
+            self.assertEqual(
+                acknowledge_notification_alerts(
+                    notification_path,
+                    episode_token=first_alert["episode_token"],
+                    receipt_marker="0" * 32,
+                ),
+                0,
+            )
+            self.assertEqual(
+                acknowledge_notification_alerts(
+                    notification_path,
+                    episode_token=first_alert["episode_token"],
+                    receipt_marker=first_alert["receipt_marker"],
+                ),
+                1,
+            )
+            acks = load_notification_acknowledgments(ack_path)
+            remaining = unresolved_notification_alerts(events, acknowledgments=acks)
+            self.assertEqual(len(remaining), 1)
+            self.assertEqual(remaining[0]["record"]["notification"]["event"]["id"], "b" * 32)
+
+            # A newer firing report for the acknowledged episode reopens it immediately.
+            third = _notification("c" * 32)
+            append_notification_event(third, "192.0.2.10", path=notification_path)
+            events_after = list(reversed(load_notification_events(notification_path)))
+            reopened = unresolved_notification_alerts(events_after, acknowledgments=acks)
+            self.assertEqual(len(reopened), 2)
+            reopened_first = next(a for a in reopened if a["record"]["notification"]["event"]["id"] == "c" * 32)
+            self.assertEqual(reopened_first["count"], 1)
+
+            # Bulk review clears all alerts up to the cutoff without touching history.
+            self.assertEqual(acknowledge_notification_alerts(notification_path), 2)
+            acks = load_notification_acknowledgments(ack_path)
+            self.assertEqual(unresolved_notification_alerts(events_after, acknowledgments=acks), [])
+            self.assertEqual(len(load_notification_events(notification_path)), 3)
+
+    def test_post_notification_acknowledge_requires_csrf_and_redirects(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            token_path = os.path.join(temporary, "token")
+            notification_path = os.path.join(temporary, "events.jsonl")
+            with open(token_path, "w", encoding="utf-8") as file_obj:
+                file_obj.write("t" * 43 + "\n")
+            append_notification_event(_notification("a" * 32), "192.0.2.45", path=notification_path)
+            state = WebPanelState(
+                _manifest(),
+                audit_snapshot_path=os.path.join(temporary, "audit.json"),
+                notification_log_path=notification_path,
+                ingest_token_path=token_path,
+            )
+            alerts = unresolved_notification_alerts(state.notification_events())
+            self.assertEqual(len(alerts), 1)
+            WebPanelHandler.state = state
+            server = _ThreadingTCPHTTPServer(("127.0.0.1", 0), WebPanelHandler)
+            thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+            thread.start()
+            try:
+                def post(body: str) -> tuple[int, str | None]:
+                    conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
+                    conn.request(
+                        "POST",
+                        NOTIFICATION_ACK_ACTION,
+                        body=body,
+                        headers={"Content-Type": "application/x-www-form-urlencoded"},
+                    )
+                    resp = conn.getresponse()
+                    resp.read()
+                    location = resp.getheader("Location")
+                    conn.close()
+                    return resp.status, location
+
+                bad_status, _ = post(
+                    f"csrf=wrong&scope=single&episode={alerts[0]['episode_token']}&receipt={alerts[0]['receipt_marker']}"
+                )
+                self.assertEqual(bad_status, 403)
+                ok_status, location = post(
+                    f"csrf={state.csrf_token}&scope=single&episode={alerts[0]['episode_token']}&receipt={alerts[0]['receipt_marker']}"
+                )
+                self.assertEqual(ok_status, 303)
+                self.assertEqual(location, "/#notifications-heading")
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join(timeout=5)
+            self.assertEqual(
+                unresolved_notification_alerts(
+                    state.notification_events(),
+                    acknowledgments=state.notification_acknowledgments(),
+                ),
+                [],
+            )
 
 
 if __name__ == "__main__":

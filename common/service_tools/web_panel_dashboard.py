@@ -31,7 +31,11 @@ from common.service_tools.web_panel_templates import (
     render_icon,
 )
 from common.service_tools.web_panel_agent_tools import tool_link
-from common.web_panel_events import WEB_PANEL_NOTIFICATION_ENDPOINT, unresolved_notification_alerts
+from common.web_panel_events import (
+    NOTIFICATION_ACK_ACTION,
+    WEB_PANEL_NOTIFICATION_ENDPOINT,
+    unresolved_notification_alerts,
+)
 from common.service_tools.web_panel_styles import PAGE_STYLE
 from common.service_tools.web_panel_host import _format_bytes, _format_uptime, _homebox_probe_port
 
@@ -88,12 +92,12 @@ def _render_certificate_trust(
         recovery = ""
         if reason == "configured CA certificate is missing" and host_command == "basaltwater-web ca":
             recovery = '''<p>The gateway's public CA file is missing or inaccessible. This is a VM configuration problem; installing a certificate on this device will not repair it.</p>
-<details><summary>Repair an older VM</summary>
+<details class="event-disclosure"><summary><span class="disclosure-title">Repair an older VM</span></summary><div class="event-disclosure-body">
 <p>Shared gateway setup in older versions could omit the public CA copy. On a Debian VM with a saved setup, review and run a refresh over SSH or the VM console:</p>
 <pre><code>sudo /opt/basaltwater/basaltwater.py refresh --dry-run
 sudo /opt/basaltwater/basaltwater.py refresh
 basaltwater-web ca --json</code></pre>
-<p>Refresh updates Basaltwater and repeats the saved setup, including package and service updates. Gateway setup republishes the existing public CA without replacing its private key. If the diagnostic persists, check the configured CA path and permissions on the VM.</p></details>'''
+<p>Refresh updates Basaltwater and repeats the saved setup, including package and service updates. Gateway setup republishes the existing public CA without replacing its private key. If the diagnostic persists, check the configured CA path and permissions on the VM.</p></div></details>'''
         return f'''<section aria-labelledby="trust-heading">
 <div class="section-heading"><div>
 {render_heading("Certificate trust", "certificate", heading_id="trust-heading")}</div></div>
@@ -148,7 +152,7 @@ basaltwater-web ca --json</code></pre>
 <p class="trust-next"><strong>After installation:</strong> fully quit and reopen your browser or desktop client, then retry the server URL. If only one application still fails, check its separate certificate store.</p>
 <div class="trust-actions"><a class="trust-download" href="{trust_url}">Download VM CA certificate</a>{ip_download}</div>
 {share}
-<details><summary>Manual / GUI installation</summary>
+<details class="event-disclosure"><summary><span class="disclosure-title">Manual / GUI installation</span></summary><div class="event-disclosure-body">
 <ol class="trust-gui">
 <li>Get <code>basaltwater-ca.crt</code> using the HTTPS link on a device that already trusts the server, or copy it over SSH.</li>
 <li>Compare the file's SHA-256 with the fingerprint obtained over SSH or at the host console. For a phone or tablet, transfer the verified file from a trusted computer.</li>
@@ -162,7 +166,7 @@ basaltwater-web ca --json</code></pre>
 <li><strong>ChromeOS.</strong> Open <code>chrome://certificate-manager</code>, choose <strong>Authorities → Import</strong>, and enable website trust.</li>
 <li><strong>Android.</strong> Open <strong>Security &amp; privacy → More security settings → Encryption &amp; credentials → Install a certificate → CA certificate</strong> and select the verified file.</li>
 <li><strong>iPhone / iPad.</strong> Open the transferred certificate and install it under <strong>Profile Downloaded</strong> in Settings. Then enable full trust under <strong>General → About → Certificate Trust Settings</strong>.</li>
-</ul></details>
+</ul></div></details>
 <p class="trust-intro">Transfer only the public certificate. Keep the CA private key on the VM.</p>
 </div></details></section>'''
 
@@ -207,13 +211,18 @@ def render_public_trust(state: WebPanelState) -> str:
     )
 
 
-def _render_event_history(rows: list[str]) -> str:
-    content = f'<ol class="event-list">{"".join(rows[:5])}</ol>'
-    if len(rows) > 5:
-        content += (
-            f'<details class="history"><summary>Show {len(rows) - 5} more events</summary>'
-            f'<ol class="event-list" start="6">{"".join(rows[5:])}</ol></details>'
-        )
+def _render_event_history(
+    rows: list[str], *, limit: int | None = 5, item_label: str = "events",
+) -> str:
+    if limit is None or len(rows) <= limit:
+        return f'<ol class="event-list">{"".join(rows)}</ol>'
+    content = f'<ol class="event-list">{"".join(rows[:limit])}</ol>'
+    remaining = len(rows) - limit
+    content += (
+        '<details class="disclosure-more">'
+        f'<summary><span>Show {remaining} more {item_label}</span></summary>'
+        f'<ol class="event-list" start="{limit + 1}">{"".join(rows[limit:])}</ol></details>'
+    )
     return content
 
 
@@ -328,6 +337,8 @@ def _render_audit_section(reading: status_model.Reading, summary: dict[str, Any]
     generated_at = str(snapshot.get("generated_at") or "")
     issues = snapshot.get("issues", [])
     suppressed_setup_events = snapshot.get("suppressed_setup_events", 0)
+    suppressed_maintenance_events = snapshot.get("suppressed_maintenance_events", 0)
+    suppressed_routine_module_events = snapshot.get("suppressed_routine_module_events", 0)
     issue_html = ""
     if isinstance(issues, list) and issues:
         issue_rows = "".join(
@@ -338,17 +349,35 @@ def _render_audit_section(reading: status_model.Reading, summary: dict[str, Any]
             "<strong>Audit coverage needs attention</strong>"
             f"<ul>{issue_rows}</ul></aside>"
         )
+    def _positive_count(value: object) -> int:
+        return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 0
+
+    setup_count = _positive_count(suppressed_setup_events)
+    maintenance_count = _positive_count(suppressed_maintenance_events)
+    module_count = _positive_count(suppressed_routine_module_events)
     suppression_html = ""
-    if (
-        isinstance(suppressed_setup_events, int)
-        and not isinstance(suppressed_setup_events, bool)
-        and suppressed_setup_events > 0
-    ):
-        event_label = "event" if suppressed_setup_events == 1 else "events"
+    if setup_count and not maintenance_count and not module_count:
+        event_label = "event" if setup_count == 1 else "events"
         suppression_html = (
             '<p class="endpoint">'
-            f"Omitted {suppressed_setup_events:,} routine audit {event_label} "
+            f"Omitted {setup_count:,} routine audit {event_label} "
             "recorded during a managed Basaltwater setup.</p>"
+        )
+    elif setup_count or maintenance_count or module_count:
+        total_suppressed = setup_count + maintenance_count + module_count
+        event_label = "event" if total_suppressed == 1 else "events"
+        breakdown: list[str] = []
+        if setup_count:
+            breakdown.append(f"{setup_count:,} during managed setup")
+        if maintenance_count:
+            breakdown.append(f"{maintenance_count:,} during automatic package updates")
+        if module_count:
+            module_label = "kernel module autoload" if module_count == 1 else "kernel module autoloads"
+            breakdown.append(f"{module_count:,} routine {module_label}")
+        suppression_html = (
+            '<p class="endpoint">'
+            f"Omitted {total_suppressed:,} routine audit {event_label} "
+            f"({', '.join(breakdown)}).</p>"
         )
     heading = render_heading("System audit log", "security", heading_id="audit-heading")
     if status == "not_applicable":
@@ -358,26 +387,33 @@ def _render_audit_section(reading: status_model.Reading, summary: dict[str, Any]
     if events:
         rows = []
         for event in events:
-            values: list[str] = []
+            fact_rows: list[str] = []
             for label, name in (
-                ("Path", "paths"),
-                ("Operation", "operations"),
-                ("Actor", "actors"),
-                ("Executable", "executables"),
+                ("Modules", "module_names"),
+                ("Paths", "paths"),
+                ("Operations", "operations"),
+                ("Results", "outcomes"),
+                ("Actors", "actors"),
+                ("Executables", "executables"),
+                ("Audit login identity", "login_context"),
             ):
                 entries = event.get(name)
                 if isinstance(entries, list) and entries:
-                    values.append(f"{label}: {', '.join(str(item) for item in entries)}")
+                    fact_rows.append(
+                        f"<dt>{label}</dt><dd>{html.escape(', '.join(str(item) for item in entries))}</dd>"
+                    )
             value_html = (
-                f'<p class="event-values">{html.escape(" · ".join(values))}</p>'
-                if values
+                f'<dl class="event-facts audit-facts">{"".join(fact_rows)}</dl>'
+                if fact_rows
                 else ""
             )
             severity = str(event.get("severity", "info"))
+            severity_class = f" severity-{severity}" if severity in {"warning", "error"} else ""
             rows.append(
-                '<li class="event"><div class="event-head"><strong>{}</strong>'
+                '<li class="event{}"><div class="event-head"><strong>{}</strong>'
                 '<span class="badge {}">{}</span></div>'
                 '<p class="event-meta">{} · audit key <code>{}</code></p>{}</li>'.format(
+                    severity_class,
                     html.escape(str(event.get("meaning", "Audit event"))),
                     html.escape(severity, quote=True),
                     html.escape(severity),
@@ -412,12 +448,20 @@ def _render_audit_section(reading: status_model.Reading, summary: dict[str, Any]
 
 
 def _render_notification_row(
-    record: dict[str, Any], *, count: int | None = None, first_received: str = "",
+    record: dict[str, Any],
+    *,
+    count: int | None = None,
+    first_received: str = "",
+    ack_episode: str = "",
+    ack_receipt: str = "",
+    csrf: str = "",
 ) -> str:
     notification = record["notification"]
     event = notification["event"]
     operator = notification["operator"]
-    severity = html.escape(event["status"])
+    raw_severity = str(event["status"])
+    severity = html.escape(raw_severity)
+    severity_class = f" severity-{raw_severity}" if raw_severity in {"warning", "error"} else ""
     sender = html.escape(operator["system"])
     source = html.escape(record["source_ip"])
     received = refresh_ui.render_log_time(record["received_at"])
@@ -444,16 +488,36 @@ def _render_notification_row(
         items = "".join(f"<li>{html.escape(action)}</li>" for action in actions)
         action_html = f'<ul class="event-actions" aria-label="Suggested actions">{items}</ul>'
     summary, findings = render_security_findings(notification)
-    detail_html = findings
+    drawers: list[str] = []
+    if findings:
+        drawers.append(findings)
     if details := operator.get("details"):
         label = "Sender's full report" if findings else "Report details"
-        detail_html += f"<details><summary>{label}</summary><pre>{html.escape(details)}</pre></details>"
+        raw_class = " event-disclosure-raw" if findings else ""
+        drawers.append(
+            f'<details class="event-disclosure{raw_class}"><summary>'
+            f'<span class="disclosure-title">{label}</span>'
+            f'<span class="disclosure-meta">Raw text</span></summary>'
+            f'<div class="event-disclosure-body"><pre>{html.escape(details)}</pre></div></details>'
+        )
+    detail_html = f'<div class="event-drawers">{"".join(drawers)}</div>' if drawers else ""
+    ack_html = ""
+    if ack_episode and ack_receipt and csrf:
+        ack_html = (
+            f'<form class="event-ack-form" method="post" action="{NOTIFICATION_ACK_ACTION}">'
+            f'<input type="hidden" name="csrf" value="{html.escape(csrf, quote=True)}">'
+            '<input type="hidden" name="scope" value="single">'
+            f'<input type="hidden" name="episode" value="{html.escape(ack_episode, quote=True)}">'
+            f'<input type="hidden" name="receipt" value="{html.escape(ack_receipt, quote=True)}">'
+            '<button type="submit" class="event-ack-button">Mark reviewed</button></form>'
+        )
     message = operator["what_happened"]
     if summary and message.startswith("Security monitor found activity or source coverage"):
         message = summary
     return (
-        f'<li class="event"><div class="event-head"><strong>{html.escape(operator["subject"])}</strong>'
-        f'<span class="badge {severity}">{severity}</span></div>'
+        f'<li class="event{severity_class}"><div class="event-head">'
+        f'<strong>{html.escape(operator["subject"])}</strong>'
+        f'<div class="event-head-controls"><span class="badge {severity}">{severity}</span>{ack_html}</div></div>'
         f'<p class="event-meta">{meta}</p>'
         f'<p class="event-meta event-timing">{"".join(timing)}</p>'
         f'<p class="event-detail">{html.escape(message)}</p>{action_html}{detail_html}</li>'
@@ -530,11 +594,16 @@ def _render_sender_health(events: list[dict[str, Any]]) -> str:
             f'latest event {html.escape(str(event.get("type", "unknown")))} '
             f'({html.escape(str(event.get("state", "unknown")))}){detail}</p></li>'
         )
-    return ('<details class="history sender-health"><summary>Sender health and last contact '
-            f'({len(rows)} machines)</summary><p class="endpoint">Based on the latest 100 receipts. '
-            'The panel cannot observe attempts that never reach it. After 14 days without a receipt, '
-            'a sender appears stale. Silence may be intentional.</p>'
-            + _render_event_history(rows) + '</details>')
+    return (
+        '<details class="panel-drawer sender-health"><summary>'
+        f'<span class="drawer-title">Sender health and last contact ({len(rows)} machines)</span>'
+        '</summary><div class="panel-drawer-body">'
+        '<p class="endpoint">Based on the latest 100 receipts. '
+        'The panel cannot observe attempts that never reach it. After 14 days without a receipt, '
+        'a sender appears stale. Silence may be intentional.</p>'
+        + _render_event_history(rows, limit=None)
+        + '</div></details>'
+    )
 
 
 def _render_notification_section(
@@ -543,22 +612,47 @@ def _render_notification_section(
     if not state.notification_ingest_enabled():
         return "", 0
     events = state.notification_events()
-    alerts = unresolved_notification_alerts(events)
+    raw_acks = state.notification_acknowledgments() if hasattr(state, "notification_acknowledgments") else {}
+    acks = raw_acks if isinstance(raw_acks, dict) else {}
+    raw_csrf = getattr(state, "csrf_token", "")
+    csrf = raw_csrf if isinstance(raw_csrf, str) else ""
+    alerts = unresolved_notification_alerts(events, acknowledgments=acks)
     alert_rows = [
         _render_notification_row(
-            alert["record"], count=alert["count"], first_received=alert["first_received_at"],
+            alert["record"],
+            count=alert["count"],
+            first_received=alert["first_received_at"],
+            ack_episode=str(alert.get("episode_token", "")),
+            ack_receipt=str(alert.get("receipt_marker", "")),
+            csrf=csrf,
         )
         for alert in alerts
     ]
+    bulk_ack_html = ""
+    if len(alerts) > 1 and csrf:
+        latest_received = max(str(alert["record"]["received_at"]) for alert in alerts)
+        bulk_ack_html = (
+            '<div class="notifications-toolbar">'
+            f'<form class="event-ack-form" method="post" action="{NOTIFICATION_ACK_ACTION}">'
+            f'<input type="hidden" name="csrf" value="{html.escape(csrf, quote=True)}">'
+            '<input type="hidden" name="scope" value="all">'
+            f'<input type="hidden" name="before" value="{html.escape(latest_received, quote=True)}">'
+            '<button type="submit" class="event-ack-button">Mark all reviewed</button></form></div>'
+        )
     if not events:
         alert_content = '<p class="empty">No remote notifications have been received.</p>'
         content = ""
     else:
-        alert_content = (_render_event_history(alert_rows) if alert_rows else
-                         '<p class="empty">No unresolved warning or error reports in retained history.</p>')
+        alert_content = (
+            bulk_ack_html + _render_event_history(alert_rows)
+            if alert_rows
+            else '<p class="empty">No unresolved warning or error reports in retained history.</p>'
+        )
         rows = [_render_notification_row(record) for record in events]
-        content = '<details class="history"><summary>Notification history ({} received)</summary>{}</details>'.format(
-            len(events), _render_event_history(rows),
+        content = (
+            '<details class="panel-drawer history"><summary>'
+            f'<span class="drawer-title">Notification history ({len(events)} received)</span>'
+            f'</summary><div class="panel-drawer-body">{_render_event_history(rows, limit=None)}</div></details>'
         )
     sender_health = _render_sender_health(events)
     count = len(events)
@@ -575,24 +669,24 @@ def _render_notification_section(
                     "The sender downloads the public CA on port 8442 once and checks that hash "
                     "before sending notifications. Use this link only from a trusted panel session.</p>"
                 )
-        link_help = f'''<details class="notification-link"><summary>Reveal full sender link</summary>
-<p>This link includes the bearer token. Reveal it only on this administrator panel and treat it as a credential.</p>
+        link_help = f'''<details class="panel-drawer notification-link"><summary><span class="drawer-title">Reveal full sender link</span></summary>
+<div class="panel-drawer-body"><p>This link includes the bearer token. Reveal it only on this administrator panel and treat it as a credential.</p>
 {enrollment}<pre><code>{html.escape(full_link)}</code></pre>
-<p>Paste this complete URL at the hidden <code>--notify webhook -</code> prompt. Keep it out of shell history.</p></details>'''
+<p>Paste this complete URL at the hidden <code>--notify webhook -</code> prompt. Keep it out of shell history.</p></div></details>'''
     section = f'''<section aria-labelledby="notifications-heading"><div class="section-heading"><div>
 {render_heading("Notifications", "notifications", heading_id="notifications-heading")}</div>
 <span class="count">{len(alerts)} unresolved · {count} received</span></div>
-<p class="endpoint">Latest 100 receipts at page load. Matching recovery reports clear alerts. Senders supply their own names. Use the receipt address when investigating.</p>
-{alert_content}{content}
+<p class="endpoint">Latest 100 receipts at page load. Matching recovery reports or marking an alert reviewed clears it until a newer report arrives. Senders supply their own names. Use the receipt address when investigating.</p>
+{alert_content}<div class="panel-drawers">{content}
 {sender_health}
 {link_help}
-<details class="notification-help"><summary>Configure a Basaltwater sender</summary>
-<p>Ingest endpoint <code>{WEB_PANEL_NOTIFICATION_ENDPOINT}</code></p>
+<details class="panel-drawer notification-help"><summary><span class="drawer-title">Configure a Basaltwater sender</span></summary>
+<div class="panel-drawer-body"><p>Ingest endpoint <code>{WEB_PANEL_NOTIFICATION_ENDPOINT}</code></p>
 <p>Choose a sender that can reach this panel on the local network or over HTTPS elsewhere. Adjust the profile, host and account for the sender, then paste the full sender link at the hidden prompt.</p>
 <pre><code>basaltw setup server_lite SENDER_HOST SENDER_USER \\
   --notify webhook -</code></pre>
 <p>For an existing Debian sender, use <code>basaltw patch SENDER_HOST SENDER_USER --notify webhook -</code>. Include every other notification target you want to keep. On CachyOS use <code>basaltw refresh --notify webhook -</code>.</p>
-<p>Only the token becomes a bearer header. The fragment stays out of the request path. Keep the full URL private. A token-only link requires a trusted receiver certificate.</p></details>
+<p>Only the token becomes a bearer header. The fragment stays out of the request path. Keep the full URL private. A token-only link requires a trusted receiver certificate.</p></div></details></div>
 </section>'''
     return section, len(alerts)
 
