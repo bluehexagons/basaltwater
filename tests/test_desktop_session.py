@@ -1044,6 +1044,9 @@ class DesktopServiceTests(unittest.TestCase):
         self.vendor.write_text(self.vendor.read_text() + "Alias=example.service\n")
         configure_session_service()
         self.assertIn("Alias=example.service", self.unit.read_text())
+        self.run.reset_mock()
+        configure_session_service()
+        self.assertNotIn(["systemctl", "daemon-reload"], [c.args[0] for c in self.run.call_args_list])
 
     def test_custom_override_is_preserved(self):
         self.unit.write_text("[Unit]\nDescription=Administrator unit\n")

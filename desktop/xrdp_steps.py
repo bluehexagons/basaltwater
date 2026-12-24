@@ -418,6 +418,20 @@ def _validate_xrdp_tls_certificate() -> None:
     print("  ✓ XRDP TLS certificate and private key validated")
 
 
+def _xrdp_needs_debian_upgrade() -> bool:
+    """Return whether installed Debian xrdp is older than the 0.10.0 floor."""
+    version = run(["dpkg-query", "-W", "-f=${Version}", "xrdp"], check=False, capture_output=True)
+    value = (getattr(version, "stdout", None) or "").strip()
+    if version.returncode != 0 or not value:
+        return True
+    return run(["dpkg", "--compare-versions", value, "lt", "0.10.0"], check=False).returncode == 0
+
+
+def _service_is_enabled(service: str) -> bool:
+    result = run(f"systemctl is-enabled {shlex.quote(service)}", check=False, capture_output=True)
+    return result.returncode == 0 and (getattr(result, "stdout", None) or "").strip() == "enabled"
+
+
 def _require_peer_authenticated_sesrun() -> str:
     """Older XRDP releases cannot perform the passwordless local start flow."""
     version = run(["dpkg-query", "-W", "-f=${Version}", "xrdp"], capture_output=True)
@@ -581,7 +595,7 @@ def install_xrdp(config: SetupConfig) -> None:
             else tuple(missing_packages)
         )
         _install_xrdp_packages(packages_to_install)
-    elif get_os_id() == "debian":
+    elif get_os_id() == "debian" and _xrdp_needs_debian_upgrade():
         _install_xrdp_packages(("xrdp", "xorgxrdp"))
     else:
         print("  ✓ xRDP packages already installed")
@@ -643,7 +657,8 @@ needs_root_rights=no
         f.write(xwrapper_content)
 
     # Ensure xrdp can create its runtime dirs/sockets
-    run("systemctl enable xrdp-sesman", check=False)
+    if not _service_is_enabled("xrdp-sesman"):
+        run("systemctl enable xrdp-sesman", check=False)
     
     _ensure_user_in_group("xrdp", "ssl-cert")
     _validate_xrdp_tls_certificate()
@@ -691,7 +706,8 @@ needs_root_rights=no
     except Exception:
         run("systemctl disable --now xrdp", check=False)
         raise
-    run("systemctl enable xrdp")
+    if not _service_is_enabled("xrdp"):
+        run("systemctl enable xrdp")
 
     print("  ✓ xRDP configured")
 

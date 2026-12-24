@@ -43,7 +43,7 @@ from lib.github_api import github_git_url
 from lib.github_clone import github_clone_command
 from lib.maintenance_systemd import configure_maintenance_timer
 from lib.orchestrator_bootstrap import LAUNCHER_NAME
-from lib.remote_utils import get_user_home, install_package, install_with_verify, is_dry_run, run
+from lib.remote_utils import get_user_home, install_package, install_with_verify, is_dry_run, missing_packages, run
 from lib.types import StrList
 from lib.validation import (
     validate_filesystem_path,
@@ -353,7 +353,8 @@ def install_github_cli(config: SetupConfig) -> None:
             return
 
     os.environ["DEBIAN_FRONTEND"] = "noninteractive"
-    run(["apt-get", "install", "-y", "-qq", "ca-certificates", "curl", "gpg"])
+    if missing := missing_packages(("ca-certificates", "curl", "gpg")):
+        run(["apt-get", "install", "-y", "-qq", *missing])
     run("install -m 0755 -d /etc/apt/keyrings")
     run(
         "curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg "
@@ -559,7 +560,8 @@ def _install_script_tool(
         ensure_skill_directory(Path(user_home) / ".claude", account.pw_uid, account.pw_gid, mode=0o700)
 
     os.environ["DEBIAN_FRONTEND"] = "noninteractive"
-    run(["apt-get", "install", "-y", "-qq", "ca-certificates", "curl", "bash"])
+    if missing := missing_packages(("ca-certificates", "curl", "bash")):
+        run(["apt-get", "install", "-y", "-qq", *missing])
 
     _prepare_agent_local_bin(config, user_home)
     result = _run_as_login_user(
@@ -778,8 +780,9 @@ def install_antigravity(config: SetupConfig) -> None:
             gemini_dir /= component
             ensure_skill_directory(gemini_dir, account.pw_uid, account.pw_gid, mode=0o700)
         # Debian supplies the installer's coreutils and tar as essential packages.
-        run(["apt-get", "install", "-y", "-qq", "ca-certificates", "curl", "bash"],
-            env={**os.environ, "DEBIAN_FRONTEND": "noninteractive"})
+        if missing := missing_packages(("ca-certificates", "curl", "bash")):
+            run(["apt-get", "install", "-y", "-qq", *missing],
+                env={**os.environ, "DEBIAN_FRONTEND": "noninteractive"})
         _prepare_agent_local_bin(config, user_home)
         _run_as_login_user(config.username, user_home, installer_command("antigravity"))
         _ensure_agent_shell_path(config)

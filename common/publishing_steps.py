@@ -15,7 +15,7 @@ from lib.config import SetupConfig
 from lib.maintenance_systemd import configure_maintenance_timer
 from lib.publishing.config import publishing_archive_mount, validate_publishing_tools
 from lib.release_management import detect_release_arch, load_json_state, write_json_state
-from lib.remote_utils import get_user_home, is_dry_run, run
+from lib.remote_utils import get_user_home, is_dry_run, missing_packages, run
 from lib.validation import validate_filesystem_path
 from lib.validators import validate_username
 
@@ -112,7 +112,8 @@ def install_selected_tools(users: dict[str, list[str]], *, busy_skip: bool = Fal
             print("  ✓ Butler update deferred while publishing is active")
     steam_users = [user for user, tools in users.items() if "steamcmd" in tools]
     if steam_users and detect_release_arch() == "amd64":
-        run("apt-get -o DPkg::Lock::Timeout=60 install -y -qq lib32gcc-s1 lib32stdc++6", check=True)
+        if missing := missing_packages(("lib32gcc-s1", "lib32stdc++6")):
+            run(["apt-get", "-o", "DPkg::Lock::Timeout=60", "install", "-y", "-qq", *missing], check=True)
     for user in steam_users:
         try:
             with maintenance_lock(user, "steamcmd"):
@@ -135,7 +136,8 @@ def install_publishing_tools(config: SetupConfig) -> None:
         from common.storage_steps import assert_declared_storage_mount
 
         assert_declared_storage_mount(config, get_user_home(config.username))
-    run("apt-get -o DPkg::Lock::Timeout=60 install -y -qq curl ca-certificates", check=True)
+    if missing := missing_packages(("curl", "ca-certificates")):
+        run(["apt-get", "-o", "DPkg::Lock::Timeout=60", "install", "-y", "-qq", *missing], check=True)
     install_selected_tools({config.username: tools}, allow_installed=True)
     saved = selections()
     saved[config.username] = list(dict.fromkeys([*saved.get(config.username, []), *tools]))

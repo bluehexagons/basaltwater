@@ -33,9 +33,13 @@ def configure_session_service() -> None:
     systemd dependencies cannot be cleared by an empty drop-in assignment.
     Refresh the complete override from the packaged unit on every setup.
     """
-    if SESMAN_UNIT.is_symlink() or (SESMAN_UNIT.exists()
-            and not SESMAN_UNIT.read_text().startswith(SESMAN_MARKER)):
+    previous = None
+    if SESMAN_UNIT.is_symlink():
         raise RuntimeError("Custom xrdp-sesman unit requires administrator migration")
+    if SESMAN_UNIT.exists():
+        previous = SESMAN_UNIT.read_text()
+        if not previous.startswith(SESMAN_MARKER):
+            raise RuntimeError("Custom xrdp-sesman unit requires administrator migration")
     source = SESMAN_VENDOR_UNIT.read_text()
     # Only transform the Unit section; preserve package-specific service details.
     section = re.search(r"(?ms)^\[Unit\]\s*\n(.*?)(?=^\[|\Z)", source)
@@ -55,10 +59,15 @@ def configure_session_service() -> None:
             continue
         lines.append(line)
     content = SESMAN_MARKER + source[:section.start(1)] + "".join(lines) + source[section.end(1):]
-    write_text_atomic(str(SESMAN_UNIT), content, mode=0o644)
+    changed = previous != content
+    if changed:
+        write_text_atomic(str(SESMAN_UNIT), content, mode=0o644)
     legacy = SESMAN_UNIT.parent / "xrdp-sesman.service.d/shared-desktop.conf"
-    legacy.unlink(missing_ok=True)
-    run(["systemctl", "daemon-reload"])
+    legacy_removed = legacy.is_symlink() or legacy.exists()
+    if legacy_removed:
+        legacy.unlink(missing_ok=True)
+    if changed or legacy_removed:
+        run(["systemctl", "daemon-reload"])
     effective = run(["systemctl", "show", "xrdp-sesman.service", "--value",
                      "-p", "BindsTo", "-p", "Requires", "-p", "PartOf"], capture_output=True)
     if "xrdp.service" in effective.stdout.split():

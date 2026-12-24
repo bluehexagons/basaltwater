@@ -506,6 +506,7 @@ class TestInstallXrdp(unittest.TestCase):
             with (
                 self.subTest(clipboard=clipboard, drives=drives),
                 patch("desktop.xrdp_steps.get_os_id", return_value="debian"),
+                patch("desktop.xrdp_steps._xrdp_needs_debian_upgrade", return_value=True),
                 patch("desktop.xrdp_steps.is_package_installed", side_effect=lambda package: package != "fuse3"),
                 patch("desktop.xrdp_steps._install_xrdp_packages",
                       side_effect=RuntimeError("reached XRDP transaction")) as install,
@@ -515,6 +516,25 @@ class TestInstallXrdp(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "reached XRDP transaction"):
                     install_xrdp(config)
                 install.assert_called_once_with(packages)
+
+    @patch("desktop.xrdp_steps.run", return_value=Mock(returncode=0, stdout="enabled\n", stderr=""))
+    @patch("desktop.xrdp_steps.os.path.exists", return_value=True)
+    @patch("desktop.xrdp_steps.os.makedirs")
+    @patch("builtins.open", new_callable=unittest.mock.mock_open)
+    def test_debian_rerun_skips_xrdp_apt_transaction_and_enable_when_current(
+        self, _open, _makedirs, _exists, mock_run,
+    ):
+        with (
+            patch("desktop.xrdp_steps.get_os_id", return_value="debian"),
+            patch("desktop.xrdp_steps._xrdp_needs_debian_upgrade", return_value=False),
+            patch("desktop.xrdp_steps._install_xrdp_packages") as install,
+        ):
+            config = SetupConfig(host="vm", username="testuser", system_type="workstation_dev", desktop="xfce")
+            install_xrdp(config)
+        install.assert_not_called()
+        commands = [call.args[0] for call in mock_run.call_args_list]
+        self.assertNotIn("systemctl enable xrdp-sesman", commands)
+        self.assertNotIn("systemctl enable xrdp", commands)
 
     @patch("desktop.xrdp_steps._install_xrdp_packages", side_effect=RuntimeError("reached XRDP transaction"))
     @patch("desktop.xrdp_steps.run")
@@ -861,11 +881,12 @@ class TestInstallXrdp(unittest.TestCase):
         install_xrdp(config)
 
         self.assertEqual(operations.mock_calls[0], call.desktop_idle(config))
-        self.assertEqual(operations.mock_calls[-5:], [
+        self.assertEqual(operations.mock_calls[-6:], [
             call.identity("0.10.7-1"),
             call.run("systemctl restart xrdp-sesman"),
             call.run("systemctl restart xrdp"),
             call.verify(config),
+            call.run("systemctl is-enabled xrdp", check=False, capture_output=True),
             call.run("systemctl enable xrdp"),
         ])
 

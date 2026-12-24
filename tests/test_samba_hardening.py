@@ -548,6 +548,22 @@ class TestConfigureSambaFail2banLegacyCleanup(unittest.TestCase):
         self.assertIn("/etc/fail2ban/filter.d/samba-auth.conf", written)
         self.assertIn("/etc/fail2ban/jail.d/samba-auth.local", written)
 
+    def test_install_samba_skips_apt_enable_and_start_when_already_ready(self) -> None:
+        with (
+            patch.object(samba_steps, "missing_packages", return_value=[]),
+            patch.object(samba_steps, "is_service_active", return_value=True),
+            patch.object(
+                samba_steps,
+                "run",
+                return_value=SimpleNamespace(returncode=0, stdout="enabled\n"),
+            ) as mock_run,
+        ):
+            samba_steps.install_samba(_make_config())
+        self.assertEqual(
+            [c.args[0] for c in mock_run.call_args_list],
+            ["systemctl is-enabled smbd"],
+        )
+
 
 class TestVetoFilesPattern(unittest.TestCase):
     """The veto-files config must use real on-disk directory names; an

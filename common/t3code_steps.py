@@ -44,7 +44,7 @@ from lib.config import SetupConfig
 from lib.local_http import open_loopback
 from lib.machine_state import can_manage_system_services
 from lib.node_toolchain import SUPPORTED_NODE_RANGE, is_supported_node
-from lib.remote_utils import get_user_home, install_package, is_dry_run, run
+from lib.remote_utils import get_user_home, install_package, is_dry_run, missing_packages, run
 from lib.setup_directories import directory_fd
 from lib.ufw_ingress import verify_live_ufw_ingress
 from lib.t3code_runtime import (
@@ -1186,13 +1186,14 @@ def _install_locked_t3_service(
     base = managed_debian_t3_base(Path(home))
     database = t3_v2_database(base, uid=uid, allow_symlinks=True)
     pending = _load_t3_reconciliation(reconciliation_path)
-    for name, package in (
-        ("T3 Code user D-Bus session", "dbus-user-session"),
-        ("T3 Code native build tools", "build-essential"),
-        ("T3 Code Python build support", "python3"),
-    ):
-        if not install_package(name, package, f"apt-get install -y -qq {package}"):
-            raise RuntimeError(f"Could not install {package}, required by T3 Code")
+    required_t3_packages = ("dbus-user-session", "build-essential", "python3")
+    if missing := missing_packages(required_t3_packages):
+        os.environ["DEBIAN_FRONTEND"] = "noninteractive"
+        result = run(["apt-get", "install", "-y", "-qq", *missing], check=False)
+        still_missing = missing_packages(required_t3_packages)
+        if result.returncode != 0 or still_missing:
+            failed = still_missing[0] if still_missing else missing[0]
+            raise RuntimeError(f"Could not install {failed}, required by T3 Code")
 
     _ensure_user_manager(username, uid)
     node_bin = _node_bin_directory(username, home)

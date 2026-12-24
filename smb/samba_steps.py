@@ -17,7 +17,7 @@ from lib.atomic_io import write_text_atomic
 from lib.config import SetupConfig
 from lib.machine_state import can_manage_firewall
 from lib.mount_utils import is_path_under_mnt, get_mount_ancestor
-from lib.remote_utils import run, is_package_installed
+from lib.remote_utils import run, is_package_installed, is_service_active, missing_packages
 from lib.setup_directories import directory_fd
 from lib.ufw_ingress import verify_live_ufw_ingress
 from lib.setup_rules.storage import validate_samba_share_specs
@@ -59,13 +59,21 @@ def parse_share_credentials(
     return credentials
 
 
+def _service_is_enabled(service: str) -> bool:
+    result = run(f"systemctl is-enabled {shlex.quote(service)}", check=False, capture_output=True)
+    return result.returncode == 0 and (getattr(result, "stdout", None) or "").strip() == "enabled"
+
+
 def install_samba(config: SetupConfig) -> None:
-    os.environ["DEBIAN_FRONTEND"] = "noninteractive"
-    run("apt-get install -y -qq samba samba-common-bin")
-    
-    run("systemctl enable smbd")
-    run("systemctl start smbd")
-    
+    if missing := missing_packages(("samba", "samba-common-bin")):
+        os.environ["DEBIAN_FRONTEND"] = "noninteractive"
+        run(["apt-get", "install", "-y", "-qq", *missing])
+
+    if not _service_is_enabled("smbd"):
+        run("systemctl enable smbd")
+    if not is_service_active("smbd"):
+        run("systemctl start smbd")
+
     print("  ✓ Samba installed/updated and service started")
 
 
@@ -911,7 +919,8 @@ def configure_samba_fail2ban(config: SetupConfig) -> None:
     with open(jail_path, "w") as f:
         f.write(fail2ban_samba_jail)
 
-    run("systemctl enable fail2ban")
+    if not _service_is_enabled("fail2ban"):
+        run("systemctl enable fail2ban")
     run("systemctl restart fail2ban")
 
     print("  ✓ fail2ban configured for Samba (5 failed attempts = 1 hour ban)")
