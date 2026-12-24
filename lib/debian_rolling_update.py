@@ -89,6 +89,7 @@ def simulate(codename):
 sys.path.insert(0, '/opt/basaltwater')
 try:
     from lib.maintenance_lock import maintenance_lock
+    from lib.setup_reboot import _restart_local_host
 except ImportError:
     sys.exit('Debian rolling updates require the installed Basaltwater maintenance runtime')
 

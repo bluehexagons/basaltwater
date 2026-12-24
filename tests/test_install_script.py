@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import sqlite3
 import subprocess
 import sys
@@ -34,9 +35,17 @@ class TestInstallScript(unittest.TestCase):
         return ["--source-commit", commit]
 
     def test_interruptions_restore_old_install_at_rename_boundaries(self):
+        def _restore_default_signals() -> None:
+            # Non-interactive harnesses may inherit SIG_IGN for SIGHUP; POSIX sh
+            # cannot trap an ignored signal, so restore default dispositions.
+            for name in ("SIGHUP", "SIGINT", "SIGTERM"):
+                signum = getattr(signal, name, None)
+                if signum is not None:
+                    signal.signal(signum, signal.SIG_DFL)
+
         for boundary in ('before-backup', 'after-backup', 'after-activation'):
-            for signal in ('HUP', 'INT', 'TERM'):
-                with self.subTest(boundary=boundary, signal=signal), tempfile.TemporaryDirectory() as directory:
+            for signal_name in ('HUP', 'INT', 'TERM'):
+                with self.subTest(boundary=boundary, signal=signal_name), tempfile.TemporaryDirectory() as directory:
                     _, _, environment = self._create_fixture(directory)
                     install_dir = os.path.join(directory, 'installed')
                     self._mark_managed(install_dir)
@@ -71,10 +80,11 @@ class TestInstallScript(unittest.TestCase):
                             esac
                             '''))
                     os.chmod(wrapper, 0o755)
-                    environment.update(TEST_BOUNDARY=boundary, TEST_SIGNAL=signal)
+                    environment.update(TEST_BOUNDARY=boundary, TEST_SIGNAL=signal_name)
                     result = subprocess.run(
                         ['sh', INSTALL_SCRIPT, '--install-dir', install_dir],
                         env=environment, text=True, capture_output=True, timeout=20,
+                        preexec_fn=_restore_default_signals if os.name != "nt" else None,
                     )
                     self.assertNotEqual(result.returncode, 0)
                     with open(old_file) as stream:

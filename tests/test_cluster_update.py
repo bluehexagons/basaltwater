@@ -582,10 +582,13 @@ class TestClusterUpdate(unittest.TestCase):
 
 
 class TestDebianRollingCommand(unittest.TestCase):
-    def _run_command(self, action, *, sources, busy=False, proxmox=False):
+    def _run_command(self, action, *, sources, busy=False, proxmox=False, has_restart=True):
         _, _, _, program, *args = shlex.split(debian_update_command(action, "trixie"))
         fake_runtime = ModuleType("lib.maintenance_lock")
         fake_runtime.maintenance_lock = lambda: nullcontext(not busy)
+        fake_reboot = ModuleType("lib.setup_reboot")
+        if has_restart:
+            fake_reboot._restart_local_host = lambda **_kwargs: 0
         stdout = io.StringIO()
         stderr = io.StringIO()
 
@@ -603,7 +606,7 @@ class TestDebianRollingCommand(unittest.TestCase):
             return subprocess.CompletedProcess(argv, 0, output, "")
 
         with patch.object(sys, "argv", ["-c", *args]), patch.object(sys, "path", list(sys.path)), \
-             patch.dict(sys.modules, {"lib.maintenance_lock": fake_runtime}), patch.dict(os.environ), \
+             patch.dict(sys.modules, {"lib.maintenance_lock": fake_runtime, "lib.setup_reboot": fake_reboot}), patch.dict(os.environ), \
              patch("platform.freedesktop_os_release", return_value={"ID": "debian", "VERSION_CODENAME": "trixie"}), \
              patch("os.path.isdir", return_value=proxmox), patch("os.path.isfile", return_value=False), \
              patch("shutil.which", return_value=None), patch("subprocess.run", side_effect=command) as run, \
@@ -645,6 +648,13 @@ class TestDebianRollingCommand(unittest.TestCase):
         status, _, _, calls = self._run_command("plan", sources=iter([]), proxmox=True)
         self.assertIn("server_proxmox", status)
         self.assertEqual(calls, [])
+
+    def test_missing_restart_helper_blocks_before_apt(self):
+        for action in ("plan", "apply"):
+            with self.subTest(action=action):
+                status, _, _, calls = self._run_command(action, sources=iter([]), has_restart=False)
+                self.assertIn("Basaltwater maintenance runtime", status)
+                self.assertEqual(calls, [])
 
 
 class TestRollingPolicyAndDeadlines(unittest.TestCase):

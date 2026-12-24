@@ -767,9 +767,11 @@ class _TestOutput(TextIOBase):
             return notice + next(chunks, "")[self._head_offset:] + "".join(chunks)
 
 
-# These lead back to the account's settings and logins even when HOME changes.
+# These lead back to the account's settings, logins and interactive SSH session
+# even when HOME changes.
 _ACCOUNT_VARIABLES = ("BASALTWATER_WORKSPACE", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "GEMINI_HOME", "GH_CONFIG_DIR",
-                      "GH_TOKEN", "GITHUB_TOKEN", "NVM_DIR", "T3CODE_HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME",
+                      "GH_TOKEN", "GITHUB_TOKEN", "NVM_DIR", "SSH_CLIENT", "SSH_CONNECTION",
+                      "SSH_ORIGINAL_COMMAND", "SSH_TTY", "T3CODE_HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME",
                       "XDG_DATA_HOME", "XDG_STATE_HOME")
 
 

@@ -335,7 +335,9 @@ class TestRunTestsWorkers(unittest.TestCase):
     def test_1_changes(self):
         from lib import concurrency, workspace
         self.assertEqual(workspace.get_workspace_dir(), os.path.expanduser("~/.config/basaltwater"))
-        for name in ("GH_CONFIG_DIR", "GH_TOKEN", "XDG_STATE_HOME"): self.assertNotIn(name, os.environ)
+        for name in ("GH_CONFIG_DIR", "GH_TOKEN", "SSH_CLIENT", "SSH_CONNECTION",
+                     "SSH_ORIGINAL_COMMAND", "SSH_TTY", "XDG_STATE_HOME"):
+            self.assertNotIn(name, os.environ)
         workspace.ensure_workspace_dir()
         workspace.set_workspace_dir("/fixture")
         if os.getuid():  # Root shares one fixed lock directory with its services.
@@ -345,7 +347,10 @@ class TestRunTestsWorkers(unittest.TestCase):
     def test_2_starts_clean(self): self.assertNotIn("BASALTWATER_WORKSPACE", os.environ)
 """)
         report = self.root / "homes"
-        with patch.dict(os.environ, {"HOME": str(account), "FIXTURE_REPORT": str(report), "GH_TOKEN": "fixture", **{
+        with patch.dict(os.environ, {
+                "HOME": str(account), "FIXTURE_REPORT": str(report), "GH_TOKEN": "fixture",
+                "SSH_CLIENT": "192.0.2.10 54321 22", "SSH_CONNECTION": "192.0.2.10 54321 192.0.2.20 22",
+                "SSH_ORIGINAL_COMMAND": "fixture", "SSH_TTY": "/dev/pts/0", **{
                 name: str(account / name) for name in ("BASALTWATER_WORKSPACE", "GH_CONFIG_DIR", "XDG_STATE_HOME")}}):
             for jobs in ("1", "2"):
                 status, output = self.run_tests("--jobs", jobs, "test_account", "test_good")
