@@ -152,6 +152,35 @@ class TestTimeSynchronization(unittest.TestCase):
         )
         mock_install.assert_not_called()
 
+    @patch("common.common_steps.os.path.realpath", return_value="/usr/share/zoneinfo/America/Chicago")
+    @patch("common.common_steps.os.path.islink", return_value=True)
+    @patch("common.common_steps.install_package")
+    @patch("common.common_steps.is_package_installed", return_value=False)
+    @patch("common.common_steps.run")
+    @patch("common.common_steps.can_manage_time_sync", return_value=True)
+    def test_skips_chrony_enable_start_and_timezone_when_already_configured(
+        self, _can_manage, mock_run, _is_installed, _install, _islink, _realpath,
+    ):
+        def run_command(command, **_kwargs):
+            if command == "systemctl is-enabled chrony":
+                return MagicMock(returncode=0, stdout="enabled\n")
+            if command == "systemctl is-active chrony":
+                return MagicMock(returncode=0, stdout="active\n")
+            return MagicMock(returncode=0, stdout="")
+
+        mock_run.side_effect = run_command
+        configure_time_sync(
+            SetupConfig(
+                host="testhost",
+                username="testuser",
+                system_type="server_lite",
+                machine_type="vm",
+                timezone="America/Chicago",
+            )
+        )
+        commands = [call.args[0] for call in mock_run.call_args_list]
+        self.assertEqual(commands, ["systemctl is-enabled chrony", "systemctl is-active chrony"])
+
 
 class TestControlPlanePackages(unittest.TestCase):
     def test_uses_debian_trixie_dns_package_name(self):

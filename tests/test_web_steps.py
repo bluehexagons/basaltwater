@@ -39,11 +39,12 @@ class TestNginxBaseConfiguration(unittest.TestCase):
         self.assertGreaterEqual(mock_file().write.call_count, 2)
         self.assertEqual(mock_file().write.call_args_list[-1].args[0], "previous config")
 
+    @patch("web.web_steps.os.path.islink", return_value=False)
     @patch("web.web_steps.os.path.exists", return_value=True)
     @patch("web.web_steps.open", new_callable=mock_open, read_data="previous site")
     @patch("web.web_steps.run")
     def test_default_site_restores_its_own_content_when_validation_fails(
-        self, mock_run, mock_file, _exists
+        self, mock_run, mock_file, _exists, _islink
     ) -> None:
         mock_run.side_effect = lambda command, **_kwargs: SimpleNamespace(
             returncode=1 if command == "nginx -t" else 0
@@ -56,6 +57,47 @@ class TestNginxBaseConfiguration(unittest.TestCase):
         self.assertIn("nginx -t", commands)
         self.assertNotIn("systemctl reload nginx", commands)
         self.assertEqual(mock_file().write.call_args_list[-1].args[0], "previous site")
+
+    def test_default_site_skips_reload_when_matching_template_and_link_exist(self) -> None:
+        import tempfile
+
+        template_path = os.path.join(
+            os.path.dirname(web_steps.__file__), "config", "nginx_default_site.conf.template"
+        )
+        with open(template_path, encoding="utf-8") as template_file:
+            expected = template_file.read()
+
+        with tempfile.TemporaryDirectory() as directory:
+            available = os.path.join(directory, "sites-available", "default")
+            enabled = os.path.join(directory, "sites-enabled", "default")
+            os.makedirs(os.path.dirname(available))
+            os.makedirs(os.path.dirname(enabled))
+            with open(available, "w", encoding="utf-8") as site_file:
+                site_file.write(expected)
+            os.symlink(available, enabled)
+
+            real_exists = os.path.exists
+            real_islink = os.path.islink
+            real_realpath = os.path.realpath
+            real_open = open
+
+            def map_path(path: str) -> str:
+                if path == "/etc/nginx/sites-available/default":
+                    return available
+                if path == "/etc/nginx/sites-enabled/default":
+                    return enabled
+                return path
+
+            with (
+                patch("web.web_steps.os.path.exists", side_effect=lambda p: real_exists(map_path(p))),
+                patch("web.web_steps.os.path.islink", side_effect=lambda p: real_islink(map_path(p))),
+                patch("web.web_steps.os.path.realpath", side_effect=lambda p: real_realpath(map_path(p))),
+                patch("web.web_steps.open", side_effect=lambda p, *a, **kw: real_open(map_path(p), *a, **kw)),
+                patch("web.web_steps.run") as mock_run,
+            ):
+                web_steps.configure_default_site(_config())
+
+            mock_run.assert_not_called()
 
     @patch("web.web_steps.file_contains", return_value=False)
     @patch("web.web_steps.os.path.exists", return_value=True)

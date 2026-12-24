@@ -138,7 +138,8 @@ def _restart_relocated_web_panel(root: Path) -> None:
 
 def prepare_target_runtime(source: str, username: str, *, bootstrap_build_target: bool = False,
                            upgrade_github_runner: bool = False,
-                           upgrade_build_host: bool = False) -> None:
+                           upgrade_build_host: bool = False,
+                           adopt_source: bool = False) -> None:
     """Activate current runtime; leave retired installations untouched."""
     from lib import setup_common
 
@@ -196,7 +197,10 @@ def prepare_target_runtime(source: str, username: str, *, bootstrap_build_target
             # checkout keeps its own source, so compare both sides of activation.
             old_module = runtime / "lib/agent_inbox.py"
             old_layout = old_module.is_file()
-            setup_common._activate_local_runtime(source)
+            if adopt_source:
+                setup_common._activate_local_runtime(source, adopt_source=True)
+            else:
+                setup_common._activate_local_runtime(source)
             repair_syncthing_state_access(root)
             if old_layout and not old_module.is_file():
                 _restart_relocated_web_panel(root)
@@ -205,6 +209,7 @@ def prepare_target_runtime(source: str, username: str, *, bootstrap_build_target
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--username", required=True)
+    parser.add_argument("--adopt-stage", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--bootstrap-build-target", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--upgrade-github-runner", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--upgrade-build-host", action="store_true", help=argparse.SUPPRESS)
@@ -217,6 +222,7 @@ def main() -> int:
             bootstrap_build_target=args.bootstrap_build_target,
             upgrade_github_runner=args.upgrade_github_runner,
             upgrade_build_host=args.upgrade_build_host,
+            adopt_source=args.adopt_stage,
         )
         return 0
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:

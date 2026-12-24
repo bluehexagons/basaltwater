@@ -480,7 +480,7 @@ def _install_local_runtime_state_link() -> None:
     os.symlink(PERSISTENT_STATE_DIR, legacy_state_dir, target_is_directory=True)
 
 
-def _activate_local_runtime(build_dir: str) -> None:
+def _activate_local_runtime(build_dir: str, *, adopt_source: bool = False) -> None:
     """Stage local setup payloads without destroying a managed Git worktree."""
     if os.path.lexists(os.path.join(os.path.dirname(REMOTE_INSTALL_DIR), "infra_tools")):
         raise RuntimeError(
@@ -500,12 +500,33 @@ def _activate_local_runtime(build_dir: str) -> None:
     _ensure_local_runtime_state(inspect_runtime=trusted_previous)
     if not trusted_previous or not _is_managed_local_install(REMOTE_INSTALL_DIR):
         parent_dir = os.path.dirname(REMOTE_INSTALL_DIR)
-        stage_dir = tempfile.mkdtemp(prefix=".basaltwater-stage-", dir=parent_dir)
+        resolved_build = os.path.abspath(build_dir)
+        resolved_parent = os.path.abspath(parent_dir)
+        resolved_runtime = os.path.abspath(REMOTE_INSTALL_DIR)
+        adopting = (
+            adopt_source
+            and os.path.dirname(resolved_build) == resolved_parent
+            and resolved_build != resolved_runtime
+            and not os.path.islink(resolved_build)
+            and os.path.isdir(resolved_build)
+        )
+        stage_dir = resolved_build if adopting else tempfile.mkdtemp(prefix=".basaltwater-stage-", dir=parent_dir)
+        cwd_in_stage = False
+        if adopting:
+            try:
+                current_cwd = os.path.abspath(os.getcwd())
+                cwd_in_stage = (
+                    current_cwd == resolved_build
+                    or current_cwd.startswith(resolved_build + os.sep)
+                )
+            except OSError:
+                cwd_in_stage = False
         backup_dir: Optional[str] = None
         quarantine_dir: Optional[str] = None
         activation_started = False
         try:
-            shutil.copytree(build_dir, stage_dir, dirs_exist_ok=True, symlinks=True)
+            if not adopting:
+                shutil.copytree(build_dir, stage_dir, dirs_exist_ok=True, symlinks=True)
             os.chmod(stage_dir, 0o755)
             require_runtime_source(Path(stage_dir))
             if os.path.lexists(REMOTE_INSTALL_DIR):
@@ -525,6 +546,16 @@ def _activate_local_runtime(build_dir: str) -> None:
                 activation_started = True
                 os.rename(stage_dir, REMOTE_INSTALL_DIR)
                 stage_dir = ""
+                if adopting:
+                    sys.path[:] = [
+                        REMOTE_INSTALL_DIR if entry and os.path.abspath(entry) == resolved_build else entry
+                        for entry in sys.path
+                    ]
+                    if cwd_in_stage:
+                        try:
+                            os.chdir(REMOTE_INSTALL_DIR)
+                        except OSError:
+                            pass
                 _install_local_runtime_state_link()
             except BaseException:
                 try:
@@ -553,7 +584,7 @@ def _activate_local_runtime(build_dir: str) -> None:
                         os.rmdir(quarantine_dir)
                     except OSError as exc:
                         print(f"  ⚠ Empty quarantine cleanup failed at {quarantine_dir}: {exc}")
-            if stage_dir and os.path.exists(stage_dir):
+            if not adopting and stage_dir and os.path.exists(stage_dir):
                 shutil.rmtree(stage_dir)
         return
 
@@ -1294,7 +1325,7 @@ def prepare_agent_payload(config: SetupConfig, payload_dir: str) -> None:
 
 def create_tar_from_dir(source_dir: str, *, exclude_payloads: bool = False) -> bytes:
     tar_buffer = io.BytesIO()
-    with tarfile.open(fileobj=tar_buffer, mode='w:gz') as tar:
+    with tarfile.open(fileobj=tar_buffer, mode='w:gz', compresslevel=1) as tar:
         def include(member):
             parts = member.name.removeprefix("./").split("/")
             return None if exclude_payloads and parts[0] in PAYLOAD_NAMES else member
@@ -1304,7 +1335,7 @@ def create_tar_from_dir(source_dir: str, *, exclude_payloads: bool = False) -> b
 
 def _create_payload_archive(source_dir: str) -> bytes:
     buffer = io.BytesIO()
-    with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+    with tarfile.open(fileobj=buffer, mode="w:gz", compresslevel=1) as archive:
         for name in PAYLOAD_NAMES:
             path = os.path.join(source_dir, name)
             if os.path.lexists(path):
@@ -1896,7 +1927,7 @@ def _run_remote_setup_locked(config: SetupConfig, *, expected_releases: object =
                 f'head -c {len(runtime_data)} | tar xzf - -C "$basaltwater_stage" --no-same-owner --no-same-permissions; '
                 'cd "$basaltwater_stage"; '
                 f'export {PROMPT_RELAY_ENV}={"1" if relay_prompts else "0"}; '
-                f'python3 -E -s -B -u -m lib.setup_upgrade --username {shlex.quote(config.username)}'
+                f'python3 -E -s -B -u -m lib.setup_upgrade --username {shlex.quote(config.username)} --adopt-stage'
                 + (' --bootstrap-build-target' if bootstrap_target else '')
                 + (' --upgrade-github-runner' if runner_setup else '')
                 + (' --upgrade-build-host' if build_host_setup else '') + '; '

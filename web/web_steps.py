@@ -18,7 +18,9 @@ def install_nginx(config: SetupConfig) -> None:
     if not install_package("nginx", "nginx", ["apt-get", "install", "-y", "-qq", "nginx"]):
         raise RuntimeError("Failed to install required nginx package")
     
-    run(["systemctl", "enable", "nginx"])
+    enabled_check = run(["systemctl", "is-enabled", "nginx"], check=False, capture_output=True)
+    if enabled_check.returncode != 0 or (getattr(enabled_check, "stdout", None) or "").strip() != "enabled":
+        run(["systemctl", "enable", "nginx"])
     run(["systemctl", "start", "nginx"])
     
     if is_service_active("nginx"):
@@ -96,18 +98,22 @@ def create_hello_world_site(config: SetupConfig) -> None:
 def configure_default_site(config: SetupConfig) -> None:
     site_conf = "/etc/nginx/sites-available/default"
     enabled_link = "/etc/nginx/sites-enabled/default"
-    previous_content: str | None = None
-    if os.path.exists(site_conf):
-        with open(site_conf, "r", encoding="utf-8") as file_obj:
-            previous_content = file_obj.read()
-        if "Hello World" in previous_content:
-            print("  ✓ Default site already configured")
-            return
-    
     config_template_dir = os.path.join(os.path.dirname(__file__), '..', 'web', 'config')
     template_path = os.path.join(config_template_dir, 'nginx_default_site.conf.template')
     with open(template_path, 'r', encoding='utf-8') as f:
         default_site = f.read()
+
+    previous_content: str | None = None
+    if os.path.exists(site_conf):
+        with open(site_conf, "r", encoding="utf-8") as file_obj:
+            previous_content = file_obj.read()
+        link_matches = (
+            os.path.islink(enabled_link)
+            and os.path.realpath(enabled_link) == os.path.realpath(site_conf)
+        )
+        if previous_content == default_site and link_matches:
+            print("  ✓ Default site already configured")
+            return
     
     with open(site_conf, "w", encoding="utf-8") as f:
         f.write(default_site)

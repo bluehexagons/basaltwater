@@ -65,7 +65,7 @@ class TestRequiredCommonMutations(unittest.TestCase):
     def test_requested_package_failure_stops_later_installations(self):
         config = _config()
         config.apt_packages = ["curl", "git"]
-        with patch.object(common_steps, "is_package_installed", return_value=False), patch.object(
+        with patch.object(common_steps, "missing_packages", return_value=["curl", "git"]), patch.object(
             common_steps, "run", side_effect=RuntimeError("package failed"),
         ) as command:
             with self.assertRaisesRegex(RuntimeError, "package failed"):
@@ -76,7 +76,7 @@ class TestRequiredCommonMutations(unittest.TestCase):
     def test_requested_package_missing_after_installation_is_fatal(self):
         config = _config()
         config.apt_packages = ["curl"]
-        with patch.object(common_steps, "is_package_installed", return_value=False), patch.object(
+        with patch.object(common_steps, "missing_packages", side_effect=[["curl"], ["curl"]]), patch.object(
             common_steps, "run", return_value=SimpleNamespace(returncode=0),
         ):
             with self.assertRaisesRegex(RuntimeError, "was not installed"):

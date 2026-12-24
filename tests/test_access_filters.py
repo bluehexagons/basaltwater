@@ -535,20 +535,27 @@ class TestGenericUfwFiltering(unittest.TestCase):
         mock_run,
         _container,
     ) -> None:
-        status = """Status: active
+        before_status = """Status: active
 [ 1] 22/tcp LIMIT IN 192.168.1.0/24 # basaltwater SSH source 192.168.1.0/24
 [ 2] 22/tcp ALLOW IN 198.51.100.10 # operator rule
-[ 3] 22/tcp ALLOW IN 192.168.1.0/24 # basaltwater SSH trusted source 192.168.1.0/24
 """
+        after_status = before_status + (
+            "[ 3] 22/tcp ALLOW IN 192.168.1.0/24 "
+            "# basaltwater SSH trusted source 192.168.1.0/24\n"
+        )
+        added = {"done": False}
 
         def run_side_effect(command: str, **_kwargs: object) -> SimpleNamespace:
             if command.startswith("ufw status 2>"):
                 return SimpleNamespace(returncode=0, stdout="")
             if command == "ufw status verbose":
                 return SimpleNamespace(returncode=0, stdout="Status: active\nDefault: deny (incoming)\n")
+            if command.startswith("ufw allow from 192.168.1.0/24"):
+                added["done"] = True
+                return SimpleNamespace(returncode=0, stdout="")
             return SimpleNamespace(
                 returncode=0,
-                stdout=status if command == "ufw status numbered" else "",
+                stdout=(after_status if added["done"] else before_status) if command == "ufw status numbered" else "",
             )
 
         mock_run.side_effect = run_side_effect
@@ -570,6 +577,49 @@ class TestGenericUfwFiltering(unittest.TestCase):
         self.assertIn("ufw --force delete 1", commands)
         self.assertNotIn("ufw --force delete 2", commands)
         self.assertNotIn("ufw --force delete 3", commands)
+
+    @patch("security.security_steps.is_container", return_value=False)
+    @patch("security.security_steps.run")
+    def test_already_reconciled_ufw_skips_redundant_allows_and_deletes(
+        self,
+        mock_run,
+        _container,
+    ) -> None:
+        status = """Status: active
+
+     To                         Action      From
+     --                         ------      ----
+[ 1] 22/tcp                     ALLOW IN    192.168.1.0/24             # basaltwater SSH trusted source 192.168.1.0/24
+[ 2] 80/tcp                     ALLOW IN    192.168.1.0/24             # basaltwater web TCP 80 source 192.168.1.0/24
+[ 3] 443/tcp                    ALLOW IN    192.168.1.0/24             # basaltwater web TCP 443 source 192.168.1.0/24
+"""
+
+        def run_side_effect(command: str, **_kwargs: object) -> SimpleNamespace:
+            if command.startswith("ufw status 2>"):
+                return SimpleNamespace(returncode=0, stdout="")
+            if command == "ufw status verbose":
+                return SimpleNamespace(returncode=0, stdout="Status: active\nDefault: deny (incoming)\n")
+            if command == "ufw status numbered":
+                return SimpleNamespace(returncode=0, stdout=status)
+            return SimpleNamespace(returncode=0, stdout="")
+
+        mock_run.side_effect = run_side_effect
+        configure_firewall_web(
+            SetupConfig(
+                host="host.example.test",
+                username="admin",
+                system_type="server_web",
+                web_ports=[80, 443],
+                access_sources=["192.168.1.0/24"],
+            )
+        )
+
+        commands = [call.args[0] for call in mock_run.call_args_list]
+        self.assertFalse(any(cmd.startswith("ufw allow ") for cmd in commands), commands)
+        self.assertFalse(any(cmd.startswith("ufw delete ") for cmd in commands), commands)
+        self.assertFalse(any(cmd.startswith("ufw --force delete") for cmd in commands), commands)
+        self.assertEqual(commands.count("ufw status numbered"), 1)
+        self.assertEqual(commands.count("ufw status verbose"), 1)
 
     @patch("smb.samba_steps.run")
     def test_generic_source_restricts_samba_and_removes_stale_rules(self, mock_run) -> None:

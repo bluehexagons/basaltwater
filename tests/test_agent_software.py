@@ -208,7 +208,7 @@ class SoftwareApprovalTests(unittest.TestCase):
         from common import common_steps
         config = SetupConfig.from_dict(self.target, "agent_vm", {"username": "agent", "apt_packages": ["g++"]})
         self.assertEqual(selection(dict(kind="apt", name="g++", scope="saved"))[1], ("g++",))
-        with (patch.object(common_steps, "is_package_installed", side_effect=[False, True]),
+        with (patch.object(common_steps, "missing_packages", side_effect=[["g++"], []]),
               patch.object(common_steps, "run", return_value=SimpleNamespace(stdout="amd64\n")) as run):
             common_steps.install_apt_packages(config)
         self.assertIn("'?and(?exact-name(g++),?architecture(amd64))'", run.call_args.args[0])

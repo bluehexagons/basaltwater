@@ -41,7 +41,7 @@ from lib.machine_state import (
     is_hardware,
     is_vm,
 )
-from lib.remote_utils import is_dry_run, run
+from lib.remote_utils import is_dry_run, missing_packages, run
 from lib.ufw_ingress import verify_live_ufw_ingress
 from lib.validation import (
     validate_filesystem_path,
@@ -104,12 +104,127 @@ _WEB_RULE_COMMENT_PREFIX = "basaltwater web TCP"
 _MDNS_RULE_COMMENT_PREFIX = "basaltwater mDNS UDP"
 _PROXMOX_MANAGEMENT_COMMENT_PREFIX = "basaltwater access source"
 _UFW_NUMBERED_RULE_RE = re.compile(r"^\[\s*(\d+)\]")
+_UFW_PARSED_RULE_RE = re.compile(
+    r"^\[\s*(\d+)\]\s+(.+?)\s+(ALLOW|DENY|REJECT|LIMIT)\s+(IN|OUT|FWD)\s+(.+?)\s*$"
+)
 _PAM_AUTH_LINE = re.compile(r"^-?auth\s+(\[[^\]]+\]|\S+)\s+(\S+)(?:\s+(.*))?$")
 _APPARMOR_USERNS_PROFILE = "/etc/apparmor.d/unprivileged_userns"
+_APPARMOR_PROFILES_PATH = "/sys/kernel/security/apparmor/profiles"
 _APPARMOR_USERNS_RESTRICTION = (
     "/proc/sys/kernel/apparmor_restrict_unprivileged_userns"
 )
 _APT_GET = f"apt-get {shlex.join(APT_LOCK_OPTIONS)}"
+
+
+def _service_is_enabled(service: str) -> bool:
+    """Return True only when systemd confirms persistent enablement."""
+    result = run(
+        f"systemctl is-enabled {shlex.quote(service)}",
+        check=False,
+        capture_output=True,
+    )
+    return result.returncode == 0 and (getattr(result, "stdout", None) or "").strip() == "enabled"
+
+
+def _service_is_active(service: str) -> bool:
+    """Return True only when systemd reports the unit active."""
+    result = run(
+        f"systemctl is-active {shlex.quote(service)}",
+        check=False,
+        capture_output=True,
+    )
+    return result.returncode == 0 and (getattr(result, "stdout", None) or "").strip() == "active"
+
+
+def _parse_ufw_numbered(stdout: str) -> list[tuple[int, str, str, str, str]]:
+    """Parse numbered UFW rules into (number, to, action, source, comment)."""
+    entries: list[tuple[int, str, str, str, str]] = []
+    for line in stdout.splitlines():
+        body, has_comment, raw_comment = line.partition("#")
+        match = _UFW_PARSED_RULE_RE.match(body.strip())
+        if not match:
+            continue
+        number = int(match.group(1))
+        to_spec = match.group(2).strip()
+        action = f"{match.group(3)} {match.group(4)}"
+        from_spec = match.group(5).strip()
+        comment = raw_comment.strip() if has_comment else ""
+        entries.append((number, to_spec, action, from_spec, comment))
+    return entries
+
+
+def _ufw_has_matching_source_rule(
+    entries: list[tuple[int, str, str, str, str]],
+    *,
+    port: int,
+    proto: str,
+    action: str,
+    source: str,
+    comment: str,
+) -> bool:
+    if not entries:
+        return False
+    expected_net = ipaddress.ip_network(source, strict=False)
+    expected_to = {f"{port}/{proto}", f"{port}/{proto} (v6)"}
+    expected_action = f"{action} IN"
+    for _number, to_spec, rule_action, from_spec, rule_comment in entries:
+        if rule_comment != comment or rule_action != expected_action or to_spec not in expected_to:
+            continue
+        try:
+            rule_net = ipaddress.ip_network(from_spec.removesuffix(" (v6)").strip(), strict=False)
+        except ValueError:
+            continue
+        if rule_net.version == expected_net.version and rule_net == expected_net:
+            return True
+    return False
+
+
+def _ufw_has_broad_rule(
+    entries: list[tuple[int, str, str, str, str]],
+    *,
+    port: int,
+    proto: str,
+    actions: tuple[str, ...],
+) -> bool:
+    if not entries:
+        return True
+    targets = {f"{port}/{proto}", str(port)}
+    if port == 22 and proto == "tcp":
+        targets.update({"OpenSSH", "ssh"})
+    for _number, to_spec, rule_action, from_spec, _comment in entries:
+        if rule_action not in actions:
+            continue
+        if from_spec.split()[0] != "Anywhere":
+            continue
+        if to_spec.removesuffix(" (v6)").strip() in targets:
+            return True
+    return False
+
+
+def _ufw_has_global_rule(
+    entries: list[tuple[int, str, str, str, str]],
+    *,
+    port: int,
+    proto: str,
+    action: str,
+    comment: str,
+) -> bool:
+    if not entries:
+        return False
+    expected_action = f"{action} IN"
+    has_v6_rules = any("(v6)" in to_spec or "(v6)" in from_spec for _, to_spec, _, from_spec, _ in entries)
+    matched_v4 = False
+    matched_v6 = False
+    for _number, to_spec, rule_action, from_spec, rule_comment in entries:
+        if rule_comment != comment or rule_action != expected_action:
+            continue
+        if to_spec.removesuffix(" (v6)").strip() != f"{port}/{proto}":
+            continue
+        if from_spec == "Anywhere":
+            matched_v4 = True
+        elif from_spec == "Anywhere (v6)":
+            matched_v6 = True
+    return matched_v4 and (matched_v6 or not has_v6_rules)
 
 
 def _run_ufw(command: str, *, check: bool = False):
@@ -138,7 +253,19 @@ def _apparmor_userns_restriction_enabled() -> bool:
         return False
 
 
-def _ensure_browser_automation_userns_profile() -> bool:
+def _apparmor_userns_profile_loaded() -> bool:
+    """Return whether the unprivileged_userns profile is already loaded."""
+    try:
+        with open(_APPARMOR_PROFILES_PATH, "r", encoding="utf-8") as profiles:
+            return any(
+                line.startswith("unprivileged_userns ") or line.strip() == "unprivileged_userns"
+                for line in profiles
+            )
+    except OSError:
+        return False
+
+
+def _ensure_browser_automation_userns_profile(*, force_reload: bool = True) -> bool:
     """Load Debian's capability-stripping profile for browser sandboxes.
 
     AppArmor 4 can transition otherwise-unconfined applications into the
@@ -154,6 +281,8 @@ def _ensure_browser_automation_userns_profile() -> bool:
             "profile is missing"
         )
         return False
+    if not force_reload and _apparmor_userns_profile_loaded():
+        return True
 
     result = run(
         f"apparmor_parser -r -W {shlex.quote(_APPARMOR_USERNS_PROFILE)}",
@@ -211,12 +340,17 @@ def _rdp_firewall_rules(config: SetupConfig) -> list[tuple[str, str]]:
 def _remove_stale_managed_rules(
     comment_prefix: str | tuple[str, ...],
     desired_comments: set[str],
-) -> None:
+    *,
+    numbered_stdout: str | None = None,
+) -> bool:
     """Remove obsolete comment-tagged rules in descending UFW order."""
-    result = run("ufw status numbered", check=False, capture_output=True)
-    stdout = getattr(result, "stdout", None)
-    if result.returncode != 0 or not isinstance(stdout, str):
-        raise _ufw_failure("Could not inspect obsolete managed firewall rules", result)
+    if numbered_stdout is None:
+        result = run("ufw status numbered", check=False, capture_output=True)
+        stdout = getattr(result, "stdout", None)
+        if result.returncode != 0 or not isinstance(stdout, str):
+            raise _ufw_failure("Could not inspect obsolete managed firewall rules", result)
+    else:
+        stdout = numbered_stdout
 
     prefixes = (comment_prefix,) if isinstance(comment_prefix, str) else comment_prefix
     stale_rule_numbers: list[int] = []
@@ -238,20 +372,50 @@ def _remove_stale_managed_rules(
             raise _ufw_failure(
                 f"Could not remove obsolete managed firewall rule {rule_number}", deleted
             )
+    return bool(stale_rule_numbers)
 
 
-def _configure_rdp_firewall(config: SetupConfig) -> None:
+def _configure_rdp_firewall(
+    config: SetupConfig,
+    *,
+    existing_entries: list[tuple[int, str, str, str, str]] | None = None,
+    numbered_stdout: str | None = None,
+) -> bool:
     """Apply RDP rules without removing broad access before replacements exist."""
     rules = _rdp_firewall_rules(config)
     has_restricted_sources = bool(config.effective_rdp_sources())
+    entries = existing_entries or []
+    mutated = False
 
     if not has_restricted_sources:
+        comment = rules[0][0]
+        if _ufw_has_global_rule(entries, port=3389, proto="tcp", action="LIMIT", comment=comment) and not any(
+            to_spec.removesuffix(" (v6)").strip() in {"3389/tcp", "3389"}
+            and from_spec.split()[0] == "Anywhere"
+            and rule_comment != comment
+            for _, to_spec, rule_action, from_spec, rule_comment in entries
+            if rule_action in {"ALLOW IN", "LIMIT IN"}
+        ):
+            return _remove_stale_managed_rules(
+                _RDP_RULE_COMMENT_PREFIX,
+                {comment},
+                numbered_stdout=numbered_stdout,
+            )
         # A legacy untagged limit rule is indistinguishable from the desired
         # global rule to UFW. Replace it so future reruns can reconcile by tag.
         _run_ufw("ufw delete allow 3389/tcp")
         _run_ufw("ufw delete limit 3389/tcp")
+        mutated = True
 
-    for _comment, command in rules:
+    sources = [
+        validate_network_ip_or_cidr(source, "RDP source")
+        for source in config.effective_rdp_sources()
+    ]
+    for index, (comment, command) in enumerate(rules):
+        if has_restricted_sources and _ufw_has_matching_source_rule(
+            entries, port=3389, proto="tcp", action="LIMIT", source=sources[index], comment=comment,
+        ):
+            continue
         result = _run_ufw(command)
         if result.returncode != 0:
             if not has_restricted_sources:
@@ -262,16 +426,21 @@ def _configure_rdp_firewall(config: SetupConfig) -> None:
                 "Failed to install the requested RDP firewall rule",
                 result,
             )
+        mutated = True
 
     if has_restricted_sources:
         # Replacements are active before broad legacy access is removed.
-        _run_ufw("ufw delete allow 3389/tcp")
-        _run_ufw("ufw delete limit 3389/tcp")
+        if _ufw_has_broad_rule(entries, port=3389, proto="tcp", actions=("ALLOW IN", "LIMIT IN")):
+            _run_ufw("ufw delete allow 3389/tcp")
+            _run_ufw("ufw delete limit 3389/tcp")
+            mutated = True
 
-    _remove_stale_managed_rules(
+    pruned = _remove_stale_managed_rules(
         _RDP_RULE_COMMENT_PREFIX,
         {comment for comment, _command in rules},
+        numbered_stdout=None if mutated else numbered_stdout,
     )
+    return mutated or pruned
 
 
 def clear_disabled_rdp_firewall(config: SetupConfig) -> None:
@@ -283,11 +452,13 @@ def clear_disabled_rdp_firewall(config: SetupConfig) -> None:
         return
     if not shutil.which("ufw"):
         return
-    status = _run_ufw("ufw status")
-    if status.returncode != 0:
+    status = _run_ufw("ufw status numbered")
+    if status.returncode != 0 or not isinstance(getattr(status, "stdout", None), str):
         raise _ufw_failure("Could not verify UFW before removing direct RDP rules", status)
     if "Status: active" in status.stdout:
-        _remove_stale_managed_rules(_RDP_RULE_COMMENT_PREFIX, set())
+        _remove_stale_managed_rules(
+            _RDP_RULE_COMMENT_PREFIX, set(), numbered_stdout=status.stdout
+        )
         return
 
     saved = _run_ufw("ufw show added")
@@ -340,25 +511,49 @@ def _verify_ssh_firewall_peer(config: SetupConfig) -> None:
         )
 
 
-def _configure_ssh_firewall(config: SetupConfig) -> None:
+def _configure_ssh_firewall(
+    config: SetupConfig,
+    *,
+    existing_entries: list[tuple[int, str, str, str, str]] | None = None,
+    numbered_stdout: str | None = None,
+) -> bool:
     """Allow trusted SSH sources or rate-limit unrestricted SSH access."""
 
     sources = [
         validate_network_ip_or_cidr(source, "SSH source")
         for source in config.effective_ssh_sources()
     ]
+    entries = existing_entries or []
+    mutated = False
     if not sources:
-        result = _run_ufw("ufw limit ssh")
-        if result.returncode != 0:
-            raise _ufw_failure(
-                "Failed to install the requested SSH firewall rule",
-                result,
-            )
-        _prune_managed_ssh_rules([])
-        return
+        has_v6 = any("(v6)" in to_spec or "(v6)" in from_spec for _, to_spec, _, from_spec, _ in entries)
+        has_v4_limit = any(
+            to_spec == "22/tcp" and action == "LIMIT IN" and from_spec == "Anywhere"
+            for _, to_spec, action, from_spec, _ in entries
+        )
+        has_v6_limit = any(
+            to_spec.removesuffix(" (v6)").strip() == "22/tcp"
+            and action == "LIMIT IN"
+            and from_spec == "Anywhere (v6)"
+            for _, to_spec, action, from_spec, _ in entries
+        )
+        if not (entries and has_v4_limit and (has_v6_limit or not has_v6)):
+            result = _run_ufw("ufw limit ssh")
+            if result.returncode != 0:
+                raise _ufw_failure(
+                    "Failed to install the requested SSH firewall rule",
+                    result,
+                )
+            mutated = True
+        pruned = _prune_managed_ssh_rules([], numbered_stdout=None if mutated else numbered_stdout)
+        return mutated or pruned
 
     for source in sources:
         comment = f"{_SSH_RULE_COMMENT_PREFIX} trusted source {source}"
+        if _ufw_has_matching_source_rule(
+            entries, port=22, proto="tcp", action="ALLOW", source=source, comment=comment,
+        ):
+            continue
         result = _run_ufw(
             "ufw allow from "
             f"{shlex.quote(source)} to any port 22 proto tcp "
@@ -369,37 +564,61 @@ def _configure_ssh_firewall(config: SetupConfig) -> None:
                 "Failed to install the requested SSH firewall rule",
                 result,
             )
-    for broad_rule in ("allow ssh", "limit ssh", "allow 22/tcp", "limit 22/tcp"):
-        _run_ufw(f"ufw delete {broad_rule}")
-    _prune_managed_ssh_rules(sources)
+        mutated = True
+    if _ufw_has_broad_rule(entries, port=22, proto="tcp", actions=("ALLOW IN", "LIMIT IN")):
+        for broad_rule in ("allow ssh", "limit ssh", "allow 22/tcp", "limit 22/tcp"):
+            _run_ufw(f"ufw delete {broad_rule}")
+        mutated = True
+    pruned = _prune_managed_ssh_rules(sources, numbered_stdout=None if mutated else numbered_stdout)
+    return mutated or pruned
 
 
-def _prune_managed_ssh_rules(sources: list[str]) -> None:
+def _prune_managed_ssh_rules(
+    sources: list[str], *, numbered_stdout: str | None = None
+) -> bool:
     desired = {f"{_SSH_RULE_COMMENT_PREFIX} trusted source {source}" for source in sources}
     # An equivalent legacy rule may retain its comment when UFW skips duplicates.
     desired.update(
         f"{_LEGACY_CLOUDFLARE_SSH_COMMENT_PREFIX} {ipaddress.ip_network(source, strict=False)}"
         for source in sources
     )
-    _remove_stale_managed_rules((_SSH_RULE_COMMENT_PREFIX, _LEGACY_CLOUDFLARE_SSH_COMMENT_PREFIX), desired)
+    return _remove_stale_managed_rules(
+        (_SSH_RULE_COMMENT_PREFIX, _LEGACY_CLOUDFLARE_SSH_COMMENT_PREFIX),
+        desired,
+        numbered_stdout=numbered_stdout,
+    )
 
 
-def _prune_managed_web_ports(config: SetupConfig, desired_comments: set[str]) -> None:
+def _prune_managed_web_ports(
+    config: SetupConfig,
+    desired_comments: set[str],
+    *,
+    numbered_stdout: str | None = None,
+) -> bool:
     """Defer changes to any applied Cloudflare origin rules until activation."""
     if config.enable_cloudflare:
         from web.cloudflare_firewall import setup_origin_rule
 
-        status = _run_ufw("ufw status numbered")
-        if status.returncode != 0 or not isinstance(status.stdout, str):
-            raise _ufw_failure("Could not inspect managed web firewall rules", status)
-        for line in status.stdout.splitlines():
+        if numbered_stdout is None:
+            status = _run_ufw("ufw status numbered")
+            if status.returncode != 0 or not isinstance(status.stdout, str):
+                raise _ufw_failure("Could not inspect managed web firewall rules", status)
+            numbered_stdout = status.stdout
+        for line in numbered_stdout.splitlines():
             _rule, separator, comment = line.partition("#")
             if separator and setup_origin_rule(line, comment.strip()):
                 desired_comments.add(comment.strip())
-    _remove_stale_managed_rules(_WEB_RULE_COMMENT_PREFIX, desired_comments)
+    return _remove_stale_managed_rules(
+        _WEB_RULE_COMMENT_PREFIX, desired_comments, numbered_stdout=numbered_stdout
+    )
 
 
-def _configure_managed_web_ports(config: SetupConfig) -> list[int]:
+def _configure_managed_web_ports(
+    config: SetupConfig,
+    *,
+    existing_entries: list[tuple[int, str, str, str, str]] | None = None,
+    numbered_stdout: str | None = None,
+) -> tuple[list[int], bool]:
     """Reconcile basaltwater-managed TCP web ports."""
 
     ports = config.effective_web_ports()
@@ -419,11 +638,18 @@ def _configure_managed_web_ports(config: SetupConfig) -> list[int]:
         validate_network_ip_or_cidr(source, "web port source")
         for source in config.effective_access_sources()
     ]
+    entries = existing_entries or []
+    mutated = False
     desired_comments: set[str] = set()
     for port in ports:
         if sources:
             for source in sources:
                 comment = f"{_WEB_RULE_COMMENT_PREFIX} {port} source {source}"
+                desired_comments.add(comment)
+                if _ufw_has_matching_source_rule(
+                    entries, port=port, proto="tcp", action="ALLOW", source=source, comment=comment,
+                ):
+                    continue
                 result = _run_ufw(
                     "ufw allow from "
                     f"{shlex.quote(source)} to any port {port} proto tcp "
@@ -434,11 +660,18 @@ def _configure_managed_web_ports(config: SetupConfig) -> list[int]:
                         f"Failed to install web firewall rule for TCP {port}",
                         result,
                     )
-                desired_comments.add(comment)
+                mutated = True
             # Replacements are active before the old broad rule is removed.
-            _run_ufw(f"ufw delete allow {port}/tcp")
+            if _ufw_has_broad_rule(entries, port=port, proto="tcp", actions=("ALLOW IN",)):
+                _run_ufw(f"ufw delete allow {port}/tcp")
+                mutated = True
         else:
             comment = f"{_WEB_RULE_COMMENT_PREFIX} {port}"
+            desired_comments.add(comment)
+            if _ufw_has_global_rule(
+                entries, port=port, proto="tcp", action="ALLOW", comment=comment,
+            ):
+                continue
             result = _run_ufw(
                 f"ufw allow {port}/tcp comment {shlex.quote(comment)}"
             )
@@ -447,42 +680,59 @@ def _configure_managed_web_ports(config: SetupConfig) -> list[int]:
                     f"Failed to install web firewall rule for TCP {port}",
                     result,
                 )
-            desired_comments.add(comment)
+            mutated = True
 
-    _prune_managed_web_ports(config, desired_comments)
-    return ports
+    pruned = _prune_managed_web_ports(
+        config, desired_comments, numbered_stdout=None if mutated else numbered_stdout
+    )
+    return ports, mutated or pruned
 
 
-def _configure_mdns_firewall(config: SetupConfig) -> None:
+def _configure_mdns_firewall(
+    config: SetupConfig,
+    *,
+    existing_entries: list[tuple[int, str, str, str, str]] | None = None,
+    numbered_stdout: str | None = None,
+) -> bool:
     """Allow Avahi's local-network multicast traffic through UFW."""
 
     if not (config.enable_mdns or config.clear_mdns):
-        return
+        return False
 
     if config.enable_mdns and not can_manage_mdns():
         print(
             "  ✓ Skipping mDNS firewall rule "
             "(OCI containers cannot run a target system service)"
         )
-        return
+        return False
 
     if not config.enable_mdns:
-        _remove_stale_managed_rules(_MDNS_RULE_COMMENT_PREFIX, set())
-        return
+        return _remove_stale_managed_rules(
+            _MDNS_RULE_COMMENT_PREFIX, set(), numbered_stdout=numbered_stdout
+        )
 
+    entries = existing_entries or []
     comment = _MDNS_RULE_COMMENT_PREFIX
-    result = _run_ufw(
-        f"ufw allow 5353/udp comment {shlex.quote(comment)}"
+    mutated = False
+    if not _ufw_has_global_rule(
+        entries, port=5353, proto="udp", action="ALLOW", comment=comment,
+    ):
+        result = _run_ufw(
+            f"ufw allow 5353/udp comment {shlex.quote(comment)}"
+        )
+        if result.returncode != 0:
+            raise _ufw_failure("Failed to install the mDNS firewall rule", result)
+        mutated = True
+    pruned = _remove_stale_managed_rules(
+        _MDNS_RULE_COMMENT_PREFIX, {comment}, numbered_stdout=None if mutated else numbered_stdout
     )
-    if result.returncode != 0:
-        raise _ufw_failure("Failed to install the mDNS firewall rule", result)
-    _remove_stale_managed_rules(_MDNS_RULE_COMMENT_PREFIX, {comment})
+    return mutated or pruned
 
 
-def _source_restricted_firewall_status(config: SetupConfig, *, include_rdp: bool) -> None:
+def _source_restricted_firewall_status(config: SetupConfig, *, include_rdp: bool) -> bool:
     """Require a filtering default before relying on source-specific allows."""
     if not (config.effective_ssh_sources() or (include_rdp and config.effective_rdp_sources())):
-        return
+        return False
     result = run("ufw status verbose", check=False, capture_output=True, env={**os.environ, "LC_ALL": "C"})
     stdout = getattr(result, "stdout", None)
     if result.returncode != 0 or not isinstance(stdout, str) or "Status: active" not in stdout:
@@ -492,6 +742,7 @@ def _source_restricted_firewall_status(config: SetupConfig, *, include_rdp: bool
             "Source-restricted firewall policy requires a deny or reject incoming default. "
             "Review ufw status verbose and the server's required services before rerunning setup."
         )
+    return True
 
 
 def _ufw_destination_allows_tcp(destination: str, port: int) -> bool:
@@ -539,13 +790,23 @@ def _firewall_ssh_context(config: SetupConfig) -> tuple[str, str] | None:
     return None
 
 
-def _preflight_source_restricted_firewall(config: SetupConfig, *, include_rdp: bool) -> None:
-    _source_restricted_firewall_status(config, include_rdp=include_rdp)
+def _preflight_source_restricted_firewall(config: SetupConfig, *, include_rdp: bool) -> bool:
+    verified_status = _source_restricted_firewall_status(config, include_rdp=include_rdp)
     peer = _firewall_ssh_context(config)
     if peer is not None and not is_dry_run():
         verify_live_ufw_ingress({("tcp", 22): config.effective_ssh_sources()}, run,
                                peer=peer, families=(ipaddress.ip_address(peer[0]).version,),
                                before_changes=True)
+    return verified_status
+
+
+def _inspect_active_ufw_rules() -> tuple[list[tuple[int, str, str, str, str]], str | None]:
+    """Read active numbered UFW rules once to skip no-op mutations."""
+    result = run("ufw status numbered", check=False, capture_output=True)
+    stdout = getattr(result, "stdout", None)
+    if result.returncode != 0 or not isinstance(stdout, str):
+        return [], None
+    return _parse_ufw_numbered(stdout), stdout
 
 
 def _prune_enabled_firewall_rules(
@@ -572,7 +833,11 @@ def _prune_enabled_firewall_rules(
 
 
 def _verify_source_restricted_firewall(
-    config: SetupConfig, *, web_ports: list[int], include_rdp: bool
+    config: SetupConfig,
+    *,
+    web_ports: list[int],
+    include_rdp: bool,
+    status_already_verified: bool = False,
 ) -> None:
     """Verify new connections against the ordered live filter tables."""
     restricted_ports: dict[tuple[str, int], list[str]] = {}
@@ -584,7 +849,8 @@ def _verify_source_restricted_firewall(
         restricted_ports["tcp", 3389] = config.effective_rdp_sources()
     if not restricted_ports or is_dry_run():
         return
-    _source_restricted_firewall_status(config, include_rdp=include_rdp)
+    if not status_already_verified:
+        _source_restricted_firewall_status(config, include_rdp=include_rdp)
     verify_live_ufw_ingress(restricted_ports, run, peer=_firewall_ssh_context(config))
 
 
@@ -609,8 +875,14 @@ def configure_firewall(config: SetupConfig) -> None:
     result = run("ufw status 2>/dev/null | grep -q 'Status: active'", check=False)
     firewall_active = result.returncode == 0
 
+    preflight_status_verified = False
+    existing_entries: list[tuple[int, str, str, str, str]] = []
+    numbered_stdout: str | None = None
     if firewall_active:
-        _preflight_source_restricted_firewall(config, include_rdp=config.enable_rdp)
+        preflight_status_verified = _preflight_source_restricted_firewall(
+            config, include_rdp=config.enable_rdp
+        )
+        existing_entries, numbered_stdout = _inspect_active_ufw_rules()
     if not firewall_active:
         os.environ["DEBIAN_FRONTEND"] = "noninteractive"
         run(f"{_APT_GET} install -y -qq ufw")
@@ -618,15 +890,33 @@ def configure_firewall(config: SetupConfig) -> None:
             policy_result = _run_ufw(command, check=True)
             if policy_result.returncode != 0:
                 raise _ufw_failure("Failed to configure firewall defaults", policy_result)
-    _configure_ssh_firewall(config)
+    mutated = _configure_ssh_firewall(
+        config, existing_entries=existing_entries, numbered_stdout=numbered_stdout,
+    )
     if config.enable_rdp:
-        _configure_rdp_firewall(config)
-    web_ports = _configure_managed_web_ports(config)
-    _configure_mdns_firewall(config)
+        mutated = _configure_rdp_firewall(
+            config,
+            existing_entries=existing_entries,
+            numbered_stdout=None if mutated else numbered_stdout,
+        ) or mutated
+    web_ports, web_mutated = _configure_managed_web_ports(
+        config,
+        existing_entries=existing_entries,
+        numbered_stdout=None if mutated else numbered_stdout,
+    )
+    mutated = mutated or web_mutated
+    mutated = _configure_mdns_firewall(
+        config,
+        existing_entries=existing_entries,
+        numbered_stdout=None if mutated else numbered_stdout,
+    ) or mutated
 
     if firewall_active:
         _verify_source_restricted_firewall(
-            config, web_ports=web_ports, include_rdp=config.enable_rdp
+            config,
+            web_ports=web_ports,
+            include_rdp=config.enable_rdp,
+            status_already_verified=preflight_status_verified and not mutated,
         )
         if web_ports:
             print(
@@ -670,16 +960,18 @@ def configure_firewall(config: SetupConfig) -> None:
         print(f"  ✓ Firewall configured ({ssh_policy})")
 
 
-def _remove_managed_xrdp_jail() -> None:
+def _remove_managed_xrdp_jail() -> bool:
     if not os.path.isfile(_FAIL2BAN_XRDP_JAIL) or os.path.islink(_FAIL2BAN_XRDP_JAIL):
-        return
+        return False
     try:
         with open(_FAIL2BAN_XRDP_JAIL, encoding="utf-8") as jail:
             content = jail.read()
         if content.startswith(_FAIL2BAN_MANAGED_MARKER) or content == _FAIL2BAN_LEGACY_XRDP_JAIL:
             os.unlink(_FAIL2BAN_XRDP_JAIL)
+            return True
     except FileNotFoundError:
         pass
+    return False
 
 
 def configure_fail2ban(config: SetupConfig) -> None:
@@ -692,7 +984,8 @@ def configure_fail2ban(config: SetupConfig) -> None:
         return
 
     os.environ["DEBIAN_FRONTEND"] = "noninteractive"
-    run(f"{_APT_GET} install -y -qq fail2ban")
+    if missing_packages(("fail2ban",)):
+        run(f"{_APT_GET} install -y -qq fail2ban")
 
     os.makedirs("/etc/fail2ban/filter.d", exist_ok=True)
     os.makedirs("/etc/fail2ban/jail.d", exist_ok=True)
@@ -709,8 +1002,11 @@ findtime = 600
 bantime = 3600
 """
 
-    with open(_FAIL2BAN_SSHD_JAIL, "w") as f:
-        f.write(sshd_jail)
+    changed = False
+    if not _managed_text_matches(_FAIL2BAN_SSHD_JAIL, sshd_jail):
+        with open(_FAIL2BAN_SSHD_JAIL, "w") as f:
+            f.write(sshd_jail)
+        changed = True
 
     if config.enable_rdp:
         # Filter modeled on upstream xrdp/instfiles/fail2ban/xrdp.conf and
@@ -729,20 +1025,28 @@ failregex = ^.*AUTHFAIL: user=\\S+ ip=<HOST>(?::\\d+)?\\s.*$
             ^.*\\[INFO \\]\\s+connection refused for user \\S+ from <HOST>.*$
 ignoreregex =
 """
-
-        with open(_FAIL2BAN_XRDP_FILTER, "w") as f:
-            f.write(fail2ban_xrdp_filter)
-
-        with open(_FAIL2BAN_XRDP_JAIL, "w") as f:
-            f.write(_FAIL2BAN_MANAGED_MARKER + _FAIL2BAN_LEGACY_XRDP_JAIL)
+        xrdp_jail = _FAIL2BAN_MANAGED_MARKER + _FAIL2BAN_LEGACY_XRDP_JAIL
+        if not _managed_text_matches(_FAIL2BAN_XRDP_FILTER, fail2ban_xrdp_filter):
+            with open(_FAIL2BAN_XRDP_FILTER, "w") as f:
+                f.write(fail2ban_xrdp_filter)
+            changed = True
+        if not _managed_text_matches(_FAIL2BAN_XRDP_JAIL, xrdp_jail):
+            with open(_FAIL2BAN_XRDP_JAIL, "w") as f:
+                f.write(xrdp_jail)
+            changed = True
     else:
-        _remove_managed_xrdp_jail()
+        changed = _remove_managed_xrdp_jail() or changed
 
-    # systemd can report a successful restart before Fail2ban's asynchronous
-    # configuration fails. Reject missing log sources and invalid jails first.
-    run("fail2ban-client -t")
-    run("systemctl enable fail2ban")
-    run("systemctl restart fail2ban")
+    already_active = _service_is_active("fail2ban")
+    already_enabled = _service_is_enabled("fail2ban")
+    if changed or not already_active:
+        # systemd can report a successful restart before Fail2ban's asynchronous
+        # configuration fails. Reject missing log sources and invalid jails first.
+        run("fail2ban-client -t")
+    if not already_enabled:
+        run("systemctl enable fail2ban")
+    if changed or not already_active:
+        run("systemctl restart fail2ban")
 
     if config.enable_rdp:
         print("  ✓ fail2ban configured (sshd + xrdp jails, 1 hour ban)")
@@ -1376,19 +1680,25 @@ def configure_apparmor(config: SetupConfig) -> None:
         return
 
     os.environ["DEBIAN_FRONTEND"] = "noninteractive"
-    run(f"{_APT_GET} install -y -qq apparmor apparmor-utils")
-    run("systemctl enable apparmor")
+    packages_installed = bool(missing_packages(("apparmor", "apparmor-utils")))
+    if packages_installed:
+        run(f"{_APT_GET} install -y -qq apparmor apparmor-utils")
     boot_state = run("systemctl is-enabled apparmor", check=False, capture_output=True)
-    if boot_state.returncode != 0 or (boot_state.stdout or "").strip() != "enabled":
-        raise RuntimeError("AppArmor service is not persistently enabled; repair its boot configuration and retry")
+    if boot_state.returncode != 0 or (getattr(boot_state, "stdout", None) or "").strip() != "enabled":
+        run("systemctl enable apparmor")
+        boot_state = run("systemctl is-enabled apparmor", check=False, capture_output=True)
+        if boot_state.returncode != 0 or (getattr(boot_state, "stdout", None) or "").strip() != "enabled":
+            raise RuntimeError("AppArmor service is not persistently enabled; repair its boot configuration and retry")
 
+    already_active = _service_is_active("apparmor")
     enabled = _apparmor_kernel_enabled()
     # Starting is safe and idempotent for the oneshot loader, including when the
     # kernel is enabled but the service has not loaded its profiles. Never use
     # restart: AppArmor deliberately does not support stop/start as a reload.
-    run("systemctl start apparmor")
-    if not enabled:
-        enabled = _apparmor_kernel_enabled()
+    if not already_active or not enabled:
+        run("systemctl start apparmor")
+        if not enabled:
+            enabled = _apparmor_kernel_enabled()
 
     if not enabled:
         print(
@@ -1400,9 +1710,12 @@ def configure_apparmor(config: SetupConfig) -> None:
     # The distro service is the canonical loader. It preserves each source
     # profile's enforce, complain, or unconfined mode and does not rewrite
     # package profiles or child profiles.
-    run("systemctl reload apparmor")
+    if packages_installed or not already_active:
+        run("systemctl reload apparmor")
 
-    if not _ensure_browser_automation_userns_profile():
+    if not _ensure_browser_automation_userns_profile(
+        force_reload=packages_installed or not already_active
+    ):
         raise RuntimeError(
             "AppArmor browser-sandbox compatibility profile failed to load"
         )
@@ -1476,7 +1789,8 @@ def configure_auditd(config: SetupConfig) -> None:
         return
 
     os.environ["DEBIAN_FRONTEND"] = "noninteractive"
-    run(f"{_APT_GET} install -y -qq auditd audispd-plugins")
+    if missing_packages(("auditd", "audispd-plugins")):
+        run(f"{_APT_GET} install -y -qq auditd audispd-plugins")
     audit_env = _audit_tool_env()
     ausearch_check = run("ausearch --version", capture_output=True, check=False, env=audit_env)
     if ausearch_check.returncode != 0:
@@ -1544,28 +1858,49 @@ def configure_auditd(config: SetupConfig) -> None:
     if rules_changed:
         write_text_atomic(_AUDIT_RULES_FILE, audit_rules, mode=0o640)
 
-    run("systemctl enable auditd")
+    if not _service_is_enabled("auditd"):
+        run("systemctl enable auditd")
     # Debian's auditd unit deliberately refuses manual stop/restart. Starting
     # reconciles an inactive service; augenrules performs the supported live
-    # rule reload below whether or not the on-disk rules changed.
-    service_result = run("systemctl start auditd", check=False)
-    if service_result.returncode != 0:
-        raise RuntimeError("auditd is required on this host but its service did not start")
+    # rule reload when rules changed, auditd was inactive, or live rules drift.
+    started = False
+    if not _service_is_active("auditd"):
+        service_result = run("systemctl start auditd", check=False)
+        if service_result.returncode != 0:
+            raise RuntimeError("auditd is required on this host but its service did not start")
+        started = True
+
+    def inspect_kernel_audit() -> tuple[str, str | None]:
+        status = run("auditctl -s", capture_output=True, check=False, env=audit_env)
+        enabled_match = re.search(r"^enabled\s+([012])\s*$", status.stdout or "", re.MULTILINE)
+        if status.returncode != 0 or enabled_match is None:
+            raise RuntimeError("Could not verify the kernel audit enable mode")
+        mode = enabled_match.group(1)
+        if mode == "0":
+            return mode, None
+        listed = run("auditctl -l", capture_output=True, check=False, env=audit_env)
+        if listed.returncode != 0:
+            raise RuntimeError("Could not verify the kernel audit rules")
+        return mode, listed.stdout or ""
+
+    if not rules_changed and not started:
+        mode, listed_rules = inspect_kernel_audit()
+        if mode == "0":
+            print("  ⚠ Kernel auditing is disabled by host policy. Managed rules are staged for auditd.")
+            return
+        if listed_rules is not None and _audit_rules_match(audit_rules, listed_rules):
+            print("  ✓ auditd already configured; service and rules reconciled")
+            return
+
     load_result = run("augenrules --load", check=False, env=audit_env)
     if load_result.returncode != 0:
         raise RuntimeError("auditd is required on this host but its rules did not load")
-    status = run("auditctl -s", capture_output=True, check=False, env=audit_env)
-    enabled = re.search(r"^enabled\s+([012])\s*$", status.stdout or "", re.MULTILINE)
-    if status.returncode != 0 or enabled is None:
-        raise RuntimeError("Could not verify the kernel audit enable mode")
-    if enabled.group(1) == "0":
+    mode, listed_rules = inspect_kernel_audit()
+    if mode == "0":
         print("  ⚠ Kernel auditing is disabled by host policy. Managed rules are staged for auditd.")
         return
-    listed = run("auditctl -l", capture_output=True, check=False, env=audit_env)
-    if listed.returncode != 0:
-        raise RuntimeError("Could not verify the kernel audit rules")
-    if not _audit_rules_match(audit_rules, listed.stdout or ""):
-        if enabled.group(1) == "2":
+    if listed_rules is None or not _audit_rules_match(audit_rules, listed_rules):
+        if mode == "2":
             print("  ⚠ Kernel audit policy is immutable. Reboot required to load staged Basaltwater rules.")
             return
         raise RuntimeError("Managed audit rules are missing from the active kernel ruleset")
@@ -1751,8 +2086,14 @@ def configure_firewall_web(config: SetupConfig) -> None:
     _verify_ssh_firewall_peer(config)
     result = run("ufw status 2>/dev/null | grep -q 'Status: active'", check=False)
     firewall_active = result.returncode == 0
+    preflight_status_verified = False
+    existing_entries: list[tuple[int, str, str, str, str]] = []
+    numbered_stdout: str | None = None
     if firewall_active:
-        _preflight_source_restricted_firewall(config, include_rdp=False)
+        preflight_status_verified = _preflight_source_restricted_firewall(
+            config, include_rdp=False
+        )
+        existing_entries, numbered_stdout = _inspect_active_ufw_rules()
     if not firewall_active:
         os.environ["DEBIAN_FRONTEND"] = "noninteractive"
         run(f"{_APT_GET} install -y -qq ufw")
@@ -1760,13 +2101,27 @@ def configure_firewall_web(config: SetupConfig) -> None:
             policy_result = _run_ufw(command, check=True)
             if policy_result.returncode != 0:
                 raise _ufw_failure("Failed to configure firewall defaults", policy_result)
-    _configure_ssh_firewall(config)
-    web_ports = _configure_managed_web_ports(config)
-    _configure_mdns_firewall(config)
+    mutated = _configure_ssh_firewall(
+        config, existing_entries=existing_entries, numbered_stdout=numbered_stdout,
+    )
+    web_ports, web_mutated = _configure_managed_web_ports(
+        config,
+        existing_entries=existing_entries,
+        numbered_stdout=None if mutated else numbered_stdout,
+    )
+    mutated = mutated or web_mutated
+    mutated = _configure_mdns_firewall(
+        config,
+        existing_entries=existing_entries,
+        numbered_stdout=None if mutated else numbered_stdout,
+    ) or mutated
 
     if firewall_active:
         _verify_source_restricted_firewall(
-            config, web_ports=web_ports, include_rdp=False
+            config,
+            web_ports=web_ports,
+            include_rdp=False,
+            status_already_verified=preflight_status_verified and not mutated,
         )
         print(
             "  ✓ Firewall already active; web ports reconciled: "
@@ -1805,8 +2160,14 @@ def configure_firewall_ssh_only(config: SetupConfig, *, active_only: bool = Fals
     if active_only and not firewall_active:
         return
 
+    preflight_status_verified = False
+    existing_entries: list[tuple[int, str, str, str, str]] = []
+    numbered_stdout: str | None = None
     if firewall_active:
-        _preflight_source_restricted_firewall(config, include_rdp=False)
+        preflight_status_verified = _preflight_source_restricted_firewall(
+            config, include_rdp=False
+        )
+        existing_entries, numbered_stdout = _inspect_active_ufw_rules()
     if not firewall_active:
         os.environ["DEBIAN_FRONTEND"] = "noninteractive"
         run(f"{_APT_GET} install -y -qq ufw")
@@ -1814,11 +2175,22 @@ def configure_firewall_ssh_only(config: SetupConfig, *, active_only: bool = Fals
             policy_result = _run_ufw(command, check=True)
             if policy_result.returncode != 0:
                 raise _ufw_failure("Failed to configure firewall defaults", policy_result)
-    _configure_ssh_firewall(config)
-    _configure_mdns_firewall(config)
+    mutated = _configure_ssh_firewall(
+        config, existing_entries=existing_entries, numbered_stdout=numbered_stdout,
+    )
+    mutated = _configure_mdns_firewall(
+        config,
+        existing_entries=existing_entries,
+        numbered_stdout=None if mutated else numbered_stdout,
+    ) or mutated
 
     if firewall_active:
-        _verify_source_restricted_firewall(config, web_ports=[], include_rdp=False)
+        _verify_source_restricted_firewall(
+            config,
+            web_ports=[],
+            include_rdp=False,
+            status_already_verified=preflight_status_verified and not mutated,
+        )
         print("  ✓ Firewall already configured")
         return
     
@@ -2111,18 +2483,21 @@ def configure_cleanup_maintenance(config: SetupConfig) -> None:
         print("  [DRY-RUN] Would configure cleanup maintenance")
         return
 
-    os.makedirs(_JOURNAL_CONF_DIR, exist_ok=True)
-    with open(_JOURNAL_CONF_FILE, "w") as f:
-        f.write(
-            f"""[Journal]
-SystemMaxUse={JOURNAL_MAX_USE}
-RuntimeMaxUse={JOURNAL_MAX_USE}
-"""
-        )
+    journal_conf = (
+        f"[Journal]\n"
+        f"SystemMaxUse={JOURNAL_MAX_USE}\n"
+        f"RuntimeMaxUse={JOURNAL_MAX_USE}\n"
+    )
+    journal_changed = not _managed_text_matches(_JOURNAL_CONF_FILE, journal_conf)
+    if journal_changed:
+        os.makedirs(_JOURNAL_CONF_DIR, exist_ok=True)
+        with open(_JOURNAL_CONF_FILE, "w") as f:
+            f.write(journal_conf)
 
-    journal_result = run("systemctl restart systemd-journald", check=False)
-    if journal_result.returncode != 0:
-        print("  ⚠ Journal limits written but journald could not be restarted")
+    if journal_changed or not _service_is_active("systemd-journald"):
+        journal_result = run("systemctl restart systemd-journald", check=False)
+        if journal_result.returncode != 0:
+            print("  ⚠ Journal limits written but journald could not be restarted")
 
     configured = configure_maintenance_timer(
         service_name="cleanup-maintenance",

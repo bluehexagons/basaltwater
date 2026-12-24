@@ -55,8 +55,48 @@ class AuthFailureBanTest(unittest.TestCase):
             )
             self.assertEqual(
                 [call.args[0] for call in runner.call_args_list],
-                ["systemctl enable fail2ban", "systemctl restart fail2ban"],
+                [
+                    "systemctl is-enabled fail2ban",
+                    "systemctl enable fail2ban",
+                    "systemctl is-active fail2ban",
+                    "systemctl restart fail2ban",
+                ],
             )
+
+    def test_unchanged_active_enabled_jail_skips_enable_and_restart(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            filter_path = os.path.join(temporary, "filter.conf")
+            jail_dir = os.path.join(temporary, "jails")
+
+            def run_command(command: str, **_kwargs: object) -> SimpleNamespace:
+                if command == "systemctl is-enabled fail2ban":
+                    return SimpleNamespace(returncode=0, stdout="enabled\n", stderr="")
+                if command == "systemctl is-active fail2ban":
+                    return SimpleNamespace(returncode=0, stdout="active\n", stderr="")
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+            with (
+                patch("lib.auth_failure_bans.FAIL2BAN_FILTER_PATH", filter_path),
+                patch("lib.auth_failure_bans.FAIL2BAN_JAIL_DIR", jail_dir),
+                patch("lib.auth_failure_bans.install_package", return_value=True),
+                patch("lib.auth_failure_bans.run", side_effect=run_command) as runner,
+            ):
+                configure_nginx_auth_failure_ban(
+                    "web-panel", "/var/log/nginx/panel.log", port=9443,
+                )
+                first_commands = [call.args[0] for call in runner.call_args_list]
+                self.assertIn("systemctl restart fail2ban", first_commands)
+                self.assertNotIn("systemctl enable fail2ban", first_commands)
+
+                runner.reset_mock()
+                configure_nginx_auth_failure_ban(
+                    "web-panel", "/var/log/nginx/panel.log", port=9443,
+                )
+                rerun_commands = [call.args[0] for call in runner.call_args_list]
+                self.assertEqual(
+                    rerun_commands,
+                    ["systemctl is-enabled fail2ban", "systemctl is-active fail2ban"],
+                )
 
     def test_rejects_unmanaged_log_directory(self) -> None:
         with self.assertRaisesRegex(ValueError, "/var/log/nginx"):

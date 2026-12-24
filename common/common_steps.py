@@ -334,31 +334,44 @@ def setup_user(config: SetupConfig) -> None:
                 raise RuntimeError("Requested user password could not be updated")
             print("  Password updated")
     
+    current_groups: set[str] | None = None
+    if user_exists:
+        group_probe = run(["id", "-nG", config.username], capture_output=True, check=False, timeout=15)
+        if group_probe.returncode == 0 and isinstance(getattr(group_probe, "stdout", None), str):
+            current_groups = set(group_probe.stdout.split())
+
     if config.harden_agent or config.privilege_broker_port is not None:
-        # gpasswd also fails when the user is already absent. Only tolerate a
-        # failure after verifying that the requested restriction holds.
-        removal = run(f"gpasswd -d {safe_username} sudo", check=False)
-        if removal.returncode != 0:
-            groups = run(["id", "-nG", config.username], capture_output=True, check=False, timeout=15)
-            if groups.returncode != 0 or "sudo" in (groups.stdout or "").split():
-                raise RuntimeError("Could not verify removal of user sudo privileges")
+        if current_groups is None or "sudo" in current_groups:
+            # gpasswd also fails when the user is already absent. Only tolerate a
+            # failure after verifying that the requested restriction holds.
+            removal = run(f"gpasswd -d {safe_username} sudo", check=False)
+            if removal.returncode != 0:
+                groups = run(["id", "-nG", config.username], capture_output=True, check=False, timeout=15)
+                if groups.returncode != 0 or "sudo" in (groups.stdout or "").split():
+                    raise RuntimeError("Could not verify removal of user sudo privileges")
         sudo_message = "without sudo privileges"
     else:
-        run(f"usermod -aG sudo {safe_username}")
+        if current_groups is None or "sudo" not in current_groups:
+            run(f"usermod -aG sudo {safe_username}")
         sudo_message = (
             "with passwordless sudo privileges"
             if config.nopasswd and config.machine_type == "vm"
             else "with password-protected sudo privileges"
         )
     
-    result = run("getent group remoteusers", check=False)
-    if result.returncode == 0:
-        run(f"usermod -aG remoteusers {safe_username}")
+    if current_groups is not None and "remoteusers" in current_groups:
         user_groups_message = (
             f"  ✓ User configured {sudo_message} and remoteusers group"
         )
     else:
-        user_groups_message = f"  ✓ User configured {sudo_message}"
+        result = run("getent group remoteusers", check=False)
+        if result.returncode == 0:
+            run(f"usermod -aG remoteusers {safe_username}")
+            user_groups_message = (
+                f"  ✓ User configured {sudo_message} and remoteusers group"
+            )
+        else:
+            user_groups_message = f"  ✓ User configured {sudo_message}"
 
     print(user_groups_message)
     _ensure_vm_setup_user_sudoers(config)
@@ -627,15 +640,25 @@ def configure_time_sync(config: SetupConfig) -> None:
         print("  Migrating from systemd-timesyncd to chrony...")
         run("systemctl stop systemd-timesyncd")
         run("systemctl disable systemd-timesyncd")
-        run(f"{_APT_GET} remove -y -qq systemd-timesyncd")
-        print("  ✓ systemd-timesyncd removed")
+        # Replace systemd-timesyncd and install chrony in one APT transaction.
+        run(f"{_APT_GET} install -y -qq chrony systemd-timesyncd-")
+        print("  ✓ systemd-timesyncd replaced with chrony")
+    else:
+        install_package("chrony", "chrony", f"{_APT_GET} install -y -qq chrony")
     
-    install_package("chrony", "chrony", f"{_APT_GET} install -y -qq chrony")
+    enabled_check = run("systemctl is-enabled chrony", check=False, capture_output=True)
+    if enabled_check.returncode != 0 or (getattr(enabled_check, "stdout", None) or "").strip() != "enabled":
+        run("systemctl enable chrony")
+    active_check = run("systemctl is-active chrony", check=False, capture_output=True)
+    if active_check.returncode != 0 or (getattr(active_check, "stdout", None) or "").strip() != "active":
+        run("systemctl start chrony")
     
-    run("systemctl enable chrony")
-    run("systemctl start chrony")
-    
-    run(f"timedatectl set-timezone {shlex.quote(tz)}")
+    tz_matches = (
+        os.path.islink("/etc/localtime")
+        and os.path.realpath("/etc/localtime") == f"/usr/share/zoneinfo/{tz}"
+    )
+    if not tz_matches:
+        run(f"timedatectl set-timezone {shlex.quote(tz)}")
     print(f"  ✓ Time synchronization configured (chrony, timezone: {tz})")
 
 
@@ -834,6 +857,7 @@ def _run_as_login_user(
     capture_output: bool = False,
     timeout: Optional[float] = DEFAULT_COMMAND_TIMEOUT_SECONDS,
     command_stdout_only: bool = False,
+    login_shell: bool = True,
 ) -> subprocess.CompletedProcess[str]:
     """Run a shell command in the target user's home and systemd session."""
     if not validate_username(username):
@@ -857,11 +881,12 @@ def _run_as_login_user(
         'DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u)/bus" && '
         f"cd {safe_home} && {command}"
     )
-    shell_command = shlex.join(("bash", "-lc", shell_script))
+    bash_flags = "-lc" if login_shell else "-c"
+    shell_command = shlex.join(("bash", bash_flags, shell_script))
     if command_stdout_only:
         # Send login startup output to stderr and give the command the original stdout.
         shell_command = shlex.join((
-            "bash", "-c", 'exec 3>&1 >&2; exec bash -lc "$1"',
+            "bash", "-c", f'exec 3>&1 >&2; exec bash {bash_flags} "$1"',
             "bash", f"{{\n{shell_script}\n}} >&3 3>&-",
         ))
     env_options = USER_SHELL_ENV_OPTIONS if username == "root" else _LOGIN_USER_ENV_OPTIONS
@@ -995,10 +1020,20 @@ def _ensure_user_tool_shell_environment(username: str, user_home: str) -> None:
 
     safe_username = shlex.quote(username)
     owned_paths = (*environment_dirs, environment_path, bashrc_path, login_path)
-    run(
-        f"chown {safe_username}:{safe_username} "
-        + " ".join(shlex.quote(path) for path in owned_paths)
-    )
+    needs_chown = True
+    try:
+        account = pwd.getpwnam(username)
+        needs_chown = any(
+            (info := os.lstat(path)).st_uid != account.pw_uid or info.st_gid != account.pw_gid
+            for path in owned_paths
+        )
+    except (KeyError, OSError):
+        needs_chown = True
+    if needs_chown:
+        run(
+            f"chown {safe_username}:{safe_username} "
+            + " ".join(shlex.quote(path) for path in owned_paths)
+        )
 
 
 def _ensure_nvm_shell_init(username: str, user_home: str) -> None:
@@ -1012,7 +1047,8 @@ def install_go(config: SetupConfig) -> None:
         return
 
     os.environ["DEBIAN_FRONTEND"] = "noninteractive"
-    run(f"{_APT_GET} install -y -qq curl wget")
+    if missing_packages(("curl", "wget")):
+        run(f"{_APT_GET} install -y -qq curl wget")
     requested_version = os.environ.get("BASALTWATER_GO_VERSION") or None
     go_binary = "/usr/local/go/bin/go"
     if not os.path.exists(go_binary):
@@ -1101,6 +1137,7 @@ def _node_baseline_is_usable(
         check=False,
         capture_output=True,
         command_stdout_only=True,
+        login_shell=False,
     )
     return result.returncode == 0 and is_supported_node((result.stdout or "").strip())
 
@@ -1138,6 +1175,7 @@ def install_node_for_user(
             user_home,
             f"{nvm_env} && nvm --version",
             check=False,
+            login_shell=False,
         )
         if verify_result.returncode == 0:
             print("  ✓ nvm already installed")
@@ -1150,7 +1188,8 @@ def install_node_for_user(
 
             print("  Repairing Node.js LTS, npm, and pnpm baseline")
             target = resolve_node_release("lts/*")
-            run(f"{_APT_GET} install -y -qq libstdc++6 libatomic1", env=apt_env)
+            if missing_packages(("libstdc++6", "libatomic1")):
+                run(f"{_APT_GET} install -y -qq libstdc++6 libatomic1", env=apt_env)
             nvm_target_env = f"{nvm_env} && nvm use {shlex.quote(target)}"
             _run_as_login_user(
                 username,
@@ -1174,7 +1213,8 @@ def install_node_for_user(
             return
         print("  Refreshing Node.js LTS, npm, and pnpm")
         target = resolve_node_release("lts/*")
-        run(f"{_APT_GET} install -y -qq libstdc++6 libatomic1", env=apt_env)
+        if missing_packages(("libstdc++6", "libatomic1")):
+            run(f"{_APT_GET} install -y -qq libstdc++6 libatomic1", env=apt_env)
         nvm_target_env = f"{nvm_env} && nvm use {shlex.quote(target)}"
         _run_as_login_user(
             username,
@@ -1203,7 +1243,8 @@ def install_node_for_user(
         return
     
     target = resolve_node_release("lts/*")
-    run(f"{_APT_GET} install -y -qq curl libstdc++6 libatomic1", env=apt_env)
+    if missing_packages(("curl", "libstdc++6", "libatomic1")):
+        run(f"{_APT_GET} install -y -qq curl libstdc++6 libatomic1", env=apt_env)
 
     # Install nvm as the user, explicitly setting NVM_DIR to avoid picking up
     # any system-wide NVM_DIR (e.g. /opt/nvm) from the environment
@@ -1299,8 +1340,12 @@ def install_or_update_uv(
         print("  [DRY-RUN] Skipping uv install/update")
         return True
 
+    uv_tool_paths = [
+        os.path.join(user_home, ".local"),
+        os.path.join(user_home, ".cache"),
+    ]
     if username:
-        _chown_existing_paths(username, _user_tool_paths(user_home))
+        _chown_existing_paths(username, uv_tool_paths)
     safe_uv_path = shlex.quote(uv_path)
 
     def usable() -> bool:
@@ -1311,6 +1356,7 @@ def install_or_update_uv(
                 result = _run_as_login_user(
                     username, user_home, f"{safe_uv_path} --version",
                     check=False, capture_output=True, timeout=10,
+                    login_shell=False,
                 )
             else:
                 result = run(
@@ -1325,6 +1371,7 @@ def install_or_update_uv(
             (result.stdout or "").strip(),
         ) is not None
 
+    freshly_installed = False
     if not usable():
         if os.path.lexists(uv_path) and not (
             os.path.isfile(uv_path) or os.path.islink(uv_path)
@@ -1386,7 +1433,8 @@ def install_or_update_uv(
                     username,
                     user_home,
                     f"sh {safe_installer}",
-                    check=False
+                    check=False,
+                    login_shell=False,
                 )
             else:
                 install_result = run(f"env HOME={safe_home} sh {safe_installer}", check=False)
@@ -1394,14 +1442,16 @@ def install_or_update_uv(
             if install_result.returncode != 0 or not usable():
                 print("  ✗ uv installation did not produce a usable executable")
                 return False
+            freshly_installed = True
         finally:
             try:
                 os.unlink(installer_path)
             except OSError:
                 pass
 
-    if not update:
-        print("  ✓ uv available; skipping update")
+    if freshly_installed or not update:
+        if not freshly_installed:
+            print("  ✓ uv available; skipping update")
         return True
 
     if username:
@@ -1409,9 +1459,10 @@ def install_or_update_uv(
             username,
             user_home,
             f"{safe_uv_path} self update",
-            check=False
+            check=False,
+            login_shell=False,
         )
-        _chown_existing_paths(username, _user_tool_paths(user_home))
+        _chown_existing_paths(username, uv_tool_paths)
     else:
         update_result = run(f"env HOME={safe_home} {safe_uv_path} self update", check=False)
 
@@ -1435,7 +1486,8 @@ def install_python(config: SetupConfig) -> None:
     user_home = get_user_home(config.username)
 
     os.environ["DEBIAN_FRONTEND"] = "noninteractive"
-    run(f"{_APT_GET} install -y -qq python3 python3-venv curl")
+    if missing_packages(("python3", "python3-venv", "curl")):
+        run(f"{_APT_GET} install -y -qq python3 python3-venv curl")
 
     python3_path = ensure_python_alias(config)
     if python3_path:
@@ -1447,7 +1499,7 @@ def install_python(config: SetupConfig) -> None:
     if install_or_update_uv(
         user_home=user_home,
         username=config.username,
-        update=not uv_preexisting or config.refresh_packages,
+        update=config.refresh_packages,
     ):
         if uv_preexisting:
             print("  ✓ uv already installed")
@@ -1541,25 +1593,36 @@ def install_apt_packages(config: SetupConfig) -> None:
     
     os.environ["DEBIAN_FRONTEND"] = "noninteractive"
     print("  Installing custom apt packages...")
-    packages = [validate_package_name(package) for package in config.apt_packages]
-    architecture = None
+    packages = list(dict.fromkeys(validate_package_name(package) for package in config.apt_packages))
+    missing = missing_packages(packages)
+    missing_set = set(missing)
     for package in packages:
-        if is_package_installed(package):
+        if package not in missing_set:
             print(f"  ✓ {package} already installed")
-        else:
-            print(f"  Installing {package}...")
-            selector = package
-            if "." in package or "+" in package or package.endswith("-"):
-                # APT also uses punctuation for actions and fallback matches.
-                # Replay names such as g++ literally for the native architecture.
-                if architecture is None:
-                    architecture = validate_package_name(run(["dpkg", "--print-architecture"], capture_output=True).stdout.strip())
-                selector = f"?and(?exact-name({package}),?architecture({architecture}))"
-            run(f"{_APT_GET} install -y -qq {shlex.quote(selector)}")
-            if is_package_installed(package):
-                print(f"  ✓ {package} installed")
-            else:
-                raise RuntimeError(f"Requested package was not installed: {package}")
+    if not missing:
+        return
+
+    architecture = None
+    selectors: list[str] = []
+    for package in missing:
+        selector = package
+        if "." in package or "+" in package or package.endswith("-"):
+            # APT also uses punctuation for actions and fallback matches.
+            # Replay names such as g++ literally for the native architecture.
+            if architecture is None:
+                architecture = validate_package_name(
+                    run(["dpkg", "--print-architecture"], capture_output=True).stdout.strip()
+                )
+            selector = f"?and(?exact-name({package}),?architecture({architecture}))"
+        selectors.append(shlex.quote(selector))
+
+    print(f"  Installing {', '.join(missing)}...")
+    run(f"{_APT_GET} install -y -qq {' '.join(selectors)}")
+    remaining = missing_packages(missing)
+    if remaining:
+        raise RuntimeError(f"Requested package was not installed: {remaining[0]}")
+    for package in missing:
+        print(f"  ✓ {package} installed")
 
 
 def install_flatpak_packages(config: SetupConfig) -> None:

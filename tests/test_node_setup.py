@@ -57,6 +57,7 @@ class TestNodeSetup(unittest.TestCase):
         with patch.object(common_steps.os.path, "exists", return_value=True), \
                 patch.object(common_steps, "_chown_existing_paths"), \
                 patch.object(common_steps, "_ensure_nvm_shell_init"), \
+                patch.object(common_steps, "missing_packages", return_value=["libstdc++6", "libatomic1"]), \
                 patch.object(common_steps, "run") as host_run, \
                 patch.object(common_steps, "_run_as_login_user", side_effect=command) as run:
             common_steps.install_node_for_user("user", "/home/user")
@@ -288,6 +289,7 @@ class TestNodeSetup(unittest.TestCase):
 
         with (
             patch.dict(os.environ, {"DEBIAN_FRONTEND": "dialog"}),
+            patch.object(common_steps, "missing_packages", return_value=["libstdc++6", "libatomic1"]),
             patch.object(common_steps, "_ensure_user_tool_shell_environment"),
             self.assertRaisesRegex(RuntimeError, "could not verify the refreshed"),
         ):

@@ -54,6 +54,21 @@ class SetupUpgradeTests(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(self.state.stat().st_mode), 0o700)
         self.assertTrue((self.state / "setup-operation.json.lock").is_file())
 
+    def test_adopt_source_moves_sibling_stage_without_copytree(self):
+        opt = self.runtime.parent
+        opt.mkdir(mode=0o755, exist_ok=True)
+        sibling = opt / ".basaltwater-stage.abc123"
+        sibling.mkdir(mode=0o700)
+        entry = sibling / "basaltwater.py"
+        entry.write_text("# adopted runtime\n")
+        entry.chmod(0o644)
+        with patch.object(setup_common.shutil, "copytree", side_effect=AssertionError("unexpected copytree")):
+            setup_upgrade.prepare_target_runtime(str(sibling), "agent", adopt_source=True)
+        self.assertFalse(sibling.exists())
+        self.assertEqual((self.runtime / "basaltwater.py").read_text(), "# adopted runtime\n")
+        self.assertEqual(stat.S_IMODE(self.runtime.stat().st_mode), 0o755)
+        self.assertEqual((self.runtime / "state").resolve(), self.state)
+
     def test_first_upgrade_refuses_active_legacy_worker_even_with_coordinator(self):
         unit = self.root / "etc/systemd/system/basaltwater-build-host.service"
         unit.parent.mkdir(parents=True)

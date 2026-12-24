@@ -65,12 +65,13 @@ class TestAppArmorProfiles(unittest.TestCase):
         self.assertTrue(_ensure_browser_automation_userns_profile())
         mock_run.assert_not_called()
 
+    @patch("security.security_steps.missing_packages", return_value=["apparmor", "apparmor-utils"])
     @patch("security.security_steps._ensure_browser_automation_userns_profile")
     @patch("security.security_steps.is_hardware", return_value=False)
     @patch("security.security_steps.is_vm", return_value=True)
     @patch("security.security_steps.run")
     def test_configure_uses_supported_reload_and_preserves_declared_modes(
-        self, mock_run, _vm, _hardware, mock_userns
+        self, mock_run, _vm, _hardware, mock_userns, _missing
     ):
         mock_userns.return_value = True
 
@@ -90,7 +91,35 @@ class TestAppArmorProfiles(unittest.TestCase):
         self.assertIn("systemctl reload apparmor", commands)
         self.assertNotIn("systemctl restart apparmor", commands)
         self.assertFalse(any(command.startswith("aa-enforce ") for command in commands))
-        mock_userns.assert_called_once_with()
+        mock_userns.assert_called_once_with(force_reload=True)
+
+    @patch("security.security_steps.missing_packages", return_value=[])
+    @patch("security.security_steps._ensure_browser_automation_userns_profile", return_value=True)
+    @patch("security.security_steps.is_hardware", return_value=False)
+    @patch("security.security_steps.is_vm", return_value=True)
+    @patch("security.security_steps.run")
+    def test_configure_skips_redundant_apt_enable_and_reload_when_already_active(
+        self, mock_run, _vm, _hardware, mock_userns, _missing
+    ):
+        def run_side_effect(command, **_kwargs):
+            if command == "systemctl is-enabled apparmor":
+                return SimpleNamespace(returncode=0, stdout="enabled\n")
+            if command == "systemctl is-active apparmor":
+                return SimpleNamespace(returncode=0, stdout="active\n")
+            return SimpleNamespace(returncode=0, stdout="")
+
+        mock_run.side_effect = run_side_effect
+
+        configure_apparmor(
+            SetupConfig(username="u", host="h", system_type="workstation_dev")
+        )
+
+        commands = [call.args[0] for call in mock_run.call_args_list]
+        self.assertNotIn("apt-get -o DPkg::Lock::Timeout=300 install -y -qq apparmor apparmor-utils", commands)
+        self.assertNotIn("systemctl enable apparmor", commands)
+        self.assertNotIn("systemctl start apparmor", commands)
+        self.assertNotIn("systemctl reload apparmor", commands)
+        mock_userns.assert_called_once_with(force_reload=False)
 
     @patch("security.security_steps._ensure_browser_automation_userns_profile")
     @patch("security.security_steps.is_hardware", return_value=False)
@@ -145,6 +174,7 @@ class TestAppArmorProfiles(unittest.TestCase):
                 patch.dict(os.environ),
                 patch("security.security_steps.is_vm", return_value=True),
                 patch("security.security_steps.is_dry_run", return_value=False),
+                patch("security.security_steps.missing_packages", return_value=["apparmor"]),
                 patch("security.security_steps._ensure_browser_automation_userns_profile", return_value=True) as userns,
                 patch("security.security_steps.run") as run,
                 patch("builtins.print") as output,
@@ -155,6 +185,10 @@ class TestAppArmorProfiles(unittest.TestCase):
                         if kwargs.get("check", True):
                             raise failure
                         return SimpleNamespace(returncode=1, stdout="")
+                    if argv == "systemctl is-enabled apparmor" and refused == "systemctl enable apparmor":
+                        return SimpleNamespace(returncode=1, stdout="disabled\n")
+                    if argv == "systemctl is-active apparmor":
+                        return SimpleNamespace(returncode=3, stdout="inactive\n")
                     return SimpleNamespace(returncode=0, stdout="enabled\n")
                 run.side_effect = command
                 with self.assertRaises(CommandExecutionError) as raised:
@@ -526,13 +560,14 @@ class TestConfigureFail2Ban(unittest.TestCase):
                 security_steps._remove_managed_xrdp_jail()
                 self.assertFalse(jail.exists())
 
+    @patch("security.security_steps.missing_packages", return_value=["fail2ban"])
     @patch("security.security_steps.is_container", return_value=False)
     @patch("security.security_steps.run")
     @patch("security.security_steps.os.makedirs")
     @patch("security.security_steps.open", new_callable=mock_open)
-    def test_writes_sshd_jail_when_rdp_disabled(self, mock_file, _md, mock_run, _ic):
+    def test_writes_sshd_jail_when_rdp_disabled(self, mock_file, _md, mock_run, _ic, _missing):
         mock_run.return_value = SimpleNamespace(returncode=0)
-        with patch("security.security_steps._remove_managed_xrdp_jail") as retire:
+        with patch("security.security_steps._remove_managed_xrdp_jail", return_value=False) as retire:
             configure_fail2ban(SetupConfig(username="u", host="h", system_type="server_lite"))
         retire.assert_called_once_with()
         mock_run.assert_any_call(
@@ -542,11 +577,46 @@ class TestConfigureFail2Ban(unittest.TestCase):
         self.assertIn("/etc/fail2ban/jail.d/sshd.local", opened_paths)
         self.assertNotIn("/etc/fail2ban/jail.d/xrdp.local", opened_paths)
 
+    @patch("security.security_steps.missing_packages", return_value=[])
+    @patch("security.security_steps.is_container", return_value=False)
+    @patch("security.security_steps.run")
+    def test_skips_restart_and_enable_when_jails_unchanged_and_service_active(self, mock_run, _ic, _missing):
+        def run_command(command, **_kwargs):
+            if command == "systemctl is-active fail2ban":
+                return SimpleNamespace(returncode=0, stdout="active\n")
+            if command == "systemctl is-enabled fail2ban":
+                return SimpleNamespace(returncode=0, stdout="enabled\n")
+            return SimpleNamespace(returncode=0, stdout="")
+
+        mock_run.side_effect = run_command
+        with tempfile.TemporaryDirectory() as directory:
+            sshd_jail = os.path.join(directory, "sshd.local")
+            xrdp_jail = os.path.join(directory, "xrdp.local")
+            with (
+                patch.object(security_steps, "_FAIL2BAN_SSHD_JAIL", sshd_jail),
+                patch.object(security_steps, "_FAIL2BAN_XRDP_JAIL", xrdp_jail),
+                patch("security.security_steps.os.makedirs"),
+            ):
+                configure_fail2ban(SetupConfig(username="u", host="h", system_type="server_lite"))
+                first_commands = [call.args[0] for call in mock_run.call_args_list]
+                self.assertIn("fail2ban-client -t", first_commands)
+                self.assertIn("systemctl restart fail2ban", first_commands)
+                self.assertNotIn("systemctl enable fail2ban", first_commands)
+
+                mock_run.reset_mock()
+                configure_fail2ban(SetupConfig(username="u", host="h", system_type="server_lite"))
+                rerun_commands = [call.args[0] for call in mock_run.call_args_list]
+                self.assertEqual(
+                    rerun_commands,
+                    ["systemctl is-active fail2ban", "systemctl is-enabled fail2ban"],
+                )
+
+    @patch("security.security_steps.missing_packages", return_value=["fail2ban"])
     @patch("security.security_steps.is_container", return_value=False)
     @patch("security.security_steps.run")
     @patch("security.security_steps.os.makedirs")
     @patch("security.security_steps.open", new_callable=mock_open)
-    def test_writes_xrdp_jail_and_filter_when_rdp_enabled(self, mock_file, _md, mock_run, _ic):
+    def test_writes_xrdp_jail_and_filter_when_rdp_enabled(self, mock_file, _md, mock_run, _ic, _missing):
         mock_run.return_value = SimpleNamespace(returncode=0)
         cfg = SetupConfig(username="u", host="h", system_type="workstation_dev")
         cfg.enable_rdp = True
@@ -562,24 +632,30 @@ class TestConfigureFail2Ban(unittest.TestCase):
         commands = [call.args[0] for call in mock_run.call_args_list]
         self.assertLess(commands.index("fail2ban-client -t"), commands.index("systemctl restart fail2ban"))
 
+    @patch("security.security_steps.missing_packages", return_value=[])
     @patch("security.security_steps.is_container", return_value=False)
     @patch("security.security_steps.run")
     @patch("security.security_steps.os.makedirs")
     @patch("security.security_steps.open", new_callable=mock_open)
-    def test_missing_log_validation_stops_before_service_activation(self, _file, _md, command, _ic):
+    def test_missing_log_validation_stops_before_service_activation(self, _file, _md, command, _ic, _missing):
         failure = CommandExecutionError("fail2ban-client -t", 255, "Have not found any log file for xrdp jail")
 
         def run_command(value, **_kwargs):
             if value == "fail2ban-client -t":
                 raise failure
-            return SimpleNamespace(returncode=0)
+            return SimpleNamespace(returncode=0, stdout="")
 
         command.side_effect = run_command
         config = SetupConfig(username="u", host="h", system_type="server_lite", enable_rdp=True)
         with patch("builtins.print") as output, self.assertRaises(CommandExecutionError) as raised:
             configure_fail2ban(config)
         self.assertIs(raised.exception, failure)
-        self.assertFalse(any(call.args[0].startswith("systemctl ") for call in command.call_args_list))
+        self.assertFalse(
+            any(
+                call.args[0] in {"systemctl enable fail2ban", "systemctl restart fail2ban"}
+                for call in command.call_args_list
+            )
+        )
         output.assert_not_called()
 
     @patch("security.security_steps.is_container", return_value=True)
@@ -621,19 +697,35 @@ class TestConfigureAuditd(unittest.TestCase):
                         with self.assertRaisesRegex(RuntimeError, message):
                             configure_auditd(config)
 
+    @patch("security.security_steps.missing_packages", side_effect=[["auditd", "audispd-plugins"], []])
     @patch("security.security_steps.can_manage_auditd", return_value=True)
     @patch("security.security_steps.os.makedirs")
     @patch("security.security_steps.run")
     def test_rules_are_loaded_without_restarting_the_debian_service(
-        self, mock_run, _makedirs, _auditd
+        self, mock_run, _makedirs, _auditd, _missing
     ):
         config = SetupConfig(username="u", host="h", system_type="server_lite")
         with tempfile.TemporaryDirectory() as temporary:
             rules_file = os.path.join(temporary, "audit.rules")
+            active_service = {"enabled": False, "active": False}
 
             def kernel_response(command, **_kwargs):
                 stdout = ""
-                if command == "auditctl -s":
+                if command == "systemctl is-enabled auditd":
+                    return SimpleNamespace(
+                        returncode=0 if active_service["enabled"] else 1,
+                        stdout="enabled\n" if active_service["enabled"] else "disabled\n",
+                    )
+                if command == "systemctl enable auditd":
+                    active_service["enabled"] = True
+                elif command == "systemctl is-active auditd":
+                    return SimpleNamespace(
+                        returncode=0 if active_service["active"] else 3,
+                        stdout="active\n" if active_service["active"] else "inactive\n",
+                    )
+                elif command == "systemctl start auditd":
+                    active_service["active"] = True
+                elif command == "auditctl -s":
                     stdout = "enabled 1\npid 123\n"
                 elif command == "auditctl -l":
                     stdout = "\n".join(
@@ -673,12 +765,59 @@ class TestConfigureAuditd(unittest.TestCase):
                 configure_auditd(config)
 
         matching_commands = [call.args[0] for call in mock_run.call_args_list]
-        for commands in (changed_commands, matching_commands):
-            self.assertIn("systemctl enable auditd", commands)
-            self.assertIn("systemctl start auditd", commands)
+        self.assertIn("systemctl enable auditd", changed_commands)
+        self.assertIn("systemctl start auditd", changed_commands)
+        self.assertIn("augenrules --load", changed_commands)
+        self.assertIn("auditctl -l", changed_commands)
+        self.assertNotIn("systemctl restart auditd", changed_commands)
+        # Warm rerun with matching live kernel rules skips redundant APT, enable, start, and reload.
+        self.assertIn("auditctl -l", matching_commands)
+        self.assertNotIn("systemctl enable auditd", matching_commands)
+        self.assertNotIn("systemctl start auditd", matching_commands)
+        self.assertNotIn("augenrules --load", matching_commands)
+        self.assertNotIn("systemctl restart auditd", matching_commands)
+
+    @patch("security.security_steps.missing_packages", return_value=[])
+    @patch("security.security_steps.can_manage_auditd", return_value=True)
+    @patch("security.security_steps.os.makedirs")
+    @patch("security.security_steps.run")
+    def test_auditd_reloads_when_live_kernel_rules_drift(self, mock_run, _makedirs, _auditd, _missing):
+        config = SetupConfig(username="u", host="h", system_type="server_lite")
+        with tempfile.TemporaryDirectory() as temporary:
+            rules_file = os.path.join(temporary, "audit.rules")
+            loaded = {"ok": False}
+
+            def kernel_response(command, **_kwargs):
+                if command == "systemctl is-enabled auditd":
+                    return SimpleNamespace(returncode=0, stdout="enabled\n")
+                if command == "systemctl is-active auditd":
+                    return SimpleNamespace(returncode=0, stdout="active\n")
+                if command == "augenrules --load":
+                    loaded["ok"] = True
+                    return SimpleNamespace(returncode=0, stdout="")
+                if command == "auditctl -s":
+                    return SimpleNamespace(returncode=0, stdout="enabled 1\npid 123\n")
+                if command == "auditctl -l":
+                    if not loaded["ok"]:
+                        return SimpleNamespace(returncode=0, stdout="No rules\n")
+                    stdout = "\n".join(
+                        line.replace("-k ", "-F key=").replace(" -F path=", " -S all -F path=")
+                        for line in Path(rules_file).read_text().splitlines()
+                        if line.startswith("-a ")
+                    )
+                    return SimpleNamespace(returncode=0, stdout=stdout)
+                return SimpleNamespace(returncode=0, stdout="")
+
+            mock_run.side_effect = kernel_response
+            with patch("security.security_steps._AUDIT_RULES_FILE", rules_file):
+                configure_auditd(config)
+                loaded["ok"] = False
+                mock_run.reset_mock()
+                configure_auditd(config)
+            commands = [call.args[0] for call in mock_run.call_args_list]
             self.assertIn("augenrules --load", commands)
-            self.assertIn("auditctl -l", commands)
-            self.assertNotIn("systemctl restart auditd", commands)
+            self.assertNotIn("systemctl enable auditd", commands)
+            self.assertNotIn("systemctl start auditd", commands)
 
     @patch("security.security_steps.can_manage_auditd", return_value=True)
     @patch("security.security_steps.os.makedirs")
@@ -784,6 +923,7 @@ class TestSecurityPackageInstallFailures(unittest.TestCase):
                         patch("security.security_steps.is_vm", return_value=True),
                         patch("security.security_steps.is_hardware", return_value=False),
                         patch("security.security_steps.can_manage_auditd", return_value=True),
+                        patch("security.security_steps.missing_packages", return_value=packages.split()),
                         patch("security.security_steps.run", side_effect=failure) as run,
                         patch("security.security_steps.os.makedirs") as makedirs,
                         patch("security.security_steps.open") as file_open,
@@ -1365,7 +1505,7 @@ class TestConfigureMaintenanceTimers(unittest.TestCase):
         configure_cleanup_maintenance(SetupConfig(username="u", host="h", system_type="server_lite"))
 
         mock_makedirs.assert_called_once_with("/etc/systemd/journald.conf.d", exist_ok=True)
-        mock_file.assert_called_once_with("/etc/systemd/journald.conf.d/basaltwater.conf", "w")
+        mock_file.assert_any_call("/etc/systemd/journald.conf.d/basaltwater.conf", "w")
         written_text = "".join(call.args[0] for call in mock_file().write.call_args_list)
         self.assertIn(f"SystemMaxUse={JOURNAL_MAX_USE}", written_text)
         self.assertIn(f"RuntimeMaxUse={JOURNAL_MAX_USE}", written_text)

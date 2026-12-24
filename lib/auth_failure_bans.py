@@ -15,6 +15,14 @@ FAIL2BAN_JAIL_DIR = "/etc/fail2ban/jail.d"
 _JAIL_NAME_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 
 
+def _file_matches(path: str, expected: str) -> bool:
+    try:
+        with open(path, encoding="utf-8") as file_obj:
+            return file_obj.read() == expected
+    except OSError:
+        return False
+
+
 def configure_nginx_auth_failure_ban(
     jail_name: str, log_path: str, *, port: int | None = None
 ) -> None:
@@ -34,21 +42,15 @@ def configure_nginx_auth_failure_ban(
     ):
         raise RuntimeError("Fail2ban is required for authentication failure bans")
 
-    write_text_atomic(
-        FAIL2BAN_FILTER_PATH,
-        r"""# Managed by basaltwater
+    filter_content = r"""# Managed by basaltwater
 [Definition]
 datepattern = {NONE}
 failregex = ^<HOST> \[[^]]+\] basaltwater-auth-failure$
 ignoreregex =
-""",
-        mode=0o644,
-    )
+"""
     jail_path = os.path.join(FAIL2BAN_JAIL_DIR, f"basaltwater-{jail_name}.local")
     port_setting = f"port = {port}\n" if port is not None else ""
-    write_text_atomic(
-        jail_path,
-        f"""# Managed by basaltwater
+    jail_content = f"""# Managed by basaltwater
 [basaltwater-{jail_name}]
 enabled = true
 filter = basaltwater-nginx-auth
@@ -56,17 +58,28 @@ logpath = {log_path}
 {port_setting}maxretry = 5
 findtime = 10m
 bantime = 1h
-""",
-        mode=0o644,
-    )
-    run("systemctl enable fail2ban")
-    restart = run("systemctl restart fail2ban", check=False, capture_output=True)
-    if restart.returncode != 0:
-        detail = (restart.stderr or restart.stdout or "").strip()
-        raise RuntimeError(
-            "Fail2ban rejected the authentication protection configuration"
-            + (f": {detail}" if detail else "")
-        )
+"""
+    changed = False
+    if not _file_matches(FAIL2BAN_FILTER_PATH, filter_content):
+        write_text_atomic(FAIL2BAN_FILTER_PATH, filter_content, mode=0o644)
+        changed = True
+    if not _file_matches(jail_path, jail_content):
+        write_text_atomic(jail_path, jail_content, mode=0o644)
+        changed = True
+
+    enabled_check = run("systemctl is-enabled fail2ban", check=False, capture_output=True)
+    if enabled_check.returncode != 0 or (getattr(enabled_check, "stdout", None) or "").strip() != "enabled":
+        run("systemctl enable fail2ban")
+    active_check = run("systemctl is-active fail2ban", check=False, capture_output=True)
+    is_active = active_check.returncode == 0 and (getattr(active_check, "stdout", None) or "").strip() == "active"
+    if changed or not is_active:
+        restart = run("systemctl restart fail2ban", check=False, capture_output=True)
+        if restart.returncode != 0:
+            detail = (restart.stderr or restart.stdout or "").strip()
+            raise RuntimeError(
+                "Fail2ban rejected the authentication protection configuration"
+                + (f": {detail}" if detail else "")
+            )
     print(f"  ✓ Fail2ban protects {jail_name} authentication (5 failures per 10 minutes)")
 
 
