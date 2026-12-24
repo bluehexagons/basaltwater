@@ -703,6 +703,45 @@ class TriageTests(unittest.TestCase):
         self.assertIn("one", result.excluded_paths)
         self.assertIn("two", result.excluded_paths)
         self.assertIn(findings.QUARANTINE_DIR, result.excluded_paths)
+        self.assertEqual(result.warning, "")
+
+    def test_quarantine_directory_and_completed_dispositions_do_not_warn_as_unresolved(self):
+        self.assertEqual(data_job.run_action(self.value), 0)
+        mirror = self.root / "mirror"
+        mirror.mkdir()
+        config = RuntimeConfig.from_dict(self.saved)
+        result = storage_ops.validate_sync_integrity(str(self.source), str(mirror), config)
+        self.assertEqual(set(result.excluded_paths), {"one", "two", findings.QUARANTINE_DIR})
+        self.assertEqual(result.warning, "")
+
+        # Even if findings.json has no dispositions (only .basaltwater-quarantine on disk),
+        # keep excluding the quarantine directory without warning.
+        report = self.report()
+        report.data["dispositions"] = {}
+        report.data["files"] = {}
+        report.save()
+        quarantine_only = storage_ops.validate_sync_integrity(str(self.source), str(mirror), config)
+        self.assertEqual(quarantine_only.excluded_paths, (findings.QUARANTINE_DIR,))
+        self.assertEqual(quarantine_only.warning, "")
+
+        # Open findings and incomplete disposition intents still warn, without listing quarantine.
+        report.record("three", {"category": "unrepairable"})
+        report.data["dispositions"] = {
+            "four": {"action": "quarantine", "state": "intent", "job_id": "c" * 32},
+        }
+        report.save()
+        with_open = storage_ops.validate_sync_integrity(str(self.source), str(mirror), config)
+        self.assertEqual(set(with_open.excluded_paths), {"three", "four", findings.QUARANTINE_DIR})
+        self.assertIn("Preserved 2 path(s) with unresolved integrity findings: four, three", with_open.warning)
+        self.assertNotIn(findings.QUARANTINE_DIR, with_open.warning)
+
+        # Unreadable findings still exclude quarantine and enable copy_new_only, without calling quarantine a finding.
+        Path(report.path).write_text("corrupt")
+        unreadable = storage_ops.validate_sync_integrity(str(self.source), str(mirror), config)
+        self.assertTrue(unreadable.copy_new_only)
+        self.assertIn(findings.QUARANTINE_DIR, unreadable.excluded_paths)
+        self.assertIn("Cannot read complete integrity findings", unreadable.warning)
+        self.assertNotIn("unresolved integrity findings", unreadable.warning)
 
     def test_inactive_worker_maps_running_to_unresolved_without_replay(self):
         self.value["action"] = "verify"

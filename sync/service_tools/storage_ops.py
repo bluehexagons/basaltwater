@@ -394,6 +394,7 @@ def validate_sync_integrity(
     if QUARANTINE_DIR in source_path.parts or QUARANTINE_DIR in destination_path.parts:
         raise ValueError("Sync endpoints cannot traverse quarantine")
     excluded_paths: set[str] = set()
+    unresolved_paths: set[str] = set()
     warnings: list[str] = []
     copy_new_only = False
     for directory, database, _redundancy, _interval in config.scrub_specs:
@@ -410,19 +411,27 @@ def validate_sync_integrity(
             if not valid:
                 raise RuntimeError(error)
             report = Findings(directory, database)
-            protected = {*report.data["files"], *report.data.get("dispositions", {})}
-            if report.data.get("dispositions") or os.path.lexists(root / QUARANTINE_DIR):
+            dispositions = report.data.get("dispositions", {})
+            protected = {*report.data["files"], *dispositions}
+            if dispositions or os.path.lexists(root / QUARANTINE_DIR):
                 protected.add(QUARANTINE_DIR)
             covering_finding = None
             for relative in protected:
-                if relative != QUARANTINE_DIR and not report.active(relative) and not report.disposed(relative):
+                active = relative != QUARANTINE_DIR and report.active(relative)
+                disposed = relative != QUARANTINE_DIR and report.disposed(relative)
+                if relative != QUARANTINE_DIR and not active and not disposed:
                     continue
+                incomplete_disposition = (
+                    disposed and dispositions.get(relative, {}).get("state") != "completed"
+                )
                 affected = root / relative
                 for endpoint in (source_path, destination_path):
                     if affected.is_relative_to(endpoint) and affected != endpoint:
                         path = affected.relative_to(endpoint).as_posix()
                         validate_filesystem_path(path)
                         excluded_paths.add(path)
+                        if active or incomplete_disposition:
+                            unresolved_paths.add(path)
                     elif endpoint.is_relative_to(affected):
                         covering_finding = affected
             if covering_finding is not None:
@@ -435,9 +444,9 @@ def validate_sync_integrity(
                 if quarantine.is_relative_to(endpoint) and quarantine != endpoint:
                     excluded_paths.add(quarantine.relative_to(endpoint).as_posix())
             warnings.append(f"Cannot read complete integrity findings for {directory}: {exc}")
-    if excluded_paths:
-        sample = ", ".join(sorted(excluded_paths)[:5])
-        warnings.insert(0, f"Preserved {len(excluded_paths)} path(s) with unresolved integrity findings: {sample}; inspect with basaltw scrub")
+    if unresolved_paths:
+        sample = ", ".join(sorted(unresolved_paths)[:5])
+        warnings.insert(0, f"Preserved {len(unresolved_paths)} path(s) with unresolved integrity findings: {sample}; inspect with basaltw scrub")
     unavailable = unavailable_sync_subtrees(
         source, destination, config, mounted_roots=mounted_roots,
     )
