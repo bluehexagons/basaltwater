@@ -111,7 +111,7 @@ and bindings digest to match the admission. Cancelled, expired, superseded, or
 otherwise non-current operations cannot enter the stage callback. The callback
 signature is:
 
-```python
+```text
 stage_artifact(
     operation_id,
     generation,

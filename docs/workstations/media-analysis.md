@@ -119,6 +119,8 @@ or remote transfer occurs automatically.
 
 ## Reproduce native qualification
 
+Run from the root of a trusted Basaltwater checkout:
+
 ```bash
 python3 scripts/qualify_media.py --output /absolute/private/new-media-run
 ```
@@ -162,7 +164,8 @@ with FFmpeg 9.0.2. This qualifies the Linux analyzer there without changing its
 limits or the native WAV evidence/capture API. The retained synthetic set is
 under 8 MiB; decoded boundary comparisons pass the same 10/255 ceiling.
 
-Run the separate, opt-in GPU recipe as an unprivileged desktop user:
+Run the separate, opt-in GPU recipe from the root of a trusted Basaltwater
+checkout as an unprivileged desktop user:
 
 ```bash
 python3 scripts/qualify_media_gpu.py --backend vaapi --device /dev/dri/renderD128 \

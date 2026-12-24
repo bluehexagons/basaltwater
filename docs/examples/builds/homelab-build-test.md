@@ -73,8 +73,10 @@ For later source updates, the saved setup retains the builder selection:
 ```
 
 Before repeated deployments, review [capacity and history maintenance](../../services/build-operations.md#choose-maintenance-by-the-exhausted-resource).
-There is no automatic garbage collection or remote history retirement. Before
-adding sites or changing policy grants, follow the [policy update procedure](../../services/build-operations.md#add-a-site-or-change-its-grants).
+The builder worker settles and later rotates eligible terminal jobs; target
+maintenance can retire eligible superseded bundles. Completed controller
+attempts require explicit archival to free their active slots. Before adding
+sites or changing policy grants, follow the [policy update procedure](../../services/build-operations.md#add-a-site-or-change-its-grants).
 The [multi-application migration guide](homelab-local-builder.md) adds
 Cloudflare/SSL options and explains the SSH source required for a production VPS.
 Public Cloudflare authentication and public ACME issuance remain separate live

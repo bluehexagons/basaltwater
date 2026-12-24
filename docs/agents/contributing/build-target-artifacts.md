@@ -79,7 +79,7 @@ with store.open_verified_bundle(
 
 The exact accessor signature is:
 
-```python
+```text
 open_verified_bundle(
     operation_id: str,
     generation: int,

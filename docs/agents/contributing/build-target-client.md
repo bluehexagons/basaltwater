@@ -24,7 +24,7 @@ with BuildTargetClient(
 All six operations return detached, validated public dictionaries. The method
 signatures are:
 
-```python
+```text
 preflight(application)
 reserve(*, idempotency_key, application, request, deployment, ttl_seconds)
 status(operation_id)

@@ -87,8 +87,9 @@ For bounded offline metadata, timestamped frame/contact sheets and audio
 measurements, use `basaltw-media` or `python3 -m lib.media_cli` from a checkout.
 The [Linux media guide](https://github.com/bluehexagons/basaltwater/blob/main/docs/workstations/media-analysis.md)
 owns limits, trusted CPU production recipes and native qualification commands.
-`scripts/qualify_media_gpu.py` separately exercises CPU and explicit VA-API/CUDA
-encode, decode and GPU scaling with synthetic media and private receipts.
+Run [`scripts/qualify_media_gpu.py`](https://github.com/bluehexagons/basaltwater/blob/main/scripts/qualify_media_gpu.py)
+from a Basaltwater checkout to exercise CPU and explicit VA-API/CUDA encode,
+decode and GPU scaling with synthetic media and private receipts.
 Intel Arc VA-API has native evidence; CUDA/NVIDIA needs a separate target run.
 Neither file analysis nor FFmpeg GPU scaling qualifies editor timeline effects.
 Use the [CachyOS editor/GPU recipe](https://github.com/bluehexagons/basaltwater/blob/main/docs/workstations/cachyos-media.md)

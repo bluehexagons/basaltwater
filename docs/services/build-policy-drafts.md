@@ -80,9 +80,13 @@ an enrollment ceiling alone does not raise a request above its protocol default.
 Both enrollments default to 128 records; retained storage defaults to 64 GiB
 on the builder and 8 GiB on the target. Override with `--builder-max-records`,
 `--target-max-records`, `--builder-max-bytes` and `--target-max-bytes`.
-Retained reservations consume finite capacity even after jobs terminate.
-There is no automatic cleanup. Use explicit operator retention/settlement
-maintenance as described in the [build systems guide](build-systems.md).
+Retained reservations consume finite capacity. The builder worker settles
+verified terminal reservations and rotates eligible old terminal jobs. Daily
+maintenance can retire eligible superseded target bundles, while protected or
+uncertain records remain. Completed controller attempts require explicit
+archival to free their active slots. Inspect headroom and choose the appropriate
+[capacity maintenance](build-operations.md#choose-maintenance-by-the-exhausted-resource)
+or [payload maintenance](../storage/host-maintenance.md#managed-build-payloads).
 
 Review both JSON files before applying them through the separate managed
 enrollment workflow: verify keys/principal, complete routes and runtime grants,

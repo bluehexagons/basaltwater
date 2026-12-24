@@ -32,6 +32,9 @@ python3 scripts/pr_watch.py watch 42 --repo example/widget --until ready --timeo
 python3 scripts/pr_watch.py gate 42 --repo example/widget --when actionable --json
 ```
 
+On native Windows, use a verified Python 3.11+ executable (often `python`) and
+the path to this installed skill's script.
+
 Use `--host github.example.test` for GitHub Enterprise Server. Confirm
 the account on that host. The helper only reads GitHub. For other forges
 use their native review and check tools.

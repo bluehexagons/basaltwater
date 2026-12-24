@@ -49,9 +49,10 @@ quoted PATH export for shell activation. Selection honors an explicit
 requirements. `node exec` runs the command after `--` with that runtime while
 retaining the current working directory; `--project` selects metadata rather
 than changing directories. These commands do not download a missing runtime.
-Use `--json` for one result from `node status`, `env`, `resolve`, `install`,
-or `doctor`. `node exec` forwards the child's streams and exit code. An
-input or selection failure before dispatch can be returned with `--json`.
+Use `--json` for one result from `node status`, `doctor`, `resolve`, or
+`install`. `node env` prints a shell export, and `node exec` forwards the
+child's streams and exit code. Neither accepts `--json`; input or selection
+failures before dispatch are printed to standard error.
 Selection requires `^24.22.1 || ^26.12.1`; unsupported pins and system runtimes
 fail with guidance rather than running a project command.
 

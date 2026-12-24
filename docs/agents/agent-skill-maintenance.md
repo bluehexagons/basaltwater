@@ -62,6 +62,8 @@ when trimming broad instructions.
 
 ### Checks
 
+Run from the root of a Basaltwater checkout:
+
 ```bash
 make docs-check
 python3 scripts/check_agent_skills.py --json

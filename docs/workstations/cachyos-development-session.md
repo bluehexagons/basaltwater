@@ -274,12 +274,14 @@ explicitly inside the harness when necessary.
 
 Add `godot_prepare` to the recipe in `basaltwater-agent.json` to opt into
 reusing local assets and importing them before the native check. For example,
-a `playtest-smoke` recipe can declare these paths.
+merge this field into a `playtest-smoke` recipe:
 
 ```json
-"godot_prepare": {
-  "project": "game",
-  "asset_directories": ["assets/audio", "assets/models", "assets/textures", "assets/video"]
+{
+  "godot_prepare": {
+    "project": "game",
+    "asset_directories": ["assets/audio", "assets/models", "assets/textures", "assets/video"]
+  }
 }
 ```
 

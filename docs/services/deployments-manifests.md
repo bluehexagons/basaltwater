@@ -56,11 +56,14 @@ Basaltwater's deployment workflows.
 
 ### Public UDP listeners
 
-Service components may declare explicitly public UDP listeners:
+Service components may declare explicitly public UDP listeners. Merge these
+fields into the existing service component:
 
 ```json
-"exec": "{{release_dir}}/bin/server -port {{port}} -stun-port {{udp_3478}}",
-"public_udp": [{"port": 3478, "hostname": "stun.example.com"}]
+{
+  "exec": "{{release_dir}}/bin/server -port {{port}} -stun-port {{udp_3478}}",
+  "public_udp": [{"port": 3478, "hostname": "stun.example.com"}]
+}
 ```
 
 Setup adds the host UFW allowances after successful repository deployments,

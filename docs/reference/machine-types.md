@@ -168,7 +168,8 @@ By default, the curated Debian cloud-image catalog
 ... --image-storage local
 ```
 
-Preview a catalog refresh with `python3 scripts/update_cloud_images.py --dry-run`.
+From the root of a Basaltwater checkout, preview a catalog refresh with
+`python3 scripts/update_cloud_images.py --dry-run`.
 Run it without `--dry-run` to update the catalog. The updater selects concrete
 Debian snapshots and reads their `SHA512SUMS` over HTTPS. Review the snapshot,
 filename, URL, and digest changes for every alias before committing. The

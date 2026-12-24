@@ -105,10 +105,11 @@ basaltw manifest check [REPOSITORY] [--tag TAG [--testing-only] [--assets-dir DI
 basaltw manifest ci [REPOSITORY] [--stage install|build|test] [--dry-run] [--timeout SECONDS] [--json]
 basaltw manifest check-t3-worktree [REPOSITORY] [--ref REF] [--require-file PATH]... [--json]
 basaltw node status [--project PATH] [--version VERSION_OR_RANGE] [--json]
+basaltw node doctor [--project PATH] [--version VERSION_OR_RANGE] [--json]
 basaltw node env [--project PATH] [--version VERSION_OR_RANGE]
 basaltw node exec [--project PATH] [--version VERSION_OR_RANGE] -- COMMAND...
-basaltw node resolve [--project PATH] [--version VERSION]
-basaltw node install [--project PATH] [--version VERSION] [--package-manager NAME@VERSION]...
+basaltw node resolve [--project PATH] [--version VERSION] [--json]
+basaltw node install [--project PATH] [--version VERSION] [--package-manager NAME@VERSION]... [--json]
 basaltw publish <command> ... [--json]
 basaltw headscale <add|list|show|rename|remove|onboarding> ...
 basaltw headscale-admin <users-list|users-create|users-delete|nodes-list|approve|expire|revoke> ... [--dry-run]

@@ -7,8 +7,9 @@ geometry, recorder segments, retained evidence and each observed boundary.
 
 ## Disposable fixture
 
-Use the existing workstation's Python with PySide6. No dependency installation,
-helper start/refresh, consent change or input injection is part of this script:
+From the root of a Basaltwater checkout, use the existing workstation's Python
+with PySide6. No dependency installation, helper start/refresh, consent change
+or input injection is part of this script:
 
 ```text
 python3 scripts/conditional_fixture.py --output /absolute/private/new-fixture --seconds 600

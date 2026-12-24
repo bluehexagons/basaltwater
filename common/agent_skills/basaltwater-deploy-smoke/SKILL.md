@@ -15,8 +15,13 @@ a supported dry run. Check infrastructure in its own repo and host
 prerequisites with `basaltw agent doctor --capability host --json`.
 Include T3 only for a dependency. Use the gateway skill for previews.
 
-With `--build-on`, saved grants cover each service's runtime settings. If setup
-says a runtime is not approved, review the manifest change. Rerun with
+With `--build-on`, use the same release or clean source revision on controller,
+builder and target; update the builder first. Import warnings can mean target
+logical staging capacity or builder worker status was not checked. A measured
+filesystem shortfall stops setup if it remains after any eligible cleanup.
+Review the [selected-builder preflight](https://github.com/bluehexagons/basaltwater/blob/main/docs/services/deployments-selected-builder.md#build-on-a-saved-builder).
+Saved grants cover each service's runtime settings. If setup says a runtime is
+not approved, review the manifest change. Rerun with
 `--build-target-auto` when updating the grant is authorized. For a public UDP
 port conflict, choose the owner and
 [turn the listener off elsewhere](https://github.com/bluehexagons/basaltwater/blob/main/docs/services/deployments.md#several-deployments-of-one-server).

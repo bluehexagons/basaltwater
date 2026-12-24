@@ -52,9 +52,10 @@ settle terminal reservations using the [maintenance commands](../../services/bui
 to reclaim unused charges while preserving payloads. Settlement does not free
 record slots. The policies also default to 128 records, and the controller retains
 at most 32 active attempts per target. Use [completed-history archival](../../agents/contributing/build-setup-history.md)
-to free controller slots without deleting evidence. Builder and target record
-limits still need operator planning. There is no automatic collection or remote
-history retirement; archived controller data still consumes disk space.
+to free controller slots without deleting evidence. The builder worker settles
+and later rotates eligible terminal jobs; target maintenance can retire eligible
+superseded bundles. Builder and target record limits still need operator
+planning, and archived controller data still consumes disk space.
 
 The target command selects both applications, Cloudflare/SSL serving options
 and the saved builder.

@@ -146,12 +146,14 @@ that pairs the named PNGs across runs, use
 
 ## Check a recipe tool version
 
-Add an optional `version_check` object to the recipe in `basaltwater-agent.json`:
+Merge an optional `version_check` field into the recipe in `basaltwater-agent.json`:
 
 ```json
-"version_check": {
-  "executable": "./tools/blender",
-  "expected": "Blender 5.3.1"
+{
+  "version_check": {
+    "executable": "./tools/blender",
+    "expected": "Blender 5.3.1"
+  }
 }
 ```
 

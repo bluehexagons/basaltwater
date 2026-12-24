@@ -91,7 +91,8 @@ See [Windows observation selectors](desktop-observations.md#capture-and-bind-one
 The [observation probe](../../scripts/desktop_observation_probe.py) is a small
 cross-platform Tk application. Run with an existing Python that has Tk; it installs
 nothing. It logs only its synthetic button/phase events to a new private JSONL
-file and never collects global keys. In a permitted desktop session, launch:
+file and never collects global keys. In a permitted desktop session, launch from
+the root of a Basaltwater checkout:
 
 ```bash
 python3 -c 'import tkinter'

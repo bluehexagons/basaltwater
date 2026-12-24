@@ -120,8 +120,8 @@ server-browser pass does not establish client reachability or trust.
 Verify rendered state and inspect the page before repeating an uncertain
 submission or toggle. Scope logs to the active tab, URL, and navigation time.
 For canvas games, map the returned image pixels to the measured CSS viewport
-before clicking. Save the viewport PNG and use the shared
-`scripts/css_screenshot.py` helper to make a CSS-sized copy, or use
+before clicking. Save the viewport PNG and use this skill's
+[`scripts/css_screenshot.py`](../scripts/css_screenshot.py) helper to make a CSS-sized copy, or use
 `scale: "css"` when permitted to take the viewport screenshot with Playwright.
 Pair visual evidence with a project-owned read-only state probe when available.
 Wait on a canvas name via a locator when the label appears only in the
