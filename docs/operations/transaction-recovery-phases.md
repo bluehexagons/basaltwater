@@ -52,7 +52,9 @@ contacting the builder or target:
 python3 -B -m lib.builds.setup_recovery --journal /absolute/path/to/setup.json
 ```
 
-Run this from the controller's installed environment as the evidence owner.
+Run this as the evidence owner using the controller release or source revision
+that started the setup. Use its installed environment or run from the root of
+its checkout.
 `-B` prevents interpreter imports from creating bytecode caches. The report
 distinguishes saved local acknowledgements from unresolved outcomes; it does
 not establish current remote state or verify payload contents. Preserve the

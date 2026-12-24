@@ -51,9 +51,10 @@ download, verification, staging, and activation. If a stage takes more than
 about 15 seconds, setup prints an elapsed-time update. Use the request ID to
 correlate a setup failure with the builder's job record.
 
-The builder preflight checks the managed worker and shared capacity over pinned
-administrative SSH. It refuses a confirmed stopped worker, host drain, or
-interrupted lease before target enrollment. An occupied slot can serve queued
+The builder preflight reads logical admission capacity over pinned administrative
+SSH and checks the managed worker and shared slot when it can load the installed
+worker modules. It refuses a confirmed stopped worker, host drain, or interrupted
+lease before target enrollment. An occupied slot can serve queued
 requests as it comes free. During a prolonged queue wait, setup samples the
 worker and capacity again. It stops delivery if the worker is down or an
 interrupted lease requires recovery. The queued request is retained for retry.
@@ -83,6 +84,18 @@ for setup. Credentials remain on the controller. See the contributor
 [selection contract](../agents/contributing/build-selection.md)
 for exact identity, permissions and trust requirements.
 
+Use the same Basaltwater release or clean source revision on the controller,
+builder and target. Different preview commits can report the same package
+version. During an upgrade, update the builder first, then update the target
+through setup. The preflight warns if it cannot load the expected worker modules
+on the builder; that warning means worker status was not checked. The separate
+builder capacity inspection is still required. The import probe does not compare
+version numbers, so the absence of a warning does not establish that they match. Compare
+[installation and source context](../agents/project-manifests.md#installed-cli-and-source-context)
+or [channel and snapshot provenance](../getting-started/installation-upgrades.md#channels-and-upgrades)
+on the controller and hosts. Unknown or dirty source metadata cannot establish
+that their files match, and receipts do not establish what a service has loaded.
+
 If setup reports that a component's `runtime is not approved`, the manifest at
 the selected revision no longer matches the saved grant. The error names the
 destination and changed settings. Review the manifest change, then rerun with
@@ -91,10 +104,10 @@ on the target declare the same listener. Add `&public-udp=off` to the source of
 every deployment except the owner, then rerun with `--build-target-auto`. See
 [several deployments of one server](deployments.md#several-deployments-of-one-server).
 
-The builder parses the manifest again before building. An older Basaltwater on
-the builder can refuse a field or template that the controller accepts. The
-request then fails as `build_failed`, and its log gives the reason or, on older
-builders, is missing. Update Basaltwater on the builder, then retry.
+The builder parses the manifest again before building. A mismatched builder can
+refuse a field or template that the controller accepts. The request then fails
+as `build_failed`; its log may give the reason. Update the builder to the
+controller's release or revision, then retry.
 
 If setup cannot open a verified SSH connection, use the endpoint and reason
 in the error to check the workspace host pin, network access or key enrollment.
@@ -215,10 +228,12 @@ build needs Python on the builder, not that target flag. The broader manifest
 examples below describe ordinary target builds; they do not expand this bounded
 scope.
 
-The controller checks sources, grants, tools, limits and retained-artifact
-capacity before minimally enrolling the target. Enrollment preserves the saved
-profile. It reserves all applications before submitting builds, stages every
-verified artifact before the first activation, then activates sequentially.
+The controller checks sources, grants, tools and limits before minimally
+enrolling the target. It also checks retained-artifact capacity when the
+installed target runtime can supply that observation, as described below.
+Enrollment preserves the saved profile. It reserves all applications before
+submitting builds, stages every verified artifact before the first activation,
+then activates sequentially.
 The final full profile runs in artifact mode under exclusive target maintenance,
 checking exact installed releases and current completed admissions before its
 first profile mutation. It omits reenrollment. Several activations and profile
@@ -277,10 +292,17 @@ The builder also needs logical headroom and input and job slots for every new
 request. [Terminal reservation settlement](build-systems.md#inspect-capacity-and-retain-evidence)
 reclaims unused logical charges while retaining the build payloads. The target
 needs a payload record slot for every application and enough logical byte
-headroom for the whole deployment. Setup reads the retained charges over pinned
-root SSH and compares them with the proposed enrollment limits before enrollment
-or build submission. The estimate uses each request's maximum bundle and expanded
-size. Staging checks again against actual bundle sizes under the store lock.
+headroom for the whole deployment. Setup normally reads the retained charges
+over pinned root SSH and compares them with the proposed enrollment limits
+before enrollment or build submission. The estimate uses each request's maximum
+bundle and expanded size. If the installed target cannot load the expected
+modules before its update, setup warns that this logical check was skipped.
+It still checks filesystem space and inodes, and stops on a measured shortfall
+after any eligible cleanup. Staging enforces the enrollment limits under the
+store lock against actual bundle sizes. If staging refuses for lack of capacity,
+address the shortage and use `--retry-build-setup` to reuse completed builds. A
+successful import is not a version comparison; verify the matching source
+independently.
 Completed bundle retirement frees payload record slots and releases most of
 each reservation. If protected payloads still fill the store, review
 `--build-max-bytes` and `--build-max-records`. See the
@@ -322,7 +344,8 @@ journal and inspect the reported state before continuing.
 ### Retry a build or stage on the same target
 
 Add `--retry-build-setup` to the original `setup --build-on` command in the same
-controller workspace. Keep the original target, builder and setup options.
+controller workspace. Use the Basaltwater release or source revision that
+started the setup and keep the original target, builder and setup options.
 
 For an interrupted wait, setup checks the original build ID and picks up the
 queued, running, or completed build. If the wait stops because the worker is
@@ -360,8 +383,10 @@ Staging failures report the target operation ID when a typed request started.
 `artifact_byte_limit` and `artifact_record_limit` identify target logical
 limits. `storage_exhausted` identifies a filesystem capacity or quota error.
 
-For a bounded offline view of an unfinished controller build setup, use its
-original absolute journal path:
+For a bounded offline view of an unfinished controller build setup, use the
+release or source revision that started it from the controller checkout or
+installed environment, as the evidence owner. Give the original absolute
+journal path:
 
 ```bash
 python3 -B -m lib.builds.setup_recovery --journal /absolute/workspace/build-setups/HOST-HASH/setup.json

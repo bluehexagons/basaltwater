@@ -29,15 +29,23 @@ qualification for v2.0.0.
 - `--blender` on Debian now installs the [official release](workstations/blender.md)
   and removes Debian's package. On an ARM host with `--blender` in its saved
   setup, pass `--no-blender` in the next setup run.
-- Recovery and maintenance modules moved into packages. Use
-  `python3 -m lib.builds.setup_recovery`, `lib.builds.setup_history`,
+- Recovery and maintenance modules moved into packages. With `python3 -m`, use
+  `lib.builds.setup_recovery`, `lib.builds.setup_history`,
   `lib.builds.controller_storage`, `lib.builds.storage_maintenance` and
-  `lib.headscale.maintenance_cli`. Finish a recovery with the version that
+  `lib.headscale.maintenance_cli`. Run from the appropriate checkout or installed
+  environment and finish a recovery with the release or source revision that
   printed its command.
-- Run the same version on controllers, builders and deployment targets. Update
-  builders first. Setup and rolling updates warn when a host runs a different
-  version, then update it without the checks that need matching modules. A
-  delivery retry needs the version that started the setup.
+  Follow the [build recovery](services/deployments-selected-builder.md#retry-a-build-or-stage-on-the-same-target)
+  and [Headscale recovery](services/headscale-recovery.md) guides for prerequisites.
+- Run the same release or clean source revision on controllers, builders and
+  deployment targets. Preview commits can share a package version. Update
+  builders first. Selected-builder setup warns when imports prevent its target
+  artifact-capacity or builder worker-status probe. A Proxmox rolling update
+  similarly warns when its release-check imports fail; the node checks before
+  updating. These probes do not compare version numbers. Check provenance as
+  described in the [selected-builder guide](services/deployments-selected-builder.md#build-on-a-saved-builder).
+  Filesystem and remaining capacity checks still apply. A delivery retry needs
+  the release or source revision that started the setup.
 - If an infra-tools cutover left a converted checkout without the managed
   installer marker, install RC 7 over it before moving to a post-cut build.
   Follow the [pinned recovery guide](migration-guide.md).

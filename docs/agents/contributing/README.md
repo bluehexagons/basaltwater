@@ -20,10 +20,10 @@ feature, and give a feature its own package once it has several modules.
 
 | Owner | Responsibility |
 | --- | --- |
-| `basaltw setup` | Validate configuration. Stage ordinary target builds or coordinate an explicitly selected saved builder through `lib.builds.setup`. |
+| `basaltw setup` | Validate configuration. Stage ordinary target builds or coordinate an explicitly selected saved builder through [`lib.builds.setup`](../../../lib/builds/setup.py). |
 | `plugins/` | Compose setup through builders and capability extensions. |
 | `remote_setup.py` | Apply target changes through the plugin plan, including `plugins/post_setup.py`. |
-| `bootstrap` / `self-setup` | Configure the local orchestration host via `lib/orchestrator_bootstrap.py`. Installer options before `--setup` or `--local-setup` go here. |
+| `bootstrap` / `self-setup` | Configure the local orchestration host via [`lib/orchestrator_bootstrap.py`](../../../lib/orchestrator_bootstrap.py). Installer options before `--setup` or `--local-setup` go here. |
 
 Implement features in their owning package. Wire the builder or extension,
 test it and update the operator reference. Automate prerequisite ordering.

@@ -43,9 +43,9 @@ two-command walkthrough, capacity and migration.
 | `--build-server` | Enroll selected Ed25519 public companion as deploy with wildcard projects; install Go, Node and Python |
 | `--build-project DOMAIN HTTPS_REPO` | Optional restrictive project grant; repeat per destination |
 | `--build-host-policy FILE` | Explicit public builder policy |
-| `--build-on SAVED_BUILDER` | Build using an enrolled SSH builder. Setup checks target artifact quota, payload slots and filesystem capacity before enrollment. Apply attempts one [target cleanup pass](../services/deployments-selected-builder.md#build-on-a-saved-builder) on eligible installed targets when any of those checks finds a shortfall. Setup then reports request IDs and build and delivery progress. |
+| `--build-on SAVED_BUILDER` | Build using an enrolled SSH builder. Setup checks filesystem capacity and normally checks target artifact quota and payload slots before enrollment; a target import failure warns and defers the logical check to staging. Apply can attempt a [target cleanup pass](../services/deployments-selected-builder.md#build-on-a-saved-builder). Setup reports request IDs and build and delivery progress. |
 | `--resume-build-bootstrap` | Continue the original `setup --build-on` attempt before target enrollment and delivery. [Recovery steps](../services/deployments-selected-builder.md#build-on-a-saved-builder) |
-| `--retry-build-setup` | Resume a build wait or pre-activation stage using the original IDs. Retry with fresh inputs after a verified failed, expired or cancelled build, or an unadmitted submission. [Retry steps](../services/deployments-selected-builder.md#retry-a-build-or-stage-on-the-same-target) |
+| `--retry-build-setup` | Using the Basaltwater release or source revision that started setup, resume a build wait or pre-activation stage with the original IDs. Retry with fresh inputs after a verified failed, expired or cancelled build, or an unadmitted submission. [Retry steps](../services/deployments-selected-builder.md#retry-a-build-or-stage-on-the-same-target) |
 | `--deploy DOMAIN HTTPS_REPO` | Target destination and committed source |
 | `--build-target-auto` | Update authority from complete merged deployment set |
 | `--build-target-policy FILE` | Explicit public target policy |

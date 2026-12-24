@@ -8,6 +8,8 @@ Keep an ordinary link or a server-handled form for each core operation.
 
 1. Check page availability in [features](../../../common/service_tools/web_panel_features.py)
    and the route in [the service](../../../common/service_tools/web_panel_service.py).
+   The `_PAGES` and `_ACTIONS` tables route ordinary GET pages and POST forms;
+   public assets, status endpoints and special POST endpoints have separate paths.
    The service owns the HTTP boundary, including trusted proxy checks, request
    limits and CSRF validation. Hiding a link cannot authorize an action.
 2. Find the POST handler for [publishing and Git credentials](../../../common/service_tools/web_panel_publishing_requests.py),

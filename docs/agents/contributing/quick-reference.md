@@ -4,19 +4,19 @@
 
 | Need | Location |
 | --- | --- |
-| JSON and collection aliases | `lib/types.py`: `JSONDict`, `StrList`, `MaybeStr`, `StepFunc` |
-| Initial setup configuration | `lib/config.py`: `SetupConfig` |
-| Periodic-operation configuration | `lib/runtime_config.py`: `RuntimeConfig` |
-| CLI arguments | `lib/arg_parser.py`; software flags in `lib/software_options.py` |
-| Local bootstrap | `lib/orchestrator_bootstrap.py`, `install.sh` |
+| JSON and collection aliases | [`lib/types.py`](../../../lib/types.py): `JSONDict`, `StrList`, `MaybeStr`, `StepFunc` |
+| Initial setup configuration | [`lib/config.py`](../../../lib/config.py): `SetupConfig` |
+| Periodic-operation configuration | [`lib/runtime_config.py`](../../../lib/runtime_config.py): `RuntimeConfig` |
+| CLI arguments | [`lib/arg_parser.py`](../../../lib/arg_parser.py); software flags in [`lib/software_options.py`](../../../lib/software_options.py) |
+| Local bootstrap | [`lib/orchestrator_bootstrap.py`](../../../lib/orchestrator_bootstrap.py), [`install.sh`](../../../install.sh) |
 
 ## Validation
 
 | Input | Use |
 | --- | --- |
-| Paths, package names, sizes and network values | `lib.validation` |
-| Rules that compare setup settings with each other | `lib.setup_rules`, one module per feature |
-| Hosts, IP addresses, usernames | `lib.validators` |
+| Paths, package names, sizes and network values | [`lib.validation`](../../../lib/validation.py) |
+| Rules that compare setup settings with each other | [`lib.setup_rules`](../../../lib/setup_rules/), one module per feature |
+| Hosts, IP addresses, usernames | [`lib.validators`](../../../lib/validators.py) |
 
 Validate before remote or system mutations.
 `prepare_validated_runtime_config()` must validate feature settings before
@@ -33,14 +33,14 @@ Look here before writing a small helper; a private copy drifts from the others.
 
 | Need | Use |
 | --- | --- |
-| Error text of a failed command | `lib.command_results.command_error()` |
-| Literal text in a systemd unit | `lib.systemd_values.quote_unit_value()`, `quote_exec_argument()` for commands |
-| JSON without duplicate keys | `lib.atomic_io.parse_json()`, `read_json_file()` |
-| Home of the running account, containment | `lib.user_paths` |
-| Home of the setup user | `lib.remote_utils.get_user_home()` |
-| Saved SSH user and key of a host | `lib.cache.saved_ssh_login()` |
-| Build IDs, digests, owners and slugs | `lib.builds.values` |
-| Sizes, times and checks in Proxmox output | `lib.proxmox.format` |
+| Error text of a failed command | [`lib.command_results.command_error()`](../../../lib/command_results.py) |
+| Literal text in a systemd unit | [`lib.systemd_values.quote_unit_value()`](../../../lib/systemd_values.py), `quote_exec_argument()` for commands |
+| JSON without duplicate keys | [`lib.atomic_io.parse_json()`](../../../lib/atomic_io.py), `read_json_file()` |
+| Home of the running account, containment | [`lib.user_paths`](../../../lib/user_paths.py) |
+| Home of the setup user | [`lib.remote_utils.get_user_home()`](../../../lib/remote_utils.py) |
+| Saved SSH user and key of a host | [`lib.cache.saved_ssh_login()`](../../../lib/cache.py) |
+| Build IDs, digests, owners and slugs | [`lib.builds.values`](../../../lib/builds/values.py) |
+| Sizes, times and checks in Proxmox output | [`lib.proxmox.format`](../../../lib/proxmox/format.py) |
 
 ## Capability helpers
 
@@ -75,18 +75,18 @@ plan as well as argument parsing when exposing an option on another profile.
 
 | Area | Location |
 | --- | --- |
-| Core libraries | `lib/` |
-| Agents, tasks and workspaces | `lib/agent/` |
-| Build hosts, artifacts and targets | `lib/builds/` |
-| Headscale, Proxmox, publishing | `lib/headscale/`, `lib/proxmox/`, `lib/publishing/` |
-| Rules between setup settings | `lib/setup_rules/` |
-| User setup and CLI tools | `common/` |
-| Desktop and RDP | `desktop/` |
-| Firewall and SSH | `security/` |
-| Nginx and TLS | `web/` |
-| Samba | `smb/` |
-| Rsync and par2 | `sync/` |
-| Application deployment | `deploy/` |
+| Core libraries | [`lib/`](../../../lib/) |
+| Agents, tasks and workspaces | [`lib/agent/`](../../../lib/agent/) |
+| Build hosts, artifacts and targets | [`lib/builds/`](../../../lib/builds/) |
+| Headscale, Proxmox, publishing | [`lib/headscale/`](../../../lib/headscale/), [`lib/proxmox/`](../../../lib/proxmox/), [`lib/publishing/`](../../../lib/publishing/) |
+| Rules between setup settings | [`lib/setup_rules/`](../../../lib/setup_rules/) |
+| User setup and CLI tools | [`common/`](../../../common/) |
+| Desktop and RDP | [`desktop/`](../../../desktop/) |
+| Firewall and SSH | [`security/`](../../../security/) |
+| Nginx and TLS | [`web/`](../../../web/) |
+| Samba | [`smb/`](../../../smb/) |
+| Rsync and par2 | [`sync/`](../../../sync/) |
+| Application deployment | [`deploy/`](../../../deploy/) |
 
 For edit workflow and tests, see the [contributor guide](README.md).
 

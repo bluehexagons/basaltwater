@@ -26,12 +26,14 @@ For a top-level `basaltw` command edit [basaltwater.py](../../../basaltwater.py)
 2. Register the name with `_loader` in `create_basaltwater_parser()`. Use a
    literal name in straight-line code. The documentation check reads it
    without running the parser.
-3. Dispatch it in `main()`.
+3. Dispatch it in `_dispatch_command()`.
 4. Add the syntax to the [command reference](../../reference/command-line.md).
    The check fails if a top-level command is missing there.
 
-Put agent commands under `basaltw agent` in [lib/agent/cli.py](../../../lib/agent/cli.py)
-and gateway commands in [basaltwater_web.py](../../../common/service_tools/basaltwater_web.py).
+Put agent commands under `basaltw agent` in [lib/agent/cli.py](../../../lib/agent/cli.py);
+register delegated handlers in `_DELEGATED_COMMANDS` or a local handler in
+`run_agent_command()`. Put gateway commands in
+[basaltwater_web.py](../../../common/service_tools/basaltwater_web.py).
 Follow the [interface contracts](tool-interface-contracts.md) for JSON output,
 exit codes and retries. The shared parser already suggests similar commands
 and options after a typing error.
@@ -46,10 +48,11 @@ setup runs again.
 
 For a flag that installs one piece of software, add an entry to
 [lib/software_options.py](../../../lib/software_options.py) and a matching
-`bool` field to `SetupConfig`. The entry provides the parser flag, both
-commands, the saved value and the summaries. Continue with step 3.
+`install_`-prefixed `bool` field to `SetupConfig`. The entry provides the parser
+flag, both commands, the saved value and the summaries. Continue with step 3.
 
-1. Add any other flag to `add_setup_arguments()` in [lib/arg_parser.py](../../../lib/arg_parser.py).
+1. Add any other flag to the feature helper called by `add_setup_arguments()`
+   in [lib/arg_parser.py](../../../lib/arg_parser.py), or its owning package.
    Use `default=None` so that an omitted flag differs from an explicit choice.
    A patch keeps the saved value only when it can tell them apart. Name the
    setting in `_KEPT_WHEN_OMITTED` in [basaltwater.py](../../../basaltwater.py)

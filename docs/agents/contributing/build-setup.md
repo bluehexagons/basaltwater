@@ -89,11 +89,11 @@ The target grant must match the complete component route and runtime map; its
 project selects the builder grant.
 
 Before target bootstrap, the controller checks manifests, source identities,
-application grants, tool availability, limits and aggregate retained artifact
-storage. A read-only probe checks the managed builder unit and uses a
-nonblocking shared flock to distinguish a held slot from an interrupted
-lease. It also observes the host drain. Setup refuses a confirmed block
-before enrollment. During a prolonged queued wait, it samples the worker
+application grants, tool availability and limits. It also checks aggregate
+retained artifact storage when the installed target can supply it. A read-only
+probe checks the managed builder unit and uses a nonblocking shared flock to
+distinguish a held slot from an interrupted lease. It also observes the host
+drain. Setup refuses a confirmed block before enrollment. During a prolonged queued wait, it samples the worker
 again and stops on a stopped worker or an interrupted lease, retaining the
 acknowledged job and target admissions. The supervised builder checks
 project-specific Node pins, engines and package managers when it starts each
@@ -111,13 +111,17 @@ and unretired payload records, including incomplete intents, and compares the
 total planned reservation and new record count with the proposed enrollment
 limits. A pristine store can be observed without initialization. The stage
 operation still enforces its limits under the artifact lock.
-Controllers, builders and targets are expected to run the same version. The
-probes import this version's module names from the installed runtime and have no
-fallbacks for older ones. Because the target probe runs before setup uploads the
-new runtime, a target on another version gets a warning in place of the logical
-check, and setup continues. A builder on another version gets the same warning.
-A measured filesystem shortfall still stops setup, and staging still refuses an
-artifact over the enrollment limits. `--retry-build-setup` then reuses the builds.
+Controllers, builders and targets are expected to run the same release or clean
+source revision; preview commits can share a package version. The probes import
+the controller's module names from the installed runtime and have no fallbacks
+for older ones. The target probe runs before setup uploads the new runtime: an
+import failure produces a warning and skips the target logical capacity
+observation. A builder worker import failure warns that worker status
+was not checked; the separate builder logical capacity inspection is still
+required and can refuse. These probes do not compare version numbers, so a
+successful import does not establish matching versions. A measured filesystem
+shortfall still stops setup, and staging refuses an artifact over the enrollment
+limits. `--retry-build-setup` can then reuse completed builds.
 Physical admission probes target and builder roots (including installed custom
 roots), deployment parents and temporary mounts, aggregating concurrent allocation
 by device with byte/inode reserves. Target admission counts every new staged
@@ -203,8 +207,9 @@ application cannot resume bootstrap.
 
 ## Resume delivery before activation
 
-`setup --retry-build-setup` can resume delivery that stopped while waiting for
-an acknowledged build, downloading or verifying an artifact, or staging it.
+Use the Basaltwater release or source revision that started the setup.
+`setup --retry-build-setup` can resume delivery that stopped while waiting for an
+acknowledged build, downloading or verifying an artifact, or staging it.
 It matches the profile, builder and prepared plan digests and reopens the same
 delivery checkpoint under ownership. For a download or verification checkpoint,
 it confirms that the original build still reports the recorded artifact digest
@@ -228,8 +233,9 @@ validates the retained profile, source identities and delivery journal. It
 checks the terminal request on the selected
 builder or checks for absence of both the job and the input via pinned root
 SSH. It verifies every recorded target admission before cancelling any.
-The controller pins the replacement sources and completes their preflight
-for physical space and builder and target logical capacity before cancellation.
+The controller pins the replacement sources and repeats their physical and
+logical capacity preflight before cancellation, subject to the target import
+warning described above.
 If either preflight or cancellation fails, the existing setup marker still
 identifies the previous delivery.
 Cancellation accepts already cancelled admissions so a lost reply can be
@@ -243,8 +249,10 @@ and final-profile checks.
 ## Offline unfinished-setup inspection
 
 `lib.builds.setup_recovery.inspect_build_setup_recovery(journal_path) -> dict`
-projects only local metadata for an existing unfinished controller setup. Use a
-canonical absolute `setup.json` path in its original protected host directory:
+projects only local metadata for an existing unfinished controller setup. From
+the controller checkout or installed environment that started the setup, run as
+the evidence owner and use a canonical absolute `setup.json` path in its original
+protected host directory:
 
 ```bash
 python3 -B -m lib.builds.setup_recovery --journal /absolute/workspace/build-setups/HOST-HASH/setup.json

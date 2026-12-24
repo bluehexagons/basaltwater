@@ -7,6 +7,13 @@ release discovery, enrollment, automatic service stop or backup scheduler.
 See [hosting](headscale-hosting.md), [native clients](headscale-clients.md) and the
 [network contract](../plans/headscale-networking.md).
 
+Run the module examples from the installed runtime on the service host so Python
+loads the matching package:
+
+```bash
+cd /opt/basaltwater
+```
+
 All examples use fictional paths. Create a trusted root-owned mode-0700 recovery
 directory first. Private JSON inputs must be root-owned, single-link regular files
 with no group/other access (normally 0600); symlinks and writable ancestors are

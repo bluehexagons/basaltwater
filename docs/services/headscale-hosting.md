@@ -283,15 +283,15 @@ Paths use `pathlib.Path`.
 
 | Module | Interfaces |
 | --- | --- |
-| `web.headscale_steps` | `configure_headscale(config: SetupConfig) -> None` |
-| `lib.headscale.server` | `ServerPaths`, `ServerManifest(schema, version, endpoint, base_domain)`, `Release(version, architecture, sha256)`, `VERSION`, `SHA256` |
-| `lib.headscale.server` | `render_config(config, paths=ServerPaths()) -> str`, `render_nginx(domain, *, tls=True) -> str`, `manifest_for(config, version=VERSION) -> ServerManifest`, `load_manifest(paths) -> ServerManifest \| None`, `preflight(config, paths) -> ServerManifest \| None` |
+| [`web.headscale_steps`](../../web/headscale_steps.py) | `configure_headscale(config: SetupConfig) -> None` |
+| [`lib.headscale.server`](../../lib/headscale/server.py) | `ServerPaths`, `ServerManifest(schema, version, endpoint, base_domain)`, `Release(version, architecture, sha256)`, `INSTALL_VERSION`, `REVIEWED_SHA256` |
+| `lib.headscale.server` | `render_config(config, paths=ServerPaths()) -> str`, `render_nginx(domain, *, tls=True) -> str`, `manifest_for(config, version=INSTALL_VERSION) -> ServerManifest`, `load_manifest(paths) -> ServerManifest \| None`, `preflight(config, paths) -> ServerManifest \| None` |
 | `lib.headscale.server` | `configtest(path)`, `health(paths)`, `stopped()`, `installed_version() -> str`, `verify_package(package, release)`, `install_deb(package, release)`, `publish_config(content, paths, *, gid)` |
 | `lib.headscale.server` | `require_capabilities(*, firewall=False)`, `runtime_operation(paths, kind)`, `private_directory(path, *, uid=0, gid=0, mode=0o700)`, `regular_bytes(path) -> bytes`, `version_tuple(version) -> tuple[int, int, int]` |
-| `lib.headscale.backup` | `snapshot_files(paths) -> dict[str, Path]`, `backup_headscale(destination, *, paths=ServerPaths()) -> ServerManifest` |
+| [`lib.headscale.backup`](../../lib/headscale/backup.py) | `snapshot_files(paths) -> dict[str, Path]`, `backup_headscale(destination, *, paths=ServerPaths()) -> ServerManifest` |
 | `lib.headscale.backup` | `validate_backup(source, *, expected, paths=ServerPaths()) -> dict[str, bytes]`, `restore_headscale(source, *, expected, paths=ServerPaths(), activate=False)` |
 | `lib.headscale.backup` | `validate_upgrade(current, target, *, reviewed_releases)`, `upgrade_headscale(target_package, recovery_package, backup, *, current, target, reviewed_releases, paths=ServerPaths())` |
-| `lib.headscale.adoption` | `inspect_adoption(config, package) -> dict`, `adopt_headscale(config, package, review_file, backup, *, dry_run=False) -> ServerManifest` |
+| [`lib.headscale.adoption`](../../lib/headscale/adoption.py) | `inspect_adoption(config, package) -> dict`, `adopt_headscale(config, package, review_file, backup, *, dry_run=False) -> ServerManifest` |
 
 Adoption alone supplies `expected_database_schema=paths.data / "db.sqlite"`
 to `configtest`; other callers retain its existing behavior. This optional
