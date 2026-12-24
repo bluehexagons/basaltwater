@@ -88,13 +88,16 @@ seconds. Audit-rule configuration records are excluded from keyed activity
 because their rule keys do not indicate a protected-file or module operation.
 Missing audit coverage and failed collection are warnings, not a clean result. A setup rerun
 reloads managed audit rules even if their file has not changed. VM and hardware
-setup fails when the required auditd service cannot start or its rules cannot
-load. Audit collection resolves packaged commands from system directories even
-when a caller's PATH omits `/usr/sbin`.
+setup verifies `ausearch` (reinstalling `auditd` once if the command is missing)
+and fails when the required auditd service cannot start, its rules cannot
+load, or `ausearch` remains unavailable. Audit collection resolves packaged commands from system directories even
+when a caller's PATH omits `/usr/sbin`, runs `ausearch --input-logs` in the `C`
+locale, and requires `<no matches>` before treating exit status 1 as empty.
 
-The security monitor also records missing audit tools as a source failure on
-profiles that require audit coverage; the dedicated Proxmox profile remains
-optional. Required profiles check that auditd is active and managed rules are
+The security monitor and web panel follow the same applicability policy: audit
+coverage is required on VM and hardware profiles that configure `auditd`, while
+containers, WSL, `server_proxmox`, and `server_github_runner` report it as not
+applicable. Required profiles check that auditd is active and managed rules are
 loaded before treating an empty event search as clean.
 
 The certificate panel verifies the live HTTPS endpoint against the configured

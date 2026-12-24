@@ -51,6 +51,69 @@ class PanelBugfixTests(unittest.TestCase):
                 self.assertEqual(snapshot['status'], 'unavailable' if machine == 'vm' else 'not_applicable')
                 self.assertEqual(tool.call_count, int(machine == 'vm'))
 
+    def test_non_audit_profiles_and_exporter_policy_skip_audit_coverage_warnings(self):
+        from common.web_panel_steps import _configure_audit_exporter, build_web_panel_manifest
+        from lib.config import SetupConfig
+        from tests.unit_fakes import FakeSystemd
+
+        with patch.dict(exporter.os.environ, {'BASALTWATER_AUDIT_APPLICABLE': '0'}), \
+             patch.object(exporter, '_audit_tool', return_value=None) as tool:
+            snapshot = exporter.collect_audit_snapshot()
+        self.assertEqual(snapshot['status'], 'not_applicable')
+        self.assertEqual(snapshot['issues'], [])
+        tool.assert_not_called()
+
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / 'audit.json'
+            for system_type in ('server_proxmox', 'server_github_runner'):
+                with self.subTest(system_type=system_type), patch('lib.machine_state.detect_machine_type', return_value='vm'):
+                    snapshot = web_panel_events.load_audit_snapshot(str(path), system_type=system_type)
+                    self.assertEqual(snapshot['status'], 'not_applicable')
+                    self.assertEqual(snapshot['issues'], [])
+                    manifest = build_web_panel_manifest(
+                        SetupConfig(
+                            host='node.example.test',
+                            username='root' if system_type == 'server_proxmox' else 'admin',
+                            system_type=system_type,
+                            machine_type='vm',
+                            web_panel_port=9443,
+                            **({'ci_repository': 'owner/repo', 'ci_allowed_users': ['octocat']} if system_type == 'server_github_runner' else {}),
+                        ),
+                        ['node.example.test'],
+                    )
+                    self.assertFalse(manifest['features']['audit'])
+                    state = panel.WebPanelState(manifest, audit_snapshot_path=str(path), agent_home=temporary)
+                    self.assertEqual(state.audit_snapshot()['status'], 'not_applicable')
+
+            with patch('lib.machine_state.detect_machine_type', return_value='vm'):
+                privileged_manifest = build_web_panel_manifest(
+                    SetupConfig(host='node.example.test', username='admin', system_type='server_lite',
+                                machine_type='privileged', web_panel_port=9443),
+                    ['node.example.test'],
+                )
+                self.assertFalse(privileged_manifest['features']['audit'])
+                state = panel.WebPanelState(privileged_manifest, audit_snapshot_path=str(path), agent_home=temporary)
+                self.assertEqual(state.audit_snapshot()['status'], 'not_applicable')
+
+                vm_manifest = build_web_panel_manifest(
+                    SetupConfig(host='node.example.test', username='admin', system_type='server_lite',
+                                machine_type='vm', web_panel_port=9443),
+                    ['node.example.test'],
+                )
+                self.assertTrue(vm_manifest['features']['audit'])
+
+            service_file = Path(temporary) / 'audit.service'
+            timer_file = Path(temporary) / 'audit.timer'
+            with patch.multiple(
+                'common.web_panel_steps',
+                WEB_PANEL_AUDIT_SERVICE_FILE=str(service_file),
+                WEB_PANEL_AUDIT_TIMER_FILE=str(timer_file),
+            ), patch('lib.unit_transaction.run', side_effect=FakeSystemd(temporary)):
+                _configure_audit_exporter(1002, audit_applicable=False)
+                self.assertIn('Environment=BASALTWATER_AUDIT_APPLICABLE=0\n', service_file.read_text(encoding='utf-8'))
+                _configure_audit_exporter(1002, audit_applicable=True)
+                self.assertIn('Environment=BASALTWATER_AUDIT_APPLICABLE=1\n', service_file.read_text(encoding='utf-8'))
+
     def test_service_uses_authoritative_browser_specific_installers(self):
         for host_command in ('basaltwater-web ca', 'sha256sum /example/public-ca.crt'):
             rendered = panel._render_certificate_trust({'url': 'https://example.test/basaltwater-ca.crt',

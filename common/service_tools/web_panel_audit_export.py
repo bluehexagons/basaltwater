@@ -39,6 +39,7 @@ _KEY_LABELS = {
     "privileged": "Privileged command execution",
 }
 _MAX_COMMAND_OUTPUT_BYTES = 2 * 1024 * 1024
+_MAX_COMMAND_ERROR_BYTES = 64 * 1024
 _MAX_EVENTS = 100
 _MAX_PRIVILEGED_EVENTS = 25
 _MAX_VALUES = 10
@@ -58,8 +59,20 @@ def _limit_output_file_size(limit: int = _MAX_COMMAND_OUTPUT_BYTES + 1) -> None:
     )
 
 
+def _audit_applicable() -> bool:
+    """Resolve whether this host's managed setup policy expects auditd."""
+
+    policy = os.environ.get("BASALTWATER_AUDIT_APPLICABLE")
+    if policy == "0":
+        return False
+    if policy == "1":
+        return True
+    return can_manage_auditd()
+
+
 def _run_bounded(command: list[str], *, timeout: int, file_size_limit: int = _MAX_COMMAND_OUTPUT_BYTES + 1,
-                 output_size_limit: int = _MAX_COMMAND_OUTPUT_BYTES) -> tuple[int, str] | None:
+                 output_size_limit: int = _MAX_COMMAND_OUTPUT_BYTES,
+                 env: dict[str, str] | None = None) -> tuple[int, str] | None:
     """Run a local audit command without allowing unbounded captured output."""
 
     try:
@@ -67,9 +80,11 @@ def _run_bounded(command: list[str], *, timeout: int, file_size_limit: int = _MA
             result = subprocess.run(
                 command,
                 check=False,
+                stdin=subprocess.DEVNULL,
                 stdout=output_file,
                 stderr=subprocess.DEVNULL,
                 timeout=timeout,
+                env=env,
                 preexec_fn=lambda: _limit_output_file_size(file_size_limit),
             )
             output_size = output_file.tell()
@@ -82,6 +97,46 @@ def _run_bounded(command: list[str], *, timeout: int, file_size_limit: int = _MA
     if output_size > output_size_limit:
         return None
     return result.returncode, output
+
+
+def _run_bounded_with_stderr(
+    command: list[str],
+    *,
+    timeout: int,
+    env: dict[str, str] | None = None,
+) -> tuple[int, str, str] | None:
+    """Run a local audit query with bounded stdout and stderr capture."""
+
+    try:
+        with (
+            tempfile.TemporaryFile() as output_file,
+            tempfile.TemporaryFile() as error_file,
+        ):
+            result = subprocess.run(
+                command,
+                check=False,
+                stdin=subprocess.DEVNULL,
+                stdout=output_file,
+                stderr=error_file,
+                timeout=timeout,
+                env=env,
+                preexec_fn=lambda: _limit_output_file_size(_MAX_COMMAND_OUTPUT_BYTES + 1),
+            )
+            output_size = output_file.tell()
+            error_size = error_file.tell()
+            output_file.seek(0)
+            error_file.seek(0)
+            output = output_file.read(_MAX_COMMAND_OUTPUT_BYTES + 1).decode(
+                "utf-8", errors="replace"
+            )
+            error = error_file.read(_MAX_COMMAND_ERROR_BYTES + 1).decode(
+                "utf-8", errors="replace"
+            )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if output_size > _MAX_COMMAND_OUTPUT_BYTES or error_size > _MAX_COMMAND_ERROR_BYTES:
+        return None
+    return result.returncode, output, error
 
 
 def _audit_health() -> tuple[str, list[str]]:
@@ -156,14 +211,16 @@ def _record_timestamp(record: str) -> datetime | None:
         except (OSError, OverflowError, ValueError):
             return None
     interpreted = re.search(
-        r"\bmsg=audit\((\d{2}/\d{2}/\d{4} \d{2}:\d{2}:\d{2})(?:\.\d+)?:\d+\)",
+        r"\bmsg=audit\((\d{2}/\d{2}/\d{2}(?:\d{2})? \d{2}:\d{2}:\d{2})(?:\.\d+)?:\d+\)",
         record,
     )
     if not interpreted:
         return None
     try:
+        value = interpreted.group(1)
+        date_format = "%m/%d/%Y" if len(value) == 19 else "%m/%d/%y"
         local_time = datetime.strptime(
-            interpreted.group(1), "%m/%d/%Y %H:%M:%S"
+            value, f"{date_format} %H:%M:%S"
         ).astimezone()
     except ValueError:
         return None
@@ -232,7 +289,7 @@ def collect_audit_snapshot(*, now: datetime | None = None) -> dict[str, Any]:
         "events": [],
         "suppressed_setup_events": 0,
     }
-    if not can_manage_auditd():
+    if not _audit_applicable():
         snapshot["status"] = "not_applicable"
         return snapshot
     ausearch = _audit_tool("ausearch")
@@ -254,20 +311,32 @@ def collect_audit_snapshot(*, now: datetime | None = None) -> dict[str, Any]:
     setup_windows = managed_setup_audit_windows(since, local_generated)
     suppressed_setup_events = 0
     events: list[JSONDict] = []
+    query_env = {**os.environ, "LC_ALL": "C"}
     for key in _AUDIT_KEYS:
-        query_result = _run_bounded(
+        query_result = _run_bounded_with_stderr(
             [
+                # ausearch parses dates using LC_TIME. C is always installed
+                # and uses MM/DD/YY regardless of the host or service locale.
                 ausearch,
+                "--input-logs",
                 "--start",
-                since.strftime("%m/%d/%Y"),
+                since.strftime("%m/%d/%y"),
                 since.strftime("%H:%M:%S"),
                 "-k",
                 key,
                 "-i",
             ],
             timeout=20,
+            env=query_env,
         )
         if query_result is not None and query_result[0] == 1:
+            stderr_lines = [line.strip() for line in query_result[2].splitlines() if line.strip()]
+            if stderr_lines == ["<no matches>"]:
+                continue
+            snapshot["status"] = "degraded"
+            snapshot["issues"].append(
+                f'The "{_KEY_LABELS[key]}" event query failed.'
+            )
             continue
         if query_result is None or query_result[0] != 0:
             snapshot["status"] = "degraded"

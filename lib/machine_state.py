@@ -265,9 +265,34 @@ def can_modify_kernel() -> bool:
     return get_machine_type() in ("vm", "privileged", "hardware")
 
 
-def can_manage_auditd(machine_type: Optional[str] = None) -> bool:
-    """Match auditd setup policy: only machines with their own supported kernel."""
-    return _effective_machine_type(machine_type) in ("vm", "hardware")
+_NON_AUDITD_SYSTEM_TYPES = frozenset({
+    "server_proxmox",
+    "server_github_runner",
+    "agent_cachyos",
+    "server_wsl",
+})
+
+
+def auditd_managed_system_type(system_type: Optional[str]) -> bool:
+    """Return whether a setup profile configures host auditd when supported."""
+    return system_type not in _NON_AUDITD_SYSTEM_TYPES
+
+
+def can_manage_auditd(
+    machine_type: Optional[str] = None,
+    system_type: Optional[str] = None,
+) -> bool:
+    """Match auditd setup policy: supported kernel and audit-managed profile."""
+    if system_type is not None and not auditd_managed_system_type(system_type):
+        return False
+    if system_type is None and machine_type is None and _ACTIVE_MACHINE_TYPE.get() is None:
+        state = load_machine_state()
+        if not auditd_managed_system_type(state.get("system_type")):
+            return False
+        effective = resolve_machine_type(state.get("machine_type", DEFAULT_MACHINE_TYPE))
+    else:
+        effective = _effective_machine_type(machine_type)
+    return effective in ("vm", "hardware")
 
 
 def _effective_machine_type(machine_type: Optional[str]) -> str:

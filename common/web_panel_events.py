@@ -228,13 +228,23 @@ def load_audit_snapshot(
     path: str = WEB_PANEL_AUDIT_SNAPSHOT,
     *,
     now: datetime | None = None,
+    system_type: str | None = None,
+    audit_applicable: bool | None = None,
 ) -> dict[str, Any]:
     """Load the root-exported audit snapshot, failing closed on malformed data."""
 
     # Determine applicability locally rather than trusting an old snapshot.
     # Inapplicable hosts need no audit freshness; storage still uses the timer.
-    if not can_manage_auditd("auto"):
+    if audit_applicable is False:
         return {"status": "not_applicable", "issues": [], "events": []}
+    if audit_applicable is None:
+        applicable = (
+            can_manage_auditd("auto")
+            if system_type is None
+            else can_manage_auditd("auto", system_type)
+        )
+        if not applicable:
+            return {"status": "not_applicable", "issues": [], "events": []}
 
     def unavailable(
         issue: str = "No valid audit snapshot is available.",

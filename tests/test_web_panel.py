@@ -1525,6 +1525,7 @@ class WebPanelEventTest(unittest.TestCase):
             if command == ["/usr/sbin/auditctl", "-l"]:
                 kwargs["stdout"].write(b"-w /etc/passwd -p wa -k identity\n")
                 return SimpleNamespace(returncode=0)
+            kwargs["stderr"].write(b"<no matches>\n")
             return SimpleNamespace(returncode=1)
 
         mock_run.side_effect = run_audit
@@ -1532,8 +1533,63 @@ class WebPanelEventTest(unittest.TestCase):
         snapshot = collect_audit_snapshot()
 
         self.assertEqual(snapshot["status"], "degraded")
+        self.assertEqual(len(snapshot["issues"]), 1)
         self.assertIn("sudoers", snapshot["issues"][0])
         self.assertNotIn("identity,", snapshot["issues"][0])
+
+    @patch("common.service_tools.web_panel_audit_export.shutil.which")
+    @patch("common.service_tools.web_panel_audit_export.subprocess.run")
+    def test_audit_export_uses_c_locale_input_logs_and_surfaces_exit_1_errors(
+        self, mock_run: unittest.mock.MagicMock, mock_which: unittest.mock.MagicMock
+    ) -> None:
+        mock_which.side_effect = lambda name, **_kwargs: f"/usr/sbin/{name}"
+        now = datetime(2026, 12, 24, 12, 0, tzinfo=timezone.utc)
+        seen_commands: list[tuple[list[str], dict[str, str] | None]] = []
+
+        def run_audit(command: list[str], **kwargs: object) -> SimpleNamespace:
+            if command == ["/usr/sbin/auditctl", "-s"]:
+                kwargs["stdout"].write(b"enabled 1\npid 123\n")
+                return SimpleNamespace(returncode=0)
+            if command == ["/usr/sbin/auditctl", "-l"]:
+                output = "\n".join(
+                    f"-w /example/{key} -p wa -k {key}"
+                    for key in ("identity", "sudoers", "sshd_config", "modules", "privileged")
+                )
+                kwargs["stdout"].write(output.encode("utf-8"))
+                return SimpleNamespace(returncode=0)
+            seen_commands.append((command, kwargs.get("env")))
+            if "identity" in command:
+                kwargs["stdout"].write(
+                    b"type=SYSCALL msg=audit(12/24/26 08:00:00.123:42): "
+                    b'syscall=openat auid=agent exe="/usr/bin/sudo"\n'
+                )
+                return SimpleNamespace(returncode=0)
+            if "sudoers" in command:
+                kwargs["stderr"].write(b"Error parsing start date\n")
+                return SimpleNamespace(returncode=1)
+            if "modules" in command:
+                return SimpleNamespace(returncode=1)
+            kwargs["stderr"].write(b"<no matches>\n")
+            return SimpleNamespace(returncode=1)
+
+        mock_run.side_effect = run_audit
+        with patch("common.service_tools.web_panel_audit_export.managed_setup_audit_windows", return_value=[]):
+            snapshot = collect_audit_snapshot(now=now)
+
+        self.assertEqual(len(seen_commands), 5)
+        for command, env in seen_commands:
+            self.assertEqual(command[:3], ["/usr/sbin/ausearch", "--input-logs", "--start"])
+            self.assertRegex(command[3], r"^\d{2}/\d{2}/\d{2}$")
+            self.assertEqual(env.get("LC_ALL"), "C")
+        self.assertEqual(snapshot["status"], "degraded")
+        self.assertEqual([event["key"] for event in snapshot["events"]], ["identity"])
+        self.assertEqual(
+            snapshot["issues"],
+            [
+                'The "Administrator access policy changed" event query failed.',
+                'The "Kernel module activity" event query failed.',
+            ],
+        )
 
     def test_page_renders_audit_and_remote_notification_history(self) -> None:
         audit_issue = "Missing audit rule <modules>"

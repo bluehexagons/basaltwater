@@ -25,6 +25,8 @@ from lib.kernel_restart import install_kernel_restart_hook
 from lib.config import SetupConfig
 from lib.maintenance_defaults import APT_LOCK_OPTIONS, JOURNAL_MAX_USE
 from lib.machine_state import (
+    auditd_managed_system_type,
+    can_manage_auditd,
     can_manage_firewall,
     can_manage_mdns,
     can_manage_system_services,
@@ -1450,12 +1452,20 @@ def configure_auditd(config: SetupConfig) -> None:
         print("  [DRY-RUN] Would configure auditd rules")
         return
 
-    if not (is_vm() or is_hardware()):
-        print("  ✓ Skipping auditd (not applicable to containers)")
+    if not can_manage_auditd(system_type=config.system_type):
+        print("  ✓ Skipping auditd (not applicable to this machine or profile)")
         return
 
     os.environ["DEBIAN_FRONTEND"] = "noninteractive"
     run(f"{_APT_GET} install -y -qq auditd audispd-plugins")
+    ausearch_check = run("ausearch --version", capture_output=True, check=False)
+    if ausearch_check.returncode != 0:
+        # Repair a damaged package installation where dpkg still lists auditd
+        # installed even though ausearch is missing or unusable.
+        run(f"{_APT_GET} install -y -qq --reinstall auditd")
+        ausearch_check = run("ausearch --version", capture_output=True, check=False)
+        if ausearch_check.returncode != 0:
+            raise RuntimeError("auditd is required on this host but ausearch is unavailable")
 
     audit_rules = """# Managed by basaltwater - audit rules.
 # Identity and authentication files
@@ -1684,7 +1694,7 @@ def configure_security_monitor(config: SetupConfig) -> None:
         purpose="monitor",
         environment={
             "BASALTWATER_AUDIT_REQUIRED": (
-                "0" if config.system_type == "server_proxmox" else "1"
+                "1" if auditd_managed_system_type(config.system_type) else "0"
             ),
         },
     )

@@ -94,9 +94,10 @@ list. The node selection also limits allocations, pools and tasks. **Refresh
 dashboard** keeps your filters, and **Reset** clears them. On narrow screens
 each record shows its own labels for the readings.
 
-Kernel audit activity shows **Not applicable** on containers and WSL, matching
-the auditd setup policy for VMs and hardware. The panel detects this capability
-without reading root-only setup state. On applicable machines, missing tools,
+Kernel audit activity shows **Not applicable** on containers, WSL, and profiles
+that do not configure `auditd` (`server_proxmox` and `server_github_runner`),
+matching the auditd setup policy. The panel reads the saved manifest policy or
+detects host capability without reading root-only setup state. On applicable machines, missing tools,
 failed collection and snapshots older than 15 minutes remain coverage warnings.
 The five-minute audit exporter timer also refreshes storage inventory and stays
 enabled on containers; its storage health is independent of audit applicability.

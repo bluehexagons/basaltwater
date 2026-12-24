@@ -164,8 +164,9 @@ def _load_manifest(path: str) -> dict[str, Any]:
         "git",
         "t3code",
         "t3_update",  # Saved manifests before the native-updater handoff.
+        "audit",
     ):
-        if not isinstance(value["features"].get(name, False), bool):
+        if name in value["features"] and not isinstance(value["features"][name], bool):
             raise RuntimeError("Web panel manifest has invalid feature settings")
     agent_tools = value["features"].get("agent_tools", [])
     if not isinstance(agent_tools, list) or any(
@@ -781,7 +782,17 @@ class WebPanelState:
         return f"{panel_url.rstrip('/')}{WEB_PANEL_NOTIFICATION_ENDPOINT}#{self._ingest_token}"
 
     def audit_snapshot(self) -> dict[str, Any]:
-        return load_audit_snapshot(self._audit_snapshot_path)
+        features = self.manifest.get("features")
+        applicable = (
+            features.get("audit")
+            if isinstance(features, dict) and isinstance(features.get("audit"), bool)
+            else None
+        )
+        return load_audit_snapshot(
+            self._audit_snapshot_path,
+            system_type=self.manifest.get("system_type"),
+            audit_applicable=applicable,
+        )
 
     def notification_events(self) -> list[dict[str, Any]]:
         return list(reversed(load_notification_events(self._notification_log_path)))

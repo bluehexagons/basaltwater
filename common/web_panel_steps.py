@@ -33,6 +33,7 @@ from lib.auth_failure_bans import (
 from lib.config import SetupConfig, WEB_PANEL_CA_HTTP_PORT
 from lib.data_actions import DATA_CONTROL, DATA_SOCKET, DATA_STATE
 from lib.github_runner_config import PROFILE as GITHUB_RUNNER_PROFILE
+from lib.machine_state import can_manage_auditd
 from lib.privilege_setup import integrated_approvals
 from lib.remote_utils import install_package, is_dry_run, is_service_active, run
 from lib.unit_transaction import UnitOwnership, remove_units, replace_units, snapshot_unit_file, unit_ownership
@@ -265,6 +266,7 @@ def build_web_panel_manifest(
             "t3code": "t3code" in (config.web_interfaces or []),
             "notification_ingest": config.web_panel_notification_ingest is True,
             "guacamole": config.guacamole is True,
+            "audit": can_manage_auditd(config.machine_type, config.system_type),
         },
     }
     # Setup reached the machine at config.host, so prefer it for SSH enrollment.
@@ -1043,9 +1045,18 @@ WantedBy=multi-user.target
     return changed
 
 
-def _configure_audit_exporter(service_gid: int) -> bool:
+def _configure_audit_exporter(
+    service_gid: int,
+    *,
+    audit_applicable: bool | None = None,
+) -> bool:
     """Install the root-only audit snapshot exporter and refresh timer."""
 
+    audit_env = (
+        f"Environment=BASALTWATER_AUDIT_APPLICABLE={'1' if audit_applicable else '0'}\n"
+        if audit_applicable is not None
+        else ""
+    )
     service_content = f"""{_SERVICE_MARKER}
 [Unit]
 Description=basaltwater web panel audit snapshot
@@ -1056,7 +1067,7 @@ Type=oneshot
 User=root
 Group={service_gid}
 UMask=0027
-ExecStart=/usr/bin/python3 {WEB_PANEL_AUDIT_SCRIPT} --output {WEB_PANEL_AUDIT_SNAPSHOT}
+{audit_env}ExecStart=/usr/bin/python3 {WEB_PANEL_AUDIT_SCRIPT} --output {WEB_PANEL_AUDIT_SNAPSHOT}
 NoNewPrivileges=true
 PrivateDevices=true
 PrivateTmp=true
@@ -1429,7 +1440,10 @@ def configure_web_panel(config: SetupConfig) -> None:
             manifest["certificate_trust"] = {"certificate": cert_path, "local_ca": local_ca}
         os.makedirs(WEB_PANEL_CONFIG_DIR, mode=0o750, exist_ok=True)
         write_json_atomic(WEB_PANEL_MANIFEST, manifest, mode=0o644, sort_keys=True)
-        _configure_audit_exporter(account.pw_gid)
+        _configure_audit_exporter(
+            account.pw_gid,
+            audit_applicable=can_manage_auditd(config.machine_type, config.system_type),
+        )
         if config.system_type == "server_proxmox":
             from common.proxmox_web_panel_steps import configure_proxmox_snapshot
 

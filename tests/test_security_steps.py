@@ -598,12 +598,11 @@ class TestConfigureAuditd(unittest.TestCase):
         self.assertFalse(security_steps._audit_rules_match(managed, active.replace("fchmodat,", "")))
         compile_mask.assert_called_with("b32", "aw")
 
-    @patch("security.security_steps.is_hardware", return_value=False)
-    @patch("security.security_steps.is_vm", return_value=True)
+    @patch("security.security_steps.can_manage_auditd", return_value=True)
     @patch("security.security_steps.os.makedirs")
     @patch("security.security_steps.run")
     def test_required_audit_coverage_fails_setup_when_activation_fails(
-        self, mock_run, _makedirs, _vm, _hardware
+        self, mock_run, _makedirs, _auditd
     ):
         config = SetupConfig(username="u", host="h", system_type="server_lite")
         with tempfile.TemporaryDirectory() as temporary:
@@ -622,12 +621,11 @@ class TestConfigureAuditd(unittest.TestCase):
                         with self.assertRaisesRegex(RuntimeError, message):
                             configure_auditd(config)
 
-    @patch("security.security_steps.is_hardware", return_value=False)
-    @patch("security.security_steps.is_vm", return_value=True)
+    @patch("security.security_steps.can_manage_auditd", return_value=True)
     @patch("security.security_steps.os.makedirs")
     @patch("security.security_steps.run")
     def test_rules_are_loaded_without_restarting_the_debian_service(
-        self, mock_run, _makedirs, _vm, _hardware
+        self, mock_run, _makedirs, _auditd
     ):
         config = SetupConfig(username="u", host="h", system_type="server_lite")
         with tempfile.TemporaryDirectory() as temporary:
@@ -682,12 +680,11 @@ class TestConfigureAuditd(unittest.TestCase):
             self.assertIn("auditctl -l", commands)
             self.assertNotIn("systemctl restart auditd", commands)
 
-    @patch("security.security_steps.is_hardware", return_value=False)
-    @patch("security.security_steps.is_vm", return_value=True)
+    @patch("security.security_steps.can_manage_auditd", return_value=True)
     @patch("security.security_steps.os.makedirs")
     @patch("security.security_steps.run")
     def test_immutable_rules_are_staged_and_operator_enable_mode_is_preserved(
-        self, mock_run, _makedirs, _vm, _hardware
+        self, mock_run, _makedirs, _auditd
     ):
         config = SetupConfig(username="u", host="h", system_type="server_lite")
         with tempfile.TemporaryDirectory() as temporary:
@@ -706,6 +703,57 @@ class TestConfigureAuditd(unittest.TestCase):
                 self.assertIn("Reboot required", output.call_args.args[0])
             self.assertNotIn("-e ", rules.read_text())
             self.assertEqual(operator.read_text(), "-e 2\n")
+
+    @patch("security.security_steps.can_manage_auditd", return_value=True)
+    @patch("security.security_steps.os.makedirs")
+    @patch("security.security_steps.run")
+    def test_reinstalls_and_verifies_ausearch_when_missing(
+        self, mock_run, _makedirs, _auditd
+    ):
+        config = SetupConfig(username="u", host="h", system_type="server_lite")
+        with tempfile.TemporaryDirectory() as temporary:
+            rules_file = os.path.join(temporary, "audit.rules")
+            checks = iter((127, 0))
+
+            def repaired(command, **_kwargs):
+                if command == "ausearch --version":
+                    return SimpleNamespace(returncode=next(checks), stdout="")
+                if command == "auditctl -s":
+                    return SimpleNamespace(returncode=0, stdout="enabled 0\npid 123\n")
+                return SimpleNamespace(returncode=0, stdout="")
+
+            mock_run.side_effect = repaired
+            with patch("security.security_steps._AUDIT_RULES_FILE", rules_file):
+                configure_auditd(config)
+            commands = [call.args[0] for call in mock_run.call_args_list]
+            self.assertIn(
+                "apt-get -o DPkg::Lock::Timeout=300 install -y -qq --reinstall auditd",
+                commands,
+            )
+
+            mock_run.reset_mock()
+            mock_run.side_effect = lambda command, **_kwargs: SimpleNamespace(
+                returncode=127 if command == "ausearch --version" else 0,
+                stdout="",
+            )
+            with patch("security.security_steps._AUDIT_RULES_FILE", rules_file):
+                with self.assertRaisesRegex(RuntimeError, "ausearch is unavailable"):
+                    configure_auditd(config)
+
+    @patch("security.security_steps.run")
+    def test_skips_profiles_that_do_not_manage_auditd(self, mock_run):
+        from lib.machine_state import machine_type_context
+
+        for system_type in ("server_proxmox", "server_github_runner"):
+            with self.subTest(system_type=system_type), machine_type_context("vm"):
+                config = SetupConfig(
+                    username="root" if system_type == "server_proxmox" else "u",
+                    host="h",
+                    system_type=system_type,
+                    **({"ci_repository": "owner/repo", "ci_allowed_users": ["octocat"]} if system_type == "server_github_runner" else {}),
+                )
+                configure_auditd(config)
+        mock_run.assert_not_called()
 
 
 class TestSecurityPackageInstallFailures(unittest.TestCase):
@@ -726,6 +774,7 @@ class TestSecurityPackageInstallFailures(unittest.TestCase):
                         patch("security.security_steps.is_container", return_value=False),
                         patch("security.security_steps.is_vm", return_value=True),
                         patch("security.security_steps.is_hardware", return_value=False),
+                        patch("security.security_steps.can_manage_auditd", return_value=True),
                         patch("security.security_steps.run", side_effect=failure) as run,
                         patch("security.security_steps.os.makedirs") as makedirs,
                         patch("security.security_steps.open") as file_open,
@@ -1256,14 +1305,18 @@ class TestConfigureMaintenanceTimers(unittest.TestCase):
             purpose="monitor",
             environment={"BASALTWATER_AUDIT_REQUIRED": "1"},
         )
-        mock_configure.reset_mock()
-        configure_security_monitor(
-            SetupConfig(username="u", host="h", system_type="server_proxmox")
-        )
-        self.assertEqual(
-            mock_configure.call_args.kwargs["environment"],
-            {"BASALTWATER_AUDIT_REQUIRED": "0"},
-        )
+        for system_type, extra in (
+            ("server_proxmox", {}),
+            ("server_github_runner", {"ci_repository": "owner/repo", "ci_allowed_users": ["octocat"]}),
+        ):
+            mock_configure.reset_mock()
+            configure_security_monitor(
+                SetupConfig(username="u", host="h", system_type=system_type, **extra)
+            )
+            self.assertEqual(
+                mock_configure.call_args.kwargs["environment"],
+                {"BASALTWATER_AUDIT_REQUIRED": "0"},
+            )
 
     @patch("security.security_steps.configure_maintenance_timer")
     @patch("security.security_steps.can_modify_kernel", return_value=True)

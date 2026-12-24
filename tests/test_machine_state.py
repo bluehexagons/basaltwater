@@ -122,6 +122,24 @@ class TestMachineStateHelpers(unittest.TestCase):
         with self._patch_machine_type('hardware'):
             self.assertFalse(ms.can_manage_firewall('unprivileged'))
 
+    def test_auditd_applicability_respects_profile_and_saved_state(self):
+        with patch.object(ms, 'load_machine_state', return_value={
+            'machine_type': 'hardware', 'system_type': 'server_proxmox', 'username': 'root',
+        }):
+            self.assertFalse(ms.can_manage_auditd())
+        with patch.object(ms, 'load_machine_state', return_value={
+            'machine_type': 'vm', 'system_type': 'server_github_runner', 'username': 'runner',
+        }):
+            self.assertFalse(ms.can_manage_auditd())
+        with patch.object(ms, 'load_machine_state', return_value={
+            'machine_type': 'vm', 'system_type': 'server_lite', 'username': 'admin',
+        }):
+            self.assertTrue(ms.can_manage_auditd())
+        self.assertFalse(ms.can_manage_auditd('vm', 'server_proxmox'))
+        self.assertFalse(ms.can_manage_auditd('vm', 'server_github_runner'))
+        self.assertTrue(ms.can_manage_auditd('vm', 'server_lite'))
+        self.assertFalse(ms.can_manage_auditd('privileged', 'server_lite'))
+
     def test_machine_type_context_overrides_and_restores_saved_state(self):
         with self._patch_machine_type('hardware'):
             self.assertTrue(ms.is_hardware())
