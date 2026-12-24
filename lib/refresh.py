@@ -39,6 +39,7 @@ from lib.validation import validate_channel, validate_filesystem_path
 
 
 SOURCE_ACTIVATION_MARKER_FILENAME = ".basaltwater-source-refresh-operation.json"
+_BUILD_TARGET_DIR = "/etc/basaltwater/build-target"
 _SNAPSHOT_SOURCE_NAMES = {
     "basaltwater.py", "remote_setup.py", "pyproject.toml", "lib", "plugins", "game", "desktop",
     "web", "smb", "security", "sync", "common", "deploy", INSTALLATION_METADATA_FILENAME,
@@ -279,12 +280,29 @@ def _apply_refresh(
     config: SetupConfig, arguments: list[str], *, expected_revision: str,
 ) -> int:
     """Hold the setup lock across source activation and target reconciliation."""
-    from lib.builds.coordinator import LOCK, maintenance, reject_active_legacy_worker
+    from lib.agent.probe import run_probe as _preload_probe  # noqa: F401
+    from lib.builds.coordinator import (
+        LOCK, maintenance, reject_active_legacy_worker, relocated_worker_upgrade,
+    )
+    from lib.builds.target_maintenance import target_lease
+    from lib.github_runner_config import PROFILE as GITHUB_RUNNER_PROFILE
+    from web.github_runner_steps import reject_active_legacy_runner
+    from web.webhook_build_steps import reject_legacy_build_services
 
+    upgrade_github_runner = bool(
+        config.system_type == GITHUB_RUNNER_PROFILE
+        or config.enable_github_runner
+        or config.disable_github_runner
+    )
+    upgrade_build_host = bool(config.is_build_server or config.disable_build_host)
     with maintenance_lock(build_slot=False) as acquired:
         if not acquired:
             raise RuntimeError("Setup or maintenance is already running; refresh has made no changes")
-        reject_active_legacy_worker()
+        reject_legacy_build_services()
+        if not upgrade_github_runner:
+            reject_active_legacy_runner()
+        if not upgrade_build_host:
+            reject_active_legacy_worker()
         _assert_no_source_activation(repository)
         setup_marker = _setup_operation_marker()
         _protected_operation_record(setup_marker)
@@ -293,18 +311,26 @@ def _apply_refresh(
         # slow staging, so setup cannot start after our marker check.
         # Keep intake drained across the process handoff, but release the
         # coordinator flock so the fresh runner can claim maintenance itself.
-        with (maintenance(release_drain=False) if os.path.lexists(LOCK) else nullcontext()), \
-                OperationStateStore(setup_marker).ownership():
+        with OperationStateStore(setup_marker).ownership():
             if saved_setup_revision() != expected_revision:
                 raise ValueError("Saved setup changed before refresh; rerun refresh to use the current configuration")
             _assert_setup_operation_ready(config)
-            info = (
-                _upgrade_snapshot(repository, channel)
-                if info.get("installation_type") == "setup-snapshot" else upgrade_channel(repository)
-            )
-            # Reconcile only owned source, preserving retained private data.
-            _normalize_downloaded_source(repository, runtime_only=True)
-            write_refresh_source_metadata(repository)
+            if upgrade_github_runner:
+                reject_active_legacy_runner(stop_idle=True)
+            if upgrade_build_host:
+                reject_active_legacy_worker(stop_idle=True)
+            builder = os.path.lexists(LOCK)
+            enrolled = os.path.lexists(_BUILD_TARGET_DIR)
+            with (maintenance(release_drain=False) if builder else nullcontext()), \
+                    (target_lease(installer=True) if enrolled else nullcontext()), \
+                    (relocated_worker_upgrade() if builder else nullcontext()):
+                info = (
+                    _upgrade_snapshot(repository, channel)
+                    if info.get("installation_type") == "setup-snapshot" else upgrade_channel(repository)
+                )
+                # Reconcile only owned source, preserving retained private data.
+                _normalize_downloaded_source(repository, runtime_only=True)
+                write_refresh_source_metadata(repository)
         print(f"Basaltwater is at {str(info['commit'])[:12]} on {info['channel']}", flush=True)
         print(f"Repeating saved local {config.system_type} setup for {config.username}", flush=True)
         # Release marker ownership before the fresh runner claims setup. A

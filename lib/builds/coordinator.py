@@ -25,30 +25,43 @@ INTERRUPTED_LEASE = b"Build lease interrupted; inspect processes before clearing
 _LEASE_RECOVERY_PREFIX = b"basaltwater-lease-recovery:"
 _DRAIN_LIMIT = 128
 _MAINTENANCE = ContextVar("basaltwater_build_maintenance", default=False)
+_COORDINATOR_MODULES = frozenset({"lib.builds.coordinator", "lib.build_coordinator"})
+_LEGACY_JOB_MODULES = frozenset({"lib.builds.jobs", "lib.build_jobs"})
+_LEGACY_WORKER_MODULES = frozenset({"lib.builds.worker", "lib.build_worker"})
+_BUILD_HOST_SERVICE = "basaltwater-build-host.service"
+_BUILD_HOST_UNIT = "etc/systemd/system/" + _BUILD_HOST_SERVICE
+_BUILD_HOST_CONFIG = "etc/basaltwater/build-host/config.json"
+_BUILD_HOST_ENTRYPOINT = "opt/basaltwater/common/service_tools/build_host.py"
+_BUILD_HOST_EXEC_START = "ExecStart=/usr/bin/python3 -I /opt/basaltwater/common/service_tools/build_host.py --worker"
+_RELOCATED_BUILD_SERVICES = (
+    _BUILD_HOST_SERVICE,
+    "basaltwater-build-webhook-admission.service",
+    "basaltwater-build-webhooks.service",
+)
+_STOPPED_STATES = frozenset({"inactive", "failed"})
+_LEGACY_GUIDE = "see docs/services/build-operations.md"
 
 
 class CoordinatorBusy(RuntimeError):
     """Capacity is held or explicitly drained; queued work must remain queued."""
 
 
-def reject_active_legacy_worker(root: Path = Path("/")) -> None:
-    """Refuse source replacement while an uncoordinated worker can build.
-
-    A coordinator installed by another producer does not upgrade the worker.
-    Inspect installed code without importing it, and fail closed on uncertain
-    systemd observations. Administrators must finish jobs and stop old intake.
-    """
-    unit = root / "etc/systemd/system/basaltwater-build-host.service"
-    enrollment = root / "etc/basaltwater/build-host"
-    if not (os.path.lexists(unit) or os.path.lexists(enrollment)):
-        return
-    coordinated = False
+def _installed_worker_coordinator_module(root: Path) -> str | None:
+    """Return the coordinator module imported by the installed worker, if coordinated."""
     try:
-        tree = ast.parse((root / "opt/basaltwater/common/service_tools/build_host.py").read_text(encoding="utf-8"))
+        tree = ast.parse((root / _BUILD_HOST_ENTRYPOINT).read_text(encoding="utf-8"))
         worker = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "run_worker")
-        imports_slot = any(isinstance(node, ast.ImportFrom) and node.module == "lib.builds.coordinator"
-                           and any(alias.name == "host_slot" and alias.asname is None for alias in node.names)
-                           for node in ast.walk(worker))
+        imported = next(
+            (
+                node.module
+                for node in ast.walk(worker)
+                if isinstance(node, ast.ImportFrom) and node.module in _COORDINATOR_MODULES
+                and any(alias.name == "host_slot" and alias.asname is None for alias in node.names)
+            ),
+            None,
+        )
+        if imported is None:
+            return None
         leased_execution = any(
             isinstance(node, ast.With)
             and any(isinstance(item.context_expr, ast.Call)
@@ -58,24 +71,325 @@ def reject_active_legacy_worker(root: Path = Path("/")) -> None:
                     and call.func.id == "run_next" for call in ast.walk(node))
             for node in ast.walk(worker)
         )
-        coordinated = imports_slot and leased_execution and os.path.lexists(root / LOCK.lstrip("/"))
+        if leased_execution and os.path.lexists(root / LOCK.lstrip("/")):
+            return imported
     except (OSError, UnicodeError, SyntaxError, StopIteration):
         pass
-    if coordinated:
-        return
+    return None
+
+
+def _installed_worker_uses_job_store(root: Path) -> bool:
+    """Verify the installed worker delegates job claims through BuildJobStore/run_next."""
     try:
-        result = run(["systemctl", "show", "basaltwater-build-host.service",
-                      "--property=LoadState,ActiveState", "--no-pager"],
-                     check=False, capture_output=True, text=True, timeout=30)
+        tree = ast.parse((root / _BUILD_HOST_ENTRYPOINT).read_text(encoding="utf-8"))
+        worker = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "run_worker")
+        imports_store = any(
+            isinstance(node, ast.ImportFrom) and node.module in _LEGACY_JOB_MODULES
+            and any(alias.name == "BuildJobStore" and alias.asname is None for alias in node.names)
+            for node in ast.walk(worker)
+        )
+        imports_run = any(
+            isinstance(node, ast.ImportFrom) and node.module in _LEGACY_WORKER_MODULES
+            and any(alias.name == "run_next" and alias.asname is None for alias in node.names)
+            for node in ast.walk(worker)
+        )
+        calls_run = any(
+            isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.func.id == "run_next"
+            for call in ast.walk(worker)
+        )
+        return imports_store and imports_run and calls_run
+    except (OSError, UnicodeError, SyntaxError, StopIteration):
+        return False
+
+
+def _service_systemd_state(
+    service: str,
+    *,
+    detailed: bool = False,
+    query_error: str,
+    invalid_error: str,
+) -> dict[str, str]:
+    properties = (
+        "LoadState,ActiveState,SubState,MainPID,FragmentPath,DropInPaths,NeedDaemonReload,KillMode"
+        if detailed else "LoadState,ActiveState"
+    )
+    try:
+        result = run(
+            ["systemctl", "show", service, "--property=" + properties, "--no-pager"],
+            check=False, capture_output=True, text=True, timeout=30,
+        )
     except (OSError, subprocess.SubprocessError) as exc:
-        raise RuntimeError("Cannot confirm legacy managed build-host worker is stopped; source unchanged") from exc
-    properties = dict(line.split("=", 1) for line in (result.stdout or "").splitlines() if "=" in line)
-    if (result.returncode != 0 or properties.get("LoadState") not in {"loaded", "not-found"}
-            or properties.get("ActiveState") not in {"inactive", "failed"}):
+        raise RuntimeError(query_error) from exc
+    state = dict(line.split("=", 1) for line in (result.stdout or "").splitlines() if "=" in line)
+    if (result.returncode != 0 or state.get("LoadState") not in {"loaded", "not-found"}
+            or not state.get("ActiveState")):
+        raise RuntimeError(invalid_error)
+    return state
+
+
+def _legacy_worker_state(*, detailed: bool = False) -> dict[str, str]:
+    return _service_systemd_state(
+        _BUILD_HOST_SERVICE,
+        detailed=detailed,
+        query_error="Cannot confirm legacy managed build-host worker is stopped; source unchanged",
+        invalid_error=(
+            "Finish builds and stop the legacy managed build-host worker before upgrading; "
+            f"worker activity is active or uncertain; {_LEGACY_GUIDE}"
+        ),
+    )
+
+
+def _legacy_state_root(root: Path) -> Path:
+    """Read the verified legacy build-host state root without executing installed code."""
+    from lib.builds.host_policy import MAX_POLICY_BYTES
+    from lib.builds.inputs import _private_root
+    from lib.builds.protocol import decode_document
+    from lib.validation import validate_filesystem_path
+
+    config_path = root / _BUILD_HOST_CONFIG
+    maximum = MAX_POLICY_BYTES + 65536
+    try:
+        with _private_root(str(config_path.parent)) as parent_fd:
+            descriptor = os.open(config_path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent_fd)
+            try:
+                before = os.fstat(descriptor)
+                if (not stat.S_ISREG(before.st_mode) or before.st_uid != os.geteuid() or before.st_nlink != 1
+                        or stat.S_IMODE(before.st_mode) != 0o600 or before.st_size > maximum):
+                    raise ValueError("Legacy build-host configuration is unsafe")
+                with os.fdopen(os.dup(descriptor), "rb") as stream:
+                    raw = stream.read(maximum + 1)
+                after = os.fstat(descriptor)
+                identity = lambda info: (info.st_dev, info.st_ino, info.st_size,
+                                         info.st_mtime_ns, info.st_ctime_ns)
+                if len(raw) != before.st_size or identity(before) != identity(after):
+                    raise ValueError("Legacy build-host configuration changed while reading")
+            finally:
+                os.close(descriptor)
+        data = decode_document(raw, maximum=maximum)
+        if not isinstance(data, dict) or not isinstance(data.get("roots"), dict):
+            raise ValueError("Legacy build-host configuration lacks roots")
+        state_path = data["roots"].get("state")
+        if not isinstance(state_path, str):
+            raise ValueError("Legacy build-host state root is missing")
+        validate_filesystem_path(state_path, must_exist=False)
+        if (not os.path.isabs(state_path) or os.path.normpath(state_path) != state_path or state_path == "/"
+                or any(char.isspace() or char in "%:" for char in state_path)):
+            raise ValueError("Legacy build-host state root is invalid")
+        return Path(state_path) if root == Path("/") else root / state_path.lstrip("/")
+    except (OSError, ValueError) as exc:
+        raise RuntimeError(
+            "Cannot verify the legacy managed build-host worker configuration for automatic upgrade; "
+            f"finish builds and stop it manually; {_LEGACY_GUIDE}"
+        ) from exc
+
+
+def _verify_legacy_worker_unit(state: dict[str, str], unit: Path, root: Path) -> None:
+    from lib.unit_transaction import snapshot_unit_file
+
+    try:
+        snapshot = snapshot_unit_file(str(unit))
+    except (OSError, ValueError) as exc:
+        raise RuntimeError(
+            "Cannot verify the legacy managed build-host worker unit for automatic upgrade; "
+            f"finish builds and stop it manually; {_LEGACY_GUIDE}"
+        ) from exc
+    if (snapshot is None or snapshot["uid"] != os.geteuid() or snapshot["mode"] & 0o022
+            or _BUILD_HOST_EXEC_START not in snapshot["content"].splitlines()
+            or state.get("LoadState") != "loaded"
+            or state.get("FragmentPath") != str(unit)
+            or state.get("NeedDaemonReload") != "no"
+            or state.get("DropInPaths") != ""
+            or state.get("KillMode") != "control-group"
+            or not _installed_worker_uses_job_store(root)):
+        raise RuntimeError(
+            "Cannot verify the legacy managed build-host worker unit for automatic upgrade; "
+            f"finish builds and stop it manually; {_LEGACY_GUIDE}"
+        )
+
+
+def _stop_idle_legacy_worker(root: Path) -> None:
+    """Wait for active legacy jobs, verify no running claim, then stop the worker."""
+    from lib.builds.inputs import _private_root
+    from lib.builds.jobs import BuildJobStore
+
+    if root == Path("/") and os.geteuid() != 0:
+        raise PermissionError("Legacy build-host upgrade requires root")
+    unit = root / _BUILD_HOST_UNIT
+    state = _legacy_worker_state(detailed=True)
+    if state["ActiveState"] in _STOPPED_STATES:
+        return
+    _verify_legacy_worker_unit(state, unit, root)
+    state_dir = _legacy_state_root(root)
+    try:
+        store = BuildJobStore(str(state_dir / "jobs.json"))
+    except (OSError, ValueError) as exc:
+        raise RuntimeError(
+            "Cannot open the legacy managed build-host state directory for automatic upgrade; "
+            f"finish builds and stop it manually; {_LEGACY_GUIDE}"
+        ) from exc
+
+    deadline = time.monotonic() + WAIT_SECONDS
+    waiting = False
+    while True:
+        if state["ActiveState"] == "active" and state.get("SubState") == "running":
+            try:
+                with _private_root(str(state_dir)) as parent_fd:
+                    try:
+                        worker_lock = os.open(
+                            store.worker_lock_name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+                            dir_fd=parent_fd,
+                        )
+                    except FileNotFoundError:
+                        worker_lock = -1
+                    if worker_lock >= 0:
+                        try:
+                            opened = os.fstat(worker_lock)
+                            named = os.stat(store.worker_lock_name, dir_fd=parent_fd, follow_symlinks=False)
+                            if (not stat.S_ISREG(opened.st_mode) or opened.st_uid != os.geteuid()
+                                    or opened.st_nlink != 1 or stat.S_IMODE(opened.st_mode) != 0o600
+                                    or (opened.st_dev, opened.st_ino) != (named.st_dev, named.st_ino)):
+                                raise ValueError("Unsafe legacy build-host worker lock")
+                            try:
+                                fcntl.flock(worker_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                            except BlockingIOError:
+                                pass
+                            else:
+                                try:
+                                    current = os.stat(store.worker_lock_name, dir_fd=parent_fd, follow_symlinks=False)
+                                    if (opened.st_dev, opened.st_ino) != (current.st_dev, current.st_ino):
+                                        raise ValueError("Legacy build-host worker lock changed")
+                                    try:
+                                        ledger, _size = store.capacity_snapshot()
+                                    except (FileNotFoundError, RuntimeError):
+                                        ledger = None
+                                    if ledger is not None:
+                                        if any(job["state"] == "running" for job in ledger["jobs"].values()):
+                                            raise RuntimeError(
+                                                "Legacy managed build-host worker has a retained running build claim; "
+                                                f"inspect the builder job ledger before upgrading; {_LEGACY_GUIDE}"
+                                            )
+                                        print("  Stopping idle legacy managed build-host worker", flush=True)
+                                        run(["systemctl", "stop", _BUILD_HOST_SERVICE], timeout=120)
+                                        after = _legacy_worker_state(detailed=True)
+                                        if (after["ActiveState"] not in _STOPPED_STATES
+                                                or after.get("MainPID") not in {"0", ""}):
+                                            raise RuntimeError(
+                                                "Could not confirm legacy managed build-host worker stopped; "
+                                                f"source unchanged; {_LEGACY_GUIDE}"
+                                            )
+                                        return
+                                finally:
+                                    fcntl.flock(worker_lock, fcntl.LOCK_UN)
+                        finally:
+                            os.close(worker_lock)
+            except (OSError, ValueError) as exc:
+                raise RuntimeError(
+                    "Cannot verify the legacy managed build-host worker state for automatic upgrade; "
+                    f"finish builds and stop it manually; {_LEGACY_GUIDE}"
+                ) from exc
+        if time.monotonic() >= deadline:
+            raise RuntimeError(
+                f"Legacy managed build-host worker is still busy after {WAIT_SECONDS} seconds; "
+                f"finish builds and retry setup; {_LEGACY_GUIDE}"
+            )
+        if not waiting:
+            print(
+                f"  Waiting up to {WAIT_SECONDS} seconds for legacy managed build-host builds to finish",
+                flush=True,
+            )
+            waiting = True
+        time.sleep(1)
+        state = _legacy_worker_state(detailed=True)
+        if state["ActiveState"] in _STOPPED_STATES:
+            return
+        _verify_legacy_worker_unit(state, unit, root)
+
+
+def reject_active_legacy_worker(root: Path = Path("/"), *, stop_idle: bool = False) -> None:
+    """Refuse source replacement while an uncoordinated worker can build.
+
+    A coordinator installed by another producer does not upgrade the worker.
+    Inspect installed code without importing it, and fail closed on uncertain
+    systemd observations. When ``stop_idle`` is requested by builder setup,
+    wait for active legacy jobs and stop a verified idle worker under its lock.
+    """
+    unit = root / _BUILD_HOST_UNIT
+    enrollment = root / "etc/basaltwater/build-host"
+    if not (os.path.lexists(unit) or os.path.lexists(enrollment)):
+        return
+    if _installed_worker_coordinator_module(root) is not None:
+        return
+    if stop_idle:
+        _stop_idle_legacy_worker(root)
+        return
+    state = _legacy_worker_state(detailed=False)
+    if state["ActiveState"] not in _STOPPED_STATES:
         raise RuntimeError(
             "Finish builds and stop the legacy managed build-host worker before upgrading; "
-            "worker activity is active or uncertain; see docs/services/build-operations.md"
+            f"worker activity is active or uncertain; {_LEGACY_GUIDE}"
         )
+
+
+@contextmanager
+def relocated_worker_upgrade(root: Path = Path("/")):
+    """Restart idle pre-refactor build services across runtime replacement.
+
+    Call only while ``maintenance(release_drain=False)`` already holds shared
+    capacity and drain. Stopping active services that imported ``lib.build_*``
+    before replacing ``/opt/basaltwater`` prevents later lazy imports from
+    failing against the ``lib.builds.*`` package layout.
+    """
+    if _installed_worker_coordinator_module(root) != "lib.build_coordinator":
+        yield
+        return
+    services = [name for name in _RELOCATED_BUILD_SERVICES if os.path.lexists(root / "etc/systemd/system" / name)]
+    if not services:
+        yield
+        return
+    active: list[str] = []
+    for service in services:
+        state = _service_systemd_state(
+            service,
+            detailed=True,
+            query_error=f"Cannot confirm {service} state before runtime upgrade; source unchanged",
+            invalid_error=f"Cannot confirm {service} state before runtime upgrade; source unchanged",
+        )
+        if state["ActiveState"] in _STOPPED_STATES:
+            continue
+        if state["ActiveState"] not in {"active", "activating"}:
+            raise RuntimeError(
+                f"Cannot stop {service} in state {state['ActiveState']} before runtime upgrade; source unchanged"
+            )
+        active.append(service)
+    if not active:
+        yield
+        return
+    print("  Stopping idle build services for runtime upgrade: " + ", ".join(active), flush=True)
+    run(["systemctl", "stop", *active], timeout=120)
+    for service in active:
+        after = _service_systemd_state(
+            service,
+            detailed=True,
+            query_error=f"Could not confirm {service} stopped before runtime upgrade; source unchanged",
+            invalid_error=f"Could not confirm {service} stopped before runtime upgrade; source unchanged",
+        )
+        if after["ActiveState"] not in _STOPPED_STATES or after.get("MainPID") not in {"0", ""}:
+            raise RuntimeError(f"Could not confirm {service} stopped before runtime upgrade; source unchanged")
+    try:
+        yield
+    except BaseException:
+        # If activation rolled back (or failed after replacement while the tree
+        # is still intact), restore stopped services under the retained drain so
+        # a retried non-builder setup does not leave them silently inactive.
+        if (root / _BUILD_HOST_ENTRYPOINT).is_file():
+            try:
+                run(["systemctl", "start", *active], check=False, timeout=120)
+            except (OSError, subprocess.SubprocessError):
+                pass
+        raise
+    # Drain remains active across the handoff into remote_setup; start the
+    # upgraded services so even a non-builder setup leaves them on lib.builds.
+    run(["systemctl", "start", *active], timeout=120)
 
 
 def _directory():

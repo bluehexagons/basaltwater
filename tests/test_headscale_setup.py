@@ -155,6 +155,56 @@ class SetupTests(unittest.TestCase):
             self.assertEqual(0, remote_setup._run_main())
         prepare.assert_called_once_with(preparation)
 
+    def test_client_preparation_forwards_legacy_builder_and_runner_upgrade_flags(self):
+        self.config.is_build_server = True
+        self.config.enable_github_runner = True
+        self.config.ci_repository = "owner/repo"
+        self.config.ci_allowed_users = ["alice"]
+        observed = []
+
+        def capture_prepare(config, **kwargs):
+            observed.append(kwargs)
+            return 0
+
+        self.assertEqual(0, self.run_flow(prepare=capture_prepare))
+        self.assertEqual(observed, [{
+            "client_preparation": True,
+            "upgrade_github_runner": True,
+            "upgrade_build_host": True,
+        }])
+
+    def test_early_remote_setup_modes_release_coordinator_drain_when_present(self):
+        import remote_setup
+
+        with tempfile.TemporaryDirectory() as directory:
+            lock = Path(directory, "slot.lock")
+            lock.touch()
+            for argv, custom_steps, target_patch in (
+                (["remote_setup.py", "--system-type", "server_lite", "--username", "agent",
+                  "--prepare-tailscale-client"], None, "plugins.headscale.prepare_tailscale_client"),
+                (["remote_setup.py", "--steps", "bootstrap_build_target", "--username", "agent"],
+                 "bootstrap_build_target", "common.build_target_bootstrap.bootstrap_build_target"),
+            ):
+                events = []
+
+                @contextmanager
+                def fake_maintenance():
+                    events.append("maintenance-enter")
+                    yield
+                    events.append("maintenance-exit")
+
+                cfg = SetupConfig(host="localhost", username="agent", system_type="server_lite",
+                                  machine_type="vm", custom_steps=custom_steps)
+                with self.subTest(argv=argv), \
+                        patch.object(sys, "argv", argv), \
+                        patch("lib.cachyos.is_cachyos", return_value=False), \
+                        patch("lib.builds.coordinator.LOCK", str(lock)), \
+                        patch("lib.builds.coordinator.maintenance", side_effect=fake_maintenance), \
+                        patch.object(remote_setup, "config_from_remote_args", return_value=cfg), \
+                        patch(target_patch, side_effect=lambda _c: events.append("action")):
+                    self.assertEqual(0, remote_setup._run_main())
+                self.assertEqual(events, ["maintenance-enter", "action", "maintenance-exit"])
+
     def test_preparation_preserves_active_firewall_when_client_verification_fails(self):
         from plugins.headscale import prepare_tailscale_client
 

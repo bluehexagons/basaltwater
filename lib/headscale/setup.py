@@ -123,6 +123,8 @@ def run_setup(config: SetupConfig, *, apply_setup: Callable[..., int],
     with strict_ssh_transport(target.host, identity_file=target.identity_file,
                               known_hosts_path=target.known_hosts_file, port=target.port):
         if config.tailscale and config.tailscale_tags:
+            from lib.github_runner_config import PROFILE as GITHUB_RUNNER_PROFILE
+
             preparation = SetupConfig(
                 host=config.host, username=config.username, system_type=config.system_type,
                 machine_type=config.machine_type, ssh_key=config.ssh_key,
@@ -130,7 +132,13 @@ def run_setup(config: SetupConfig, *, apply_setup: Callable[..., int],
                 access_sources=config.access_sources, ssh_access_sources=config.ssh_access_sources,
                 lan_access=config.lan_access,
             )
-            result = apply_setup(preparation, client_preparation=True)
+            preparation_options: dict[str, bool] = {"client_preparation": True}
+            if (config.system_type == GITHUB_RUNNER_PROFILE
+                    or config.enable_github_runner or config.disable_github_runner):
+                preparation_options["upgrade_github_runner"] = True
+            if config.is_build_server or config.disable_build_host:
+                preparation_options["upgrade_build_host"] = True
+            result = apply_setup(preparation, **preparation_options)
             if result:
                 return result
             enroll_machine(config.tailscale_server_id, target, config.tailscale_tags, workspace=workspace)

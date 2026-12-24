@@ -12,7 +12,7 @@ import socket
 import sys
 import time
 from collections.abc import Iterator
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -598,20 +598,24 @@ def _run_setup_args(argv: list[str]) -> int:
         return 1
 
     if getattr(args, "prepare_tailscale_client", False):
+        from lib.builds.coordinator import LOCK, maintenance
         from plugins.headscale import prepare_tailscale_client
 
         if expected_json is not None or config.custom_steps:
             raise ValueError("Client preparation cannot apply an artifact profile or custom steps")
-        with machine_type_context(config.machine_type):
+        with (maintenance() if not args.dry_run and os.path.lexists(LOCK) else nullcontext()), \
+                machine_type_context(config.machine_type):
             prepare_tailscale_client(config)
         return 0
 
     if config.custom_steps == "bootstrap_build_target":
         from common.build_target_bootstrap import bootstrap_build_target
+        from lib.builds.coordinator import LOCK, maintenance
 
         if expected_json is not None:
             raise ValueError("Target bootstrap cannot replay expected artifact releases")
-        with machine_type_context(config.machine_type):
+        with (maintenance() if not args.dry_run and os.path.lexists(LOCK) else nullcontext()), \
+                machine_type_context(config.machine_type):
             bootstrap_build_target(config)
         return 0
 

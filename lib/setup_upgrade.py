@@ -119,7 +119,8 @@ def repair_syncthing_state_access(root: Path) -> None:
 
 
 def prepare_target_runtime(source: str, username: str, *, bootstrap_build_target: bool = False,
-                           upgrade_github_runner: bool = False) -> None:
+                           upgrade_github_runner: bool = False,
+                           upgrade_build_host: bool = False) -> None:
     """Activate current runtime; leave retired installations untouched."""
     from lib import setup_common
 
@@ -128,14 +129,17 @@ def prepare_target_runtime(source: str, username: str, *, bootstrap_build_target
         raise ValueError("Invalid setup username")
     runtime = Path(setup_common.REMOTE_INSTALL_DIR)
     root = runtime.parent.parent
-    from lib.builds.coordinator import DIRECTORY, maintenance, reject_active_legacy_worker
+    from lib.builds.coordinator import (
+        DIRECTORY, maintenance, reject_active_legacy_worker, relocated_worker_upgrade,
+    )
     from web.github_runner_steps import reject_active_legacy_runner
     from web.webhook_build_steps import reject_legacy_build_services
 
     reject_legacy_build_services()
     if not upgrade_github_runner:
         reject_active_legacy_runner()
-    reject_active_legacy_worker(root)
+    if not upgrade_build_host:
+        reject_active_legacy_worker(root)
     _check_unit_operation_markers(root)
     _check_journal(root)
     for parent in ("opt", "var/lib"):
@@ -162,11 +166,14 @@ def prepare_target_runtime(source: str, username: str, *, bootstrap_build_target
         enrolled = os.path.lexists(root / "etc/basaltwater/build-target")
         if upgrade_github_runner:
             reject_active_legacy_runner(stop_idle=True)
+        if upgrade_build_host:
+            reject_active_legacy_worker(root, stop_idle=True)
         # Keep intake drained across the process boundary into remote_setup.
         # A failed or interrupted activation retains the drain for inspection.
         builder = os.path.lexists(root / DIRECTORY.lstrip("/"))
         with (maintenance(release_drain=False) if builder else nullcontext()), \
-             (target_lease(installer=True) if enrolled else nullcontext()):
+             (target_lease(installer=True) if enrolled else nullcontext()), \
+             (relocated_worker_upgrade(root) if builder else nullcontext()):
             setup_common._activate_local_runtime(source)
             repair_syncthing_state_access(root)
 
@@ -176,6 +183,7 @@ def main() -> int:
     parser.add_argument("--username", required=True)
     parser.add_argument("--bootstrap-build-target", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--upgrade-github-runner", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--upgrade-build-host", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     try:
         if os.geteuid() != 0:
@@ -184,6 +192,7 @@ def main() -> int:
             str(Path(__file__).resolve().parents[1]), args.username,
             bootstrap_build_target=args.bootstrap_build_target,
             upgrade_github_runner=args.upgrade_github_runner,
+            upgrade_build_host=args.upgrade_build_host,
         )
         return 0
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:

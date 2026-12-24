@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import ExitStack, nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import replace
 import io
 import errno
@@ -55,8 +55,13 @@ class DebianRefreshTests(unittest.TestCase):
         self.run = stack.enter_context(patch.object(refresh, "run", return_value=subprocess.CompletedProcess([], 0)))
         self.receipt = stack.enter_context(patch.object(refresh, "write_refresh_source_metadata"))
         from lib.builds.coordinator import reject_active_legacy_worker
-        self.worker_guard = stack.enter_context(patch("lib.builds.coordinator.reject_active_legacy_worker",
-                                                      side_effect=lambda: reject_active_legacy_worker(self.root)))
+        self.worker_guard = stack.enter_context(patch(
+            "lib.builds.coordinator.reject_active_legacy_worker",
+            side_effect=lambda **kwargs: reject_active_legacy_worker(self.root, **kwargs),
+        ))
+        self.legacy_build_guard = stack.enter_context(patch("web.webhook_build_steps.reject_legacy_build_services"))
+        self.runner_guard = stack.enter_context(patch("web.github_runner_steps.reject_active_legacy_runner"))
+        stack.enter_context(patch.object(refresh, "_BUILD_TARGET_DIR", str(self.root / "etc/basaltwater/build-target")))
 
     def invoke(self, *, dry_run=False):
         return refresh.run_refresh_command(argparse.Namespace(dry_run=dry_run))
@@ -72,6 +77,77 @@ class DebianRefreshTests(unittest.TestCase):
         self.upgrade.assert_not_called()
         self.receipt.assert_not_called()
         self.run.assert_not_called()
+
+    def test_builder_refresh_quiesces_idle_legacy_worker_under_setup_ownership(self):
+        from tests.test_build_host_setup import enrollment
+
+        self.config.is_build_server = True
+        self.config.build_host_enrollment = enrollment()
+        events = []
+
+        def observe(**kwargs):
+            self.assertEqual(kwargs, {"stop_idle": True})
+            competitor = OperationStateStore(str(self.setup_marker))
+            self.addCleanup(competitor.close)
+            with self.assertRaisesRegex(ValueError, "another process"):
+                competitor.begin("target_setup", "server_lite", "applying")
+            events.append("quiesced")
+
+        self.worker_guard.side_effect = observe
+        self.upgrade.side_effect = lambda repo: events.append("upgrade") or {
+            "commit": "abcdef", "channel": "dev", "updated": True,
+        }
+        self.assertEqual(self.invoke(), 0)
+        self.assertEqual(events, ["quiesced", "upgrade"])
+
+        # An unfinished setup marker blocks before quiescing any legacy worker.
+        events.clear()
+        store = OperationStateStore(str(self.setup_marker))
+        store.begin("target_setup", "server_lite", "applying")
+        store.close()
+        self.assertEqual(self.invoke(), 1)
+        self.assertEqual(events, [])
+
+    def test_refresh_enforces_retired_builds_legacy_runner_and_target_lease(self):
+        self.legacy_build_guard.side_effect = ValueError("Retired build services")
+        self.assertEqual(self.invoke(), 1)
+        self.upgrade.assert_not_called()
+        self.legacy_build_guard.side_effect = None
+
+        self.config.enable_github_runner = True
+        self.config.ci_repository = "owner/repo"
+        self.config.ci_allowed_users = ["alice"]
+        target_dir = self.root / "etc/basaltwater/build-target"
+        target_dir.mkdir(parents=True)
+        events = []
+
+        def stop_runner(**kwargs):
+            self.assertEqual(kwargs, {"stop_idle": True})
+            events.append("quiesce-runner")
+
+        @contextmanager
+        def hold_lease(**kwargs):
+            self.assertEqual(kwargs, {"installer": True})
+            events.append("lease-enter")
+            try:
+                yield
+            finally:
+                events.append("lease-exit")
+
+        self.runner_guard.side_effect = stop_runner
+        self.upgrade.side_effect = lambda repo: events.append("upgrade") or {
+            "commit": "abcdef", "channel": "dev", "updated": True,
+        }
+        with patch("lib.builds.target_maintenance.target_lease", side_effect=hold_lease):
+            self.assertEqual(self.invoke(), 0)
+        self.assertEqual(events, ["quiesce-runner", "lease-enter", "upgrade", "lease-exit"])
+
+    def test_agent_probe_compat_alias_forwards_to_lib_agent_probe(self):
+        import lib.agent.probe as current_probe
+        import lib.agent_probe as compat_probe
+
+        self.assertIs(compat_probe.run_probe, current_probe.run_probe)
+        self.assertIs(compat_probe.ProbeResult, current_probe.ProbeResult)
 
     def test_upgrade_precedes_fresh_target_setup_and_private_arguments_are_removed(self):
         events = []

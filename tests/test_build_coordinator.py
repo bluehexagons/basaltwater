@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 from contextlib import nullcontext
+import fcntl
+import io
+import json
 import os
 from pathlib import Path
 import tempfile
@@ -318,3 +321,200 @@ class LegacyWorkerGuardTests(unittest.TestCase):
         self.query.reset_mock()
         coordinator.reject_active_legacy_worker(self.root)
         self.query.assert_not_called()
+
+    def test_pre_package_move_coordinated_worker_bypasses_legacy_refusal(self):
+        installed = self.root / "opt/basaltwater/common/service_tools/build_host.py"
+        installed.parent.mkdir(parents=True)
+        pre_move = (Path(__file__).parents[1] / "common/service_tools/build_host.py").read_text().replace(
+            "lib.builds.coordinator", "lib.build_coordinator",
+        )
+        installed.write_text(pre_move)
+        self.query.return_value = subprocess.CompletedProcess([], 0, "LoadState=loaded\nActiveState=active\n", "")
+        with self.assertRaisesRegex(RuntimeError, "legacy managed build-host"):
+            coordinator.reject_active_legacy_worker(self.root)
+        lock = self.root / coordinator.LOCK.lstrip("/")
+        lock.parent.mkdir(parents=True)
+        lock.touch()
+        self.query.reset_mock()
+        coordinator.reject_active_legacy_worker(self.root)
+        self.query.assert_not_called()
+
+    def test_relocated_worker_upgrade_restarts_only_active_pre_move_services(self):
+        installed = self.root / "opt/basaltwater/common/service_tools/build_host.py"
+        installed.parent.mkdir(parents=True)
+        current_source = (Path(__file__).parents[1] / "common/service_tools/build_host.py").read_text()
+        lock = self.root / coordinator.LOCK.lstrip("/")
+        lock.parent.mkdir(parents=True)
+        lock.touch()
+
+        # Current lib.builds.coordinator installs need no extra systemctl calls.
+        installed.write_text(current_source)
+        with coordinator.relocated_worker_upgrade(self.root):
+            pass
+        self.query.assert_not_called()
+
+        # Pre-move installs stop active build services before replacement and start them after.
+        installed.write_text(current_source.replace("lib.builds.coordinator", "lib.build_coordinator"))
+        admit_unit = self.root / "etc/systemd/system/basaltwater-build-webhook-admission.service"
+        admit_unit.write_text("[Service]\nExecStart=admit\n")
+        recv_unit = self.root / "etc/systemd/system/basaltwater-build-webhooks.service"
+        recv_unit.write_text("[Service]\nExecStart=receive\n")
+        states = {
+            "basaltwater-build-host.service": dict(LoadState="loaded", ActiveState="active", MainPID="101"),
+            "basaltwater-build-webhook-admission.service": dict(LoadState="loaded", ActiveState="active", MainPID="102"),
+            "basaltwater-build-webhooks.service": dict(LoadState="loaded", ActiveState="inactive", MainPID="0"),
+        }
+        events = []
+
+        def systemctl(command, **_kwargs):
+            if command[1] == "show":
+                service = command[2]
+                return subprocess.CompletedProcess(
+                    command, 0, "\n".join(f"{k}={v}" for k, v in states[service].items()) + "\n", "",
+                )
+            events.append(command)
+            if command[1] == "stop":
+                for service in command[2:]:
+                    states[service].update(ActiveState="inactive", MainPID="0")
+            elif command[1] == "start":
+                for service in command[2:]:
+                    states[service].update(ActiveState="active", MainPID="200")
+            return subprocess.CompletedProcess(command, 0, "", "")
+
+        self.query.side_effect = systemctl
+        with patch("sys.stdout", new_callable=io.StringIO), coordinator.relocated_worker_upgrade(self.root):
+            events.append("replace")
+            self.assertEqual(states["basaltwater-build-host.service"]["ActiveState"], "inactive")
+            self.assertEqual(states["basaltwater-build-webhook-admission.service"]["ActiveState"], "inactive")
+        self.assertEqual(events, [
+            ["systemctl", "stop", "basaltwater-build-host.service", "basaltwater-build-webhook-admission.service"],
+            "replace",
+            ["systemctl", "start", "basaltwater-build-host.service", "basaltwater-build-webhook-admission.service"],
+        ])
+
+        # Failed runtime activation with an intact tree restores the stopped services under drain.
+        events.clear()
+        with patch("sys.stdout", new_callable=io.StringIO), self.assertRaisesRegex(OSError, "disk full"):
+            with coordinator.relocated_worker_upgrade(self.root):
+                raise OSError("disk full")
+        self.assertEqual(events, [
+            ["systemctl", "stop", "basaltwater-build-host.service", "basaltwater-build-webhook-admission.service"],
+            ["systemctl", "start", "basaltwater-build-host.service", "basaltwater-build-webhook-admission.service"],
+        ])
+
+        # If activation failed without a remaining entrypoint, do not restart broken services.
+        events.clear()
+        with patch("sys.stdout", new_callable=io.StringIO), self.assertRaisesRegex(OSError, "recovery incomplete"):
+            with coordinator.relocated_worker_upgrade(self.root):
+                installed.unlink()
+                raise OSError("recovery incomplete")
+        self.assertEqual(events, [
+            ["systemctl", "stop", "basaltwater-build-host.service", "basaltwater-build-webhook-admission.service"],
+        ])
+
+    def _legacy_worker_fixture(self) -> tuple[Path, Path, dict[str, str]]:
+        from lib.builds.jobs import BuildJobStore
+
+        self.root.chmod(0o755)
+        for relative in (
+            "etc", "etc/systemd", "etc/systemd/system", "etc/basaltwater",
+            "opt", "opt/basaltwater", "opt/basaltwater/common", "opt/basaltwater/common/service_tools",
+            "var", "var/lib", "var/lib/basaltwater", "var/lib/basaltwater/build-host",
+        ):
+            directory = self.root / relative
+            directory.mkdir(exist_ok=True)
+            directory.chmod(0o755)
+        self.unit.write_text(
+            "[Service]\n"
+            f"{coordinator._BUILD_HOST_EXEC_START}\n"
+            "KillMode=control-group\n"
+        )
+        self.unit.chmod(0o644)
+        installed = self.root / "opt/basaltwater/common/service_tools/build_host.py"
+        installed.write_text(
+            "def run_worker(config, *, config_path, once=False):\n"
+            "    from lib.build_jobs import BuildJobStore\n"
+            "    from lib.build_worker import run_next\n"
+            "    run_next(BuildJobStore('jobs.json'))\n"
+        )
+        etc = self.root / "etc/basaltwater/build-host"
+        etc.mkdir(exist_ok=True)
+        etc.chmod(0o700)
+        config = etc / "config.json"
+        config.write_text(json.dumps({"roots": {"state": "/var/lib/basaltwater/build-host/state"}}))
+        config.chmod(0o600)
+        state_dir = self.root / "var/lib/basaltwater/build-host/state"
+        state_dir.mkdir(exist_ok=True)
+        state_dir.chmod(0o700)
+        store = BuildJobStore(str(state_dir / "jobs.json"))
+        with store.worker() as lease:
+            self.assertIsNone(lease.claim())
+        worker_lock = state_dir / store.worker_lock_name
+        systemd_state = dict(
+            LoadState="loaded", ActiveState="active", SubState="running", MainPID="456",
+            FragmentPath=str(self.unit), DropInPaths="", NeedDaemonReload="no",
+            KillMode="control-group",
+        )
+        return state_dir, worker_lock, systemd_state
+
+    def test_stop_idle_legacy_worker_waits_for_lock_then_stops_under_lock(self):
+        _state_dir, worker_lock, systemd_state = self._legacy_worker_fixture()
+        waits = []
+
+        with worker_lock.open("rb") as job_lock:
+            fcntl.flock(job_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+            def wait(seconds):
+                waits.append(seconds)
+                fcntl.flock(job_lock, fcntl.LOCK_UN)
+
+            def systemctl(command, **_kwargs):
+                if command[1] == "stop":
+                    self.assertEqual(command, ["systemctl", "stop", "basaltwater-build-host.service"])
+                    self.assertEqual(waits, [1])
+                    with self.assertRaises(BlockingIOError):
+                        fcntl.flock(job_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    systemd_state.update(ActiveState="inactive", SubState="dead", MainPID="0")
+                    return subprocess.CompletedProcess(command, 0, "", "")
+                return subprocess.CompletedProcess(
+                    command, 0, "\n".join(f"{k}={v}" for k, v in systemd_state.items()) + "\n", "",
+                )
+
+            self.query.side_effect = systemctl
+            with patch.object(coordinator.time, "sleep", side_effect=wait), \
+                 patch("sys.stdout", new_callable=io.StringIO):
+                coordinator.reject_active_legacy_worker(self.root, stop_idle=True)
+            self.assertEqual(systemd_state["ActiveState"], "inactive")
+            fcntl.flock(job_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def test_stop_idle_legacy_worker_refuses_running_claim_unverified_unit_or_timeout(self):
+        state_dir, worker_lock, systemd_state = self._legacy_worker_fixture()
+
+        def systemctl(command, **_kwargs):
+            self.assertEqual(command[1], "show")
+            return subprocess.CompletedProcess(
+                command, 0, "\n".join(f"{k}={v}" for k, v in systemd_state.items()) + "\n", "",
+            )
+
+        self.query.side_effect = systemctl
+        with patch.dict(systemd_state, DropInPaths="/etc/systemd/system/custom.conf"), \
+             self.assertRaisesRegex(RuntimeError, "Cannot verify the legacy managed build-host worker unit"):
+            coordinator.reject_active_legacy_worker(self.root, stop_idle=True)
+        with patch.dict(systemd_state, NeedDaemonReload="yes"), \
+             self.assertRaisesRegex(RuntimeError, "Cannot verify the legacy managed build-host worker unit"):
+            coordinator.reject_active_legacy_worker(self.root, stop_idle=True)
+        with worker_lock.open("rb") as job_lock, patch.object(coordinator, "WAIT_SECONDS", 0):
+            fcntl.flock(job_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            with self.assertRaisesRegex(RuntimeError, "still busy"):
+                coordinator.reject_active_legacy_worker(self.root, stop_idle=True)
+
+        # A retained running claim must refuse without stopping the worker.
+        from lib.builds.jobs import BuildJobStore
+        from tests.test_build_jobs import build_request
+
+        store = BuildJobStore(str(state_dir / "jobs.json"))
+        store.submit(build_request(), owner="controller")
+        with store.worker() as lease:
+            self.assertIsNotNone(lease.claim())
+        with self.assertRaisesRegex(RuntimeError, "retained running build claim"):
+            coordinator.reject_active_legacy_worker(self.root, stop_idle=True)

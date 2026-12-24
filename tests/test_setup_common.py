@@ -183,8 +183,49 @@ class TestRunRemoteSetupArgumentSecurity(unittest.TestCase):
         self.assertIn("lock is busy. Wait for setup or maintenance to finish", remote_command)
         self.assertLess(remote_command.index("Unsafe setup lock"), remote_command.index("tar xzf"))
         self.assertNotIn("--verbose /run/lock/basaltwater-setup.lock", remote_command)
+        self.assertNotIn("--upgrade-build-host", remote_command)
         self.assertNotIn("supersecret", remote_command)
         self.assertTrue(remote_command.startswith("timeout --signal=TERM --kill-after=10s 14400 "))
+
+    def test_builder_setup_passes_upgrade_build_host_remotely_and_locally(self):
+        from lib import setup_common
+
+        config = _make_config(host="build.example.com", is_build_server=True)
+        with patch.object(setup_common, "copy_project_files"), \
+             patch.object(setup_common, "build_ssh_command", return_value=["ssh"]) as mock_build_ssh, \
+             patch.object(setup_common, "run_streamed", return_value=0):
+            self.assertEqual(setup_common.run_remote_setup(config), 0)
+        self.assertIn("--upgrade-build-host", mock_build_ssh.call_args.kwargs["remote_command"])
+
+        both = _make_config(
+            host="build.example.com", is_build_server=True,
+            enable_github_runner=True, ci_repository="owner/repo", ci_allowed_users=["alice"],
+        )
+        with patch.object(setup_common, "copy_project_files"), \
+             patch.object(setup_common, "build_ssh_command", return_value=["ssh"]) as mock_build_ssh, \
+             patch.object(setup_common, "run_streamed", return_value=0):
+            self.assertEqual(setup_common.run_remote_setup(both), 0)
+        remote_command = mock_build_ssh.call_args.kwargs["remote_command"]
+        self.assertIn("--upgrade-build-host", remote_command)
+        self.assertIn("--upgrade-github-runner", remote_command)
+
+        local = _make_config(
+            host="localhost", is_build_server=True,
+            enable_github_runner=True, ci_repository="owner/repo", ci_allowed_users=["alice"],
+        )
+        with patch.object(setup_common, "copy_project_files"), \
+             patch.object(setup_common.os, "geteuid", return_value=0), \
+             patch.object(setup_common, "require_runtime_source"), \
+             patch.object(setup_common, "_target_setup_lock"), \
+             patch.object(setup_common, "move_payloads"), \
+             patch.object(setup_common, "link_payloads"), \
+             patch("lib.setup_upgrade.prepare_target_runtime") as prepare, \
+             patch.object(setup_common, "run_streamed", return_value=0):
+            self.assertEqual(setup_common.run_remote_setup(local), 0)
+        self.assertEqual(
+            prepare.call_args.kwargs,
+            {"upgrade_github_runner": True, "upgrade_build_host": True},
+        )
 
     def test_remote_setup_reports_silent_failure_and_relays_target_diagnostics(self):
         from lib import setup_common

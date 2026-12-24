@@ -91,6 +91,55 @@ class SetupUpgradeTests(unittest.TestCase):
                 setup_upgrade.prepare_target_runtime(str(self.source), "agent", upgrade_github_runner=True)
             guard.assert_not_called()
 
+    def test_build_host_upgrade_quiesces_legacy_worker_under_setup_ownership(self):
+        marker = self.state / "setup-operation.json"
+        events = []
+
+        def observe(root, **kwargs):
+            self.assertEqual(root, self.root)
+            self.assertEqual(kwargs, {"stop_idle": True})
+            with marker.with_suffix(".json.lock").open("rb") as descriptor:
+                with self.assertRaises(BlockingIOError):
+                    fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            events.append("quiesced")
+
+        with patch("lib.builds.coordinator.reject_active_legacy_worker", side_effect=observe) as guard, \
+             patch.object(setup_common, "_activate_local_runtime", side_effect=lambda _: events.append("activated")):
+            setup_upgrade.prepare_target_runtime(str(self.source), "agent", upgrade_build_host=True)
+            self.assertEqual(events, ["quiesced", "activated"])
+            guard.reset_mock()
+            store = OperationStateStore(str(marker))
+            store.begin("target_setup", "server_lite", "applying")
+            store.close()
+            with self.assertRaisesRegex(ValueError, "Unfinished target setup"):
+                setup_upgrade.prepare_target_runtime(str(self.source), "agent", upgrade_build_host=True)
+            guard.assert_not_called()
+
+    def test_relocated_worker_upgrade_runs_inside_maintenance_drain(self):
+        (self.root / "var/lib/basaltwater-build-coordinator").mkdir(parents=True)
+        events = []
+
+        @contextmanager
+        def maintenance(**kwargs):
+            self.assertEqual(kwargs, {"release_drain": False})
+            events.append("drain")
+            yield
+            events.append("retained")
+
+        @contextmanager
+        def relocated(root):
+            self.assertEqual(root, self.root)
+            events.append("stop-worker")
+            yield
+            events.append("start-worker")
+
+        with patch("lib.builds.coordinator.maintenance", side_effect=maintenance), \
+             patch("lib.builds.coordinator.relocated_worker_upgrade", side_effect=relocated), \
+             patch.object(setup_common, "_activate_local_runtime", side_effect=lambda _: events.append("activate")), \
+             patch.object(setup_upgrade, "repair_syncthing_state_access", side_effect=lambda _: events.append("repair")):
+            setup_upgrade.prepare_target_runtime(str(self.source), "agent")
+        self.assertEqual(events, ["drain", "stop-worker", "activate", "repair", "start-worker", "retained"])
+
     def test_retired_runtime_or_state_is_untouched(self):
         for relative in ("opt/infra_tools", "opt/infra-tools", "var/lib/infra_tools", "var/lib/infra-tools"):
             with self.subTest(relative=relative):

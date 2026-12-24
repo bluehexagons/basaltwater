@@ -269,15 +269,21 @@ Policy changes do not clear admission history or recover an uncertain deployment
 
 ## Upgrade and restart a build host safely
 
-Before the first upgrade from a worker that predates shared build capacity,
-let its builds finish, then stop `basaltwater-build-host.service` through an
-administrator session. Setup and refresh refuse an active, activating or
-deactivating legacy worker, or an uncertain service query, before replacing
-source. They inspect the installed worker's coordinator participation; a
-coordinator directory created by another producer does not establish safety.
-Neither command stops a busy worker automatically. Preserve job evidence and
-inspect the refusal before retrying. Setup reenables the managed worker after
-installing its coordinated implementation.
+Rerun your normal builder setup, `patch`, or `refresh` to upgrade a managed
+build host. Coordinated workers (including installations from before the
+`lib.builds` package move) drain through shared host capacity; when upgrading
+across that package move, setup stops idle pre-move build services under the
+maintenance drain and starts them on the new runtime. For an older worker that
+predates shared build capacity, builder setup and `refresh` verify the managed
+unit and job ledger, wait up to 60 seconds for active builds to finish, and
+stop the idle worker under its job lock before replacing source. If a build is
+still running, a running claim remains, a non-builder setup is run without
+reconciling the build host, or the unit, ledger, or systemd state cannot be
+verified, setup refuses before replacing source without stopping a busy worker.
+In those cases, preserve job evidence, let builds finish, and stop
+`basaltwater-build-host.service` through an administrator session before
+retrying. Setup reenables the managed worker after installing its coordinated
+implementation.
 
 An explicit ordinary-host restart runs as a named target-side systemd job. It
 reacquires the setup maintenance lock and idle build capacity after setup,
