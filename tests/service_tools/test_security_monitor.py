@@ -519,6 +519,36 @@ type=PATH msg=audit(1766400300.100:2): name=\"/etc/passwd\"
             self.assertEqual(security_monitor.main(), 0)
         self.assertEqual(notify.call_args.kwargs["dedup_key"], "security_monitor:activity:audit-sudoers")
 
+    def test_account_lockout_with_certificate_recovery_stays_firing_activity(self):
+        with patch.object(
+            security_monitor, "load_notification_configs_from_state", return_value=["cfg"]
+        ), patch.object(
+            security_monitor, "_load_state", return_value={"rdp_certificate_issue": "expired"}
+        ), patch.object(
+            security_monitor, "_check_fail2ban", return_value=security_monitor.Fail2banScan()
+        ), patch.object(
+            security_monitor, "_check_auditd", return_value=([], False, [])
+        ), patch.object(
+            security_monitor, "_check_ssh_failures", return_value=({
+                "failure_count": 2,
+                "sources": [],
+                "lockouts": [{"source_ip": "198.51.100.8", "username": "root", "count": 1}],
+            }, None)
+        ), patch.object(
+            security_monitor, "inspect_xrdp_certificate",
+            return_value=XrdpCertificateHealth("ok", "/etc/xrdp/cert.pem", "/etc/xrdp/key.pem", fingerprint="new"),
+        ), patch.object(
+            security_monitor, "_save_state"
+        ), patch.object(
+            security_monitor, "send_notification_safe"
+        ) as notify:
+            self.assertEqual(security_monitor.main(), 0)
+        kwargs = notify.call_args.kwargs
+        self.assertEqual(kwargs["event_type"], "security.activity")
+        self.assertEqual(kwargs["state"], "firing")
+        self.assertEqual(kwargs["status"], "warning")
+        self.assertEqual(kwargs["dedup_key"], "security_monitor:activity:lockout+xrdp-certificate")
+
     @patch("security.service_tools.security_monitor.shutil.which")
     def test_missing_ausearch_is_reported_when_auditd_is_installed(self, mock_which):
         mock_which.side_effect = lambda command, **_kwargs: "/usr/sbin/auditd" if command == "auditd" else None

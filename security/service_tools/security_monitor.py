@@ -33,6 +33,7 @@ import re
 import shutil
 import sys
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 from logging import ERROR, WARNING
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '../..'))
@@ -69,6 +70,11 @@ _RETENTION_NOTICE_INTERVAL_SECONDS = 24 * 60 * 60
 _SOURCE_TIMEOUT_SECONDS = 60
 _AUDIT_PATH = '/usr/sbin:/sbin:/usr/bin:/bin'
 _AUDIT_LINE_TYPE = re.compile(r'^(?:node=\S+\s+)?type=(\w+)\s')
+_CONFIG_CHANGE_RE = re.compile(r'\btype=CONFIG_CHANGE\b')
+_AUDIT_TS_EPOCH_RE = re.compile(r'\bmsg=audit\((\d+(?:\.\d+)?):')
+_AUDIT_TS_LOCAL_RE = re.compile(
+    r'\bmsg=audit\((\d{2}/\d{2}/\d{2}(?:\d{2})? \d{2}:\d{2}:\d{2})(?:\.\d+)?:\d+\)'
+)
 
 
 def _audit_tool(name: str) -> str | None:
@@ -130,9 +136,14 @@ def _check_fail2ban(
 # auditd
 # ---------------------------------------------------------------------------
 
+@lru_cache(maxsize=32)
+def _audit_field_pattern(field_name: str) -> re.Pattern[str]:
+    return re.compile(rf'\b{re.escape(field_name)}=(?:"([^"]*)"|(\S+))')
+
+
 def _audit_field_values(record: str, field_name: str) -> list[str]:
     """Extract simple auditd field values from one ausearch record."""
-    pattern = re.compile(rf'\b{re.escape(field_name)}=(?:"([^"]*)"|(\S+))')
+    pattern = _audit_field_pattern(field_name)
     values: list[str] = []
     for match in pattern.finditer(record):
         value = match.group(1) or match.group(2)
@@ -143,16 +154,13 @@ def _audit_field_values(record: str, field_name: str) -> list[str]:
 
 def _audit_record_timestamp(record: str) -> datetime | None:
     """Return the local timestamp embedded in an audit event record."""
-    epoch_match = re.search(r'\bmsg=audit\((\d+(?:\.\d+)?):', record)
+    epoch_match = _AUDIT_TS_EPOCH_RE.search(record)
     if epoch_match:
         try:
             return datetime.fromtimestamp(float(epoch_match.group(1)))
         except (OSError, OverflowError, ValueError):
             return None
-    interpreted_match = re.search(
-        r'\bmsg=audit\((\d{2}/\d{2}/\d{2}(?:\d{2})? \d{2}:\d{2}:\d{2})(?:\.\d+)?:\d+\)',
-        record,
-    )
+    interpreted_match = _AUDIT_TS_LOCAL_RE.search(record)
     if interpreted_match:
         try:
             value = interpreted_match.group(1)
@@ -173,7 +181,7 @@ def _parse_audit_events(
     """Summarise ausearch records without forwarding raw audit log text."""
     records = [
         record for record in output.split('----')
-        if 'type=' in record and not re.search(r'\btype=CONFIG_CHANGE\b', record)
+        if 'type=' in record and not _CONFIG_CHANGE_RE.search(record)
     ]
     if excluded_windows or maintenance_windows:
         filtered: list[str] = []
@@ -1498,7 +1506,9 @@ def main() -> int:
         event_type = 'security.source_health'
         notification_state = 'resolved'
         dedup_key = 'security_monitor:source-health'
-    elif certificate_event and not (bans or critical_audit_keys or ssh_failures >= _SSH_FAILURE_THRESHOLD):
+    elif certificate_event and not (
+        bans or critical_audit_keys or ssh_failures >= _SSH_FAILURE_THRESHOLD or has_lockouts
+    ):
         event_type = 'security.certificate'
         notification_state = 'firing' if certificate_event[0] in ('error', 'warning') else 'resolved'
         dedup_key = 'security_monitor:xrdp-certificate'

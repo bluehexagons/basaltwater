@@ -36,6 +36,7 @@ from lib.maintenance_defaults import (
 )
 from lib.machine_state import is_container
 from lib.maintenance_lock import maintenance_lock
+from lib.security_activity import managed_maintenance_activity
 from lib.proxmox.preflight import (
     check_proxmox_installation,
     check_proxmox_update_safety,
@@ -309,9 +310,10 @@ def cleanup_package_tasks() -> list[str]:
             audit_failure = audit_package_database()
             if audit_failure:
                 return [audit_failure]
-            failures = cleanup_apt_cache()
-            failures.extend(cleanup_unused_packages())
-            return failures
+            with managed_maintenance_activity("apt_cleanup"):
+                failures = cleanup_apt_cache()
+                failures.extend(cleanup_unused_packages())
+                return failures
     except (OSError, ValueError) as exc:
         log_event(logger, "Package cleanup stopped", level=ERROR, error=str(exc))
         return [f"package cleanup lock: {exc}"]

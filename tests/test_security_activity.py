@@ -119,6 +119,32 @@ class TestSecurityActivity(unittest.TestCase):
             self.assertEqual(len(finished), 1)
             self.assertLessEqual(finished[0][0], finished[0][1])
 
+    def test_maintenance_history_retains_windows_beyond_four_hour_duration_limit(self) -> None:
+        now = datetime(2026, 12, 24, 14, 0, 0)
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+            security_activity,
+            "MAINTENANCE_ACTIVITY_FILE",
+            os.path.join(directory, "maintenance.json"),
+        ), patch.object(security_activity, "_timestamp", side_effect=[
+            "2026-12-15T06:00:00", "2026-12-15T06:05:00",  # 9 days old -> evicted
+            "2026-12-24T06:00:00", "2026-12-24T06:10:00",  # 8 hours ago -> retained
+            "2026-12-24T13:30:00", "2026-12-24T13:35:00",  # recent cleanup -> current
+        ]):
+            with security_activity.managed_maintenance_activity("apt_update", operation_id="apt-old"):
+                pass
+            with security_activity.managed_maintenance_activity("apt_update", operation_id="apt-morning"):
+                pass
+            with security_activity.managed_maintenance_activity("apt_cleanup", operation_id="apt-cleanup"):
+                pass
+            windows = security_activity.managed_maintenance_audit_windows(
+                now - timedelta(hours=24), now
+            )
+
+        self.assertEqual(windows, [
+            (datetime(2026, 12, 24, 6, 0, 0), datetime(2026, 12, 24, 6, 10, 1)),
+            (datetime(2026, 12, 24, 13, 30, 0), datetime(2026, 12, 24, 13, 35, 1)),
+        ])
+
     def test_audit_record_has_unset_auid_fails_closed(self) -> None:
         self.assertTrue(security_activity.audit_record_has_unset_auid(
             'type=SYSCALL msg=audit(12/24/26 06:29:53.100:1): syscall=openat auid=unset uid=root exe="/usr/bin/dpkg"\n'

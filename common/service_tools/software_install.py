@@ -13,6 +13,7 @@ if __name__ == "__main__" and not __package__:
 from lib.atomic_io import read_json_file, write_json_atomic
 from lib.machine_state import PERSISTENT_SETUP_CONFIG_FILE
 from lib.privilege_policy import MAX_MESSAGE, digest, protected_path
+from lib.security_activity import managed_maintenance_activity
 from lib.software_requests import apt_plan, save_selection, selection
 
 
@@ -50,8 +51,9 @@ def run(mode: str, parameters: dict, expected: str | None = None) -> dict:
                 os.environ.update(HOME="/root", DEBIAN_FRONTEND="noninteractive")
                 os.umask(0o022)
                 apt_pkg.config.set("Dpkg::Options::", "--force-confold")
-                if not cache.commit(allow_unauthenticated=False):
-                    raise RuntimeError("APT installation failed")
+                with managed_maintenance_activity("apt_install"):
+                    if not cache.commit(allow_unauthenticated=False):
+                        raise RuntimeError("APT installation failed")
             cache.open()
             for row in selected + rows:
                 package = cache[row["package"]]

@@ -142,12 +142,34 @@ class TestCleanupHelpers(unittest.TestCase):
     def test_incomplete_package_state_prevents_apt_cleanup(self):
         with (
             patch.object(cleanup_maintenance, "audit_package_database", return_value="dpkg is incomplete"),
+            patch.object(cleanup_maintenance, "managed_maintenance_activity") as activity,
             patch.object(cleanup_maintenance, "cleanup_apt_cache") as cache,
             patch.object(cleanup_maintenance, "cleanup_unused_packages") as packages,
         ):
             self.assertEqual(cleanup_maintenance.cleanup_package_tasks(), ["dpkg is incomplete"])
+        activity.assert_not_called()
         cache.assert_not_called()
         packages.assert_not_called()
+
+    def test_package_cleanup_records_apt_cleanup_maintenance_window(self):
+        events: list[str] = []
+
+        class _Guard:
+            def __enter__(self):
+                events.append("enter")
+
+            def __exit__(self, *_exc):
+                events.append("exit")
+
+        with (
+            patch.object(cleanup_maintenance, "audit_package_database", return_value=None),
+            patch.object(cleanup_maintenance, "managed_maintenance_activity", return_value=_Guard()) as activity,
+            patch.object(cleanup_maintenance, "cleanup_apt_cache", side_effect=lambda: events.append("cache") or []),
+            patch.object(cleanup_maintenance, "cleanup_unused_packages", side_effect=lambda: events.append("unused") or []),
+        ):
+            self.assertEqual(cleanup_maintenance.cleanup_package_tasks(), [])
+        activity.assert_called_once_with("apt_cleanup")
+        self.assertEqual(events, ["enter", "cache", "unused", "exit"])
 
     def test_unsafe_lock_reports_failure_without_touching_packages(self):
         with (

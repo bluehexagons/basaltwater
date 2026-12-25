@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from functools import lru_cache
 import json
 import os
 import re
@@ -24,8 +25,9 @@ MAINTENANCE_ACTIVITY_FILE = os.path.join(
 _ACTIVITY_SCHEMA_VERSION = 1
 _MAX_ACTIVE_WINDOW = timedelta(hours=24)
 _MAX_MAINTENANCE_WINDOW = timedelta(hours=4)
+_HISTORY_RETENTION = timedelta(days=7)
 _MAX_HISTORY = 63  # Together with the current attempt, retain at most 64 windows.
-_MAINTENANCE_OPERATION_TYPES = frozenset({"apt_update"})
+_MAINTENANCE_OPERATION_TYPES = frozenset({"apt_update", "apt_cleanup", "apt_install"})
 _UNSET_AUIDS = frozenset({"unset", "4294967295", "-1"})
 _KMOD_EXECUTABLES = frozenset({"/usr/bin/kmod", "/bin/kmod"})
 _AUDIT_LINE_TYPE = re.compile(r"^(?:node=\S+\s+)?type=(\w+)\s")
@@ -71,6 +73,7 @@ def _record_activity(
     *,
     allowed_types: frozenset[str],
     max_window: timedelta,
+    history_retention: timedelta = _HISTORY_RETENTION,
 ) -> None:
     """Persist one bounded activity record alongside its recent history."""
     if status not in {"in_progress", "succeeded", "failed"}:
@@ -93,11 +96,12 @@ def _record_activity(
             history.append({key: value for key, value in existing.items() if key != "history"})
     local_now = _parse_local_timestamp(timestamp)
     assert local_now is not None
+    retention = max(max_window, history_retention)
     history = [
         entry for entry in history
         if _activity_window(
             entry,
-            local_now - max_window,
+            local_now - retention,
             local_now,
             allowed_types=allowed_types,
             max_window=max_window,
@@ -286,8 +290,13 @@ def _activity_window(
     return started_at.replace(microsecond=0), cutoff.replace(microsecond=0) + timedelta(seconds=1)
 
 
+@lru_cache(maxsize=32)
+def _field_pattern(field_name: str) -> re.Pattern[str]:
+    return re.compile(rf'\b{re.escape(field_name)}=(?:"([^"]*)"|(\S+))')
+
+
 def _record_field_values(text: str, field_name: str) -> list[str]:
-    pattern = re.compile(rf'\b{re.escape(field_name)}=(?:"([^"]*)"|(\S+))')
+    pattern = _field_pattern(field_name)
     values: list[str] = []
     for match in pattern.finditer(text):
         value = match.group(1) or match.group(2)

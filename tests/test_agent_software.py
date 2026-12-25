@@ -397,3 +397,43 @@ class AptPlanTests(unittest.TestCase):
         self.audit.return_value.stdout = b"unconfigured package"
         with self.assertRaisesRegex(ValueError, "dpkg audit"):
             apt_plan(self.params)
+
+    def test_apply_with_changes_records_apt_install_maintenance_window(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        saved = root / "setup.json"
+        saved.write_text('{"system_type":"agent_vm","username":"operator"}')
+        events: list[str] = []
+
+        class _Guard:
+            def __enter__(self):
+                events.append("enter")
+
+            def __exit__(self, *_exc):
+                events.append("exit")
+
+        def commit(**_kwargs):
+            events.append("commit")
+            self.pkg.installed = self.version
+            self.pkg.is_installed = True
+            self.pkg._pkg.current_state = 6
+            return True
+
+        self.cache.commit.side_effect = commit
+        apt_pkg = SimpleNamespace(
+            init=Mock(),
+            SystemLock=nullcontext,
+            SELSTATE_HOLD=2,
+            CURSTATE_INSTALLED=6,
+            config=SimpleNamespace(set=Mock()),
+        )
+        with (patch.dict("sys.modules", apt_pkg=apt_pkg),
+              patch.object(software_install, "PERSISTENT_SETUP_CONFIG_FILE", str(saved)),
+              patch.object(software_install, "protected_path"),
+              patch.object(software_install.os, "geteuid", return_value=0),
+              patch.object(software_install, "managed_maintenance_activity", return_value=_Guard()) as activity,
+              patch("lib.setup_common._target_setup_lock", nullcontext),
+              patch("common.service_tools.admin_job._refresh_recovery_block_reason", return_value=None)):
+            preview = software_install.run("preview", self.params)
+            software_install.run("apply", self.params, preview["digest"])
+        activity.assert_called_once_with("apt_install")
+        self.assertEqual(events, ["enter", "commit", "exit"])
