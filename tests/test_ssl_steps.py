@@ -175,6 +175,31 @@ class TestCertificateRenewal(unittest.TestCase):
             self.assertIn("systemctl reload nginx", content)
             self.assertEqual(os.stat(hook).st_mode & 0o777, 0o755)
 
+    def test_unchanged_hook_and_active_timer_skip_writes_and_enable(self):
+        with tempfile.TemporaryDirectory() as directory:
+            hook = os.path.join(directory, "reload-nginx")
+            active_timer = SimpleNamespace(
+                returncode=0,
+                stdout="UnitFileState=enabled\nActiveState=active\n",
+            )
+            with (
+                patch("web.ssl_steps.CERTBOT_NGINX_DEPLOY_HOOK", hook),
+                patch("web.ssl_steps.run", return_value=SimpleNamespace(returncode=0)),
+            ):
+                setup_certificate_renewal()
+            with (
+                patch("web.ssl_steps.CERTBOT_NGINX_DEPLOY_HOOK", hook),
+                patch("web.ssl_steps.write_text_atomic") as write_hook,
+                patch("web.ssl_steps.run", return_value=active_timer) as runner,
+            ):
+                setup_certificate_renewal()
+            write_hook.assert_not_called()
+            runner.assert_called_once_with(
+                "systemctl show certbot.timer --property=UnitFileState,ActiveState --no-pager",
+                check=False,
+                capture_output=True,
+            )
+
 
 class TestDeploymentHTTPS(unittest.TestCase):
     def test_routed_hosts_count_before_certificate_or_routing_changes(self):

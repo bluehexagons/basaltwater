@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import os
 import shlex
+import stat
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Optional
@@ -190,24 +191,52 @@ def _verify_deployment_certificates(domains: StrList) -> None:
         checked.add(resolved)
 
 
-def setup_certificate_renewal() -> None:
-    print("  Setting up automatic certificate renewal...")
-
-    run("mkdir -p /etc/letsencrypt/renewal-hooks/deploy")
-    write_text_atomic(
-        CERTBOT_NGINX_DEPLOY_HOOK,
-        """#!/bin/sh
+_CERTBOT_NGINX_DEPLOY_HOOK_CONTENT = """#!/bin/sh
 set -eu
 /usr/sbin/nginx -t
 /usr/bin/systemctl reload nginx
-""",
-        mode=0o755,
+"""
+
+
+def setup_certificate_renewal() -> None:
+    print("  Setting up automatic certificate renewal...")
+
+    hook_current = False
+    if os.path.isfile(CERTBOT_NGINX_DEPLOY_HOOK) and not os.path.islink(CERTBOT_NGINX_DEPLOY_HOOK):
+        try:
+            hook_stat = os.stat(CERTBOT_NGINX_DEPLOY_HOOK)
+            if stat.S_IMODE(hook_stat.st_mode) == 0o755:
+                with open(CERTBOT_NGINX_DEPLOY_HOOK, "r", encoding="utf-8") as hook_file:
+                    hook_current = hook_file.read() == _CERTBOT_NGINX_DEPLOY_HOOK_CONTENT
+        except OSError:
+            hook_current = False
+    if not hook_current:
+        run("mkdir -p /etc/letsencrypt/renewal-hooks/deploy")
+        write_text_atomic(
+            CERTBOT_NGINX_DEPLOY_HOOK,
+            _CERTBOT_NGINX_DEPLOY_HOOK_CONTENT,
+            mode=0o755,
+        )
+
+    state_result = run(
+        "systemctl show certbot.timer --property=UnitFileState,ActiveState --no-pager",
+        check=False,
+        capture_output=True,
     )
-    enable_result = run("systemctl enable certbot.timer", check=False)
-    start_result = run("systemctl start certbot.timer", check=False)
-    if enable_result.returncode != 0 or start_result.returncode != 0:
-        raise RuntimeError("Failed to enable automatic certificate renewal")
-    
+    timer_state = dict(
+        line.split("=", 1)
+        for line in (getattr(state_result, "stdout", None) or "").splitlines()
+        if "=" in line
+    )
+    if (
+        state_result.returncode != 0
+        or timer_state.get("UnitFileState") != "enabled"
+        or timer_state.get("ActiveState") != "active"
+    ):
+        enable_result = run("systemctl enable --now certbot.timer", check=False)
+        if enable_result.returncode != 0:
+            raise RuntimeError("Failed to enable automatic certificate renewal")
+
     print("  ✓ Automatic renewal configured")
 
 

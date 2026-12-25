@@ -729,6 +729,21 @@ class ConfigurationTests(unittest.TestCase):
             self.assertEqual(write.call_args.args[1]["allowed_users"], ["bob"])
             units.assert_called_once()
 
+    def test_installed_runner_dependencies_skip_apt_update_and_install(self) -> None:
+        with (patch.object(steps, "check_runner_platform"), patch.object(steps, "is_dry_run", return_value=False),
+              patch.object(steps, "_latest_runner_release", return_value=RELEASE),
+              patch.object(steps, "configure_maintenance_timer", return_value=True),
+              patch.object(steps, "runner_lock", side_effect=nullcontext), patch.object(gate, "check_installation"),
+              patch.object(steps, "check_directory_path"), patch.object(steps, "read_json_file", return_value=policy()),
+              patch.object(steps, "_account", return_value=SimpleNamespace(pw_uid=123, pw_gid=123)),
+              patch.object(steps, "_directory"), patch.object(steps, "_prepare_queue"),
+              patch.object(steps, "missing_packages", return_value=[]),
+              patch.object(steps, "run") as run,
+              patch.object(steps, "write_text_atomic"), patch.object(steps, "write_json_atomic"),
+              patch.object(steps, "replace_units")):
+            steps.setup_github_runner(config(ci_repository="OWNER/REPO", ci_allowed_users=["bob"]))
+        self.assertFalse(any(call.args[0][0] == "apt-get" for call in run.call_args_list))
+
     def test_account_rejects_root_or_shared_primary_group_and_extra_groups(self) -> None:
         for uid, gid, group, groups in ((0, 123, ACCOUNT, [123]), (123, 0, "root", [0]),
                                        (123, 123, "shared", [123]), (123, 123, ACCOUNT, [123, 456]),
@@ -954,6 +969,9 @@ class InstallationTests(unittest.TestCase):
         self.enterContext(patch.object(steps.pwd, "getpwnam", return_value=account))
         chown = self.enterContext(patch.object(steps.os, "chown"))
         self.enterContext(patch.object(steps, "_prepare_queue"))
+        self.missing_packages = self.enterContext(
+            patch.object(steps, "missing_packages", return_value=list(steps._RUNNER_APT_PACKAGES))
+        )
 
         def directory(path, **kwargs):
             Path(path).mkdir(parents=True, exist_ok=True)

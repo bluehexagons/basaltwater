@@ -129,6 +129,18 @@ class TestConfigureNginxForCloudflare(unittest.TestCase):
         ])
 
     @patch("web.cloudflare_steps.run")
+    def test_unchanged_config_skips_validation_and_reload(self, mock_run):
+        mock_run.return_value = SimpleNamespace(returncode=0, stdout="", stderr="")
+        with TemporaryDirectory() as tmp:
+            conf_path = os.path.join(tmp, "cloudflare.conf")
+            with patch("web.cloudflare_steps.NGINX_CLOUDFLARE_CONF", conf_path), \
+                    patch("web.cloudflare_steps.NGINX_CLOUDFLARE_CONF_DIR", tmp):
+                configure_nginx_for_cloudflare(_make_config())
+                mock_run.reset_mock()
+                configure_nginx_for_cloudflare(_make_config())
+        mock_run.assert_not_called()
+
+    @patch("web.cloudflare_steps.run")
     def test_restores_previous_config_when_validation_fails(self, mock_run):
         mock_run.return_value = SimpleNamespace(
             returncode=1, stdout="", stderr="invalid config"

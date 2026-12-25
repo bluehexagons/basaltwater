@@ -685,6 +685,47 @@ class TestGenerateGogsConfig(unittest.TestCase):
                 self.assertNotIn(str(entry), changed)
             self.assertEqual(entry.read_text(), "independent data")
 
+    def test_already_owned_data_dirs_skip_second_walk(self):
+        with tempfile.TemporaryDirectory() as directory:
+            data = Path(directory) / "gogs"
+            data.mkdir()
+            (data / "existing.txt").write_text("repo data")
+            uid, gid = os.getuid(), os.getgid()
+            walk_calls = 0
+            original_walk = service_storage.StorageTree.walk
+
+            def counting_walk(tree_self, *args, **kwargs):
+                nonlocal walk_calls
+                walk_calls += 1
+                yield from original_walk(tree_self, *args, **kwargs)
+
+            with (
+                patch.object(service_storage.StorageTree, "walk", counting_walk),
+                patch.object(gogs_steps, "_gogs_identity", return_value=SimpleNamespace(pw_uid=uid, pw_gid=gid)),
+            ):
+                gogs_steps._ensure_gogs_data_dirs(str(data), directory, "/home/git")
+            self.assertEqual(walk_calls, 1)
+
+    def test_dependencies_and_ssh_dropin_skip_noop_reruns(self):
+        with (
+            patch.object(gogs_steps, "missing_packages", return_value=[]),
+            patch.object(gogs_steps, "run") as runner,
+        ):
+            gogs_steps._ensure_gogs_dependencies()
+        runner.assert_not_called()
+
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.object(gogs_steps, "GOGS_SSH_DROPIN_DIR", directory),
+            patch.object(gogs_steps, "GOGS_SSH_DROPIN_FILE", os.path.join(directory, "gogs.conf")),
+            patch.object(gogs_steps, "run", return_value=SimpleNamespace(returncode=0)) as runner,
+        ):
+            gogs_steps._configure_git_ssh_access()
+            self.assertEqual(runner.call_count, 1)
+            runner.reset_mock()
+            gogs_steps._configure_git_ssh_access()
+            runner.assert_not_called()
+
     def test_generate_app_ini_enables_external_ssh(self):
         config = SetupConfig(
             host="host.example.com",

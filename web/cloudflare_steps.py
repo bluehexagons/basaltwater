@@ -111,6 +111,11 @@ def configure_nginx_for_cloudflare(config: SetupConfig) -> None:
     with open(template_path, 'r', encoding='utf-8') as f:
         cloudflare_config = f.read()
 
+    if previous_config == cloudflare_config and not os.path.islink(cloudflare_conf):
+        os.chmod(cloudflare_conf, 0o644)
+        print("  ✓ Nginx already configured to trust Cloudflare IPs")
+        return
+
     os.makedirs(NGINX_CLOUDFLARE_CONF_DIR, exist_ok=True)
     write_text_atomic(cloudflare_conf, cloudflare_config, mode=0o644)
 

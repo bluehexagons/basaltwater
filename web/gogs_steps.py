@@ -40,7 +40,7 @@ from lib.release_management import (
     validate_release_tag,
     write_json_state,
 )
-from lib.remote_utils import generate_password, is_dry_run, is_service_active, run, user_exists
+from lib.remote_utils import generate_password, is_dry_run, is_service_active, missing_packages, run, user_exists
 from lib.setup_directories import directory_fd
 from lib.ufw_ingress import verify_live_ufw_ingress
 from lib.unit_transaction import replace_units
@@ -333,6 +333,30 @@ def _check_git_home(git_home: str) -> None:
     reject_nested_mounts(Path(git_home) / ".ssh", include_root=True)
 
 
+_GOGS_DEPENDENCIES = ("git", "git-lfs", "openssh-server", "sqlite3", "curl", "ca-certificates")
+
+
+def _account_is_locked(username: str) -> bool:
+    """Return whether /etc/shadow already records a locked password field."""
+    try:
+        fd = os.open("/etc/shadow", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return False
+    try:
+        with os.fdopen(fd, "r", encoding="utf-8", errors="replace") as shadow:
+            info = os.fstat(shadow.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != 0:
+                return False
+            prefix = username + ":"
+            for line in shadow:
+                if line.startswith(prefix):
+                    parts = line.split(":", 2)
+                    return len(parts) >= 2 and parts[1].startswith(("!", "*"))
+    except OSError:
+        return False
+    return False
+
+
 def _ensure_git_user() -> str:
     git_home = _get_git_home()
     _check_git_home(git_home)
@@ -342,21 +366,32 @@ def _ensure_git_user() -> str:
             f"--shell /bin/sh {shlex.quote(GOGS_GIT_USER)}"
         )
         print(f"  ✓ Created system user: {GOGS_GIT_USER}")
+        account = _gogs_identity(git_home)
     else:
-        _gogs_identity(git_home)
-        run(f"usermod -d {shlex.quote(git_home)} {shlex.quote(GOGS_GIT_USER)}")
-        run(f"usermod -s /bin/sh {shlex.quote(GOGS_GIT_USER)}")
+        account = _gogs_identity(git_home)
+        if getattr(account, "pw_dir", None) != git_home:
+            run(f"usermod -d {shlex.quote(git_home)} {shlex.quote(GOGS_GIT_USER)}")
+        if getattr(account, "pw_shell", None) != "/bin/sh":
+            run(f"usermod -s /bin/sh {shlex.quote(GOGS_GIT_USER)}")
         print(f"  ✓ Using existing system user: {GOGS_GIT_USER}")
 
     # Gogs forces its own `serv` command for every enrolled key. git-shell
     # rejects that command before Gogs can authorize the repository operation.
     # Honor the shared SSH AllowGroups policy without relaxing it globally.
-    group_result = run("getent group remoteusers", check=False)
+    group_result = run("getent group remoteusers", check=False, capture_output=True)
     if group_result.returncode == 0:
-        run(f"usermod -aG remoteusers {shlex.quote(GOGS_GIT_USER)}")
+        group_stdout = getattr(group_result, "stdout", None) or ""
+        members = (
+            group_stdout.strip().rsplit(":", 1)[-1].split(",")
+            if ":" in group_stdout
+            else []
+        )
+        if GOGS_GIT_USER not in members:
+            run(f"usermod -aG remoteusers {shlex.quote(GOGS_GIT_USER)}")
 
-    _ensure_git_ssh_files(git_home, _gogs_identity(git_home))
-    run(f"passwd -l {shlex.quote(GOGS_GIT_USER)}")
+    _ensure_git_ssh_files(git_home, account)
+    if not _account_is_locked(GOGS_GIT_USER):
+        run(f"passwd -l {shlex.quote(GOGS_GIT_USER)}")
     return git_home
 
 
@@ -390,9 +425,12 @@ def _set_git_keys_permissions(fd: int, info: os.stat_result, account: pwd.struct
 
 
 def _ensure_gogs_dependencies() -> None:
+    missing = missing_packages(_GOGS_DEPENDENCIES)
+    if not missing:
+        return
     os.environ["DEBIAN_FRONTEND"] = "noninteractive"
     run(
-        "apt-get install -y -qq git git-lfs openssh-server sqlite3 curl ca-certificates",
+        "apt-get install -y -qq " + " ".join(shlex.quote(pkg) for pkg in missing),
         check=True,
     )
 
@@ -421,17 +459,25 @@ def _ensure_gogs_data_dirs(data_path: str, mount_target: str, git_home: str) -> 
     account = _gogs_identity(git_home)
     uid, gid = account.pw_uid, account.pw_gid
     with storage_tree(Path(data_path), backing=Path(mount_target), create=True) as tree:
+        needs_chown = False
         for _, _, _, info in tree.walk():
             if (stat.S_ISREG(info.st_mode) and info.st_nlink > 1
                     and (info.st_uid, info.st_gid) != (uid, gid)):
                 raise RuntimeError("Refusing to reassign a multiply linked Gogs data file")
+            if (not needs_chown
+                    and (stat.S_ISDIR(info.st_mode) or (stat.S_ISREG(info.st_mode) and info.st_nlink == 1))
+                    and (info.st_uid, info.st_gid) != (uid, gid)):
+                needs_chown = True
         for relative in _GOGS_DATA_DIRS:
-            with tree.directory(Path(relative), create=True):
-                pass
-        for _, fd, _, info in tree.walk():
-            if (stat.S_ISDIR(info.st_mode) or (stat.S_ISREG(info.st_mode) and info.st_nlink == 1)):
-                if (info.st_uid, info.st_gid) != (uid, gid):
-                    os.chown(f"/proc/self/fd/{fd}", uid, gid)
+            with tree.directory(Path(relative), create=True) as dir_fd:
+                dir_info = os.fstat(dir_fd)
+                if (dir_info.st_uid, dir_info.st_gid) != (uid, gid):
+                    os.chown(f"/proc/self/fd/{dir_fd}", uid, gid)
+        if needs_chown:
+            for _, fd, _, info in tree.walk():
+                if (stat.S_ISDIR(info.st_mode) or (stat.S_ISREG(info.st_mode) and info.st_nlink == 1)):
+                    if (info.st_uid, info.st_gid) != (uid, gid):
+                        os.chown(f"/proc/self/fd/{fd}", uid, gid)
     return f"{data_path}/custom/conf/app.ini"
 
 
@@ -772,52 +818,62 @@ def _write_gogs_nginx_config(
     config_file = f"/etc/nginx/sites-available/{config_name}"
     enabled_link = f"/etc/nginx/sites-enabled/{config_name}"
     run("mkdir -p /var/www/letsencrypt/.well-known/acme-challenge")
-    _remove_stale_gogs_nginx_sites(config_name)
-    with open(config_file, "w", encoding="utf-8") as file_obj:
-        file_obj.write(
-            generate_gogs_nginx_config(
-                server_name,
-                backend_port,
-                public_tls_port=public_tls_port,
-                forwarded_proto="$scheme",
-                cloudflare_origin=config.enable_cloudflare,
-                redirect_plain_http=bool(domain and config.enable_ssl),
-                loopback_only=loopback_only,
-                enable_ipv6=bool(domain),
-            )
-        )
-    if not os.path.exists(enabled_link):
+    removed_stale = _remove_stale_gogs_nginx_sites(config_name)
+    initial_config = generate_gogs_nginx_config(
+        server_name,
+        backend_port,
+        public_tls_port=public_tls_port,
+        forwarded_proto="$scheme",
+        cloudflare_origin=config.enable_cloudflare,
+        redirect_plain_http=bool(domain and config.enable_ssl),
+        loopback_only=loopback_only,
+        enable_ipv6=bool(domain),
+    )
+    previous_config = None
+    if os.path.isfile(config_file) and not os.path.islink(config_file):
+        try:
+            with open(config_file, "r", encoding="utf-8") as existing_file:
+                previous_config = existing_file.read()
+        except OSError:
+            previous_config = None
+    link_missing = not os.path.exists(enabled_link)
+    config_changed = previous_config != initial_config
+    if config_changed:
+        with open(config_file, "w", encoding="utf-8") as file_obj:
+            file_obj.write(initial_config)
+    if link_missing:
         run(f"ln -s {shlex.quote(config_file)} {shlex.quote(enabled_link)}")
-    result = run("nginx -t", check=False)
-    if result.returncode != 0:
-        raise RuntimeError("nginx configuration test failed for Gogs")
-    run("systemctl reload nginx")
+    if config_changed or link_missing or removed_stale:
+        result = run("nginx -t", check=False)
+        if result.returncode != 0:
+            raise RuntimeError("nginx configuration test failed for Gogs")
+        run("systemctl reload nginx")
     print("  ✓ nginx configured for Gogs")
 
     if config.enable_ssl and domain and not config.enable_cloudflare:
         install_certbot(config)
         if not obtain_letsencrypt_certificate([domain], config.ssl_email, domain):
             raise RuntimeError("Could not obtain the requested Gogs TLS certificate")
-        with open(config_file, "w", encoding="utf-8") as file_obj:
-            file_obj.write(
-                generate_gogs_nginx_config(
-                    server_name,
-                    backend_port,
-                    public_tls_port=public_tls_port,
-                    forwarded_proto="$scheme",
-                    cloudflare_origin=config.enable_cloudflare,
-                    redirect_plain_http=True,
-                    loopback_only=loopback_only,
-                    enable_ipv6=True,
-                )
-            )
+        tls_config = generate_gogs_nginx_config(
+            server_name,
+            backend_port,
+            public_tls_port=public_tls_port,
+            forwarded_proto="$scheme",
+            cloudflare_origin=config.enable_cloudflare,
+            redirect_plain_http=True,
+            loopback_only=loopback_only,
+            enable_ipv6=True,
+        )
         setup_certificate_renewal()
-        result = run("nginx -t", check=False)
-        if result.returncode != 0:
-            raise RuntimeError(
-                "nginx configuration test failed after enabling Gogs TLS"
-            )
-        run("systemctl reload nginx")
+        if tls_config != initial_config:
+            with open(config_file, "w", encoding="utf-8") as file_obj:
+                file_obj.write(tls_config)
+            result = run("nginx -t", check=False)
+            if result.returncode != 0:
+                raise RuntimeError(
+                    "nginx configuration test failed after enabling Gogs TLS"
+                )
+            run("systemctl reload nginx")
         print("  ✓ Let's Encrypt enabled for Gogs")
     elif config.enable_ssl:
         print(
@@ -829,9 +885,8 @@ def _write_gogs_nginx_config(
 
 def _configure_git_ssh_access() -> None:
     os.makedirs(GOGS_SSH_DROPIN_DIR, exist_ok=True)
-    with open(GOGS_SSH_DROPIN_FILE, "w", encoding="utf-8") as file_obj:
-        file_obj.write(
-            f"""# Managed by basaltwater for Gogs Git-over-SSH
+    desired = (
+        f"""# Managed by basaltwater for Gogs Git-over-SSH
 Match User {GOGS_GIT_USER}
     PasswordAuthentication no
     KbdInteractiveAuthentication no
@@ -843,7 +898,17 @@ Match User {GOGS_GIT_USER}
     PermitTunnel no
     GatewayPorts no
 """
-        )
+    )
+    if os.path.isfile(GOGS_SSH_DROPIN_FILE) and not os.path.islink(GOGS_SSH_DROPIN_FILE):
+        try:
+            with open(GOGS_SSH_DROPIN_FILE, "r", encoding="utf-8") as existing_file:
+                if existing_file.read() == desired:
+                    print("  ✓ SSH already configured for Git-over-SSH access")
+                    return
+        except OSError:
+            pass
+    with open(GOGS_SSH_DROPIN_FILE, "w", encoding="utf-8") as file_obj:
+        file_obj.write(desired)
 
     reload_result = run("systemctl reload ssh", check=False)
     if reload_result.returncode != 0:
@@ -949,10 +1014,14 @@ def _reconcile_gogs_direct_firewall(config: SetupConfig, port: int) -> None:
                 "remove them before using source-restricted Gogs access"
             )
 
+    existing_comments = {comment for _number, comment, _line in existing_rules}
     desired_comments: set[str] = set()
+    added_rules = False
     for source in sources:
         comment = f"{_GOGS_RULE_COMMENT_PREFIX} {port}/tcp source {source}"
         desired_comments.add(comment)
+        if comment in existing_comments:
+            continue
         result = run(
             "ufw allow from "
             f"{shlex.quote(source)} to any port {port} proto tcp "
@@ -961,8 +1030,9 @@ def _reconcile_gogs_direct_firewall(config: SetupConfig, port: int) -> None:
         )
         if result.returncode != 0:
             raise RuntimeError("Could not install a requested Gogs source rule")
+        added_rules = True
 
-    updated_rules = _ufw_numbered_rules()
+    updated_rules = _ufw_numbered_rules() if added_rules else existing_rules
     observed_comments = {comment for _number, comment, _line in updated_rules}
     missing = desired_comments - observed_comments
     if missing:
@@ -1331,17 +1401,23 @@ def check_gogs_storage_health(data_path: str) -> Mapping[str, Any]:
         f"{data_path}/repositories",
         f"{data_path}/log",
     )
-    for path in managed_paths:
-        result = run(
-            f"runuser -u {shlex.quote(GOGS_GIT_USER)} -- "
-            f"test -r {shlex.quote(path)} -a -w {shlex.quote(path)} "
-            f"-a -x {shlex.quote(path)}",
-            check=False,
+    quoted_paths = " ".join(shlex.quote(path) for path in managed_paths)
+    access_script = (
+        'for p in "$@"; do '
+        'test -r "$p" -a -w "$p" -a -x "$p" || { printf "%s\\n" "$p"; exit 1; }; '
+        'done'
+    )
+    access_result = run(
+        f"runuser -u {shlex.quote(GOGS_GIT_USER)} -- "
+        f"sh -c {shlex.quote(access_script)} _ {quoted_paths}",
+        check=False,
+        capture_output=True,
+    )
+    if access_result.returncode != 0:
+        failed_path = (getattr(access_result, "stdout", None) or "").strip() or data_path
+        raise RuntimeError(
+            f"Gogs data path is not accessible and writable by git: {failed_path}"
         )
-        if result.returncode != 0:
-            raise RuntimeError(
-                f"Gogs data path is not accessible and writable by git: {path}"
-            )
 
     database_path = f"{data_path}/data/gogs.db"
     if not os.path.isfile(database_path) or os.path.islink(database_path):

@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import grp
 import hashlib
+import json
 import os
 import pwd
 import re
 import secrets
 import shutil
+import stat
 import tempfile
 import time
 from typing import Any
@@ -1439,7 +1441,20 @@ def configure_web_panel(config: SetupConfig) -> None:
         if config.system_type == "server_proxmox" and config.enable_ssl:
             manifest["certificate_trust"] = {"certificate": cert_path, "local_ca": local_ca}
         os.makedirs(WEB_PANEL_CONFIG_DIR, mode=0o750, exist_ok=True)
-        write_json_atomic(WEB_PANEL_MANIFEST, manifest, mode=0o644, sort_keys=True)
+        manifest_bytes = (
+            json.dumps(manifest, indent=2, sort_keys=True, allow_nan=False) + "\n"
+        ).encode("utf-8")
+        manifest_unchanged = False
+        if os.path.isfile(WEB_PANEL_MANIFEST) and not os.path.islink(WEB_PANEL_MANIFEST):
+            try:
+                manifest_stat = os.stat(WEB_PANEL_MANIFEST)
+                if stat.S_IMODE(manifest_stat.st_mode) == 0o644:
+                    with open(WEB_PANEL_MANIFEST, "rb") as manifest_file:
+                        manifest_unchanged = manifest_file.read() == manifest_bytes
+            except OSError:
+                manifest_unchanged = False
+        if not manifest_unchanged:
+            write_json_atomic(WEB_PANEL_MANIFEST, manifest, mode=0o644, sort_keys=True)
         _configure_audit_exporter(
             account.pw_gid,
             audit_applicable=can_manage_auditd(config.machine_type, config.system_type),

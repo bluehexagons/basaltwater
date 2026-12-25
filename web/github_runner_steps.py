@@ -35,11 +35,17 @@ from lib.maintenance_defaults import APT_LOCK_OPTIONS, APT_UPDATE_OPTIONS
 from lib.maintenance_systemd import configure_maintenance_timer
 from lib.github_runner_registration import RunnerRegistrationError, registration_error_message
 from lib.release_management import GitHubReleaseUnavailable, fetch_latest_verified_github_release_asset
-from lib.remote_utils import is_dry_run, read_os_release, run
+from lib.remote_utils import is_dry_run, missing_packages, read_os_release, run
 from lib.setup_directories import check_directory_path, directory_fd
 from lib.unit_transaction import replace_units, snapshot_unit_file
 from lib.setup_rules.github_runner import validate_github_runner_settings
 from lib.validation import validate_filesystem_path, validate_runner_registration_token
+
+
+_RUNNER_APT_PACKAGES = (
+    "ca-certificates", "libicu76", "libssl3t64", "libkrb5-3",
+    "zlib1g", "liblttng-ust1t64", "libcurl4t64", "libunwind8",
+)
 
 
 def check_runner_platform(config: SetupConfig) -> None:
@@ -525,9 +531,10 @@ def _setup_runner(policy: dict, token: bytes | None, paths: RunnerPaths | None =
     _directory(HOOK_DIR)
     _prepare_queue()
     if dependencies:
-        run(["apt-get", *APT_LOCK_OPTIONS, *APT_UPDATE_OPTIONS, "update"])
-        run(["apt-get", *APT_LOCK_OPTIONS, "install", "-y", "--no-install-recommends", "ca-certificates", "libicu76",
-             "libssl3t64", "libkrb5-3", "zlib1g", "liblttng-ust1t64", "libcurl4t64", "libunwind8"])
+        missing = missing_packages(_RUNNER_APT_PACKAGES)
+        if missing:
+            run(["apt-get", *APT_LOCK_OPTIONS, *APT_UPDATE_OPTIONS, "update"])
+            run(["apt-get", *APT_LOCK_OPTIONS, "install", "-y", "--no-install-recommends", *missing])
     with ExitStack() as publication:
         if previous is None or previous["runner_version"] != policy["runner_version"]:
             temporary = publication.enter_context(tempfile.TemporaryDirectory(
@@ -551,7 +558,17 @@ def _setup_runner(policy: dict, token: bytes | None, paths: RunnerPaths | None =
                 publication.enter_context(_replace_runner_release(application, previous, resolved))
         else:
             run(["systemctl", "stop", SERVICE], timeout=120)
-        write_text_atomic(HOOK, render_hook(resolved.instance), mode=0o755)
+        hook_content = render_hook(resolved.instance)
+        hook_current = False
+        if os.path.isfile(HOOK) and not os.path.islink(HOOK):
+            try:
+                if stat.S_IMODE(os.stat(HOOK).st_mode) == 0o755:
+                    with open(HOOK, "r", encoding="utf-8") as existing_hook:
+                        hook_current = existing_hook.read() == hook_content
+            except OSError:
+                hook_current = False
+        if not hook_current:
+            write_text_atomic(HOOK, hook_content, mode=0o755)
         write_json_atomic(POLICY, policy, mode=0o644)
     registered = policy["registration"] == "registered"
     replace_units({SERVICE: render_unit(paths)}, activate=(SERVICE,) if registered else ())

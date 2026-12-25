@@ -675,7 +675,7 @@ def _write_backup(value: dict, destination: Path, tree: StorageTree) -> None:
     descriptor, staging = tempfile.mkstemp(prefix=".homebox-backup-", dir=destination.parent)
     try:
         with os.fdopen(descriptor, "wb") as stream:
-            with tarfile.open(fileobj=stream, mode="w:gz", dereference=True) as bundle:
+            with tarfile.open(fileobj=stream, mode="w:gz", compresslevel=1, dereference=True) as bundle:
                 _archive_add(bundle, "state.json", value)
                 _archive_add(bundle, "secrets.json", secret)
                 bundle.add(release_path(value), arcname="homebox", recursive=False)
@@ -814,7 +814,7 @@ def _preserve_damaged(value: dict, destination: Path) -> None:
     descriptor = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     try:
         with os.fdopen(descriptor, "wb") as stream:
-            with tarfile.open(fileobj=stream, mode="w:gz", dereference=True) as bundle:
+            with tarfile.open(fileobj=stream, mode="w:gz", compresslevel=1, dereference=True) as bundle:
                 for path, name in paths:
                     if path.is_dir() and path in (data, CONFIG):
                         opening = _data_tree(value) if path == data else storage_tree(path)
