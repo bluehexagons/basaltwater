@@ -199,16 +199,13 @@ class TestCleanupHelpers(unittest.TestCase):
         mock_run_command.return_value = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
         cleanup_maintenance.cleanup_apt_cache()
 
+        mock_run_command.assert_called_once()
         first_call = mock_run_command.call_args_list[0]
         self.assertEqual(
             first_call.args[0],
-            ["/usr/bin/apt-get", "autoclean", "-qq", "-o", "DPkg::Lock::Timeout=300"],
-        )
-        self.assertEqual(first_call.kwargs["env"]["DEBIAN_FRONTEND"], "noninteractive")
-        self.assertEqual(
-            mock_run_command.call_args_list[1].args[0],
             ["/usr/bin/apt-get", "clean", "-o", "DPkg::Lock::Timeout=300"],
         )
+        self.assertEqual(first_call.kwargs["env"]["DEBIAN_FRONTEND"], "noninteractive")
 
     @patch("common.service_tools.cleanup_maintenance.run_cleanup_command", return_value=None)
     @patch("common.service_tools.cleanup_maintenance.shutil.which", return_value="/usr/bin/apt-get")

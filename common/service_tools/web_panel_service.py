@@ -653,7 +653,7 @@ def _deduplicate_services(
     configured: list[object], dynamic: list[dict[str, str]]
 ) -> list[dict[str, Any]]:
     services: list[dict[str, Any]] = []
-    seen: set[str] = set()
+    seen: dict[str, dict[str, Any]] = {}
     for record in [*configured, *dynamic]:
         if not isinstance(record, dict):
             continue
@@ -661,8 +661,8 @@ def _deduplicate_services(
         label = record.get("label")
         if not url or not isinstance(label, str) or not label:
             continue
-        if url in seen:
-            existing = next(service for service in services if service["url"] == url)
+        existing = seen.get(url)
+        if existing is not None:
             if record.get("application") == "t3code":
                 existing["application"] = "t3code"
             if record.get("upstream"):
@@ -688,7 +688,7 @@ def _deduplicate_services(
         if (probe_port := _homebox_probe_port(record)) is not None:
             service["probe"] = {"kind": "homebox", "port": probe_port}
         services.append(service)
-        seen.add(url)
+        seen[url] = service
     return services
 
 
@@ -707,6 +707,7 @@ class WebPanelState:
         self.manifest = manifest
         self.csrf_token = secrets.token_urlsafe(32)
         self._lock = threading.Lock()
+        self._request_local = threading.local()
         self._audit_snapshot_path = audit_snapshot_path
         self._notification_log_path = notification_log_path
         self._ingest_token = (
@@ -736,11 +737,36 @@ class WebPanelState:
     def notification_ingest_enabled(self) -> bool:
         return self.manifest["features"].get("notification_ingest") is True
 
+    @contextmanager
+    def _request_features_scope(self) -> Iterator[None]:
+        """Cache feature discovery for the duration of one read-only HTTP request."""
+        previous_active = getattr(self._request_local, "in_request", False)
+        previous_features = getattr(self._request_local, "features", None)
+        self._request_local.in_request = True
+        self._request_local.features = None
+        try:
+            yield
+        finally:
+            self._request_local.in_request = previous_active
+            self._request_local.features = previous_features
+
     def features(self) -> PanelFeatures:
+        request_local = getattr(self, "_request_local", None)
+        if request_local is not None:
+            cached = getattr(request_local, "features", None)
+            if cached is not None:
+                return cached
         if self.manifest["system_type"] == "server_proxmox":
-            return PanelFeatures(admin_page=False)
-        return discover_features(self.agent_tasks.home, admin=bool(self.admin.approval_url),
-                                 configured=self.manifest["features"])
+            result = PanelFeatures(admin_page=False)
+        else:
+            result = discover_features(
+                self.agent_tasks.home,
+                admin=bool(self.admin.approval_url),
+                configured=self.manifest["features"],
+            )
+        if request_local is not None and getattr(request_local, "in_request", False):
+            request_local.features = result
+        return result
 
     def start_background_workers(self) -> None:
         """Start only the prompt or publishing workers available to this panel."""
@@ -890,6 +916,43 @@ _PROJECT_FORMS = {page.ACTION: page for page in (publishing_github, publishing_g
 _PUBLISHING_ACTIONS = tuple("/actions/publishing/" + action for action in PUBLISHING_FIELDS)
 # What reading a project, release or rollout can raise.
 _READ_ERRORS = (OSError, RuntimeError, ValueError)
+_FEATURE_PAGES: dict[str, str] = {
+    "/github-runner": "github-runner",
+    RUNNER_REGISTRATION_ENDPOINT: "github-runner",
+    "/agents": "agents", "/agent-tools": "agent-tools", "/agent-inbox": "agent-inbox",
+    "/maintenance-agent": "maintenance-agent", "/credentials": "credentials",
+    "/publishing": "publishing", PUBLISHING_ACCOUNT_STATUS_PATH: "publishing", PUBLISHING_WORKFLOW_STATUS_PATH: "publishing",
+    publishing_rollouts.PATH: "publishing", publishing_rollouts.STATUS_PATH: "publishing",
+    publishing_rollouts.RELEASES_ACTION: "publishing",
+    publishing_workflow.PATH: "publishing", publishing_workflow.STATUS_PATH: "publishing",
+    "/publishing/itch-editor": "publishing",
+    publishing_workflow.ACTION: "publishing", publishing_git.ACTION: "publishing",
+    publishing_github.PATH: "publishing", publishing_github.PLAN_PATH: "publishing", publishing_github.ACTION: "publishing",
+    PUBLISHING_BUILD_STATUS_PATH: "publishing",
+    PUBLISHING_IMPORT_PATH: "publishing", publishing_import.ACTION: "publishing", publishing_releases.ACTION: "publishing",
+    publishing_releases.ITCH_CHANNELS_ACTION: "publishing", "/actions/publishing/steam-catalog": "publishing",
+    "/admin": "admin", "/shares-data": "shares-data",
+    "/actions/data/review": "shares-data", "/actions/data/submit": "shares-data",
+    COMPARE_ACTION: "shares-data", VERIFY_ACTION: "shares-data", MEDIA_PATH: "shares-data",
+    "/actions/samba/review": "shares-data", "/actions/samba/submit": "shares-data", "/actions/samba/cancel": "shares-data",
+    "/actions/shares/review": "shares-data", "/actions/shares/submit": "shares-data", "/actions/shares/cancel": "shares-data",
+    "/actions/routines/review": "shares-data", "/actions/routines/submit": "shares-data", "/actions/routines/cancel": "shares-data",
+    "/actions/agent-task": "agent-tools", "/actions/agent-task/save": "agent-tools",
+    "/actions/agent-tool/prepare": "agent-tools", "/actions/agent-diagnostics": "agents",
+    "/actions/agent-inbox": "agent-inbox", "/actions/maintenance-agent": "maintenance-agent",
+    "/actions/admin/cancel": "admin",
+    "/actions/credentials/identity": "credentials",
+    "/actions/credentials/github": "credentials", "/actions/credentials/github-remove": "credentials",
+    GITHUB_LOGIN_ACTION: "credentials", GITHUB_CANCEL_ACTION: "credentials", GITHUB_CHECK_ACTION: "credentials",
+    GITHUB_LOGIN_STATUS: "credentials",
+    GITHUB_REPOSITORIES: "publishing",
+    **{"/actions/publishing/" + action: "publishing" for action in PUBLISHING_FIELDS},
+}
+_GITHUB_FEATURE_PATHS = frozenset({
+    "/actions/credentials/github", "/actions/credentials/github-remove",
+    GITHUB_LOGIN_ACTION, GITHUB_CANCEL_ACTION, GITHUB_CHECK_ACTION, GITHUB_LOGIN_STATUS,
+    GITHUB_REPOSITORIES,
+})
 
 
 class _Refusal(Exception):
@@ -939,39 +1002,7 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             return self.state.features().headscale
         if path in {t3_panel.PAIRING_PAGE, t3_panel.PAIRING_ACTION}:
             return self.state.features().t3
-        pages = {
-            "/github-runner": "github-runner",
-            RUNNER_REGISTRATION_ENDPOINT: "github-runner",
-            "/agents": "agents", "/agent-tools": "agent-tools", "/agent-inbox": "agent-inbox",
-            "/maintenance-agent": "maintenance-agent", "/credentials": "credentials",
-            "/publishing": "publishing", PUBLISHING_ACCOUNT_STATUS_PATH: "publishing", PUBLISHING_WORKFLOW_STATUS_PATH: "publishing",
-            publishing_rollouts.PATH: "publishing", publishing_rollouts.STATUS_PATH: "publishing",
-            publishing_rollouts.RELEASES_ACTION: "publishing",
-            publishing_workflow.PATH: "publishing", publishing_workflow.STATUS_PATH: "publishing",
-            "/publishing/itch-editor": "publishing",
-            publishing_workflow.ACTION: "publishing", publishing_git.ACTION: "publishing",
-            publishing_github.PATH: "publishing", publishing_github.PLAN_PATH: "publishing", publishing_github.ACTION: "publishing",
-            PUBLISHING_BUILD_STATUS_PATH: "publishing",
-            PUBLISHING_IMPORT_PATH: "publishing", publishing_import.ACTION: "publishing", publishing_releases.ACTION: "publishing",
-            publishing_releases.ITCH_CHANNELS_ACTION: "publishing", "/actions/publishing/steam-catalog": "publishing",
-            "/admin": "admin", "/shares-data": "shares-data",
-            "/actions/data/review": "shares-data", "/actions/data/submit": "shares-data",
-            COMPARE_ACTION: "shares-data", VERIFY_ACTION: "shares-data", MEDIA_PATH: "shares-data",
-            "/actions/samba/review": "shares-data", "/actions/samba/submit": "shares-data", "/actions/samba/cancel": "shares-data",
-            "/actions/shares/review": "shares-data", "/actions/shares/submit": "shares-data", "/actions/shares/cancel": "shares-data",
-            "/actions/routines/review": "shares-data", "/actions/routines/submit": "shares-data", "/actions/routines/cancel": "shares-data",
-            "/actions/agent-task": "agent-tools", "/actions/agent-task/save": "agent-tools",
-            "/actions/agent-tool/prepare": "agent-tools", "/actions/agent-diagnostics": "agents",
-            "/actions/agent-inbox": "agent-inbox", "/actions/maintenance-agent": "maintenance-agent",
-            "/actions/admin/cancel": "admin",
-            "/actions/credentials/identity": "credentials",
-            "/actions/credentials/github": "credentials", "/actions/credentials/github-remove": "credentials",
-            GITHUB_LOGIN_ACTION: "credentials", GITHUB_CANCEL_ACTION: "credentials", GITHUB_CHECK_ACTION: "credentials",
-            GITHUB_LOGIN_STATUS: "credentials",
-            GITHUB_REPOSITORIES: "publishing",
-            **{"/actions/publishing/" + action: "publishing" for action in PUBLISHING_FIELDS},
-        }
-        page = pages.get(path)
+        page = _FEATURE_PAGES.get(path)
         if page is None:
             return True
         features = self.state.features()
@@ -979,9 +1010,7 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             return page in features.pages and "butler" in features.tools
         if path == "/actions/admin/cancel":
             return features.admin
-        if path in {"/actions/credentials/github", "/actions/credentials/github-remove",
-                    GITHUB_LOGIN_ACTION, GITHUB_CANCEL_ACTION, GITHUB_CHECK_ACTION, GITHUB_LOGIN_STATUS,
-                    GITHUB_REPOSITORIES} and "gh" not in features.tools:
+        if path in _GITHUB_FEATURE_PATHS and "gh" not in features.tools:
             return False
         if path == "/actions/publishing/writing-task" and not features.prompts:
             return False
@@ -1096,17 +1125,19 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             return
         if self._get_asset(path, query):
             return
-        if not self._feature_available(path):
-            self._send(HTTPStatus.NOT_FOUND, "Feature is not installed on this machine\n", "text/plain")
-            return
-        page = self._PAGES.get(path)
-        if page is None:
-            self._send(HTTPStatus.NOT_FOUND, "Not found\n", "text/plain")
-            return
-        try:
-            page(self, path, query)
-        except _Refusal as refusal:
-            self._send(refusal.status, refusal.message + "\n", "text/plain")
+        scope = getattr(getattr(self, "state", None), "_request_features_scope", nullcontext)
+        with scope():
+            if not self._feature_available(path):
+                self._send(HTTPStatus.NOT_FOUND, "Feature is not installed on this machine\n", "text/plain")
+                return
+            page = self._PAGES.get(path)
+            if page is None:
+                self._send(HTTPStatus.NOT_FOUND, "Not found\n", "text/plain")
+                return
+            try:
+                page(self, path, query)
+            except _Refusal as refusal:
+                self._send(refusal.status, refusal.message + "\n", "text/plain")
 
     def _get_asset(self, path: str, query: str) -> bool:
         """Send a file or public page that needs no feature, and return whether the path was one."""

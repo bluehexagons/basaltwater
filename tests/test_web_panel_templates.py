@@ -263,6 +263,17 @@ class PanelFeatureTest(unittest.TestCase):
         run.assert_not_called()
         spawn.assert_not_called()
 
+    def test_logs_and_jobs_requests_discover_features_once_per_request(self) -> None:
+        for path in ("/logs", "/jobs"):
+            with self.subTest(path=path), patch.object(
+                panel, "discover_features", wraps=panel.discover_features
+            ) as discover:
+                handler = object.__new__(panel.WebPanelHandler)
+                handler.state, handler.path, handler._send = self.state, path, Mock()
+                handler.do_GET()
+                self.assertEqual(handler._send.call_args.args[0], panel.HTTPStatus.OK)
+                self.assertEqual(discover.call_count, 1)
+
     def test_installation_changes_are_visible_on_next_request_without_sign_in(self) -> None:
         self.assertNotIn("agents", self.state.features().pages)
         self.tool.side_effect = lambda name, home: f"{home}/.local/bin/{name}" if name in {"codex", "git", "gh", "butler"} else None

@@ -233,6 +233,33 @@ class BrokerTests(unittest.TestCase):
             self.assertEqual(self.broker.status(request["id"])["state"], "invalidated")
         self.runner.assert_not_called()
 
+    def test_broker_indexes_and_event_driven_worker_wakeup(self):
+        indexes = {
+            row["name"]
+            for row in self.broker.db.execute(
+                "SELECT name FROM sqlite_master WHERE type='index'"
+            ).fetchall()
+        }
+        self.assertTrue(
+            {
+                "idx_requests_state_created",
+                "idx_requests_state_expires",
+                "idx_requests_uid_created",
+                "idx_events_request_id",
+            } <= indexes
+        )
+        self.assertEqual(self.broker.next_worker_wakeup(max_wait=30.0), 30.0)
+        self.broker._work_event.clear()
+        request = self.request()
+        self.assertTrue(self.broker._work_event.is_set())
+        wait_pending = self.broker.next_worker_wakeup(max_wait=30.0)
+        self.assertGreaterEqual(wait_pending, 0.05)
+        self.assertLessEqual(wait_pending, 30.0)
+        self.broker._work_event.clear()
+        self.broker.decide(request["id"], request["digest"], True, "operator")
+        self.assertTrue(self.broker._work_event.is_set())
+        self.assertEqual(self.broker.next_worker_wakeup(max_wait=30.0), 0.0)
+
     def test_expiry_and_denial_never_execute(self):
         request = self.request()
         with patch("common.service_tools.privilege_broker.time.time", return_value=request["expires"] + 1):

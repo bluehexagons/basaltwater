@@ -44,19 +44,27 @@ def digest(value: object) -> str:
     return hashlib.sha256(canonical(value).encode()).hexdigest()
 
 
-def protected_path(path: str, *, directory: bool = False) -> None:
+def protected_path(path: str, *, directory: bool = False, check_ancestors: bool = True) -> None:
     """Reject symlinks and non-root-writable-only paths, including ancestors."""
-    validate_filesystem_path(path, must_exist=True)
+    validate_filesystem_path(path)
     if not os.path.isabs(path) or os.path.normpath(path) != path:
         raise ValueError("Protected paths must be absolute and normalized")
-    for candidate in (Path(path), *Path(path).parents):
+    target = Path(path)
+    try:
+        info = target.lstat()
+    except FileNotFoundError:
+        raise ValueError(f"Path does not exist: {path}") from None
+    if (
+        info.st_uid != 0 or info.st_mode & 0o022
+        or (directory and not stat.S_ISDIR(info.st_mode))
+        or (not directory and not stat.S_ISREG(info.st_mode))
+    ):
+        raise ValueError(f"Unsafe privileged path: {target}")
+    if not check_ancestors:
+        return
+    for candidate in target.parents:
         info = candidate.lstat()
-        expected_dir = directory or candidate != Path(path)
-        if (
-            info.st_uid != 0 or info.st_mode & 0o022
-            or (expected_dir and not stat.S_ISDIR(info.st_mode))
-            or (not expected_dir and not stat.S_ISREG(info.st_mode))
-        ):
+        if info.st_uid != 0 or info.st_mode & 0o022 or not stat.S_ISDIR(info.st_mode):
             raise ValueError(f"Unsafe privileged path: {candidate}")
 
 

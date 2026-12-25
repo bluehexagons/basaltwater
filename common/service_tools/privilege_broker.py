@@ -166,6 +166,8 @@ class Broker:
         self.runner = runner
         self.jobs = JobStore(os.path.join(os.path.dirname(database), "jobs")) if jobs is None else jobs
         self._unit_checks: dict[str, float] = {}
+        self._work_event = threading.Event()
+        self._monitor_event = threading.Event()
         self.lock = threading.RLock()
         self.secrets = secret_service(self) if secret_service else None
         self.registrations = _lazy("headscale_portal").TransientRegistrations()
@@ -184,6 +186,10 @@ class Broker:
                 sequence INTEGER PRIMARY KEY, at REAL NOT NULL,
                 request_id TEXT NOT NULL, state TEXT NOT NULL, actor TEXT
             );
+            CREATE INDEX IF NOT EXISTS idx_requests_state_created ON requests(state, created);
+            CREATE INDEX IF NOT EXISTS idx_requests_state_expires ON requests(state, expires);
+            CREATE INDEX IF NOT EXISTS idx_requests_uid_created ON requests(uid, created);
+            CREATE INDEX IF NOT EXISTS idx_events_request_id ON events(request_id);
         """)
         if "execution" not in {row["name"] for row in self.db.execute("PRAGMA table_info(requests)")}:
             self.db.execute("ALTER TABLE requests ADD COLUMN execution TEXT")
@@ -205,6 +211,10 @@ class Broker:
         self.db.execute("UPDATE requests SET state=?,actor=? WHERE id=?", (state, actor, request_id))
         self.db.execute("INSERT INTO events(at,request_id,state,actor) VALUES(?,?,?,?)",
                         (time.time(), request_id, state, actor))
+        if state in {"pending", "approved", "ready", "awaiting_controller"}:
+            self._work_event.set()
+        elif state in {"running", "stopping"}:
+            self._monitor_event.set()
         if state in {"cancelled", "denied", "expired", "invalidated", "succeeded", "failed", "uncertain"}:
             row = self.db.execute("SELECT plan FROM requests WHERE id=?", (request_id,)).fetchone()
             plan = json.loads(row["plan"])
@@ -597,7 +607,47 @@ class Broker:
                 self._transition(row["id"], final, current["actor"])
             self._unit_checks.pop(row["id"], None)
             finished += 1
+        if finished:
+            self._work_event.set()
         return finished
+
+    def next_worker_wakeup(self, max_wait: float = 30.0) -> float:
+        """Return seconds to sleep before the next expiry or scheduled housekeeping."""
+        with self.lock:
+            if self.db.execute(
+                "SELECT 1 FROM requests WHERE state IN ('approved','ready') LIMIT 1"
+            ).fetchone():
+                # Only sleep briefly if all approved work is waiting on a job slot.
+                running = self.db.execute(
+                    "SELECT count(*) FROM requests WHERE state IN ('running','stopping')"
+                ).fetchone()[0]
+                if running < MAX_RUNNING_JOBS:
+                    return 0.0
+            row = self.db.execute(
+                "SELECT MIN(expires) FROM requests WHERE state IN ('pending','approved','awaiting_controller')"
+            ).fetchone()
+        earliest = row[0] if row else None
+        if earliest is None:
+            return max_wait
+        return max(0.05, min(max_wait, earliest - time.time()))
+
+    def _next_monitor_wakeup(self, next_prune: float) -> float:
+        """Sleep up to 1s while jobs or secret leases/grants are active; otherwise until next maintenance."""
+        now_mono = time.monotonic()
+        wait = max(0.1, next_prune - now_mono)
+        with self.lock:
+            has_jobs = self.db.execute(
+                "SELECT 1 FROM requests WHERE state IN ('running','stopping') LIMIT 1"
+            ).fetchone() is not None
+            if has_jobs:
+                return 1.0
+            if self.secrets is not None:
+                if getattr(self.secrets, "grants", None) or getattr(self.secrets, "_leases", None):
+                    return 1.0
+                next_maint = getattr(self.secrets, "_next_maintenance", None)
+                if isinstance(next_maint, (int, float)):
+                    wait = min(wait, max(0.1, next_maint - self.secrets.clock()))
+        return min(wait, 60.0)
 
     def prune_jobs(self) -> None:
         """Expire job artifacts while keeping request and decision history."""
@@ -615,6 +665,7 @@ class Broker:
         """Reconcile jobs even while the execution worker waits for a fixed action."""
         next_prune = time.monotonic() + 60
         while True:
+            self._monitor_event.clear()
             try:
                 self.poll_jobs()
             except (OSError, ValueError, sqlite3.Error):
@@ -631,7 +682,7 @@ class Broker:
                 except (OSError, ValueError, sqlite3.Error):
                     print("Privileged job cleanup unavailable", file=sys.stderr)
                 next_prune = time.monotonic() + 3600
-            time.sleep(1)
+            self._monitor_event.wait(self._next_monitor_wakeup(next_prune))
 
     def admin_catalog(self) -> dict:
         """Report fixed host-action availability to the isolated approver."""
@@ -694,10 +745,13 @@ class Broker:
         try:
             with self.lock:
                 if owner:
-                    return self.secrets.owner_call(message["actor"], message["call"], message["arguments"])
-                if holder is None:
-                    raise BrokerPermissionRejected("The calling process could not be identified")
-                return self.secrets.requester_call(uid, holder, message["call"], message["arguments"])
+                    result = self.secrets.owner_call(message["actor"], message["call"], message["arguments"])
+                else:
+                    if holder is None:
+                        raise BrokerPermissionRejected("The calling process could not be identified")
+                    result = self.secrets.requester_call(uid, holder, message["call"], message["arguments"])
+                self._monitor_event.set()
+                return result
         except SecretError as exc:
             raise BrokerRequestRejected(str(exc)) from exc
 
@@ -859,11 +913,22 @@ class Broker:
                 result["blocked"].update({key: "Power control is denied by administrator policy." for key in ("reboot", "reboot-warning", "shutdown")})
             with self.lock, self.db:
                 self._expire()
-                rows = self.db.execute("SELECT id,created,state,plan FROM requests WHERE uid=? ORDER BY created DESC LIMIT 100", (uid,)).fetchall()
-                result["requests"] = [{"id": row["id"], "created": row["created"], "state": row["state"],
-                                       "action": json.loads(row["plan"])["parameters"]["action"],
-                                       "review_url": policy["origin"] + "/requests/" + row["id"]}
-                                      for row in rows if json.loads(row["plan"])["operation"] == "admin.run"][:20]
+                rows = self.db.execute(
+                    "SELECT id,created,state,plan FROM requests "
+                    "WHERE uid=? AND json_extract(plan,'$.operation')='admin.run' "
+                    "ORDER BY created DESC LIMIT 20",
+                    (uid,),
+                ).fetchall()
+                result["requests"] = [
+                    {
+                        "id": row["id"],
+                        "created": row["created"],
+                        "state": row["state"],
+                        "action": json.loads(row["plan"])["parameters"]["action"],
+                        "review_url": policy["origin"] + "/requests/" + row["id"],
+                    }
+                    for row in rows
+                ]
                 # The panel can inspect its account's broker work, but receives
                 # neither approval authority nor potentially sensitive argv.
                 rows = self.db.execute(f"SELECT id,created,expires,state,plan,execution FROM requests WHERE uid=? ORDER BY {_REVIEW_ORDER} LIMIT 20", (uid,)).fetchall()
@@ -1060,14 +1125,18 @@ def main() -> None:
     next_password_cleanup = time.monotonic() + 30
     threading.Thread(target=broker.monitor_jobs, daemon=True).start()
     while True:
-        if time.monotonic() >= next_password_cleanup:
+        broker._work_event.clear()
+        now_mono = time.monotonic()
+        if now_mono >= next_password_cleanup:
             try:
                 _lazy("prune_passwords")()
             except (OSError, ValueError, subprocess.SubprocessError):
                 print("Samba password staging cleanup unavailable", file=sys.stderr)
-            next_password_cleanup = time.monotonic() + 30
+            next_password_cleanup = now_mono + 30
         if not broker.execute_next():
-            time.sleep(0.25)
+            wait = broker.next_worker_wakeup(max(0.05, next_password_cleanup - time.monotonic()))
+            if wait > 0:
+                broker._work_event.wait(wait)
 
 
 if __name__ == "__main__":

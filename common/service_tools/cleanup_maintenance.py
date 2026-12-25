@@ -139,15 +139,13 @@ def cleanup_apt_cache() -> list[str]:
     env = os.environ.copy()
     env["DEBIAN_FRONTEND"] = "noninteractive"
 
-    failures: list[str] = []
-    for command, action in (
-        ([apt_get, "autoclean", "-qq"] + APT_LOCK_OPTIONS, "APT autoclean"),
-        ([apt_get, "clean"] + APT_LOCK_OPTIONS, "APT clean"),
-    ):
-        failure = run_cleanup_command(command, action, env=env)
-        if failure:
-            failures.append(failure)
-    return failures
+    # `apt-get clean` clears the entire local archive cache, subsuming `autoclean`.
+    failure = run_cleanup_command(
+        [apt_get, "clean"] + APT_LOCK_OPTIONS,
+        "APT clean",
+        env=env,
+    )
+    return [failure] if failure else []
 
 
 def cleanup_unused_packages() -> list[str]:

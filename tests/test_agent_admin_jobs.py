@@ -543,6 +543,21 @@ class AdminJobTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Symlink"):
                 self.source_validator()
 
+    def test_refresh_source_validation_skips_ancestor_rechecks_for_descendants(self):
+        source = Path(self.directory.name) / "source"
+        nested = source / "a" / "b"
+        nested.mkdir(parents=True)
+        leaf = nested / "module.py"
+        leaf.write_text("value = 1\n")
+        with patch.object(admin_job, "SOURCE", str(source)), \
+                patch.object(admin_job, "protected_path") as protect:
+            self.source_validator()
+        self.assertEqual(protect.call_args_list[0].args, (str(source),))
+        self.assertEqual(protect.call_args_list[0].kwargs, {"directory": True})
+        leaf_calls = [call for call in protect.call_args_list if call.args == (str(leaf),)]
+        self.assertEqual(len(leaf_calls), 1)
+        self.assertEqual(leaf_calls[0].kwargs, {"directory": False, "check_ancestors": False})
+
     def test_refresh_recovery_lookup_errors_make_actions_unavailable(self):
         source = Path(self.directory.name) / "source"
         markers = (source.parent / admin_job.SOURCE_ACTIVATION_MARKER_FILENAME,

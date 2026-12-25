@@ -273,9 +273,12 @@ def trusted_refresh_source() -> None:
     for root, directories, files in os.walk(SOURCE):
         if root == SOURCE:
             directories[:] = [name for name in directories if name != "state"]
-        protected_path(root, directory=True)
-        for name in (*directories, *files):
-            protected_path(os.path.join(root, name), directory=name in directories)
+        else:
+            protected_path(root, directory=True, check_ancestors=False)
+        for name in directories:
+            protected_path(os.path.join(root, name), directory=True, check_ancestors=False)
+        for name in files:
+            protected_path(os.path.join(root, name), directory=False, check_ancestors=False)
 
 
 def run_action(action: str) -> int:

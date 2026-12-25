@@ -178,8 +178,15 @@ class _Scan:
         self.location_deadline = deadline
         self.location_entry_limit = report["limits"]["entry_limit"]
         self.device = 0
+        self._repos_dir = os.path.join(home, "repos")
+        # Direct O(1) lookup tables inherited down directory recursion instead of
+        # linearly scanning every area/service/project prefix per file.
+        self._other_area = report["areas"][-1]
+        self._area_by_path: dict[str, dict] = {row["path"]: row for row in report["areas"][:-1]}
+        self._service_by_path: dict[str, dict] = {row["path"]: row for row in report["services"]}
+        self._project_by_path: dict[str, dict] = {}
         # Probe fixed roots before sharing the remaining budget among locations.
-        preferred = [os.path.join(home, "repos"), *[row["path"] for row in report["services"]]]
+        preferred = [self._repos_dir, *[row["path"] for row in report["services"]]]
         self.conventional_roots = set(preferred)
         self.full_roots = {row["path"] for row in report["services"]}
         targets = [*preferred, home, *[row["path"] for row in report["areas"]]]
@@ -193,6 +200,21 @@ class _Scan:
                 if component not in names:
                     names.append(component)
                 current = os.path.join(current, component)
+        # Paths equal to or strictly enclosing any row, conventional root, or priority dir.
+        self._row_ancestors: set[str] = set(self.conventional_roots) | set(self.priority)
+        for row in self.rows:
+            self._record_row_ancestors(row["path"])
+
+    def _record_row_ancestors(self, path: str) -> None:
+        current = path
+        while True:
+            self._row_ancestors.add(current)
+            if current == _ROOT:
+                break
+            parent = os.path.dirname(current)
+            if parent == current:
+                break
+            current = parent
 
     def budget(self) -> None:
         now = time.monotonic()
@@ -257,7 +279,16 @@ class _Scan:
                 row["issues"] = [item for item in row["issues"] if item != _UNSCANNED]
                 self.done.add(row["id"])
 
-    def account(self, path: str, info: os.stat_result) -> None:
+    def account(
+        self,
+        path: str,
+        info: os.stat_result,
+        *,
+        area: dict | None = None,
+        service: dict | None = None,
+        project: dict | None = None,
+        resolved: bool = False,
+    ) -> None:
         key = (info.st_dev, info.st_ino)
         if key in self.seen:
             return
@@ -267,17 +298,26 @@ class _Scan:
         self.report["scanned_allocated_bytes"] += allocated
         self.report["scanned_apparent_bytes"] += apparent
         self.report["files_scanned"] += files
-        service = max((row for row in self.report["services"] if _within(path, row["path"])),
-                      key=lambda row: len(row["path"]), default=None)
-        project = next((row for row in self.report["projects"] if _within(path, row["path"])), None)
-        for row in (self.area(path), service, project):
-            if row is not None:
-                row["allocated_bytes"] += allocated
-                row["apparent_bytes"] += apparent
-                row["files"] += files
+        if not resolved:
+            area = self.area(path)
+            service = max((row for row in self.report["services"] if _within(path, row["path"])),
+                          key=lambda row: len(row["path"]), default=None)
+            project = next((row for row in self.report["projects"] if _within(path, row["path"])), None)
+        if area is not None:
+            area["allocated_bytes"] += allocated
+            area["apparent_bytes"] += apparent
+            area["files"] += files
+        if service is not None:
+            service["allocated_bytes"] += allocated
+            service["apparent_bytes"] += apparent
+            service["files"] += files
+        if project is not None:
+            project["allocated_bytes"] += allocated
+            project["apparent_bytes"] += apparent
+            project["files"] += files
 
     def project(self, path: str, name: str) -> None:
-        if os.path.dirname(path) != os.path.join(self.home, "repos") or path in self.project_paths:
+        if os.path.dirname(path) != self._repos_dir or path in self.project_paths:
             return
         self.project_paths.add(path)
         if len(self.report["projects"]) < _MAX_PROJECTS:
@@ -285,6 +325,8 @@ class _Scan:
             self.report["projects"].append(row)
             self.rows.append(row)
             self.full_roots.add(path)
+            self._project_by_path[path] = row
+            self._record_row_ancestors(path)
         else:
             self.issue(_INCOMPLETE + "Project discovery limit reached; additional project rows omitted.")
 
@@ -294,7 +336,8 @@ class _Scan:
             self.issue(_INCOMPLETE + "Home is on a nested mount or another device; its bytes are omitted.")
 
     def visit(self, descriptor: int, name: str, path: str, depth: int, *,
-              listed: bool = False, priority_only: bool = False, target: str | None = None) -> None:
+              listed: bool = False, priority_only: bool = False, target: str | None = None,
+              area: dict | None = None, service: dict | None = None, project: dict | None = None) -> None:
         if path in self.skipped:
             return
         if (self.location_path is not None and path != self.location_path
@@ -334,22 +377,25 @@ class _Scan:
             self.skipped.add(path)
             self.problem(path, "Metadata unavailable or changed during scan.")
             return
+        child_area = self._area_by_path.get(path, self._other_area if area is None else area)
+        child_service = self._service_by_path.get(path, service)
         if stat.S_ISDIR(info.st_mode):
             self.project(path, name)
+        child_project = self._project_by_path.get(path, project)
         if info.st_dev != self.device:
             self.skipped.add(path)
             self.omitted_mount(path)
             return
         if stat.S_ISLNK(info.st_mode) or not (stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode)):
             self.skipped.add(path)
-            if path in self.conventional_roots or path in self.priority or any(_within(row["path"], path) for row in self.rows):
+            if path in self._row_ancestors:
                 self.problem(path, "Conventional directory is a symlink or special file; unavailable.")
             return
         if stat.S_ISREG(info.st_mode):
             self.skipped.add(path)
-            if path in self.conventional_roots or path in self.priority or any(_within(row["path"], path) for row in self.rows):
+            if path in self._row_ancestors:
                 self.problem(path, "Conventional directory is a regular file; directory coverage unavailable.")
-            self.account(path, info)
+            self.account(path, info, area=child_area, service=child_service, project=child_project, resolved=True)
             return
         try:
             child = os.open(name, _OPEN_DIRECTORY, dir_fd=descriptor)
@@ -359,7 +405,7 @@ class _Scan:
                     self.skipped.add(path)
                     self.problem(path, "Directory changed during scan.")
                     return
-                self.account(path, opened)
+                self.account(path, opened, area=child_area, service=child_service, project=child_project, resolved=True)
                 if priority_only:
                     self.probed_directories.add(path)
                 if path in self.full_roots:
@@ -369,9 +415,11 @@ class _Scan:
                     self.problem(path, "Directory depth limit reached.")
                 else:
                     if target is not None and path != target:
-                        self.walk_to(child, path, depth, target)
+                        self.walk_to(child, path, depth, target,
+                                     area=child_area, service=child_service, project=child_project)
                     else:
-                        self.walk(child, path, depth, priority_only=priority_only)
+                        self.walk(child, path, depth, priority_only=priority_only,
+                                  area=child_area, service=child_service, project=child_project)
             finally:
                 os.close(child)
         except PermissionError:
@@ -381,12 +429,15 @@ class _Scan:
             self.skipped.add(path)
             self.problem(path, "Directory unreadable or changed during scan.")
 
-    def walk_to(self, descriptor: int, path: str, depth: int, target: str) -> None:
+    def walk_to(self, descriptor: int, path: str, depth: int, target: str, *,
+                area: dict | None = None, service: dict | None = None, project: dict | None = None) -> None:
         """Reopen a fixed target through checked, anchored ancestors."""
         name = os.path.relpath(target, path).split(os.sep)[0]
-        self.visit(descriptor, name, os.path.join(path, name), depth + 1, target=target)
+        self.visit(descriptor, name, os.path.join(path, name), depth + 1, target=target,
+                   area=area, service=service, project=project)
 
-    def discover_projects(self, descriptor: int, path: str, depth: int) -> None:
+    def discover_projects(self, descriptor: int, path: str, depth: int, *,
+                          area: dict | None = None, service: dict | None = None, project: dict | None = None) -> None:
         # A directory with many children must not consume the service budget.
         self.share(4)
         self.location_entry_limit = min(self.location_entry_limit, self.report["entries_scanned"] + 1024)
@@ -395,7 +446,7 @@ class _Scan:
                 for entry in entries:
                     self.budget()
                     self.visit(descriptor, entry.name, os.path.join(path, entry.name), depth + 1,
-                               listed=True, priority_only=True)
+                               listed=True, priority_only=True, area=area, service=service, project=project)
                     if len(self.project_paths) > _MAX_PROJECTS:
                         break
         except _LocationLimitReached:
@@ -411,7 +462,7 @@ class _Scan:
             self.share(len(roots) - index)
             self.location_path = path
             try:
-                self.walk_to(descriptor, _ROOT, 0, path)
+                self.walk_to(descriptor, _ROOT, 0, path, area=self._other_area)
             except _LocationLimitReached:
                 # The general pass can resume unfinished directories after every
                 # known location has had a share. Do not discard that opportunity
@@ -421,22 +472,28 @@ class _Scan:
                 self.location_path = None
                 self.reset_share()
 
-    def walk(self, descriptor: int, path: str, depth: int, *, priority_only: bool = False) -> None:
+    def walk(self, descriptor: int, path: str, depth: int, *, priority_only: bool = False,
+             area: dict | None = None, service: dict | None = None, project: dict | None = None) -> None:
         # Probe fixed ancestor chains first, then scan each discovered location
         # with a budget share, and finally cover the remaining home/OS directories.
+        cur_area = self._other_area if area is None else area
         names = self.priority.get(path, ())
+        names_set = set(names) if names else ()
+        prefix = path if path.endswith("/") else path + "/"
         try:
             for name in names:
-                self.visit(descriptor, name, os.path.join(path, name), depth + 1, priority_only=priority_only)
+                self.visit(descriptor, name, prefix + name, depth + 1, priority_only=priority_only,
+                           area=cur_area, service=service, project=project)
             if priority_only:
-                if path == os.path.join(self.home, "repos"):
-                    self.discover_projects(descriptor, path, depth)
+                if path == self._repos_dir:
+                    self.discover_projects(descriptor, path, depth, area=cur_area, service=service, project=project)
                 return
             with os.scandir(descriptor) as entries:
                 for entry in entries:
                     self.budget()
-                    if entry.name not in names:
-                        self.visit(descriptor, entry.name, os.path.join(path, entry.name), depth + 1, listed=True)
+                    if entry.name not in names_set:
+                        self.visit(descriptor, entry.name, prefix + entry.name, depth + 1, listed=True,
+                                   area=cur_area, service=service, project=project)
         except _LimitReached:
             self.problem(path, "Shared time or entry limit reached; sizes are lower bounds.")
             raise

@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 from typing import Any
 
 
@@ -50,6 +51,18 @@ _MAX_PRIVILEGED_EVENTS = 25
 _MAX_VALUES = 10
 _AUDIT_PATH = "/usr/sbin:/sbin:/usr/bin:/bin"
 _AUDIT_LINE_TYPE = re.compile(r"^(?:node=\S+\s+)?type=(\w+)\s")
+_CONFIG_CHANGE_RE = re.compile(r"\btype=CONFIG_CHANGE\b")
+_AUDIT_STATUS_LINE_RE = re.compile(r"^([a-z_]+)\s+(\S+)$")
+_AUDIT_RULE_KEY_RE = re.compile(r"(?:^|\s)(?:-k\s+|-F\s+key=)([A-Za-z0-9_.:-]+)")
+_AUDIT_TS_EPOCH_RE = re.compile(r"\bmsg=audit\((\d+(?:\.\d+)?):")
+_AUDIT_TS_LOCAL_RE = re.compile(
+    r"\bmsg=audit\((\d{2}/\d{2}/\d{2}(?:\d{2})? \d{2}:\d{2}:\d{2})(?:\.\d+)?:\d+\)"
+)
+
+
+@lru_cache(maxsize=32)
+def _field_pattern(field_name: str) -> re.Pattern[str]:
+    return re.compile(rf'\b{re.escape(field_name)}=(?:"([^"]*)"|(\S+))')
 
 
 def _audit_tool(name: str) -> str | None:
@@ -164,7 +177,7 @@ def _audit_health() -> tuple[str, list[str]]:
     status_values = {
         match.group(1): match.group(2)
         for line in status_result[1].splitlines()
-        if (match := re.match(r"^([a-z_]+)\s+(\S+)$", line.strip()))
+        if (match := _AUDIT_STATUS_LINE_RE.match(line.strip()))
     }
     if status_values.get("enabled") not in {"1", "2"}:
         return "unavailable", ["Kernel auditing is disabled."]
@@ -178,12 +191,7 @@ def _audit_health() -> tuple[str, list[str]]:
     rules_result = _run_bounded([auditctl, "-l"], timeout=10, env=audit_env)
     if rules_result is None or rules_result[0] != 0:
         return "degraded", ["The loaded audit rules could not be verified."]
-    loaded_keys = set(
-        re.findall(
-            r"(?:^|\s)(?:-k\s+|-F\s+key=)([A-Za-z0-9_.:-]+)",
-            rules_result[1],
-        )
-    )
+    loaded_keys = set(_AUDIT_RULE_KEY_RE.findall(rules_result[1]))
     missing_keys = [key for key in _AUDIT_KEYS if key not in loaded_keys]
     if missing_keys:
         return (
@@ -194,7 +202,7 @@ def _audit_health() -> tuple[str, list[str]]:
 
 
 def _safe_values(record: str, field_name: str) -> list[str]:
-    pattern = re.compile(rf'\b{re.escape(field_name)}=(?:"([^"]*)"|(\S+))')
+    pattern = _field_pattern(field_name)
     values: list[str] = []
     for match in pattern.finditer(record):
         value = (match.group(1) or match.group(2) or "").strip()
@@ -211,16 +219,13 @@ def _safe_values(record: str, field_name: str) -> list[str]:
 
 
 def _record_timestamp(record: str) -> datetime | None:
-    match = re.search(r"\bmsg=audit\((\d+(?:\.\d+)?):", record)
+    match = _AUDIT_TS_EPOCH_RE.search(record)
     if match:
         try:
             return datetime.fromtimestamp(float(match.group(1)), timezone.utc)
         except (OSError, OverflowError, ValueError):
             return None
-    interpreted = re.search(
-        r"\bmsg=audit\((\d{2}/\d{2}/\d{2}(?:\d{2})? \d{2}:\d{2}:\d{2})(?:\.\d+)?:\d+\)",
-        record,
-    )
+    interpreted = _AUDIT_TS_LOCAL_RE.search(record)
     if not interpreted:
         return None
     try:
@@ -252,12 +257,19 @@ def _timestamp_in_window(
     return any(start <= local_timestamp <= end for start, end in windows)
 
 
-def _parse_record(key: str, record: str) -> JSONDict | None:
-    if re.search(r"\btype=CONFIG_CHANGE\b", record):
+def _parse_record(
+    key: str,
+    record: str,
+    *,
+    timestamp: datetime | None = None,
+    config_change_checked: bool = False,
+) -> JSONDict | None:
+    if not config_change_checked and _CONFIG_CHANGE_RE.search(record):
         return None
-    timestamp = _record_timestamp(record)
     if timestamp is None:
-        return None
+        timestamp = _record_timestamp(record)
+        if timestamp is None:
+            return None
     event: JSONDict = {
         "key": key,
         "meaning": _KEY_LABELS[key],
@@ -391,7 +403,7 @@ def collect_audit_snapshot(*, now: datetime | None = None) -> dict[str, Any]:
                 continue
             # ausearch -k also matches rule keys inside CONFIG_CHANGE records.
             # Those describe audit-rule edits, not execution of the keyed rule.
-            if re.search(r"\btype=CONFIG_CHANGE\b", record):
+            if _CONFIG_CHANGE_RE.search(record):
                 continue
             timestamp = _record_timestamp(record)
             if timestamp is None:
@@ -409,7 +421,7 @@ def collect_audit_snapshot(*, now: datetime | None = None) -> dict[str, Any]:
             if key == "modules" and is_routine_kernel_module_autoload(record):
                 suppressed_routine_module_events += 1
                 continue
-            event = _parse_record(key, record)
+            event = _parse_record(key, record, timestamp=timestamp, config_change_checked=True)
             if event is not None:
                 events.append(event)
 
