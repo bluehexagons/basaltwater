@@ -500,7 +500,7 @@ function Watch-NativeRefresh($Id) { Write-Host 'fixture live setup output'; retu
     Add-Type -TypeDefinition 'public class GodotHangFixture { public static int Main() { System.Threading.Thread.Sleep(20000); return 0; } }' `
         -OutputAssembly $guiHang -OutputType WindowsApplication
     Assert-Throws { Invoke-NativeGodotVersion $guiHang -TimeoutSeconds 1 } 'version check timed out'
-    # Discover only the standard Godot package, ignoring the .NET variant.
+    # Discover the newest stable standard Godot across retained package files.
     $packages = Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Packages'
     foreach ($package in @('GodotEngine.GodotEngine_Microsoft.Winget.Source_test', 'GodotEngine.GodotEngine.Mono_test')) {
         $directory = Join-Path $packages $package
@@ -508,6 +508,11 @@ function Watch-NativeRefresh($Id) { Write-Host 'fixture live setup output'; retu
         Set-Content -LiteralPath (Join-Path $directory 'Godot_v4.7.2-stable_win64_console.exe') -Value 'fixture'
     }
     Assert-True ((Get-NativeGodotPackageCommand) -like '*GodotEngine.GodotEngine_Microsoft*') 'Godot package discovery chose the wrong edition'
+    $standard = Join-Path $packages 'GodotEngine.GodotEngine_Microsoft.Winget.Source_test'
+    foreach ($version in @('4.9-stable', '4.10-stable', '4.11-rc1')) {
+        Set-Content -LiteralPath (Join-Path $standard "Godot_v${version}_win64_console.exe") -Value 'fixture'
+    }
+    Assert-True ((Get-NativeGodotPackageCommand) -like '*Godot_v4.10-stable_win64_console.exe') 'Godot discovery selected an older or prerelease executable'
     Write-Host 'Native CLI and Godot tests passed.'
 } finally {
     $env:LOCALAPPDATA = $savedLocal; $env:PATH = $savedPath; $env:BASALTWATER_GODOT_EXE = $savedGodot

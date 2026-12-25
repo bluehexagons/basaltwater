@@ -38,7 +38,8 @@ through `GodotEngine.GodotEngine`. The host engine is updated and checked
 headlessly. The version probe waits for the actual process, including a GUI
 executable, and fails on a nonzero exit or a 30-second timeout.
 When WinGet extracts its portable package without creating an
-alias, setup supplies a per-account command launcher. Reconciliation refreshes
+alias, setup supplies a per-account command launcher using the newest stable
+standard build in the WinGet package directories. Reconciliation refreshes
 that launcher and its `BASALTWATER_GODOT_EXE` selection against the validated
 engine, including when a real PATH command supersedes the portable package.
 Match each project's required

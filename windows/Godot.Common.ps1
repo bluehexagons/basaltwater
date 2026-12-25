@@ -3,14 +3,23 @@ function Get-NativeGodotPackageCommand {
     # WinGet may extract portable packages without creating its CLI symlink.
     $roots = @((Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Packages'),
                (Join-Path $env:ProgramFiles 'WinGet\Packages'))
+    # WinGet can leave files at multiple versions or installation scopes.
+    $latest = [version]'0.0'
+    $selected = $null
     foreach ($root in $roots) {
         foreach ($package in Get-ChildItem -LiteralPath $root -Filter 'GodotEngine.GodotEngine_*' -Directory -ErrorAction SilentlyContinue) {
-            $command = Get-ChildItem -LiteralPath $package.FullName -Filter 'Godot_v*_win64_console.exe' -File -Recurse |
-                Sort-Object FullName | Select-Object -First 1
-            if ($command) { return $command.FullName }
+            foreach ($command in Get-ChildItem -LiteralPath $package.FullName -Filter 'Godot_v*_win64_console.exe' -File -Recurse) {
+                if ($command.Name -match '\AGodot_v([0-9]{1,5}\.[0-9]{1,5}(?:\.[0-9]{1,5})?)-stable_win64_console\.exe\z') {
+                    $version = [version]$Matches[1]
+                    if ($version -gt $latest) {
+                        $latest = $version
+                        $selected = $command.FullName
+                    }
+                }
+            }
         }
     }
-    return $null
+    return $selected
 }
 
 function Set-NativeGodotExecutable([string]$command) {
