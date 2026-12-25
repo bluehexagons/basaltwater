@@ -648,6 +648,50 @@ class BuildJobStoreTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.store.set_draining(1)
 
+    def test_idle_claim_skips_ledger_reload_until_file_changes(self) -> None:
+        first = build_request("a" * 32)
+        self.store.submit(first, owner="controller")
+        self.store.cancel(first["request_id"], owner="controller")
+        with self.store.worker() as lease:
+            self.assertIsNone(lease.claim())
+            with patch.object(self.store, "_load", side_effect=AssertionError("should skip reload")):
+                self.assertIsNone(lease.claim())
+            # A separate store instance simulates another process admitting new work.
+            other = BuildJobStore(self.path, clock=self.clock)
+            second = build_request("b" * 32)
+            other.submit(second, owner="controller")
+            claimed = lease.claim()
+            self.assertIsNotNone(claimed)
+            self.assertEqual(claimed["request_id"], second["request_id"])
+
+    def test_idle_claim_expires_queued_work_during_drain(self) -> None:
+        self.store.submit(build_request(), owner="controller")
+        self.store.set_draining(True)
+        with self.store.worker() as lease:
+            self.assertIsNone(lease.claim())
+            self.clock.value += self.store.queue_ttl_seconds
+            self.assertIsNone(lease.claim())
+        state, _size = self.store.capacity_snapshot()
+        self.assertEqual(state["jobs"][build_request()["request_id"]]["state"], "expired")
+
+    def test_nested_queued_matches_batches_in_single_read(self) -> None:
+        first = build_request("a" * 32)
+        second = build_request("b" * 32)
+        self.store.submit(first, owner="controller")
+        self.store.submit(second, owner="controller")
+        self.store.cancel(second["request_id"], owner="controller")
+        with self.store._locked() as (state, _fd):
+            first_sha = state["jobs"][first["request_id"]]["request_sha256"]
+            second_sha = state["jobs"][second["request_id"]]["request_sha256"]
+        self.store._idle_summary = None
+        with patch.object(self.store, "_load", wraps=self.store._load) as load:
+            matched = self.store.nested_queued_matches([
+                (first["request_id"], "controller", first_sha),
+                (second["request_id"], "controller", second_sha),
+            ])
+        self.assertEqual(matched, {first["request_id"]})
+        self.assertEqual(load.call_count, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

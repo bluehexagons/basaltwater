@@ -51,6 +51,15 @@ _LIBRARY_PACKAGES = (
 )
 
 
+def _trusted_entry(info: os.stat_result, *, directory: bool = False) -> None:
+    if info.st_uid != 0 or stat.S_ISLNK(info.st_mode):
+        raise ValueError("Target code must be controlled by root")
+    if info.st_mode & 0o022:
+        raise ValueError("Target code has a writable ancestor")
+    if not (stat.S_ISDIR(info.st_mode) if directory else stat.S_ISREG(info.st_mode)):
+        raise ValueError("Target code has an invalid file type")
+
+
 def _trusted_libraries(root: Path) -> None:
     """Cover the same importable package tree as the builder entrypoint."""
     def walk_error(error: OSError) -> None:
@@ -61,9 +70,9 @@ def _trusted_libraries(root: Path) -> None:
         _trusted_code(path, directory=True)
         for current, directories, files in os.walk(path, followlinks=False, onerror=walk_error):
             for name in directories:
-                _trusted_code(Path(current) / name, directory=True)
+                _trusted_entry(os.lstat(os.path.join(current, name)), directory=True)
             for name in files:
-                _trusted_code(Path(current) / name)
+                _trusted_entry(os.lstat(os.path.join(current, name)), directory=False)
 
 
 def _positive(value: object, maximum: int, label: str, *, minimum: int = 1) -> int:

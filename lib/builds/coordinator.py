@@ -396,13 +396,11 @@ def _directory():
     return directory_fd(DIRECTORY)
 
 
-def open_slot() -> int:
-    """Open the existing immutable lock inode; never create it as a worker."""
-    with _directory() as directory:
-        info = os.fstat(directory)
-        if info.st_uid != 0 or stat.S_IMODE(info.st_mode) != 0o755:
-            raise ValueError("Unsafe build coordinator directory")
-        descriptor = os.open("slot.lock", os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+def _open_slot_in_dir(directory: int) -> int:
+    info = os.fstat(directory)
+    if info.st_uid != 0 or stat.S_IMODE(info.st_mode) != 0o755:
+        raise ValueError("Unsafe build coordinator directory")
+    descriptor = os.open("slot.lock", os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
     try:
         info = os.fstat(descriptor)
         if (not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_nlink != 1
@@ -412,6 +410,20 @@ def open_slot() -> int:
     except BaseException:
         os.close(descriptor)
         raise
+
+
+def _drained_in_dir(directory: int) -> bool:
+    try:
+        os.stat("drain", dir_fd=directory, follow_symlinks=False)
+    except FileNotFoundError:
+        return False
+    return True
+
+
+def open_slot() -> int:
+    """Open the existing immutable lock inode; never create it as a worker."""
+    with _directory() as directory:
+        return _open_slot_in_dir(directory)
 
 
 def ensure_coordinator() -> None:
@@ -491,31 +503,32 @@ WantedBy=multi-user.target
 def drained() -> bool:
     """Any drain entry, including malformed state, refuses admission."""
     with _directory() as directory:
-        try:
-            os.stat("drain", dir_fd=directory, follow_symlinks=False)
-        except FileNotFoundError:
-            return False
-        return True
+        return _drained_in_dir(directory)
 
 
 @contextmanager
 def host_slot(*, blocking: bool = False, mark_work: bool = True):
     """Acquire capacity; callers deferring the marker must set it before work."""
-    descriptor = open_slot()
     deadline = time.monotonic() + (WAIT_SECONDS if blocking else 0)
-    try:
-        while True:
-            if drained():
+    with _directory() as directory:
+        descriptor = _open_slot_in_dir(directory)
+        try:
+            while True:
+                if _drained_in_dir(directory):
+                    raise CoordinatorBusy("Build host is drained")
+                try:
+                    fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= deadline:
+                        raise CoordinatorBusy("Build host capacity unavailable") from None
+                    time.sleep(0.2)
+            if _drained_in_dir(directory):
                 raise CoordinatorBusy("Build host is drained")
-            try:
-                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError:
-                if time.monotonic() >= deadline:
-                    raise CoordinatorBusy("Build host capacity unavailable") from None
-                time.sleep(0.2)
-        if drained():
-            raise CoordinatorBusy("Build host is drained")
+        except BaseException:
+            os.close(descriptor)
+            raise
+    try:
         if os.fstat(descriptor).st_size:
             raise ValueError("Build capacity requires administrator recovery")
         if mark_work:

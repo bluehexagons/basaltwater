@@ -126,19 +126,15 @@ class NestedRequests:
                         raise ValueError("Nested build evidence disappeared") from error
         except FileNotFoundError:
             return False
+        queued_ids = jobs.nested_queued_matches([
+            (record["proof"]["request_id"], record["owner"], record["proof"]["request_sha256"])
+            for record in records
+        ])
         for record in records:
             proof, owner = record["proof"], record["owner"]
             request_id = proof["request_id"]
-            if not jobs.matches_request(request_id, owner=owner, request_sha256=proof["request_sha256"]):
-                continue  # Failed/colliding admission grants no scheduling authority.
-            try:
-                status = jobs.status(request_id, owner=owner)
-            except ValueError as error:
-                if str(error) == "Build job was not found":
-                    continue  # A retained intent may precede source admission.
-                raise
-            if status["state"] != "queued":
-                continue
+            if request_id not in queued_ids:
+                continue  # A retained intent may precede admission or have different authority.
             if drained():
                 jobs.cancel(request_id, owner=owner)
                 continue

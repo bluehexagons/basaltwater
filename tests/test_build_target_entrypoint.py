@@ -11,7 +11,7 @@ import stat
 import subprocess
 import sys
 import tempfile
-from types import ModuleType, SimpleNamespace
+from types import SimpleNamespace
 import unittest
 from unittest.mock import ANY, Mock, patch
 
@@ -223,6 +223,20 @@ class BuildTargetEntrypointTests(unittest.TestCase):
             {root / package for package in build_target._LIBRARY_PACKAGES},
         )
 
+    def test_installed_library_walk_rejects_unsafe_entries(self) -> None:
+        root = Path("/opt/basaltwater")
+        cases = (([], ["entry.pyc"], 1000, stat.S_IFREG | 0o644),
+                 (["child"], [], 0, stat.S_IFDIR | 0o777),
+                 (["child"], [], 0, stat.S_IFLNK | 0o777),
+                 ([], ["entry.pyc"], 0, stat.S_IFIFO | 0o644))
+        for directories, files, uid, mode in cases:
+            with self.subTest(directories=directories, files=files, uid=uid, mode=mode), \
+                 patch.object(build_target, "_trusted_code"), \
+                 patch.object(build_target.os, "walk", return_value=[(str(root / "lib"), directories, files)]), \
+                 patch.object(build_target.os, "lstat", return_value=SimpleNamespace(st_uid=uid, st_mode=mode)), \
+                 self.assertRaises(ValueError):
+                build_target._trusted_libraries(root)
+
     def test_platform_is_fixed_to_debian_13_x86_64(self) -> None:
         with patch.object(build_target.platform, "system", return_value="Linux"), \
              patch.object(build_target.platform, "machine", return_value="x86_64"), \
@@ -323,8 +337,7 @@ class BuildTargetEntrypointTests(unittest.TestCase):
         configured = build_target.parse_config(config())
         input_bytes = BytesIO(b"header\n")
         admissions, artifact_store, activator, service = Mock(), Mock(), Mock(), Mock()
-        artifact_module = ModuleType("lib.builds.target_artifacts")
-        artifact_module.BuildTargetArtifactStore = Mock(return_value=artifact_store)
+        artifact_factory = Mock(return_value=artifact_store)
         protocol_streams = []
 
         def service_once(**kwargs):
@@ -346,7 +359,7 @@ class BuildTargetEntrypointTests(unittest.TestCase):
         stdin = BinaryStreams(input_bytes)
         events = []
         with stdio_channels() as channels, \
-             patch.dict(sys.modules, {"lib.builds.target_artifacts": artifact_module}), \
+             patch("lib.builds.target_artifacts.BuildTargetArtifactStore", artifact_factory), \
              patch("lib.builds.admission.DeploymentAdmissionStore", return_value=admissions) as admission_factory, \
              patch("lib.builds.target_activation.TargetReleaseActivator", activation_factory), \
              patch("lib.builds.target_service.BuildTargetService", service_factory), \
@@ -368,7 +381,7 @@ class BuildTargetEntrypointTests(unittest.TestCase):
         deadline.assert_called_once_with()
         roots = configured["roots"]
         admission_factory.assert_called_once_with(os.path.join(roots["admission"], "admissions.json"))
-        artifact_module.BuildTargetArtifactStore.assert_called_once_with(
+        artifact_factory.assert_called_once_with(
             roots["artifacts"], max_records=128, max_bytes=64 * 1024**3,
         )
         activation_factory.assert_called_once_with(
@@ -391,8 +404,6 @@ class BuildTargetEntrypointTests(unittest.TestCase):
             self.assertIn(diagnostic, diagnostic_bytes)
 
     def test_serve_failure_restores_stdout_and_closes_protocol_under_deadline(self) -> None:
-        artifact_module = ModuleType("lib.builds.target_artifacts")
-        artifact_module.BuildTargetArtifactStore = Mock()
         for phase in ("composition", "response", "interruption"):
             with self.subTest(phase=phase), stdio_channels() as channels:
                 # Also preserve a caller's deliberately non-inheritable fd1.
@@ -416,7 +427,7 @@ class BuildTargetEntrypointTests(unittest.TestCase):
                 failure = (OSError if phase == "composition" else
                            KeyboardInterrupt if phase == "interruption" else BrokenPipeError)
                 real_fdopen = os.fdopen
-                with patch.dict(sys.modules, {"lib.builds.target_artifacts": artifact_module}), \
+                with patch("lib.builds.target_artifacts.BuildTargetArtifactStore"), \
                      patch("lib.builds.admission.DeploymentAdmissionStore",
                            side_effect=OSError("setup failed") if phase == "composition" else None), \
                      patch("lib.builds.target_activation.TargetReleaseActivator"), \

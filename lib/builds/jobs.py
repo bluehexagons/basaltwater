@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 import errno
 import fcntl
 import hashlib
@@ -30,7 +31,7 @@ from lib.builds.protocol import (
     parse_build_request_with_digest,
     validate_artifact_for_request,
 )
-from lib.builds.values import SHA256_PATTERN, bounded_integer, build_owner, hexadecimal, timestamp
+from lib.builds.values import SHA256_PATTERN, bounded_integer, build_owner, file_identity, hexadecimal, timestamp
 from lib.setup_directories import directory_fd
 from lib.validation import validate_filesystem_path
 
@@ -288,6 +289,17 @@ def _check_lifecycle_capacity(state: dict[str, Any]) -> None:
         raise ValueError("Build job store lacks space for lifecycle metadata") from None
 
 
+@dataclass(frozen=True)
+class _QueueSummary:
+    identity: tuple[int, ...]
+    schema: int
+    draining: bool
+    last_time: float
+    has_running: bool
+    queued: frozenset[tuple[str, str, str]]
+    next_expiry: float | None
+
+
 class BuildJobStore:
     """A bounded private queue with a single exclusive worker lease.
 
@@ -327,6 +339,7 @@ class BuildJobStore:
         self.queue_ttl_seconds = queue_ttl_seconds
         self.max_queue_length = max_queue_length
         self._lease_authority = object()
+        self._idle_summary: _QueueSummary | None = None
         self._check_parent()
 
     def _check_parent(self) -> None:
@@ -362,9 +375,41 @@ class BuildJobStore:
             raise ValueError(f"Build store {label} must be an owned regular 0600 file without links")
         return info
 
+    @staticmethod
+    def _summary_for(state: dict[str, Any], info: os.stat_result) -> _QueueSummary:
+        has_running = False
+        queued: list[tuple[str, str, str]] = []
+        min_expiry: float | None = None
+        for record in state["jobs"].values():
+            job_state = record["state"]
+            if job_state == "running":
+                has_running = True
+            elif job_state == "queued":
+                queued.append((record["request_id"], record["owner"], record["request_sha256"]))
+                expires_at = record["expires_at"]
+                if min_expiry is None or expires_at < min_expiry:
+                    min_expiry = expires_at
+        return _QueueSummary(file_identity(info), state["schema"], state["draining"],
+                             state["last_time"], has_running, frozenset(queued), min_expiry)
+
+    def _cached_idle_summary(self, parent_fd: int) -> _QueueSummary | None:
+        summary = self._idle_summary
+        if summary is None:
+            return None
+        current = self._check_named_file(parent_fd, self.name, "state", required=False)
+        if current is None or file_identity(current) != summary.identity:
+            self._idle_summary = None
+            return None
+        now = max(timestamp(self._clock(), "Build store clock"), summary.last_time)
+        if summary.next_expiry is not None and now >= summary.next_expiry:
+            return None
+        if summary.schema == 2:
+            check_archive_file(parent_fd, self.archive_name, required=True)
+        return summary
+
     @contextmanager
-    def _locked(self) -> Iterator[tuple[dict[str, Any], int]]:
-        """Hold the short state lock and yield its directory-anchored state."""
+    def _acquire_state_lock(self) -> Iterator[tuple[int, int, bytes]]:
+        """Hold the short state lock and verify its initialization witness."""
         with directory_fd(self.parent) as parent_fd:
             self._check_parent_fd(parent_fd)
             flags = (os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK
@@ -387,18 +432,28 @@ class BuildJobStore:
                 initialized = os.pread(lock_fd, len(_INITIALIZED) + 1, 0)
                 if initialized not in (b"", _INITIALIZED):
                     raise ValueError("Build store initialization witness is invalid")
-                state = self._load(parent_fd, required=bool(initialized))
-                if not initialized:
-                    # Persist an initial ledger before marking the stable lock.
-                    # Once acknowledged, losing the ledger cannot reset replay
-                    # protection or remove an interrupted running claim.
-                    self._save(parent_fd, state)
-                    if os.pwrite(lock_fd, _INITIALIZED, 0) != len(_INITIALIZED):
-                        raise OSError("Build store initialization witness is incomplete")
-                    os.fsync(lock_fd)
-                yield state, parent_fd
+                yield parent_fd, lock_fd, initialized
             finally:
                 os.close(lock_fd)
+
+    def _load_or_init(self, parent_fd: int, lock_fd: int, initialized: bytes) -> dict[str, Any]:
+        state = self._load(parent_fd, required=bool(initialized))
+        if not initialized:
+            # Persist an initial ledger before marking the stable lock.
+            # Once acknowledged, losing the ledger cannot reset replay
+            # protection or remove an interrupted running claim.
+            self._save(parent_fd, state)
+            if os.pwrite(lock_fd, _INITIALIZED, 0) != len(_INITIALIZED):
+                raise OSError("Build store initialization witness is incomplete")
+            os.fsync(lock_fd)
+        return state
+
+    @contextmanager
+    def _locked(self) -> Iterator[tuple[dict[str, Any], int]]:
+        """Hold the short state lock and yield its directory-anchored state."""
+        with self._acquire_state_lock() as (parent_fd, lock_fd, initialized):
+            state = self._load_or_init(parent_fd, lock_fd, initialized)
+            yield state, parent_fd
 
     def _load(self, parent_fd: int, *, required: bool = False) -> dict[str, Any]:
         try:
@@ -408,15 +463,17 @@ class BuildJobStore:
                 dir_fd=parent_fd,
             )
         except FileNotFoundError:
+            self._idle_summary = None
             if required:
                 raise ValueError("Initialized build ledger is missing; restore it before continuing") from None
             return _empty_state()
         except OSError as exc:
+            self._idle_summary = None
             if exc.errno == errno.ELOOP:
                 raise ValueError("Build store state must not be a symlink") from exc
             raise
         try:
-            self._check_private_file(descriptor, "state")
+            info = self._check_private_file(descriptor, "state")
             with os.fdopen(descriptor, "rb") as stream:
                 descriptor = -1
                 raw = stream.read(MAX_STORE_BYTES + 1)
@@ -424,10 +481,12 @@ class BuildJobStore:
             if descriptor >= 0:
                 os.close(descriptor)
         if len(raw) > MAX_STORE_BYTES:
+            self._idle_summary = None
             raise ValueError("Build store exceeds its 16 MiB byte limit")
         state = _validate_state(decode_document(raw, maximum=MAX_STORE_BYTES))
         if state["schema"] == 2:
             check_archive_file(parent_fd, self.archive_name, required=True)
+        self._idle_summary = self._summary_for(state, info)
         return state
 
     def capacity_snapshot(self) -> tuple[dict[str, Any], int]:
@@ -533,6 +592,7 @@ class BuildJobStore:
                 os.unlink(temporary, dir_fd=parent_fd)
         else:
             temporary = f".{self.name}.{secrets.token_hex(16)}.tmp"
+        self._idle_summary = None
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
         descriptor = os.open(temporary, flags, 0o600, dir_fd=parent_fd)
         try:
@@ -771,15 +831,34 @@ class BuildJobStore:
             self._save(parent_fd, state)
             return self._public(record)
 
-    def matches_request(self, request_id: str, *, owner: str, request_sha256: str) -> bool:
-        """Match trusted scheduling evidence without granting operation authority."""
-        request_id = hexadecimal(request_id, "Request ID")
-        owner = build_owner(owner)
-        request_sha256 = hexadecimal(request_sha256, "Request digest", SHA256_PATTERN)
-        with self._locked() as (state, _parent_fd):
-            record = state["jobs"].get(request_id)
-            return (record is not None and record["owner"] == owner
-                    and record["request_sha256"] == request_sha256)
+    def nested_queued_matches(self, candidates: list[tuple[str, str, str]]) -> set[str]:
+        """Batch-check retained nested intents in one ledger read (or stat-cached skip)."""
+        validated = [
+            (
+                hexadecimal(request_id, "Request ID"),
+                build_owner(owner),
+                hexadecimal(request_sha256, "Request digest", SHA256_PATTERN),
+            )
+            for request_id, owner, request_sha256 in candidates
+        ]
+        if not validated:
+            return set()
+        with self._acquire_state_lock() as (parent_fd, lock_fd, initialized):
+            summary = self._cached_idle_summary(parent_fd) if initialized else None
+            if summary is not None:
+                return {identity[0] for identity in validated if identity in summary.queued}
+            state = self._load_or_init(parent_fd, lock_fd, initialized)
+            now = self._now(state)
+            if self._expire_queued(state, now):
+                self._touch(state, now)
+                self._save(parent_fd, state)
+            matched: set[str] = set()
+            for rid, owner, sha in validated:
+                record = state["jobs"].get(rid)
+                if (record is not None and record["owner"] == owner
+                        and record["request_sha256"] == sha and record["state"] == "queued"):
+                    matched.add(rid)
+            return matched
 
     def status(self, request_id: str, *, owner: str) -> dict[str, Any]:
         """Return detached, owner-scoped status without commands or env values."""
@@ -963,7 +1042,16 @@ class BuildJobStore:
             owner = build_owner(owner)
             request_sha256 = hexadecimal(request_sha256, "Request digest", SHA256_PATTERN)
         with self._lease_guard(lease):
-            with self._locked() as (state, parent_fd):
+            with self._acquire_state_lock() as (parent_fd, lock_fd, initialized):
+                summary = self._cached_idle_summary(parent_fd) if initialized else None
+                if summary is not None and not summary.has_running:
+                    if summary.draining or not any(
+                        identity not in excluded_requests
+                        and (request_id is None or identity[0] == request_id)
+                        for identity in summary.queued
+                    ):
+                        return None
+                state = self._load_or_init(parent_fd, lock_fd, initialized)
                 now = self._now(state)
                 changed = self._expire_queued(state, now)
                 running = next((record for record in state["jobs"].values()
