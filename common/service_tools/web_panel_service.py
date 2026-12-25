@@ -18,7 +18,7 @@ import subprocess
 import sys
 import threading
 import urllib.parse
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager, nullcontext
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -129,6 +129,7 @@ from common.web_panel_events import (
     load_notification_acknowledgments,
     load_notification_events,
     notification_acknowledgments_path,
+    parse_notification_ack_targets,
     validate_notification_payload,
 )
 
@@ -837,6 +838,7 @@ class WebPanelState:
         *,
         episode_token: str | None = None,
         receipt_marker: str | None = None,
+        targets: Sequence[tuple[str, str]] | None = None,
         before_received_at: str | None = None,
     ) -> int:
         with self._lock:
@@ -844,6 +846,7 @@ class WebPanelState:
                 self._notification_log_path,
                 episode_token=episode_token,
                 receipt_marker=receipt_marker,
+                targets=targets,
                 before_received_at=before_received_at,
             )
 
@@ -1534,15 +1537,23 @@ class WebPanelHandler(BaseHTTPRequestHandler):
         fields = {key: entries[0] for key, entries in values.items() if key != "csrf"}
         scope = fields.get("scope", "single")
         if scope == "all":
-            if set(fields) - {"scope", "before"}:
+            if set(fields) == {"scope", "items"}:
+                try:
+                    targets = parse_notification_ack_targets(fields["items"])
+                    self.state.acknowledge_notifications(targets=targets)
+                except (OSError, RuntimeError, ValueError):
+                    self._send(HTTPStatus.BAD_REQUEST, "Could not record notification review\n", "text/plain")
+                    return
+            elif set(fields) == {"scope", "before"} and fields["before"]:
+                try:
+                    self.state.acknowledge_notifications(
+                        before_received_at=fields["before"],
+                    )
+                except (OSError, RuntimeError, ValueError):
+                    self._send(HTTPStatus.BAD_REQUEST, "Could not record notification review\n", "text/plain")
+                    return
+            else:
                 self._send(HTTPStatus.BAD_REQUEST, "Invalid notification review request\n", "text/plain")
-                return
-            try:
-                self.state.acknowledge_notifications(
-                    before_received_at=fields.get("before") or None,
-                )
-            except (OSError, RuntimeError, ValueError):
-                self._send(HTTPStatus.BAD_REQUEST, "Could not record notification review\n", "text/plain")
                 return
         elif scope == "single":
             if set(fields) - {"scope", "episode", "receipt"} or "episode" not in fields or "receipt" not in fields:

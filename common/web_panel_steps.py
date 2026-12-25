@@ -26,6 +26,7 @@ from common.web_panel_events import (
     WEB_PANEL_NOTIFICATION_ENDPOINT,
     WEB_PANEL_NOTIFICATION_LOG,
     load_ingest_token,
+    notification_acknowledgments_path,
 )
 from lib.atomic_io import write_json_atomic, write_text_atomic
 from lib.auth_failure_bans import (
@@ -713,7 +714,12 @@ def _ensure_event_storage(service_user: str) -> None:
     os.chmod(WEB_PANEL_DATA_DIR, 0o750)
     os.chmod(WEB_PANEL_AUDIT_DIR, 0o2750)
     os.chmod(WEB_PANEL_NOTIFICATION_DIR, 0o700)
-    for path in (WEB_PANEL_AUDIT_SNAPSHOT, WEB_PANEL_NOTIFICATION_LOG):
+    acknowledgments_path = notification_acknowledgments_path(WEB_PANEL_NOTIFICATION_LOG)
+    for path in (
+        WEB_PANEL_AUDIT_SNAPSHOT,
+        WEB_PANEL_NOTIFICATION_LOG,
+        acknowledgments_path,
+    ):
         if os.path.lexists(path) and (
             os.path.islink(path) or not os.path.isfile(path)
         ):
@@ -721,13 +727,14 @@ def _ensure_event_storage(service_user: str) -> None:
     if os.path.exists(WEB_PANEL_AUDIT_SNAPSHOT):
         os.chown(WEB_PANEL_AUDIT_SNAPSHOT, 0, service_account.pw_gid)
         os.chmod(WEB_PANEL_AUDIT_SNAPSHOT, 0o640)
-    if os.path.exists(WEB_PANEL_NOTIFICATION_LOG):
-        os.chown(
-            WEB_PANEL_NOTIFICATION_LOG,
-            service_account.pw_uid,
-            service_account.pw_gid,
-        )
-        os.chmod(WEB_PANEL_NOTIFICATION_LOG, 0o600)
+    for path in (WEB_PANEL_NOTIFICATION_LOG, acknowledgments_path):
+        if os.path.exists(path):
+            os.chown(
+                path,
+                service_account.pw_uid,
+                service_account.pw_gid,
+            )
+            os.chmod(path, 0o600)
 
 
 def _validate_web_panel_service_account(account: pwd.struct_passwd) -> None:
@@ -1212,6 +1219,7 @@ def _preflight_web_panel_removal() -> tuple[str | None, bool]:
         os.path.join(WEB_PANEL_AUDIT_DIR, "storage.json"),
         os.path.join(WEB_PANEL_AUDIT_DIR, "storage-findings.sqlite3"),
         WEB_PANEL_NOTIFICATION_LOG,
+        notification_acknowledgments_path(WEB_PANEL_NOTIFICATION_LOG),
     ):
         if os.path.lexists(path) and (
             os.path.islink(path) or not os.path.isfile(path)
@@ -1341,7 +1349,8 @@ def _remove_web_panel(owner: UnitOwnership) -> None:
     for path in (WEB_PANEL_AUDIT_SNAPSHOT,
                  os.path.join(WEB_PANEL_AUDIT_DIR, "storage.json"),
                  os.path.join(WEB_PANEL_AUDIT_DIR, "storage-findings.sqlite3"),
-                 WEB_PANEL_NOTIFICATION_LOG):
+                 WEB_PANEL_NOTIFICATION_LOG,
+                 notification_acknowledgments_path(WEB_PANEL_NOTIFICATION_LOG)):
         try:
             os.remove(path)
         except FileNotFoundError:

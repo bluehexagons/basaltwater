@@ -28,6 +28,7 @@ from common.web_panel_events import (
     load_notification_acknowledgments,
     load_notification_events,
     notification_acknowledgments_path,
+    parse_notification_ack_targets,
     validate_notification_payload,
     unresolved_notification_alerts,
 )
@@ -443,6 +444,147 @@ class WebPanelNotificationIdempotencyTest(unittest.TestCase):
                 )
                 self.assertEqual(ok_status, 303)
                 self.assertEqual(location, "/#notifications-heading")
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join(timeout=5)
+            self.assertEqual(
+                unresolved_notification_alerts(
+                    state.notification_events(),
+                    acknowledgments=state.notification_acknowledgments(),
+                ),
+                [],
+            )
+
+    def test_bulk_review_targets_never_dismiss_same_second_arrivals_or_unkeyed_twins(self) -> None:
+        fixed_time = datetime(2026, 12, 24, 12, 0, 0, tzinfo=timezone.utc)
+        with tempfile.TemporaryDirectory() as temporary, patch(
+            "common.web_panel_events.datetime",
+        ) as mock_datetime:
+            mock_datetime.now.return_value = fixed_time
+            mock_datetime.fromisoformat.side_effect = datetime.fromisoformat
+            notification_path = os.path.join(temporary, "events.jsonl")
+            ack_path = notification_acknowledgments_path(notification_path)
+
+            first = _notification("a" * 32)
+            second = _notification("b" * 32)
+            second["event"]["deduplication_key"] = "security_monitor:activity:audit-sudoers"
+            append_notification_event(first, "192.0.2.10", path=notification_path)
+            append_notification_event(second, "192.0.2.10", path=notification_path)
+
+            visible = unresolved_notification_alerts(
+                list(reversed(load_notification_events(notification_path)))
+            )
+            bulk_targets = [(a["episode_token"], a["receipt_marker"]) for a in visible]
+
+            # Two new events arrive in the exact same second before bulk review posts:
+            # 1) a brand-new episode; 2) an updated report for the first episode.
+            third = _notification("c" * 32)
+            third["event"]["deduplication_key"] = "security_monitor:activity:audit-modules"
+            updated_first = _notification("d" * 32)
+            append_notification_event(third, "192.0.2.10", path=notification_path)
+            append_notification_event(updated_first, "192.0.2.10", path=notification_path)
+
+            count = acknowledge_notification_alerts(notification_path, targets=bulk_targets)
+            self.assertEqual(count, 1)  # Only `second` still matches its reviewed receipt.
+            remaining = unresolved_notification_alerts(
+                list(reversed(load_notification_events(notification_path))),
+                acknowledgments=load_notification_acknowledgments(ack_path),
+            )
+            remaining_ids = {a["record"]["notification"]["event"]["id"] for a in remaining}
+            self.assertEqual(remaining_ids, {"c" * 32, "d" * 32})
+
+        # Duplicate identical unkeyed alerts without event IDs are acknowledged one by one.
+        with tempfile.TemporaryDirectory() as temporary, patch(
+            "common.web_panel_events.datetime",
+        ) as mock_datetime:
+            mock_datetime.now.return_value = fixed_time
+            mock_datetime.fromisoformat.side_effect = datetime.fromisoformat
+            notification_path = os.path.join(temporary, "events.jsonl")
+            ack_path = notification_acknowledgments_path(notification_path)
+            unkeyed = _notification()
+            unkeyed["event"]["deduplication_key"] = None
+            unkeyed["event"].pop("id", None)
+            append_notification_event(unkeyed, "192.0.2.10", path=notification_path)
+            append_notification_event(unkeyed, "192.0.2.10", path=notification_path)
+
+            before = unresolved_notification_alerts(
+                list(reversed(load_notification_events(notification_path)))
+            )
+            self.assertEqual(len(before), 2)
+            self.assertEqual(
+                acknowledge_notification_alerts(
+                    notification_path,
+                    episode_token=before[0]["episode_token"],
+                    receipt_marker=before[0]["receipt_marker"],
+                ),
+                1,
+            )
+            after_one = unresolved_notification_alerts(
+                list(reversed(load_notification_events(notification_path))),
+                acknowledgments=load_notification_acknowledgments(ack_path),
+            )
+            self.assertEqual(len(after_one), 1)
+
+            # A third identical unkeyed alert arrives before bulk review of the remaining 1.
+            visible_targets = [(after_one[0]["episode_token"], after_one[0]["receipt_marker"])]
+            append_notification_event(unkeyed, "192.0.2.10", path=notification_path)
+            self.assertEqual(
+                acknowledge_notification_alerts(notification_path, targets=visible_targets),
+                1,
+            )
+            after_bulk = unresolved_notification_alerts(
+                list(reversed(load_notification_events(notification_path))),
+                acknowledgments=load_notification_acknowledgments(ack_path),
+            )
+            self.assertEqual(len(after_bulk), 1)
+
+    def test_post_bulk_notification_acknowledge_validates_items_and_parses_utc_cutoffs(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            token_path = os.path.join(temporary, "token")
+            notification_path = os.path.join(temporary, "events.jsonl")
+            with open(token_path, "w", encoding="utf-8") as file_obj:
+                file_obj.write("t" * 43 + "\n")
+            first = _notification("a" * 32)
+            second = _notification("b" * 32)
+            second["event"]["deduplication_key"] = "backup:agent-3"
+            append_notification_event(first, "192.0.2.45", path=notification_path)
+            append_notification_event(second, "192.0.2.45", path=notification_path)
+            state = WebPanelState(
+                _manifest(),
+                audit_snapshot_path=os.path.join(temporary, "audit.json"),
+                notification_log_path=notification_path,
+                ingest_token_path=token_path,
+            )
+            alerts = unresolved_notification_alerts(state.notification_events())
+            items_param = ",".join(f"{a['episode_token']}:{a['receipt_marker']}" for a in alerts)
+            self.assertEqual(len(parse_notification_ack_targets(items_param)), 2)
+
+            WebPanelHandler.state = state
+            server = _ThreadingTCPHTTPServer(("127.0.0.1", 0), WebPanelHandler)
+            thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+            thread.start()
+            try:
+                def post(body: str) -> tuple[int, str | None]:
+                    conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
+                    conn.request(
+                        "POST",
+                        NOTIFICATION_ACK_ACTION,
+                        body=body,
+                        headers={"Content-Type": "application/x-www-form-urlencoded"},
+                    )
+                    resp = conn.getresponse()
+                    resp.read()
+                    location = resp.getheader("Location")
+                    conn.close()
+                    return resp.status, location
+
+                # Missing items/before or malformed items is rejected.
+                self.assertEqual(post(f"csrf={state.csrf_token}&scope=all")[0], 400)
+                self.assertEqual(post(f"csrf={state.csrf_token}&scope=all&items=bad")[0], 400)
+                self.assertEqual(post(f"csrf={state.csrf_token}&scope=all&before=not-a-time")[0], 400)
+                status, location = post(f"csrf={state.csrf_token}&scope=all&items={items_param}")
+                self.assertEqual((status, location), (303, "/#notifications-heading"))
             finally:
                 server.shutdown()
                 server.server_close()

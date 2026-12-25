@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 import hashlib
 import json
 import math
@@ -512,6 +513,39 @@ def load_notification_acknowledgments(
     return validated
 
 
+def _parse_utc_timestamp(value: object) -> datetime | None:
+    if not isinstance(value, str) or not 0 < len(value) <= 64:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        return None
+    return parsed.astimezone(timezone.utc)
+
+
+def parse_notification_ack_targets(raw: str) -> list[tuple[str, str]]:
+    """Parse bounded comma-separated ``episode:receipt`` review pairs."""
+
+    if not isinstance(raw, str) or not raw:
+        raise ValueError("Notification review targets must be non-empty")
+    parts = raw.split(",")
+    if len(parts) > _MAX_NOTIFICATION_EVENTS:
+        raise ValueError("Too many notification review targets")
+    targets: list[tuple[str, str]] = []
+    for part in parts:
+        episode, separator, receipt = part.partition(":")
+        if (
+            not separator
+            or not _HEX32_RE.fullmatch(episode)
+            or not _HEX32_RE.fullmatch(receipt)
+        ):
+            raise ValueError("Invalid notification review target")
+        targets.append((episode, receipt))
+    return targets
+
+
 def unresolved_notification_alerts(
     newest_first: list[dict[str, Any]],
     *,
@@ -535,9 +569,10 @@ def unresolved_notification_alerts(
         operator = notification["operator"]
         key = event.get("deduplication_key")
         source = record.get("source_ip")
+        keyed = bool(key and source and source != "unknown")
         identity = (
             (source, operator["system"], event["type"], key)
-            if key and source and source != "unknown" else (index,)
+            if keyed else (index,)
         )
         if event["state"] != "firing" or event["status"] not in {"warning", "error"}:
             episodes.pop(identity, None)
@@ -561,6 +596,7 @@ def unresolved_notification_alerts(
             "order": index,
             "episode_token": token,
             "receipt_marker": marker,
+            "keyed": keyed,
         }
     return sorted(episodes.values(), key=lambda episode: episode["order"], reverse=True)
 
@@ -570,15 +606,16 @@ def acknowledge_notification_alerts(
     *,
     episode_token: str | None = None,
     receipt_marker: str | None = None,
+    targets: Sequence[tuple[str, str]] | None = None,
     before_received_at: str | None = None,
     ack_path: str | None = None,
 ) -> int:
     """Mark one or all currently visible unresolved alerts as reviewed.
 
-    Retains the underlying notification history untouched. A single-alert review
-    checks both the episode token and latest receipt marker so a newly arrived
-    report cannot be dismissed unseen. Bulk review honors ``before_received_at``
-    so newer arrivals after page load remain unresolved.
+    Retains the underlying notification history untouched. Single-alert and
+    exact-target bulk reviews check both the episode token and latest receipt
+    marker so newly arrived reports (even within the same second) cannot be
+    dismissed unseen. Programmatic cutoff reviews compare parsed UTC instants.
     """
 
     target_ack_path = ack_path or notification_acknowledgments_path(log_path)
@@ -591,15 +628,37 @@ def acknowledge_notification_alerts(
     if os.path.islink(parent) or not os.path.isdir(parent):
         raise RuntimeError(f"Notification acknowledgments directory is unavailable: {parent}")
 
+    requested_counts: dict[tuple[str, str], int] | None = None
+    cutoff_time: datetime | None = None
     if episode_token is not None:
+        if targets is not None or before_received_at is not None:
+            raise ValueError("Single notification review cannot combine bulk options")
         if not isinstance(episode_token, str) or not _HEX32_RE.fullmatch(episode_token):
             raise ValueError("Invalid notification episode identifier")
         if not isinstance(receipt_marker, str) or not _HEX32_RE.fullmatch(receipt_marker):
             raise ValueError("Invalid notification receipt marker")
+    elif targets is not None:
+        if before_received_at is not None:
+            raise ValueError("Notification review cannot combine targets and cutoff")
+        if not targets or len(targets) > _MAX_NOTIFICATION_EVENTS:
+            raise ValueError("Invalid notification review targets")
+        requested_counts = {}
+        for token, marker in targets:
+            if (
+                not isinstance(token, str)
+                or not _HEX32_RE.fullmatch(token)
+                or not isinstance(marker, str)
+                or not _HEX32_RE.fullmatch(marker)
+            ):
+                raise ValueError("Invalid notification review target")
+            requested_counts[(token, marker)] = requested_counts.get((token, marker), 0) + 1
     elif before_received_at is not None:
         before_received_at = _bounded_string(
             before_received_at, "notification review cutoff", maximum=64
         )
+        cutoff_time = _parse_utc_timestamp(before_received_at)
+        if cutoff_time is None:
+            raise ValueError("Invalid notification review cutoff")
 
     events = list(reversed(load_notification_events(log_path)))
     acks = load_notification_acknowledgments(target_ack_path)
@@ -622,17 +681,39 @@ def acknowledge_notification_alerts(
         if episode_token is not None:
             if token != episode_token or marker != receipt_marker:
                 continue
-        elif before_received_at is not None and received_at > before_received_at:
-            continue
+        elif requested_counts is not None:
+            remaining = requested_counts.get((token, marker), 0)
+            if remaining <= 0:
+                continue
+            requested_counts[(token, marker)] = remaining - 1
+        elif cutoff_time is not None:
+            alert_time = _parse_utc_timestamp(received_at)
+            if alert_time is None or alert_time > cutoff_time:
+                continue
+        max_count = min(
+            marker_counts.get((token, marker), 1), _MAX_NOTIFICATION_EVENTS
+        )
+        if alert.get("keyed"):
+            new_count = max_count
+        else:
+            existing = acks.get(token)
+            previous_count = (
+                existing["count"]
+                if isinstance(existing, dict)
+                and existing.get("receipt") == marker
+                and type(existing.get("count")) is int
+                else 0
+            )
+            new_count = min(previous_count + 1, max_count)
         acks[token] = {
             "receipt": marker,
             "received_at": received_at[:64],
             "reviewed_at": reviewed_at,
-            "count": min(
-                marker_counts.get((token, marker), 1), _MAX_NOTIFICATION_EVENTS
-            ),
+            "count": new_count,
         }
         acknowledged += 1
+        if episode_token is not None:
+            break
 
     pruned = {
         token: entry

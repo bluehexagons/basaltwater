@@ -218,9 +218,10 @@ def _render_event_history(
         return f'<ol class="event-list">{"".join(rows)}</ol>'
     content = f'<ol class="event-list">{"".join(rows[:limit])}</ol>'
     remaining = len(rows) - limit
+    label = item_label[:-1] if remaining == 1 and item_label.endswith("s") else item_label
     content += (
         '<details class="disclosure-more">'
-        f'<summary><span>Show {remaining} more {item_label}</span></summary>'
+        f'<summary><span>Show {remaining} more {label}</span></summary>'
         f'<ol class="event-list" start="{limit + 1}">{"".join(rows[limit:])}</ol></details>'
     )
     return content
@@ -370,7 +371,7 @@ def _render_audit_section(reading: status_model.Reading, summary: dict[str, Any]
         if setup_count:
             breakdown.append(f"{setup_count:,} during managed setup")
         if maintenance_count:
-            breakdown.append(f"{maintenance_count:,} during automatic package updates")
+            breakdown.append(f"{maintenance_count:,} during managed package maintenance")
         if module_count:
             module_label = "kernel module autoload" if module_count == 1 else "kernel module autoloads"
             breakdown.append(f"{module_count:,} routine {module_label}")
@@ -630,21 +631,24 @@ def _render_notification_section(
     ]
     bulk_ack_html = ""
     if len(alerts) > 1 and csrf:
-        latest_received = max(str(alert["record"]["received_at"]) for alert in alerts)
+        items = ",".join(
+            f"{alert['episode_token']}:{alert['receipt_marker']}"
+            for alert in alerts
+        )
         bulk_ack_html = (
             '<div class="notifications-toolbar">'
             f'<form class="event-ack-form" method="post" action="{NOTIFICATION_ACK_ACTION}">'
             f'<input type="hidden" name="csrf" value="{html.escape(csrf, quote=True)}">'
             '<input type="hidden" name="scope" value="all">'
-            f'<input type="hidden" name="before" value="{html.escape(latest_received, quote=True)}">'
-            '<button type="submit" class="event-ack-button">Mark all reviewed</button></form></div>'
+            f'<input type="hidden" name="items" value="{html.escape(items, quote=True)}">'
+            f'<button type="submit" class="event-ack-button">Mark all {len(alerts)} reviewed</button></form></div>'
         )
     if not events:
         alert_content = '<p class="empty">No remote notifications have been received.</p>'
         content = ""
     else:
         alert_content = (
-            bulk_ack_html + _render_event_history(alert_rows)
+            bulk_ack_html + _render_event_history(alert_rows, item_label="unresolved alerts")
             if alert_rows
             else '<p class="empty">No unresolved warning or error reports in retained history.</p>'
         )

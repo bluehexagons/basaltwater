@@ -32,7 +32,9 @@ including a change to an informational status, independently of sender clocks.
 Administrators can also mark an individual alert or all visible alerts reviewed
 (`POST /actions/notifications/acknowledge`, CSRF-protected); acknowledgments
 are stored beside `events.jsonl` in bounded `acknowledgments.json` without
-removing history, and any newer firing report reopens the episode immediately.
+removing history, bulk review targets the exact visible episode/receipt pairs so
+same-second arrivals remain unresolved, and any newer firing report reopens the
+episode immediately.
 Unkeyed reports and reports without a known source address remain separate.
 The summary covers retained history only: it is not a durable incident tracker,
 and a quiet sender is not evidence of recovery. Sender address changes create a
@@ -55,7 +57,7 @@ source address and receipt time too.
 Disable ingest with `--no-web-panel-notification-ingest`. To rotate its token,
 remove the token file as root, rerun setup with ingest enabled, then update each
 sender. Removing the panel deletes its Basic Auth data, notification history,
-and audit snapshots.
+notification review acknowledgments, and audit snapshots.
 
 Use `--notification-strict-https` on webhook senders to verify the certificate
 chain and hostname. For a panel using a managed VM CA, add the CA to the
@@ -86,12 +88,14 @@ automatic audit requests.
 | Stale state | Older than 15 minutes is degraded |
 
 Setup activity is omitted and counted in the page notice. Up to 64 recent setup
-attempts retain separate bounded windows, including failed runs; activity between
-runs remains visible. Managed non-interactive package updates (`auto-update-apt`
-and approved panel `update-packages` runs) record separate bounded maintenance
-windows (up to 4 hours) that omit only records without an interactive audit
-login identity (`auid` unset), so interactive edits during an update remain
-visible. Non-interactive kernel autoloads of standard in-tree modules via
+attempts retain separate bounded windows (retained in history for up to 7 days),
+including failed runs; activity between runs remains visible. Managed
+non-interactive package maintenance (`auto-update-apt`, approved panel
+`update-packages` and software-install runs, and `cleanup-maintenance` package
+cleanup) records separate bounded maintenance windows (each up to 4 hours,
+retained in history for up to 7 days) that omit only records without an
+interactive audit login identity (`auid` unset), so interactive edits during an
+update remain visible. Non-interactive kernel autoloads of standard in-tree modules via
 `finit_module` and `kmod` (`auid` unset, succeeded) are also omitted from
 warnings and counted in the notice, while interactive loads, failed loads,
 `init_module`, `delete_module`, non-`kmod` binaries, and unrecognized modules

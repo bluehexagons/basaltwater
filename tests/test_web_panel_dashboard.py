@@ -462,7 +462,7 @@ class DashboardTest(unittest.TestCase):
             patch.object(state, "audit_snapshot", return_value=snapshot),
         ):
             page = panel.render_page(state)
-        self.assertIn("Omitted 2 routine audit events (1 during automatic package updates, 1 routine kernel module autoload).", page)
+        self.assertIn("Omitted 2 routine audit events (1 during managed package maintenance, 1 routine kernel module autoload).", page)
         self.assertIn("<dt>Modules</dt><dd>custom_lkm</dd>", page)
         self.assertNotIn("(null)", page)
 
@@ -504,6 +504,47 @@ class DashboardTest(unittest.TestCase):
         self.assertIn("Notification history (8 received)", section)
         self.assertIn("Sender health and last contact (8 machines)", section)
         self.assertNotIn("Show 3 more", section)
+
+    def test_overflow_unresolved_alerts_label_count_and_exact_bulk_targets(self) -> None:
+        records = [
+            {
+                "received_at": f"2026-10-04T12:{index:02d}:00+00:00",
+                "source_ip": f"192.0.2.{index + 10}",
+                "notification": {
+                    "schema_version": 2,
+                    "event": {
+                        "id": f"{index:032x}",
+                        "type": "security.activity",
+                        "state": "firing",
+                        "status": "warning",
+                        "deduplication_key": f"security_monitor:activity:host-{index}",
+                    },
+                    "operator": {
+                        "subject": f"Warning {index}",
+                        "job": "security_monitor",
+                        "system": f"host-{index}",
+                        "what_happened": "Check warning.",
+                        "suggested_actions": [],
+                        "details": "",
+                    },
+                    "data": {},
+                },
+            }
+            for index in range(6)
+        ]
+        state = Mock()
+        state.notification_ingest_enabled.return_value = True
+        state.notification_events.return_value = records
+        state.notification_acknowledgments.return_value = {}
+        state.notification_ingest_url.return_value = None
+        state.csrf_token = "csrf-token"
+        section, unresolved = panel._render_notification_section(state)
+        self.assertEqual(unresolved, 6)
+        self.assertIn("Mark all 6 reviewed", section)
+        self.assertIn('name="items"', section)
+        self.assertNotIn('name="before"', section)
+        self.assertIn("Show 1 more unresolved alert", section)
+        self.assertNotIn("Show 1 more unresolved alerts", section)
 
 
 if __name__ == "__main__":

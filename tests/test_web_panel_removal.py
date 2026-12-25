@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from pathlib import Path
+import stat
 import subprocess
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -51,6 +53,14 @@ class WebPanelRemovalTest(unittest.TestCase):
         self.catalog = paths["WEB_PANEL_AUDIT_DIR"] / "storage-findings.sqlite3"
         self.catalog.write_text("managed finding catalog\n")
         self.files[self.catalog] = (self.catalog.read_text(), self.catalog.stat().st_ino, self.catalog.stat().st_mode)
+        self.acknowledgments = paths["WEB_PANEL_NOTIFICATION_DIR"] / "acknowledgments.json"
+        self.acknowledgments.write_text('{"version":1,"episodes":{}}\n')
+        self.acknowledgments.chmod(0o600)
+        self.files[self.acknowledgments] = (
+            self.acknowledgments.read_text(),
+            self.acknowledgments.stat().st_ino,
+            self.acknowledgments.stat().st_mode,
+        )
         self.enterContext(patch.multiple(panel, **{name: str(path) for name, path in paths.items()}))
         for module, names in (
             ("desktop.guacamole_steps", ("preflight_units", "preflight_configuration", "remove_guacamole")),
@@ -229,6 +239,42 @@ class WebPanelRemovalTest(unittest.TestCase):
         run.assert_not_called()
         self.assertEqual(self.storage.read_text(), "managed storage snapshot\n")
         self.assertTrue(self.paths["WEB_PANEL_SERVICE_FILE"].is_file())
+
+    def test_removal_deletes_acknowledgments_and_empty_notification_directories(self) -> None:
+        with patch.object(panel, "run", return_value=subprocess.CompletedProcess([], 0)):
+            panel.remove_web_panel()
+        self.assertFalse(self.acknowledgments.exists())
+        self.assertFalse(self.paths["WEB_PANEL_NOTIFICATION_DIR"].exists())
+        self.assertFalse(self.paths["WEB_PANEL_DATA_DIR"].exists())
+
+    def test_removal_rejects_a_symlinked_acknowledgments_file_before_mutation(self) -> None:
+        self.acknowledgments.unlink()
+        self.acknowledgments.symlink_to(self.paths["WEB_PANEL_NOTIFICATION_LOG"])
+        with patch.object(panel, "run") as run, self.assertRaisesRegex(RuntimeError, "unsafe.*event file"):
+            panel.remove_web_panel()
+        run.assert_not_called()
+        self.assertTrue(self.paths["WEB_PANEL_NOTIFICATION_LOG"].is_file())
+        self.assertTrue(self.paths["WEB_PANEL_SERVICE_FILE"].is_file())
+
+    def test_event_storage_hardens_and_validates_acknowledgments_file(self) -> None:
+        self.acknowledgments.chmod(0o644)
+        account = SimpleNamespace(pw_uid=1001, pw_gid=1002)
+        with (
+            patch.object(panel.pwd, "getpwnam", return_value=account),
+            patch.object(panel.os, "chown") as mock_chown,
+        ):
+            panel._ensure_event_storage("agent")
+        self.assertEqual(stat.S_IMODE(self.acknowledgments.stat().st_mode), 0o600)
+        mock_chown.assert_any_call(str(self.acknowledgments), 1001, 1002)
+
+        self.acknowledgments.unlink()
+        self.acknowledgments.symlink_to(self.paths["WEB_PANEL_NOTIFICATION_LOG"])
+        with (
+            patch.object(panel.pwd, "getpwnam", return_value=account),
+            patch.object(panel.os, "chown"),
+            self.assertRaisesRegex(RuntimeError, "unsafe.*event file"),
+        ):
+            panel._ensure_event_storage("agent")
 
 
 class MissingPanelUnitInspectionTest(unittest.TestCase):
