@@ -19,7 +19,7 @@ from lib.command_results import command_error
 from lib.config import SetupConfig
 from lib.maintenance_defaults import DEFAULT_SETUP_TMPDIR
 from lib.opencode_config import parse_opencode_config, register_opencode_browser
-from lib.remote_utils import get_user_home, is_dry_run, run
+from lib.remote_utils import get_user_home, is_dry_run, missing_packages, run
 from lib.service_node import (
     SERVICE_NODE, SERVICE_NPM_CLI, _root_owned_path, install_service_node, node_environment, verify_service_node,
 )
@@ -342,6 +342,18 @@ def _install_runtime_package(config: SetupConfig, *, stable: bool = False) -> No
             rename_path_durable(str(link), str(root / "current"))
 
 
+def _write_if_changed(path: str, content: str, *, mode: int) -> None:
+    if os.path.isfile(path) and not os.path.islink(path):
+        try:
+            if stat.S_IMODE(os.stat(path).st_mode) == mode:
+                with open(path, "r", encoding="utf-8") as existing:
+                    if existing.read() == content:
+                        return
+        except OSError:
+            pass
+    write_text_atomic(path, content, mode=mode)
+
+
 def _write_launchers() -> None:
     """Install fixed headless launchers and the local browser smoke test."""
     firefox_config = os.path.join(os.path.dirname(PLAYWRIGHT_MCP_CONFIG), "mcp-firefox-config.json")
@@ -355,13 +367,19 @@ def _write_launchers() -> None:
         _ensure_safe_root_path(path)
 
     # Publish the config before a newly launched MCP process can reference it.
-    write_json_atomic(PLAYWRIGHT_MCP_CONFIG, {
-        "browser": {"launchOptions": {"args": ["--disable-features=NativeNotifications"]}},
-    }, mode=0o644)
-    write_json_atomic(firefox_config, {"browser": {"browserName": "firefox"}}, mode=0o644)
-    write_text_atomic(PLAYWRIGHT_MCP_WRAPPER, _MCP_WRAPPER_CONTENT, mode=0o755)
-    write_text_atomic(PLAYWRIGHT_DOCTOR_WRAPPER, _DOCTOR_WRAPPER_CONTENT, mode=0o755)
-    write_text_atomic(PLAYWRIGHT_SMOKE_SCRIPT, _SMOKE_SCRIPT_CONTENT, mode=0o644)
+    mcp_config_text = json.dumps(
+        {"browser": {"launchOptions": {"args": ["--disable-features=NativeNotifications"]}}},
+        indent=2, allow_nan=False,
+    ) + "\n"
+    firefox_config_text = json.dumps(
+        {"browser": {"browserName": "firefox"}},
+        indent=2, allow_nan=False,
+    ) + "\n"
+    _write_if_changed(PLAYWRIGHT_MCP_CONFIG, mcp_config_text, mode=0o644)
+    _write_if_changed(firefox_config, firefox_config_text, mode=0o644)
+    _write_if_changed(PLAYWRIGHT_MCP_WRAPPER, _MCP_WRAPPER_CONTENT, mode=0o755)
+    _write_if_changed(PLAYWRIGHT_DOCTOR_WRAPPER, _DOCTOR_WRAPPER_CONTENT, mode=0o755)
+    _write_if_changed(PLAYWRIGHT_SMOKE_SCRIPT, _SMOKE_SCRIPT_CONTENT, mode=0o644)
 
 
 def reconcile_existing_browser_automation(config: SetupConfig) -> None:
@@ -554,7 +572,12 @@ def install_browser_automation(config: SetupConfig) -> None:
         print("  [DRY-RUN] Would register browser automation for selected agents")
         return
 
-    run("apt-get -o DPkg::Lock::Timeout=60 install -y -qq ca-certificates libstdc++6 libatomic1")
+    missing = missing_packages(("ca-certificates", "libstdc++6", "libatomic1"))
+    if missing:
+        run(
+            "apt-get -o DPkg::Lock::Timeout=60 install -y -qq "
+            + " ".join(shlex.quote(pkg) for pkg in missing)
+        )
     install_service_node()
     _install_runtime_package(config)
     _install_runtime_package(config, stable=True)

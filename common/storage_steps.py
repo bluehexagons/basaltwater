@@ -6,13 +6,14 @@ import json
 import os
 import re
 import shlex
+import stat
 import time
 from typing import Any
 
 from lib.atomic_io import read_json_file, write_json_atomic, write_text_atomic
 from lib.command_results import command_error
 from lib.config import SetupConfig
-from lib.remote_utils import is_dry_run, run
+from lib.remote_utils import is_dry_run, missing_packages, run
 from lib.validation import validate_filesystem_path, validate_vm_storage_name
 from lib.vm_storage import (
     VMStorageCache,
@@ -291,6 +292,9 @@ def _ensure_filesystem(device_path: str, filesystem: str) -> str:
                 f"{device_path} contains {current_filesystem}, expected {filesystem}; "
                 "refusing to reformat"
             )
+        lsblk_uuid = partition.get("uuid")
+        if isinstance(lsblk_uuid, str) and re.fullmatch(r"[A-Fa-f0-9-]{8,64}", lsblk_uuid):
+            return lsblk_uuid
         return _filesystem_uuid(device_path)
 
     signatures = _wipefs_signatures(device_path)
@@ -592,8 +596,9 @@ def _prepare_mount(
     if mounted is None:
         if not os.path.lexists(mount.path):
             os.makedirs(mount.path, mode=0o755)
+        verified_source = None
     else:
-        _verify_active_mount(mount, filesystem_uuid)
+        verified_source, _verified_fs = _verify_active_mount(mount, filesystem_uuid)
 
     unit = _systemd_mount_unit(mount.path)
     unit_path = os.path.join("/etc/systemd/system", unit)
@@ -612,13 +617,43 @@ def _prepare_mount(
         "[Install]\n"
         "RequiredBy=local-fs.target\n"
     )
-    write_text_atomic(unit_path, unit_text, mode=0o644)
-    _run_capture("systemctl daemon-reload")
-    # Reenable removes stale Wants links from older versions and installs the
-    # current RequiredBy link before the mount is started.
-    _run_capture(f"systemctl reenable {shlex.quote(unit)}")
-    _run_capture(f"systemctl start {shlex.quote(unit)}")
-    source, _filesystem = _verify_active_mount(mount, filesystem_uuid)
+    unit_current = False
+    if verified_source is not None and os.path.isfile(unit_path) and not os.path.islink(unit_path):
+        try:
+            if stat.S_IMODE(os.stat(unit_path).st_mode) == 0o644:
+                with open(unit_path, "r", encoding="utf-8") as existing_unit:
+                    if existing_unit.read() == unit_text:
+                        state_result = _run_capture(
+                            f"systemctl show {shlex.quote(unit)} "
+                            "--property=LoadState,ActiveState,UnitFileState,NeedDaemonReload,RequiredBy,WantedBy --no-pager",
+                            check=False,
+                        )
+                        state = dict(
+                            line.split("=", 1)
+                            for line in (getattr(state_result, "stdout", None) or "").splitlines()
+                            if "=" in line
+                        )
+                        unit_current = (
+                            state_result.returncode == 0
+                            and state.get("LoadState") == "loaded"
+                            and state.get("ActiveState") == "active"
+                            and state.get("UnitFileState") == "enabled"
+                            and state.get("NeedDaemonReload") == "no"
+                            and "local-fs.target" in state.get("RequiredBy", "").split()
+                            and not state.get("WantedBy", "").strip()
+                        )
+        except OSError:
+            unit_current = False
+    if unit_current and verified_source is not None:
+        source = verified_source
+    else:
+        write_text_atomic(unit_path, unit_text, mode=0o644)
+        _run_capture("systemctl daemon-reload")
+        # Reenable removes stale Wants links from older versions and installs the
+        # current RequiredBy link before the mount is started.
+        _run_capture(f"systemctl reenable {shlex.quote(unit)}")
+        _run_capture(f"systemctl start {shlex.quote(unit)}")
+        source, _filesystem = _verify_active_mount(mount, filesystem_uuid)
 
     marker = {
         "schema_version": STORAGE_SCHEMA_VERSION,
@@ -631,12 +666,23 @@ def _prepare_mount(
     }
     if cache_record is not None:
         marker["cache"] = cache_record
-    write_json_atomic(
-        os.path.join(mount.path, STORAGE_MARKER),
-        marker,
-        mode=0o644,
-        sort_keys=True,
-    )
+    marker_path = os.path.join(mount.path, STORAGE_MARKER)
+    marker_bytes = (json.dumps(marker, indent=2, sort_keys=True, allow_nan=False) + "\n").encode("utf-8")
+    marker_current = False
+    if os.path.isfile(marker_path) and not os.path.islink(marker_path):
+        try:
+            if stat.S_IMODE(os.stat(marker_path).st_mode) == 0o644:
+                with open(marker_path, "rb") as marker_file:
+                    marker_current = marker_file.read() == marker_bytes
+        except OSError:
+            marker_current = False
+    if not marker_current:
+        write_json_atomic(
+            marker_path,
+            marker,
+            mode=0o644,
+            sort_keys=True,
+        )
     return {
         **marker,
         "partition": partition_path,
@@ -689,16 +735,18 @@ def setup_vm_storage(config: SetupConfig) -> None:
         disk.name: f"scsi{index}"
         for index, disk in enumerate(data_disks(config), 1)
     }
-    packages = "parted e2fsprogs xfsprogs util-linux"
+    package_list = ["parted", "e2fsprogs", "xfsprogs", "util-linux"]
     if any(mount.filesystem == "btrfs" for mount in mounts):
-        packages += " btrfs-progs"
+        package_list.append("btrfs-progs")
     if caches:
-        packages += " lvm2 thin-provisioning-tools"
-    dependencies = _run_capture(
-        f"apt-get install -y -qq {packages}"
-    )
-    if dependencies.returncode != 0:
-        raise RuntimeError("VM storage setup dependencies could not be installed")
+        package_list.extend(["lvm2", "thin-provisioning-tools"])
+    missing = missing_packages(package_list)
+    if missing:
+        dependencies = _run_capture(
+            "apt-get install -y -qq " + " ".join(shlex.quote(pkg) for pkg in missing)
+        )
+        if dependencies.returncode != 0:
+            raise RuntimeError("VM storage setup dependencies could not be installed")
 
     cache_records: list[dict[str, Any]] = []
     cache_by_data_name: dict[str, dict[str, Any]] = {}

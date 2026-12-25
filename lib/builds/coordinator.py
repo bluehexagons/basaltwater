@@ -438,9 +438,9 @@ def ensure_coordinator() -> None:
             os.fchmod(descriptor, 0o660)
         finally:
             os.close(descriptor)
-    from lib.unit_transaction import replace_units
+    from lib.unit_transaction import replace_units, snapshot_unit_file
 
-    replace_units({RECOVERY_SERVICE: """[Unit]
+    unit_content = """[Unit]
 Description=Recover confirmed reboot drain before Basaltwater builds
 After=local-fs.target
 
@@ -455,7 +455,37 @@ RemainAfterExit=yes
 
 [Install]
 WantedBy=multi-user.target
-"""}, activate=(RECOVERY_SERVICE,))
+"""
+    unit_path = "/etc/systemd/system/" + RECOVERY_SERVICE
+    if snapshot_unit_file(unit_path) == dict(
+        content=unit_content, mode=0o644, uid=os.geteuid(), gid=os.getegid()
+    ):
+        state_result = run(
+            [
+                "systemctl", "show", RECOVERY_SERVICE,
+                "--property=LoadState,ActiveState,UnitFileState,FragmentPath,NeedDaemonReload",
+                "--no-pager",
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        props = dict(
+            line.split("=", 1)
+            for line in (getattr(state_result, "stdout", None) or "").splitlines()
+            if "=" in line
+        )
+        if (
+            state_result.returncode == 0
+            and props.get("LoadState") == "loaded"
+            and props.get("ActiveState") == "active"
+            and props.get("UnitFileState") == "enabled"
+            and props.get("FragmentPath") == unit_path
+            and props.get("NeedDaemonReload") == "no"
+        ):
+            return
+    replace_units({RECOVERY_SERVICE: unit_content}, activate=(RECOVERY_SERVICE,))
 
 
 def drained() -> bool:

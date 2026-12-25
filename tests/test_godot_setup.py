@@ -628,8 +628,9 @@ class TestGodotSetup(unittest.TestCase):
             purpose="auto-update",
         )
 
+    @patch("common.godot_steps.os.path.islink", return_value=False)
     @patch("common.godot_steps.run")
-    def test_systemwide_links_make_godot_available_to_agent_users(self, mock_run):
+    def test_systemwide_links_make_godot_available_to_agent_users(self, mock_run, _mock_islink):
         godot_steps._install_godot_links("/opt/godot/releases/4.7.2-stable-digest")
         self.assertEqual(
             mock_run.call_args_list,
@@ -648,6 +649,45 @@ class TestGodotSetup(unittest.TestCase):
                 ),
             ],
         )
+
+    def test_matching_godot_links_and_web_templates_skip_noop_work(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            release_dir = root / "releases/4.7.2-stable-digest"
+            release_dir.mkdir(parents=True)
+            current = root / "current"
+            bin_link = root / "godot"
+            bin4_link = root / "godot4"
+            current.symlink_to(release_dir)
+            bin_link.symlink_to(f"{current}/godot")
+            bin4_link.symlink_to(f"{current}/godot")
+            with (
+                patch.multiple(
+                    godot_steps,
+                    GODOT_CURRENT_DIR=str(current),
+                    GODOT_BINARY_LINK=str(bin_link),
+                    GODOT4_BINARY_LINK=str(bin4_link),
+                ),
+                patch.object(godot_steps, "run") as mock_run,
+            ):
+                godot_steps._install_godot_links(str(release_dir))
+            mock_run.assert_not_called()
+
+            home = root / "home"
+            dest = home / ".local/share/godot/export_templates/4.7.2.stable"
+            dest.mkdir(parents=True)
+            for name in ("version.txt", *godot_steps._GODOT_WEB_TEMPLATE_FILES):
+                (release_dir / name).write_bytes(b"template-" + name.encode("ascii"))
+                (dest / name).write_bytes(b"template-" + name.encode("ascii"))
+            with (
+                patch.object(godot_steps, "get_user_home", return_value=str(home)),
+                patch.object(godot_steps, "_run_as_login_user") as login_run,
+            ):
+                changed = godot_steps._install_web_templates_for_user(
+                    "agent", "4.7.2.stable", str(release_dir)
+                )
+            self.assertFalse(changed)
+            login_run.assert_not_called()
 
     def test_missing_state_reverifies_matching_active_release(self):
         with tempfile.TemporaryDirectory() as temporary_dir:

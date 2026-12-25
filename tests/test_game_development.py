@@ -58,7 +58,7 @@ class GameDevelopmentTests(unittest.TestCase):
 
     def test_missing_packages_install_without_downloads_or_project_execution(self):
         missing = {"libgtk-3-bin", "cmake"}
-        with patch("common.common_steps.is_package_installed", side_effect=lambda name: name not in missing), \
+        with patch.object(steps, "missing_packages", side_effect=lambda pkgs: [p for p in pkgs if p in missing]), \
                 patch.object(steps, "run", side_effect=lambda *_args, **_kwargs: missing.clear() or subprocess.CompletedProcess([], 0)) as run:
             steps.install_game_development(self.config)
         command = run.call_args.args[0]
@@ -84,7 +84,7 @@ class GameDevelopmentTests(unittest.TestCase):
                 installed[package] = "fixture"
             return subprocess.CompletedProcess(command, 0)
 
-        with patch("common.common_steps.is_package_installed", side_effect=lambda name: name in installed), \
+        with patch.object(steps, "missing_packages", side_effect=lambda pkgs: [p for p in pkgs if p not in installed]), \
                 patch.object(steps, "run", side_effect=install):
             steps.install_game_development(self.config)
         self.assertEqual(installed["libdbus-1-3"], "1.16.2-5+b1")
@@ -94,22 +94,26 @@ class GameDevelopmentTests(unittest.TestCase):
         self.receipt.parent.mkdir()
         self.receipt.write_text('{"schema_version":1,"selected":false}')
         before = self.receipt.read_bytes()
-        with patch("common.common_steps.is_package_installed", side_effect=lambda name: name != "cmake"), \
+        with patch.object(steps, "missing_packages", side_effect=lambda pkgs: [p for p in pkgs if p == "cmake"]), \
                 patch.object(steps, "run", return_value=subprocess.CompletedProcess([], 0)), \
                 self.assertRaisesRegex(RuntimeError, "failed to install: cmake"):
             steps.install_game_development(self.config)
         self.assertEqual(self.receipt.read_bytes(), before)
 
     def test_existing_packages_need_no_apt_and_deselection_keeps_packages(self):
-        with patch("common.common_steps.is_package_installed", return_value=True), patch.object(steps, "run") as run:
+        with patch.object(steps, "missing_packages", return_value=[]) as probe, patch.object(steps, "run") as run:
             steps.install_game_development(self.config)
+            with patch.object(steps, "write_json_atomic") as rewrite:
+                steps.record_game_development_selection(self.config)
+            rewrite.assert_not_called()
             self.config.install_game_dev = False
             steps.record_game_development_selection(self.config)
+        probe.assert_called_once_with(development.DEBIAN_GAME_PACKAGES)
         run.assert_not_called()
         self.assertFalse(json.loads(self.receipt.read_text())["selected"])
 
     def test_failures_and_dry_runs_do_not_claim_success(self):
-        with patch("common.common_steps.is_package_installed", return_value=False), \
+        with patch.object(steps, "missing_packages", side_effect=lambda pkgs: list(pkgs)), \
                 patch.object(steps, "run", return_value=subprocess.CompletedProcess([], 1)), \
                 self.assertRaisesRegex(RuntimeError, "failed to install"):
             steps.install_game_development(self.config)

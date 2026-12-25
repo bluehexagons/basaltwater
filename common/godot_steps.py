@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import filecmp
 import hashlib
 import os
 from pathlib import Path
@@ -26,7 +27,7 @@ from lib.release_management import (
     validate_release_tag,
     write_json_state,
 )
-from lib.remote_utils import get_user_home, is_dry_run, run
+from lib.remote_utils import get_user_home, is_dry_run, missing_packages, run
 from lib.runtime_source import ensure_source_directory, require_source_parent
 from lib.setup_directories import directory_fd
 from lib.validation import validate_filesystem_path, validate_network_ip_or_cidr
@@ -710,6 +711,17 @@ def _install_web_templates_for_user(
         template_version,
     )
     was_complete = _web_template_release_complete(destination_dir)
+    expected_names = ("version.txt", *_GODOT_WEB_TEMPLATE_FILES)
+    if was_complete and all(
+        filecmp.cmp(
+            os.path.join(release_dir, name),
+            os.path.join(destination_dir, name),
+            shallow=False,
+        )
+        for name in expected_names
+    ):
+        print(f"  ✓ Godot {template_version} web export templates already up to date for {username}")
+        return False
     create_result = _run_as_login_user(
         username,
         user_home,
@@ -721,7 +733,7 @@ def _install_web_templates_for_user(
         raise RuntimeError(f"Could not create Godot template directory for {username}")
     source_paths = [
         os.path.join(release_dir, name)
-        for name in ("version.txt", *_GODOT_WEB_TEMPLATE_FILES)
+        for name in expected_names
     ]
     install_result = _run_as_login_user(
         username,
@@ -743,15 +755,21 @@ def _install_web_templates_for_user(
     return not was_complete
 
 
-def install_or_update_godot_web_bundle(username: str) -> bool:
+def install_or_update_godot_web_bundle(
+    username: str,
+    *,
+    resolved_release: tuple[str, str, str] | None = None,
+) -> bool:
     """Install official web templates matching the active Godot release."""
     godot_state = read_godot_state()
     tag_name = godot_state.get("tag_name")
     if not isinstance(tag_name, str):
         raise RuntimeError("Godot must be installed before its web bundle")
     template_version = _godot_template_version(tag_name)
-    _release_tag, download_url, expected_sha256 = fetch_godot_export_templates(
-        tag_name
+    _release_tag, download_url, expected_sha256 = (
+        resolved_release
+        if resolved_release is not None
+        else fetch_godot_export_templates(tag_name)
     )
     release_dir = _godot_web_template_release_dir(
         template_version,
@@ -1124,18 +1142,33 @@ def install_or_update_steamcmd(username: str) -> bool:
 
 
 def _install_godot_links(release_dir: str) -> None:
-    run(
-        f"ln -sfn {shlex.quote(release_dir)} {shlex.quote(GODOT_CURRENT_DIR)}",
-        check=True,
+    links = (
+        (release_dir, GODOT_CURRENT_DIR),
+        (f"{GODOT_CURRENT_DIR}/godot", GODOT_BINARY_LINK),
+        (f"{GODOT_CURRENT_DIR}/godot", GODOT4_BINARY_LINK),
     )
-    for link_path in (GODOT_BINARY_LINK, GODOT4_BINARY_LINK):
+    for target, link_path in links:
+        if os.path.islink(link_path):
+            try:
+                if os.readlink(link_path) == target:
+                    continue
+            except OSError:
+                pass
         run(
-            f"ln -sfn {shlex.quote(GODOT_CURRENT_DIR)}/godot {shlex.quote(link_path)}",
+            f"ln -sfn {shlex.quote(target)} {shlex.quote(link_path)}",
             check=True,
         )
 
 
 def _install_godot_desktop_entry() -> None:
+    if os.path.isfile(GODOT_DESKTOP_FILE) and not os.path.islink(GODOT_DESKTOP_FILE):
+        try:
+            if stat.S_IMODE(os.stat(GODOT_DESKTOP_FILE).st_mode) == 0o644:
+                with open(GODOT_DESKTOP_FILE, "r", encoding="utf-8") as existing:
+                    if existing.read() == _GODOT_DESKTOP_ENTRY:
+                        return
+        except OSError:
+            pass
     write_text_atomic(GODOT_DESKTOP_FILE, _GODOT_DESKTOP_ENTRY, mode=0o644)
 
 
@@ -1240,10 +1273,13 @@ def install_godot(config: SetupConfig) -> None:
     if is_dry_run():
         print("  [DRY-RUN] Would install the latest stable Godot release")
         return
-    run(
-        "apt-get -o DPkg::Lock::Timeout=60 install -y -qq curl ca-certificates libfontconfig1",
-        check=True,
-    )
+    missing = missing_packages(("curl", "ca-certificates", "libfontconfig1"))
+    if missing:
+        run(
+            "apt-get -o DPkg::Lock::Timeout=60 install -y -qq "
+            + " ".join(shlex.quote(pkg) for pkg in missing),
+            check=True,
+        )
     install_or_update_godot_release()
 
 
@@ -1309,8 +1345,18 @@ def _install_selected_godot_bundles(
     """Install or update selected bundles for their registered users."""
     changed = False
     if "web" in bundles:
+        resolved_release = None
+        if len(users) > 1:
+            tag_name = read_godot_state().get("tag_name")
+            if isinstance(tag_name, str):
+                resolved_release = fetch_godot_export_templates(tag_name)
         for username in users:
-            changed = install_or_update_godot_web_bundle(username) or changed
+            if resolved_release is not None:
+                changed = install_or_update_godot_web_bundle(
+                    username, resolved_release=resolved_release
+                ) or changed
+            else:
+                changed = install_or_update_godot_web_bundle(username) or changed
         from common.godot_web_steps import configure_godot_web_host
 
         changed = configure_godot_web_host(

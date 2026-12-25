@@ -10,6 +10,7 @@ import re
 import secrets
 import shlex
 import shutil
+import socket
 import stat
 import sys
 from dataclasses import dataclass
@@ -83,13 +84,27 @@ def configure_system_hostname(config: SetupConfig) -> None:
         print(f"  [DRY-RUN] Would set system hostname to {hostname}")
         return
 
-    run(f"hostnamectl set-hostname {shlex.quote(hostname)}")
+    if socket.gethostname() != hostname:
+        run(f"hostnamectl set-hostname {shlex.quote(hostname)}")
     if os.path.isdir(CLOUD_INIT_CONFIG_DIR):
-        write_text_atomic(
-            CLOUD_INIT_HOSTNAME_CONFIG_PATH,
-            "# Managed by basaltwater\npreserve_hostname: true\n",
-            mode=0o644,
-        )
+        cloud_init_content = "# Managed by basaltwater\npreserve_hostname: true\n"
+        cloud_init_current = False
+        if (
+            os.path.isfile(CLOUD_INIT_HOSTNAME_CONFIG_PATH)
+            and not os.path.islink(CLOUD_INIT_HOSTNAME_CONFIG_PATH)
+        ):
+            try:
+                if stat.S_IMODE(os.stat(CLOUD_INIT_HOSTNAME_CONFIG_PATH).st_mode) == 0o644:
+                    with open(CLOUD_INIT_HOSTNAME_CONFIG_PATH, "r", encoding="utf-8") as file_obj:
+                        cloud_init_current = file_obj.read() == cloud_init_content
+            except OSError:
+                cloud_init_current = False
+        if not cloud_init_current:
+            write_text_atomic(
+                CLOUD_INIT_HOSTNAME_CONFIG_PATH,
+                cloud_init_content,
+                mode=0o644,
+            )
     print(f"  ✓ System hostname set to {hostname}")
 
 

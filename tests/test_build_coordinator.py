@@ -59,6 +59,30 @@ class CoordinatorTests(unittest.TestCase):
         self.assertIn("Type=oneshot", units.call_args.args[0][coordinator.RECOVERY_SERVICE])
         self.assertIn("build_capacity_recovery.py", units.call_args.args[0][coordinator.RECOVERY_SERVICE])
 
+    def test_ensure_coordinator_skips_replace_when_unit_is_loaded_active_and_unchanged(self):
+        unit_text = (
+            "[Unit]\nDescription=Recover confirmed reboot drain before Basaltwater builds\n"
+            "After=local-fs.target\n\n[Service]\nType=oneshot\n"
+            "ExecStart=/usr/bin/python3 -I /opt/basaltwater/common/service_tools/build_capacity_recovery.py\n"
+            "User=root\nGroup=root\nWorkingDirectory=/\nUMask=0077\nRemainAfterExit=yes\n\n"
+            "[Install]\nWantedBy=multi-user.target\n"
+        )
+        unit_path = "/etc/systemd/system/" + coordinator.RECOVERY_SERVICE
+        active_props = subprocess.CompletedProcess(
+            [], 0,
+            f"LoadState=loaded\nActiveState=active\nUnitFileState=enabled\nFragmentPath={unit_path}\nNeedDaemonReload=no\n",
+            "",
+        )
+        with patch.object(coordinator.os, "fchown"), \
+             patch.object(coordinator, "DIRECTORY", str(self.root)), \
+             patch("lib.unit_transaction.snapshot_unit_file", return_value={
+                 "content": unit_text, "mode": 0o644, "uid": 0, "gid": os.getegid(),
+             }), \
+             patch.object(coordinator, "run", return_value=active_props), \
+             patch("lib.unit_transaction.replace_units") as units:
+            coordinator.ensure_coordinator()
+        units.assert_not_called()
+
     def test_crash_marker_requires_recovery_instead_of_releasing_capacity(self):
         with self.assertRaisesRegex(RuntimeError, "interrupted"):
             with coordinator.host_slot():

@@ -746,13 +746,39 @@ def setup_syncthing(config: SetupConfig, **_kwargs: Any) -> None:
         _prepare_offline_options()
         _validate_offline_config(SYNCTHING_HOME, share_root)
 
-        write_text_atomic(
-            SYNCTHING_SERVICE_FILE,
-            _render_service(config, group_name),
-            mode=0o644,
-        )
-        run(["systemd-analyze", "verify", SYNCTHING_SERVICE_FILE])
-        run(["systemctl", "daemon-reload"])
+        desired_unit = _render_service(config, group_name)
+        existing_unit = snapshot_unit_file(SYNCTHING_SERVICE_FILE)
+        unit_loaded_unchanged = False
+        if existing_unit == dict(
+            content=desired_unit, mode=0o644, uid=os.geteuid(), gid=os.getegid()
+        ):
+            unit_check = run(
+                [
+                    "systemctl", "show", f"{SYNCTHING_SERVICE_NAME}.service",
+                    "--property=LoadState,FragmentPath,NeedDaemonReload", "--no-pager",
+                ],
+                check=False,
+                capture_output=True,
+            )
+            unit_props = dict(
+                line.split("=", 1)
+                for line in (getattr(unit_check, "stdout", None) or "").splitlines()
+                if "=" in line
+            )
+            unit_loaded_unchanged = (
+                unit_check.returncode == 0
+                and unit_props.get("LoadState") == "loaded"
+                and unit_props.get("FragmentPath") == os.path.abspath(SYNCTHING_SERVICE_FILE)
+                and unit_props.get("NeedDaemonReload") == "no"
+            )
+        if not unit_loaded_unchanged:
+            write_text_atomic(
+                SYNCTHING_SERVICE_FILE,
+                desired_unit,
+                mode=0o644,
+            )
+            run(["systemd-analyze", "verify", SYNCTHING_SERVICE_FILE])
+            run(["systemctl", "daemon-reload"])
         run(["systemctl", "enable", "--now", f"{SYNCTHING_SERVICE_NAME}.service"])
         _wait_for_api()
         device_id_result = _run_as_user(
@@ -763,10 +789,12 @@ def setup_syncthing(config: SetupConfig, **_kwargs: Any) -> None:
         local_device_id = str(device_id_result.stdout or "").strip()
         if not _DEVICE_ID_PATTERN.fullmatch(local_device_id):
             raise RuntimeError("Syncthing returned an invalid local device ID")
-        desired = build_syncthing_policy_config(_load_current_config(), share_root)
-        _put_config(desired)
-        run(["systemctl", "restart", f"{SYNCTHING_SERVICE_NAME}.service"])
-        _wait_for_api()
+        current_config = _load_current_config()
+        desired = build_syncthing_policy_config(current_config, share_root)
+        if desired != current_config:
+            _put_config(desired)
+            run(["systemctl", "restart", f"{SYNCTHING_SERVICE_NAME}.service"])
+            _wait_for_api()
         active = inspect_unit_state(f"{SYNCTHING_SERVICE_NAME}.service")
         if active["ActiveState"] != "active" or active["UnitFileState"] != "enabled":
             raise RuntimeError("Managed Syncthing service is not active and enabled")

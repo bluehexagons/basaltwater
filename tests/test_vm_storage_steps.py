@@ -777,6 +777,11 @@ class TestSetupVMStorage(unittest.TestCase):
                     ),
                     patch.object(storage_steps, "is_dry_run", return_value=False),
                     patch.object(
+                        storage_steps,
+                        "missing_packages",
+                        side_effect=lambda pkgs: list(pkgs),
+                    ),
+                    patch.object(
                         storage_steps, "_run_capture", return_value=_result()
                     ) as run,
                     patch.object(storage_steps, "_prepare_mount", return_value={}),
@@ -792,6 +797,26 @@ class TestSetupVMStorage(unittest.TestCase):
                     "btrfs-progs" in install_command,
                     filesystem == "btrfs",
                 )
+
+    def test_installed_storage_packages_skip_apt_install(self):
+        with tempfile.TemporaryDirectory() as root:
+            config = SetupConfig(
+                host="host",
+                username="agent",
+                system_type="server_web",
+                machine_type="vm",
+                container_storage=[["data", "bulk", "2G"]],
+                storage_mounts=[["data", "/srv/data", "ext4"]],
+            )
+            with (
+                patch.object(storage_steps, "STORAGE_STATE_FILE", os.path.join(root, "state.json")),
+                patch.object(storage_steps, "is_dry_run", return_value=False),
+                patch.object(storage_steps, "missing_packages", return_value=[]),
+                patch.object(storage_steps, "_run_capture", return_value=_result()) as run,
+                patch.object(storage_steps, "_prepare_mount", return_value={}),
+            ):
+                storage_steps.setup_vm_storage(config)
+            run.assert_not_called()
 
     def test_mount_failure_retains_completed_cache_identity(self):
         config = SetupConfig(host='host', username='agent', system_type='server_web',

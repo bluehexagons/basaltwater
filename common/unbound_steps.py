@@ -245,12 +245,15 @@ def _firewall(binding: DNSBinding | None) -> None:
             desired[comment] = ["ufw", "allow", "in", "on", "tailscale0", "proto", protocol,
                                 "from", source, "to", address, "port", "53", "comment", comment]
     comments = {comment for _, comment in current}
+    added = False
     for comment, command in desired.items():
         if comment not in comments:
             run(command, capture_output=True)
-    current = _rules()
-    if not set(desired) <= {comment for _, comment in current}:
-        raise RuntimeError("UFW did not retain the private DNS rules")
+            added = True
+    if added:
+        current = _rules()
+        if not set(desired) <= {comment for _, comment in current}:
+            raise RuntimeError("UFW did not retain the private DNS rules")
     for number, comment in sorted(current, reverse=True):
         if comment.startswith(FIREWALL_PREFIX) and comment not in desired:
             run(["ufw", "--force", "delete", str(number)], capture_output=True)
@@ -476,14 +479,30 @@ def configure_unbound(config: SetupConfig, *, paths: UnboundPaths = UnboundPaths
                     _candidate(paths, content, stocks)
                     store.transition(operation.operation_id, "publishing")
                     mutated = True
-                    _write(paths.defaults, b"# Managed by Basaltwater\nRESOLVCONF=false\nROOT_TRUST_ANCHOR_UPDATE=true\n", 0o644)
-                    _write(paths.dropin, b"[Unit]\nAfter=network-online.target tailscaled.service\nWants=network-online.target tailscaled.service\n", 0o644)
-                    _write_fragment(paths, content)
-                    write_json_atomic(paths.records, records_document(records))
+                    defaults_bytes = b"# Managed by Basaltwater\nRESOLVCONF=false\nROOT_TRUST_ANCHOR_UPDATE=true\n"
+                    dropin_bytes = b"[Unit]\nAfter=network-online.target tailscaled.service\nWants=network-online.target tailscaled.service\n"
+                    if _read(paths.defaults) != defaults_bytes:
+                        _write(paths.defaults, defaults_bytes, 0o644)
+                    dropin_changed = _read(paths.dropin) != dropin_bytes
+                    if dropin_changed:
+                        _write(paths.dropin, dropin_bytes, 0o644)
+                    fragment_unchanged = (
+                        _read(paths.fragment) == content
+                        and os.path.exists(paths.fragment)
+                        and stat.S_IMODE(os.stat(paths.fragment).st_mode) == 0o640
+                    )
+                    if not fragment_unchanged:
+                        _write_fragment(paths, content)
+                    records_doc = records_document(records)
+                    records_bytes = (json.dumps(records_doc, indent=2, allow_nan=False) + "\n").encode("utf-8")
+                    if _read(paths.records, private=True) != records_bytes:
+                        write_json_atomic(paths.records, records_doc)
                     _firewall(binding)
                     run(["unbound-checkconf", paths.main], capture_output=True)
-                    run(["systemctl", "daemon-reload"], capture_output=True)
-                    run(["systemctl", "enable", SERVICE], capture_output=True)
+                    if dropin_changed or managed is None:
+                        run(["systemctl", "daemon-reload"], capture_output=True)
+                    if state["UnitFileState"] != "enabled":
+                        run(["systemctl", "enable", SERVICE], capture_output=True)
                     run(["systemctl", "restart", SERVICE], capture_output=True)
                     if inspect_unit_state(SERVICE)["ActiveState"] != "active":
                         raise RuntimeError("Unbound did not activate")

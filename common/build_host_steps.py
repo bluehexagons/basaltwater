@@ -536,8 +536,9 @@ def _ensure_worker_account(marker: dict[str, Any]):
     if identity["uid"] is not None and identity != actual:
         raise ValueError("Managed build-host worker identity changed")
     entrypoint.require_build_account(actual)
-    marker["worker"] = actual
-    _write_marker(marker)
+    if marker["worker"] != actual:
+        marker["worker"] = actual
+        _write_marker(marker)
     return actual
 
 
@@ -665,8 +666,8 @@ def _reconcile_sudoers(principal: str, record: dict[str, Any], desired: str | No
     if desired is not None:
         candidate = _sudoers_content(username, principal)
         final = candidate
-        _validate_sudoers(final)
         if final != existing:
+            _validate_sudoers(final)
             record["sudo_managed"] = True
             record["sudo_hashes"] = sorted(set(record["sudo_hashes"] + [_hash(final)]))[-2:]
             _write_marker(marker)
@@ -1026,9 +1027,11 @@ def _prepare_enrollment(config: SetupConfig, enrollment: dict[str, Any], marker:
     existing_config = _read_file(CONFIG_PATH, mode=0o600, maximum=MAX_ENROLLMENT_BYTES)
     if existing_config is not None and _hash(existing_config) not in marker["files"]["config"]:
         raise ValueError("Refusing an unmanaged or modified build-host configuration file")
-    _write_file(CONFIG_PATH, config_content, mode=0o600)
-    marker["files"]["config"] = [_hash(config_content)]
-    _write_marker(marker)
+    if existing_config != config_content:
+        _write_file(CONFIG_PATH, config_content, mode=0o600)
+    if marker["files"]["config"] != [_hash(config_content)]:
+        marker["files"]["config"] = [_hash(config_content)]
+        _write_marker(marker)
     # The worker lease is still held, the store drained and the unit inactive.
     from security.security_steps import refresh_transport_ssh_admission
 

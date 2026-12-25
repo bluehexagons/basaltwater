@@ -272,6 +272,11 @@ class BrowserAutomationProvisioningTests(unittest.TestCase):
         )
         with (
             patch.object(browser_automation_steps, "is_dry_run", return_value=False),
+            patch.object(
+                browser_automation_steps,
+                "missing_packages",
+                return_value=["ca-certificates", "libstdc++6", "libatomic1"],
+            ),
             patch.object(browser_automation_steps, "run") as packages,
             patch.object(browser_automation_steps, "install_service_node") as node,
             patch.object(browser_automation_steps, targets[0]) as runtime,
@@ -293,6 +298,36 @@ class BrowserAutomationProvisioningTests(unittest.TestCase):
         codex.assert_called_once_with(config)
         opencode.assert_not_called()
         smoke.assert_called_once_with(config)
+
+    def test_installed_browser_packages_and_unchanged_launchers_skip_writes(self) -> None:
+        config = _config("codex")
+        with (
+            patch.object(browser_automation_steps, "is_dry_run", return_value=False),
+            patch.object(browser_automation_steps, "missing_packages", return_value=[]),
+            patch.object(browser_automation_steps, "run") as packages,
+            patch.object(browser_automation_steps, "install_service_node"),
+            patch.object(browser_automation_steps, "_install_runtime_package"),
+            patch.object(browser_automation_steps, "_write_launchers"),
+            patch.object(browser_automation_steps, "reconcile_agent_workflow_skills"),
+            patch.object(browser_automation_steps, "_configure_codex"),
+            patch.object(browser_automation_steps, "_run_smoke_test"),
+        ):
+            browser_automation_steps.install_browser_automation(config)
+        packages.assert_not_called()
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with patch.multiple(
+                browser_automation_steps,
+                PLAYWRIGHT_MCP_WRAPPER=str(root / "mcp"),
+                PLAYWRIGHT_DOCTOR_WRAPPER=str(root / "doctor"),
+                PLAYWRIGHT_SMOKE_SCRIPT=str(root / "smoke.js"),
+                PLAYWRIGHT_MCP_CONFIG=str(root / "mcp-config.json"),
+            ):
+                browser_automation_steps._write_launchers()
+                with patch.object(browser_automation_steps, "write_text_atomic") as write:
+                    browser_automation_steps._write_launchers()
+                write.assert_not_called()
 
     def test_browser_install_skips_only_with_marker_executable_and_registration(self) -> None:
         config = _config("codex")

@@ -426,6 +426,24 @@ class TestHostnameStep(unittest.TestCase):
         mock_run.assert_called_once_with("hostnamectl set-hostname app-01")
         mock_write.assert_called_once()
 
+    def test_matching_hostname_and_cloud_init_skip_hostnamectl_and_rewrite(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cloud_cfg = os.path.join(directory, "99-basaltwater-hostname.cfg")
+            with open(cloud_cfg, "w", encoding="utf-8") as handle:
+                handle.write("# Managed by basaltwater\npreserve_hostname: true\n")
+            os.chmod(cloud_cfg, 0o644)
+            with (
+                patch.object(network_steps, "CLOUD_INIT_CONFIG_DIR", directory),
+                patch.object(network_steps, "CLOUD_INIT_HOSTNAME_CONFIG_PATH", cloud_cfg),
+                patch.object(network_steps, "is_dry_run", return_value=False),
+                patch.object(network_steps.socket, "gethostname", return_value="app-01"),
+                patch.object(network_steps, "run") as mock_run,
+                patch.object(network_steps, "write_text_atomic") as mock_write,
+            ):
+                network_steps.configure_system_hostname(_config(system_hostname="app-01"))
+            mock_run.assert_not_called()
+            mock_write.assert_not_called()
+
 
 class TestLiveNetworkTransition(unittest.TestCase):
     @patch("common.network_steps.run")

@@ -2,30 +2,32 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shlex
+import stat
 
 from lib.atomic_io import write_json_atomic
 from lib.config import SetupConfig
 from lib.game_development import DEBIAN_GAME_PACKAGES, SELECTION_PATH
-from lib.remote_utils import is_dry_run, run
+from lib.remote_utils import is_dry_run, missing_packages, run
 from lib.validation import validate_filesystem_path, validate_package_name
 
 
 def install_game_development(config: SetupConfig) -> None:
-    from common.common_steps import _APT_GET, is_package_installed
+    from common.common_steps import _APT_GET
 
     if config.dry_run or is_dry_run():
         print("  [DRY-RUN] Would install native development headers, checks/captures and Animator libraries")
         return
     for package in DEBIAN_GAME_PACKAGES:
         validate_package_name(package)
-    missing = [package for package in DEBIAN_GAME_PACKAGES if not is_package_installed(package)]
+    missing = missing_packages(DEBIAN_GAME_PACKAGES)
     if missing:
         result = run([*shlex.split(_APT_GET), "install", "-y", "-qq",
                       "--no-install-recommends", "--no-remove", *missing], check=False,
                      env={**os.environ, "DEBIAN_FRONTEND": "noninteractive"})
-        remaining = [package for package in missing if not is_package_installed(package)]
+        remaining = missing_packages(missing)
         if result.returncode or remaining:
             raise RuntimeError(
                 "Game development packages failed to install: " + ", ".join(remaining or missing)
@@ -55,6 +57,17 @@ def record_game_development_selection(config: SetupConfig) -> None:
     # Only this dedicated directory contains public selection metadata. Keep
     # it traversable even when setup runs under a restrictive root umask.
     directory.chmod(0o755)
-    write_json_atomic(str(SELECTION_PATH), {
+    payload = {
         "schema_version": 1, "selected": bool(config.install_game_dev),
-    }, mode=0o644)
+    }
+    expected_bytes = (json.dumps(payload, indent=2, allow_nan=False) + "\n").encode("utf-8")
+    if SELECTION_PATH.is_file() and not SELECTION_PATH.is_symlink():
+        try:
+            if (
+                stat.S_IMODE(SELECTION_PATH.stat().st_mode) == 0o644
+                and SELECTION_PATH.read_bytes() == expected_bytes
+            ):
+                return
+        except OSError:
+            pass
+    write_json_atomic(str(SELECTION_PATH), payload, mode=0o644)
