@@ -24,16 +24,6 @@ DEBIAN_ARCHIVE_KEYRING = "/usr/share/keyrings/debian-archive-keyring.gpg"
 DEBIAN_ARCHIVE_KEYRING_PGP = "/usr/share/keyrings/debian-archive-keyring.pgp"
 MANAGED_SOURCE_FILENAME = "basaltwater-debian.sources"
 MANAGED_SOURCE_MARKER = "# Managed by basaltwater"
-XRDP_SID_SOURCE = """Types: deb
-URIs: https://deb.debian.org/debian
-Suites: sid
-Components: main
-Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
-"""
-XRDP_SID_PREFERENCE = """Package: *
-Pin: release n=sid
-Pin-Priority: 50
-"""
 _DEFAULT_DEBIAN_ARCHIVE_KEYRING = DEBIAN_ARCHIVE_KEYRING
 _DEBIAN_COMPONENT_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9+.-]*$")
 _SOURCE_PART_NAME = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*\.(?:list|sources)")
@@ -430,6 +420,40 @@ def debian_security_source() -> str | None:
     )
 
 
+def configure_xrdp_backports(apt_dir: str = "/etc/apt") -> bool:
+    """Prefer current Trixie backports for XRDP and xorgxrdp only."""
+    entries = parse_apt_sources(apt_dir)
+    suite = "trixie-backports"
+    pin = os.path.join(apt_dir, "preferences.d", "basaltwater-xrdp.pref")
+    files = {
+        pin: f"Package: xrdp xorgxrdp\nPin: release o=Debian Backports,n={suite}\nPin-Priority: 991\n",
+    }
+    if not any(entry.suite == suite and "main" in entry.components
+               and _is_official_base_uri(entry.archive_uri) for entry in entries):
+        keyring = _find_debian_archive_keyring()
+        if keyring is None:
+            raise RuntimeError("Debian archive keyring is unavailable")
+        source = os.path.join(apt_dir, "sources.list.d", "basaltwater-xrdp.sources")
+        files[source] = (
+            f"{MANAGED_SOURCE_MARKER}\n\nTypes: deb\nURIs: {OFFICIAL_DEBIAN_MIRROR}\n"
+            f"Suites: {suite}\nComponents: main\nSigned-By: {keyring}\n"
+        )
+    missing = {}
+    for path, content in files.items():
+        if os.path.islink(path):
+            raise RuntimeError(f"Refusing symlinked XRDP APT configuration: {path}")
+        try:
+            with open(path, encoding="utf-8") as current:
+                if current.read() != content:
+                    raise RuntimeError(f"Custom XRDP APT configuration requires review: {path}")
+        except FileNotFoundError:
+            missing[path] = content
+    for path, content in missing.items():
+        os.makedirs(os.path.dirname(path), mode=0o755, exist_ok=True)
+        _write_text_atomically(path, content)
+    return bool(missing)
+
+
 def _without_stale_deb822_entries(stanza: list[str], path: str, codename: str, apt_dir: str) -> list[str]:
     entries = _parse_deb822_stanza(stanza, path, include_source=True)
     retained = [entry for entry in entries if not _is_stale_official_entry(entry, codename, apt_dir)]
@@ -460,23 +484,6 @@ def _disable_stale_official_sources(apt_dir: str, codename: str) -> list[str]:
     for path in _source_files(apt_dir):
         with open(path, encoding="utf-8") as file_obj:
             content = file_obj.read()
-
-        # Desktop setup deliberately uses this exact, low-priority source.
-        # Do not exempt arbitrary Sid entries, or a matching filename without
-        # its pin. Also repair files commented by our older generic cleanup.
-        pin_path = os.path.join(apt_dir, "preferences.d", "basaltwater-sid.pref")
-        if path == os.path.join(apt_dir, "sources.list.d", "basaltwater-sid.sources"):
-            try:
-                with open(pin_path, encoding="utf-8") as pin_file:
-                    pinned = pin_file.read() == XRDP_SID_PREFERENCE
-            except FileNotFoundError:
-                pinned = False
-            disabled = "".join(_comment_lines(XRDP_SID_SOURCE.splitlines(keepends=True)))
-            if pinned and content.rstrip() in {XRDP_SID_SOURCE.rstrip(), disabled.rstrip()}:
-                if content.rstrip() != XRDP_SID_SOURCE.rstrip():
-                    _backup_file(path)
-                    _write_text_atomically(path, XRDP_SID_SOURCE)
-                continue
 
         if path.endswith(".sources"):
             output: list[str] = []

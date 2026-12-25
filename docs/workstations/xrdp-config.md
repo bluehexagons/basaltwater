@@ -29,8 +29,8 @@ environments are not supported guarantees. Human override is not a screen lock.
 | `/etc/xrdp/xrdp.ini` | RDP protocol and channel settings |
 | `/etc/X11/xrdp/xorg.conf` | `xrdpdev` display with automatic glamor/software selection |
 | `/etc/X11/Xwrapper.config` | X server permissions |
-| `/etc/apt/sources.list.d/basaltwater-sid.sources` | Official Sid source for newer XRDP packages on Debian |
-| `/etc/apt/preferences.d/basaltwater-sid.pref` | Keeps Sid packages low priority outside the XRDP transaction |
+| `/etc/apt/sources.list.d/basaltwater-xrdp.sources` | Official Trixie backports source when one is missing |
+| `/etc/apt/preferences.d/basaltwater-xrdp.pref` | Prefers Trixie backports for XRDP and xorgxrdp |
 | `/etc/apparmor.d/local/Xorg` | Allows xorgxrdp sockets, capture buffers, and the selected render node |
 | `~/.local/share/xorg/Xorg.<display>.log` | Per-session Xorg diagnostics |
 | `/etc/xrdp/basaltwater-startwm.sh` | Root-owned shared desktop supervisor entry point |

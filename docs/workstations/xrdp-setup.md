@@ -4,28 +4,27 @@
 
 ## Set up XRDP
 
-On Debian workstations, setup uses the official Debian Sid builds of `xrdp`
-and `xorgxrdp` because the Trixie `xorgxrdp` build has a known Xorg crash in
-the RDP capture path. Sid is added with a low-priority pin. Only `xrdp` and
-`xorgxrdp` explicitly select Sid; ordinary X11 utilities retain normal package
-selection. Package installation disables recommendations,
-so the optional PipeWire XRDP module and its large codec/runtime dependency
-tree are not installed. Minimal desktop installs can omit the recommended Xorg
-server. Setup installs a missing `xserver-xorg-core` through normal Debian
-package selection before the XRDP transaction; this prerequisite step preserves
-an already installed Xorg server and does not pin it to Sid or bypass normal
-security-update candidates. Setup simulates the XRDP transaction first and refuses it
-if it would remove packages or upgrade core packages such as `libc6`,
-`systemd`, or `xserver-xorg-core`. The install keeps modified configuration
-files without prompting, then reapplies the managed versions after the
-package transaction completes.
+Use Debian 13 Trixie for managed XRDP desktops. Setup uses Debian's signed
+Trixie backports for [XRDP](https://packages.debian.org/trixie-backports/xrdp)
+and [xorgxrdp](https://packages.debian.org/trixie-backports/xorgxrdp).
+The backports include the xorgxrdp capture fixes and the XRDP local session
+startup and listener behavior used by Basaltwater. Setup requires XRDP
+0.10.7 and xorgxrdp 0.10.5 or newer on Debian 13. Debian 12's XRDP packages
+are below the 0.10 minimum for local session startup.
 
-Generic APT repair preserves this exact managed source only with its matching
-low-priority pin. It restores sources commented out by older basaltwater repair
-runs. Desktop setup refreshes signed APT metadata and checks for newer XRDP and
-xorgxrdp packages even when both are installed. Rerun desktop setup to apply
-updates from this pinned channel. `--refresh-packages` also refreshes the
-supporting desktop packages.
+Setup reuses an existing official backports source and gives only these two
+packages priority over the base suite. It installs a missing Xorg server
+using ordinary Debian package selection before simulating the XRDP
+transaction. The simulation rejects package removals and changes to core
+packages such as `libc6`, `systemd`, and `xserver-xorg-core`. The install
+omits recommended extras such as the PipeWire XRDP module, keeps modified
+package configuration files, and then reapplies the managed configuration.
+
+Rerun workstation setup to migrate from the former Sid source. APT repair
+disables and backs up that source. APT keeps a newer installed package until
+backports offer an upgrade. Use `--refresh-packages` on setup to refresh
+signed metadata, the XRDP pair, and supporting desktop packages, or inspect
+the installed version and next candidate with `apt-cache policy xrdp xorgxrdp`.
 
 For a remote target, provide the Unix account password through a secret source:
 

@@ -10,6 +10,7 @@ from unittest.mock import Mock, call, patch
 
 from lib.config import SetupConfig
 from desktop.xrdp_steps import (
+    _XRDP_BACKPORTS_MINIMUM,
     _configure_xrdp_frontend_identity,
     _detect_xrdp_glamor_render_node,
     _ensure_user_in_group,
@@ -429,6 +430,9 @@ class TestInstallXrdp(unittest.TestCase):
         source_patcher = patch("desktop.xrdp_steps.get_os_id", return_value="")
         self.addCleanup(source_patcher.stop)
         source_patcher.start()
+        self.enterContext(patch("desktop.xrdp_steps.get_debian_codename", return_value="trixie"))
+        self.backports = self.enterContext(patch("desktop.xrdp_steps.configure_xrdp_backports", return_value=False))
+        self.enterContext(patch("desktop.xrdp_steps._xrdp_package_needs_upgrade", return_value=False))
         certificate_patcher = patch(
             "desktop.xrdp_steps._validate_xrdp_tls_certificate"
         )
@@ -506,8 +510,9 @@ class TestInstallXrdp(unittest.TestCase):
             with (
                 self.subTest(clipboard=clipboard, drives=drives),
                 patch("desktop.xrdp_steps.get_os_id", return_value="debian"),
-                patch("desktop.xrdp_steps._xrdp_needs_debian_upgrade", return_value=True),
+                patch("desktop.xrdp_steps._xrdp_package_needs_upgrade", return_value=not (clipboard or drives)),
                 patch("desktop.xrdp_steps.is_package_installed", side_effect=lambda package: package != "fuse3"),
+                patch("desktop.xrdp_steps.run", return_value=Mock(returncode=0)),
                 patch("desktop.xrdp_steps._install_xrdp_packages",
                       side_effect=RuntimeError("reached XRDP transaction")) as install,
             ):
@@ -515,7 +520,7 @@ class TestInstallXrdp(unittest.TestCase):
                                      rdp_clipboard=clipboard, rdp_drive_redirection=drives)
                 with self.assertRaisesRegex(RuntimeError, "reached XRDP transaction"):
                     install_xrdp(config)
-                install.assert_called_once_with(packages)
+                install.assert_called_once_with(packages, minimum_versions=_XRDP_BACKPORTS_MINIMUM)
 
     @patch("desktop.xrdp_steps.run", return_value=Mock(returncode=0, stdout="enabled\n", stderr=""))
     @patch("desktop.xrdp_steps.os.path.exists", return_value=True)
@@ -526,7 +531,6 @@ class TestInstallXrdp(unittest.TestCase):
     ):
         with (
             patch("desktop.xrdp_steps.get_os_id", return_value="debian"),
-            patch("desktop.xrdp_steps._xrdp_needs_debian_upgrade", return_value=False),
             patch("desktop.xrdp_steps._install_xrdp_packages") as install,
         ):
             config = SetupConfig(host="vm", username="testuser", system_type="workstation_dev", desktop="xfce")
@@ -575,7 +579,7 @@ class TestInstallXrdp(unittest.TestCase):
     @patch("desktop.xrdp_steps._install_xrdp_packages")
     @patch("desktop.xrdp_steps.is_package_installed", return_value=False)
     @patch("desktop.xrdp_steps.run")
-    def test_failed_or_incomplete_xserver_install_stops_before_sid(self, mock_run, installed, install):
+    def test_failed_or_incomplete_xserver_install_stops_before_xrdp(self, mock_run, installed, install):
         for status in (100, 0):
             with self.subTest(status=status):
                 mock_run.return_value = Mock(returncode=status)
@@ -598,19 +602,31 @@ class TestInstallXrdp(unittest.TestCase):
             self.assertIn("Dpkg::Options::=--force-confdef", command)
             self.assertIn("Dpkg::Options::=--force-confold", command)
 
-    @patch("desktop.xrdp_steps._configure_xrdp_package_source", return_value="sid")
+    @patch("desktop.xrdp_steps.get_os_id", return_value="debian")
     @patch("desktop.xrdp_steps.run")
-    def test_only_rdp_packages_explicitly_select_sid(self, mock_run, source):
-        mock_run.return_value = Mock(returncode=0, stdout="")
-        _install_xrdp_packages(("xrdp", "xorgxrdp", "scrot", "dbus-x11"))
-        for call in mock_run.call_args_list:
-            command = call.args[0]
-            self.assertIn("xrdp/sid xorgxrdp/sid scrot dbus-x11", command)
-            self.assertNotIn("-t sid", command)
+    @patch("desktop.xrdp_steps._install_xrdp_packages", side_effect=RuntimeError("reached XRDP transaction"))
+    def test_existing_xrdp_checks_backports_on_first_setup_after_migration(self, install, mock_run, _os_id):
+        self.backports.return_value = True
+        mock_run.return_value = Mock(returncode=0)
+        config = SetupConfig(host="vm", username="testuser", system_type="workstation_dev")
+        with self.assertRaisesRegex(RuntimeError, "reached XRDP transaction"):
+            install_xrdp(config)
+        self.backports.assert_called_once_with()
+        self.assertEqual(mock_run.call_args.args[0][:3], ["apt-get", "update", "-qq"])
+        install.assert_called_once_with(("xrdp", "xorgxrdp"), minimum_versions=_XRDP_BACKPORTS_MINIMUM)
 
-    @patch("desktop.xrdp_steps._configure_xrdp_package_source", return_value="sid")
     @patch("desktop.xrdp_steps.run")
-    def test_core_upgrade_guard_handles_architecture_suffix(self, mock_run, source):
+    def test_old_base_suite_candidate_is_rejected_before_install(self, mock_run):
+        mock_run.side_effect = [
+            Mock(returncode=0, stdout="Inst xrdp (0.10.1-3.1+deb13u2 Debian:stable [amd64])"),
+            Mock(returncode=1),
+        ]
+        with self.assertRaisesRegex(RuntimeError, "xrdp requires version 0.10.7"):
+            _install_xrdp_packages(("xrdp",), minimum_versions=_XRDP_BACKPORTS_MINIMUM)
+        self.assertEqual(mock_run.call_count, 2)
+
+    @patch("desktop.xrdp_steps.run")
+    def test_core_upgrade_guard_handles_architecture_suffix(self, mock_run):
         for package, change in (
             ('libc6:amd64', '(2.43 Debian:unstable)'),
             ('xserver-xorg-core', '(2:21.1.16 Debian:stable)'),

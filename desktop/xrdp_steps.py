@@ -15,7 +15,7 @@ import time
 from desktop.session_steps import STARTWM, assert_desktop_idle, install_session_runtime
 
 from lib.config import SetupConfig
-from lib.apt_sources import XRDP_SID_PREFERENCE, XRDP_SID_SOURCE
+from lib.apt_sources import configure_xrdp_backports, get_debian_codename
 from lib.atomic_io import remove_file_durable, write_text_atomic
 from lib.machine_state import can_manage_system_services
 from lib.maintenance_defaults import APT_LOCK_OPTIONS, APT_UPDATE_OPTIONS
@@ -40,9 +40,8 @@ _XRDP_CONFIG_MARKER = "; Managed by Basaltwater"
 _XRDP_FRONTEND_DROPIN = Path("/etc/systemd/system/xrdp.service.d/90-basaltwater-frontend.conf")
 _XRDP_FRONTEND_DROPIN_MARKER = "# Managed by Basaltwater\n"
 _XRDP_APPARMOR_LOCAL = "/etc/apparmor.d/local/Xorg"
-_XRDP_SID_SOURCES = "/etc/apt/sources.list.d/basaltwater-sid.sources"
-_XRDP_SID_PREFERENCES = "/etc/apt/preferences.d/basaltwater-sid.pref"
-_XRDP_SID_FORBIDDEN_UPGRADES = (
+_XRDP_BACKPORTS_MINIMUM = (("xrdp", "0.10.7"), ("xorgxrdp", "1:0.10.5"))
+_XRDP_FORBIDDEN_UPGRADES = (
     "libc6",
     "systemd",
     "xserver-xorg-core",
@@ -60,34 +59,15 @@ _XRDP_GLAMOR_DRIVERS = frozenset({"amdgpu", "i915", "xe", "msm", "radeon"})
 _XRDP_GLAMOR_DRIVER_LIST = "amdgpu i915 xe msm radeon"
 
 
-def _configure_xrdp_package_source() -> str:
-    """Configure the narrowly pinned Debian Sid source used for XRDP."""
-    if get_os_id() != "debian":
-        return ""
-
-    os.makedirs(os.path.dirname(_XRDP_SID_SOURCES), exist_ok=True)
-    os.makedirs(os.path.dirname(_XRDP_SID_PREFERENCES), exist_ok=True)
-    with open(_XRDP_SID_SOURCES, "w", encoding="utf-8") as source_file:
-        source_file.write(XRDP_SID_SOURCE)
-    with open(_XRDP_SID_PREFERENCES, "w", encoding="utf-8") as preference_file:
-        preference_file.write(XRDP_SID_PREFERENCE)
-
-    update_result = run(["apt-get", "update", "-qq", *APT_LOCK_OPTIONS, *APT_UPDATE_OPTIONS], check=False)
-    if update_result.returncode != 0:
-        raise RuntimeError("could not refresh Debian Sid package metadata")
-    return "sid"
-
-
-def _install_xrdp_packages(packages: tuple[str, ...]) -> None:
+def _install_xrdp_packages(
+    packages: tuple[str, ...], *, minimum_versions: tuple[tuple[str, str], ...] = (),
+) -> None:
     """Install XRDP packages without optional dependency stacks."""
     from lib.validation import validate_package_name
 
     for package in packages:
         validate_package_name(package)
-    target_release = _configure_xrdp_package_source()
-    package_list = " ".join(shlex.quote(
-        f"{package}/{target_release}" if target_release and package in {"xrdp", "xorgxrdp"}
-        else package) for package in packages)
+    package_list = shlex.join(packages)
     apt_prefix = f"apt-get {shlex.join(APT_LOCK_OPTIONS)} -o APT::Get::allow-downgrades=false install"
     simulation = run(
         f"{apt_prefix} --simulate {_XRDP_DPKG_OPTIONS}"
@@ -99,19 +79,19 @@ def _install_xrdp_packages(packages: tuple[str, ...]) -> None:
         raise RuntimeError(
             "xRDP package installation failed; could not simulate the transaction"
         )
-    simulation_output = simulation.stdout or ""
-    simulated_installs = {
-        line.split()[1].split(":", 1)[0]
-        for line in simulation_output.splitlines()
-        if line.startswith("Inst ") and len(line.split()) > 1
-    }
+    simulated_installs = {}
+    for line in (simulation.stdout or "").splitlines():
+        match = re.match(r"Inst (\S+)(?: \[[^\]]+\])? \((\S+)", line)
+        if match:
+            name, version = match.groups()
+            simulated_installs[name.split(":", 1)[0]] = version
     forbidden = sorted(
         package
         for package in simulated_installs
         if any(
             package == forbidden_name
             or package.startswith(f"{forbidden_name}-")
-            for forbidden_name in _XRDP_SID_FORBIDDEN_UPGRADES
+            for forbidden_name in _XRDP_FORBIDDEN_UPGRADES
         )
     )
     if forbidden:
@@ -119,6 +99,14 @@ def _install_xrdp_packages(packages: tuple[str, ...]) -> None:
             "refusing xRDP installation because it would upgrade core packages: "
             + ", ".join(forbidden)
         )
+    for package, minimum in minimum_versions:
+        version = simulated_installs.get(package)
+        if version is None:
+            unsuitable = _xrdp_package_needs_upgrade(package, minimum)
+        else:
+            unsuitable = run(["dpkg", "--compare-versions", version, "ge", minimum], check=False).returncode != 0
+        if unsuitable:
+            raise RuntimeError(f"{package} requires version {minimum} or newer from Debian 13 backports; check APT policy")
 
     install_result = run(
         f"{apt_prefix} -y -qq {_XRDP_DPKG_OPTIONS}"
@@ -418,13 +406,13 @@ def _validate_xrdp_tls_certificate() -> None:
     print("  ✓ XRDP TLS certificate and private key validated")
 
 
-def _xrdp_needs_debian_upgrade() -> bool:
-    """Return whether installed Debian xrdp is older than the 0.10.0 floor."""
-    version = run(["dpkg-query", "-W", "-f=${Version}", "xrdp"], check=False, capture_output=True)
+def _xrdp_package_needs_upgrade(package: str, minimum: str) -> bool:
+    """Check the installed version using Debian's package version ordering."""
+    version = run(["dpkg-query", "-W", "-f=${Version}", package], check=False, capture_output=True)
     value = (getattr(version, "stdout", None) or "").strip()
     if version.returncode != 0 or not value:
         return True
-    return run(["dpkg", "--compare-versions", value, "lt", "0.10.0"], check=False).returncode == 0
+    return run(["dpkg", "--compare-versions", value, "ge", minimum], check=False).returncode != 0
 
 
 def _service_is_enabled(service: str) -> bool:
@@ -560,8 +548,11 @@ def install_xrdp(config: SetupConfig) -> None:
     xrdp_config = _XRDP_CONFIG
     
     os.environ["DEBIAN_FRONTEND"] = "noninteractive"
+    debian = get_os_id() == "debian"
+    use_backports = debian and get_debian_codename() == "trixie"
+    source_changed = use_backports and configure_xrdp_backports()
     # Minimal desktop installs omit the recommended X server. Install it from
-    # normal distro candidates before the Sid XRDP transaction; its core-package
+    # normal distro candidates before the XRDP transaction; its core-package
     # guard must still reject any Xserver changes introduced by that transaction.
     if not is_package_installed("xserver-xorg-core"):
         prerequisite = run(
@@ -588,15 +579,24 @@ def install_xrdp(config: SetupConfig) -> None:
     missing_packages = [
         package for package in required_packages if not is_package_installed(package)
     ]
-    if missing_packages or config.refresh_packages:
-        packages_to_install = (
-            tuple(required_packages)
-            if config.refresh_packages
-            else tuple(missing_packages)
-        )
-        _install_xrdp_packages(packages_to_install)
-    elif get_os_id() == "debian" and _xrdp_needs_debian_upgrade():
-        _install_xrdp_packages(("xrdp", "xorgxrdp"))
+    minimum = _XRDP_BACKPORTS_MINIMUM if use_backports else (("xrdp", "0.10.0"),)
+    if config.refresh_packages:
+        packages_to_install = required_packages
+    else:
+        packages_to_install = tuple(missing_packages)
+        if debian and (source_changed or any(
+            package in missing_packages or _xrdp_package_needs_upgrade(package, version)
+            for package, version in minimum
+        )):
+            packages_to_install = tuple(dict.fromkeys(("xrdp", "xorgxrdp", *missing_packages)))
+    if packages_to_install:
+        if use_backports:
+            update = run(["apt-get", "update", "-qq", *APT_LOCK_OPTIONS, *APT_UPDATE_OPTIONS], check=False)
+            if update.returncode:
+                raise RuntimeError("could not refresh Debian Trixie backports metadata")
+            _install_xrdp_packages(packages_to_install, minimum_versions=_XRDP_BACKPORTS_MINIMUM)
+        else:
+            _install_xrdp_packages(packages_to_install)
     else:
         print("  ✓ xRDP packages already installed")
 
@@ -608,6 +608,8 @@ def install_xrdp(config: SetupConfig) -> None:
             "xRDP package installation was incomplete: "
             + ", ".join(missing_packages)
         )
+    if use_backports and any(_xrdp_package_needs_upgrade(package, version) for package, version in minimum):
+        raise RuntimeError("XRDP and xorgxrdp must meet the Debian 13 backports baseline; check APT policy")
     print("  ✓ xRDP packages installed (Xorg+xorgxrdp backend for dynamic resolution)")
     xrdp_version = _require_peer_authenticated_sesrun()
 

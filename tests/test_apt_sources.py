@@ -13,12 +13,11 @@ from unittest.mock import patch
 from lib.apt_sources import (
     AptSourceEntry,
     MANAGED_SOURCE_FILENAME,
+    configure_xrdp_backports,
     debian_security_source,
     ensure_debian_package_sources,
     inspect_apt_sources,
     parse_apt_sources,
-    XRDP_SID_SOURCE,
-    XRDP_SID_PREFERENCE,
     _disable_stale_official_sources,
 )
 
@@ -146,39 +145,47 @@ class TestAptSources(unittest.TestCase):
                     source.write_text(base + f"Enabled: {value}\n")
                     self.assertEqual(inspect_apt_sources("trixie", directory).has_official_base, active)
 
-    def test_preserves_pinned_desktop_source_and_repairs_prior_cleanup(self):
+    def test_retires_pinned_desktop_sid_source(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             source = root / "sources.list.d/basaltwater-sid.sources"
             pin = root / "preferences.d/basaltwater-sid.pref"
             source.parent.mkdir()
             pin.parent.mkdir()
-            pin.write_text(XRDP_SID_PREFERENCE)
-            for content in (XRDP_SID_SOURCE, "".join(
-                    "# Disabled by basaltwater: " + line
-                    for line in XRDP_SID_SOURCE.splitlines(keepends=True)) + "\n"):
-                source.write_text(content)
-                _disable_stale_official_sources(directory, "trixie")
-                self.assertEqual(source.read_text(), XRDP_SID_SOURCE)
-                _disable_stale_official_sources(directory, "trixie")
-                self.assertEqual(source.read_text(), XRDP_SID_SOURCE)
+            pin.write_text("Package: *\nPin: release n=sid\nPin-Priority: 50\n")
+            original = ("Types: deb\nURIs: https://deb.debian.org/debian\nSuites: sid\n"
+                        "Components: main\nSigned-By: /usr/share/keyrings/debian-archive-keyring.gpg\n")
+            source.write_text(original)
+            self.assertEqual(_disable_stale_official_sources(directory, "trixie"), [str(source)])
+            self.assertEqual(source.with_suffix(".sources.basaltwater.bak").read_text(), original)
+            self.assertEqual(_disable_stale_official_sources(directory, "trixie"), [])
+            self.assertFalse(parse_apt_sources(directory))
 
-    def test_desktop_filename_does_not_exempt_unpinned_or_altered_source(self):
+    def test_xrdp_backports_reuses_existing_source_and_pins_only_desktop_packages(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            source = root / "sources.list.d/basaltwater-sid.sources"
-            pin = root / "preferences.d/basaltwater-sid.pref"
+            source = root / "sources.list.d/debian.sources"
             source.parent.mkdir()
-            pin.parent.mkdir()
-            for preference, content in (
-                ("", XRDP_SID_SOURCE),
-                (XRDP_SID_PREFERENCE.replace("50", "990"), XRDP_SID_SOURCE),
-                (XRDP_SID_PREFERENCE, XRDP_SID_SOURCE.replace("Suites: sid", "Suites: sid testing")),
-            ):
-                pin.write_text(preference)
-                source.write_text(content)
-                _disable_stale_official_sources(directory, "trixie")
-                self.assertFalse(parse_apt_sources(directory))
+            contents = ("Types: deb\nURIs: https://deb.debian.org/debian\n"
+                        "Suites: trixie trixie-backports\nComponents: main\n")
+            source.write_text(contents)
+            self.assertTrue(configure_xrdp_backports(directory))
+            self.assertFalse(configure_xrdp_backports(directory))
+            self.assertEqual(list(source.parent.iterdir()), [source])
+            self.assertEqual(source.read_text(), contents)
+            self.assertEqual(
+                (root / "preferences.d/basaltwater-xrdp.pref").read_text(),
+                "Package: xrdp xorgxrdp\nPin: release o=Debian Backports,n=trixie-backports\nPin-Priority: 991\n",
+            )
+
+    @patch("lib.apt_sources._find_debian_archive_keyring", return_value="/fixture/archive.pgp")
+    def test_xrdp_backports_adds_signed_source_when_missing(self, _keyring):
+        with tempfile.TemporaryDirectory() as directory:
+            self.assertTrue(configure_xrdp_backports(directory))
+            self.assertFalse(configure_xrdp_backports(directory))
+            source = Path(directory, "sources.list.d/basaltwater-xrdp.sources")
+            self.assertIn("Signed-By: /fixture/archive.pgp\n", source.read_text())
+            self.assertEqual([entry.suite for entry in parse_apt_sources(directory)], ["trixie-backports"])
 
     def _layout(self, *, os_release: str, sources_list: str = "") -> tuple[str, str]:
         root = tempfile.mkdtemp()
