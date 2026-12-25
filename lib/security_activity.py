@@ -12,6 +12,7 @@ import secrets
 from datetime import datetime, timedelta, timezone
 
 from lib.atomic_io import write_json_atomic
+from lib.concurrency import ResourceLockSafetyError, resource_lock
 from lib.machine_state import STATE_DIR
 from lib.operation_state import OperationRecord
 from lib.types import JSONDict
@@ -92,8 +93,18 @@ def _record_activity(
         prior_history = existing.get("history", [])
         if isinstance(prior_history, list):
             history = [entry for entry in prior_history if isinstance(entry, dict)]
-        if existing.get("operation_id") != operation_id or status == "in_progress":
-            history.append({key: value for key, value in existing.items() if key != "history"})
+        history.append({key: value for key, value in existing.items() if key != "history"})
+    if status != "in_progress":
+        # Another job may have moved this attempt into history before it finished.
+        for index in range(len(history) - 1, -1, -1):
+            entry = history[index]
+            if entry.get("operation_id") != operation_id or entry.get("operation_type") != operation_type:
+                continue
+            previous_start = entry.get("started_at")
+            if isinstance(previous_start, str):
+                started_at = previous_start
+            history.pop(index)
+            break
     local_now = _parse_local_timestamp(timestamp)
     assert local_now is not None
     retention = max(max_window, history_retention)
@@ -107,13 +118,6 @@ def _record_activity(
             max_window=max_window,
         ) is not None
     ][-_MAX_HISTORY:]
-    if status != "in_progress":
-        if (
-            isinstance(existing, dict)
-            and existing.get("operation_id") == operation_id
-            and isinstance(existing.get("started_at"), str)
-        ):
-            started_at = existing["started_at"]
     payload: JSONDict = {
         "schema_version": _ACTIVITY_SCHEMA_VERSION,
         "operation_id": operation_id,
@@ -149,14 +153,16 @@ def record_maintenance_activity(
     status: str,
 ) -> None:
     """Keep bounded recent managed maintenance attempts such as APT updates."""
-    _record_activity(
-        MAINTENANCE_ACTIVITY_FILE,
-        operation_id,
-        operation_type,
-        status,
-        allowed_types=_MAINTENANCE_OPERATION_TYPES,
-        max_window=_MAX_MAINTENANCE_WINDOW,
-    )
+    # Lock only the state update. Package jobs may overlap or wait for APT.
+    with resource_lock("audit-maintenance", os.path.realpath(MAINTENANCE_ACTIVITY_FILE), wait=True):
+        _record_activity(
+            MAINTENANCE_ACTIVITY_FILE,
+            operation_id,
+            operation_type,
+            status,
+            allowed_types=_MAINTENANCE_OPERATION_TYPES,
+            max_window=_MAX_MAINTENANCE_WINDOW,
+        )
 
 
 @contextmanager
@@ -171,7 +177,7 @@ def managed_maintenance_activity(
     try:
         record_maintenance_activity(job_id, operation_type, "in_progress")
         recorded = True
-    except (OSError, ValueError):
+    except (OSError, ResourceLockSafetyError, ValueError):
         pass
     succeeded = False
     try:
@@ -183,7 +189,7 @@ def managed_maintenance_activity(
                 record_maintenance_activity(
                     job_id, operation_type, "succeeded" if succeeded else "failed"
                 )
-            except (OSError, ValueError):
+            except (OSError, ResourceLockSafetyError, ValueError):
                 pass
 
 

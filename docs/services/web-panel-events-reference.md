@@ -32,9 +32,10 @@ including a change to an informational status, independently of sender clocks.
 Administrators can also mark an individual alert or all visible alerts reviewed
 (`POST /actions/notifications/acknowledge`, CSRF-protected); acknowledgments
 are stored beside `events.jsonl` in bounded `acknowledgments.json` without
-removing history, bulk review targets the exact visible episode/receipt pairs so
-same-second arrivals remain unresolved, and any newer firing report reopens the
-episode immediately.
+removing history. The panel assigns each new receipt an ID, so a retry of a
+review action leaves other receipts pending even when the sender omitted an event
+ID and several identical reports arrived in the same second. Any newer firing
+report reopens the episode immediately.
 Unkeyed reports and reports without a known source address remain separate.
 The summary covers retained history only: it is not a durable incident tracker,
 and a quiet sender is not evidence of recovery. Sender address changes create a
@@ -93,7 +94,8 @@ including failed runs; activity between runs remains visible. Managed
 non-interactive package maintenance (`auto-update-apt`, approved panel
 `update-packages` and software-install runs, and `cleanup-maintenance` package
 cleanup) records separate bounded maintenance windows (each up to 4 hours,
-retained in history for up to 7 days) that omit only records without an
+retained in history for up to 7 days). Overlapping jobs each close their own
+window on completion. These windows omit only records without an
 interactive audit login identity (`auid` unset), so interactive edits during an
 update remain visible. Non-interactive kernel autoloads of standard in-tree modules via
 `finit_module` and `kmod` (`auid` unset, succeeded) are also omitted from
@@ -109,6 +111,8 @@ and fails when the required auditd service cannot start, its rules cannot
 load, or `ausearch` remains unavailable. Audit collection resolves packaged commands from system directories even
 when a caller's PATH omits `/usr/sbin`, runs `ausearch --input-logs` in the `C`
 locale, and requires `<no matches>` before treating exit status 1 as empty.
+If a query succeeds but emits a diagnostic, the panel shows the events it
+collected and marks coverage as degraded.
 
 The security monitor and web panel follow the same applicability policy: audit
 coverage is required on VM and hardware profiles that configure `auditd`, while

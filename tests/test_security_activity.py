@@ -14,6 +14,10 @@ from lib import security_activity
 
 
 class TestSecurityActivity(unittest.TestCase):
+    def setUp(self) -> None:
+        lock_root = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch("lib.concurrency._lock_root", return_value=lock_root))
+
     def _record(self) -> OperationRecord:
         started = datetime.now(timezone.utc) - timedelta(minutes=5)
         return OperationRecord(
@@ -143,6 +147,27 @@ class TestSecurityActivity(unittest.TestCase):
         self.assertEqual(windows, [
             (datetime(2026, 12, 24, 6, 0, 0), datetime(2026, 12, 24, 6, 10, 1)),
             (datetime(2026, 12, 24, 13, 30, 0), datetime(2026, 12, 24, 13, 35, 1)),
+        ])
+
+    def test_overlapping_maintenance_jobs_close_their_own_windows(self) -> None:
+        now = datetime(2026, 12, 24, 14)
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.object(security_activity, "MAINTENANCE_ACTIVITY_FILE", os.path.join(directory, "maintenance.json")),
+            patch.object(security_activity, "_timestamp", side_effect=[
+                "2026-12-24T10:00:00", "2026-12-24T10:10:00",
+                "2026-12-24T10:20:00", "2026-12-24T10:30:00",
+            ]),
+        ):
+            security_activity.record_maintenance_activity("update", "apt_update", "in_progress")
+            security_activity.record_maintenance_activity("cleanup", "apt_cleanup", "in_progress")
+            security_activity.record_maintenance_activity("update", "apt_update", "succeeded")
+            security_activity.record_maintenance_activity("cleanup", "apt_cleanup", "failed")
+            windows = security_activity.managed_maintenance_audit_windows(now - timedelta(days=1), now)
+
+        self.assertEqual(sorted(windows), [
+            (datetime(2026, 12, 24, 10), datetime(2026, 12, 24, 10, 20, 1)),
+            (datetime(2026, 12, 24, 10, 10), datetime(2026, 12, 24, 10, 30, 1)),
         ])
 
     def test_audit_record_has_unset_auid_fails_closed(self) -> None:

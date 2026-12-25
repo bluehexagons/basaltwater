@@ -382,14 +382,7 @@ def collect_audit_snapshot(*, now: datetime | None = None) -> dict[str, Any]:
             timeout=20,
             env=query_env,
         )
-        if query_result is not None and query_result[0] == 1:
-            stderr_lines = [line.strip() for line in query_result[2].splitlines() if line.strip()]
-            if stderr_lines == ["<no matches>"]:
-                continue
-            snapshot["status"] = "degraded"
-            snapshot["issues"].append(
-                f'The "{_KEY_LABELS[key]}" event query failed.'
-            )
+        if query_result is not None and query_result[0] == 1 and query_result[2].strip() == "<no matches>":
             continue
         if query_result is None or query_result[0] != 0:
             snapshot["status"] = "degraded"
@@ -397,7 +390,12 @@ def collect_audit_snapshot(*, now: datetime | None = None) -> dict[str, Any]:
                 f'The "{_KEY_LABELS[key]}" event query failed.'
             )
             continue
-        output = query_result[1]
+        _, output, stderr = query_result
+        if stderr.strip():
+            snapshot["status"] = "degraded"
+            snapshot["issues"].append(
+                f'The "{_KEY_LABELS[key]}" event query reported a diagnostic. Results may be incomplete.'
+            )
         for record in output.split("----"):
             if "type=" not in record:
                 continue

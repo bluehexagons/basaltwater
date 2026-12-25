@@ -512,14 +512,15 @@ class WebPanelNotificationIdempotencyTest(unittest.TestCase):
                 list(reversed(load_notification_events(notification_path)))
             )
             self.assertEqual(len(before), 2)
+            reviewed = {
+                "episode_token": before[0]["episode_token"],
+                "receipt_marker": before[0]["receipt_marker"],
+            }
             self.assertEqual(
-                acknowledge_notification_alerts(
-                    notification_path,
-                    episode_token=before[0]["episode_token"],
-                    receipt_marker=before[0]["receipt_marker"],
-                ),
+                acknowledge_notification_alerts(notification_path, **reviewed),
                 1,
             )
+            self.assertEqual(acknowledge_notification_alerts(notification_path, **reviewed), 0)
             after_one = unresolved_notification_alerts(
                 list(reversed(load_notification_events(notification_path))),
                 acknowledgments=load_notification_acknowledgments(ack_path),
@@ -538,6 +539,29 @@ class WebPanelNotificationIdempotencyTest(unittest.TestCase):
                 acknowledgments=load_notification_acknowledgments(ack_path),
             )
             self.assertEqual(len(after_bulk), 1)
+            self.assertNotIn(
+                (after_bulk[0]["episode_token"], after_bulk[0]["receipt_marker"]), visible_targets
+            )
+
+    def test_new_receipts_preserve_review_of_stored_legacy_events(self) -> None:
+        record = self._record(id=None)
+        with tempfile.TemporaryDirectory() as temporary:
+            notification_path = os.path.join(temporary, "events.jsonl")
+            with open(notification_path, "w", encoding="utf-8") as stream:
+                stream.write(json.dumps(record) + "\n")
+            self.assertEqual(acknowledge_notification_alerts(notification_path), 1)
+
+            append_notification_event(_notification("b" * 32), "192.0.2.10", path=notification_path)
+            events = list(reversed(load_notification_events(notification_path)))
+            acknowledgments = load_notification_acknowledgments(
+                notification_acknowledgments_path(notification_path)
+            )
+            alerts = unresolved_notification_alerts(events, acknowledgments=acknowledgments)
+
+        self.assertEqual(len(events), 2)
+        self.assertEqual(len(alerts), 1)
+        self.assertEqual(alerts[0]["record"], events[0])
+        self.assertEqual(alerts[0]["count"], 1)
 
     def test_post_bulk_notification_acknowledge_validates_items_and_parses_utc_cutoffs(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

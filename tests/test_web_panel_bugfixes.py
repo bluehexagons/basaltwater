@@ -51,6 +51,32 @@ class PanelBugfixTests(unittest.TestCase):
                 self.assertEqual(snapshot['status'], 'unavailable' if machine == 'vm' else 'not_applicable')
                 self.assertEqual(tool.call_count, int(machine == 'vm'))
 
+    def test_exporter_marks_partial_query_output_degraded_and_retains_events(self):
+        def query(command, **_kwargs):
+            if "sudoers" in command:
+                return (
+                    0,
+                    '----\ntype=PATH msg=audit(1766400000.100:1): name="/etc/sudoers"\n',
+                    "Could not read a rotated audit log\n",
+                )
+            return 1, "", "<no matches>\n"
+
+        with (
+            patch.object(exporter, "_audit_applicable", return_value=True),
+            patch.object(exporter, "_audit_tool", return_value="/usr/sbin/ausearch"),
+            patch.object(exporter, "_audit_health", return_value=("ok", [])),
+            patch.object(exporter, "_run_bounded_with_stderr", side_effect=query),
+            patch.object(exporter, "managed_setup_audit_windows", return_value=[]),
+            patch.object(exporter, "managed_maintenance_audit_windows", return_value=[]),
+        ):
+            snapshot = exporter.collect_audit_snapshot()
+
+        self.assertEqual(snapshot["status"], "degraded")
+        self.assertEqual([event["paths"] for event in snapshot["events"]], [["/etc/sudoers"]])
+        self.assertEqual(len(snapshot["issues"]), 1)
+        self.assertIn("Administrator access policy changed", snapshot["issues"][0])
+        self.assertNotIn("rotated audit log", snapshot["issues"][0])
+
     def test_non_audit_profiles_and_exporter_policy_skip_audit_coverage_warnings(self):
         from common.web_panel_steps import _configure_audit_exporter, build_web_panel_manifest
         from lib.config import SetupConfig

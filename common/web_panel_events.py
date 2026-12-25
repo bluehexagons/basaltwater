@@ -8,6 +8,7 @@ import json
 import math
 import os
 import re
+import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -398,13 +399,15 @@ def load_notification_events(
             continue
         if not isinstance(received_at, str) or not isinstance(source_ip, str):
             continue
-        events.append(
-            {
-                "received_at": received_at[:64],
-                "source_ip": source_ip[:64],
-                "notification": notification,
-            }
-        )
+        received: JSONDict = {
+            "received_at": received_at[:64],
+            "source_ip": source_ip[:64],
+            "notification": notification,
+        }
+        receipt_id = record.get("receipt_id")
+        if isinstance(receipt_id, str) and _HEX32_RE.fullmatch(receipt_id):
+            received["receipt_id"] = receipt_id
+        events.append(received)
     return events
 
 
@@ -426,6 +429,8 @@ def notification_episode_token(record: dict[str, Any]) -> str:
     source = record.get("source_ip")
     if key and source and source != "unknown":
         parts = ["keyed", str(source), str(operator["system"]), str(event["type"]), str(key)]
+    elif "receipt_id" in record:
+        return record["receipt_id"]
     else:
         parts = [
             "single",
@@ -445,6 +450,9 @@ def notification_episode_token(record: dict[str, Any]) -> str:
 def notification_receipt_marker(record: dict[str, Any]) -> str:
     """Return a 32-hex marker identifying a received notification record."""
 
+    if "receipt_id" in record:
+        return record["receipt_id"]
+    # Preserve acknowledgments for receipts stored before receipt IDs were added.
     notification = record["notification"]
     event = notification["event"]
     operator = notification["operator"]
@@ -752,6 +760,7 @@ def append_notification_event(
         raise RuntimeError(f"Notification log directory is unavailable: {parent}")
     record: JSONDict = {
         "received_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "receipt_id": secrets.token_hex(16),
         "source_ip": source_ip[:64],
         "notification": notification,
     }
