@@ -12,11 +12,33 @@ import subprocess
 import sys
 import time
 
-from lib.atomic_io import read_regular_file
-from lib.privilege_client import duration
-from lib.secret_formats import MAX_IMPORT_BYTES, add_all, backup, collect, encrypt, existing, is_encrypted, parse, to_csv
-from lib.secret_store import KINDS, LEVELS, SecretError, encode
+from lib.lazy_imports import lazy_names
 from lib.tool_results import add_json_to_leaves, artifact, exception_issue, exit_status, failure, success, write_result
+
+_SECRET_KINDS = ("login", "value", "ssh-key", "ssh-ca")
+_SECRET_LEVELS = ("open", "guarded", "strict", "private")
+
+__getattr__, _lazy = lazy_names(globals(), {
+    "read_regular_file": ("lib.atomic_io", "read_regular_file"),
+    "duration": ("lib.privilege_client", "duration"),
+    "MAX_IMPORT_BYTES": ("lib.secret_formats", "MAX_IMPORT_BYTES"),
+    "add_all": ("lib.secret_formats", "add_all"),
+    "backup": ("lib.secret_formats", "backup"),
+    "collect": ("lib.secret_formats", "collect"),
+    "encrypt": ("lib.secret_formats", "encrypt"),
+    "existing": ("lib.secret_formats", "existing"),
+    "is_encrypted": ("lib.secret_formats", "is_encrypted"),
+    "parse": ("lib.secret_formats", "parse"),
+    "to_csv": ("lib.secret_formats", "to_csv"),
+    "KINDS": ("lib.secret_store", "KINDS"),
+    "LEVELS": ("lib.secret_store", "LEVELS"),
+    "SecretError": ("lib.secret_store", "SecretError"),
+    "encode": ("lib.secret_store", "encode"),
+})
+
+
+def _parse_duration(value: str):
+    return _lazy("duration")(value)
 
 WORKER = "/opt/basaltwater/common/service_tools/secret_controller.py"
 LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
@@ -39,20 +61,20 @@ def add_secret_control_parser(subparsers) -> None:
     source = put.add_mutually_exclusive_group()
     source.add_argument("--file", metavar="PATH", help="Read the value from a file, or - for standard input. Default: ask for it")
     source.add_argument("--generate", action="store_true")
-    put.add_argument("--kind", choices=tuple(KINDS), default="value")
+    put.add_argument("--kind", choices=_SECRET_KINDS, default="value")
     put.add_argument("--description")
     put.add_argument("--username")
     put.add_argument("--url")
     put.add_argument("--host-name", action="append", metavar="NAME", help="Host the secret is for; repeat for more")
     put.add_argument("--principal", action="append", metavar="ACCOUNT", help="Account that an SSH authority may certify; repeat for more")
-    put.add_argument("--expires", type=duration, metavar="DURATION")
+    put.add_argument("--expires", type=_parse_duration, metavar="DURATION")
     load.add_argument("file", metavar="FILE")
     load.add_argument("--prefix", default="", help="Put this before each name")
     load.add_argument("--replace", action="store_true", help="Replace the value of secrets that already exist")
     save.add_argument("--output", required=True, metavar="PATH", help="File to create")
     save.add_argument("--csv", action="store_true", help="Write logins and values as unencrypted CSV instead")
     for action in (put, load):
-        action.add_argument("--level", choices=LEVELS)
+        action.add_argument("--level", choices=_SECRET_LEVELS)
     for action in (listing, put, load, save):
         action.add_argument("--group", metavar="NAME")
     for action in (load, save):
@@ -85,7 +107,7 @@ def connect(host: str, key: str | None, *, popen: Callable = subprocess.Popen) -
                     process.stdin.close()
                 raise OSError("The host did not answer. Check root SSH access and that its Basaltwater version has the secret store") from None
             if response.get("ok") is not True:
-                raise SecretError(response.get("error") or "The host refused this call")
+                raise _lazy("SecretError")(response.get("error") or "The host refused this call")
             return response["result"]
 
         yield call
@@ -93,7 +115,7 @@ def connect(host: str, key: str | None, *, popen: Callable = subprocess.Popen) -
 
 def _passphrase(path: str | None, *, repeat: bool) -> str:
     if path:
-        return read_regular_file(path, max_bytes=4096, label="Passphrase").decode("utf-8").rstrip("\r\n")
+        return _lazy("read_regular_file")(path, max_bytes=4096, label="Passphrase").decode("utf-8").rstrip("\r\n")
     passphrase = getpass.getpass("Backup passphrase: ")
     if repeat and passphrase != getpass.getpass("Repeat passphrase: "):
         raise ValueError("The passphrases do not match")
@@ -107,11 +129,12 @@ def _value(args: argparse.Namespace) -> bytes:
         return read_secret(args.file)
     if not sys.stdin.isatty():
         raise ValueError("Use --file - to read the value from standard input")
-    return getpass.getpass(f"{KINDS[args.kind][0].replace('_', ' ').capitalize()}: ").encode()
+    kinds = _lazy("KINDS")
+    return getpass.getpass(f"{kinds[args.kind][0].replace('_', ' ').capitalize()}: ").encode()
 
 
 def _set(call: Call, args: argparse.Namespace) -> dict:
-    match = existing(call, [args.name]).get(args.name)
+    match = _lazy("existing")(call, [args.name]).get(args.name)
     if match and match["kind"] != args.kind:
         raise ValueError(f"{args.name} is a {match['kind']}. Pass --kind {match['kind']} to replace its value")
     given = {"description": args.description, "group": args.group, "level": args.level, "lifetime": args.expires}
@@ -119,7 +142,8 @@ def _set(call: Call, args: argparse.Namespace) -> dict:
     attributes = {"username": args.username, "url": args.url, "hosts": args.host_name, "principals": args.principal}
     if attributes := {key: value for key, value in attributes.items() if value is not None}:
         arguments["attributes"] = attributes
-    arguments.update({"generate": True} if args.generate else {"secret": {KINDS[args.kind][0]: encode(_value(args))}})
+    kinds = _lazy("KINDS")
+    arguments.update({"generate": True} if args.generate else {"secret": {kinds[args.kind][0]: _lazy("encode")(_value(args))}})
     if match:
         return {**call("update", {"id": match["id"], "revision": match["revision"], **arguments}), "replaced": True}
     return {**call("create", {"name": args.name, "kind": args.kind, **arguments}), "replaced": False}
@@ -137,15 +161,15 @@ def _perform(call: Call, args: argparse.Namespace) -> dict:
     if args.secrets_command == "set":
         return _set(call, args)
     if args.secrets_command == "import":
-        data = read_regular_file(args.file, max_bytes=MAX_IMPORT_BYTES, label="Import")
-        passphrase = _passphrase(args.passphrase_file, repeat=False) if is_encrypted(data) else ""
-        entries, groups = parse(data, prefix=args.prefix, passphrase=passphrase)
-        return add_all(call, entries, groups, group=args.group or "", level=args.level, replace=args.replace, now=time.time())
+        data = _lazy("read_regular_file")(args.file, max_bytes=_lazy("MAX_IMPORT_BYTES"), label="Import")
+        passphrase = _passphrase(args.passphrase_file, repeat=False) if _lazy("is_encrypted")(data) else ""
+        entries, groups = _lazy("parse")(data, prefix=args.prefix, passphrase=passphrase)
+        return _lazy("add_all")(call, entries, groups, group=args.group or "", level=args.level, replace=args.replace, now=time.time())
     if os.path.lexists(args.output):
         raise ValueError("The output file already exists")
     passphrase = "" if args.csv else _passphrase(args.passphrase_file, repeat=True)
-    entries, groups = collect(call, args.group)
-    data, skipped = to_csv(entries) if args.csv else (encrypt(backup(entries, groups), passphrase), 0)
+    entries, groups = _lazy("collect")(call, args.group)
+    data, skipped = _lazy("to_csv")(entries) if args.csv else (_lazy("encrypt")(_lazy("backup")(entries, groups), passphrase), 0)
     with open(os.open(args.output, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600), "wb") as stream:
         stream.write(data)
     media = "text/csv" if args.csv else "application/pgp-encrypted"

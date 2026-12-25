@@ -9,31 +9,34 @@ import os
 import shlex
 import stat
 import subprocess
+from typing import TYPE_CHECKING
 
-from lib.atomic_io import parse_json, write_text_atomic
-from lib.concurrency import resource_lock
-from lib.state_read import StateReadError
-from lib.config import SetupConfig
-from lib.git_credentials import (
-    MAX_GIT_CA_BUNDLE_BYTES,
-    encode_git_ca_pem,
-    normalize_git_https_origin,
-    parse_git_ca_ssh_source,
-    validate_git_ca_pem,
-)
-from lib.ssh_utils import (
-    build_ssh_command,
-    shell_join,
-    ssh_batch_mode,
-    ssh_process_timeout,
-)
-from lib.validation import validate_no_control_characters
-from lib.validators import validate_host
-from lib.workspace import (
-    ensure_workspace_dir,
-    get_credentials_path,
-    get_known_hosts_path,
-)
+from lib.lazy_imports import lazy_names
+
+if TYPE_CHECKING:
+    from lib.config import SetupConfig
+
+__getattr__, _lazy = lazy_names(globals(), {
+    "parse_json": ("lib.atomic_io", "parse_json"),
+    "write_text_atomic": ("lib.atomic_io", "write_text_atomic"),
+    "resource_lock": ("lib.concurrency", "resource_lock"),
+    "StateReadError": ("lib.state_read", "StateReadError"),
+    "SetupConfig": ("lib.config", "SetupConfig"),
+    "MAX_GIT_CA_BUNDLE_BYTES": ("lib.git_credentials", "MAX_GIT_CA_BUNDLE_BYTES"),
+    "encode_git_ca_pem": ("lib.git_credentials", "encode_git_ca_pem"),
+    "normalize_git_https_origin": ("lib.git_credentials", "normalize_git_https_origin"),
+    "parse_git_ca_ssh_source": ("lib.git_credentials", "parse_git_ca_ssh_source"),
+    "validate_git_ca_pem": ("lib.git_credentials", "validate_git_ca_pem"),
+    "build_ssh_command": ("lib.ssh_utils", "build_ssh_command"),
+    "shell_join": ("lib.ssh_utils", "shell_join"),
+    "ssh_batch_mode": ("lib.ssh_utils", "ssh_batch_mode"),
+    "ssh_process_timeout": ("lib.ssh_utils", "ssh_process_timeout"),
+    "validate_no_control_characters": ("lib.validation", "validate_no_control_characters"),
+    "validate_host": ("lib.validators", "validate_host"),
+    "ensure_workspace_dir": ("lib.workspace", "ensure_workspace_dir"),
+    "get_credentials_path": ("lib.workspace", "get_credentials_path"),
+    "get_known_hosts_path": ("lib.workspace", "get_known_hosts_path"),
+})
 
 
 CREDENTIALS_VERSION = 2
@@ -72,19 +75,19 @@ def _credential_key(service: str, destination: str | None, username: str) -> Cre
     if service not in CREDENTIAL_SERVICES or not destination:
         raise ValueError("A scoped credential requires a service and destination")
     if service == "git":
-        destination = normalize_git_https_origin(destination)
+        destination = _lazy("normalize_git_https_origin")(destination)
     elif service == "smb":
         host, separator, share = destination.removeprefix("//").partition("/")
-        if not destination.startswith("//") or not separator or not validate_host(host):
+        if not destination.startswith("//") or not separator or not _lazy("validate_host")(host):
             raise ValueError("SMB credential destination must be //HOST/SHARE")
         if not share or share in {".", ".."} or any(
             char in "/\\" or char.isspace() for char in share
         ):
             raise ValueError("SMB credential destination requires a valid share name")
-        validate_no_control_characters(share, "SMB credential share")
+        _lazy("validate_no_control_characters")(share, "SMB credential share")
         destination = f"//{host.lower()}/{share}"
     else:
-        if not validate_host(destination) and destination != "::1":
+        if not _lazy("validate_host")(destination) and destination != "::1":
             raise ValueError("Credential destination must be a setup target hostname or IP")
         destination = destination.lower()
     return service, destination, username
@@ -126,14 +129,14 @@ def _decode_workspace_credentials(payload: object) -> dict[CredentialKey, str]:
 
 
 def _load_workspace_credentials_unlocked(workspace: str | None = None) -> dict[CredentialKey, str]:
-    ensure_workspace_dir(workspace)
-    credentials_path = get_credentials_path(workspace)
+    _lazy("ensure_workspace_dir")(workspace)
+    credentials_path = _lazy("get_credentials_path")(workspace)
     try:
         descriptor = os.open(credentials_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except FileNotFoundError:
         return {}
     except OSError as exc:
-        raise StateReadError(credentials_path, "unsafe or unreadable credential store") from exc
+        raise _lazy("StateReadError")(credentials_path, "unsafe or unreadable credential store") from exc
 
     try:
         with os.fdopen(descriptor, "rb") as file_obj:
@@ -144,28 +147,28 @@ def _load_workspace_credentials_unlocked(workspace: str | None = None) -> dict[C
             content = file_obj.read(MAX_CREDENTIAL_STORE_BYTES + 1)
             if len(content) > MAX_CREDENTIAL_STORE_BYTES:
                 raise ValueError("credential store exceeds 1 MiB")
-            payload = parse_json(content)
+            payload = _lazy("parse_json")(content)
             credentials = _decode_workspace_credentials(payload)
             if stat.S_IMODE(info.st_mode) != 0o600:
                 os.fchmod(file_obj.fileno(), 0o600)
     except (OSError, ValueError) as exc:
-        raise StateReadError(credentials_path, "unsafe, unreadable, or malformed credential store") from exc
+        raise _lazy("StateReadError")(credentials_path, "unsafe, unreadable, or malformed credential store") from exc
 
     return credentials
 
 
 def load_workspace_credentials(workspace: str | None = None) -> dict[CredentialKey, str]:
     """Load saved workspace credentials."""
-    path = get_credentials_path(workspace)
-    with resource_lock("workspace-credentials", path, wait=True):
+    path = _lazy("get_credentials_path")(workspace)
+    with _lazy("resource_lock")("workspace-credentials", path, wait=True):
         return _load_workspace_credentials_unlocked(workspace)
 
 
 def _save_workspace_credentials_unlocked(
     credentials: dict[CredentialKey, str], workspace: str | None = None
 ) -> None:
-    ensure_workspace_dir(workspace)
-    credentials_path = get_credentials_path(workspace)
+    _lazy("ensure_workspace_dir")(workspace)
+    credentials_path = _lazy("get_credentials_path")(workspace)
     payload = {
         "version": CREDENTIALS_VERSION,
         "credentials": {
@@ -182,7 +185,7 @@ def _save_workspace_credentials_unlocked(
     content = json.dumps(payload, sort_keys=True, indent=2) + "\n"
     if len(content) > MAX_CREDENTIAL_STORE_BYTES:
         raise ValueError("Credential store would exceed 1 MiB")
-    write_text_atomic(credentials_path, content, mode=0o600)
+    _lazy("write_text_atomic")(credentials_path, content, mode=0o600)
 
 
 def set_workspace_credential(
@@ -191,8 +194,8 @@ def set_workspace_credential(
 ) -> None:
     """Add or replace a workspace credential."""
     key = _credential_key(service, destination, username)
-    path = get_credentials_path(workspace)
-    with resource_lock("workspace-credentials", path, wait=True):
+    path = _lazy("get_credentials_path")(workspace)
+    with _lazy("resource_lock")("workspace-credentials", path, wait=True):
         credentials = _load_workspace_credentials_unlocked(workspace)
         credentials[key] = _checked_password(key, password)
         _save_workspace_credentials_unlocked(credentials, workspace)
@@ -204,8 +207,8 @@ def remove_workspace_credential(
 ) -> bool:
     """Remove a saved workspace credential."""
     key = _credential_key(service, destination, username)
-    path = get_credentials_path(workspace)
-    with resource_lock("workspace-credentials", path, wait=True):
+    path = _lazy("get_credentials_path")(workspace)
+    with _lazy("resource_lock")("workspace-credentials", path, wait=True):
         credentials = _load_workspace_credentials_unlocked(workspace)
         removed = credentials.pop(key, None) is not None
         if removed:
@@ -223,8 +226,8 @@ def migrate_workspace_credential(
 ) -> None:
     """Copy one legacy entry into an explicitly chosen scope."""
     key = _credential_key(service, destination, username)
-    path = get_credentials_path(workspace)
-    with resource_lock("workspace-credentials", path, wait=True):
+    path = _lazy("get_credentials_path")(workspace)
+    with _lazy("resource_lock")("workspace-credentials", path, wait=True):
         credentials = _load_workspace_credentials_unlocked(workspace)
         password = credentials.get(("legacy", "", key[2]))
         if password is None:
@@ -242,8 +245,8 @@ def store_cli_credentials(config: SetupConfig, workspace: str | None = None) -> 
     _, supplied = _collect_credential_inputs(config)
     if not supplied:
         return
-    path = get_credentials_path(workspace)
-    with resource_lock("workspace-credentials", path, wait=True):
+    path = _lazy("get_credentials_path")(workspace)
+    with _lazy("resource_lock")("workspace-credentials", path, wait=True):
         credentials = _load_workspace_credentials_unlocked(workspace)
         credentials.update(supplied)
         _save_workspace_credentials_unlocked(credentials, workspace)
@@ -367,8 +370,8 @@ def parse_resolved_credential(value: str) -> list[str]:
             raise ValueError
         service, origin, username, password = record
         if (service not in {"git", "gogs", "syncthing", "antistatic", "antistatic-deploy"}
-                or (service == "git" and normalize_git_https_origin(origin) != origin)
-                or (service == "antistatic-deploy" and (not validate_host(origin) or origin != origin.lower()))
+                or (service == "git" and _lazy("normalize_git_https_origin")(origin) != origin)
+                or (service == "antistatic-deploy" and (not _lazy("validate_host")(origin) or origin != origin.lower()))
                 or (service not in {"git", "antistatic-deploy"} and origin)
                 or _normalize_credential_username(username) != username
                 or not password.strip()):
@@ -407,11 +410,11 @@ def _read_git_ca_bundle_from_ssh(
     workspace: str | None,
 ) -> str:
     """Read a bounded public certificate bundle over host-key-verified SSH."""
-    ssh_source = parse_git_ca_ssh_source(source_path)
+    ssh_source = _lazy("parse_git_ca_ssh_source")(source_path)
     if ssh_source is None:
         raise ValueError("Git CA SSH source expected")
 
-    known_hosts_path = get_known_hosts_path(workspace)
+    known_hosts_path = _lazy("get_known_hosts_path")(workspace)
     if os.path.islink(known_hosts_path) or not os.path.isfile(known_hosts_path):
         raise ValueError(
             f"SSH host key for Git CA source {ssh_source.host} is not enrolled. "
@@ -420,18 +423,18 @@ def _read_git_ca_bundle_from_ssh(
     read_command = [
         "head",
         "-c",
-        str(MAX_GIT_CA_BUNDLE_BYTES + 1),
+        str(_lazy("MAX_GIT_CA_BUNDLE_BYTES") + 1),
         "--",
         ssh_source.path,
     ]
     if ssh_source.username != "root":
         read_command = ["sudo", "-n", *read_command]
-    batch_mode = ssh_batch_mode()
-    command = build_ssh_command(
+    batch_mode = _lazy("ssh_batch_mode")()
+    command = _lazy("build_ssh_command")(
         ssh_source.host,
         ssh_source.username,
         port=ssh_source.port,
-        remote_command=shell_join(read_command),
+        remote_command=_lazy("shell_join")(read_command),
         batch_mode=batch_mode,
         known_hosts_path=known_hosts_path,
     )
@@ -441,7 +444,7 @@ def _read_git_ca_bundle_from_ssh(
             check=False,
             capture_output=True,
             text=True,
-            timeout=ssh_process_timeout(60, batch_mode=batch_mode),
+            timeout=_lazy("ssh_process_timeout")(60, batch_mode=batch_mode),
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise ValueError(
@@ -455,7 +458,7 @@ def _read_git_ca_bundle_from_ssh(
             f"{ssh_source.username}@{ssh_source.host}: {detail[:240]}"
         )
     try:
-        return validate_git_ca_pem(result.stdout)
+        return _lazy("validate_git_ca_pem")(result.stdout)
     except ValueError as exc:
         raise ValueError(
             f"Invalid Git CA certificate source {source_path}: {exc}"
@@ -467,7 +470,7 @@ def _read_git_ca_bundle(
     workspace: str | None = None,
 ) -> str:
     """Read and validate one local or authenticated SSH PEM bundle."""
-    if parse_git_ca_ssh_source(source_path) is not None:
+    if _lazy("parse_git_ca_ssh_source")(source_path) is not None:
         return _read_git_ca_bundle_from_ssh(source_path, workspace)
 
     from lib.validation import validate_filesystem_path
@@ -482,13 +485,13 @@ def _read_git_ca_bundle(
         raise ValueError(
             f"Git CA certificate source must not be group/world-writable: {source_path}"
         )
-    if os.path.getsize(source_path) > MAX_GIT_CA_BUNDLE_BYTES:
+    if os.path.getsize(source_path) > _lazy("MAX_GIT_CA_BUNDLE_BYTES"):
         raise ValueError(f"Git CA certificate source exceeds 1 MiB: {source_path}")
     with open(source_path, "r", encoding="utf-8") as file_obj:
         content = file_obj.read()
 
     try:
-        return validate_git_ca_pem(content)
+        return _lazy("validate_git_ca_pem")(content)
     except ValueError as exc:
         raise ValueError(f"Invalid Git CA certificate source {source_path}: {exc}") from exc
 
@@ -504,9 +507,9 @@ def _prepare_git_ca_pems(
                 "--git-ca-certificate requires HTTPS_ORIGIN and SOURCE"
             )
         origin, source_path = ca_spec
-        normalized_origin = normalize_git_https_origin(origin)
+        normalized_origin = _lazy("normalize_git_https_origin")(origin)
         content = _read_git_ca_bundle(source_path, workspace)
-        prepared.append([normalized_origin, encode_git_ca_pem(content)])
+        prepared.append([normalized_origin, _lazy("encode_git_ca_pem")(content)])
     return prepared or None
 
 

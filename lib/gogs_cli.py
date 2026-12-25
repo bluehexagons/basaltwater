@@ -5,24 +5,31 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import shlex
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any
-from urllib.parse import urlsplit
+from typing import TYPE_CHECKING, Any
 
-from lib.cache import load_setup_command
-from lib.gogs_client import GogsClient
-from lib.gogs_recovery import (
-    published_refs,
-    seed_repository,
-    verify_repository,
-)
-from lib.gogs_repository import configure_github_gogs_repository, validate_mirror_ref
-from lib.ssh_utils import build_ssh_command, ssh_batch_mode
-from lib.types import JSONDict
-from lib.validators import validate_host, validate_username
+from lib.lazy_imports import lazy_names
+
+if TYPE_CHECKING:
+    from lib.types import JSONDict
+
+__getattr__, _lazy = lazy_names(globals(), {
+    "shlex": ("shlex", None),
+    "urlsplit": ("urllib.parse", "urlsplit"),
+    "load_setup_command": ("lib.cache", "load_setup_command"),
+    "GogsClient": ("lib.gogs_client", "GogsClient"),
+    "published_refs": ("lib.gogs_recovery", "published_refs"),
+    "seed_repository": ("lib.gogs_recovery", "seed_repository"),
+    "verify_repository": ("lib.gogs_recovery", "verify_repository"),
+    "configure_github_gogs_repository": ("lib.gogs_repository", "configure_github_gogs_repository"),
+    "validate_mirror_ref": ("lib.gogs_repository", "validate_mirror_ref"),
+    "build_ssh_command": ("lib.ssh_utils", "build_ssh_command"),
+    "ssh_batch_mode": ("lib.ssh_utils", "ssh_batch_mode"),
+    "validate_host": ("lib.validators", "validate_host"),
+    "validate_username": ("lib.validators", "validate_username"),
+})
 
 
 DEFAULT_MIN_FREE_BYTES = 1024 * 1024 * 1024
@@ -142,7 +149,7 @@ def _resolve_connection(
     username: str | None,
     ssh_key: str | None,
 ) -> tuple[str, str | None]:
-    config = load_setup_command(host)
+    config = _lazy("load_setup_command")(host)
     if config:
         username = username or config.username
         ssh_key = ssh_key or config.ssh_key
@@ -421,21 +428,21 @@ def inspect_remote_gogs(
     min_free_inodes: int,
 ) -> dict[str, Any]:
     """Run the Gogs probe over SSH and return its JSON result."""
-    if not validate_host(host):
+    if not _lazy("validate_host")(host):
         raise ValueError(f"Invalid Gogs host: {host}")
     if min_free_bytes < 0 or min_free_inodes < 0:
         raise ValueError("Gogs capacity thresholds must be non-negative")
     username, ssh_key = _resolve_connection(host, username, ssh_key)
-    if not validate_username(username):
+    if not _lazy("validate_username")(username):
         raise ValueError(f"Invalid username: {username}")
     script = _remote_health_script(min_free_bytes, min_free_inodes)
-    interpreter = f"python3 -c {shlex.quote(script)}"
+    interpreter = f"python3 -c {_lazy('shlex').quote(script)}"
     remote_command = interpreter if username == "root" else f"sudo -n {interpreter}"
-    command = build_ssh_command(
+    command = _lazy("build_ssh_command")(
         host,
         username,
         ssh_key,
-        batch_mode=ssh_batch_mode(),
+        batch_mode=_lazy("ssh_batch_mode")(),
         remote_command=remote_command,
     )
     result = subprocess.run(command, check=False, capture_output=True, text=True, timeout=90)
@@ -501,17 +508,18 @@ def _configure(args: argparse.Namespace, result: JSONDict) -> None:
         raise ValueError("--password-stdin requires --default-branch")
     if args.write_lfsconfig and auth:
         raise ValueError("Private repository setup requires clone-local LFS configuration")
-    username = args.username or urlsplit(args.gogs_url).path.strip("/").split("/")[0]
+    username = args.username or _lazy("urlsplit")(args.gogs_url).path.strip("/").split("/")[0]
     options = dict(
         mirror_remote=args.mirror_remote, track_patterns=args.track,
         combined_push=not args.no_combined_push, write_lfsconfig=args.write_lfsconfig,
         ca_cert=args.ca_cert, keyring_user=username if args.keyring else None,
     )
-    plan = configure_github_gogs_repository(
+    configure_repo = _lazy("configure_github_gogs_repository")
+    plan = configure_repo(
         args.repository, args.github_url, args.gogs_url, dry_run=True, **options,
     )
     root = Path(plan["repository"])
-    client = GogsClient(plan["gogs_url"], username, plan["ca_cert"]) if auth else None
+    client = _lazy("GogsClient")(plan["gogs_url"], username, plan["ca_cert"]) if auth else None
     if args.dry_run:
         result.update(plan)
         result["steps"] = [name for name, selected in (
@@ -540,19 +548,20 @@ def _configure(args: argparse.Namespace, result: JSONDict) -> None:
             completed.append("keyring")
     result.update(stage="configure", effect="unknown")
     # Revalidate the clean checkout after any interactive prompts or API calls.
-    applied = configure_github_gogs_repository(
+    applied = configure_repo(
         str(root), plan["github_url"], plan["gogs_url"], **options,
     )
     completed.append("configure")
     result.update(repository=str(root), mirror_remote=args.mirror_remote, dry_run=False)
     if args.seed:
         result["stage"] = "seed"
-        result["seeded_refs"] = seed_repository(
+        result["seeded_refs"] = _lazy("seed_repository")(
             root, args.mirror_remote, applied["gogs_url"], args.default_branch,
         )
         completed.append("seed")
     if client and args.default_branch:
         result.update(stage="default_branch", effect="partial")
+        published_refs = _lazy("published_refs")
         refs = published_refs(root, args.mirror_remote)
         if f"refs/heads/{args.default_branch}" not in refs.refs:
             raise RuntimeError("Publish the selected Gogs branch before making it the default")
@@ -575,13 +584,13 @@ def _run_repository_command(args: argparse.Namespace) -> int:
     }
     try:
         if args.default_branch is not None:
-            validate_mirror_ref(args.default_branch)
+            _lazy("validate_mirror_ref")(args.default_branch)
         configure = args.gogs_command == "repo-configure"
         if configure:
             _configure(args, result)
         if not configure or (args.verify and not args.dry_run):
             result["stage"] = "verify"
-            result["verification"] = verify_repository(
+            result["verification"] = _lazy("verify_repository")(
                 args.repository, args.mirror_remote, args.default_branch,
             )
             result["completed"].append("verify")

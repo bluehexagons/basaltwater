@@ -5,22 +5,52 @@ from __future__ import annotations
 import argparse
 from contextlib import contextmanager
 from dataclasses import replace
-import http.client
 import os
-from typing import Any, Iterator
-from urllib.parse import urlsplit
+from typing import TYPE_CHECKING, Any, Iterator
 
-from lib import notification_delivery as delivery
-from common.notification_retry import configure_notification_retry
-from lib.atomic_io import write_json_atomic
-from lib.cachyos import is_cachyos
-from lib.interactive_setup import prompt_for_webhook_targets
-from lib.notification_certificates import describe_trust, renew_trust
-from lib.notifications import (
-    Notification, NotificationConfig, NotificationSender, _panel_context_for_target,
-    _webhook_request_target, _webhook_ssl_context, validate_notification_args,
-)
-from lib.validation import validate_positive_integer
+from lib.lazy_imports import lazy_names
+
+if TYPE_CHECKING:
+    from lib.notifications import NotificationConfig
+
+_lazy_getattr, _lazy = lazy_names(globals(), {
+    "urlsplit": ("urllib.parse", "urlsplit"),
+    "delivery": ("lib.notification_delivery", None),
+    "configure_notification_retry": ("common.notification_retry", "configure_notification_retry"),
+    "write_json_atomic": ("lib.atomic_io", "write_json_atomic"),
+    "is_cachyos": ("lib.cachyos", "is_cachyos"),
+    "prompt_for_webhook_targets": ("lib.interactive_setup", "prompt_for_webhook_targets"),
+    "describe_trust": ("lib.notification_certificates", "describe_trust"),
+    "renew_trust": ("lib.notification_certificates", "renew_trust"),
+    "Notification": ("lib.notifications", "Notification"),
+    "NotificationConfig": ("lib.notifications", "NotificationConfig"),
+    "NotificationSender": ("lib.notifications", "NotificationSender"),
+    "_panel_context_for_target": ("lib.notifications", "_panel_context_for_target"),
+    "_webhook_request_target": ("lib.notifications", "_webhook_request_target"),
+    "_webhook_ssl_context": ("lib.notifications", "_webhook_ssl_context"),
+    "validate_notification_args": ("lib.notifications", "validate_notification_args"),
+    "validate_positive_integer": ("lib.validation", "validate_positive_integer"),
+})
+
+
+def __getattr__(name: str) -> Any:
+    if name == "http":
+        import http.client
+
+        globals()["http"] = http
+        return http
+    return _lazy_getattr(name)
+
+
+def _http_client() -> Any:
+    module = globals().get("http")
+    if module is None:
+        module = __getattr__("http")
+    return module.client
+
+
+def _positive_integer(value: str) -> int:
+    return _lazy("validate_positive_integer")(value)
 
 
 def add_notify_subparser(subparsers: Any) -> None:
@@ -29,7 +59,7 @@ def add_notify_subparser(subparsers: Any) -> None:
     actions.add_parser("list", help="List redacted destinations and filters")
     actions.add_parser("status", help="Show this account's delivery results and queue")
     test = actions.add_parser("test", help="Send one test event per enabled destination")
-    test.add_argument("index", type=validate_positive_integer, nargs="?")
+    test.add_argument("index", type=_positive_integer, nargs="?")
     test.add_argument("--probe-only", action="store_true", help="Only verify HTTPS, without credentials or events")
     flush = actions.add_parser("flush", help="Retry due events for this account")
     flush.add_argument("--force", action="store_true", help="Retry before the next scheduled attempt")
@@ -37,12 +67,12 @@ def add_notify_subparser(subparsers: Any) -> None:
     commands = trust.add_subparsers(dest="trust_action", required=True)
     commands.add_parser("list", help="Inspect cached CA fingerprints and expiry offline")
     renew = commands.add_parser("renew", help="Verify a replacement CA and pin this panel to its PEM hash")
-    renew.add_argument("index", type=validate_positive_integer)
+    renew.add_argument("index", type=_positive_integer)
     renew.add_argument("--sha256", required=True, help="Independently verified SHA-256 of the public PEM")
     for name in ("add", "replace", "remove", "disable", "enable", "filter"):
         command = actions.add_parser(name, help=f"{name.capitalize()} a saved destination")
         if name != "add":
-            command.add_argument("index", type=validate_positive_integer)
+            command.add_argument("index", type=_positive_integer)
         if name in ("add", "replace"):
             command.add_argument("kind", choices=("webhook", "web-panel", "lan-panel", "mailbox"))
         if name == "filter":
@@ -62,12 +92,14 @@ def _selected(targets: list[NotificationConfig], index: int) -> NotificationConf
 def _probe(target: NotificationConfig) -> str:
     if target.type == "mailbox" or not target.target.lower().startswith("https://"):
         return "skipped (no HTTPS listener)"
-    url, _, digest = _webhook_request_target(target.target)
-    parsed = urlsplit(url)
-    tls = _panel_context_for_target(url, digest, enroll=False, automatic=target.auto_enroll)
+    url, _, digest = _lazy("_webhook_request_target")(target.target)
+    parsed = _lazy("urlsplit")(url)
+    tls = _lazy("_panel_context_for_target")(url, digest, enroll=False, automatic=target.auto_enroll)
     # A diagnostic must verify the listener even on an opted-out sender.
-    peer = http.client.HTTPSConnection(parsed.hostname, parsed.port or 443, timeout=10,
-                                      context=tls or _webhook_ssl_context(True, target.ca_file))
+    peer = _http_client().HTTPSConnection(
+        parsed.hostname, parsed.port or 443, timeout=10,
+        context=tls or _lazy("_webhook_ssl_context")(True, target.ca_file),
+    )
     try:
         peer.connect()
         if peer.sock is not None:
@@ -80,6 +112,7 @@ def _probe(target: NotificationConfig) -> str:
 
 
 def _inspect(args: argparse.Namespace) -> int:
+    delivery = _lazy("delivery")
     targets = delivery.saved_targets()
     rules = delivery.routes()
     status = args.notify_action == "status"
@@ -105,7 +138,7 @@ def _inspect(args: argparse.Namespace) -> int:
             print(f"   Last success {row.get('last_success', 'none')}  "
                   f"last failure {row.get('last_failure_at', 'none')} {row.get('last_failure', '')}  pending {pending}")
         elif args.notify_action == "trust":
-            print("   " + describe_trust(target))
+            print("   " + _lazy("describe_trust")(target))
         elif args.notify_action == "test":
             if not active:
                 print("   skipped (disabled)")
@@ -113,14 +146,14 @@ def _inspect(args: argparse.Namespace) -> int:
             if args.probe_only:
                 try:
                     print("   " + _probe(target))
-                except (OSError, ValueError, RuntimeError, http.client.HTTPException):
+                except (OSError, ValueError, RuntimeError, _http_client().HTTPException):
                     print("   TLS probe failed, check receiver availability and notify trust list")
                     failed = True
             else:
                 failures = set()
-                event = Notification("Notification test", "notify", "info", "Sender connectivity test.",
-                                     event_type="notification.test")
-                ok = NotificationSender([target], test=True, webhook_failures=failures).send(event)
+                event = _lazy("Notification")("Notification test", "notify", "info", "Sender connectivity test.",
+                                              event_type="notification.test")
+                ok = _lazy("NotificationSender")([target], test=True, webhook_failures=failures).send(event)
                 print("   accepted" if ok else "   failed " + ", ".join(sorted(failures)))
                 failed |= not ok
     return int(failed)
@@ -129,7 +162,7 @@ def _inspect(args: argparse.Namespace) -> int:
 @contextmanager
 def _selection() -> Iterator[tuple[list[list[str]], Any]]:
     """Serialize changes with setup and retain every unrelated option."""
-    if is_cachyos():
+    if _lazy("is_cachyos")():
         from common.cachyos_t3 import setup_completion_lock
         from lib.cachyos_refresh import _parse_saved_arguments, _record_path, load_saved_setup, saved_setup_record
 
@@ -140,8 +173,8 @@ def _selection() -> Iterator[tuple[list[list[str]], Any]]:
                 record = saved_setup_record(replace(config, notify_specs=specs))
                 _parse_saved_arguments(record["arguments"])
                 if specs and not config.notify_specs:
-                    configure_notification_retry(config)
-                write_json_atomic(str(_record_path()), record, mode=0o600)
+                    _lazy("configure_notification_retry")(config)
+                _lazy("write_json_atomic")(str(_record_path()), record, mode=0o600)
 
             yield list(config.notify_specs or []), save
     else:
@@ -157,7 +190,7 @@ def _selection() -> Iterator[tuple[list[list[str]], Any]]:
             def save_system(specs: list[list[str]]) -> None:
                 if specs and not saved.get("notify_specs"):
                     from lib.config import SetupConfig
-                    configure_notification_retry(SetupConfig.from_dict("localhost", saved["system_type"], saved))
+                    _lazy("configure_notification_retry")(SetupConfig.from_dict("localhost", saved["system_type"], saved))
                 save_setup_config({**saved, "notify_specs": specs})
 
             yield list(saved.get("notify_specs") or []), save_system
@@ -165,6 +198,8 @@ def _selection() -> Iterator[tuple[list[list[str]], Any]]:
 
 def _manage(args: argparse.Namespace) -> None:
     action = args.notify_action
+    delivery = _lazy("delivery")
+    validate_notification_args = _lazy("validate_notification_args")
     with _selection() as (specs, save):
         validate_notification_args(specs)
         targets = delivery.saved_targets()
@@ -189,15 +224,15 @@ def _manage(args: argparse.Namespace) -> None:
         else:
             if action == "trust":
                 assert selected
-                new = ["webhook", renew_trust(selected, args.sha256)]
+                new = ["webhook", _lazy("renew_trust")(selected, args.sha256)]
             else:
                 if args.kind == "mailbox":
-                    if is_cachyos():
+                    if _lazy("is_cachyos")():
                         raise _UsageError("CachyOS supports webhook and panel destinations only")
                     new = ["mailbox", input("Mailbox address: ").strip()]
                 else:
                     entries = [[args.kind, "-"]]
-                    prompt_for_webhook_targets(entries)
+                    _lazy("prompt_for_webhook_targets")(entries)
                     new = entries[0]
                 validate_notification_args([new])
             if new in result and (not selected or selected.target != new[1]):
@@ -213,7 +248,7 @@ def _manage(args: argparse.Namespace) -> None:
                 prior = rules.get(delivery.key(selected))
                 if prior:
                     # Install restrictions before making a new receiver visible.
-                    rules[delivery.key(NotificationConfig.from_string(":".join(new)))] = prior
+                    rules[delivery.key(_lazy("NotificationConfig").from_string(":".join(new)))] = prior
                     delivery.save_routes(rules)
             else:
                 result.append(new)
@@ -224,7 +259,7 @@ def _manage(args: argparse.Namespace) -> None:
 def run_notify_command(args: argparse.Namespace) -> int:
     try:
         if args.notify_action == "flush":
-            sent, failed = delivery.flush(force=args.force)
+            sent, failed = _lazy("delivery").flush(force=args.force)
             print(f"Retried {sent + failed}, accepted {sent}, failed {failed}")
             return int(bool(failed))
         if args.notify_action in ("list", "status", "test") or getattr(args, "trust_action", None) == "list":
@@ -234,6 +269,6 @@ def run_notify_command(args: argparse.Namespace) -> int:
         return 0
     except _UsageError as exc:
         print(f"Error: {exc}")
-    except (OSError, ValueError, RuntimeError, TypeError, KeyError, EOFError, http.client.HTTPException):
+    except (OSError, ValueError, RuntimeError, TypeError, KeyError, EOFError, _http_client().HTTPException):
         print("Notification command failed. Check the saved selection, permissions, receiver and trust settings.")
     return 1

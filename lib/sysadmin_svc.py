@@ -11,7 +11,7 @@ from lib.sysadmin_process import run_command
 from lib.cache import saved_ssh_login
 from lib.ssh_utils import build_ssh_command
 
-VALID_ACTIONS = ("status", "restart", "start", "stop", "enable", "disable", "reload")
+from lib.sysadmin_cli import VALID_SVC_ACTIONS as VALID_ACTIONS
 
 
 def run_svc(

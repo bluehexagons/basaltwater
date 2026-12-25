@@ -7,10 +7,16 @@ import json
 import shlex
 import subprocess
 
-from lib.cache import load_setup_command
-from lib.ssh_utils import build_ssh_command, ssh_batch_mode
-from lib.validation import validate_filesystem_path
-from lib.validators import validate_host, validate_username
+from lib.lazy_imports import lazy_names
+
+__getattr__, _lazy = lazy_names(globals(), {
+    "load_setup_command": ("lib.cache", "load_setup_command"),
+    "build_ssh_command": ("lib.ssh_utils", "build_ssh_command"),
+    "ssh_batch_mode": ("lib.ssh_utils", "ssh_batch_mode"),
+    "validate_filesystem_path": ("lib.validation", "validate_filesystem_path"),
+    "validate_host": ("lib.validators", "validate_host"),
+    "validate_username": ("lib.validators", "validate_username"),
+})
 
 
 def add_homebox_subparser(subparsers: argparse._SubParsersAction) -> None:
@@ -32,13 +38,14 @@ def add_homebox_subparser(subparsers: argparse._SubParsersAction) -> None:
 
 def run_homebox_command(args: argparse.Namespace) -> int:
     try:
-        if not validate_host(args.host):
+        if not _lazy("validate_host")(args.host):
             raise ValueError("Invalid HomeBox SSH host")
-        cached = load_setup_command(args.host)
+        cached = _lazy("load_setup_command")(args.host)
         username = args.username or (cached.username if cached else "root")
         key = args.ssh_key or (cached.ssh_key if cached else None)
-        if not validate_username(username):
+        if not _lazy("validate_username")(username):
             raise ValueError("Invalid HomeBox SSH username")
+        validate_filesystem_path = _lazy("validate_filesystem_path")
         if key:
             validate_filesystem_path(key)
         action = args.homebox_command
@@ -57,8 +64,8 @@ def run_homebox_command(args: argparse.Namespace) -> int:
             command.append("--yes")
         if username != "root":
             command = ["sudo", "-n", *command]
-        ssh = build_ssh_command(args.host, username, key, batch_mode=ssh_batch_mode(),
-                                remote_command="cd /opt/basaltwater && " + shlex.join(command))
+        ssh = _lazy("build_ssh_command")(args.host, username, key, batch_mode=_lazy("ssh_batch_mode")(),
+                                         remote_command="cd /opt/basaltwater && " + shlex.join(command))
         result = subprocess.run(ssh, capture_output=True, text=True, check=False,
                                 timeout=90 if action == "health" else 3600)
         try:

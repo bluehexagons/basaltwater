@@ -10,13 +10,23 @@ import re
 import shlex
 import tempfile
 
-from lib.atomic_io import read_json_file, read_regular_file, write_json_atomic
-from lib.builds.manifest import CI_STAGES
-from lib.node_project import select_package_manager
-from lib.project_manifest import MANIFEST_FILENAME, load_manifest, parse_manifest
-from lib.t3_project import check_t3_worktree
+from lib.lazy_imports import lazy_names
 from lib.tool_results import exception_issue, exit_status, failure, success, write_result
-from lib.validation import validate_filesystem_path
+
+_CI_STAGES = ("install", "build", "test")
+
+__getattr__, _lazy = lazy_names(globals(), {
+    "read_json_file": ("lib.atomic_io", "read_json_file"),
+    "read_regular_file": ("lib.atomic_io", "read_regular_file"),
+    "write_json_atomic": ("lib.atomic_io", "write_json_atomic"),
+    "CI_STAGES": ("lib.builds.manifest", "CI_STAGES"),
+    "select_package_manager": ("lib.node_project", "select_package_manager"),
+    "MANIFEST_FILENAME": ("lib.project_manifest", "MANIFEST_FILENAME"),
+    "load_manifest": ("lib.project_manifest", "load_manifest"),
+    "parse_manifest": ("lib.project_manifest", "parse_manifest"),
+    "check_t3_worktree": ("lib.t3_project", "check_t3_worktree"),
+    "validate_filesystem_path": ("lib.validation", "validate_filesystem_path"),
+})
 
 
 KINDS = ("auto", "node-site", "node-package", "node-service", "go-service", "full-stack",
@@ -35,7 +45,7 @@ def _package(directory: Path) -> dict | None:
     path = directory / "package.json"
     if not os.path.lexists(path):
         return None
-    data = read_json_file(str(path))
+    data = _lazy("read_json_file")(str(path))
     if not isinstance(data, dict):
         raise ValueError(f"{path}: package metadata must be an object")
     if not isinstance(data.get("scripts", {}), dict):
@@ -85,6 +95,7 @@ def _step(argv: list[str], directory: str = ".") -> dict:
 
 def _make_workflow(root: Path) -> dict:
     """Recognize conventional literal targets without evaluating Make syntax."""
+    read_regular_file = _lazy("read_regular_file")
     for name in _MAKEFILES:
         try:
             content = read_regular_file(str(root / name), max_bytes=256 * 1024)
@@ -107,7 +118,7 @@ def _godot_web_proposal(root: Path) -> dict:
     if project.is_symlink() or not project.is_file():
         raise ValueError("A Godot Web project needs a regular project.godot at the repository root.")
     try:
-        raw = read_regular_file(str(root / "export_presets.cfg"), max_bytes=256 * 1024)
+        raw = _lazy("read_regular_file")(str(root / "export_presets.cfg"), max_bytes=256 * 1024)
     except FileNotFoundError:
         raise ValueError("Create a Web preset in Godot and save export_presets.cfg first.") from None
     presets = []
@@ -132,7 +143,7 @@ def _godot_web_proposal(root: Path) -> dict:
          "build": [shlex.join(command) for command in commands]}],
         "ci": {"build": [_step(command) for command in commands],
                "test": [_step(["test", "-s", output + "/index.html"])]}}
-    parse_manifest(manifest)
+    _lazy("parse_manifest")(manifest)
     return {"kind": "godot-web", "manifest": manifest, "guide": GUIDE, "guidance": [
         "Confirm Godot and matching Web export templates are installed on the build machine.",
         "Review exports/web and the site domain. CI checks the entry file. Add project tests and verify browser play.",
@@ -140,7 +151,7 @@ def _godot_web_proposal(root: Path) -> dict:
 
 
 def _node_workflows(directory: Path, relative: str, package: dict) -> dict:
-    manager = select_package_manager(directory, package)
+    manager = _lazy("select_package_manager")(directory, package)
     scripts = package.get("scripts", {})
     result = {"install": [_step(manager.install_command(), relative)]}
     build = next((name for name in ("build", "compile") if name in scripts), None)
@@ -162,7 +173,7 @@ def _node_component(directory: Path, relative: str, package: dict, kind: str, na
         if not isinstance(start, str) or not start.strip():
             raise ValueError("A Node service needs a start script; add one before initialization")
         return {"name": name, "type": "service", "domain": "{{domain}}", "port": "auto",
-                "working_dir": relative, "exec": "/usr/bin/env " + select_package_manager(directory, package).name + " start",
+                "working_dir": relative, "exec": "/usr/bin/env " + _lazy("select_package_manager")(directory, package).name + " start",
                 "runtime_env": {"HOST": "127.0.0.1", "PORT": "{{port}}"}}
     output = "build" if "react-scripts" in (set(package.get("dependencies", {})) | set(package.get("devDependencies", {}))) else "dist"
     build = scripts.get("build", "")
@@ -174,7 +185,7 @@ def _node_component(directory: Path, relative: str, package: dict, kind: str, na
 
 
 def propose_manifest(repository: str = ".", *, kind: str = "auto") -> dict:
-    validate_filesystem_path(repository, must_exist=True)
+    _lazy("validate_filesystem_path")(repository, must_exist=True)
     root = Path(repository).resolve()
     if not root.is_dir():
         raise ValueError("Manifest repository must be a directory")
@@ -182,7 +193,7 @@ def propose_manifest(repository: str = ".", *, kind: str = "auto") -> dict:
         raise ValueError(f"Unknown project kind: {kind}")
     if kind == "publishing":
         manifest = {"version": 1, "components": [], "publishing": {"languages": {"source": "en", "supported": ["en"]}}}
-        parse_manifest(manifest)
+        _lazy("parse_manifest")(manifest)
         return {"kind": kind, "manifest": manifest, "guidance": [
             "Add Spanish or other communication languages explicitly; every public revision requires human review.",
             "This manifest has no deployment components; publishing accounts, reviews and jobs stay on the VM."], "guide": GUIDE}
@@ -275,7 +286,7 @@ def propose_manifest(repository: str = ".", *, kind: str = "auto") -> dict:
         if commands:
             component["build"] = commands
     manifest = {"version": 1, "components": components, **({"ci": ci} if ci else {})}
-    parse_manifest(manifest)
+    _lazy("parse_manifest")(manifest)
     return {"kind": selected, "manifest": manifest, "guidance": guidance, "guide": GUIDE}
 
 
@@ -285,7 +296,7 @@ def _make_proposal(root: Path) -> dict:
         raise UnsupportedProject("No supported project structure found. Add a Makefile target such as check-ci "
                                  "or choose --kind. See " + GUIDE)
     manifest = {"version": 1, "components": [], "ci": ci}
-    parse_manifest(manifest)
+    _lazy("parse_manifest")(manifest)
     guidance = ["Review the Make targets and their prerequisites. Ensure Make and project tools are installed on the worker.",
                 "This workflow runs CI only. Declare deployment components separately if needed."]
     if "test" not in ci:
@@ -296,22 +307,23 @@ def _make_proposal(root: Path) -> dict:
 
 
 def initialize_manifest(repository: str = ".", *, kind: str = "auto", dry_run: bool = False) -> dict:
-    validate_filesystem_path(repository, must_exist=True)
+    _lazy("validate_filesystem_path")(repository, must_exist=True)
     root = Path(repository).resolve()
-    existing = load_manifest(str(root))
+    manifest_filename = _lazy("MANIFEST_FILENAME")
+    existing = _lazy("load_manifest")(str(root))
     if existing is not None:
-        return {"status": "existing", "path": str(root / MANIFEST_FILENAME), "guidance": [
+        return {"status": "existing", "path": str(root / manifest_filename), "guidance": [
             "Existing manifest preserved. Run basaltw manifest check in the repository to review it."], "guide": GUIDE}
     result = propose_manifest(str(root), kind=kind)
     if result["manifest"].get("ci"):
         result["guidance"].append("After saving, run basaltw manifest ci --dry-run in the repository before executing any commands.")
-    result.update(status="preview" if dry_run else "created", path=str(root / MANIFEST_FILENAME))
+    result.update(status="preview" if dry_run else "created", path=str(root / manifest_filename))
     if not dry_run:
         # Publish a complete file exclusively. Existing files, including links,
         # win a concurrent initialization and are never overwritten.
         with tempfile.TemporaryDirectory(prefix=".basaltwater-init-", dir=root) as temporary:
-            source = str(Path(temporary) / MANIFEST_FILENAME)
-            write_json_atomic(source, result["manifest"], mode=0o644)
+            source = str(Path(temporary) / manifest_filename)
+            _lazy("write_json_atomic")(source, result["manifest"], mode=0o644)
             os.link(source, result["path"], follow_symlinks=False)
             fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
             try:
@@ -351,7 +363,7 @@ def add_project_manifest_subparser(subparsers: argparse._SubParsersAction) -> No
             command.add_argument("--unwrap", action="store_true", help="Remove one outer directory from every archive")
             command.add_argument("--dry-run", action="store_true", help="Preview the plan without writing")
         elif name == "ci":
-            command.add_argument("--stage", choices=CI_STAGES, help="Run only this stage, without prerequisites")
+            command.add_argument("--stage", choices=_CI_STAGES, help="Run only this stage, without prerequisites")
             command.add_argument("--dry-run", action="store_true", help="Show literal commands without executing them")
             command.add_argument("--timeout", type=int, default=3600, help="Total time in seconds (1–14400, default 3600)")
         elif name == "check":
@@ -380,9 +392,9 @@ def run_project_manifest_command(args: argparse.Namespace) -> int:
                                            testing_branch=args.testing_branch, version_branch=args.version_branch,
                                            stable_line=args.stable_line, unwrap=args.unwrap, dry_run=args.dry_run)
         elif args.manifest_command == "check-t3-worktree":
-            result = check_t3_worktree(args.repository, ref=args.ref, required_files=args.require_file)
+            result = _lazy("check_t3_worktree")(args.repository, ref=args.ref, required_files=args.require_file)
         else:
-            manifest = load_manifest(args.repository)
+            manifest = _lazy("load_manifest")(args.repository)
             if manifest is None:
                 raise ValueError("No basaltwater.json found; run basaltw manifest init")
             result = {"status": "valid", "components": len(manifest.components), "ci_stages": list(manifest.ci), "publishing": manifest.publishing}

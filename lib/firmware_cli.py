@@ -5,17 +5,23 @@ from __future__ import annotations
 import argparse
 import json
 import subprocess
+from typing import TYPE_CHECKING
 
-from lib.firmware import (
-    FWUPD_DEPENDENCY,
-    FirmwareAuditReport,
-    apply_firmware_updates,
-    collect_firmware_audit,
-    ensure_command_dependency,
-    format_firmware_audit,
-    inspect_running_proxmox_guests,
-    validate_firmware_device_id,
-)
+from lib.lazy_imports import lazy_names
+
+if TYPE_CHECKING:
+    from lib.firmware import FirmwareAuditReport
+
+__getattr__, _lazy = lazy_names(globals(), {
+    "FWUPD_DEPENDENCY": ("lib.firmware", "FWUPD_DEPENDENCY"),
+    "FirmwareAuditReport": ("lib.firmware", "FirmwareAuditReport"),
+    "apply_firmware_updates": ("lib.firmware", "apply_firmware_updates"),
+    "collect_firmware_audit": ("lib.firmware", "collect_firmware_audit"),
+    "ensure_command_dependency": ("lib.firmware", "ensure_command_dependency"),
+    "format_firmware_audit": ("lib.firmware", "format_firmware_audit"),
+    "inspect_running_proxmox_guests": ("lib.firmware", "inspect_running_proxmox_guests"),
+    "validate_firmware_device_id": ("lib.firmware", "validate_firmware_device_id"),
+})
 
 
 def _add_dependency_argument(parser: argparse.ArgumentParser) -> None:
@@ -82,8 +88,8 @@ def add_firmware_subparser(subparsers: argparse._SubParsersAction) -> None:
 
 
 def _ensure_fwupd(args: argparse.Namespace) -> bool:
-    return ensure_command_dependency(
-        FWUPD_DEPENDENCY,
+    return _lazy("ensure_command_dependency")(
+        _lazy("FWUPD_DEPENDENCY"),
         install_without_prompt=getattr(args, "install_dependencies", False),
     )
 
@@ -91,11 +97,11 @@ def _ensure_fwupd(args: argparse.Namespace) -> bool:
 def _run_audit(args: argparse.Namespace) -> int:
     if not _ensure_fwupd(args):
         return 1
-    report = collect_firmware_audit(refresh=not args.no_refresh)
+    report = _lazy("collect_firmware_audit")(refresh=not args.no_refresh)
     if args.json:
         print(json.dumps(report.to_dict(), indent=2))
     else:
-        print(format_firmware_audit(report))
+        print(_lazy("format_firmware_audit")(report))
     return 0 if report.healthy else 1
 
 
@@ -112,13 +118,13 @@ def _run_update(args: argparse.Namespace) -> int:
     device_id = None
     if args.device_id is not None:
         try:
-            device_id = validate_firmware_device_id(args.device_id)
+            device_id = _lazy("validate_firmware_device_id")(args.device_id)
         except ValueError as exc:
             print(f"Error: {exc}")
             return 1
 
-    report = collect_firmware_audit(refresh=not args.no_refresh)
-    print(format_firmware_audit(report))
+    report = _lazy("collect_firmware_audit")(refresh=not args.no_refresh)
+    print(_lazy("format_firmware_audit")(report))
     if not report.healthy:
         print("Error: firmware audit is incomplete; refusing to update.")
         return 1
@@ -129,7 +135,7 @@ def _run_update(args: argparse.Namespace) -> int:
         print(f"Error: no available fwupd update matches device '{device_id}'.")
         return 1
 
-    running_guests, preflight_errors = inspect_running_proxmox_guests()
+    running_guests, preflight_errors = _lazy("inspect_running_proxmox_guests")()
     if preflight_errors:
         for error in preflight_errors:
             print(f"Error: {error}")
@@ -157,7 +163,7 @@ def _run_update(args: argparse.Namespace) -> int:
             return 0
 
     try:
-        result = apply_firmware_updates(device_id=device_id, assume_yes=args.yes)
+        result = _lazy("apply_firmware_updates")(device_id=device_id, assume_yes=args.yes)
     except (OSError, PermissionError, ValueError, subprocess.TimeoutExpired) as exc:
         print(f"Error: firmware update failed: {exc}")
         return 1

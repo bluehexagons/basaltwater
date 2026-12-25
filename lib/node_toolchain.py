@@ -15,12 +15,20 @@ import subprocess
 import sys
 import tempfile
 
-from lib.atomic_io import read_json_file
-from lib.agent.probe import run_probe
-from lib.node_install import node_install_guard
-from lib.node_runtime_ownership import mark_runtime, runtime_directory, runtime_lock, runtime_owner
+from lib.lazy_imports import lazy_names
 from lib.tool_results import add_json_option, exception_issue, failure, from_report, success, write_result
-from lib.validation import validate_filesystem_path, validate_no_control_characters
+
+__getattr__, _lazy = lazy_names(globals(), {
+    "read_json_file": ("lib.atomic_io", "read_json_file"),
+    "run_probe": ("lib.agent.probe", "run_probe"),
+    "node_install_guard": ("lib.node_install", "node_install_guard"),
+    "mark_runtime": ("lib.node_runtime_ownership", "mark_runtime"),
+    "runtime_directory": ("lib.node_runtime_ownership", "runtime_directory"),
+    "runtime_lock": ("lib.node_runtime_ownership", "runtime_lock"),
+    "runtime_owner": ("lib.node_runtime_ownership", "runtime_owner"),
+    "validate_filesystem_path": ("lib.validation", "validate_filesystem_path"),
+    "validate_no_control_characters": ("lib.validation", "validate_no_control_characters"),
+})
 
 
 Version = tuple[int, int, int]
@@ -94,7 +102,7 @@ def _bounds(text: str) -> tuple[Version, Version | None, int]:
 
 def satisfies(version: Version, requirement: str) -> bool:
     """Support stable npm ranges without running a package manager or downloading."""
-    validate_no_control_characters(requirement, "Node requirement")
+    _lazy("validate_no_control_characters")(requirement, "Node requirement")
     if not requirement.strip() or len(requirement) > 512:
         raise ValueError("Node requirement must contain 1–512 characters")
     alternatives = []
@@ -146,7 +154,7 @@ def satisfies(version: Version, requirement: str) -> bool:
 
 def fetch_node_releases() -> list[dict]:
     """Read official stable/prerelease metadata with bounded time and output."""
-    result = run_probe([
+    result = _lazy("run_probe")([
         sys.executable, "-I", "-c",
         "import sys, urllib.request\n"
         "class NoRedirect(urllib.request.HTTPRedirectHandler):\n"
@@ -251,13 +259,13 @@ def _read_pin(path: Path) -> str | None:
     values = [line for line in lines if line]
     if len(values) != 1:
         raise ValueError(f"Node pin must contain one version: {path}")
-    validate_no_control_characters(values[0], "Node pin")
+    _lazy("validate_no_control_characters")(values[0], "Node pin")
     return values[0]
 
 
 def project_requirements(project: str) -> tuple[str | None, str | None, str | None]:
     """Use the nearest pin and package engines, stopping at the repository root."""
-    validate_filesystem_path(project, must_exist=True)
+    _lazy("validate_filesystem_path")(project, must_exist=True)
     current = Path(project).resolve()
     if not current.is_dir():
         raise ValueError("Node project must be a directory")
@@ -271,7 +279,7 @@ def project_requirements(project: str) -> tuple[str | None, str | None, str | No
                     break
         package_path = directory / "package.json"
         if engines is None and os.path.lexists(package_path):
-            package = read_json_file(str(package_path))
+            package = _lazy("read_json_file")(str(package_path))
             if not isinstance(package, dict):
                 raise ValueError(f"Expected an object in {package_path}")
             requirements = package.get("engines", {})
@@ -335,7 +343,7 @@ def _probe_environment(directory: str) -> dict[str, str]:
 
 
 def _probe_version(command: str, *, cwd: str, environment: dict[str, str]) -> str | None:
-    result = run_probe([command, "--version"], cwd=cwd, env=environment, timeout=10, max_bytes=4096)
+    result = _lazy("run_probe")([command, "--version"], cwd=cwd, env=environment, timeout=10, max_bytes=4096)
     if result.issue is not None:
         return None
     try:
@@ -454,7 +462,7 @@ def _npm_requirement(project: str) -> str | None:
     for directory in (current, *current.parents):
         package_path = directory / "package.json"
         if os.path.lexists(package_path):
-            package = read_json_file(str(package_path))
+            package = _lazy("read_json_file")(str(package_path))
             engines = package.get("engines", {}) if isinstance(package, dict) else None
             if not isinstance(engines, dict):
                 raise ValueError("Invalid package engines for project Node diagnosis")
@@ -490,7 +498,7 @@ def inspect_project_node(project: str, *, version: str | None = None) -> dict[st
         issues.append("project_npm_engine_mismatch")
     return {
         "healthy": not issues, "selection": asdict(selection), "tools": tools, "issues": issues,
-        "maintenance_owner": (runtime_owner(selection.nvm_dir, selection.version)
+        "maintenance_owner": (_lazy("runtime_owner")(selection.nvm_dir, selection.version)
                               if selection.runtime_source == "nvm" else None),
         "npm_requirement": npm_requirement,
     }
@@ -566,7 +574,7 @@ def run_node_command(args: argparse.Namespace) -> int:
             target = resolve_node_release(version, engines=engines)
             stage = "install_runtime"
             nvm = Path(os.environ.get("NVM_DIR") or Path.home() / ".nvm") / "nvm.sh"
-            validate_filesystem_path(str(nvm))
+            _lazy("validate_filesystem_path")(str(nvm))
             if not nvm.is_file():
                 from lib.cachyos import is_cachyos
 
@@ -577,9 +585,9 @@ def run_node_command(args: argparse.Namespace) -> int:
                 nvm = prepare_project_node_versions()
             # An existing maintenance install becomes a project runtime before
             # NVM or package-manager work can race with automatic cleanup.
-            if (runtime_directory(nvm.parent, target) / "bin/node").is_file():
-                mark_runtime(nvm.parent, target, owner="project")
-            with node_install_guard(nvm.parent, target):
+            if (_lazy("runtime_directory")(nvm.parent, target) / "bin/node").is_file():
+                _lazy("mark_runtime")(nvm.parent, target, owner="project")
+            with _lazy("node_install_guard")(nvm.parent, target):
                 result = subprocess.run([
                     "/bin/bash", "--noprofile", "--norc", "-c",
                     '. "$1" --no-use && nvm install -b "$2" >&2 && nvm current',
@@ -614,7 +622,7 @@ def run_node_command(args: argparse.Namespace) -> int:
                 raise ValueError(f"Installed Node {installed_version} failed version verification")
             selection = NodeSelection(str(executable), installed_version, "--version" if args.version else "project pin",
                                       target, engines, str(nvm.parent.resolve()), "nvm")
-            mark_runtime(nvm.parent, selection.version, owner="project")
+            _lazy("mark_runtime")(nvm.parent, selection.version, owner="project")
             if managers:
                 stage = "install_package_managers"
                 environment = selection.environment()
@@ -622,7 +630,7 @@ def run_node_command(args: argparse.Namespace) -> int:
                 npm = Path(selection.executable).with_name('npm')
                 # Avoid reading a project's npm configuration or Corepack
                 # package-manager policy during host tool installation.
-                with runtime_lock(nvm.parent), tempfile.TemporaryDirectory(prefix='basaltwater-node-tools-') as temporary:
+                with _lazy("runtime_lock")(nvm.parent), tempfile.TemporaryDirectory(prefix='basaltwater-node-tools-') as temporary:
                     probe = subprocess.run([str(npm), '--version'], cwd=temporary, env=environment,
                                            capture_output=True, text=True, timeout=10, check=True)
                     npm_version = _version(probe.stdout)

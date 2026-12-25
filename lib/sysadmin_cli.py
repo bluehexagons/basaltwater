@@ -7,6 +7,9 @@ from collections.abc import Sequence
 import sys
 
 
+VALID_SVC_ACTIONS = ("status", "restart", "start", "stop", "enable", "disable", "reload")
+
+
 class SysadminArgumentParser(argparse.ArgumentParser):
     """Separate remote argv before argparse can consume it as host operands."""
 
@@ -330,7 +333,6 @@ def _add_fan_parser(sub: argparse._SubParsersAction) -> None:
 
 
 def _add_svc_parser(sub: argparse._SubParsersAction) -> None:
-    from lib.sysadmin_svc import VALID_ACTIONS
     p = sub.add_parser(
         "svc",
         help="Manage a systemd service on a remote host",
@@ -352,7 +354,7 @@ def _add_svc_parser(sub: argparse._SubParsersAction) -> None:
         "action",
         nargs="?",
         default="status",
-        choices=VALID_ACTIONS,
+        choices=VALID_SVC_ACTIONS,
         help="Action to perform (default: status)",
     )
     p.add_argument("--username", "-u", help="SSH username (overrides saved config)")

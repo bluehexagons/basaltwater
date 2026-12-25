@@ -310,7 +310,8 @@ class CliDocumentationTests(unittest.TestCase):
     @unittest.skipIf(os.name == "nt", "Runtime controller parser requires POSIX")
     def test_deferred_cli_parser_constants_match_owning_modules(self) -> None:
         from desktop import client as desktop_client
-        from lib import desktop_cli
+        from lib import desktop_cli, manifest_init, secret_control, secret_store, sysadmin_cli, sysadmin_svc
+        from lib.builds import manifest as build_manifest
         from lib.proxmox import (
             backup as proxmox_backup,
             cli as proxmox_cli,
@@ -320,6 +321,10 @@ class CliDocumentationTests(unittest.TestCase):
 
         self.assertEqual(desktop_cli._INPUT_KINDS, desktop_client.INPUT_KINDS)
         self.assertEqual(desktop_cli._WINDOW_OPERATIONS, desktop_client.WINDOW_OPERATIONS)
+        self.assertEqual(manifest_init._CI_STAGES, build_manifest.CI_STAGES)
+        self.assertEqual(secret_control._SECRET_KINDS, tuple(secret_store.KINDS))
+        self.assertEqual(secret_control._SECRET_LEVELS, secret_store.LEVELS)
+        self.assertEqual(sysadmin_cli.VALID_SVC_ACTIONS, sysadmin_svc.VALID_ACTIONS)
         self.assertEqual(proxmox_cli.DEFAULT_BACKUP_TIMEOUT, proxmox_backup.DEFAULT_BACKUP_TIMEOUT)
         self.assertEqual(proxmox_cli.DEFAULT_MIGRATION_TIMEOUT, proxmox_migrate.DEFAULT_MIGRATION_TIMEOUT)
         self.assertEqual(proxmox_cli.DEFAULT_SHUTDOWN_TIMEOUT, proxmox_migrate.DEFAULT_SHUTDOWN_TIMEOUT)

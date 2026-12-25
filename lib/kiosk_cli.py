@@ -3,23 +3,32 @@
 from __future__ import annotations
 
 import argparse
-import grp
 import json
 import os
 from pathlib import Path
-import pwd
 import re
-import shlex
 import stat
 import subprocess
-import tomllib
+from typing import TYPE_CHECKING
 
-from desktop import kiosk_runtime as runtime
-from desktop import kiosk_steps as steps
-from lib.machine_state import can_manage_system_services, resolve_machine_type
-from lib.remote_utils import read_os_release
-from lib.setup_directories import directory_fd
-from lib.validation import validate_filesystem_path
+from lib.lazy_imports import lazy_names
+
+if TYPE_CHECKING:
+    import pwd
+
+__getattr__, _lazy = lazy_names(globals(), {
+    "grp": ("grp", None),
+    "pwd": ("pwd", None),
+    "shlex": ("shlex", None),
+    "tomllib": ("tomllib", None),
+    "runtime": ("desktop.kiosk_runtime", None),
+    "steps": ("desktop.kiosk_steps", None),
+    "can_manage_system_services": ("lib.machine_state", "can_manage_system_services"),
+    "resolve_machine_type": ("lib.machine_state", "resolve_machine_type"),
+    "read_os_release": ("lib.remote_utils", "read_os_release"),
+    "directory_fd": ("lib.setup_directories", "directory_fd"),
+    "validate_filesystem_path": ("lib.validation", "validate_filesystem_path"),
+})
 
 
 PROPERTIES = ("LoadState", "ActiveState", "SubState", "UnitFileState", "Result",
@@ -56,6 +65,7 @@ def _fields(output: str) -> dict[str, str]:
 
 
 def _service() -> dict[str, str]:
+    steps = _lazy("steps")
     fields = _fields(_command(["/usr/bin/systemctl", "show", steps.SERVICE,
                               "--property=" + ",".join(PROPERTIES), "--no-pager"]))
     if any(name not in fields for name in PROPERTIES[:5]):
@@ -78,13 +88,14 @@ def _state(service: dict[str, str]) -> str:
 
 
 def _account() -> pwd.struct_passwd:
+    runtime = _lazy("runtime")
     try:
-        account = pwd.getpwnam(runtime.USER)
+        account = _lazy("pwd").getpwnam(runtime.USER)
     except KeyError as exc:
         raise RuntimeError("Kiosk account is absent; rerun kiosk setup") from exc
     if (account.pw_uid == 0 or account.pw_gecos != runtime.ACCOUNT_COMMENT
             or account.pw_dir != str(runtime.HOME) or account.pw_shell != "/usr/sbin/nologin"
-            or grp.getgrgid(account.pw_gid).gr_name != runtime.USER):
+            or _lazy("grp").getgrgid(account.pw_gid).gr_name != runtime.USER):
         raise RuntimeError("Kiosk account identity changed; administrator migration required")
     if _command(["/usr/bin/id", "-G", runtime.USER]).split() != [str(account.pw_gid)]:
         raise RuntimeError("Kiosk account must have only its dedicated primary group")
@@ -92,6 +103,7 @@ def _account() -> pwd.struct_passwd:
 
 
 def _sessions() -> list[dict[str, str]]:
+    runtime = _lazy("runtime")
     rows = _command(["/usr/bin/loginctl", "list-sessions", "--no-legend", "--no-pager"]).splitlines()
     if len(rows) > 64:
         raise RuntimeError("Too many logind sessions to inspect safely (limit 64)")
@@ -112,6 +124,7 @@ def _sessions() -> list[dict[str, str]]:
 
 
 def _status() -> dict:
+    runtime = _lazy("runtime")
     service = _service()
     result = {"state": _state(service), "service": service, "browser_ready": None,
               "unit_missing": service["LoadState"] == "not-found",
@@ -129,11 +142,11 @@ def _status() -> dict:
 
 
 def _platform() -> str:
-    release = read_os_release()
-    machine = resolve_machine_type("auto")
+    release = _lazy("read_os_release")()
+    machine = _lazy("resolve_machine_type")("auto")
     if release.get("ID") != "debian" or release.get("VERSION_ID") != "13":
         raise RuntimeError("Kiosk requires Debian 13 / Proxmox VE 9")
-    if machine not in {"hardware", "vm"} or not can_manage_system_services(machine):
+    if machine not in {"hardware", "vm"} or not _lazy("can_manage_system_services")(machine):
         raise RuntimeError("Kiosk requires hardware or VM console with persistent systemd services")
     return f"Debian 13 / Proxmox-compatible {machine}"
 
@@ -146,6 +159,7 @@ def _executables() -> str:
 
 
 def _devices() -> str:
+    steps = _lazy("steps")
     for path, pattern, label in ((steps.VT.parent, steps.VT.name, "tty7"),
                                   (steps.DRM_DIR, "card[0-9]*", "DRM card"),
                                   (steps.INPUT_DIR, "event*", "input event device")):
@@ -157,6 +171,7 @@ def _devices() -> str:
 
 
 def _managed(service: dict[str, str]) -> dict:
+    steps = _lazy("steps")
     owned = steps._owned_service()
     if owned is None:
         raise RuntimeError("Managed kiosk unit is absent; run kiosk setup")
@@ -168,6 +183,11 @@ def _managed(service: dict[str, str]) -> dict:
 
 def _configuration(owned: dict) -> str:
     """Validate the selected generation, delegating session data to its owner."""
+    steps = _lazy("steps")
+    runtime = _lazy("runtime")
+    shlex = _lazy("shlex")
+    directory_fd = _lazy("directory_fd")
+    validate_filesystem_path = _lazy("validate_filesystem_path")
     try:
         for directory in (steps.UNIT_DIR, steps.CONFIG_DIR, steps.CONFIG_DIR.parent):
             with directory_fd(str(directory)) as descriptor:
@@ -189,7 +209,7 @@ def _configuration(owned: dict) -> str:
         snapshot = steps._owned(path)
         if snapshot is None:
             raise ValueError("Missing greetd configuration")
-        config = tomllib.loads(snapshot["content"])
+        config = _lazy("tomllib").loads(snapshot["content"])
         if config["terminal"]["vt"] != 7 or config["general"]["source_profile"] is not False:
             raise ValueError("Unexpected console configuration")
         for name in ("initial_session", "default_session"):
@@ -217,8 +237,9 @@ def _configuration(owned: dict) -> str:
 
 
 def _home() -> str:
+    runtime = _lazy("runtime")
     account = _account()
-    with directory_fd(str(runtime.HOME)) as descriptor:
+    with _lazy("directory_fd")(str(runtime.HOME)) as descriptor:
         info = os.fstat(descriptor)
         if info.st_uid != account.pw_uid or stat.S_IMODE(info.st_mode) != 0o700:
             raise RuntimeError("Kiosk home must be owned by its account with mode 0700")
@@ -226,6 +247,7 @@ def _home() -> str:
 
 
 def _password() -> str:
+    runtime = _lazy("runtime")
     if os.geteuid() != 0:
         raise PermissionError("Password lock inaccessible; rerun doctor as root to verify")
     _account()
@@ -235,6 +257,7 @@ def _password() -> str:
 
 
 def _conflicts() -> str:
+    steps = _lazy("steps")
     for path in (steps.DISPLAY_MANAGER, steps.UNIT_DIR / "greetd.service", steps.VENDOR_MASK):
         if os.path.lexists(path) and not (path.is_symlink() and path.resolve() == Path("/dev/null")):
             raise RuntimeError("Existing console display manager/override requires administrator migration")
@@ -248,6 +271,7 @@ def _conflicts() -> str:
 
 
 def _session_check() -> str:
+    runtime = _lazy("runtime")
     for session in _sessions():
         if session["Name"] != runtime.USER:
             raise RuntimeError("Log out other graphical/tty7 sessions before starting kiosk")
@@ -255,6 +279,7 @@ def _session_check() -> str:
 
 
 def _doctor(*, launching: bool = False) -> dict:
+    runtime = _lazy("runtime")
     checks = []
 
     def check(name, operation):
@@ -291,9 +316,11 @@ def _doctor(*, launching: bool = False) -> dict:
 
 
 def _mutate(command: str) -> dict:
+    steps = _lazy("steps")
+    runtime = _lazy("runtime")
     if os.geteuid() != 0:
         raise PermissionError("Kiosk start/stop/restart requires root")
-    if not can_manage_system_services(resolve_machine_type("auto")):
+    if not _lazy("can_manage_system_services")(_lazy("resolve_machine_type")("auto")):
         raise RuntimeError("This machine cannot manage persistent systemd services")
     _managed(_service())
     if command != "stop":
