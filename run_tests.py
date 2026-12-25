@@ -267,16 +267,60 @@ TEST_SUITE_PATTERNS: dict[str, tuple[str, ...]] = {
 }
 
 
+def _discover_test_files() -> tuple[dict[str, str], dict[str, list[tuple[str, str]]]]:
+    """Walk tests/ once and index by exact relative path and parent directory."""
+    by_path: dict[str, str] = {}
+    by_dir: dict[str, list[tuple[str, str]]] = {}
+    tests_root = _REPO_ROOT / "tests"
+    if not tests_root.is_dir():
+        return by_path, by_dir
+    for dirpath, dirnames, filenames in os.walk(tests_root):
+        dirnames[:] = sorted(d for d in dirnames if d != "__pycache__")
+        rel_dir = os.path.relpath(dirpath, _REPO_ROOT).replace(os.sep, "/")
+        prefix = rel_dir.replace("/", ".")
+        entries = by_dir.setdefault(rel_dir, [])
+        for name in sorted(filenames):
+            if not (name.startswith("test_") and name.endswith(".py")):
+                continue
+            rel_path = f"{rel_dir}/{name}"
+            selector = f"{prefix}.{name[:-3]}"
+            by_path[rel_path] = selector
+            entries.append((name, selector))
+    return by_path, by_dir
+
+
+_DISCOVERED_TEST_PATHS, _DISCOVERED_TEST_DIRS = _discover_test_files()
+
+
 def _discover_pattern_suite(patterns: tuple[str, ...]) -> list[str]:
     """Return dotted test-module selectors matching the supplied patterns."""
     selectors: list[str] = []
     seen: set[str] = set()
     for pattern in patterns:
-        for path in sorted(_REPO_ROOT.glob(pattern)):
-            if not path.is_file() or not path.name.startswith("test_"):
-                continue
-            relative = path.relative_to(_REPO_ROOT).with_suffix("")
-            selector = ".".join(relative.parts)
+        if "**" in pattern:
+            matches = [
+                ".".join(path.relative_to(_REPO_ROOT).with_suffix("").parts)
+                for path in sorted(_REPO_ROOT.glob(pattern))
+                if path.is_file() and path.name.startswith("test_")
+            ]
+        elif not any(ch in pattern for ch in "*?["):
+            selector = _DISCOVERED_TEST_PATHS.get(pattern)
+            matches = [selector] if selector is not None else []
+        else:
+            parent, _, leaf = pattern.rpartition("/")
+            if not any(ch in parent for ch in "*?["):
+                matches = [
+                    selector
+                    for name, selector in _DISCOVERED_TEST_DIRS.get(parent, ())
+                    if fnmatchcase(name, leaf)
+                ]
+            else:
+                matches = [
+                    ".".join(path.relative_to(_REPO_ROOT).with_suffix("").parts)
+                    for path in sorted(_REPO_ROOT.glob(pattern))
+                    if path.is_file() and path.name.startswith("test_")
+                ]
+        for selector in matches:
             if selector not in seen:
                 selectors.append(selector)
                 seen.add(selector)
@@ -845,12 +889,28 @@ _WORKER_SUITES: list[unittest.TestSuite] = []
 _RESULT_LISTS = ("skipped", "failures", "errors", "expectedFailures", "unexpectedSuccesses")
 
 
+def _suite_weight(suite: unittest.TestSuite) -> tuple[int, int]:
+    """Heuristic for longest-first worker scheduling without extra I/O per test."""
+    count = suite.countTestCases()
+    first = next(_iter_test_cases(suite), None)
+    size = 0
+    if first is not None:
+        module = sys.modules.get(type(first).__module__)
+        module_file = getattr(module, "__file__", None)
+        if module_file:
+            try:
+                size = os.path.getsize(module_file)
+            except OSError:
+                size = 0
+    return (size, count)
+
+
 def _suites_by_module(suite: unittest.TestSuite) -> list[unittest.TestSuite]:
     """Split a loaded suite without separating tests that share fixtures."""
     modules: dict[str, unittest.TestSuite] = {}
     for test in _iter_test_cases(suite):
         modules.setdefault(type(test).__module__, unittest.TestSuite()).addTest(test)
-    return list(modules.values())
+    return sorted(modules.values(), key=_suite_weight, reverse=True)
 
 
 def _run_worker_suite(index: int, show_output: bool) -> dict:

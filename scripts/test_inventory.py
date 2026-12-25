@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import argparse
 import ast
+from fnmatch import fnmatchcase
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -15,8 +17,22 @@ sys.path.insert(0, str(ROOT))
 
 def selection_errors(root: Path, patterns: dict[str, tuple[str, ...]], suites: dict[str, list[str]]) -> list[str]:
     """Check every suite and pattern without parsing or importing test modules."""
-    discovered = {".".join(path.relative_to(root).with_suffix("").parts)
-                  for path in (root / "tests").rglob("test_*.py") if path.is_file()}
+    tests_root = root / "tests"
+    discovered: set[str] = set()
+    by_path: set[str] = set()
+    by_dir: dict[str, list[str]] = {}
+    if tests_root.is_dir():
+        root_str = str(root)
+        for dirpath, dirnames, filenames in os.walk(tests_root):
+            dirnames[:] = [d for d in dirnames if d != "__pycache__"]
+            rel_dir = os.path.relpath(dirpath, root_str).replace(os.sep, "/")
+            prefix = rel_dir.replace("/", ".")
+            names = by_dir.setdefault(rel_dir, [])
+            for name in filenames:
+                if name.startswith("test_") and name.endswith(".py"):
+                    by_path.add(f"{rel_dir}/{name}")
+                    names.append(name)
+                    discovered.add(f"{prefix}.{name[:-3]}")
     owned = {selector for name in patterns for selector in suites.get(name, [])}
     errors = [f"Unowned test module: {selector}" for selector in sorted(discovered - owned)]
     for name, selectors in sorted(suites.items()):
@@ -27,7 +43,17 @@ def selection_errors(root: Path, patterns: dict[str, tuple[str, ...]], suites: d
                 errors.append(f"Stale selector in {name}: {selector}")
     for name, globs in sorted(patterns.items()):
         for pattern in globs:
-            if not any(path.is_file() for path in root.glob(pattern)):
+            if "**" in pattern:
+                matched = any(path.is_file() for path in root.glob(pattern))
+            elif not any(ch in pattern for ch in "*?["):
+                matched = pattern in by_path or (root / pattern).is_file()
+            else:
+                parent, _, leaf = pattern.rpartition("/")
+                if pattern.startswith("tests/") and not any(ch in parent for ch in "*?["):
+                    matched = any(fnmatchcase(fname, leaf) for fname in by_dir.get(parent, ()))
+                else:
+                    matched = any(path.is_file() for path in root.glob(pattern))
+            if not matched:
                 errors.append(f"Empty pattern in {name}: {pattern}")
     return errors
 

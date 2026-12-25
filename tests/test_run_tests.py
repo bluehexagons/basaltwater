@@ -41,6 +41,27 @@ class TestDevelopmentChecks(unittest.TestCase):
                 self.assertEqual(check_development.compile_sources(root), 1)
                 self.assertIn("maintained.py", output.getvalue())
 
+    def test_compile_skips_fresh_bytecode_outside_grace_window_and_recompiles_changes(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            target = root / "mod.py"
+            target.write_text("value = 1\n")
+            old_time = target.stat().st_mtime - 60
+            os.utime(target, (old_time, old_time))
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(check_development.compile_sources(root), 0)
+            with patch.object(check_development, "_compile_paths", side_effect=AssertionError("should skip")) as run_compile:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(check_development.compile_sources(root), 0)
+                run_compile.assert_not_called()
+            with patch.object(check_development, "_compile_paths", return_value=None) as run_compile:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(check_development.compile_sources(root, force=True), 0)
+                run_compile.assert_called_once_with([str(target)])
+            target.write_text("invalid syntax !\n")
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(check_development.compile_sources(root), 1)
+
     @unittest.skipIf(os.name == "nt", "Symlink privileges vary on Windows")
     def test_compile_does_not_follow_external_source_links(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

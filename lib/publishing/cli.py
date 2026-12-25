@@ -3,23 +3,60 @@
 from __future__ import annotations
 
 import argparse
-import http.client
 import os
 import subprocess
 import sys
 import time
+from typing import TYPE_CHECKING
 
-from lib.atomic_io import read_json_file
-from lib.publishing.workflow import PROVIDERS, Publishing
-from lib.publishing.archive import complete_archive, transfer_archive
-from lib.publishing.artifacts import complete_record
-from lib.publishing.auth import PublishingAuth, credential_paths, environment, executable
-from lib.publishing.build_recipe import BuildRecipeFailure
-from lib.publishing.github import ReleaseImportError
-from lib.publishing.store import file_lock, private_directory
-from lib.publishing.worker import work
-from lib.tool_results import failure, from_report, success, write_result
-from lib.validators import validate_steam_account_name
+from lib.lazy_imports import lazy_names
+
+if TYPE_CHECKING:
+    import http.client
+    from lib.atomic_io import read_json_file
+    from lib.publishing.workflow import Publishing
+    from lib.publishing.archive import complete_archive, transfer_archive
+    from lib.publishing.artifacts import complete_record
+    from lib.publishing.auth import PublishingAuth, credential_paths, environment, executable
+    from lib.publishing.build_recipe import BuildRecipeFailure
+    from lib.publishing.github import ReleaseImportError
+    from lib.publishing.store import file_lock, private_directory
+    from lib.publishing.worker import work
+    from lib.tool_results import failure, from_report, success, write_result
+    from lib.validators import validate_steam_account_name
+
+PROVIDERS = ("butler", "steamcmd")
+
+_LAZY_IMPORTS: dict[str, tuple[str, str | None]] = {
+    "http": ("http.client", None),
+    "read_json_file": ("lib.atomic_io", "read_json_file"),
+    "Publishing": ("lib.publishing.workflow", "Publishing"),
+    "complete_archive": ("lib.publishing.archive", "complete_archive"),
+    "transfer_archive": ("lib.publishing.archive", "transfer_archive"),
+    "complete_record": ("lib.publishing.artifacts", "complete_record"),
+    "PublishingAuth": ("lib.publishing.auth", "PublishingAuth"),
+    "credential_paths": ("lib.publishing.auth", "credential_paths"),
+    "environment": ("lib.publishing.auth", "environment"),
+    "executable": ("lib.publishing.auth", "executable"),
+    "BuildRecipeFailure": ("lib.publishing.build_recipe", "BuildRecipeFailure"),
+    "ReleaseImportError": ("lib.publishing.github", "ReleaseImportError"),
+    "file_lock": ("lib.publishing.store", "file_lock"),
+    "private_directory": ("lib.publishing.store", "private_directory"),
+    "work": ("lib.publishing.worker", "work"),
+    "failure": ("lib.tool_results", "failure"),
+    "from_report": ("lib.tool_results", "from_report"),
+    "success": ("lib.tool_results", "success"),
+    "write_result": ("lib.tool_results", "write_result"),
+    "validate_steam_account_name": ("lib.validators", "validate_steam_account_name"),
+}
+__getattr__, _lazy = lazy_names(globals(), _LAZY_IMPORTS)
+
+
+def _ensure_imports(*names: str) -> None:
+    ns = globals()
+    for name in names:
+        if name not in ns:
+            _lazy(name)
 
 
 def add_publishing_subparser(subparsers: argparse._SubParsersAction) -> None:
@@ -152,6 +189,8 @@ def _run_view(run: dict) -> dict:
 
 
 def run_publishing_command(args: argparse.Namespace) -> int:
+    _ensure_imports(*_LAZY_IMPORTS)
+    http_exception = _lazy("http").HTTPException
     name = args.publish_command
     admitted = None
     preparation = None
@@ -315,7 +354,7 @@ def run_publishing_command(args: argparse.Namespace) -> int:
         if name not in {"build", "build-local"}:
             raise
         return write_result(failure("build_cancelled", "The build was interrupted.", stage="build", effect="unknown"))
-    except (OSError, RuntimeError, ValueError, TypeError, subprocess.SubprocessError, http.client.HTTPException) as exc:
+    except (OSError, RuntimeError, ValueError, TypeError, subprocess.SubprocessError, http_exception) as exc:
         # Never print provider exceptions, credentials, or imported text here.
         issue = "invalid_input" if isinstance(exc, (ValueError, TypeError)) and stage == "validate" else "publishing_failed"
         fields = {}

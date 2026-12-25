@@ -4,7 +4,9 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -366,9 +368,9 @@ def _smoke_installed_wheel(
     wheel: Path, work_dir: Path,
 ) -> None:
     venv_dir = work_dir / "venv"
-    venv.EnvBuilder(with_pip=True, clear=True).create(venv_dir)
+    use_host_pip = importlib.util.find_spec("pip") is not None
+    venv.EnvBuilder(with_pip=not use_host_pip, clear=True).create(venv_dir)
     python = _venv_command(venv_dir, "python")
-    pip = _venv_command(venv_dir, "pip")
     environment = os.environ.copy()
     environment.pop("PYTHONPATH", None)
     environment.pop("PYTHONHOME", None)
@@ -378,85 +380,97 @@ def _smoke_installed_wheel(
         environment.pop("BASALTWATER_WORKSPACE", None)
         environment["HOME"] = str(work_dir / "home")
         (work_dir / "home").mkdir(mode=0o700)
-    _run_quietly(
-        [str(pip), "install", "--no-deps", str(wheel)],
-        cwd=work_dir,
-        env=environment,
-    )
+    if use_host_pip:
+        install_cmd = [
+            sys.executable, "-m", "pip", "--python", str(python),
+            "install", "--no-deps", "--no-compile", str(wheel),
+        ]
+    else:
+        install_cmd = [str(_venv_command(venv_dir, "pip")), "install", "--no-deps", "--no-compile", str(wheel)]
+    _run_quietly(install_cmd, cwd=work_dir, env=environment)
     for retired in ("infra-tools", "infra_tools", "basaltwater", "webhook_manager"):
         if _venv_command(venv_dir, retired).exists():
             raise RuntimeError(f"Wheel installed an unexpected launcher: {retired}")
-    subprocess.run(
-        [
-            str(python),
-            "-I",
-            "-c",
-            (
-                "import common, deploy, desktop, game, basaltwater, lib, plugins, "
-                "remote_setup, security, smb, sync, web; "
-                "import sync.service_tools.scrub_par2; "
-                "import sync.service_tools.storage_ops; "
-                "import lib.builds.webhook_service, lib.webhook_builds, lib.builds.coordinator"
-                "; import lib.builds.commands, lib.nginx_validation, web.webhook_build_steps"
-                "; from desktop.pointer_gestures import validate as validate_gesture, plan_summary"
-                "; gesture = dict(action='input', kind='touch', observation_id='0'*32, geometry=[640,480], "
-                "frames=[dict(at_ms=0,contacts=[dict(id=0,x=100,y=100),dict(id=1,x=200,y=100)]),dict(at_ms=20,contacts=[])])"
-                "; validate_gesture(gesture); assert plan_summary(gesture)['frames'] == 2"
-                "; import common.service_tools.admin_job"
-                "; import common.service_tools.web_panel_admin"
-                "; import common.service_tools.web_panel_agent_tools"
-                "; import common.service_tools.web_panel_ca_ui"
-                "; import common.service_tools.web_panel_proxmox_views"
-                "; import common.service_tools.web_panel_refresh"
-                "; from lib.agent.models import _TEMPLATE, validate_model_policy"
-                "; from lib.atomic_io import read_json_file"
-                "; validate_model_policy(read_json_file(str(_TEMPLATE)))"
-            ),
-        ],
-        check=True,
-        cwd=work_dir,
-        env=environment,
-    )
-    subprocess.run(
-        [str(_venv_command(venv_dir, "basaltw")), "--help"],
-        check=True,
-        cwd=work_dir,
-        env=environment,
-        stdout=subprocess.DEVNULL,
-    )
-    installed_version = subprocess.run(
-        [
-            str(python),
-            "-I",
-            "-c",
-            "from importlib.metadata import version; print(version('basaltwater'))",
-        ],
-        check=True,
-        cwd=work_dir,
-        env=environment,
-        capture_output=True,
-        text=True,
-    ).stdout.strip()
-    version_result = subprocess.run(
-        [str(_venv_command(venv_dir, "basaltw")), "--version"],
-        check=True,
-        cwd=work_dir,
-        env=environment,
-        capture_output=True,
-        text=True,
-    )
-    if version_result.stdout.strip() != f"basaltw {installed_version}":
-        raise RuntimeError("Installed basaltw launcher returned the wrong version")
+    launcher = _venv_command(venv_dir, "basaltw")
+
+    def _smoke_core_imports_and_launcher() -> None:
+        subprocess.run(
+            [
+                str(python),
+                "-I",
+                "-c",
+                (
+                    "import common, deploy, desktop, game, basaltwater, lib, plugins, "
+                    "remote_setup, security, smb, sync, web; "
+                    "import sync.service_tools.scrub_par2; "
+                    "import sync.service_tools.storage_ops; "
+                    "import lib.builds.webhook_service, lib.webhook_builds, lib.builds.coordinator"
+                    "; import lib.builds.commands, lib.nginx_validation, web.webhook_build_steps"
+                    "; from desktop.pointer_gestures import validate as validate_gesture, plan_summary"
+                    "; gesture = dict(action='input', kind='touch', observation_id='0'*32, geometry=[640,480], "
+                    "frames=[dict(at_ms=0,contacts=[dict(id=0,x=100,y=100),dict(id=1,x=200,y=100)]),dict(at_ms=20,contacts=[])])"
+                    "; validate_gesture(gesture); assert plan_summary(gesture)['frames'] == 2"
+                    "; import common.service_tools.admin_job"
+                    "; import common.service_tools.web_panel_admin"
+                    "; import common.service_tools.web_panel_agent_tools"
+                    "; import common.service_tools.web_panel_ca_ui"
+                    "; import common.service_tools.web_panel_proxmox_views"
+                    "; import common.service_tools.web_panel_refresh"
+                    "; from lib.agent.models import _TEMPLATE, validate_model_policy"
+                    "; from lib.atomic_io import read_json_file"
+                    "; validate_model_policy(read_json_file(str(_TEMPLATE)))"
+                ),
+            ],
+            check=True,
+            cwd=work_dir,
+            env=environment,
+        )
+        subprocess.run(
+            [str(launcher), "--help"],
+            check=True,
+            cwd=work_dir,
+            env=environment,
+            stdout=subprocess.DEVNULL,
+        )
+        installed_version = subprocess.run(
+            [
+                str(python),
+                "-I",
+                "-c",
+                "from importlib.metadata import version; print(version('basaltwater'))",
+            ],
+            check=True,
+            cwd=work_dir,
+            env=environment,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        version_result = subprocess.run(
+            [str(launcher), "--version"],
+            check=True,
+            cwd=work_dir,
+            env=environment,
+            capture_output=True,
+            text=True,
+        )
+        if version_result.stdout.strip() != f"basaltw {installed_version}":
+            raise RuntimeError("Installed basaltw launcher returned the wrong version")
+        entrypoint = subprocess.run(
+            [str(python), "-I", "-c",
+             "import runpy; runpy.run_module('common.service_tools.build_webhooks', run_name='__main__')"],
+            cwd=work_dir, env=environment, capture_output=True, text=True,
+        )
+        if entrypoint.returncode != 1 or "Use the managed webhook services" not in entrypoint.stderr:
+            raise RuntimeError("Managed webhook entrypoint did not enforce its service arguments")
+
+    tasks: list[object] = [_smoke_core_imports_and_launcher]
     if sys.platform == "linux":
-        _smoke_manifest_cli(_venv_command(venv_dir, "basaltw"), work_dir, environment)
-        _smoke_desktop_cli(_venv_command(venv_dir, "basaltw"), work_dir, environment)
-    entrypoint = subprocess.run(
-        [str(python), "-I", "-c",
-         "import runpy; runpy.run_module('common.service_tools.build_webhooks', run_name='__main__')"],
-        cwd=work_dir, env=environment, capture_output=True, text=True,
-    )
-    if entrypoint.returncode != 1 or "Use the managed webhook services" not in entrypoint.stderr:
-        raise RuntimeError("Managed webhook entrypoint did not enforce its service arguments")
+        tasks.append(lambda: _smoke_manifest_cli(launcher, work_dir, environment))
+        tasks.append(lambda: _smoke_desktop_cli(launcher, work_dir, environment))
+    with ThreadPoolExecutor(max_workers=len(tasks)) as pool:
+        futures = [pool.submit(fn) for fn in tasks]
+        for future in futures:
+            future.result()
 
 
 

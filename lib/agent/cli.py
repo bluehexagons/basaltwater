@@ -18,58 +18,129 @@ import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Iterator, Optional
+from typing import TYPE_CHECKING, Iterator, Optional
 
-from lib import user_paths
-from lib.antigravity import DISABLE_AUTO_UPDATE
-from lib.antigravity_auth_sources import (
-    describe_antigravity_auth_source,
-    inspect_antigravity_auth_sources,
-)
-from lib.atomic_io import parse_json, write_json_atomic
-from lib.browser_registration import browser_registrations
-from lib.claude_auth_sources import describe_claude_auth_source, inspect_claude_auth_sources
-from lib.agent.containers import inspect_container_storage
-from lib.agent.probe import AGENT_SYSTEM_PATH as _UPDATE_SYSTEM_PATH
-from lib.agent.probe import run_check as _run_check, tool_path as _tool_path, tool_version as _tool_version
-from lib.agent.skill_bundles import browser_workflow_skills as _browser_workflow_skills
-from lib.agent.resources import inspect_service_memory, inspect_workload_limits, sanitize_t3_resources
-from lib.disk_utils import filesystem_usage_percent
-from lib.maintenance_defaults import DEFAULT_SETUP_TMPDIR
-from lib.vendor_installer import POLICIES, download_installer
-from lib.agent.maintenance import (
-    DEFAULT_HOLD_HOURS,
-    MAX_HOLD_HOURS,
-    inspect_agent_maintenance,
-)
-from lib.agent.auth import AGENT_AUTH_STATUS_TOOLS, AGENT_AUTH_TOOLS
-from lib.agent.storage_inventory import inspect_host_storage as _agent_storage_inventory
-from lib.agent.storage import (
-    cleanup_codex_standalone_releases,
-    codex_package_for_executable,
-    codex_update_supported,
-    prune_codex_update_backups,
-)
-from lib.agent.credentials import (
-    codex_auth_is_healthy,
-    codex_auth_warning,
-    inspect_codex_auth_file,
-    inspect_opencode_auth_file,
-    inspect_opencode_database,
-    opencode_auth_summary,
-)
-from lib.ssh_utils import build_ssh_command, shell_join, ssh_batch_mode
-from lib.systemd_timers import format_timer_next_trigger
-from lib.t3code_connect import T3_CONNECT_PROBE_SECONDS
-from lib.t3code_readiness import T3_STARTUP_WAIT_SECONDS as _T3_STARTUP_WAIT_SECONDS
-from lib.t3code_readiness import inspect_t3code, repair_t3code, t3_readiness_expected as _t3_readiness_expected
-from lib.t3code_state import T3_USER_UNIT_RELATIVE
+from lib.cli_parser import LazySubParsersAction
+from lib.lazy_imports import lazy_names
 from lib.tool_results import add_json_option, exception_issue, exit_status, failure, from_report, success, write_result
 from lib.types import BYTES_PER_GB, BYTES_PER_MB, JSONDict, StrList
-from lib.validation import validate_filesystem_path, validate_package_name
-from lib.validators import validate_host, validate_username
-from lib.remote_utils import CommandTimeoutError, run as run_command
-from lib.node_toolchain import SUPPORTED_NODE_RANGE, is_supported_node
+
+if TYPE_CHECKING:
+    from lib import user_paths
+    from lib.antigravity import DISABLE_AUTO_UPDATE
+    from lib.antigravity_auth_sources import (
+        describe_antigravity_auth_source,
+        inspect_antigravity_auth_sources,
+    )
+    from lib.atomic_io import parse_json, write_json_atomic
+    from lib.browser_registration import browser_registrations
+    from lib.claude_auth_sources import describe_claude_auth_source, inspect_claude_auth_sources
+    from lib.agent.containers import inspect_container_storage
+    from lib.agent.probe import AGENT_SYSTEM_PATH as _UPDATE_SYSTEM_PATH
+    from lib.agent.probe import run_check as _run_check, tool_path as _tool_path, tool_version as _tool_version
+    from lib.agent.skill_bundles import browser_workflow_skills as _browser_workflow_skills
+    from lib.agent.resources import inspect_service_memory, inspect_workload_limits, sanitize_t3_resources
+    from lib.disk_utils import filesystem_usage_percent
+    from lib.maintenance_defaults import DEFAULT_SETUP_TMPDIR
+    from lib.vendor_installer import POLICIES, download_installer
+    from lib.agent.maintenance import (
+        DEFAULT_HOLD_HOURS,
+        MAX_HOLD_HOURS,
+        inspect_agent_maintenance,
+    )
+    from lib.agent.auth import AGENT_AUTH_STATUS_TOOLS, AGENT_AUTH_TOOLS
+    from lib.agent.storage_inventory import inspect_host_storage as _agent_storage_inventory
+    from lib.agent.storage import (
+        cleanup_codex_standalone_releases,
+        codex_package_for_executable,
+        codex_update_supported,
+        prune_codex_update_backups,
+    )
+    from lib.agent.credentials import (
+        codex_auth_is_healthy,
+        codex_auth_warning,
+        inspect_codex_auth_file,
+        inspect_opencode_auth_file,
+        inspect_opencode_database,
+        opencode_auth_summary,
+    )
+    from lib.ssh_utils import build_ssh_command, shell_join, ssh_batch_mode
+    from lib.systemd_timers import format_timer_next_trigger
+    from lib.t3code_connect import T3_CONNECT_PROBE_SECONDS
+    from lib.t3code_readiness import T3_STARTUP_WAIT_SECONDS as _T3_STARTUP_WAIT_SECONDS
+    from lib.t3code_readiness import inspect_t3code, repair_t3code, t3_readiness_expected as _t3_readiness_expected
+    from lib.t3code_state import T3_USER_UNIT_RELATIVE
+    from lib.validation import validate_filesystem_path, validate_package_name
+    from lib.validators import validate_host, validate_username
+    from lib.remote_utils import CommandTimeoutError, run as run_command
+    from lib.node_toolchain import SUPPORTED_NODE_RANGE, is_supported_node
+
+_LAZY_IMPORTS: dict[str, tuple[str, str | None]] = {
+    "user_paths": ("lib.user_paths", None),
+    "DISABLE_AUTO_UPDATE": ("lib.antigravity", "DISABLE_AUTO_UPDATE"),
+    "describe_antigravity_auth_source": ("lib.antigravity_auth_sources", "describe_antigravity_auth_source"),
+    "inspect_antigravity_auth_sources": ("lib.antigravity_auth_sources", "inspect_antigravity_auth_sources"),
+    "parse_json": ("lib.atomic_io", "parse_json"),
+    "write_json_atomic": ("lib.atomic_io", "write_json_atomic"),
+    "browser_registrations": ("lib.browser_registration", "browser_registrations"),
+    "describe_claude_auth_source": ("lib.claude_auth_sources", "describe_claude_auth_source"),
+    "inspect_claude_auth_sources": ("lib.claude_auth_sources", "inspect_claude_auth_sources"),
+    "inspect_container_storage": ("lib.agent.containers", "inspect_container_storage"),
+    "_UPDATE_SYSTEM_PATH": ("lib.agent.probe", "AGENT_SYSTEM_PATH"),
+    "_run_check": ("lib.agent.probe", "run_check"),
+    "_tool_path": ("lib.agent.probe", "tool_path"),
+    "_tool_version": ("lib.agent.probe", "tool_version"),
+    "_browser_workflow_skills": ("lib.agent.skill_bundles", "browser_workflow_skills"),
+    "inspect_service_memory": ("lib.agent.resources", "inspect_service_memory"),
+    "inspect_workload_limits": ("lib.agent.resources", "inspect_workload_limits"),
+    "sanitize_t3_resources": ("lib.agent.resources", "sanitize_t3_resources"),
+    "filesystem_usage_percent": ("lib.disk_utils", "filesystem_usage_percent"),
+    "DEFAULT_SETUP_TMPDIR": ("lib.maintenance_defaults", "DEFAULT_SETUP_TMPDIR"),
+    "POLICIES": ("lib.vendor_installer", "POLICIES"),
+    "download_installer": ("lib.vendor_installer", "download_installer"),
+    "DEFAULT_HOLD_HOURS": ("lib.agent.maintenance", "DEFAULT_HOLD_HOURS"),
+    "MAX_HOLD_HOURS": ("lib.agent.maintenance", "MAX_HOLD_HOURS"),
+    "inspect_agent_maintenance": ("lib.agent.maintenance", "inspect_agent_maintenance"),
+    "AGENT_AUTH_STATUS_TOOLS": ("lib.agent.auth", "AGENT_AUTH_STATUS_TOOLS"),
+    "AGENT_AUTH_TOOLS": ("lib.agent.auth", "AGENT_AUTH_TOOLS"),
+    "_agent_storage_inventory": ("lib.agent.storage_inventory", "inspect_host_storage"),
+    "cleanup_codex_standalone_releases": ("lib.agent.storage", "cleanup_codex_standalone_releases"),
+    "codex_package_for_executable": ("lib.agent.storage", "codex_package_for_executable"),
+    "codex_update_supported": ("lib.agent.storage", "codex_update_supported"),
+    "prune_codex_update_backups": ("lib.agent.storage", "prune_codex_update_backups"),
+    "codex_auth_is_healthy": ("lib.agent.credentials", "codex_auth_is_healthy"),
+    "codex_auth_warning": ("lib.agent.credentials", "codex_auth_warning"),
+    "inspect_codex_auth_file": ("lib.agent.credentials", "inspect_codex_auth_file"),
+    "inspect_opencode_auth_file": ("lib.agent.credentials", "inspect_opencode_auth_file"),
+    "inspect_opencode_database": ("lib.agent.credentials", "inspect_opencode_database"),
+    "opencode_auth_summary": ("lib.agent.credentials", "opencode_auth_summary"),
+    "build_ssh_command": ("lib.ssh_utils", "build_ssh_command"),
+    "shell_join": ("lib.ssh_utils", "shell_join"),
+    "ssh_batch_mode": ("lib.ssh_utils", "ssh_batch_mode"),
+    "format_timer_next_trigger": ("lib.systemd_timers", "format_timer_next_trigger"),
+    "T3_CONNECT_PROBE_SECONDS": ("lib.t3code_connect", "T3_CONNECT_PROBE_SECONDS"),
+    "_T3_STARTUP_WAIT_SECONDS": ("lib.t3code_readiness", "T3_STARTUP_WAIT_SECONDS"),
+    "inspect_t3code": ("lib.t3code_readiness", "inspect_t3code"),
+    "repair_t3code": ("lib.t3code_readiness", "repair_t3code"),
+    "_t3_readiness_expected": ("lib.t3code_readiness", "t3_readiness_expected"),
+    "T3_USER_UNIT_RELATIVE": ("lib.t3code_state", "T3_USER_UNIT_RELATIVE"),
+    "validate_filesystem_path": ("lib.validation", "validate_filesystem_path"),
+    "validate_package_name": ("lib.validation", "validate_package_name"),
+    "validate_host": ("lib.validators", "validate_host"),
+    "validate_username": ("lib.validators", "validate_username"),
+    "CommandTimeoutError": ("lib.remote_utils", "CommandTimeoutError"),
+    "run_command": ("lib.remote_utils", "run"),
+    "SUPPORTED_NODE_RANGE": ("lib.node_toolchain", "SUPPORTED_NODE_RANGE"),
+    "is_supported_node": ("lib.node_toolchain", "is_supported_node"),
+}
+__getattr__, _lazy = lazy_names(globals(), _LAZY_IMPORTS)
+
+
+def _ensure_imports(*names: str) -> None:
+    ns = globals()
+    for name in names:
+        if name not in ns:
+            _lazy(name)
 
 
 AGENT_DOCTOR_CAPABILITIES = ("browser", "development", "host", "t3code")
@@ -84,7 +155,6 @@ _AGENT_STATE_RELATIVE = os.path.join(
     "basaltwater",
     "agent-tools.json",
 )
-_CODEX_INSTALLER_URL = POLICIES["codex"][0]
 _UPDATE_TIMEOUT_SECONDS = 600
 _CLAUDE_RELEASE_NAME = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.]+)?")
 _BROWSER_MCP_WRAPPER = "/usr/local/bin/basaltwater-playwright-mcp"
@@ -165,70 +235,197 @@ _UPDATE_ENVIRONMENT_REDIRECTS = {
     "xdg_data_home",
     "xdg_state_home",
 }
+_LAZY_AGENT_SUBPARSERS: tuple[tuple[str, str, str, str], ...] = (
+    ("diagnostics", "Collect bounded, redacted local service evidence as JSON",
+     "lib.agent.diagnostics", "add_diagnostics_parser"),
+    ("privilege", "Request a privileged operation for browser approval",
+     "lib.privilege_client", "add_privilege_parser"),
+    ("secrets", "Find, save and use stored secrets, asking the owner where needed",
+     "lib.secret_client", "add_secrets_parser"),
+    ("software", "Request an approved software addition or synchronize a saved host",
+     "lib.agent.software", "add_software_parser"),
+    ("skills", "Update this account's installed Basaltwater skills",
+     "lib.agent.skill_refresh", "add_skills_parser"),
+    ("manifest", "Show tools, workspace conventions and declared deployment mappings",
+     "lib.agent.environment", "add_manifest_parser"),
+    ("context", "Concise host features and help routes for new agent threads (no Git required)",
+     "lib.agent.discovery", "add_context_parser"),
+    ("browser", "Check native T3 preview or manage a Playwright engine",
+     "lib.agent.browser", "add_browser_parser"),
+    ("test-instance", "Run a disposable loopback browser-test service",
+     "lib.browser_test_instance", "add_test_instance_parser"),
+    ("deployment-receipt", "Run and verify a project deployment",
+     "lib.deployment_receipt", "add_deployment_receipt_parser"),
+    ("visuals", "Check project rendering, compare PNG/PFM images or capture Git revisions",
+     "lib.agent.visuals", "add_visuals_parser"),
+    ("blender", "Check Blender rendering with private evidence",
+     "lib.agent.blender", "add_blender_parser"),
+    ("models", "Learn cost-aware subagent choices per project",
+     "lib.agent.models", "add_models_parser"),
+    ("inbox", "Durable messages and cooperative wake for local agents",
+     "lib.agent.inbox", "add_inbox_parser"),
+    ("maintenance-agent", "Configure the installed host maintenance supervisor",
+     "lib.maintenance_agent", "add_maintenance_agent_parser"),
+    ("tasks", "Manage persistent prompt tasks, goals and their worker",
+     "lib.agent.tasks_cli", "add_tasks_parser"),
+    ("memory", "Private project notes, todos and secret-file references",
+     "lib.agent.memory_cli", "add_memory_parser"),
+    ("containers", "Read-only local container storage and SDK headroom",
+     "lib.agent.containers", "add_containers_parser"),
+    ("graphics", "Opt-in native graphics context diagnostics",
+     "lib.agent.graphics", "add_graphics_parser"),
+    ("storage", "Inspect storage and preview or apply bounded cache/generated-output cleanup",
+     "lib.agent.storage_inventory", "add_storage_parser"),
+    ("reservations", "Advisory workstation resource reservations",
+     "lib.agent.reservations", "add_reservations_parser"),
+)
+
+
+def _subparser_loader(module_name: str, builder_name: str):
+    def _load(proxy) -> None:
+        getattr(importlib.import_module(module_name), builder_name)(proxy)
+    return _load
+
+
+def _add_agent_auth_parser(subparsers) -> None:
+    _ensure_imports("AGENT_AUTH_TOOLS", "AGENT_AUTH_STATUS_TOOLS")
+    auth = subparsers.add_parser(
+        "auth",
+        help="Rotate or inspect credentials on an agent VM",
+    )
+    auth_commands = auth.add_subparsers(
+        dest="agent_auth_command",
+        help="Credential operations",
+    )
+    auth_set = auth_commands.add_parser(
+        "set",
+        help="Atomically replace one target credential",
+    )
+    auth_set.add_argument("agent_auth_host", metavar="HOST")
+    auth_set.add_argument("agent_auth_username", metavar="USER")
+    auth_set.add_argument(
+        "--tool",
+        dest="agent_auth_tool",
+        required=True,
+        choices=AGENT_AUTH_TOOLS,
+        help="Credential to replace",
+    )
+    auth_source = auth_set.add_mutually_exclusive_group()
+    auth_source.add_argument(
+        "--file",
+        dest="agent_auth_file",
+        metavar="PATH",
+        help="Controller-local credential file",
+    )
+    auth_source.add_argument(
+        "--active",
+        dest="agent_auth_active",
+        action="store_true",
+        help="Use active controller GitHub credentials (only --tool gh)",
+    )
+    auth_source.add_argument(
+        "--interactive",
+        dest="agent_auth_interactive",
+        action="store_true",
+        help="Choose the source interactively",
+    )
+    auth_set.add_argument(
+        "--git-host",
+        default="github.com",
+        metavar="HOST",
+        help="GitHub host for gh credentials (default: github.com)",
+    )
+    auth_set.add_argument("-k", "--key", dest="ssh_key", help="SSH private key path")
+
+    auth_status = auth_commands.add_parser(
+        "status",
+        help="Show non-secret credential and authentication status",
+    )
+    auth_status.add_argument("agent_auth_host", metavar="HOST")
+    auth_status.add_argument("agent_auth_username", metavar="USER")
+    auth_status.add_argument(
+        "--tool",
+        dest="agent_auth_tools",
+        action="append",
+        choices=AGENT_AUTH_STATUS_TOOLS,
+        help="Tool to inspect; repeat as needed",
+    )
+    auth_status.add_argument(
+        "--git-host",
+        default="github.com",
+        metavar="HOST",
+        help="GitHub host to check with gh (default: github.com)",
+    )
+    auth_status.add_argument("--json", action="store_true", help="Output JSON")
+    auth_status.add_argument("-k", "--key", dest="ssh_key", help="SSH private key path")
+
+    from lib.agent.login import add_login_parser
+
+    add_login_parser(auth_commands)
+
+
+def _add_agent_maintenance_parser(subparsers) -> None:
+    _ensure_imports("DEFAULT_HOLD_HOURS", "MAX_HOLD_HOURS")
+    maintenance = subparsers.add_parser(
+        "maintenance",
+        help="Hold or release disruptive host maintenance during agent work",
+    )
+    maintenance_commands = maintenance.add_subparsers(
+        dest="agent_maintenance_command",
+        help="Maintenance hold operations",
+    )
+    for action in ("hold", "status", "release"):
+        action_parser = maintenance_commands.add_parser(
+            action,
+            help={
+                "hold": "Create or renew a bounded automatic-restart hold",
+                "status": "Show the current automatic-restart hold",
+                "release": "Release the automatic-restart hold",
+            }[action],
+        )
+        action_parser.add_argument(
+            "agent_maintenance_host",
+            nargs="?",
+            metavar="HOST",
+            help="Remote agent VM; omit HOST and USER for a local operation",
+        )
+        action_parser.add_argument(
+            "agent_maintenance_username",
+            nargs="?",
+            metavar="USER",
+            help="Remote agent VM user",
+        )
+        if action == "hold":
+            action_parser.add_argument(
+                "--hours",
+                type=int,
+                default=DEFAULT_HOLD_HOURS,
+                metavar="N",
+                help=(
+                    f"Hold duration from 1 to {MAX_HOLD_HOURS} hours "
+                    f"(default: {DEFAULT_HOLD_HOURS})"
+                ),
+            )
+        action_parser.add_argument("--json", action="store_true")
+        action_parser.add_argument(
+            "-k",
+            "--key",
+            dest="ssh_key",
+            help="SSH private key path",
+        )
+
+
 def add_agent_subparser(subparsers: argparse._SubParsersAction) -> None:
     """Add local agent-tool management commands."""
     parser = subparsers.add_parser(
         "agent",
         help="Inspect local agentic coding tools",
     )
-    commands = parser.add_subparsers(dest="agent_command", help="Agent commands")
-    from lib.agent.diagnostics import add_diagnostics_parser
-
-    add_diagnostics_parser(commands)
-    from lib.privilege_client import add_privilege_parser
-
-    add_privilege_parser(commands)
-    from lib.secret_client import add_secrets_parser
-
-    add_secrets_parser(commands)
-    from lib.agent.software import add_software_parser
-    add_software_parser(commands)
-    from lib.agent.skill_refresh import add_skills_parser
-
-    add_skills_parser(commands)
-    from lib.agent.environment import add_manifest_parser
-
-    add_manifest_parser(commands)
-    from lib.agent.discovery import add_context_parser
-
-    add_context_parser(commands)
-    from lib.agent.browser import add_browser_parser
-
-    add_browser_parser(commands)
-    from lib.browser_test_instance import add_test_instance_parser
-    from lib.deployment_receipt import add_deployment_receipt_parser
-
-    add_test_instance_parser(commands)
-    add_deployment_receipt_parser(commands)
-    from lib.agent.visuals import add_visuals_parser
-
-    add_visuals_parser(commands)
-    from lib.agent.blender import add_blender_parser
-
-    add_blender_parser(commands)
-    from lib.agent.models import add_models_parser
-
-    add_models_parser(commands)
-    from lib.agent.inbox import add_inbox_parser
-    from lib.maintenance_agent import add_maintenance_agent_parser
-
-    add_inbox_parser(commands)
-    add_maintenance_agent_parser(commands)
-    from lib.agent.tasks_cli import add_tasks_parser
-
-    add_tasks_parser(commands)
-    from lib.agent.memory_cli import add_memory_parser
-
-    add_memory_parser(commands)
-    from lib.agent.containers import add_containers_parser
-    from lib.agent.graphics import add_graphics_parser
-    from lib.agent.storage_inventory import add_storage_parser
-    from lib.agent.reservations import add_reservations_parser
-
-    add_containers_parser(commands)
-    add_graphics_parser(commands)
-    add_storage_parser(commands)
-    add_reservations_parser(commands)
+    commands = parser.add_subparsers(
+        dest="agent_command", help="Agent commands", action=LazySubParsersAction,
+    )
+    for name, help_text, module_name, builder_name in _LAZY_AGENT_SUBPARSERS:
+        commands.add_parser(name, help=help_text, _loader=_subparser_loader(module_name, builder_name))
     resources = commands.add_parser("resources", help="Read-only affinity, cgroup limits and pressure on Linux")
     add_json_option(resources, default=True)
     doctor = commands.add_parser(
@@ -347,79 +544,11 @@ def add_agent_subparser(subparsers: argparse._SubParsersAction) -> None:
         ),
     )
     update.add_argument("-k", "--key", dest="ssh_key", help="SSH private key path")
-    auth = commands.add_parser(
+    commands.add_parser(
         "auth",
         help="Rotate or inspect credentials on an agent VM",
+        _loader=_add_agent_auth_parser,
     )
-    auth_commands = auth.add_subparsers(
-        dest="agent_auth_command",
-        help="Credential operations",
-    )
-    auth_set = auth_commands.add_parser(
-        "set",
-        help="Atomically replace one target credential",
-    )
-    auth_set.add_argument("agent_auth_host", metavar="HOST")
-    auth_set.add_argument("agent_auth_username", metavar="USER")
-    auth_set.add_argument(
-        "--tool",
-        dest="agent_auth_tool",
-        required=True,
-        choices=AGENT_AUTH_TOOLS,
-        help="Credential to replace",
-    )
-    auth_source = auth_set.add_mutually_exclusive_group()
-    auth_source.add_argument(
-        "--file",
-        dest="agent_auth_file",
-        metavar="PATH",
-        help="Controller-local credential file",
-    )
-    auth_source.add_argument(
-        "--active",
-        dest="agent_auth_active",
-        action="store_true",
-        help="Use active controller GitHub credentials (only --tool gh)",
-    )
-    auth_source.add_argument(
-        "--interactive",
-        dest="agent_auth_interactive",
-        action="store_true",
-        help="Choose the source interactively",
-    )
-    auth_set.add_argument(
-        "--git-host",
-        default="github.com",
-        metavar="HOST",
-        help="GitHub host for gh credentials (default: github.com)",
-    )
-    auth_set.add_argument("-k", "--key", dest="ssh_key", help="SSH private key path")
-
-    auth_status = auth_commands.add_parser(
-        "status",
-        help="Show non-secret credential and authentication status",
-    )
-    auth_status.add_argument("agent_auth_host", metavar="HOST")
-    auth_status.add_argument("agent_auth_username", metavar="USER")
-    auth_status.add_argument(
-        "--tool",
-        dest="agent_auth_tools",
-        action="append",
-        choices=AGENT_AUTH_STATUS_TOOLS,
-        help="Tool to inspect; repeat as needed",
-    )
-    auth_status.add_argument(
-        "--git-host",
-        default="github.com",
-        metavar="HOST",
-        help="GitHub host to check with gh (default: github.com)",
-    )
-    auth_status.add_argument("--json", action="store_true", help="Output JSON")
-    auth_status.add_argument("-k", "--key", dest="ssh_key", help="SSH private key path")
-
-    from lib.agent.login import add_login_parser
-
-    add_login_parser(auth_commands)
     web = commands.add_parser(
         "web",
         help="Pair with a remote agent web interface",
@@ -482,53 +611,11 @@ def add_agent_subparser(subparsers: argparse._SubParsersAction) -> None:
     workspace_remove.add_argument("--root", dest="workspace_root", metavar="PATH")
     workspace_remove.add_argument("--dry-run", action="store_true")
     workspace_remove.add_argument("--json", action="store_true")
-    maintenance = commands.add_parser(
+    commands.add_parser(
         "maintenance",
         help="Hold or release disruptive host maintenance during agent work",
+        _loader=_add_agent_maintenance_parser,
     )
-    maintenance_commands = maintenance.add_subparsers(
-        dest="agent_maintenance_command",
-        help="Maintenance hold operations",
-    )
-    for action in ("hold", "status", "release"):
-        action_parser = maintenance_commands.add_parser(
-            action,
-            help={
-                "hold": "Create or renew a bounded automatic-restart hold",
-                "status": "Show the current automatic-restart hold",
-                "release": "Release the automatic-restart hold",
-            }[action],
-        )
-        action_parser.add_argument(
-            "agent_maintenance_host",
-            nargs="?",
-            metavar="HOST",
-            help="Remote agent VM; omit HOST and USER for a local operation",
-        )
-        action_parser.add_argument(
-            "agent_maintenance_username",
-            nargs="?",
-            metavar="USER",
-            help="Remote agent VM user",
-        )
-        if action == "hold":
-            action_parser.add_argument(
-                "--hours",
-                type=int,
-                default=DEFAULT_HOLD_HOURS,
-                metavar="N",
-                help=(
-                    f"Hold duration from 1 to {MAX_HOLD_HOURS} hours "
-                    f"(default: {DEFAULT_HOLD_HOURS})"
-                ),
-            )
-        action_parser.add_argument("--json", action="store_true")
-        action_parser.add_argument(
-            "-k",
-            "--key",
-            dest="ssh_key",
-            help="SSH private key path",
-        )
     support = commands.add_parser(
         "support-bundle",
         help="Collect a redacted local agent-host support snapshot",
@@ -549,6 +636,7 @@ def add_agent_subparser(subparsers: argparse._SubParsersAction) -> None:
 
 
 def _tool_smoke_test(path: str) -> bool:
+    _ensure_imports("DISABLE_AUTO_UPDATE")
     environment = (
         {**os.environ, DISABLE_AUTO_UPDATE: "true"}
         if os.path.basename(path) in {"agy", "antigravity"}
@@ -569,6 +657,7 @@ def _tool_smoke_test(path: str) -> bool:
 
 
 def _validate_update_tools(tools: StrList) -> None:
+    _ensure_imports("validate_package_name")
     for tool in dict.fromkeys(tools):
         validate_package_name(tool, name="agent tool")
         if tool not in AGENT_UPDATE_TOOLS:
@@ -576,6 +665,7 @@ def _validate_update_tools(tools: StrList) -> None:
 
 
 def _state_path(home: str) -> str:
+    _ensure_imports("validate_filesystem_path")
     path = os.path.join(home, _AGENT_STATE_RELATIVE)
     validate_filesystem_path(path, must_exist=False)
     return path
@@ -599,6 +689,7 @@ def _load_update_state(path: str) -> JSONDict:
 
 
 def _save_update_state(path: str, state: JSONDict) -> None:
+    _ensure_imports("write_json_atomic")
     parent = os.path.dirname(path)
     os.makedirs(parent, mode=0o700, exist_ok=True)
     os.chmod(parent, 0o700)
@@ -607,7 +698,7 @@ def _save_update_state(path: str, state: JSONDict) -> None:
 
 def _default_user_managed_update_tools(home: str) -> list[str]:
     """Return installed terminal agents owned by the current agent home."""
-
+    _ensure_imports("_tool_path", "codex_update_supported", "user_paths")
     return [
         tool
         for tool in DEFAULT_UPDATE_TOOLS
@@ -647,7 +738,7 @@ def _agent_update_environment(home: str, owner: pwd.struct_passwd) -> dict[str, 
     sockets, but remove path/home redirects and replace them with the target
     account's locations.
     """
-
+    _ensure_imports("DEFAULT_SETUP_TMPDIR", "_UPDATE_SYSTEM_PATH")
     environment = os.environ.copy()
     for key in list(environment):
         normalized = key.lower()
@@ -703,6 +794,7 @@ def agent_install_environment(home: str) -> dict[str, str]:
 
 
 def _backup_executable(tool: str, path: str, home: str) -> str:
+    _ensure_imports("codex_package_for_executable", "validate_filesystem_path")
     backup_dir = os.path.join(
         home,
         ".local",
@@ -845,6 +937,7 @@ def _release_claude_backup(record: JSONDict, backup_path: str, target: str) -> N
 
 def _reclaim_claude_launcher(path: str, home: str, version: Optional[str]) -> Optional[str]:
     """Hand a launcher an earlier rollback left on the backup back to the installer."""
+    _ensure_imports("_tool_version")
     launcher = os.path.join(home, ".local", "bin", "claude")
     backup = os.path.join(
         home, ".local", "state", "basaltwater", "agent-backups", "claude.previous",
@@ -876,11 +969,13 @@ def _reclaim_claude_launcher(path: str, home: str, version: Optional[str]) -> Op
 
 
 def _download_codex_installer(directory: str) -> tuple[str, str]:
+    _ensure_imports("download_installer")
     path, _state_path, record = download_installer("codex", directory)
     return path, record["observed_sha256"]
 
 
 def _invoke_agent_update(tool: str, path: str, home: str) -> JSONDict:
+    _ensure_imports("CommandTimeoutError", "POLICIES", "run_command")
     owner = _validate_update_identity(home)
     environment = _agent_update_environment(home, owner)
     installer_path: Optional[str] = None
@@ -890,7 +985,7 @@ def _invoke_agent_update(tool: str, path: str, home: str) -> JSONDict:
             os.path.dirname(_state_path(home)),
         )
         command = ["/bin/sh", installer_path]
-        method = _CODEX_INSTALLER_URL
+        method = POLICIES["codex"][0]
     elif tool == "claude":
         command = [path, "update"]
         method = "claude update"
@@ -938,7 +1033,8 @@ def _invoke_agent_update(tool: str, path: str, home: str) -> JSONDict:
 
 def _update_method(tool: str) -> str:
     if tool == "codex":
-        return _CODEX_INSTALLER_URL
+        _ensure_imports("POLICIES")
+        return POLICIES["codex"][0]
     return f"{tool} {'update' if tool == 'claude' else 'upgrade'}"
 
 
@@ -976,6 +1072,11 @@ def update_agent_tools(
     dry_run: bool = False,
 ) -> list[JSONDict]:
     """Update user-installed agents under one account-scoped transaction lock."""
+    _ensure_imports(
+        "POLICIES", "_tool_path", "_tool_version", "codex_package_for_executable",
+        "codex_update_supported", "prune_codex_update_backups", "user_paths",
+        "validate_filesystem_path", "validate_package_name", "write_json_atomic",
+    )
     _validate_update_tools(tools)
     user_home = os.path.abspath(home or os.path.expanduser("~"))
     validate_filesystem_path(user_home, must_exist=True)
@@ -1116,6 +1217,11 @@ def _update_agent_tools_locked(
 
 def inspect_agent_tools(tools: StrList, home: Optional[str] = None) -> list[JSONDict]:
     """Return non-secret installation and credential status for selected tools."""
+    _ensure_imports(
+        "_tool_path", "_tool_version", "codex_auth_is_healthy", "inspect_antigravity_auth_sources",
+        "inspect_claude_auth_sources", "inspect_codex_auth_file", "inspect_opencode_auth_file",
+        "inspect_opencode_database",
+    )
     user_home = home or os.path.expanduser("~")
     results: list[JSONDict] = []
     for tool in tools:
@@ -1160,10 +1266,12 @@ def inspect_agent_tools(tools: StrList, home: Optional[str] = None) -> list[JSON
 
 
 def _codex_browser_registration(home: str) -> bool | None:
+    _ensure_imports("browser_registrations")
     return browser_registrations("chromium", home, wrapper=_BROWSER_MCP_WRAPPER)["codex"]
 
 
 def _opencode_browser_registration(home: str) -> bool:
+    _ensure_imports("browser_registrations")
     return browser_registrations("chromium", home, wrapper=_BROWSER_MCP_WRAPPER)["opencode"] is True
 
 
@@ -1359,6 +1467,7 @@ def inspect_browser_automation(
     run_smoke: bool = True,
 ) -> JSONDict:
     """Verify local launchers, selected-agent registration, and browser startup."""
+    _ensure_imports("_browser_workflow_skills", "_tool_path", "browser_registrations")
     user_home = home or os.path.expanduser("~")
     launchers_installed = all(
         os.path.isfile(path) and os.access(path, os.X_OK)
@@ -1548,6 +1657,7 @@ def _systemd_properties(
     user: bool = False,
 ) -> dict[str, dict[str, str]]:
     """Share one timeout across the requested units and retain partial observations by Id."""
+    _ensure_imports("_run_check")
     command = ["systemctl"]
     if user:
         command.append("--user")
@@ -1569,6 +1679,7 @@ def _optional_systemd_integer(value: Optional[str]) -> Optional[int]:
 
 
 def _maintenance_status() -> JSONDict:
+    _ensure_imports("format_timer_next_trigger")
     units: JSONDict = {}
     warnings: list[str] = []
     errors: list[str] = []
@@ -1660,6 +1771,12 @@ def inspect_host_readiness(
     container_storage: bool = False,
 ) -> JSONDict:
     """Report resource headroom and recurring-maintenance health for an agent VM."""
+    _ensure_imports(
+        "T3_USER_UNIT_RELATIVE", "_agent_storage_inventory", "cleanup_codex_standalone_releases",
+        "filesystem_usage_percent", "inspect_agent_maintenance", "inspect_container_storage",
+        "inspect_service_memory", "inspect_workload_limits", "sanitize_t3_resources",
+        "validate_filesystem_path",
+    )
     user_home = os.path.abspath(home or os.path.expanduser("~"))
     warnings: list[str] = []
     errors: list[str] = []
@@ -1845,6 +1962,7 @@ def _command_version(
     environment: Optional[dict[str, str]] = None,
     cwd: Optional[str] = None,
 ) -> Optional[str]:
+    _ensure_imports("_run_check")
     result = _run_check(
         [path, *(arguments or ("--version",))], environment=environment, cwd=cwd,
     )
@@ -1853,6 +1971,7 @@ def _command_version(
 
 
 def _system_development_tool(name: str) -> Optional[str]:
+    _ensure_imports("_UPDATE_SYSTEM_PATH")
     search_path = os.pathsep.join(("/usr/local/go/bin", _UPDATE_SYSTEM_PATH))
     return shutil.which(name, path=search_path)
 
@@ -1885,6 +2004,7 @@ def _nvm_node_bin(home: str) -> Optional[str]:
 
 
 def _inspect_node_development(home: str) -> JSONDict:
+    _ensure_imports("SUPPORTED_NODE_RANGE", "is_supported_node")
     nvm_script = os.path.join(home, ".nvm", "nvm.sh")
     installed = os.path.isfile(nvm_script)
     if not installed:
@@ -1936,6 +2056,7 @@ def _inspect_node_development(home: str) -> JSONDict:
 
 
 def _inspect_go_development() -> JSONDict:
+    _ensure_imports("_run_check")
     go_path = _system_development_tool("go")
     if go_path is None:
         return {"installed": False, "healthy": True, "issues": []}
@@ -2036,7 +2157,7 @@ def inspect_development_readiness(home: Optional[str] = None) -> JSONDict:
 
 def run_agent_web_pair(args: argparse.Namespace) -> int:
     """Ask a remote T3 Code service to mint a one-time pairing URL."""
-
+    _ensure_imports("build_ssh_command", "ssh_batch_mode", "validate_host", "validate_username")
     host = str(args.agent_web_host)
     username = str(args.agent_web_username)
     if not validate_host(host):
@@ -2072,6 +2193,7 @@ def _remote_agent_target(
     host_attribute: str,
     username_attribute: str,
 ) -> tuple[str, str, Optional[str]] | None:
+    _ensure_imports("validate_filesystem_path", "validate_host", "validate_username")
     host_value = getattr(args, host_attribute, None)
     username_value = getattr(args, username_attribute, None)
     ssh_key_value = getattr(args, "ssh_key", None)
@@ -2106,6 +2228,7 @@ def _run_remote_agent_lifecycle(
     timeout: int,
 ) -> int:
     """Run one target-user agent lifecycle command over managed SSH."""
+    _ensure_imports("build_ssh_command", "parse_json", "shell_join", "ssh_batch_mode")
     host, username, ssh_key = target
     remote_command = shell_join(
         [
@@ -2169,7 +2292,7 @@ def _agent_failure(args: argparse.Namespace, issue: str, error: str, **fields) -
 def _record_post_update_readiness(tools: StrList) -> JSONDict:
     """Run and persist the selected post-update checks for this agent home."""
     from lib.agent.readiness import record_agent_readiness
-
+    _ensure_imports("_t3_readiness_expected", "inspect_t3code")
     home = os.path.abspath(os.path.expanduser("~"))
     tool_results = inspect_agent_tools(tools, home=home)
     capability_results = [inspect_host_readiness(home)]
@@ -2338,6 +2461,7 @@ def run_agent_command(args: argparse.Namespace) -> int:
 
 
 def _run_resources_command(args: argparse.Namespace) -> int:
+    _ensure_imports("inspect_workload_limits")
     try:
         return write_result(success(**inspect_workload_limits()))
     except (OSError, ValueError, RuntimeError) as exc:
@@ -2531,6 +2655,11 @@ def _print_update_readiness(
 
 
 def _run_doctor_command(args: argparse.Namespace) -> int:
+    _ensure_imports(
+        "T3_CONNECT_PROBE_SECONDS", "_T3_STARTUP_WAIT_SECONDS", "_t3_readiness_expected",
+        "codex_auth_warning", "describe_antigravity_auth_source", "describe_claude_auth_source",
+        "inspect_t3code", "opencode_auth_summary", "repair_t3code",
+    )
     requested_tools = getattr(args, "agent_doctor_tools", None)
     fix = getattr(args, "fix", False)
     wait_for_t3 = getattr(args, "wait_for_t3_startup", False)
@@ -2681,6 +2810,10 @@ def _report_last_readiness_record(args: argparse.Namespace) -> int:
 
 
 def _print_tool_check(result: JSONDict) -> None:
+    _ensure_imports(
+        "codex_auth_warning", "describe_antigravity_auth_source",
+        "describe_claude_auth_source", "opencode_auth_summary",
+    )
     tool = str(result["tool"])
     if not result["installed"]:
         if result.get("required") is False:

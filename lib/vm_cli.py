@@ -9,37 +9,86 @@ import sys
 from contextlib import nullcontext, redirect_stdout
 from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Optional, TextIO
+from typing import TYPE_CHECKING, Optional, TextIO
 
-from lib.cache import load_all_setup_commands
-from lib.config import SetupConfig
-from lib.proxmox.backup import BackupInfo, ProxmoxBackupError, audit_backups, list_backups
-from lib.proxmox.guest import _build_guest_hostname
-from lib.proxmox.hosts import ProxmoxHost, find_proxmox_host
-from lib.proxmox.migrate import locate_moved_vm
-from lib.proxmox.manage import (
-    ContainerInfo,
-    GuestStats,
-    HealthReport,
-    ProxmoxManageError,
-    SnapshotInfo,
-    configure_guest_autostart,
-    destroy_container,
-    get_container_config,
-    get_container_ip,
-    get_container_status,
-    get_guest_autostart,
-    get_guest_stats,
-    health_check,
-    list_containers,
-    list_snapshots,
-    reboot_guest,
-    resume_guest,
-    start_container,
-    stop_container,
-    suspend_guest,
-)
-from lib.vm_models import VMAutostart, VMHealth, VMRecord, VMStats, envelope
+from lib.lazy_imports import lazy_names
+
+if TYPE_CHECKING:
+    from lib.cache import load_all_setup_commands
+    from lib.config import SetupConfig
+    from lib.proxmox.backup import BackupInfo, ProxmoxBackupError, audit_backups, list_backups
+    from lib.proxmox.guest import _build_guest_hostname
+    from lib.proxmox.hosts import ProxmoxHost, find_proxmox_host
+    from lib.proxmox.migrate import locate_moved_vm
+    from lib.proxmox.manage import (
+        ContainerInfo,
+        GuestStats,
+        HealthReport,
+        ProxmoxManageError,
+        SnapshotInfo,
+        configure_guest_autostart,
+        destroy_container,
+        get_container_config,
+        get_container_ip,
+        get_container_status,
+        get_guest_autostart,
+        get_guest_stats,
+        health_check,
+        list_containers,
+        list_snapshots,
+        reboot_guest,
+        resume_guest,
+        start_container,
+        stop_container,
+        suspend_guest,
+    )
+    from lib.vm_models import VMAutostart, VMHealth, VMRecord, VMStats, envelope
+
+_LAZY_IMPORTS: dict[str, tuple[str, str | None]] = {
+    "load_all_setup_commands": ("lib.cache", "load_all_setup_commands"),
+    "SetupConfig": ("lib.config", "SetupConfig"),
+    "BackupInfo": ("lib.proxmox.backup", "BackupInfo"),
+    "ProxmoxBackupError": ("lib.proxmox.backup", "ProxmoxBackupError"),
+    "audit_backups": ("lib.proxmox.backup", "audit_backups"),
+    "list_backups": ("lib.proxmox.backup", "list_backups"),
+    "_build_guest_hostname": ("lib.proxmox.guest", "_build_guest_hostname"),
+    "ProxmoxHost": ("lib.proxmox.hosts", "ProxmoxHost"),
+    "find_proxmox_host": ("lib.proxmox.hosts", "find_proxmox_host"),
+    "locate_moved_vm": ("lib.proxmox.migrate", "locate_moved_vm"),
+    "ContainerInfo": ("lib.proxmox.manage", "ContainerInfo"),
+    "GuestStats": ("lib.proxmox.manage", "GuestStats"),
+    "HealthReport": ("lib.proxmox.manage", "HealthReport"),
+    "ProxmoxManageError": ("lib.proxmox.manage", "ProxmoxManageError"),
+    "SnapshotInfo": ("lib.proxmox.manage", "SnapshotInfo"),
+    "configure_guest_autostart": ("lib.proxmox.manage", "configure_guest_autostart"),
+    "destroy_container": ("lib.proxmox.manage", "destroy_container"),
+    "get_container_config": ("lib.proxmox.manage", "get_container_config"),
+    "get_container_ip": ("lib.proxmox.manage", "get_container_ip"),
+    "get_container_status": ("lib.proxmox.manage", "get_container_status"),
+    "get_guest_autostart": ("lib.proxmox.manage", "get_guest_autostart"),
+    "get_guest_stats": ("lib.proxmox.manage", "get_guest_stats"),
+    "health_check": ("lib.proxmox.manage", "health_check"),
+    "list_containers": ("lib.proxmox.manage", "list_containers"),
+    "list_snapshots": ("lib.proxmox.manage", "list_snapshots"),
+    "reboot_guest": ("lib.proxmox.manage", "reboot_guest"),
+    "resume_guest": ("lib.proxmox.manage", "resume_guest"),
+    "start_container": ("lib.proxmox.manage", "start_container"),
+    "stop_container": ("lib.proxmox.manage", "stop_container"),
+    "suspend_guest": ("lib.proxmox.manage", "suspend_guest"),
+    "VMAutostart": ("lib.vm_models", "VMAutostart"),
+    "VMHealth": ("lib.vm_models", "VMHealth"),
+    "VMRecord": ("lib.vm_models", "VMRecord"),
+    "VMStats": ("lib.vm_models", "VMStats"),
+    "envelope": ("lib.vm_models", "envelope"),
+}
+__getattr__, _lazy = lazy_names(globals(), _LAZY_IMPORTS)
+
+
+def _ensure_imports(*names: str) -> None:
+    ns = globals()
+    for name in names:
+        if name not in ns:
+            _lazy(name)
 
 
 _JSON_OUTPUT: ContextVar[Optional[TextIO]] = ContextVar("vm_json_output", default=None)
@@ -999,6 +1048,7 @@ def run_vm_command(args: argparse.Namespace) -> int:
     if handler is None:
         print("Use 'basaltw vm --help' for available commands.")
         return 0
+    _ensure_imports(*_LAZY_IMPORTS)
     workspace = getattr(args, "workspace", None)
     json_output = bool(getattr(args, "json", False))
     output_token = _JSON_OUTPUT.set(sys.stdout if json_output else None)

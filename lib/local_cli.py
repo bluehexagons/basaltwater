@@ -5,27 +5,60 @@ from __future__ import annotations
 import argparse
 import getpass
 import os
+from typing import TYPE_CHECKING
 
-from common.common_steps import install_apt_packages, update_and_upgrade_packages
-from common.network_steps import configure_static_network, configure_system_hostname
-from common.proxmox_steps import preflight_proxmox, upgrade_proxmox_packages
-from desktop.browser_steps import configure_default_browser, install_browser
-from plugins.desktop import extend_desktop_steps
-from lib.config import SETUP_BROWSERS, SetupConfig
-from lib.maintenance_lock import maintenance_lock
-from lib.proxmox.preflight import is_proxmox_host
-from lib.remote_utils import is_dry_run, run, set_dry_run
-from lib.types import StepFunc
-from lib.validation import validate_apt_packages
-from lib.validators import validate_username
+from lib.lazy_imports import lazy_names
+
+if TYPE_CHECKING:
+    from common.common_steps import install_apt_packages, update_and_upgrade_packages
+    from common.network_steps import configure_static_network, configure_system_hostname
+    from common.proxmox_steps import preflight_proxmox, upgrade_proxmox_packages
+    from desktop.browser_steps import configure_default_browser, install_browser
+    from plugins.desktop import extend_desktop_steps
+    from lib.config import SetupConfig
+    from lib.maintenance_lock import maintenance_lock
+    from lib.proxmox.preflight import is_proxmox_host
+    from lib.remote_utils import is_dry_run, run, set_dry_run
+    from lib.types import StepFunc
+    from lib.validation import validate_apt_packages
+    from lib.validators import validate_username
+
+_LAZY_IMPORTS: dict[str, tuple[str, str | None]] = {
+    "install_apt_packages": ("common.common_steps", "install_apt_packages"),
+    "update_and_upgrade_packages": ("common.common_steps", "update_and_upgrade_packages"),
+    "configure_static_network": ("common.network_steps", "configure_static_network"),
+    "configure_system_hostname": ("common.network_steps", "configure_system_hostname"),
+    "preflight_proxmox": ("common.proxmox_steps", "preflight_proxmox"),
+    "upgrade_proxmox_packages": ("common.proxmox_steps", "upgrade_proxmox_packages"),
+    "configure_default_browser": ("desktop.browser_steps", "configure_default_browser"),
+    "install_browser": ("desktop.browser_steps", "install_browser"),
+    "extend_desktop_steps": ("plugins.desktop", "extend_desktop_steps"),
+    "SetupConfig": ("lib.config", "SetupConfig"),
+    "maintenance_lock": ("lib.maintenance_lock", "maintenance_lock"),
+    "is_proxmox_host": ("lib.proxmox.preflight", "is_proxmox_host"),
+    "is_dry_run": ("lib.remote_utils", "is_dry_run"),
+    "run": ("lib.remote_utils", "run"),
+    "set_dry_run": ("lib.remote_utils", "set_dry_run"),
+    "validate_apt_packages": ("lib.validation", "validate_apt_packages"),
+    "validate_username": ("lib.validators", "validate_username"),
+}
+__getattr__, _lazy = lazy_names(globals(), _LAZY_IMPORTS)
+
+
+def _ensure_imports(*names: str) -> None:
+    ns = globals()
+    for name in names:
+        if name not in ns:
+            _lazy(name)
 
 
 LOCAL_DESKTOPS = ("xfce", "i3", "cinnamon", "lxqt")
+SETUP_BROWSERS = ("firefox", "chromium", "librewolf", "lynx")
 
 
 def _target_username() -> str:
     """Resolve the non-root user whose desktop files should be maintained."""
-
+    _ensure_imports("validate_username")
     username = os.environ.get("SUDO_USER") or getpass.getuser()
     if not validate_username(username):
         raise ValueError(f"Invalid local maintenance user: {username}")
@@ -34,7 +67,7 @@ def _target_username() -> str:
 
 def _make_config(*, dry_run: bool = False, **values: object) -> SetupConfig:
     """Build the small config object shared by existing local setup steps."""
-
+    _ensure_imports("SetupConfig")
     return SetupConfig(
         host="localhost",
         username=_target_username(),
@@ -51,11 +84,11 @@ def _run_step(
     step: StepFunc,
 ) -> int:
     """Run one shared setup step with local root and dry-run handling."""
-
     if os.geteuid() != 0:
         print("Error: local maintenance commands require root; rerun with sudo.")
         return 1
 
+    _ensure_imports("is_dry_run", "set_dry_run")
     previous_dry_run = is_dry_run()
     set_dry_run(config.dry_run)
     try:
@@ -203,6 +236,7 @@ def add_local_subparser(subparsers: argparse._SubParsersAction) -> None:
 
 
 def _show_local_addresses() -> int:
+    _ensure_imports("run")
     result = run("ip -brief address", check=False, capture_output=True)
     if result.returncode != 0:
         print((result.stderr or "Unable to query local addresses").strip())
@@ -212,6 +246,7 @@ def _show_local_addresses() -> int:
 
 
 def _run_install_command(args: argparse.Namespace) -> int:
+    _ensure_imports("install_apt_packages", "validate_apt_packages")
     try:
         validate_apt_packages(args.packages)
         config = _make_config(dry_run=args.dry_run, apt_packages=list(args.packages))
@@ -222,6 +257,7 @@ def _run_install_command(args: argparse.Namespace) -> int:
 
 
 def _run_update_command(args: argparse.Namespace) -> int:
+    _ensure_imports("SetupConfig", "is_proxmox_host", "update_and_upgrade_packages")
     if is_proxmox_host():
         config = SetupConfig(
             host="localhost", username="root", system_type="server_proxmox",
@@ -234,6 +270,7 @@ def _run_update_command(args: argparse.Namespace) -> int:
 
 def _update_proxmox(config: SetupConfig) -> None:
     """Keep explicit hypervisor updates inside the setup/maintenance guard."""
+    _ensure_imports("is_dry_run", "maintenance_lock", "preflight_proxmox", "upgrade_proxmox_packages")
     if is_dry_run():
         preflight_proxmox(config)
         upgrade_proxmox_packages(config)
@@ -246,6 +283,7 @@ def _update_proxmox(config: SetupConfig) -> None:
 
 
 def _run_desktop_command(args: argparse.Namespace) -> int:
+    _ensure_imports("extend_desktop_steps")
     config = _make_config(
         dry_run=args.dry_run,
         desktop=args.environment,
@@ -261,6 +299,7 @@ def _run_desktop_command(args: argparse.Namespace) -> int:
 
 
 def _run_browser_command(args: argparse.Namespace) -> int:
+    _ensure_imports("configure_default_browser", "install_browser")
     config = _make_config(
         dry_run=args.dry_run,
         browser=args.browser,
@@ -274,6 +313,7 @@ def _run_browser_command(args: argparse.Namespace) -> int:
 
 
 def _run_hostname_command(args: argparse.Namespace) -> int:
+    _ensure_imports("configure_system_hostname")
     config = _make_config(dry_run=args.dry_run, system_hostname=args.name)
     return _run_step(config, f"setting hostname to {args.name}", configure_system_hostname)
 
@@ -294,6 +334,7 @@ def _run_ip_command(args: argparse.Namespace) -> int:
             return 1
         return _show_local_addresses()
 
+    _ensure_imports("configure_static_network")
     config = _make_config(
         dry_run=args.dry_run,
         static_ipv4=args.address,
@@ -310,6 +351,7 @@ def _run_network_command(args: argparse.Namespace) -> int:
     if not any((args.ipv4, args.ipv6)):
         print("Error: local network requires --ip or --ipv6")
         return 1
+    _ensure_imports("configure_static_network")
     config = _network_config(args, dry_run=args.dry_run)
     return _run_step(config, "staging static network configuration", configure_static_network)
 

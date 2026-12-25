@@ -9,6 +9,7 @@ import time
 from typing import TYPE_CHECKING
 
 from desktop.receipts import DesktopRequestError, confirm_input_completion
+from lib.cli_parser import LazySubParsersAction
 from lib.lazy_imports import lazy_names
 from lib.tool_results import add_json_to_leaves, artifact, exception_issue, from_report, report_artifacts, write_result
 from lib.validation import validate_filesystem_path
@@ -40,29 +41,61 @@ class _RecipeUsageError(argparse.Action):
         parser.error(self.const)
 
 
+def _add_lazy_command(commands: argparse._SubParsersAction, name: str, help_text: str, module_name: str,
+                      builder_name: str, *, add_json: bool = True) -> None:
+    def _loader(proxy) -> None:
+        import importlib
+
+        getattr(importlib.import_module(module_name), builder_name)(proxy)
+        if add_json:
+            add_json_to_leaves(commands.choices[name], default=True)
+
+    commands.add_parser(name, help=help_text, _loader=_loader)
+
+
 def add_desktop_subparser(subparsers: argparse._SubParsersAction, *, direct_command: str | None = None) -> None:
     """Keep direct controller calls independent of development and session setup."""
     parser = subparsers.add_parser("desktop", help="Use the shared Debian desktop or opt in to native CachyOS automation")
     parser.add_argument("--native", action=_NativeBackendAction, nargs=0, default=False,
                         help="Use KDE Wayland portal automation on CachyOS; start requests user consent")
-    commands = parser.add_subparsers(dest="desktop_command", required=True)
+    commands = parser.add_subparsers(dest="desktop_command", required=True, action=LazySubParsersAction)
     if direct_command is None:
         _add_workflow_commands(commands)
     if direct_command in (None, "evidence"):
-        from desktop.qa_cli import add_qa_parser
+        def _load_evidence_and_audio(proxy) -> None:
+            from desktop.qa_cli import add_qa_parser
 
-        evidence = commands.add_parser("evidence", help="Record manual launches, inputs and captures with project/task provenance")
-        evidence_commands = evidence.add_subparsers(dest="evidence_command", required=True)
-        add_qa_parser(commands, evidence_commands)
+            evidence = proxy.add_parser(
+                "evidence",
+                help="Record manual launches, inputs and captures with project/task provenance",
+            )
+            evidence_commands = evidence.add_subparsers(dest="evidence_command", required=True)
+            add_qa_parser(proxy, evidence_commands)
+            if direct_command is None:
+                _add_evidence_session_commands(evidence_commands)
+            add_json_to_leaves(evidence, default=True)
+            if "audio" in commands.choices:
+                add_json_to_leaves(commands.choices["audio"], default=True)
+
+        commands.add_parser(
+            "evidence",
+            help="Record manual launches, inputs and captures with project/task provenance",
+            _loader=_load_evidence_and_audio,
+        )
+        commands.add_parser(
+            "audio",
+            help="Application-only PipeWire capture and offline WAV analysis",
+            _loader=_load_evidence_and_audio,
+        )
         if direct_command is None:
-            _add_session_commands(commands, evidence_commands)
+            _add_session_commands(commands)
     _add_capture_commands(parser, commands)
     if direct_command is None:
         _add_application_commands(commands)
     _add_input_command(commands)
-    for name, command in commands.choices.items():
-        if name != "develop":
-            add_json_to_leaves(command, default=name != "check-blocking")
+    for name in list(commands.choices):
+        if name not in commands._name_parser_map._loaders and name != "develop":
+            add_json_to_leaves(commands.choices[name], default=name != "check-blocking")
 
 
 def _add_workflow_commands(commands: argparse._SubParsersAction) -> None:
@@ -77,17 +110,15 @@ def _add_workflow_commands(commands: argparse._SubParsersAction) -> None:
     instructions.add_argument("--start", type=int, default=0)
     instructions.add_argument("--characters", type=int, default=4000)
     instructions.add_argument("--sha256", help="Refuse a changed file when continuing a bounded read")
-    from desktop.development import add_development_parser
-    add_development_parser(commands)
-    from desktop.gamepad_qa import add_gamepad_parser
-    add_gamepad_parser(commands)
-    from desktop.team_cli import add_team_parser
-    add_team_parser(commands)
+    _add_lazy_command(commands, "develop", "Check projects and supervise native development tasks without screen control",
+                      "desktop.development", "add_development_parser", add_json=False)
+    _add_lazy_command(commands, "gamepad", "Bounded Linux virtual controller for the selected desktop",
+                      "desktop.gamepad_qa", "add_gamepad_parser", add_json=True)
+    _add_lazy_command(commands, "team", "Prepare worker briefs, share observations, and assign local desktop ownership",
+                      "desktop.team_cli", "add_team_parser", add_json=True)
 
 
-def _add_session_commands(commands: argparse._SubParsersAction, evidence_commands: argparse._SubParsersAction) -> None:
-    from desktop.accessibility_recording import add_recording_parser
-    add_recording_parser(commands)
+def _add_evidence_session_commands(evidence_commands: argparse._SubParsersAction) -> None:
     recording = evidence_commands.add_parser("start")
     recording_project = recording.add_mutually_exclusive_group(required=True)
     recording_project.add_argument("--project", help="Existing project or worktree directory")
@@ -106,6 +137,12 @@ def _add_session_commands(commands: argparse._SubParsersAction, evidence_command
     for command in (finishing, finalizing):
         command.add_argument("--task", action="append", default=[], help="Also attach a pre-existing development task; repeat as needed")
         command.add_argument("--renderer", help="Renderer/device observed in the application's log; recorded as operator-observed")
+
+
+def _add_session_commands(commands: argparse._SubParsersAction) -> None:
+    _add_lazy_command(commands, "accessibility-record",
+                      "Native: record a bounded AT-SPI timeline for one PID",
+                      "desktop.accessibility_recording", "add_recording_parser", add_json=True)
     for name in ("status", "stop", "logout", "windows", "doctor", "handoff", "revoke"):
         help_args = ({"help": "Open the human control window; changes no permission. KDE: desktop --native handoff",
                       "description": "Open the human control window without transferring ownership or changing agent permission. "

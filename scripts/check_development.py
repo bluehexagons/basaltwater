@@ -8,7 +8,9 @@ import importlib.util
 import os
 from pathlib import Path
 import py_compile
+import struct
 import sys
+import time
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,6 +22,32 @@ DEV_MODULES = ("aiohttp", "build", "coverage", "argcomplete")
 
 _PARALLEL_COMPILE_THRESHOLD = 64
 _PARALLEL_COMPILE_MAX_WORKERS = 8
+_PYC_MAGIC = importlib.util.MAGIC_NUMBER
+_FRESH_MTIME_GRACE_SECONDS = 2.0
+
+
+def _needs_compile(path: str, cutoff: float) -> bool:
+    """Return True unless a valid, up-to-date timestamp .pyc already exists."""
+    try:
+        src_stat = os.stat(path)
+    except OSError:
+        return True
+    if src_stat.st_mtime >= cutoff:
+        return True
+    try:
+        cfile = importlib.util.cache_from_source(path)
+        with open(cfile, "rb") as stream:
+            header = stream.read(16)
+    except OSError:
+        return True
+    if len(header) != 16 or header[:4] != _PYC_MAGIC:
+        return True
+    flags, mtime, size = struct.unpack("<III", header[4:16])
+    return (
+        flags != 0
+        or mtime != (int(src_stat.st_mtime) & 0xFFFFFFFF)
+        or size != (src_stat.st_size & 0xFFFFFFFF)
+    )
 
 
 def _available_cpus() -> int:
@@ -65,7 +93,7 @@ def _compile_paths(paths: list[str]) -> str | None:
     return None
 
 
-def compile_sources(root: Path) -> int:
+def compile_sources(root: Path, *, force: bool = False) -> int:
     """Compile maintained Python, without entering dependency trees or symlinks."""
     paths: list[str] = []
     try:
@@ -82,7 +110,12 @@ def compile_sources(root: Path) -> int:
     except OSError as exc:
         print(f"Python compilation failed: {exc}", file=sys.stderr)
         return 1
-    error = _compile_paths(paths)
+    if force:
+        stale = paths
+    else:
+        cutoff = time.time() - _FRESH_MTIME_GRACE_SECONDS
+        stale = [path for path in paths if _needs_compile(path, cutoff)]
+    error = _compile_paths(stale) if stale else None
     if error is not None:
         print(f"Python compilation failed: {error}", file=sys.stderr)
         return 1
@@ -111,8 +144,9 @@ def check_dependencies() -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("check", choices=("compile", "dependencies"))
+    parser.add_argument("--force", action="store_true", help="Recompile every file even when bytecode is current")
     args = parser.parse_args(argv)
-    return compile_sources(ROOT) if args.check == "compile" else check_dependencies()
+    return compile_sources(ROOT, force=args.force) if args.check == "compile" else check_dependencies()
 
 
 if __name__ == "__main__":
