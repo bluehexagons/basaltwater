@@ -16,8 +16,8 @@ Debian setup selects Blender with `--blender` on workstation or standard server
 profiles. It installs the latest official release even with `--flatpak`, and a
 weekly timer updates it. Check
 `blender --version` before using version-specific APIs or add-ons. See the
-[desktop software support table](https://github.com/bluehexagons/basaltwater/blob/main/docs/workstations/workstations.md#desktop-software-support-and-flags)
-for supported applications and setup flags.
+[desktop software guide](https://github.com/bluehexagons/basaltwater/blob/main/docs/workstations/workstation-profiles-and-software.md)
+for supported applications, setup flags, and how to refresh them.
 
 Agentic Blender desktop editing is a primary workflow: model touch-ups,
 material/UV adjustments, scene work and asset preparation, usually completed

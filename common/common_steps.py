@@ -1631,7 +1631,12 @@ def install_flatpak_packages(config: SetupConfig) -> None:
         return
     
     from lib.machine_state import is_container
-    from desktop.apps_steps import install_flatpak_if_needed, is_flatpak_app_installed
+    from desktop.apps_steps import (
+        FLATPAK_REMOTE,
+        install_flatpak_if_needed,
+        is_flatpak_app_installed,
+        update_system_flatpak,
+    )
     
     # In containers, flatpak often doesn't work
     if is_container():
@@ -1643,16 +1648,17 @@ def install_flatpak_packages(config: SetupConfig) -> None:
         raise RuntimeError("Flatpak is unavailable or its system Flathub remote could not be configured")
     
     print("  Installing custom flatpak packages...")
-    FLATPAK_REMOTE = "flathub"
-    
     for package in config.flatpak_packages:
-        if is_flatpak_app_installed(package):
-            print(f"  ✓ {package} already installed")
+        if is_flatpak_app_installed(package, system=True):
+            if config.refresh_packages:
+                update_system_flatpak(package)
+            else:
+                print(f"  ✓ {package} already installed")
         else:
             print(f"  Installing {package}...")
-            run(f"flatpak install -y {FLATPAK_REMOTE} {shlex.quote(package)}")
+            run(["flatpak", "install", "--system", "-y", "--", FLATPAK_REMOTE, package])
             # Verify installation
-            if is_flatpak_app_installed(package):
+            if is_flatpak_app_installed(package, system=True):
                 print(f"  ✓ {package} installed")
             else:
                 raise RuntimeError(f"Requested Flatpak package was not installed: {package}")

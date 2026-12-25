@@ -6,7 +6,12 @@ import os
 import shlex
 import subprocess
 
-from desktop.apps_steps import FLATPAK_REMOTE, install_flatpak_if_needed, is_flatpak_app_installed
+from desktop.apps_steps import (
+    FLATPAK_REMOTE,
+    install_flatpak_if_needed,
+    is_flatpak_app_installed,
+    update_system_flatpak,
+)
 from desktop.browser_extensions import install_chromium_blocker, install_firefox_blocker
 from desktop.browser_session import FLATPAK_BROWSER_IDS
 from desktop.home_setup import apply_home_settings
@@ -124,14 +129,17 @@ def _install_browser_package(name: str, package: str) -> None:
     print(f"  ✓ {name} installed")
 
 
-def install_single_browser(browser: str, use_flatpak: bool) -> None:
+def install_single_browser(browser: str, use_flatpak: bool, *, refresh_packages: bool = False) -> None:
     """Install a single browser."""
     os.environ["DEBIAN_FRONTEND"] = "noninteractive"
     app_id = FLATPAK_BROWSER_IDS.get(browser) if use_flatpak else None
     if app_id:
         name = "LibreWolf" if browser == "librewolf" else "Firefox"
         if is_flatpak_app_installed(app_id, system=True):
-            print(f"  ✓ {name} already installed")
+            if refresh_packages:
+                update_system_flatpak(app_id)
+            else:
+                print(f"  ✓ {name} already installed")
         else:
             if not install_flatpak_if_needed():
                 raise RuntimeError(f"{name} Flatpak installation failed: could not prepare Flatpak and Flathub")
@@ -185,7 +193,7 @@ def install_browser(config: SetupConfig) -> None:
         use_flatpak = False
     
     for browser in browsers:
-        install_single_browser(browser, use_flatpak)
+        install_single_browser(browser, use_flatpak, refresh_packages=config.refresh_packages)
 
 
 def _xfce_browser_helper(browser: str, command: str, *, flatpak: bool) -> str:

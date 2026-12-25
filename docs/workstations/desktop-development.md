@@ -34,7 +34,7 @@ Select `--blender` in a Debian workstation or standard server setup, including
 and updates it weekly. CachyOS's `agent_cachyos` profile uses its native package
 with the same flag. Native Windows setup uses
 [`-Blender`](windows-game-development.md#blender). See the
-[desktop software support table](workstations.md#desktop-software-support-and-flags)
+[desktop software support table](workstation-profiles-and-software.md#desktop-software-support-and-flags)
 for other applications, flags and desktop access choices. Check
 `blender --version` before using version-specific scene APIs or add-ons.
 
@@ -249,7 +249,7 @@ usual Debian setup command. Inkscape covers vector assets; GIMP covers raster
 cleanup; the existing conversion bundle supplies FFmpeg/ffprobe, ImageMagick
 and ExifTool. Add the other editors only for work that needs them. All five
 editors use Debian's configured APT versions, even with `--flatpak`; CachyOS
-uses native packages. See [software support and flags](workstations.md#desktop-software-support-and-flags).
+uses native packages. See [software support and flags](workstation-profiles-and-software.md#desktop-software-support-and-flags).
 
 | Editor and flag | Typical touch-up | Editable source | Delivery examples |
 | --- | --- | --- | --- |

@@ -267,11 +267,25 @@ class TestRequiredDesktopApps(unittest.TestCase):
         with patch.object(self.apps, "install_flatpak_if_needed", return_value=True) as prepare:
             self.apps.install_office_apps(self.config)
             self.apps.install_office_apps(self.config)
-        self.assertEqual(prepare.call_count, 2)
+        prepare.assert_called_once_with()
         self.run.assert_called_once_with(
             "flatpak install --system -y flathub org.libreoffice.LibreOffice", check=False,
         )
         self.is_package_installed.assert_not_called()
+
+    def test_office_refresh_updates_only_the_installed_system_app(self):
+        self.config.use_flatpak = True
+        self.config.refresh_packages = True
+        self.is_flatpak_app_installed.return_value = True
+        self.apps.install_office_apps(self.config)
+        self.run.assert_called_once_with(
+            ["flatpak", "update", "--system", "--app", "-y", "--", "org.libreoffice.LibreOffice"], check=False,
+        )
+        self.is_package_installed.assert_not_called()
+
+        self.run.return_value = Mock(returncode=1)
+        with self.assertRaisesRegex(RuntimeError, "Flatpak update failed for org.libreoffice.LibreOffice"):
+            self.apps.install_office_apps(self.config)
 
     def test_office_remote_failure_falls_back_to_verified_apt(self):
         self.config.use_flatpak = True
@@ -280,7 +294,7 @@ class TestRequiredDesktopApps(unittest.TestCase):
         self.apps.install_office_apps(self.config)
         self.assertTrue(self.config.use_flatpak)
         self.assertEqual(self.run.call_args.args[0], "apt-get install -y -qq libreoffice")
-        self.is_flatpak_app_installed.assert_not_called()
+        self.is_flatpak_app_installed.assert_called_once_with("org.libreoffice.LibreOffice", system=True)
 
     def test_office_unavailable_flatpak_fallback_failure_is_fatal(self):
         self.config.use_flatpak = True

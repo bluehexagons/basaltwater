@@ -51,6 +51,14 @@ def is_flatpak_app_installed(app_id: str, *, system: bool = False) -> bool:
     return result.returncode == 0 and app_id in result.stdout.splitlines()
 
 
+def update_system_flatpak(app_id: str) -> None:
+    """Update the selected system app using its installed branch and origin."""
+    result = run(["flatpak", "update", "--system", "--app", "-y", "--", app_id], check=False)
+    if result.returncode or not is_flatpak_app_installed(app_id, system=True):
+        raise RuntimeError(f"Flatpak update failed for {app_id}")
+    print(f"  ✓ {app_id} refreshed via Flatpak")
+
+
 def install_flatpak_if_needed() -> bool:
     """Ensure Flatpak and the system Flathub remote are available.
     
@@ -115,19 +123,23 @@ def install_office_apps(config: SetupConfig) -> None:
         return
 
     if config.use_flatpak:
+        app_id = "org.libreoffice.LibreOffice"
+        if is_flatpak_app_installed(app_id, system=True):
+            if config.refresh_packages:
+                update_system_flatpak(app_id)
+            else:
+                print("  ✓ LibreOffice already installed via Flatpak")
+            return
         if not install_flatpak_if_needed():
             print("  Falling back to apt for LibreOffice installation")
-        elif is_flatpak_app_installed("org.libreoffice.LibreOffice", system=True):
-            print("  ✓ LibreOffice already installed via Flatpak")
-            return
         else:
             print("  Installing LibreOffice via Flatpak...")
             result = run(
-                f"flatpak install --system -y {FLATPAK_REMOTE} org.libreoffice.LibreOffice",
+                f"flatpak install --system -y {FLATPAK_REMOTE} {app_id}",
                 check=False,
             )
             if result.returncode != 0 or not is_flatpak_app_installed(
-                "org.libreoffice.LibreOffice", system=True
+                app_id, system=True
             ):
                 raise RuntimeError("LibreOffice Flatpak installation failed")
             print("  ✓ LibreOffice installed via Flatpak")

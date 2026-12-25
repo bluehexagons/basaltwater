@@ -87,7 +87,8 @@ class TestBrowserSteps(unittest.TestCase):
         with patch("desktop.browser_steps.is_package_installed", return_value=False), \
                 patch("desktop.browser_steps.run", return_value=SimpleNamespace(returncode=1)) as run:
             with self.assertRaisesRegex(RuntimeError, "Firefox"):
-                install_browser(SimpleNamespace(use_flatpak=False, browsers=["firefox", "lynx"], browser="firefox", dry_run=False))
+                install_browser(SimpleNamespace(use_flatpak=False, browsers=["firefox", "lynx"], browser="firefox",
+                                                dry_run=False, refresh_packages=False))
         run.assert_called_once_with("apt-get install -y -qq firefox-esr", check=False)
 
     def test_chromium_uses_debian_package_and_skips_installed_copy(self):
@@ -154,6 +155,20 @@ class TestBrowserSteps(unittest.TestCase):
                 install_single_browser("firefox", True)
             install.assert_not_called()
             blocker.assert_not_called()
+
+    def test_refresh_updates_only_the_selected_browser_flatpak(self):
+        config = SimpleNamespace(use_flatpak=True, browsers=["firefox"], dry_run=False, refresh_packages=True)
+        with (
+            patch("desktop.browser_steps.is_container", return_value=False),
+            patch("desktop.browser_steps.is_flatpak_app_installed", return_value=True),
+            patch("desktop.browser_steps.install_flatpak_if_needed") as prepare,
+            patch("desktop.browser_steps.update_system_flatpak") as update,
+            patch("desktop.browser_steps.install_firefox_blocker") as blocker,
+        ):
+            install_browser(config)
+        update.assert_called_once_with("org.mozilla.firefox")
+        blocker.assert_called_once_with(flatpak=True)
+        prepare.assert_not_called()
 
     def test_flatpak_ref_must_belong_to_firefox_and_contain_safe_path_components(self):
         for ref in ("app/other/x86_64/stable", "app/org.mozilla.firefox/../stable",

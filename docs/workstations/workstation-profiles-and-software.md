@@ -70,7 +70,7 @@ instead of adding it to WSL.
 | Godot | `--godot`: verified upstream stable release; optional `--godot-bundle web` or `--godot-bundle publishing` | `--godot`: native package or existing executable |
 | Graphical editor | `--editor geany` (Debian package) or `--editor vscode` (Microsoft APT source) | Use the existing desktop's editor |
 | Desktop browser | Repeat `--browser NAME`; first becomes the default | Use the existing desktop's browser |
-| LibreOffice | `--office`; `pc_dev` selects it by default | Use the existing desktop's package manager |
+| LibreOffice | `--office` uses APT, or Flathub with `--flatpak`; `pc_dev` selects Office by default | Use the existing desktop's package manager |
 | Remmina | Included with `pc_dev`; otherwise `--apt-install remmina` with desired plugins | `--remmina` includes common desktop plugins |
 | Media conversion and metadata | `--av-tools`: ImageMagick, FFmpeg/ffprobe, ExifTool | `--av-tools`: native equivalents |
 | Audio/MIDI inspection and signal processing | `--audio-tools`: SoX, ALSA utilities, PulseAudio clients; saved APT selections | `--audio-tools`: native SoX, ALSA/MIDI and PulseAudio-compatible clients; verifies existing KDE PipeWire/WirePlumber clients |
@@ -131,6 +131,28 @@ requires the complete desired selection on each explicit rerun; see
 Installing a package does not qualify its renderer, add-ons or GPU support.
 Use [desktop development workflows](desktop-development.md) for application
 discovery, background renders and native editing checks.
+
+## Refresh installed desktop software
+
+- **Debian.** Use `basaltw patch HOST USER --refresh-packages` with your saved
+  setup for APT updates and updates to the selected system Flatpak apps. Debian packages follow
+  the configured Debian release and its security updates. Use
+  `apt-cache policy PACKAGE` to compare the installed version and candidate,
+  and `flatpak list --system --app --columns=application,version,branch,origin`
+  to check Flatpak apps. Blender and Godot follow upstream stable releases
+  through their [Blender](blender.md#updates) and [Godot](godot.md#automatic-updates)
+  timers.
+- **CachyOS.** The native apps follow the workstation's rolling repositories.
+  Use the [workstation refresh procedure](cachyos-refresh.md) for a whole-system
+  update and review AUR packages with their existing helper.
+- **Windows.** [`basaltw refresh`](windows-maintenance.md) upgrades installed
+  WinGet packages and checks the selected workstation tools. Review any
+  WinGet failures and use `basaltw doctor` to see which tools the launcher
+  actually resolves.
+
+Restart an updated app before checking its version or testing the project
+workflow. Use the engine and export-template versions the project requires
+when validating old scenes or builds.
 
 ## Browser choices
 

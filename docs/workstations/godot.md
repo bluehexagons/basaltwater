@@ -2,8 +2,8 @@
 
 Use `--godot` with any setup profile to install the newest stable standard
 Godot Engine release. The installer resolves the engine version at run time;
-the `v2.0.0` Basaltwater release therefore does not pin a Godot version in its
-operator contract.
+the workstation follows the current upstream stable Godot 4 release. Check it
+with `godot --headless --version` and use the version your project requires.
 
 ```bash
 # Graphical editor on an agent workstation
@@ -35,9 +35,8 @@ currently accepts these bundles:
 | `publishing` | Butler for itch.io and, on x86_64, the SteamCMD command-line publisher |
 
 The web bundle selects the official export-template TPZ matching the active
-engine release and uses the same bounded HTTP range approach as Godot 4.7's
-Export Template Manager. It reads the ZIP directory, downloads only
-`version.txt` and the web template members, and verifies each member through
+engine release and uses bounded HTTP range requests. It reads the ZIP
+directory, downloads only `version.txt` and the web template members, and verifies each member through
 the ZIP CRC while extracting it. This avoids staging or transferring the full
 all-platform archive. The cache is kept under `/opt/godot/export_templates`;
 files are copied into the configured account's
