@@ -17,6 +17,39 @@ import uuid
 from lib.validation import validate_filesystem_path, validate_no_control_characters
 
 
+_SCHEDULER_INDEXES = (
+    """CREATE INDEX IF NOT EXISTS idx_records_state
+       ON records(kind, json_extract(document, '$.state'))""",
+    """CREATE INDEX IF NOT EXISTS idx_records_itch_check
+       ON records(kind, json_extract(document, '$.itch_check.state'), json_extract(document, '$.itch_check.next_at'))
+       WHERE kind='runs' AND json_extract(document, '$.itch_check.state') IS NOT NULL""",
+    """CREATE INDEX IF NOT EXISTS idx_records_art_itch_preview
+       ON records(kind, json_extract(document, '$.itch_preview.state'))
+       WHERE kind='artifacts' AND json_extract(document, '$.itch_preview.state') IS NOT NULL""",
+    """CREATE INDEX IF NOT EXISTS idx_records_art_steam_preview
+       ON records(kind, json_extract(document, '$.steam_preview.state'))
+       WHERE kind='artifacts' AND json_extract(document, '$.steam_preview.state') IS NOT NULL""",
+    """CREATE INDEX IF NOT EXISTS idx_records_archive_retry
+       ON records(kind, json_extract(document, '$.retry_at'))
+       WHERE kind='archive_cleanup' AND json_extract(document, '$.retry_at') IS NOT NULL""",
+    """CREATE INDEX IF NOT EXISTS idx_records_workspace_upload
+       ON records(kind, json_extract(document, '$.upload_after'))
+       WHERE kind='publishing_workspaces' AND json_extract(document, '$.upload_after') IS NOT NULL""",
+    """CREATE INDEX IF NOT EXISTS idx_records_rollout_switches
+       ON records(kind) WHERE kind='rollouts' AND json_extract(document, '$.switches') IS NOT NULL""",
+    """CREATE INDEX IF NOT EXISTS idx_records_draft_publish
+       ON records(kind, json_extract(document, '$.state'), json_extract(document, '$.publish_at')) WHERE kind='drafts'""",
+    """CREATE INDEX IF NOT EXISTS idx_records_job_next
+       ON records(kind, json_extract(document, '$.state'), json_extract(document, '$.next_at')) WHERE kind='jobs'""",
+    """CREATE INDEX IF NOT EXISTS idx_records_watch_next
+       ON records(kind, json_extract(document, '$.next_at'))
+       WHERE kind='publishing_watches' AND json_extract(document, '$.next_at') IS NOT NULL""",
+    """CREATE INDEX IF NOT EXISTS idx_records_runner_next
+       ON records(kind, json_extract(document, '$.next_at'))
+       WHERE kind='runner_pools' AND json_extract(document, '$.next_at') IS NOT NULL""",
+)
+
+
 def identifier(value: object) -> str:
     if not isinstance(value, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}", value):
         raise ValueError("Use an identifier of 1–80 letters, numbers, underscores or hyphens")
@@ -88,7 +121,7 @@ class PublishingStore:
         self._schema_identity: tuple[int, int] | None = None
 
     @contextmanager
-    def transaction(self):
+    def transaction(self, *, readonly: bool = False):
         private_directory(self.root)
         with file_lock(self.root / "state.lock", blocking=True):
             path = self.root / "state.sqlite3"
@@ -103,14 +136,20 @@ class PublishingStore:
             try:
                 connection = sqlite3.connect(path, timeout=10)
                 try:
-                    connection.execute("PRAGMA synchronous=FULL")
-                    if identity is None or identity != self._schema_identity:
+                    needs_schema = identity is None or identity != self._schema_identity
+                    if needs_schema or not readonly:
+                        connection.execute("PRAGMA synchronous=FULL")
+                    if needs_schema:
                         connection.execute("CREATE TABLE IF NOT EXISTS records (kind TEXT, id TEXT, document TEXT, PRIMARY KEY(kind,id))")
                         connection.execute("CREATE TABLE IF NOT EXISTS dispatches (identity TEXT PRIMARY KEY, run TEXT NOT NULL)")
                         connection.execute("CREATE TABLE IF NOT EXISTS reviews (revision TEXT PRIMARY KEY, hash TEXT, principal TEXT, reviewed REAL)")
+                        for statement in _SCHEDULER_INDEXES:
+                            connection.execute(statement)
                         connection.commit()
                         self._schema_identity = (info.st_dev, info.st_ino)
-                    connection.execute("BEGIN IMMEDIATE")
+                    if readonly:
+                        connection.execute("PRAGMA query_only=ON")
+                    connection.execute("BEGIN" if readonly else "BEGIN IMMEDIATE")
                     yield connection
                     connection.commit()
                 except BaseException:
@@ -150,7 +189,7 @@ class PublishingStore:
                  preparation_id: str = "", all_destinations: bool = False, writing: bool = False, draft_id: str = "") -> dict:
         from lib.publishing.release_storage import archive_default
 
-        with self.transaction() as db:
+        with self.transaction(readonly=True) as db:
             result = {"github_archive_default": archive_default(db)}
             if preparation_id:
                 row = db.execute("SELECT json_extract(document, '$.artifact') FROM records WHERE kind='preparations' AND id=?",

@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import sqlite3
 import unittest
 from unittest.mock import patch
 
+from lib.publishing.store import PublishingStore
 from tests import test_publishing as fixtures
 
 
@@ -48,3 +50,32 @@ class PublishingStoreTests(unittest.TestCase):
         self.assertTrue(path.is_file())
         path.write_bytes(b"")
         self.assertEqual(self.publisher.status()["projects"], [])
+
+    def test_idle_tick_skips_database_until_scheduled_post_is_due(self):
+        draft = self.publisher.draft("game", "en", "Release notes", "A new release.", publish_at=1000)
+        self.publisher.review_from_panel(draft["id"], draft["hash"], "editor", approve=True)
+        with patch("lib.publishing.workflow.now", return_value=999):
+            self.publisher.tick()
+            with patch.object(self.publisher.store, "transaction", side_effect=AssertionError("should skip idle tick")):
+                self.publisher.tick()
+        with patch("lib.publishing.workflow.now", return_value=1000):
+            self.publisher.tick()
+        with self.publisher.store.transaction(readonly=True) as db:
+            self.assertEqual(self.publisher.store.get(db, "drafts", draft["id"])["state"], "awaiting-editor")
+
+    def test_idle_tick_detects_write_after_transaction_releases_lock(self):
+        transaction = self.publisher.store.transaction
+        other = PublishingStore(str(self.publisher.home))
+
+        @contextmanager
+        def transaction_then_queue():
+            with transaction() as db:
+                yield db
+            with other.transaction() as db:
+                other.put(db, "preparations", {"id": "prep1", "state": "queued"})
+
+        with patch.object(self.publisher.store, "transaction", transaction_then_queue):
+            self.publisher.tick()
+        with patch.object(self.publisher, "_wake_idle_worker") as wake:
+            self.publisher.tick()
+        wake.assert_called_once_with("preparation-worker.lock", queue="preparation")

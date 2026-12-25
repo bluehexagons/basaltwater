@@ -224,6 +224,41 @@ class TaskControlsTests(unittest.TestCase):
         server.request({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "basaltwater_tasks_list"}})
         mocked.result.assert_called_once_with("list", {})
 
+    def test_cancel_check_and_idle_tick_stat_gate_until_external_change(self) -> None:
+        identifier = self.manager.create({**self.values, "interval": "hourly", "start_at": 0}, run_now=False, now=1000.0)
+        cancel = self.manager._cancel_for_task(identifier)
+        self.assertFalse(cancel.is_set())
+        with patch.object(self.manager, "_load", side_effect=AssertionError("should skip unchanged stat")):
+            self.assertFalse(cancel.is_set())
+        # External process writes a cancellation request -> file stat changes immediately.
+        other = tasks.AgentTasks(self.home)
+        with other._transaction():
+            state = other._load()
+            state["tasks"][0]["cancel_requested"] = True
+            other._save()
+        self.assertTrue(cancel.is_set())
+        # Idle tick caches next event time and skips reloads until due or changed.
+        self.assertFalse(self.manager.tick(now=1010.0))
+        with patch.object(self.manager, "_load", side_effect=AssertionError("should skip idle tick")):
+            self.assertFalse(self.manager.tick(now=1020.0))
+
+    def test_cancellation_sees_state_replaced_during_poll(self) -> None:
+        identifier = self.manager.create(self.values, run_now=True, now=0)
+        other = tasks.AgentTasks(self.home)
+        load = self.manager._load
+
+        def load_then_cancel():
+            state = load()
+            with other._transaction():
+                other._load()["tasks"][0]["cancel_requested"] = True
+                other._save()
+            return state
+
+        cancel = self.manager._cancel_for_task(identifier)
+        with patch.object(self.manager, "_load", side_effect=load_then_cancel):
+            cancel.is_set()
+        self.assertTrue(cancel.is_set())
+
 
 if __name__ == "__main__":
     unittest.main()

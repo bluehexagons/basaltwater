@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from contextlib import ExitStack, nullcontext
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -133,6 +134,7 @@ class Publishing:
     def __init__(self, home: str | None = None):
         self.store = PublishingStore(home)
         self.home = self.store.home
+        self._idle_tick: tuple[tuple[int, ...], float | None] | None = None
 
     def _tools(self) -> list[dict]:
         from lib.publishing.auth import native_session_present
@@ -150,7 +152,7 @@ class Publishing:
 
     def account_status(self) -> dict:
         """Read only local account state without loading retained builds or drafts."""
-        with self.store.transaction() as db:
+        with self.store.transaction(readonly=True) as db:
             accounts = self.store.records(db, "accounts")
         return {"accounts": accounts, "tools": self._tools()}
 
@@ -816,9 +818,14 @@ class Publishing:
         job.update(state=state, revision=job.get("revision", 0) + 1)
         if state == "removed":
             job["removed_at"] = now()
-        for run in self.store.records(db, "runs"):
-            if run.get("job") == job["id"] and run["state"] == "queued":
-                self._cancel_queued(db, run)
+        queued_runs = db.execute("""
+            SELECT document FROM records
+            WHERE kind='runs' AND json_extract(document,'$.state')='queued'
+              AND json_extract(document,'$.job')=?
+            ORDER BY rowid DESC
+            """, (job["id"],)).fetchall()
+        for (raw_run,) in queued_runs:
+            self._cancel_queued(db, json.loads(raw_run))
         self.store.put(db, "jobs", job)
 
     def edit_schedule(self, job_id: str, interval_minutes: int) -> dict:
@@ -855,40 +862,126 @@ class Publishing:
                 job["next_at"] = now() + job["interval"]
             self._stop_job(db, job, {"pause": "paused", "resume": "enabled", "remove": "removed"}[action])
 
+    def _db_stat_signature(self) -> tuple[int, ...] | None:
+        db_path = self.store.root / "state.sqlite3"
+        try:
+            if any(os.path.lexists(str(db_path) + suffix) for suffix in ("-journal", "-wal")):
+                return None
+            return tuple(
+                field
+                for info in (self.store.root.lstat(), db_path.lstat())
+                for field in (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+            )
+        except OSError:
+            return None
+
+    @staticmethod
+    def _due_posts(db, instant: float) -> list[str]:
+        return [row[0] for row in db.execute("""
+            SELECT id FROM records
+            WHERE kind='drafts' AND json_extract(document,'$.state')='approved'
+              AND json_extract(document,'$.publish_at')>0
+              AND json_extract(document,'$.publish_at')<=?
+            ORDER BY rowid DESC
+            """, (instant,))]
+
+    @staticmethod
+    def _next_tick_deadline(db) -> float | None:
+        queries = (
+            "SELECT MIN(json_extract(document,'$.next_at')) FROM records WHERE kind='publishing_watches' AND json_extract(document,'$.next_at') IS NOT NULL",
+            "SELECT MIN(json_extract(document,'$.next_at')) FROM records WHERE kind='runner_pools' AND json_extract(document,'$.next_at') IS NOT NULL",
+            "SELECT MIN(json_extract(document,'$.itch_check.next_at')) FROM records WHERE kind='runs' AND json_extract(document,'$.itch_check.state')='queued' AND json_extract(document,'$.itch_check.next_at') IS NOT NULL",
+            "SELECT MIN(json_extract(document,'$.retry_at')) FROM records WHERE kind='archive_cleanup' AND json_extract(document,'$.retry_at') IS NOT NULL",
+            "SELECT MIN(json_extract(document,'$.next_at')) FROM records WHERE kind='jobs' AND json_extract(document,'$.state')='enabled' AND json_extract(document,'$.next_at') IS NOT NULL",
+            "SELECT MIN(json_extract(document,'$.publish_at')) FROM records WHERE kind='drafts' AND json_extract(document,'$.state')='approved' AND json_extract(document,'$.publish_at') IS NOT NULL AND json_extract(document,'$.publish_at')>0",
+        )
+        earliest: float | None = None
+        for sql in queries:
+            row = db.execute(sql).fetchone()
+            value = row[0] if row else None
+            if isinstance(value, (int, float)) and (earliest is None or value < earliest):
+                earliest = float(value)
+        return earliest
+
     def tick(self) -> None:
         """Called by the panel's existing scheduler owner, never an LLM task."""
         from lib.publishing.preparation import queue_github_check
         from lib.publishing import discovery as publishing_discovery, runners as publishing_runners
 
+        cached = self._idle_tick
+        if cached is not None:
+            signature, earliest = cached
+            if (earliest is None or now() < earliest) and self._db_stat_signature() == signature:
+                return
+            self._idle_tick = None
+
         with self.store.transaction() as db:
             tick_time = now()
             discovery = publishing_discovery.due(db, tick_time)
             waiting_builds = publishing_runners.due(db, tick_time)
-            pending_preparation = db.execute("""
-                SELECT 1 FROM records WHERE (kind='preparations'
-                AND json_extract(document,'$.state') IN ('queued', 'running')) OR (kind='runs'
-                AND (json_extract(document,'$.itch_check.state')='running'
-                     OR (json_extract(document,'$.itch_check.state')='queued'
-                         AND COALESCE(json_extract(document,'$.itch_check.next_at'),0)<=?))) OR (kind='artifacts'
-                AND (json_extract(document,'$.itch_preview.state') IN ('queued','running')
-                     OR json_extract(document,'$.steam_preview.state') IN ('queued','running'))) OR (kind='archive_cleanup'
-                AND json_extract(document,'$.retry_at')<=?) OR (kind='publishing_workspaces'
-                AND json_extract(document,'$.upload_after') IS NOT NULL) LIMIT 1
-                """, (tick_time, tick_time)).fetchone()
-            pending_recovery = db.execute("""
-                SELECT 1 FROM records WHERE (kind='runs'
-                AND json_extract(document,'$.state') IN ('queued', 'running')) OR (kind='rollouts'
-                AND json_extract(document,'$.switches') IS NOT NULL) LIMIT 1
-                """).fetchone()
-            for run in self.store.records(db, "runs"):
-                if run["state"] == "queued" and run.get("job"):
-                    self._cancel_queued(db, run)
-            due = [job for job in self.store.records(db, "jobs") if job["state"] == "enabled" and job["next_at"] <= tick_time]
+            pending_preparation = bool(
+                db.execute(
+                    "SELECT 1 FROM records WHERE kind='preparations' AND json_extract(document,'$.state') IN ('queued', 'running') LIMIT 1"
+                ).fetchone()
+                or db.execute(
+                    "SELECT 1 FROM records WHERE kind='runs' AND json_extract(document,'$.itch_check.state')='running' LIMIT 1"
+                ).fetchone()
+                or db.execute(
+                    "SELECT 1 FROM records WHERE kind='runs' AND json_extract(document,'$.itch_check.state')='queued' AND COALESCE(json_extract(document,'$.itch_check.next_at'),0)<=? LIMIT 1",
+                    (tick_time,),
+                ).fetchone()
+                or db.execute(
+                    "SELECT 1 FROM records WHERE kind='artifacts' AND json_extract(document,'$.itch_preview.state') IN ('queued','running') LIMIT 1"
+                ).fetchone()
+                or db.execute(
+                    "SELECT 1 FROM records WHERE kind='artifacts' AND json_extract(document,'$.steam_preview.state') IN ('queued','running') LIMIT 1"
+                ).fetchone()
+                or db.execute(
+                    "SELECT 1 FROM records WHERE kind='archive_cleanup' AND json_extract(document,'$.retry_at') IS NOT NULL AND json_extract(document,'$.retry_at')<=? LIMIT 1",
+                    (tick_time,),
+                ).fetchone()
+                or db.execute(
+                    "SELECT 1 FROM records WHERE kind='publishing_workspaces' AND json_extract(document,'$.upload_after') IS NOT NULL LIMIT 1"
+                ).fetchone()
+            )
+            pending_recovery = bool(
+                db.execute(
+                    "SELECT 1 FROM records WHERE kind='runs' AND json_extract(document,'$.state') IN ('queued', 'running') LIMIT 1"
+                ).fetchone()
+                or db.execute(
+                    "SELECT 1 FROM records WHERE kind='rollouts' AND json_extract(document,'$.switches') IS NOT NULL LIMIT 1"
+                ).fetchone()
+            )
+            stale_runs = db.execute("""
+                SELECT document FROM records
+                WHERE kind='runs' AND json_extract(document,'$.state')='queued'
+                  AND coalesce(json_extract(document,'$.job'),'')!=''
+                ORDER BY rowid DESC
+                """).fetchall()
+            for (raw_run,) in stale_runs:
+                self._cancel_queued(db, json.loads(raw_run))
+            due = [
+                json.loads(raw_job)
+                for (raw_job,) in db.execute("""
+                    SELECT document FROM records
+                    WHERE kind='jobs' AND json_extract(document,'$.state')='enabled'
+                      AND json_extract(document,'$.next_at')<=?
+                    ORDER BY rowid DESC
+                    """, (tick_time,)).fetchall()
+            ]
             for job in due:
                 job["next_at"] = tick_time + job["interval"]
                 self.store.put(db, "jobs", job)
                 if job.get("source") == "github" and queue_github_check(self, db, job):
                     pending_preparation = True
+            if not (discovery or waiting_builds or pending_preparation or pending_recovery or due
+                    or self._due_posts(db, tick_time)):
+                # Capture metadata before releasing the transaction lock. An
+                # intervening writer could otherwise make an idle result stale.
+                signature = self._db_stat_signature()
+                if signature is not None:
+                    self._idle_tick = (signature, self._next_tick_deadline(db))
+                return
         if discovery:
             self._wake_idle_worker(publishing_discovery.LEASE, queue="discovery")
         if waiting_builds:
@@ -929,8 +1022,8 @@ class Publishing:
                     if current["failures"] >= 3:
                         self._stop_job(db, current, "paused")
                     self.store.put(db, "jobs", current)
-        with self.store.transaction() as db:
-            due_posts = [draft["id"] for draft in self.store.records(db, "drafts") if draft["state"] == "approved" and draft["publish_at"] and draft["publish_at"] <= now()]
+        with self.store.transaction(readonly=True) as db:
+            due_posts = self._due_posts(db, now())
         for draft_id in due_posts:
             try:
                 self.export(draft_id, dispatch=True)

@@ -61,6 +61,7 @@ _TOKEN_USAGE_UNAVAILABLE = "Token usage unavailable; inspect the run before cont
 _FAILURE_LIMIT_REACHED = "Failure limit reached; resume to continue"
 _INTERRUPTED_REVIEW_REQUIRED = "Interrupted run requires review before continuing"
 _MAX_USAGE_REPAIRS = 100
+_StateSignature = tuple[tuple[int, int, int, int, int], ...]
 
 
 class TaskCreationConflict(ValueError):
@@ -722,6 +723,7 @@ class AgentTasks:
         self._lease: int | None = None
         self._state: dict[str, Any] | None = None
         self._legacy_state = False
+        self._idle_cache: tuple[_StateSignature, float | None] | None = None
         self.error = ""
         self.background_error = ""
         self._background_tick = background_tick
@@ -1012,8 +1014,10 @@ class AgentTasks:
                     raise RuntimeError("Prompt task storage limit reached; reduce saved tasks or pending event payloads")
                 self._state["runs"].remove(old)
             write_text_atomic(str(self.path), content, mode=0o600)
+            self._idle_cache = None
         except Exception:
             self._state = None
+            self._idle_cache = None
             raise
 
     def snapshot(self) -> dict[str, Any]:
@@ -1413,16 +1417,58 @@ class AgentTasks:
         task["stop_reason"] = (limit if limit and limit != _FAILURE_LIMIT_REACHED
                                 else _INTERRUPTED_REVIEW_REQUIRED)
 
+    def _state_signature(self) -> _StateSignature | None:
+        """Identify a state file and its containing directory for read-only reuse."""
+        try:
+            return tuple(
+                (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+                for info in (self.parent.lstat(), self.path.lstat())
+            )
+        except OSError:
+            return None
+
+    @staticmethod
+    def _next_idle_event_time(state: dict[str, Any]) -> float | None:
+        earliest: float | None = None
+        for saved_task in state["tasks"]:
+            if not (saved_task["enabled"] or saved_task["queued"]):
+                continue
+            candidates: list[float] = []
+            if saved_task["deadline_at"]:
+                candidates.append(saved_task["deadline_at"])
+            if saved_task["queued"] and saved_task["not_before"]:
+                candidates.append(saved_task["not_before"])
+            if saved_task["enabled"] and saved_task["next_run"] is not None:
+                candidates.append(max(saved_task["next_run"], saved_task["not_before"]))
+            for moment in candidates:
+                if earliest is None or moment < earliest:
+                    earliest = moment
+        return earliest
+
     def _cancel_for_task(self, identifier: str):
         manager = self
 
         class Cancellation:
+            def __init__(self) -> None:
+                self._cached: tuple[_StateSignature, bool] | None = None
+
             def is_set(self) -> bool:
                 if manager._stop.is_set() or manager._cancel.is_set():
                     return True
-                state = manager.snapshot()
-                task = next((item for item in state["tasks"] if item["id"] == identifier), None)
-                return task is None or task["cancel_requested"]
+                signature = manager._state_signature()
+                cached = self._cached
+                if cached is not None and cached[0] == signature:
+                    return cached[1]
+                with manager._transaction(create=False):
+                    state = manager._load()
+                    task = next((item for item in state["tasks"] if item["id"] == identifier), None)
+                    cancelled = task is None or task["cancel_requested"]
+                    # Another process can replace the file as we read it.
+                    self._cached = None
+                    if (signature is not None and not manager._legacy_state
+                            and signature == manager._state_signature()):
+                        self._cached = (signature, cancelled)
+                return cancelled
 
         return Cancellation()
 
@@ -1432,6 +1478,13 @@ class AgentTasks:
         if self._stop.is_set():
             return False
         current = time.time() if now is None else now
+        signature = self._state_signature()
+        cached = self._idle_cache
+        if cached is not None:
+            cached_signature, earliest = cached
+            if signature == cached_signature and (earliest is None or current < earliest):
+                return False
+            self._idle_cache = None
         with self._transaction():
             state = self._load()
             if self._stop.is_set() or any(run["status"] == "running" for run in state["runs"]):
@@ -1458,6 +1511,9 @@ class AgentTasks:
                 task = next((task for task in state["tasks"] if task["enabled"] and task["next_run"] is not None
                              and task["next_run"] <= current and task["not_before"] <= current), None)
             if task is None:
+                if (signature is not None and not self._legacy_state
+                        and signature == self._state_signature()):
+                    self._idle_cache = (signature, self._next_idle_event_time(state))
                 return False
             self._reconcile_storage_error(state, task)
             day = datetime.fromtimestamp(current, timezone.utc).strftime("%Y-%m-%d")
