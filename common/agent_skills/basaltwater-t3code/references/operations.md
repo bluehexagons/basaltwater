@@ -16,6 +16,10 @@ basaltw agent doctor --tool codex --capability t3code --capability host --record
 
 Only Basaltwater updates automatically maintain its readiness and rollback history.
 
+`t3 usage limits` prints the cached quota and reset times as JSON without
+refreshing a provider. An entry under `accessRequests` in `t3 usage tokens` or
+`t3 usage cost` needs the owner to turn on **Show in Usage** for that provider.
+
 ## Claude Code through T3
 
 Run `basaltw agent doctor --tool claude --capability t3code` on the project
@@ -85,13 +89,18 @@ Compare with **Settings → Providers → Antigravity**. T3 prefers a compatible
 
 ## Additional providers
 
-- [Codex](https://github.com/pingdotgg/t3code/blob/v0.1.10/docs/user/providers-codex.md) — check the selected instance's version, workspace settings, login,
+- [Codex](https://github.com/pingdotgg/t3code/blob/v0.1.18/docs/user/providers-codex.md) — check the selected instance's version, workspace settings, login,
   model and client support, including image tools. CLI login changes leave
-  managed ChatGPT (Standard speed) intact. A shadow home shares config and
-  sessions but has its own login. Separate homes isolate sessions.
+  managed ChatGPT (Standard speed) intact. An **Account folder** shares config
+  and sessions but has its own login. A separate **Config folder** isolates
+  sessions.
 - [Antigravity](#antigravity-through-t3) — Gemini models and optional partner
   models through Google's Antigravity runtime.
-- [ACP](https://github.com/pingdotgg/t3code/blob/v0.1.10/docs/user/providers-acp.md) — **Settings → Providers → Add provider → Show more**.
+- [GitHub Copilot](https://github.com/pingdotgg/t3code/blob/v0.1.18/docs/user/providers-copilot.md)
+  — native from 0.1.18 and off by default. The owner installs `@github/copilot`.
+  It uses the `gh` login unless it has its own. Decline unencrypted login
+  storage unless the owner accepts it.
+- [ACP](https://github.com/pingdotgg/t3code/blob/v0.1.18/docs/user/providers-acp.md) — **Settings → Providers → Add provider → More agents**.
   Registry agents own authentication and sandboxing. Local commands take
   literal arguments. Both run on the environment host. Verify negotiated
   v2 preview or v1 capabilities for model options and import. Basaltwater
@@ -115,8 +124,9 @@ Check the direct session separately from relay health.
   Basaltwater's standard client grant includes `relay:write` for existing
   preferences and unlinking.
 - On 0.1.15+ with a healthy background service, run `t3 connect --for you@example.com`
-  as the service account with the owner's verified address. Match the private
-  code in **T3 Connect** on that owner's device. Use `t3 connect request status`
+  as the service account with the owner's verified address. The owner matches the
+  private code in **T3 Connect** in the account menu, or in the desktop
+  notification, before adding the machine. Use `t3 connect request status`
   or `t3 connect request cancel`. For older hosts or host sign-in see
   [headless linking and restart](https://github.com/bluehexagons/basaltwater/blob/main/docs/services/device-pairing.md#t3-connect-management).
 - Before enabling [device approval](https://github.com/pingdotgg/t3code/blob/v0.1.10/docs/user/remote-access.md#approve-new-devices)

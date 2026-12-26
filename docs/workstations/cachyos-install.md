@@ -119,7 +119,7 @@ is available, its journal reports deferred launch until KDE login. Check the
 printed user journal unit if the worker fails.
 Queueing does not prove provider readiness: verify an authenticated thread and
 terminal. If T3 cannot
-discover Codex, set its provider **Binary path** to the absolute path printed
+discover Codex, set its provider **Command** to the absolute path printed
 by setup, typically `/home/USER/.local/bin/codex`. Use
 **Settings → Sharing & access** to share this desktop environment and
 **Settings → Environments** to manage connections from this client.

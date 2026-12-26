@@ -2,9 +2,10 @@
 
 In T3, link the full PR URL when taking over or pushing, including each
 stack layer. Follow the active [watch workflow](../../basaltwater-project-development/references/t3-issue-to-pr.md).
-Use `watch_pull_request` for pending work and yield as directed. On wake,
-read the current head, base and outstanding reviews. Skip duplicate
-notifications. Use `ci_logs` to distinguish a regression from runner
+Use `watch_pull_request` for pending work and yield as directed. A wake can
+mean a check needs a maintainer's approval to run, so ask for it rather than
+treating the check as failed. On wake, read the current head, base and
+outstanding reviews. Skip duplicate notifications. Use `ci_logs` to distinguish a regression from runner
 trouble. Unwatch before handoff as the session requires.
 
 Outside T3 check the forge's current PR view. For GitHub, start with

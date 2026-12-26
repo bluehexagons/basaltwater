@@ -167,14 +167,16 @@ before reporting it as installable.
   installation. For a Debian package from another channel, check its exact
   package changelog for the backported fix before closing the finding.
   [XRDP advisory](https://github.com/neutrinolabs/xrdp/security/advisories/GHSA-q78h-v6gv-p36p)
-- Track the T3 Headless Shell build and the Playwright MCP Firefox build as
-  separate findings. T3 `0.1.17` pins `158.0.8127.88`, and MCP `0.0.88` still
-  lists Firefox `162.0`. For Firefox regression tests, Playwright Test
+- T3 `0.1.18` pins Headless Shell `159.0.8154.112`, the Linux build with the
+  December 17 Chrome security fixes. T3 downloads it at the next preview after
+  the update. Check for that version under `~/.t3/tools/chrome-headless-shell`.
+  [T3 pin](https://github.com/pingdotgg/t3code/blob/v0.1.18/apps/server/src/preview/PreviewBrowser.ts) ·
+  [Chrome security release](https://chromereleases.googleblog.com/2026/12/stable-channel-update-for-desktop_01147941507.html)
+- The Playwright MCP Firefox build is still open. MCP `0.0.88` lists Firefox
+  `162.0`. For Firefox regression tests, Playwright Test
   `1.66.1` ships Firefox `162.0.1` with the Mozilla fix. Use a verified browser
-  context for untrusted pages while the bundled builds await confirmation.
-  Close either finding once the actual selected build has upstream fix evidence.
-  [T3 pin](https://github.com/pingdotgg/t3code/blob/v0.1.17/apps/server/src/preview/PreviewBrowser.ts) ·
-  [Chrome security release](https://chromereleases.googleblog.com/2026/12/stable-channel-update-for-desktop_01147941507.html) ·
+  context for untrusted pages while the bundled build awaits confirmation.
+  Close the finding once the actual selected build has upstream fix evidence.
   [MCP manifest](https://unpkg.com/playwright-core@1.67.0-alpha-2026-12-17/browsers.json) ·
   [Playwright Test release](https://github.com/microsoft/playwright/releases/tag/v1.66.1) ·
   [Mozilla advisory](https://www.mozilla.org/en-US/security/advisories/mfsa2026-142/)

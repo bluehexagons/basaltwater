@@ -4,11 +4,15 @@
 
 ## Stable feature baseline
 
-The verified stable baseline is **0.1.17** on GitHub and npm. Check AUR/WinGet availability and the installed desktop version
-separately. This release retains Orchestrator V2 and service launcher protocol
-4, with support for protocol 3 launchers during remote updates. Use compatible
-V2 releases for the server and its desktop and mobile clients.
-[Upstream release notes](https://github.com/pingdotgg/t3code/releases/tag/v0.1.17)
+The stable baseline is **0.1.18** on GitHub, npm, AUR and WinGet. See
+[what has been checked](#verified-baseline), and check the installed desktop
+version separately. This release retains Orchestrator V2 and service launcher
+protocol 4, with support for protocol 3 launchers during remote updates. It
+refuses an update from the app while an
+[old launcher](../../common/agent_skills/basaltwater-t3code/references/updates.md#old-running-launcher)
+is still running. Use compatible V2 releases for the server and its desktop and
+mobile clients.
+[Upstream release notes](https://github.com/pingdotgg/t3code/releases/tag/v0.1.18)
 
 The Basaltwater v2.0.0 qualification starts with fresh T3 installations and
 existing Orchestrator V2 installations. See the
@@ -17,19 +21,19 @@ for legacy T3 state.
 
 The release's recommended provider versions are Codex **0.159+**, Claude Code
 **2.1.301+**, OpenCode 2 **2.0.18+**, and Pi **1.0+**.
-The [provider compatibility manifest](https://github.com/pingdotgg/t3code/blob/v0.1.17/apps/server/src/provider/model-manifest.json)
+The [provider compatibility manifest](https://github.com/pingdotgg/t3code/blob/v0.1.18/apps/server/src/provider/model-manifest.json)
 also marks Codex 0.156+, Claude Code 2.1.280+ and Pi 0.84.3+ supported; distinguish recommended
 versions from minimum support. Inspect **Settings → Providers** for the selected account,
 binary, version, and readiness. Setup manages only selected Basaltwater
-providers; T3's additional Pi, Muse Code, Grok Build, and ACP Registry choices
-do not imply that Basaltwater installed, authenticated, or qualified them.
+providers; T3's additional GitHub Copilot, Pi, Muse Code, Grok Build, and ACP
+Registry choices do not imply that Basaltwater installed, authenticated, or qualified them.
 Antigravity recommends **1.5.22 to below 2**. The manifest marks
 Antigravity versions below **1.5.1** broken. The bundled Codex chat default
 is `gpt-6.3-astra`, which requires Codex **0.177.3+**. Claude Opus and Sonnet
-5.6 require Claude Code **2.1.354+**. T3 0.1.17 bundles the 5.5 list and adds
-5.6 when it refreshes model metadata from its repository, so an offline host
-keeps showing 5.5. Check the selected instance's live catalog before
-requesting any of these models.
+5.6 require Claude Code **2.1.354+**. T3 0.1.18 bundles both and makes Opus 5.6
+the Claude chat default, so update an older Claude Code before starting new
+threads. Check the selected instance's live catalog before requesting any of
+these models.
 
 See [model selection](agent-subagents.md) for Standard service and context
 guidance.
@@ -82,8 +86,12 @@ agent session** to reload one thread without restarting the whole server.
   protocols 3 and 4. SQLite reached migration 164 and passed its integrity
   check. The older version refused the migrated database. The installed
   helper issued all 16 browser-session permissions and refused link reuse.
-  The CachyOS staging and database checks ran on Linux. Managed service
-  recovery and native workstation activation still need qualification.
+  The CachyOS staging and database checks ran on Linux. On 0.1.18 a fresh
+  server started and created its database at migration 185. Preflight accepted
+  protocols 3 and 4 through a symlink. A managed Debian VM updated to 0.1.18
+  passes doctor, with launcher and server on the same version. Downgrade
+  refusal and pairing have not been repeated on 0.1.18. Managed service recovery
+  and native workstation activation still need qualification.
 - **Service recovery.** Disposable checks exercised WAL data behind a
   symlinked V2 database and confirmed that an older runtime stays stopped
   after a failed update if it cannot read the migrated database. Native
@@ -95,7 +103,8 @@ agent session** to reload one thread without restarting the whole server.
   Codex turn. An attended CachyOS session on T3 0.1.17, Claude Code 2.1.354
   and Opus 5.6 loaded the repository instructions and all 13 installed
   skills, then completed edits, tests and Git publication in Full access.
-  Its live catalog listed both 5.6 models without a T3 update. Supervised
+  A Debian session on 0.1.18 with Opus 5.6 also completed edits, tests and
+  Git publication. Supervised
   approve and deny, billing, cancellation and a new session after refresh
   still need checks. Managed OpenCode 2.6.1 resolved a model catalog on
   disposable Debian. Existing-database migration and authenticated OpenCode

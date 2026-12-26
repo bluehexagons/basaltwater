@@ -4,7 +4,9 @@ Use the active T3 instructions and tool schemas for native scheduling,
 webhooks, goals, and PR watches. Use Basaltwater tasks for independent Codex
 jobs with lifetime attempt, deadline, or token limits and execution receipts.
 A Basaltwater job has its own context, permissions, and tools. Give each job
-one owner. See the [T3 scheduler contract](https://github.com/pingdotgg/t3code/blob/v0.1.10/packages/contracts/src/scheduledTask.ts)
+one owner. Claude's own `/loop` and cron jobs live in its process and end with
+it, so use a T3 schedule for work that must survive a restart. T3 0.1.18 lists
+those jobs as background work, and **Stop** ends them. See the [T3 scheduler contract](https://github.com/pingdotgg/t3code/blob/v0.1.10/packages/contracts/src/scheduledTask.ts)
 and [project settings](https://github.com/pingdotgg/t3code/blob/v0.1.10/docs/user/project-settings.md)
 for native controls.
 

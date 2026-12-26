@@ -56,6 +56,13 @@ usually only changes a directory entry. Neither demonstrates freed bytes.
 Report an unavailable owner-app removal operation as feedback instead of
 substituting raw filesystem deletion, SQLite edits, or internal helpers.
 
+T3 0.1.18 can shrink its own history. **Settings → Labs → Delete old tool calls**
+is off by default. Once the database passes 1 GiB it permanently deletes tool
+calls, their output and reasoning from subagents idle for 2 days and other
+threads idle for 30. Messages, answers and failed steps stay. Turn it on only
+when nobody needs that output as evidence, and export what must be kept first.
+[T3 history cleanup](https://github.com/pingdotgg/t3code/blob/v0.1.18/docs/user/background-service.md)
+
 ### Inactive Codex sessions owned by T3
 
 Join exact native Codex UUIDs to T3 provider bindings before classifying a

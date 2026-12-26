@@ -831,7 +831,7 @@ def install_antigravity(config: SetupConfig) -> None:
         nvm_dir = os.path.join(user_home, ".nvm")
         if os.path.dirname(path) not in t3_dirs and not user_paths.path_within(path, nvm_dir):
             print(
-                "  Warning: agy is outside T3 Code's default service PATH; set its binary path "
+                "  Warning: agy is outside T3 Code's default service PATH; set it as the Command "
                 "in T3 Code's Antigravity provider settings if you want T3 to reuse it."
             )
     print("  For terminal sign-in, run agy login --no-browser as the target user.")

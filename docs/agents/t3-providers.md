@@ -16,9 +16,11 @@ Stable 0.1.2 adds `t3 thread` commands for scripts on the environment host.
 `t3 thread list --json` and `t3 thread show THREAD_ID` inspect existing work;
 `start` creates an ordinary thread and `send` queues a message without
 interrupting a running turn. `--wait` exits 2 when an answer is needed in the
-app. Use native `delegate_task` for child work inside a T3 session and keep
+app. From 0.1.18, `send --fresh` starts a new provider session in the same
+thread, and `settle` and `unsettle` move a thread out of the active list and
+back. Use native `delegate_task` for child work inside a T3 session and keep
 top-level thread creation within the user's requested scope. See the
-[upstream host CLI guide](https://github.com/pingdotgg/t3code/blob/v0.1.2/docs/user/outside-agents.md#scripts-on-the-host).
+[upstream host CLI guide](https://github.com/pingdotgg/t3code/blob/v0.1.18/docs/user/outside-agents.md#scripts-on-the-host).
 
 Managed setup refreshes reload selected provider configuration and skills. On
 CachyOS desktop, a detached user worker gracefully sends SIGTERM to a running
@@ -58,10 +60,13 @@ backups are created only by its own update flow. See the upstream
 and [release notes](https://github.com/pingdotgg/t3code/releases/tag/v0.1.0)
 for the global update action.
 
-T3 0.1.14 asks before reading each provider's local usage history. Review
-**Settings → Providers → Usage access** on the owning environment. Some
-account matching and quota features also need this consent. Setup preserves
-the owner's choice. [Usage access and retention](https://github.com/pingdotgg/t3code/blob/v0.1.14/docs/user/usage.md#understand-your-usage)
+T3 asks before reading each provider's local usage history. Review **Show in
+Usage** for each provider in **Settings → Providers** on the owning environment.
+Before 0.1.18 this was **Usage access**. Some account matching and quota features
+also need this consent. Setup preserves the owner's choice. On the server,
+`t3 usage limits`, `t3 usage tokens` and `t3 usage cost` print the same data as
+JSON. They never refresh a provider or spend a reset credit.
+[Usage and the CLI](https://github.com/pingdotgg/t3code/blob/v0.1.18/docs/user/usage.md#read-usage-from-the-cli)
 
 **No project** threads use individual folders under `~/.t3/scratch` on the
 managed Debian service. T3's enabled native retention can remove projectless
@@ -94,6 +99,15 @@ PRs created through `gh` and each layer of a stack.
   start a new provider session with the conversation context. Grok Build
   instances use their own T3 sign-in or `CURSOR_API_KEY`.
   [Upstream Grok Build guide](https://github.com/pingdotgg/t3code/blob/v0.1.14/docs/user/providers-grok.md)
+- **GitHub Copilot.** T3 0.1.18 has its own provider, off by default.
+  Basaltwater does not install or manage it. Install the CLI as the service
+  user with `npm install -g @github/copilot`, then enable it in **Settings →
+  Providers**. It uses the server's `gh` login unless you sign in separately, so
+  check which GitHub account pays for its requests. A server without a keychain
+  can only save a separate login unencrypted in `~/.copilot/config.json`. T3
+  asks first. Decline to keep using `gh`. Copilot agents added from the ACP
+  Registry keep working but do not share threads with the new provider.
+  [GitHub Copilot guide](https://github.com/pingdotgg/t3code/blob/v0.1.18/docs/user/providers-copilot.md)
 - **MCP sign-in in Codex and Claude.** With T3 0.1.12, an affected thread
   can offer **Sign in** for an MCP server configured on its provider
   instance. Confirm the selected instance and account before approving.
@@ -117,7 +131,7 @@ before switching. OpenCode converts its database on first use.
    from the controller. On the project environment open **Settings → Providers
    → OpenCode**, enable the instance and leave **Server URL** empty for
    T3's local server. If discovery fails, compare the executable and version
-   with the doctor result. Check any custom binary path or environment.
+   with the doctor result. Check any custom **Command** or environment variables.
 2. On the target as the service user, inspect `opencode auth list --standalone`
    and `opencode models --standalone`. Free models can appear without a key.
    To sign in through a browser, run
@@ -286,22 +300,28 @@ after sign-in succeeds.
 
 ### T3-managed MCP servers
 
-In 0.1.14, enable **Settings → Labs → MCP gateway** on the owning environment
-to expose **Settings → Tools** for importing, adding, and signing in to MCP
-servers. T3 stores imported server definitions separately from provider
+Use **Settings → Tools** on the owning environment to import, add and sign in to
+MCP servers. T3 stores imported server definitions separately from provider
 configuration. Imported OAuth servers need a new sign-in. Use the private
 credential prompt or a reference to an environment variable available to
 the T3 service. Keep credentials out of project files and `settings.json`.
+
+From 0.1.18 the MCP gateway is always on. It holds the sign-in for these
+servers and starts command servers when a session first uses them. Turn on
+**Start with every session** for one that must watch files or hold a port open.
+A server that stays in an agent's own configuration starts and signs in as
+before. To turn the gateway off, set `mcpGateway` to `false` in the
+[managed policy](https://github.com/pingdotgg/t3code/blob/v0.1.18/docs/user/managed-policy.md#other-capabilities).
 
 Review the scope before adding a server. Environment defaults apply across
 supported agents, and a project override can add or disable a server only
 for that project. In 0.1.15, the Tools table shows discovered configurations
 from other projects after an import, including entries with distinct
 arguments. Review the chosen thread's tools and skills after a session
-restart. Basaltwater setup preserves the owner's gateway setting and manages
-its own skill files and provider configuration through the existing paths.
+restart. Basaltwater setup leaves these servers alone and manages its own skill
+files and provider configuration through the existing paths.
 [Basaltwater permissions guide](agent-security.md)
-· [Tagged T3 Tools guide](https://github.com/pingdotgg/t3code/blob/v0.1.15/docs/user/tools.md)
+· [Tagged T3 Tools guide](https://github.com/pingdotgg/t3code/blob/v0.1.18/docs/user/tools.md)
 
 ### Native mobile device workflows
 

@@ -167,15 +167,18 @@ t3 connect --for you@example.com
 t3 connect request status
 ```
 
-On a device signed in to that account, open **T3 Connect** from the account
-menu. Match the verification code and approve within seven days. The background
-service completes linking after approval. Run `t3 connect request cancel` to
+The T3 Code desktop app shows the request as a notification from 0.1.18. On any
+other signed-in device, open **T3 Connect** from the account menu. Match the
+verification code before you add the machine. Requests last up to seven days.
+Closing the notification silences new ones on that desktop for 24 hours, so use
+the account menu if a later request does not appear. The background service
+completes linking after approval. Run `t3 connect request cancel` to
 withdraw a pending request, or `t3 connect status` to check relay access.
 Compatible clients connect to the account's environments automatically. To
 leave one out on a device, disable or remove it in **Settings → Environments**.
 
-On 0.1.16, a route discovered through Connect still depends on Connect for
-sign-in. To keep the route usable through a relay outage, choose **Pair directly**
+A route discovered through Connect still depends on Connect for
+sign-in and stops within an hour of losing it. To keep the route usable through a relay outage, choose **Pair directly**
 on that route while connected. Revoke the resulting device session on the host
 under **Sharing & access**. Signing out or switching accounts removes the
 discovered routes from the client.
@@ -192,8 +195,11 @@ Wait for active turns to finish before restarting; a service restart interrupts
 them. The native command handles relay-install confirmation and authorization.
 Inspect the resulting relay status and verify a client connection. To turn
 Connect off, run `t3 connect unlink`, then `t3 service restart`.
-See upstream [remote access](https://github.com/pingdotgg/t3code/blob/v0.1.16/docs/user/remote-access.md)
-and [Connect troubleshooting](https://github.com/pingdotgg/t3code/blob/v0.1.16/docs/user/t3-connect-troubleshooting.md).
+If a host's Connect address is missing from public DNS, wait before linking it
+again. From 0.1.18 the host asks for it to be published again after 5 minutes,
+and it can take 30 more to appear everywhere.
+See upstream [remote access](https://github.com/pingdotgg/t3code/blob/v0.1.18/docs/user/remote-access.md)
+and [Connect troubleshooting](https://github.com/pingdotgg/t3code/blob/v0.1.18/docs/user/t3-connect-troubleshooting.md).
 
 For a shareable Connect status alongside the local T3 service checks, run
 `basaltw agent doctor --t3-connect` as the service account. It reports relay

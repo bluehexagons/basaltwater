@@ -52,7 +52,7 @@ It preserves T3 settings, history, login credentials, and desktop launchers.
 Desktop setup protects the default `~/.t3` state directories with private
 permissions, retaining their contents. Unsafe symlinks or ownership stop setup.
 Setup prints provider executable paths; if a KDE-launched T3 cannot find a
-provider, use its **Binary path** setting. Verify a thread and terminal in the
+provider, set that path as its **Command**. Verify a thread and terminal in the
 app; a terminal CLI check does not establish GUI provider discovery. Desktop
 mode does not require the separate Node/npm runtime used by the web service.
 
@@ -65,7 +65,9 @@ and skips startup if that executable has been uninstalled. After all setup steps
 saved state and notifications finish, an independent worker gracefully reloads a
 running app or starts a stopped app using KDE's user-manager environment. Without
 an active graphical session it reports deferred launch until KDE login. A normal
-quit leaves T3 stopped until the next login or explicit setup/refresh.
+quit leaves T3 stopped until the next login or explicit setup/refresh. Closing
+the window also stops local agents unless you turn on **Settings → Labs → Keep
+running in tray**.
 Manage startup in KDE's **System Settings → Autostart**; a desktop setup or
 refresh re-enables the managed entry. Custom files or symlinks at its destination
 are preserved and reported before package changes. Switching successfully to
@@ -75,7 +77,16 @@ web mode removes this entry; a failed web activation preserves it. See
 On the desktop host, use **Settings → Sharing & access** to enable T3 Connect
 or enable **Network access** and create a one-time LAN pairing link. Use the
 managed web-service commands below for its separate environment. See the
-[T3 remote-access guide](https://github.com/pingdotgg/t3code/blob/v0.1.15/docs/user/remote-access.md).
+[T3 remote-access guide](https://github.com/pingdotgg/t3code/blob/v0.1.18/docs/user/remote-access.md).
+
+From 0.1.18, turning on T3 Connect also makes the desktop app listen on this
+machine's LAN and Tailscale addresses, over plain HTTP, so your signed-in
+devices can connect directly. The workstation firewall decides who reaches it.
+With [managed access](#optional-workstation-firewall), only the selected sources
+can. Without a firewall, any device on the network reaches the sign-in check. To
+keep every connection inside T3 Connect, use `--no-lan-access`, which also closes
+the other managed ports.
+The managed web service sets its own bind address and never opens this listener.
 
 For helper errors, see [AUR download failures](cachyos-diagnostics.md#aur-download-failures).
 For an established installation, see [switching modes](cachyos-t3-maintenance.md#switch-modes-on-a-later-setup).

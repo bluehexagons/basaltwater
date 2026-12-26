@@ -216,6 +216,23 @@ are healthy. Turning the setting off can leave one last retry during T3's
 release grace period. Doctor ignores historical denials after a saved opt-out.
 [T3 power settings](https://github.com/pingdotgg/t3code/blob/v0.1.16/docs/user/diagnostics.md#background-activity-and-power)
 
+#### Telemetry
+
+T3 sends usage events to its developers at the **Minimal** level unless you
+change it. Events carry hashed IDs, model names and token counts, but no
+prompts, responses or file contents. **Full** adds custom model names, which can
+reveal a private deployment. Setup leaves the choice to you.
+
+Change it under **Settings → General → Privacy & telemetry**. To lock a server,
+add `T3CODE_TELEMETRY_TIER=off` to its private `~/.t3/service.env` and restart
+T3 after active work. Administrators can set `"telemetry": false` in the managed
+policy instead. Releases before 0.1.18 ignore the saved level and need
+`T3CODE_TELEMETRY_ENABLED=false`.
+
+Agent feedback is separate. It is on in 0.1.18 as **When I ask**, and each
+report waits for your approval. Turn it off under **Settings → Maintenance**.
+[T3 telemetry](https://github.com/pingdotgg/t3code/blob/v0.1.18/docs/user/telemetry.md)
+
 ### Runtime updates and recovery
 
 Basaltwater v2 supports fresh installs and existing Orchestrator V2 data.
@@ -275,6 +292,9 @@ unchanged, and the target user's normal npm configuration remains unchanged.
 If the client reports that its update needs a newer T3 Code service launcher,
 rerun the same Basaltwater setup on that VM or follow the focused
 [launcher recovery procedure](../../common/agent_skills/basaltwater-t3code/references/updates.md#launcher-recovery).
+If it refuses because the running launcher is old, a
+[service restart](../../common/agent_skills/basaltwater-t3code/references/updates.md#old-running-launcher)
+is usually enough.
 The doctor then validates the selected runtime. If npm 12 already
 produced an incomplete candidate and T3 rolled back, setup identifies the retained
 `failed` or `rolled-back` npm-backed candidate from reviewed service state
@@ -348,10 +368,10 @@ against a different Node runtime. A failed archive probe is reported without
 stopping an active service; restore the damaged
 version from its matching upstream release archive and rerun setup. Basaltwater
 keeps the managed HTTPS route at 50 MiB per request and the pairing route
-at its smaller limit. The 0.1.16 web and desktop clients allow attachments
-up to 2 GiB on local and direct Tailscale connections. That allowance does
-not raise a reverse proxy's request limit. See the upstream
-[attachment limits](https://github.com/pingdotgg/t3code/blob/v0.1.16/docs/user/composer.md),
+at its smaller limit. Web and desktop clients allow attachments up to 2 GiB on
+the same computer and over direct LAN or Tailscale connections. That allowance
+does not raise a reverse proxy's request limit. See the upstream
+[attachment limits](https://github.com/pingdotgg/t3code/blob/v0.1.18/docs/user/composer.md),
 [background-service documentation](https://github.com/pingdotgg/t3code/blob/main/docs/user/background-service.md),
 [update documentation](https://github.com/pingdotgg/t3code/blob/main/docs/user/updating.md),
 and [release process](https://github.com/pingdotgg/t3code/blob/main/docs/operations/release.md).

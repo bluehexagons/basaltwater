@@ -45,17 +45,35 @@ wait. Verify the running service reports the requested version. A healthy
 service can still be running the previous version. Even auth and Connect
 commands can migrate an offline database.
 
-From 0.1.17, the background service can download a release for its current
-track before activation.
+On a machine that is nearly always on, the background service downloads
+releases for its track in advance. Other machines download when you update.
 For Basaltwater-managed provider CLIs, use the managed update workflow to
 preserve its package and version rules. T3's opt-in **Automatically update
 provider CLIs** setting is for environments where T3 owns those updates.
-[T3 update guide](https://github.com/pingdotgg/t3code/blob/v0.1.17/docs/user/updating.md)
+[T3 update guide](https://github.com/pingdotgg/t3code/blob/v0.1.18/docs/user/updating.md)
 
 Allow 30 minutes for startup. Doctor requires three healthy checks on the
 same invocation. After any error inspect the original job, invocation and
 boot log for migration progress. Keep the database. Never launch another
 server on the port or bypass policy, migration or downgrade refusals.
+
+## Old running launcher
+
+**Update server** replaces the server but leaves the old launcher running until
+the service restarts. From 0.1.18, T3 refuses the next update from the app if
+that launcher is older than the 0.1.17 stable release, because a rollback could
+damage the database. Nothing has changed when it refuses.
+
+- If the message gives a `t3 service restart` command, finish active work, run
+  it on the server and update again.
+- Otherwise rerun saved Basaltwater setup. It checks the database, installs the
+  current launcher and restarts the service.
+- Setup and the manual `t3 update` make no database backup. First stop the
+  service from a terminal outside T3 and copy `statev2.sqlite` with its `-wal`
+  and `-shm` files. T3 also asks for this route when a large database could
+  outlast the launcher's time limit.
+
+[T3 recovery steps](https://github.com/pingdotgg/t3code/blob/v0.1.18/docs/user/updating.md#update-refused-old-service-launcher)
 
 ## Launcher recovery
 
@@ -121,14 +139,16 @@ apply to T3 launches only.
   remain unverified.
   Resolve privately before restart. Basaltwater `--fix` preserves the file
   and skips runtime repair and restart. Startup wait is skipped too.
-- **Database** — **Settings → Maintenance → Reclaim** stops agents and the
-  server, rebuilds and restarts. Arrange downtime, backup and about twice
-  the live size across temp and database filesystems plus WAL headroom.
+- **Database** — T3 returns freed space in the background. Databases from
+  older releases need one **Settings → Maintenance → Reclaim** first. It stops
+  agents and the server, rebuilds and restarts. Arrange downtime, backup and
+  about twice the live size across temp and database filesystems plus WAL
+  headroom.
   Inspect another environment with `t3 doctor --dry-run --base-dir PATH`.
   Native `t3 doctor --fix` can stop a matching installed service. Stop
   manual servers or desktop first. Preserve custom data roots and migration
   blocks. Keep reclamation and old database deletion out of cache cleanup.
-  [Upstream maintenance](https://github.com/pingdotgg/t3code/blob/v0.1.8/docs/user/background-service.md)
+  [Upstream maintenance](https://github.com/pingdotgg/t3code/blob/v0.1.18/docs/user/background-service.md)
 
 ## Refresh from a T3 terminal
 

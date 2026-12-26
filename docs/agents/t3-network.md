@@ -63,6 +63,20 @@ T3 HTTPS URL after pairing. If a saved browser session stops working, reopen the
 HTTPS panel's **Pair a device** page or the standalone portal to enroll again.
 See [device pairing](../services/device-pairing.md) for origin and cookie diagnostics.
 
+### Direct connections for T3 Connect devices
+
+From 0.1.18, a server with T3 Connect on and no chosen bind address also listens
+on its private LAN and Tailscale addresses. Signed-in desktop and mobile apps
+then connect directly, over plain HTTP. On a Linux VM only Tailscale opens.
+
+Managed Debian and CachyOS web services set their bind address, so an update
+never opens this listener. They keep using T3 Connect, the managed HTTPS route or
+the bind you selected. The desktop apps on CachyOS and Windows do open it.
+Their firewall decides who can reach the port.
+[CachyOS](../workstations/cachyos-t3-code.md#t3-code-desktop)
+· [Windows](../../common/agent_skills/basaltwater-project-development/references/t3-platforms.md#desktop-app-network-and-tray)
+· [Upstream remote access](https://github.com/pingdotgg/t3code/blob/v0.1.18/docs/user/remote-access.md)
+
 ### Browser authentication diagnostics
 
 An unpaired browser can report WebSocket authentication failures while showing

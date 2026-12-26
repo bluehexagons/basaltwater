@@ -70,12 +70,14 @@ are executable and owned by `t3code-bin`. If `package.t3code-bin` passes but
 `tool.t3code` fails, inspect the reported file with `pacman -Qo` and check the
 package with `pacman -Qk t3code-bin` before retrying setup.
 
-Use the app's provider settings, local provider login, and absolute provider
-binary paths if KDE's PATH differs from the shell. Verify a thread and terminal
+Use the app's provider settings, local provider login, and an absolute path as
+the provider's **Command** if KDE's PATH differs from the shell. Verify a thread and terminal
 in the app. Use desktop Settings → Sharing & access (Connections in older
 clients) for pairing or T3 Connect when
 supported by that version. The [web CLI commands](web-service.md) configure a
 separate environment from the desktop's default `~/.t3` data.
+Turning on T3 Connect also opens a [direct listener](../../basaltwater-project-development/references/t3-platforms.md#desktop-app-network-and-tray)
+that the workstation firewall limits. Refresh works with **Keep running in tray**.
 
 ## KDE SnapShots
 

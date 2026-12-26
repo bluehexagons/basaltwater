@@ -91,9 +91,12 @@ the active tool schema for available launch options.
 
 Use T3's own lifecycle for its worktrees and scratch. Reserve
 `basaltw agent workspace` for Basaltwater-managed paths. Inspect the owner's
-[retention settings](https://github.com/pingdotgg/t3code/blob/v0.1.10/docs/user/project-settings.md#storage-cleanup)
+[retention settings](https://github.com/pingdotgg/t3code/blob/v0.1.18/docs/user/project-settings.md#storage-cleanup)
 before settling or removing work. Enabled retention can remove ignored files,
-captures, and projectless folders whose contents have no Git recovery.
+captures, and projectless folders whose contents have no Git recovery. From
+0.1.18 it also empties worktrees it keeps for local changes: ignored
+`node_modules` and build caches such as Cargo's `target` go. Reinstall before
+continuing there, because the setup script does not run again.
 
 ## Context, queues, and recurring work
 

@@ -57,10 +57,14 @@ selection on its next turn, and other supported providers pick it up when
 their sessions restart.
 [GitHub account selection](https://github.com/pingdotgg/t3code/blob/v0.1.17/docs/user/source-control.md#several-github-accounts)
 
+T3 0.1.18 adds Bitbucket Data Center. Save the server URL and an HTTP access
+token under **Settings → Source control & issues**. It connects to one such
+server at a time.
+
 For Jira Cloud, connect the site and account on the owning
 environment and bind the Jira project. For Jira Service Management, check
 whether a comment is an **Internal note** or a **Reply to customer** before an
 authorized send.
 
-[T3 source control](https://github.com/pingdotgg/t3code/blob/v0.1.14/docs/user/source-control.md)
+[T3 source control](https://github.com/pingdotgg/t3code/blob/v0.1.18/docs/user/source-control.md)
 · [Project actions and worktrees](t3-workflows.md#project-commands-and-worktree-setup)

@@ -141,7 +141,9 @@ basaltw agent secrets save agent/example/token --file token.txt --move --descrip
 
 When only the user has a value, T3 Code's `request_secret` card with
 `delivery: "file"` keeps it out of the conversation. Save the file it returns
-with `--move`, which makes the secret guarded by default.
+with `--move`, which makes the secret guarded by default. You can also send a
+value yourself with `/secret` in the T3 Code composer. T3 Code keeps such values
+for about 24 hours, so ask the agent to save one that is needed for longer.
 
 Archive what is no longer used:
 
