@@ -10,7 +10,7 @@ and destination rendering remain unqualified on live test destinations.
 | Area | Current status | Qualification needed |
 | --- | --- | --- |
 | Tools and authentication | Butler and SteamCMD are managed per owner; login stays VM-local and secrets do not pass through the controller. | Verify supported CLI versions, remote login prompts, session reuse, and local logout on disposable accounts. |
-| Builds and jobs | Scheduled jobs prepare and retain completed artifacts for approval; explicit uploads have durable dispatch and reconciliation state. | Exercise receipts, interruption, duplicate prevention, cancellation, and recovery against private test destinations. |
+| Builds and jobs | Schedules prepare files only. A release step queues its uploads after preparation. Dispatch and reconciliation records persist. | Exercise receipts, interruption, duplicate prevention, cancellation, and recovery against private test destinations. |
 | Build intake | The panel imports GitHub release ZIPs and completed directories, including a mounted builder share. | Exercise a complete private GitHub import and a builder export on the publishing VM. |
 | Build runners | [Publisher registrations](../workstations/publishing-runners.md) route builds to idle private Actions runners and queue requests while capacity is occupied. | Verify queue recovery, label routing, lost responses and the release handoff with a disposable private repository. |
 | Promotion | itch.io channel uploads and non-default Steam beta promotion have explicit controls; Steam default release remains manual. | Verify provider readback, stale-target refusal, and manual Steamworks handoff with an authorized test app. |
@@ -36,6 +36,6 @@ qualification on operator-selected private projects and test apps.
 ## Release review tools
 
 See the [release review guide](../workstations/publishing-review.md) for
-launch rehearsals, the release timeline, storage planning and translation
+launch rehearsals, browser playtests, the release timeline, storage planning and translation
 review. Qualify these tools with representative release sizes, storage
 mounts and storefront languages before a live launch.

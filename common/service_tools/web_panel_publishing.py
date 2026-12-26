@@ -130,6 +130,10 @@ def render_publishing(state, page_style: str, *, error: str = "", account_action
     projects = activity.projects
 
     def builds() -> str:
+        if secure:
+            from lib.publishing.build_playtest import current_playtest
+
+            snapshot["playtest"] = current_playtest(state.publishing)
         return render_builds(activity, form, features.tools, secure=secure, artifact_id=artifact_id,
                              preparation_id=preparation_id)
 

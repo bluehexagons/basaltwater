@@ -39,11 +39,11 @@ def _local_path(url: str | None) -> str:
     return unquote(value.partition("#")[0].partition("?")[0])
 
 
-def browser_issues(sizes: dict[str, int], index: bytes) -> list[str]:
+def size_issues(sizes: dict[str, int]) -> list[str]:
     """Paths are relative to the prepared root, after any unwrapping."""
     problems = []
     if len(sizes) > 1000:
-        problems.append(f"{len(sizes)} files exceeds the 1,000 file limit")
+        problems.append(f"{len(sizes)} files exceed the 1,000 file limit")
     if sum(sizes.values()) > 500_000_000:
         problems.append("unpacked build exceeds 500 MB")
     if large := next((path for path, size in sizes.items() if size > 200_000_000), None):
@@ -51,6 +51,11 @@ def browser_issues(sizes: dict[str, int], index: bytes) -> list[str]:
     if long := next((path for path in sizes if len(path) > 240), None):
         problems.append(f"{long!r} exceeds 240 characters")
 
+    return problems
+
+
+def browser_issues(sizes: dict[str, int], index: bytes) -> list[str]:
+    problems = size_issues(sizes)
     page = _Resources()
     try:
         page.feed(index.decode("utf-8-sig", errors="replace"))

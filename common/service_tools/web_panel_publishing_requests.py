@@ -152,7 +152,8 @@ def handle_publishing_action(handler: WebPanelHandler, path: str, values: dict[s
     picked_release = action == "prepare-depots" or action == "prepare" and "archive" in values
     remember_lookup = action == "rollout-start" and values.get("remember") == ["yes"]
     testing_lookup = action == "track-testing" and "lookup" in values
-    bounded = steam_lookup or remember_lookup or testing_lookup or action in RUNNER_FIELDS
+    bounded = (steam_lookup or remember_lookup or testing_lookup or action in RUNNER_FIELDS
+               or action in {"play-build", "stop-playtest"})
     if bounded and not handler.state.status.requests.acquire(blocking=False):
         handler._send(HTTPStatus.SERVICE_UNAVAILABLE, "The panel is busy. Try this request again.\n", "text/plain")
         return
@@ -235,6 +236,10 @@ def handle_publishing_action(handler: WebPanelHandler, path: str, values: dict[s
             else:
                 handler._send(HTTPStatus.UNPROCESSABLE_ENTITY, body, "text/html")
                 return
+        elif action in {"play-build", "stop-playtest"}:
+            feedback = {"view": "builds",
+                        "error": "Could not change the playtest. Check the files, itch.io size limits, free space and the VM’s "
+                                 "managed HTTPS gateway. Stop any previous playtest before starting another."}
         elif action == "prepare":
             feedback = {"error": "Could not start preparation. Check the build source and wait for any active preparation to finish."}
         elif action in {"schedule", "job-edit"}:

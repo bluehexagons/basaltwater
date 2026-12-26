@@ -16,11 +16,36 @@ Scheduled writing is listed by destination, so check which posts apply
 to this release. Times are in UTC. A rehearsal never starts preparation,
 uploads, approves text or changes a storefront.
 
-Return to the release picker to prepare files. At upload approval the
-panel checks the prepared destinations again. If local warnings or
-scheduled writing have changed since the form was shown, review the
-updated information before submitting again. Actual provider access and
-archive contents still need verification during the release.
+Return to the release picker when you intend to upload. **Publish to
+itch.io** and **Upload to Testing** start their release step immediately.
+Each fetches the selected files and queues the upload when preparation
+finishes. Check the destination and visibility before clicking.
+
+## Play a prepared browser build
+
+To test **before** uploading, open the individual web destination over
+HTTPS. Select **Choose GitHub release**, select the exact archive, then
+**Prepare build**. For an existing preparation, open it from **Prepared
+builds**. Check the version and archive digest. Select **Play this build**
+and use **Open game** or copy the displayed HTTPS link to your phone.
+
+The publishing account needs a [managed HTTPS gateway](../services/internal-web-publishing.md)
+with a client-accessible preview route and space for a temporary copy.
+The panel verifies the prepared digest, including when it has to unpack a
+retained archive. It starts one supervised preview per owner on a separate
+port with the gateway's existing access restrictions. It never runs the
+game on the server or sends it to a storefront.
+
+Keep the URL private. Anyone who can reach the gateway and has the link
+can play for one hour. The URL can appear in browser history and proxy
+logs. **Stop playtest** removes the route and temporary files. After one
+hour the server refuses game requests and discards its payload. Stop the
+expired playtest to release the listener before starting another.
+
+Check launch, sizing, controls and sound in the frame. Its sandbox blocks
+persistent storage and service workers. Threaded exports can need additional
+isolation headers. Use a restricted itch.io testing page to confirm host
+behavior. Return to the same prepared build to upload when ready.
 
 ## Trace a release
 

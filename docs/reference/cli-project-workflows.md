@@ -56,7 +56,9 @@ and routes before committing the proposal. `--kind` accepts `auto`, `node-site`,
 subcommands support JSON output.
 
 `manifest check` reviews CI stages, runtime selection, deployment exports and
-GitHub release mappings offline. Either project file may stand alone. Use
+GitHub release mappings. Either project file may stand alone. The check stays
+offline unless you pass `--release v1.2.3`, which downloads and verifies
+mapped attachments from the checkout’s GitHub origin. For local builds use
 `--tag v1.2.3 --assets-dir dist` to inspect ZIP and tar.gz layouts.
 Add `--checksums SHA256SUMS` to verify each mapped file against that list
 in the assets directory. Use `--testing-only` with a tag to skip Default

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 from common.service_tools.web_panel_publishing_activity import PublishingActivity, _IN_PROGRESS, _RECONCILE
 from common.service_tools.web_panel_publishing_components import (
     _PROVIDERS, _destination, _disclose, _escape, _fact, _hidden, _link, _record, _run_href,
@@ -141,6 +143,11 @@ def _artifact(activity: PublishingActivity, artifact: dict, form, tools, *, secu
 
         if itch_browser_channel(project["target"]):
             content += _web_build_check(artifact["web_entry"], _link("destination settings", "destination-settings", destination=project["id"]))
+            if (secure and artifact["web_entry"] and not (stale or damaged or needs_restore or project.get("archived"))
+                    and not activity.snapshot.get("playtest")):
+                content += ('<p>Start a one-hour HTTPS preview. Anyone with the link and gateway access can play. '
+                            'This does not upload to itch.io.</p>' +
+                            form("play-build", _hidden("artifact", artifact["id"]), "Play this build"))
     details = '<dl class="publishing-facts">'
     if source.get("kind") == "archive":
         details += _fact("ZIP SHA-256", '<code>' + _escape(source["sha256"]) + '</code>')
@@ -217,6 +224,19 @@ def render_builds(activity: PublishingActivity, form, tools, *, secure: bool, ar
     focused = bool(artifact_id or preparation_id)
     artifact_ids = activity.artifact_ids
     content = '<section id="builds" class="publishing-section">'
+    if secure and (playtest := snapshot.get("playtest")):
+        content += '<div class="publishing-card"><h2>Playtest · ' + _escape(playtest["build"]) + '</h2>'
+        content += _link("View prepared build", "builds", build=playtest["artifact"])
+        if focused and focused_build != playtest["artifact"]:
+            content += '<p>Stop the other playtest before starting this build.</p>'
+        elif playtest["expires"] > time.time():
+            url = _escape(playtest["url"])
+            content += (f' · <a href="{url}" target="_blank" rel="noopener noreferrer">Open game ↗</a>'
+                        '<p>Open this private link on your phone before ' + _time(playtest["expires"]) + '.</p>'
+                        f'<code style="overflow-wrap:anywhere">{url}</code>')
+        else:
+            content += '<p>The link is unavailable. Stop this playtest to clear its gateway route.</p>'
+        content += form("stop-playtest", _hidden("name", playtest["name"]), "Stop playtest") + '</div>'
     if focused:
         content += '<p>' + _link("All prepared builds", "builds") + '</p>'
     elif secure and artifact_ids:

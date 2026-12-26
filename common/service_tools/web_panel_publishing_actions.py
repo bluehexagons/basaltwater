@@ -32,6 +32,7 @@ FIELDS = {
     "upload": {"artifact"},
     "artifact-restore": {"artifact"}, "artifact-remove": {"artifact"}, "cancel": {"run"},
     "reconcile": {"run", "outcome", "receipt"}, "itch-status": {"run"}, "itch-allow-retry": {"run", "observed_at"},
+    "play-build": {"artifact"}, "stop-playtest": {"name"},
     "itch-preview": {"artifact"}, "steam-preview": {"artifact"},
     "itch-browser-play": {"run", "rollout", "confirmation"},
     "release-confirm": {"release", "build_id"},
@@ -401,6 +402,16 @@ def publishing_action(state, action: str, values: dict[str, str]) -> dict | None
         request = retry_preparation(manager, values["preparation"])
         manager.start_worker(queue="preparation")
         return {"fragment": "preparation-" + request["id"]}
+    elif action == "play-build":
+        from lib.publishing.build_playtest import start_playtest
+
+        start_playtest(manager, values["artifact"])
+        return {"fragment": "builds"}
+    elif action == "stop-playtest":
+        from lib.publishing.build_playtest import stop_playtest
+
+        stop_playtest(manager, values["name"])
+        return {"fragment": "builds"}
     elif action == "itch-preview":
         if "butler" not in state.features().tools:
             raise ValueError("Install Butler before comparing builds")

@@ -6,7 +6,8 @@
 
 Open **Publishing** for Butler/SteamCMD installation information, documentation
 links, native login challenges, destinations, retained builds and upload history.
-The same page manages preparation schedules, explicit upload approvals, agent writing-task preparation,
+The same page manages preparation schedules, [browser playtests](../workstations/publishing-review.md#play-a-prepared-browser-build),
+uploads, agent writing-task preparation,
 draft imports, side-by-side translations, exact human review and post receipts.
 Changes and login forms require HTTPS and a non-root panel account. Page loads
 read local observations without running providers or uploading anything.
