@@ -15,7 +15,7 @@ import html
 import re
 import secrets
 import time
-from urllib.parse import parse_qs, urlencode
+from urllib.parse import parse_qs, parse_qsl, urlencode
 
 from common.service_tools.privilege_secrets import count, period
 from common.service_tools.web_panel_templates import render_icon
@@ -82,22 +82,24 @@ SECRETS_STYLE = """
 .secret-fields select option,.secret-search select option{color:CanvasText;background:Canvas}
 .secret-fields input[type=file]{max-width:100%}
 .secret-fields textarea{min-height:6rem;font-family:monospace;resize:vertical}
-.secret-columns,.secret-record{display:grid;grid-template-columns:minmax(0,1fr) minmax(6rem,.22fr) minmax(8rem,.31fr) 14px;
+.secret-columns,.secret-record{display:grid;grid-template-columns:minmax(0,1fr) minmax(5rem,.22fr) minmax(7rem,.31fr) 7rem;
   gap:12px;align-items:center;padding-inline:16px}
 .secret-columns{padding-block:9px;background:var(--bg,#f3f8fa);color:var(--muted,#49616e);font-size:.8rem;font-weight:650}
 ul.secret-directory{margin:0;padding:0;border:0;border-radius:0;background:none;list-style:none}
 .secret-directory li{padding:0;margin:0;border-top:1px solid var(--divider,#c9d6dc)}
-.secret-record{position:relative;padding-block:13px;color:var(--text,#172a3a);text-decoration:none}
-.secret-directory li:last-child .secret-record{border-radius:0 0 11px 11px}
-.secret-record:hover,.secret-record:focus-visible{background:var(--accent-soft,#d8f0f4)}
-.secret-record:focus-visible{outline-offset:-3px}
-.secret-record-name{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:start;gap:11px}
+.secret-directory .secret-record{padding:12px 16px}
+.secret-record:focus-within{background:var(--accent-soft,#d8f0f4)}
+.secret-record-name{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:start;gap:11px;
+  color:var(--text,#172a3a);text-decoration:none;border-radius:6px}
+.secret-record-name:hover strong,.secret-record-name:focus-visible strong{text-decoration:underline;text-underline-offset:3px}
+.secret-record-meta{display:contents}
+.secret-record form{margin:0;justify-self:end}
+.secret-record .secret-control{white-space:nowrap;font-size:.83rem}
 .secret-record-name strong,.secret-record-name small,.secret-record-description{display:block;overflow-wrap:anywhere}
 .secret-record-name strong{font-size:.94rem}
 .secret-record-description{font-size:.85rem}
 .secret-record-name small,.secret-when{font-size:.79rem;color:var(--muted,#49616e)}
 .secret-when time{display:block}
-.secret-chevron{justify-self:end;color:var(--accent,#17657d);font-size:1.15rem}
 .secret-level{justify-self:start;display:inline-flex;align-items:center;gap:6px;padding:3px 8px;border-radius:6px;
   background:var(--bg,#f3f8fa);color:var(--muted,#49616e);font-size:.78rem;font-weight:700}
 .secret-level::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
@@ -133,6 +135,9 @@ ul.secret-list{padding:0;margin:0 0 8px;border:0;background:none}
 .secret-group summary{padding:8px 0;cursor:pointer}
 .secret-group form{margin-block:10px}
 .secret-value{user-select:all;max-height:none;margin-top:0}
+.secret-visible-actions{gap:8px 14px;padding:12px 14px;border:1px solid var(--divider,#c9d6dc);
+  border-radius:10px;background:var(--panel,#fff)}
+.secret-visible-actions>span{color:var(--muted,#49616e);font-size:.86rem}
 .secret-table{width:100%;border-collapse:collapse;font-size:.86rem}
 .secret-table th,.secret-table td{text-align:left;vertical-align:top;padding:9px 10px;border-bottom:1px solid var(--divider,#c9d6dc)}
 .secret-table th{background:var(--bg,#f3f8fa);color:var(--muted,#49616e);white-space:nowrap}
@@ -144,12 +149,10 @@ ul.secret-activity{list-style:none;padding:0;margin:0;border:0;background:none}
 .secret-activity small{grid-column:1/-1}
 @container secret-workspace (width < 540px){
   .secret-columns{display:none}
-  .secret-record{grid-template-columns:34px auto minmax(0,1fr) 14px;gap:7px 10px;padding:12px}
-  .secret-record-name{grid-column:1/4}
-  .secret-record .secret-level{grid-column:2;grid-row:2}
-  .secret-record .secret-when{grid-column:3;grid-row:2}
+  .secret-directory .secret-record{grid-template-columns:34px minmax(0,1fr) auto;gap:8px 10px;padding-inline:12px}
+  .secret-record-name{grid-column:1/-1}
+  .secret-record-meta{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;grid-column:2}
   .secret-record .secret-when time{display:inline}
-  .secret-record .secret-chevron{grid-column:4;grid-row:1/3}
 }
 @media(max-width:480px){
   .secret-hero{gap:10px;padding:14px}
@@ -272,7 +275,8 @@ class Pages:
         identifier, action = self._identifier()
         entry_path = f"{PREFIX}/{identifier}"
         if action == "reveal":
-            return self.reveal(identifier, text(form, "download"))
+            listing_query = text(form, "listing_query") if "listing_query" in form else None
+            return self.reveal(identifier, text(form, "download"), listing_query=listing_query)
         if action == "edit":
             return self.save_entry(form, identifier)
         if action == "delete":
@@ -327,7 +331,8 @@ class Pages:
             time_label = "Archived" if view == "archived" else "Last used"
             content += ('<div class="secret-columns" aria-hidden="true"><span>Secret</span><span>Level</span>'
                         f'<span>{time_label}</span></div><ul class="secret-directory">')
-            content += ''.join(entry_item(row) for row in found["secrets"]) + '</ul>'
+            listing_query = urlencode({**kept, **({"offset": offset} if offset else {})})
+            content += ''.join(self.listing_item(row, listing_query) for row in found["secrets"]) + '</ul>'
         elif filters:
             reset = PREFIX + ("?" + urlencode({"view": view}) if view else "")
             content += ('<div class="secret-empty"><strong>No secrets match these filters</strong>'
@@ -337,6 +342,12 @@ class Pages:
             content += f'<div class="secret-empty"><strong>{label}</strong></div>'
         content += pager(offset, len(found["secrets"]), found["more"], kept)
         return Reply(content=content + '</section></div>')
+
+    def listing_item(self, row: dict, listing_query: str) -> str:
+        path = f'{PREFIX}/{row["id"]}/reveal'
+        action = self.form(path, f'<input type="hidden" name="listing_query" value="{escape(listing_query)}">'
+                           f'<button class="secret-control" aria-label="Show value for {escape(row["name"])}">Show value</button>')
+        return entry_item(row, action)
 
     def live_access(self, grants: list[dict]) -> str:
         if not grants:
@@ -394,16 +405,23 @@ class Pages:
         content += '<section class="secret-panel"><h2>Recent activity</h2>' + log_entries(entry["log"], named=False) + '</section>'
         return Reply(entry["name"], content)
 
-    def reveal(self, identifier: str, download: str) -> Reply:
-        """Show a value once. The page returns to the entry by itself."""
-        entry = self.call("reveal", {"id": identifier})
+    def reveal(self, identifier: str, download: str, *, listing_query: str | None = None) -> Reply:
+        """Show a value once and return to the view where it was opened."""
         path = f"{PREFIX}/{identifier}"
+        return_to = path
+        if listing_query is not None:
+            limits = {"q": 200, "group": 64, "view": 8, "offset": 6}
+            filters = {key: value[:limits[key]] for key, value in parse_qsl(listing_query, max_num_fields=4)
+                       if key in limits}
+            return_to = PREFIX + ("?" + urlencode(filters) if filters else "")
+        entry = self.call("reveal", {"id": identifier})
         if download:
             if download not in entry["secret"]:
                 raise SecretError("That field is not stored")
             return Reply(data=decode(entry["secret"][download]), filename=entry["name"].replace("/", "-"))
-        content = (f'<div class="secret-actions secret-detail-actions"><a class="secret-control" href="{path}">Hide</a>'
-                   f'<span>Hidden again after {period(REVEAL_SECONDS)}.</span></div>')
+        content = (f'<div class="secret-actions secret-detail-actions secret-visible-actions">'
+                   f'<a class="secret-primary" href="{escape(return_to)}">Hide</a>'
+                   f'<span>Hides automatically after {period(REVEAL_SECONDS)}.</span></div>')
         for number, (name, value) in enumerate(entry["secret"].items()):
             shown = [(FIELD_LABELS[name], display(decode(value)))]
             if name == "totp":
@@ -418,7 +436,7 @@ class Pages:
                 content += '</section>'
             if name in {"value", "private_key"}:
                 content += self.button(path + "/reveal", "Download", f'<input type="hidden" name="download" value="{name}">')
-        return Reply(entry["name"], content, script=True, return_to=path)
+        return Reply(entry["name"], content, script=True, return_to=return_to)
 
     # Adding and editing
 
@@ -753,7 +771,7 @@ def group_fields(group: dict) -> str:
         "level", "Starting level for new secrets", [(level, level.capitalize()) for level in LEVELS], group["level"]))
 
 
-def entry_item(row: dict) -> str:
+def entry_item(row: dict, action: str) -> str:
     kind, level = row["kind"], row["level"]
     icon = {"login": "security", "ssh-ca": "certificate"}.get(kind, "access")
     details = " · ".join(filter(None, (KIND_LABELS[kind], row["group"], row["attributes"].get("username", ""))))
@@ -764,11 +782,11 @@ def entry_item(row: dict) -> str:
         date = datetime.fromtimestamp(at, timezone.utc)
         label = "Archived" if archived else "Last used"
         when = f'<time datetime="{date.isoformat()}" aria-label="{label} {moment(at)}">{moment(at)}</time>'
-    return (f'<li><a class="secret-record" href="{PREFIX}/{row["id"]}"><span class="secret-record-name">'
+    return (f'<li class="secret-record"><a class="secret-record-name" href="{PREFIX}/{row["id"]}">'
             f'<span class="action-icon tone-sea">{render_icon(icon)}</span><span><strong>{escape(row["name"])}</strong>'
             + (f'<span class="secret-record-description">{escape(row["description"])}</span>' if row["description"] else "")
-            + f'<small>{escape(details)}</small></span></span>{level_badge(level)}'
-            f'<span class="secret-when">{when}</span><span class="secret-chevron" aria-hidden="true">›</span></a></li>')
+            + f'<small>{escape(details)}</small></span></a><div class="secret-record-meta">{level_badge(level)}'
+            f'<span class="secret-when">{when}</span></div>{action}</li>')
 
 
 def level_badge(level: str) -> str:

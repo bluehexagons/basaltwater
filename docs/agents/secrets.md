@@ -49,8 +49,10 @@ On **Secrets**:
   passphrase.
 - **Use log** shows who used what and when.
 
-Open a secret to show, copy, download, edit or archive it. Earlier values can be
-restored for 30 days.
+Use **Show value** in the list to view, copy or download a stored value.
+**Hide** returns to the same list and filters. The page hides the value
+automatically after two minutes. Select the secret's name to edit or archive
+it, or to restore a previous value within 30 days.
 
 A controller with root SSH can do the same:
 

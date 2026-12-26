@@ -182,6 +182,22 @@ class SecretPageTests(PageCase):
         self.assertIn(f'href="/secrets/{identifier}"', page)
         self.assertIn('href="/secrets?q=registry&amp;group=example-lab"', page)
 
+    def test_show_value_from_list_returns_to_the_same_filters(self):
+        self.own("group", name="example-lab", level="guarded")
+        self.add("example/first-registry", group="example-lab")
+        identifier = self.add("example/registry", group="example-lab", level="strict")
+        path = f"/secrets/{identifier}/reveal"
+        listing = "/secrets?q=registry&group=example-lab&offset=1"
+        page = self.get(listing)
+        self.assertIn('aria-label="Show value for example/registry"', page)
+        self.assertIn('name="listing_query" value="q=registry&amp;group=example-lab&amp;offset=1"', page)
+        self.assertNotIn("example-value", page)
+        headers, body = self.submit(listing, path, {"listing_query": listing.partition("?")[2]}, status=200)
+        self.assertIn(b"example-value", body)
+        self.assertIn(b'href="/secrets?q=registry&amp;group=example-lab&amp;offset=1">Hide</a>', body)
+        self.assertEqual((headers["Cache-Control"], headers["Refresh"]), ("no-store", f"120; url={listing}"))
+        self.assertEqual(self.own("log")["records"][0]["action"], "revealed")
+
     def test_import_previews_before_saving(self):
         self.add("example/a", "old")
         _headers, page = self.submit("/secrets/import", "/secrets/import", {"file": b"a=new\nb=imported-value\n", "pasted": "", "passphrase": "",
