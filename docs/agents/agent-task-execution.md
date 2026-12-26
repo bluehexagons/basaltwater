@@ -111,9 +111,13 @@ reload. Missing or stale observations use the guarded idle
 refresh, and retained unit-transaction recovery markers block setup until
 [verified recovery](../operations/transaction-recovery.md).
 
-Refreshing a busy worker is refused until its active invocation ends. Setup
-holds the task-state lock through the idle check and service replacement so a
-new claim cannot race that check. For a live legacy schema-1 worker, setup
+Setup restarts an idle worker when any repository module it loads at start has
+changed. If a task is active and only shared modules changed, setup leaves the
+worker running, prints a warning and continues. Rerun setup after the task
+finishes to load the new code. A change to the scheduler or its unit settings
+is refused until the active invocation ends.
+Setup holds the task-state lock through the idle check and service replacement
+so a new claim cannot race that check. For a live legacy schema-1 worker, setup
 automatically stops the managed panel belonging to the task account before
 rechecking its worker lease: that older scheduler cannot honor the shared
 state lock. This may terminate active panel jobs or prompt invocations.

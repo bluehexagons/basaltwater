@@ -15,6 +15,7 @@ import stat
 import sys
 import tempfile
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 
 from common.agent_steps import install_managed_agent_skills
 from lib.agent.skill_bundles import BASE_AGENT_SKILL_NAMES
@@ -23,6 +24,7 @@ from lib.command_results import command_error
 from lib.config import GODOT_WEB_HTTPS_PORT
 from lib.nginx_config import certificate_matches_identity
 from lib.remote_utils import install_package, is_package_installed, is_service_active, run
+from lib.source_revision import source_revision
 from lib.static_publication import GODOT_PROFILE_FILE
 from lib.validation import (
     validate_filesystem_path,
@@ -32,6 +34,7 @@ from lib.validation import (
 from lib.validators import validate_host, validate_username
 
 
+INSTALLED_SOURCE_ROOT = "/opt/basaltwater"
 GODOT_WEB_ROOT = "/srv/basaltwater/web"
 LEGACY_GAMES_ROOT = f"{GODOT_WEB_ROOT}/games"
 INTERNAL_WEB_SITES_ROOT = f"{GODOT_WEB_ROOT}/sites"
@@ -857,13 +860,12 @@ def _configure_web_control_service() -> bool:
     """Run a local root helper for policy-checked, owner-scoped mutations."""
 
     # The daemon uses the utility's policy loader in-process for each request.
-    revision = hashlib.sha256()
-    for path in (GODOT_WEB_CONTROL, GODOT_WEB_UTILITY):
+    sources = (GODOT_WEB_CONTROL, GODOT_WEB_UTILITY)
+    for path in sources:
         if not os.path.isfile(path):
             raise RuntimeError(f"HTTPS gateway control source is missing: {path}")
-        with open(path, "rb") as source:
-            revision.update(hashlib.file_digest(source, "sha256").digest())
-    content = f"""# Gateway control revision {revision.hexdigest()}
+    revision = source_revision(Path(INSTALLED_SOURCE_ROOT), map(Path, sources))
+    content = f"""# Gateway control revision {revision}
 [Unit]
 Description=Basaltwater local HTTPS gateway control
 After=network.target

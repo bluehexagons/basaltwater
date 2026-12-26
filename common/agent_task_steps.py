@@ -16,6 +16,7 @@ from lib.config import SetupConfig
 from lib.machine_state import can_manage_system_services
 from lib.operation_state import OperationStateError, OperationStateStore, RECOVERY_GUIDANCE
 from lib.remote_utils import is_dry_run, run
+from lib.source_revision import source_revision
 from lib.systemd_values import quote_unit_value
 from lib.unit_transaction import replace_units, snapshot_unit_file
 from lib.validation import validate_filesystem_path
@@ -26,6 +27,7 @@ UNIT_DIR = "/etc/systemd/system"
 SOURCE_ROOT = Path(__file__).resolve().parent.parent
 PANEL_UNIT = "basaltwater-web-panel.service"
 PANEL_MARKER = "# Managed by basaltwater web panel"
+_DEPENDENCY_REVISION = "# Dependency revision: "
 
 
 class _LegacyWorkerHeld(RuntimeError):
@@ -35,7 +37,7 @@ class _LegacyWorkerHeld(RuntimeError):
         super().__init__("Stop the legacy panel/task worker before migrating its scheduler; it cannot block new claims")
 
 
-def render_task_worker(account: pwd.struct_passwd, *, revision: str) -> str:
+def render_task_worker(account: pwd.struct_passwd, *, revision: str, dependencies: str) -> str:
     if account.pw_uid == 0 or not validate_username(account.pw_name):
         raise ValueError("Task workers require a valid non-root account")
     validate_filesystem_path(account.pw_dir, must_exist=False)
@@ -46,6 +48,7 @@ def render_task_worker(account: pwd.struct_passwd, *, revision: str) -> str:
     working_directory = account.pw_dir.replace("%", "%%").rstrip("/") + "/"
     return f"""{WORKER_MARKER}
 # Runtime revision: {revision}
+{_DEPENDENCY_REVISION}{dependencies}
 [Unit]
 Description=Basaltwater persistent agent tasks for {account.pw_name}
 After=network-online.target
@@ -99,6 +102,13 @@ def _ensure_persistent_enablement(unit: str) -> None:
     run(["systemctl", "enable", unit], timeout=120)
     if not enabled():
         raise RuntimeError(f"Task worker is not persistently enabled after repair: {unit}")
+
+
+def _only_dependencies_changed(previous: str, content: str) -> bool:
+    """Whether the scheduler and its unit settings match, apart from shared modules."""
+    old, new = ([line for line in text.splitlines() if not line.startswith(_DEPENDENCY_REVISION)]
+                for text in (previous, content))
+    return previous != content and old == new
 
 
 def _reuse_current_worker(unit: str, content: str) -> bool:
@@ -287,7 +297,10 @@ def configure_agent_task_worker(config: SetupConfig) -> None:
     digest = hashlib.sha256()
     for name in ("tasks.py", "task_context.py", "task_worker.py"):
         digest.update((SOURCE_ROOT / "lib/agent" / name).read_bytes())
-    content = render_task_worker(account, revision=digest.hexdigest()[:16])
+    content = render_task_worker(
+        account, revision=digest.hexdigest()[:16],
+        dependencies=source_revision(SOURCE_ROOT, [SOURCE_ROOT / "lib/agent/task_worker.py"])[:16],
+    )
     if previous is not None and previous["content"] == content and _reuse_current_worker(unit, content):
         print(f"  ✓ Independent task worker ready: {unit}")
         return
@@ -300,6 +313,13 @@ def configure_agent_task_worker(config: SetupConfig) -> None:
             migrated = True
             busy = _worker_busy(account, parent)
         if busy:
+            # Shared modules change often. Leave the old unit so the next setup
+            # still sees the difference and refreshes the worker once it is idle.
+            if (previous is not None and _only_dependencies_changed(previous["content"], content)
+                    and _reuse_current_worker(unit, previous["content"])):
+                print("  ⚠ Task worker still runs earlier shared code because a task is active; "
+                      "rerun setup after it finishes")
+                return
             raise RuntimeError("Finish or cancel the active prompt task before refreshing its worker")
         if not migrated:
             handoff.enter_context(_panel_handoff(account))

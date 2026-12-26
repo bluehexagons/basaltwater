@@ -116,6 +116,7 @@ TEST_SUITE_PATTERNS: dict[str, tuple[str, ...]] = {
         "tests/test_remote_utils.py",
         "tests/test_run_tests.py",
         "tests/test_setup_report.py",
+        "tests/test_source_revision.py",
         "tests/test_systemd_*.py",
         "tests/test_recall.py",
         "tests/test_sysadmin_cli.py",

@@ -135,7 +135,7 @@ class TaskWorkerSetupTests(unittest.TestCase):
         path.chmod(0o644)
 
     def test_render_keeps_provider_and_workspace_identity_non_root(self) -> None:
-        content = steps.render_task_worker(self.account, revision="reviewed")
+        content = steps.render_task_worker(self.account, revision="reviewed", dependencies="shared")
         self.assertIn("User=agent", content)
         self.assertIn("SupplementaryGroups=systemd-journal\n", content)
         self.assertIn('Environment="HOME=' + self.home + '"', content)
@@ -145,13 +145,13 @@ class TaskWorkerSetupTests(unittest.TestCase):
 
     def test_working_directory_preserves_literal_systemd_paths(self) -> None:
         self.account.pw_dir = '/home/agent/work "quoted" %n\\ '
-        content = steps.render_task_worker(self.account, revision="reviewed")
+        content = steps.render_task_worker(self.account, revision="reviewed", dependencies="shared")
         directory = next(line for line in content.splitlines() if line.startswith("WorkingDirectory="))
         self.assertEqual(directory, 'WorkingDirectory=/home/agent/work "quoted" %%n\\ /')
         for path in ("relative/home", "/home/agent\nUser=root", "/home/agent\t"):
             with self.subTest(path=path), self.assertRaises(ValueError):
                 self.account.pw_dir = path
-                steps.render_task_worker(self.account, revision="reviewed")
+                steps.render_task_worker(self.account, revision="reviewed", dependencies="shared")
 
     def test_install_uses_transactional_unit_activation_without_starting_prompts(self) -> None:
         with patch.object(steps, "_worker_busy", return_value=False), patch.object(steps, "_active", return_value=False), patch.object(
@@ -193,6 +193,58 @@ class TaskWorkerSetupTests(unittest.TestCase):
             steps.configure_agent_task_worker(self.config)
         run.assert_not_called()
         replace.assert_not_called()
+
+    def _installed_worker(self, *, revision: str, dependencies: str) -> tuple[str, str]:
+        """Write a worker unit and return its name with the content setup now wants."""
+        unit = f"basaltwater-agent-tasks-{self.account.pw_uid}.service"
+        self._write_worker_definition(unit, steps.render_task_worker(
+            self.account, revision=revision, dependencies=dependencies))
+        return unit, steps.render_task_worker(self.account, revision="current", dependencies="current")
+
+    def test_busy_worker_keeps_running_when_only_shared_modules_changed(self) -> None:
+        unit, content = self._installed_worker(revision="current", dependencies="earlier")
+        path = Path(self.home) / unit
+        without_dependencies = "".join(
+            line for line in path.read_text().splitlines(True) if not line.startswith("# Dependency revision"))
+
+        def command(arguments, **_kwargs):
+            if arguments[1] == "show":
+                return self._current_definition(unit)
+            return SimpleNamespace(returncode=0, stdout="enabled\n")
+
+        for installed in (path.read_text(), without_dependencies):
+            self._write_worker_definition(unit, installed)
+            with self.subTest(installed=installed.splitlines()[1:3]), patch.object(
+                steps, "render_task_worker", return_value=content,
+            ), patch.object(steps, "_worker_busy", return_value=True), patch.object(
+                steps, "_active", return_value=True,
+            ), patch.object(steps, "replace_units") as replace, patch.object(
+                steps, "run", side_effect=command,
+            ), patch("builtins.print") as messages:
+                steps.configure_agent_task_worker(self.config)
+                replace.assert_not_called()
+                self.assertEqual(path.read_text(), installed)
+                self.assertIn("rerun setup after it finishes", messages.call_args.args[0])
+
+    def test_busy_worker_still_refuses_a_scheduler_change(self) -> None:
+        _unit, content = self._installed_worker(revision="earlier", dependencies="earlier")
+        with patch.object(steps, "render_task_worker", return_value=content), patch.object(
+            steps, "_worker_busy", return_value=True,
+        ), patch.object(steps, "replace_units") as replace, patch.object(steps, "run") as run, self.assertRaisesRegex(
+            RuntimeError, "active prompt task",
+        ):
+            steps.configure_agent_task_worker(self.config)
+        replace.assert_not_called()
+        run.assert_not_called()
+
+    def test_idle_worker_restarts_when_a_shared_module_changed(self) -> None:
+        unit, _content = self._installed_worker(revision="current", dependencies="earlier")
+        with patch.object(steps, "source_revision", return_value="f" * 64) as revision, patch.object(
+            steps, "_worker_busy", return_value=False,
+        ), patch.object(steps, "_active", return_value=False), patch.object(steps, "replace_units") as replace:
+            steps.configure_agent_task_worker(self.config)
+        revision.assert_called_once_with(steps.SOURCE_ROOT, [steps.SOURCE_ROOT / "lib/agent/task_worker.py"])
+        self.assertIn("# Dependency revision: ffffffffffffffff\n", replace.call_args.args[0][unit])
 
     def test_unmanaged_unit_is_preserved(self) -> None:
         path = Path(self.home) / f"basaltwater-agent-tasks-{self.account.pw_uid}.service"

@@ -435,11 +435,13 @@ class TestGodotWebHost(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             helper = os.path.join(directory, "control.py")
             utility = os.path.join(directory, "web.py")
+            shared = os.path.join(directory, "shared_policy.py")
             unit = os.path.join(directory, "control.service")
-            for path in (helper, utility):
+            for path in (helper, utility, shared):
                 with open(path, "w", encoding="utf-8") as file_obj:
-                    file_obj.write("# first revision\n")
+                    file_obj.write("import shared_policy\n" if path == utility else "# first revision\n")
             with (
+                patch.object(godot_web_steps, "INSTALLED_SOURCE_ROOT", directory),
                 patch.object(godot_web_steps, "GODOT_WEB_CONTROL", helper),
                 patch.object(godot_web_steps, "GODOT_WEB_UTILITY", utility),
                 patch.object(godot_web_steps, "GODOT_WEB_CONTROL_UNIT", unit),
@@ -447,7 +449,7 @@ class TestGodotWebHost(unittest.TestCase):
                 patch.object(godot_web_steps, "run") as run,
             ):
                 self.assertTrue(godot_web_steps._configure_web_control_service())
-                for path in (helper, utility):
+                for path in (shared, helper, utility):
                     with self.subTest(source=os.path.basename(path)):
                         run.reset_mock()
                         with open(path, "w", encoding="utf-8") as file_obj:

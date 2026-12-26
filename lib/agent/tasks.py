@@ -25,7 +25,7 @@ from collections.abc import Callable
 from contextlib import contextmanager
 from datetime import datetime, timezone
 
-from lib.agent.cli import _tool_path
+from lib.agent.probe import tool_path as _tool_path
 from lib.atomic_io import read_json_file, write_text_atomic
 from lib.agent.task_context import (
     CodexEvents, FOLLOW_UP_WARNING, MAX_CHECKPOINT_BYTES, PERSISTENCE_MODES, WORKSPACE_MODES,

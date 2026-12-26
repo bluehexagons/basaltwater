@@ -35,6 +35,7 @@ Look here before writing a small helper; a private copy drifts from the others.
 | --- | --- |
 | Error text of a failed command | [`lib.command_results.command_error()`](../../../lib/command_results.py) |
 | Literal text in a systemd unit | [`lib.systemd_values.quote_unit_value()`](../../../lib/systemd_values.py), `quote_exec_argument()` for commands |
+| Restart a service when code it loaded changes | [`lib.source_revision.source_revision()`](../../../lib/source_revision.py), written into its unit |
 | JSON without duplicate keys | [`lib.atomic_io.parse_json()`](../../../lib/atomic_io.py), `read_json_file()` |
 | Home of the running account, containment | [`lib.user_paths`](../../../lib/user_paths.py) |
 | Home of the setup user | [`lib.remote_utils.get_user_home()`](../../../lib/remote_utils.py) |
