@@ -10,6 +10,7 @@ import shlex
 import shutil
 
 from common.cachyos_steps import _directory, _tool_path, installed_package_names
+from lib.diagnostic_redaction import redact_diagnostic_text
 from lib.package_update_errors import (
     PackageUpdateFailure,
     classify_upstream_tool_failure,
@@ -36,17 +37,26 @@ class AurUpdateQueryError(RuntimeError):
 def package_version(package: str) -> str | None:
     """Query package metadata without launching applications or self-updaters."""
     package = validate_arch_package_name(package)
-    result = run(["pacman", "-Q", "--", package], capture_output=True, check=False, timeout=15)
-    # A failed targeted query alone cannot establish that it is safe to
-    # install. Confirm absence independently of localized pacman diagnostics.
-    if result.returncode == 1 and not result.stdout and package not in installed_package_names():
-        return None
+    query = ["pacman", "-Q", "--", package]
+    result = run(query, capture_output=True, check=False, timeout=15, env={**os.environ, "LC_ALL": "C"})
     parts = (result.stdout or "").split()
     unexpected_stderr = strip_pacman_sync_db_stderr(result.stderr or "")
-    if (result.returncode or unexpected_stderr or len(parts) != 2 or parts[0] != package
-            or not re.fullmatch(_PACKAGE_VERSION, parts[1])):
-        raise RuntimeError(f"Cannot determine {package} package state; inspect pacman before retrying")
-    return parts[1]
+    if (result.returncode == 1 and not parts
+            and unexpected_stderr in ("", f"error: package '{package}' was not found")):
+        # A failed targeted query alone cannot establish that it is safe to install.
+        if package not in installed_package_names():
+            return None
+        reason = "pacman -Qq lists the package as installed but the targeted query could not find it"
+    elif unexpected_stderr:
+        reason = " ".join(redact_diagnostic_text(unexpected_stderr).split())[:400]
+    elif result.returncode:
+        reason = "the local package query failed"
+    elif len(parts) != 2 or parts[0] != package or not re.fullmatch(_PACKAGE_VERSION, parts[1]):
+        reason = f"expected exactly one installed version for {package}"
+    else:
+        return parts[1]
+    raise RuntimeError(f"{shlex.join(query)} (exit {result.returncode}) — {reason}. "
+                       "Check the local package database with pacman -Dk before retrying setup.")
 
 
 def install_command(home: Path, package: str) -> list[str]:

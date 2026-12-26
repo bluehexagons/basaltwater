@@ -116,10 +116,25 @@ class SoftwareTests(unittest.TestCase):
                           CompletedProcess([], 0, "pacman\n", "partial inventory"),
                           CompletedProcess([], 0, "pacman\nbutler\n", "")):
             with self.subTest(inventory=inventory), patch.object(aur, "install_command") as helper:
-                self.run.side_effect = [CompletedProcess([], 1, "", "query failed"), inventory]
+                self.run.side_effect = [CompletedProcess([], 1, "", "error: package 'butler' was not found"), inventory]
                 with self.assertRaisesRegex(RuntimeError, "pacman"):
                     software.install_software(self.config("--butler"))
                 helper.assert_not_called()
+
+    def test_material_maker_query_distinguishes_sync_warnings_and_local_failures(self):
+        sync = 'error: example-repo: signature from "Example" is invalid\n'
+        self.run.side_effect = [
+            CompletedProcess([], 0, "material-maker-bin 1.8-1\n", sync),
+            CompletedProcess([], 0, "material-maker-bin 1.8-1\n", sync + "error: local database is inconsistent"),
+            CompletedProcess([], 1, "", "error: failed to initialize alpm library"),
+            CompletedProcess([], 0, "different-package 1.8-1\n", ""),
+        ]
+        self.assertEqual(aur.package_version("material-maker-bin"), "1.8-1")
+        for detail in ("local database is inconsistent", "failed to initialize alpm", "expected exactly one"):
+            with self.assertRaisesRegex(RuntimeError, rf"pacman -Q -- material-maker-bin .*{detail}") as error:
+                aur.package_version("material-maker-bin")
+            self.assertNotIn("example-repo", str(error.exception))
+        self.assertEqual(self.run.call_count, 4)
 
     def test_install_keeps_review_prompts_and_rerun_does_not_upgrade(self):
         config = self.config(*FLAGS)
