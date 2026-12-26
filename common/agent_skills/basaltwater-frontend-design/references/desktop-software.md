@@ -6,6 +6,11 @@
   or selection. Keep frequent commands reachable and place context-specific
   actions near the selection. Preserve platform conventions for menus,
   file dialogs, window controls, and shortcuts.
+- Let the system draw its own surfaces. Use semantic colors and native
+  sidebar, toolbar and sheet materials instead of opaque custom fills.
+  Keep sidebar rows flat and brief with the standard selection style. Tint
+  toolbar items for meaning only. Give the app its character through its
+  content, icon and empty states.
 - Use toolkit controls and accessibility APIs. Keep menu labels, shortcuts,
   and focus behavior consistent with platform and project conventions.
   Prefer in-place edits or secondary panes when users need the main workspace
@@ -32,6 +37,8 @@ For an editor with multiple documents, edit one document, switch windows,
 then invoke a native save dialog with the keyboard. Cancel and verify that
 the draft and active document remain intact and focus returns to the editor.
 
-See [Apple's macOS design guidance](https://developer.apple.com/design/human-interface-guidelines/designing-for-macos),
+See OpenAI's macOS skills for [desktop patterns](https://github.com/openai/plugins/blob/main/plugins/build-macos-apps/skills/swiftui-patterns/SKILL.md)
+and [system glass](https://github.com/openai/plugins/blob/main/plugins/build-macos-apps/skills/liquid-glass/SKILL.md),
+[Apple's macOS design guidance](https://developer.apple.com/design/human-interface-guidelines/designing-for-macos),
 [Microsoft's Windows accessibility checklist](https://learn.microsoft.com/en-us/windows/apps/design/accessibility/accessibility-checklist),
 and [GNOME's keyboard guidelines](https://developer.gnome.org/hig/guidelines/keyboard.html).

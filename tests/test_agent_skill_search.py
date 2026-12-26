@@ -98,6 +98,9 @@ class SkillSearchTest(unittest.TestCase):
             ("upgrading the codex CLI", "skills", "agent-operations/references/readiness.md"),
             ("commit and push", "all", "references/publishing.md"),
             ("clean up old docker images", "skills", "references/containers.md"),
+            ("make the landing page look less generic", "skills", "basaltwater-frontend-design/SKILL.md"),
+            ("match a screenshot reference", "skills", "basaltwater-frontend-design/SKILL.md"),
+            ("dashboard layout without cards", "skills", "frontend-design/references/web-applications.md"),
         ):
             with self.subTest(query=query):
                 items = self.query("--scope", scope, "--limit", "3", query)["items"]
