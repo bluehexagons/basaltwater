@@ -19,6 +19,27 @@ from lib.validation import validate_filesystem_path
 
 SERVICE = "app-dev.lizardbyte.app.Sunshine.service"
 UNIT = "/usr/lib/systemd/user/" + SERVICE
+_VENDOR_DROPIN_PATTERN = re.compile(
+    r"^/usr/lib/systemd/user/(?:service|app-\.service|"
+    + re.escape(SERVICE)
+    + r")\.d/[A-Za-z0-9][A-Za-z0-9._+-]*\.conf$"
+)
+_VENDOR_DROPIN_PACKAGES = frozenset({"systemd", "sunshine"})
+
+
+def _dropins_are_vendor_owned(raw_dropins: str) -> bool:
+    """Allow only package-owned vendor drop-ins under /usr/lib/systemd/user/."""
+    if not raw_dropins.strip():
+        return True
+    for dropin in raw_dropins.split():
+        if not _VENDOR_DROPIN_PATTERN.fullmatch(dropin) or ".." in Path(dropin).parts:
+            return False
+        if Path(dropin).is_symlink():
+            return False
+        owner = run(["pacman", "-Qqo", "--", dropin], check=False, capture_output=True, timeout=15)
+        if owner.returncode != 0 or owner.stdout.strip() not in _VENDOR_DROPIN_PACKAGES:
+            return False
+    return True
 
 
 def _config_path(home: Path) -> Path | None:
@@ -134,7 +155,8 @@ def configure(config: SetupConfig) -> None:
     values = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
     if (set(values) != {"LoadState", "FragmentPath", "DropInPaths", "Restart", "ActiveState"}
             or values["LoadState"] != "loaded" or values["FragmentPath"] != UNIT
-            or values["DropInPaths"] or values["Restart"] not in {"no", "on-failure"}):
+            or not _dropins_are_vendor_owned(values["DropInPaths"])
+            or values["Restart"] not in {"no", "on-failure"}):
         raise RuntimeError("Resolve masked, overridden, or custom Sunshine units before setup; existing units retained")
     for target in (UNIT, "/usr/bin/sunshine"):
         owner = run(["pacman", "-Qqo", "--", target], capture_output=True, timeout=15)

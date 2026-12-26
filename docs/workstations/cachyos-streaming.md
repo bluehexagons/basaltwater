@@ -22,8 +22,10 @@ retained without restart.
 
 This requires an active graphical desktop. Setup does not configure automatic
 login or create a display before login; remote-first machines still need KDE
-running to stream it. Setup refuses masked/custom units or drop-ins instead of
-overwriting them. Sunshine pre-login streaming needs a separate greeter-to-user
+running to stream it. Setup refuses masked/custom units or user drop-ins
+instead of overwriting them (package-owned vendor drop-ins under
+`/usr/lib/systemd/user/`, such as systemd's `app-.service.d/10-defaults.conf`,
+are accepted). Sunshine pre-login streaming needs a separate greeter-to-user
 handoff. LizardByte's [pre-login guide](https://app.lizardbyte.dev/2024-10-16-autostart-sunshine-on-boot-without-auto-login/)
 was tested on Debian with SDDM's X11 greeter; it does not qualify current
 CachyOS's Plasma Login Manager/Wayland greeter. Enabling user lingering alone

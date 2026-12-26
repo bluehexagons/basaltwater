@@ -215,6 +215,59 @@ class SunshineSetupTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "graphical session"):
             sunshine.preflight(self.config)
 
+    def test_vendor_systemd_and_sunshine_dropins_are_accepted(self):
+        for dropin, package in (
+            ("/usr/lib/systemd/user/app-.service.d/10-defaults.conf", "systemd"),
+            (f"/usr/lib/systemd/user/{sunshine.SERVICE}.d/10-defaults.conf", "sunshine"),
+        ):
+            with self.subTest(dropin=dropin, package=package):
+                self.command.reset_mock()
+
+                def command(argv, **kwargs):
+                    if argv == ["pacman", "-Qqo", "--", dropin]:
+                        return subprocess.CompletedProcess(argv, 0, f"{package}\n", "")
+                    result = self.system_command(argv, **kwargs)
+                    if "show" in argv and "--property=DropInPaths" in argv:
+                        result.stdout = result.stdout.replace("DropInPaths=\n", f"DropInPaths={dropin}\n")
+                    return result
+
+                self.command.side_effect = command
+                sunshine.configure(self.config)
+                calls = [call.args[0] for call in self.command.call_args_list]
+                self.assertIn(["pacman", "-Qqo", "--", dropin], calls)
+                self.assertIn(["systemctl", "--user", "enable", "--now", sunshine.SERVICE], calls)
+
+    def test_user_unowned_or_foreign_dropins_stop_before_enable(self):
+        cases = (
+            (f"/home/human/.config/systemd/user/{sunshine.SERVICE}.d/override.conf", None),
+            ("/etc/systemd/user/app-.service.d/override.conf", None),
+            (
+                "/usr/lib/systemd/user/app-.service.d/10-defaults.conf "
+                "/etc/systemd/user/app-.service.d/override.conf",
+                "systemd",
+            ),
+            ("/usr/lib/systemd/user/app-.service.d/99-local.conf", False),
+            ("/usr/lib/systemd/user/app-.service.d/99-foreign.conf", "other-pkg"),
+        )
+        for dropins, owner in cases:
+            with self.subTest(dropins=dropins, owner=owner):
+                self.command.reset_mock()
+
+                def command(argv, **kwargs):
+                    if argv[:3] == ["pacman", "-Qqo", "--"] and argv[3] != sunshine.UNIT and argv[3] != "/usr/bin/sunshine":
+                        if owner is False:
+                            return subprocess.CompletedProcess(argv, 1, "", "error: No package owns file\n")
+                        return subprocess.CompletedProcess(argv, 0, f"{owner}\n", "")
+                    result = self.system_command(argv, **kwargs)
+                    if "show" in argv and "--property=DropInPaths" in argv:
+                        result.stdout = result.stdout.replace("DropInPaths=\n", f"DropInPaths={dropins}\n")
+                    return result
+
+                self.command.side_effect = command
+                with self.assertRaisesRegex(RuntimeError, "custom Sunshine units"):
+                    sunshine.configure(self.config)
+                self.assertFalse(any("enable" in call.args[0] for call in self.command.call_args_list))
+
     def test_dry_run_does_not_create_config_or_touch_services(self):
         self.config.dry_run = True
         sunshine.configure(self.config)
