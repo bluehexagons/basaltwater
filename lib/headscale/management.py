@@ -159,6 +159,18 @@ def _short_name(hostname: str) -> str:
     return hostname.partition(".")[0].casefold()
 
 
+def _delete_recorded_devices(binding: ManagementBinding, records: dict[str, dict[str, str]]) -> None:
+    """Delete the tagged devices that these machine records still describe."""
+    if not records:
+        return
+    for node in _control(binding, "inspect", {}).get("nodes", []):
+        record = records.get(node["id"])
+        # A deleted device's ID can return for a person's device, which has no tags.
+        if record and node["tags"] and _short_name(node["hostname"]) == record["hostname"]:
+            _control(binding, "admin", {"action": "node_delete", "parameters": {"id": node["id"]}})
+            print(f"  ✓ Removed the network device {node['hostname']} of the earlier machine at {record['host']}")
+
+
 def _remove_replaced_machine(binding: ManagementBinding, target: SSHBinding, hostname: str,
                              workspace: str | None) -> None:
     """Remove the device of an earlier machine with this SSH address and hostname.
@@ -167,14 +179,29 @@ def _remove_replaced_machine(binding: ManagementBinding, target: SSHBinding, hos
     Its online state proves nothing: Headscale notices a killed machine late.
     """
     expected = {"host": target.host, "hostname": _short_name(hostname)}
-    replaced = {node_id for node_id, record in _machines(workspace).get(binding.server_id, {}).items() if record == expected}
-    if not replaced:
+    _delete_recorded_devices(binding, {
+        node_id: record for node_id, record in _machines(workspace).get(binding.server_id, {}).items()
+        if record == expected})
+
+
+def has_enrolled_device(host: str, *, workspace: str | None = None) -> bool:
+    return any(record["host"] == host for records in _machines(workspace).values() for record in records.values())
+
+
+def retire_machine(host: str, *, workspace: str | None = None) -> None:
+    """Remove the devices that a machine enrolled from here left on saved networks."""
+    if not has_enrolled_device(host, workspace=workspace):
         return
-    for node in _control(binding, "inspect", {}).get("nodes", []):
-        # A deleted device's ID can return for a person's device, which has no tags.
-        if node["id"] in replaced and node["tags"] and _short_name(node["hostname"]) == expected["hostname"]:
-            _control(binding, "admin", {"action": "node_delete", "parameters": {"id": node["id"]}})
-            print(f"  ✓ Removed the device that the earlier {node['hostname']} left at {target.host}")
+    with resource_lock("headscale-management", normalize_workspace_dir(workspace)), \
+            resource_lock("headscale-enrollment", normalize_workspace_dir(workspace)):
+        servers, bindings = _machines(workspace), _bindings(workspace)
+        for server_id, records in servers.items():
+            retired = {node_id: record for node_id, record in records.items() if record["host"] == host}
+            # Without a management connection the network itself is already forgotten.
+            if server_id in bindings:
+                _delete_recorded_devices(bindings[server_id], retired)
+            servers = {**servers, server_id: {key: value for key, value in records.items() if key not in retired}}
+            write_private(_path(workspace, "headscale-machines.json"), {"schema": 1, "servers": servers})
 
 
 def inspect_enrollment(*, workspace: str | None = None) -> dict | None:

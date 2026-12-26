@@ -230,7 +230,8 @@ wildcard entries for the address stop setup before the guest is created.
 
 Setup never recreates a saved guest that is missing from its node, since it could
 have moved. After deleting one, run `basaltw rm ADDRESS` and repeat the full setup
-command.
+command. For any other machine that no longer exists, `basaltw rm ADDRESS --retired`
+also removes its pins, so the next machine at that address enrolls normally.
 
 ### Deliberate rotation
 

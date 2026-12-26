@@ -79,13 +79,20 @@ def preflight_setup(config: SetupConfig, *, workspace: str | None = None) -> Non
         if retained is not None and (retained["endpoint"] != desired["endpoint"]
                                      or (target and retained["ssh"] != desired["ssh"])):
             raise ValueError("Retained hosting endpoint or SSH authority changed")
-        own = _hosting_record(config, list_servers(workspace))
+        records = list_servers(workspace)
+        if config.headscale_registration_id is None:
+            # The control VM is being created again; its network is still saved here.
+            config.headscale_registration_id = next(
+                (r.id for r in records if r.origin == "managed" and r.url == desired["endpoint"]
+                 and r.name.casefold() == config.headscale_name.casefold()), None)
+        own = _hosting_record(config, records)
         if own:
             from lib.headscale.management import _bindings
 
             old = _bindings(workspace).get(own.id)
             if old and (old.endpoint != own.url or (target and old.ssh != target)):
-                raise ValueError("Managed Headscale SSH authority changed")
+                raise ValueError("Managed Headscale SSH authority changed. If the server moved, run "
+                                 f"basaltw headscale-manage remove {shlex.quote(own.name)} first")
         if not config.dry_run and config.headscale_registration_id is None:
             config.headscale_registration_id = str(uuid.uuid4())
         if not config.dry_run:

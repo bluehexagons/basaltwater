@@ -109,6 +109,8 @@ _LAZY_IMPORTS: dict[str, tuple[str, str | None]] = {
     "load_setup_command": ("lib.cache", "load_setup_command"),
     "merge_setup_configs": ("lib.cache", "merge_setup_configs"),
     "remove_setup_command": ("lib.cache", "remove_setup_command"),
+    "describe_leftovers": ("lib.retired_machine", "describe_leftovers"),
+    "retire_machine": ("lib.retired_machine", "retire_machine"),
     "save_setup_command": ("lib.cache", "save_setup_command"),
     "redacted_git_url": ("lib.command_display", "redacted_git_url"),
     "redacted_saved_args": ("lib.command_display", "redacted_saved_args"),
@@ -238,7 +240,7 @@ def _build_basaltwater_epilog() -> str:
     list [pattern]              List saved configurations
     info [pattern]              Show saved configuration details
     cmd [pattern]               Show reconstructed setup commands
-    rm <pattern>                Remove saved configurations
+    rm <pattern> [--retired]   Remove saved configurations
     cleanup [host] [options]   Remove obsolete local configuration state
     deploy <pattern>            Redeploy saved configurations
     recall <host> [username]    Fetch or reconstruct a remote setup command
@@ -607,6 +609,10 @@ def _add_rm_parser(subparsers) -> None:
     )
     remove_parser.add_argument("pattern", help="Host, name, or tag filter to remove")
     remove_parser.add_argument("-y", "--yes", action="store_true", help="Remove without prompting")
+    remove_parser.add_argument(
+        "--retired", action="store_true",
+        help="The machine no longer exists: also remove its saved SSH host keys and private network device",
+    )
     remove_parser.add_argument(
         "--workspace",
         help="Workspace root for saved setups, credentials, known_hosts, and history"
@@ -1266,8 +1272,11 @@ def _batch_configs(pattern: str) -> Optional[Deployments]:
     return configs
 
 
-def remove_configurations(pattern: str, force: bool) -> int:
-    _ensure_imports("ResourceBusyError", "ResourceLockSafetyError", "remove_setup_command")
+def remove_configurations(pattern: str, force: bool, retired: bool = False) -> int:
+    """Forget saved setups and, for machines that are gone, what they left here."""
+    _ensure_imports(
+        "ResourceBusyError", "ResourceLockSafetyError", "describe_leftovers", "remove_setup_command", "retire_machine",
+    )
     configs = _batch_configs(pattern)
     if not configs:
         return 1
@@ -1281,12 +1290,20 @@ def remove_configurations(pattern: str, force: bool) -> int:
         if response.lower() != "y":
             print("Aborted.")
             return 0
+        if not retired:
+            leftovers = {config["host"]: found for config in configs if (found := describe_leftovers(config["host"]))}
+            if leftovers:
+                print("\nStill saved for these addresses:")
+                for host, found in leftovers.items():
+                    print(f"  - {host}: {', '.join(found)}")
+                retired = input("Remove these too, because the machines no longer exist? [y/N] ").lower() == "y"
 
     count = 0
     for config in configs:
+        host = config["host"]
         try:
-            remove_setup_command(config)
-        except (OSError, ValueError, ResourceBusyError, ResourceLockSafetyError) as exc:
+            remove_setup_command(config, retire=(lambda host=host: retire_machine(host)) if retired else None)
+        except (OSError, RuntimeError, ValueError, ResourceBusyError, ResourceLockSafetyError) as exc:
             print(f"Error removing {config['host']}: {exc}", file=sys.stderr)
             continue
         print(f"Removed {config['host']}")
@@ -2942,7 +2959,7 @@ def _dispatch_command(args: argparse.Namespace, parser: argparse.ArgumentParser)
     elif args.command in {"cmd", "command"}:
         return show_command(args.pattern)
     elif args.command in {"rm", "remove"}:
-        return remove_configurations(args.pattern, args.yes)
+        return remove_configurations(args.pattern, args.yes, args.retired)
     elif args.command == "cleanup":
         _ensure_imports("run_cleanup")
         has_selector = args.setup_cache or args.proxmox_registry

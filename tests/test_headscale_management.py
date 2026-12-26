@@ -134,6 +134,26 @@ class ControllerTests(unittest.TestCase):
                 self.assertEqual([{"action": "node_delete", "parameters": {"id": "7"}}] if removed else [], deleted)
                 records.write_bytes(before)
 
+    def test_retired_machine_takes_its_device_along(self):
+        management.enroll_machine("office", self.target, TAGS, workspace=self.workspace)
+        self.assertFalse(management.has_enrolled_device("other.example.com", workspace=self.workspace))
+        self.assertTrue(management.has_enrolled_device(self.target.host, workspace=self.workspace))
+        self.calls.clear()
+        management.retire_machine("other.example.com", workspace=self.workspace)
+        self.assertEqual([], self.calls)
+        self.failure = ("management", "admin")
+        with self.assertRaises(TransportError):
+            management.retire_machine(self.target.host, workspace=self.workspace)
+        self.assertTrue(management.has_enrolled_device(self.target.host, workspace=self.workspace))
+        self.failure = None
+        self.transport.side_effect = lambda ssh, service, request: (
+            self.calls.append(request["parameters"]) or {"deleted": "7"} if request["action"] == "admin"
+            else self.exchange(ssh, service, request))
+        self.calls.clear()
+        management.retire_machine(self.target.host, workspace=self.workspace)
+        self.assertEqual([("management", "inspect"), {"action": "node_delete", "parameters": {"id": "7"}}], self.calls)
+        self.assertFalse(management.has_enrolled_device(self.target.host, workspace=self.workspace))
+
     def test_already_enrolled_machine_is_recorded_for_later_address_reuse(self):
         self.transport.side_effect = lambda ssh, service, request: (
             {"phase": "enrolled", "identity": dict(IDENTITY)} if service == "client"

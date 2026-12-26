@@ -14,6 +14,7 @@ from lib.ssh_enrollment import (
     enroll_host_key,
     is_host_key_enrolled,
     pin_verified_ed25519_key,
+    forget_host_pins,
     require_replaceable_pins,
 )
 
@@ -264,6 +265,18 @@ class TestVerifiedGuestPins(unittest.TestCase):
                 with nullcontext() if replaceable else self.assertRaisesRegex(RuntimeError, "Review marked or pattern"):
                     require_replaceable_pins(self.host, self.paths)
                 self.assertEqual(entry, self.user.read_text())
+
+    def test_forgetting_a_retired_machine_keeps_other_names_and_unrelated_entries(self):
+        self.workspace.parent.mkdir()
+        shared = f"{self.host},other.example {self.public_key}\n"
+        self.workspace.write_text("# notes\n" + shared + f"kept.example {self.public_key}\n")
+        self.find.return_value = subprocess.CompletedProcess([], 0, shared, "")
+        self.assertEqual([str(self.workspace)], forget_host_pins(self.host, self.paths))
+        self.assertEqual(f"# notes\nother.example {self.public_key}\nkept.example {self.public_key}\n",
+                         self.workspace.read_text())
+        self.assertFalse(self.user.exists())
+        self.find.return_value = subprocess.CompletedProcess([], 1, "", "")
+        self.assertEqual([], forget_host_pins(self.host, self.paths))
 
     def test_conflicts_in_either_store_leave_both_untouched(self):
         self.workspace.parent.mkdir()

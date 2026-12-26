@@ -7,7 +7,7 @@ import os
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
@@ -449,7 +449,8 @@ class TestScopedSetupLookup(unittest.TestCase):
             self._save_current(friendly_name="Replacement")
             return "y"
 
-        with patch("builtins.input", side_effect=replace_profile), patch("basaltwater._execute_patch_config") as execute:
+        with patch("builtins.input", side_effect=replace_profile), patch("basaltwater._execute_patch_config") as execute, \
+                patch("basaltwater.describe_leftovers", return_value=[]):
             for operation in (basaltwater.deploy_configurations, basaltwater.remove_configurations):
                 with self.subTest(operation=operation.__name__):
                     self._save_current()
@@ -474,6 +475,28 @@ class TestScopedSetupLookup(unittest.TestCase):
         self.assertEqual([config.host for config in load_all_setup_commands()], ["first.example"])
         self.assertEqual(basaltwater.remove_configurations("first.example", force=True), 0)
         self.assertEqual(load_all_setup_commands(), [])
+
+    def test_retired_machine_cleanup_runs_first_and_a_failure_keeps_the_setup(self):
+        import basaltwater
+
+        leftovers = self.enterContext(patch("basaltwater.describe_leftovers"))
+        retire = self.enterContext(patch("basaltwater.retire_machine"))
+        for retired, found, answers, cleaned in (
+            (False, [], ["y"], False), (False, ["saved SSH host keys"], ["y", ""], False),
+            (False, ["saved SSH host keys"], ["y", "y"], True), (True, [], ["y"], True),
+        ):
+            with self.subTest(retired=retired, found=found, answers=answers), \
+                    patch("builtins.input", side_effect=answers) as ask:
+                self._save_current(host="first.example")
+                leftovers.return_value = found
+                retire.reset_mock()
+                self.assertEqual(basaltwater.remove_configurations("first.example", False, retired), 0)
+                self.assertEqual(len(answers), ask.call_count)
+                self.assertEqual([call("first.example")] if cleaned else [], retire.call_args_list)
+        self._save_current(host="first.example")
+        retire.side_effect = RuntimeError("Private SSH operation unavailable")
+        self.assertEqual(basaltwater.remove_configurations("first.example", True, True), 1)
+        self.assertEqual([config.host for config in load_all_setup_commands()], ["first.example"])
 
     def test_misplaced_host_record_stops_lookup_inventory_and_replacement(self):
         original = self._save_current(host="first.example")

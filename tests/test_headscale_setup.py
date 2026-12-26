@@ -392,6 +392,19 @@ class SetupTests(unittest.TestCase):
                 preflight_setup(replace(self.config, **{field: value}), workspace=self.workspace)
         self.assertEqual([], self.events)
 
+    def test_rebuilt_control_server_keeps_its_saved_network(self):
+        self.hosting()
+        self.assertEqual(0, self.run_flow(final=lambda c: 0))
+        ident = self.config.headscale_registration_id
+        self.hosting()
+        self.assertEqual(0, self.run_flow(final=lambda c: 0))
+        self.assertEqual(ident, self.config.headscale_registration_id)
+        self.assertEqual(1, sum(s.name == "new-mesh" for s in list_servers(self.workspace)))
+        self.hosting()
+        self.config.headscale_domain = "elsewhere.example.com"
+        with self.assertRaisesRegex(ValueError, "ownership"):
+            preflight_setup(self.config, workspace=self.workspace)
+
     def test_hosting_dry_run_names_each_automatic_change(self):
         self.hosting()
         self.config.dry_run = True

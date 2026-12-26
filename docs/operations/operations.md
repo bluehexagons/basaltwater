@@ -184,8 +184,16 @@ process has stopped, then remove it. No installation activation needs rollback.
 
 ## Remove saved configurations
 
-Removal affects workspace metadata only. Installed software stays on the
-target. Both `rm` and `deploy` require a nonblank substring of a host, name
+Removal affects controller state only. Installed software stays on the target.
+
+For a machine that no longer exists, add `--retired`. It also removes the
+machine's SSH host keys from the workspace and `~/.ssh/known_hosts`, and the
+[network device](../services/headscale-management.md#ssh-authority-and-machine-enrollment)
+it was enrolled as. Without the option, an interactive removal asks when any
+remain. If the network server is unreachable, the setup stays so you can repeat
+the command.
+
+Both `rm` and `deploy` require a nonblank substring of a host, name
 or tag, even with `--yes`. Review matches with `basaltw list <pattern>`.
 Both commands stop if multiple matches refer to the same host.
 If the selection changes during confirmation, `deploy` stops. Removal
@@ -195,6 +203,7 @@ A failed or partial removal returns a nonzero exit status.
 ```bash
 basaltw rm old-server
 basaltw rm old-server --yes
+basaltw rm old-server --retired
 ```
 
 ## Interactive shell

@@ -8,7 +8,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
@@ -119,9 +119,9 @@ class TestInteractiveShellDispatch(unittest.TestCase):
 
     @patch("basaltwater.remove_configurations")
     def test_remove_passes_short_yes_flag(self, mock_remove):
-        shell, _ = _make_shell(["rm web -y", "exit"])
+        shell, _ = _make_shell(["rm web -y", "rm web --retired", "exit"])
         shell.run()
-        mock_remove.assert_called_once_with("web", True)
+        self.assertEqual([call("web", True, False), call("web", False, True)], mock_remove.call_args_list)
 
     @patch("lib.proxmox.shell.run_proxmox_shell")
     def test_proxmox_drops_into_proxmox_shell(self, mock_run_shell):

@@ -648,10 +648,12 @@ class InteractiveShell(CommandDispatcher):
 
     def _cmd_remove(self, args: list[str]) -> None:
         rest, yes = self._split_yes_flag(args)
+        retired = "--retired" in rest
+        rest = [arg for arg in rest if arg != "--retired"]
         if len(rest) != 1:
-            raise ValueError("Usage: rm <pattern> [--yes]")
+            raise ValueError("Usage: rm <pattern> [--retired] [--yes]")
         from basaltwater import remove_configurations
-        remove_configurations(rest[0], yes)
+        remove_configurations(rest[0], yes, retired)
 
     def _cmd_recall(self, args: list[str]) -> None:
         if len(args) < 1 or len(args) > 2:

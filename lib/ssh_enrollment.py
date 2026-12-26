@@ -179,6 +179,26 @@ def require_replaceable_pins(host: str, paths: Sequence[str]) -> None:
             _without_host_pins(content, _matching_known_host_lines(path, host), host, path)
 
 
+def forget_host_pins(host: str, paths: Sequence[str]) -> list[str]:
+    """Remove a retired machine's plain pins; return the files that changed."""
+    if not validate_host(host):
+        raise ValueError(f"Invalid host: {host}")
+    known_hosts_paths = sorted({os.path.abspath(os.path.expanduser(path)) for path in paths})
+    with ExitStack() as stack:
+        for path in known_hosts_paths:
+            stack.enter_context(resource_lock("known-hosts", path, wait=True))
+        updates: dict[str, str] = {}
+        for path in known_hosts_paths:
+            existing = _read_known_hosts(path)
+            if existing is not None:
+                content = _without_host_pins(existing, _matching_known_host_lines(path, host), host, path)
+                if content != existing:
+                    updates[path] = content
+        for path, content in updates.items():
+            write_text_atomic(path, content, mode=0o600)
+    return list(updates)
+
+
 def pin_verified_ed25519_key(
     host: str,
     public_key: str,

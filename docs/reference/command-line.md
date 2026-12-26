@@ -81,7 +81,7 @@ basaltw reconstruct [--compact]
 basaltw list [pattern] [--json]
 basaltw info [pattern] [--compact]
 basaltw cmd [pattern]
-basaltw rm <pattern>
+basaltw rm <pattern> [--retired] [--yes]
 basaltw cleanup [host] [options]
 basaltw deploy <pattern> [--yes]
 basaltw credentials set <username> [password] --service SERVICE --destination DESTINATION

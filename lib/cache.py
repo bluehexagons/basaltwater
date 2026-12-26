@@ -8,7 +8,7 @@ import re
 import time
 import uuid
 from dataclasses import asdict
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from typing import Optional, Any
 
 from lib.state_read import StateReadError, read_state_object
@@ -677,14 +677,20 @@ def load_all_setup_cache_records(workspace: Optional[str] = None, *,
     return records
 
 
-def remove_setup_command(expected: dict[str, Any]) -> None:
-    """Delete only the saved profile that was selected for removal."""
+def remove_setup_command(expected: dict[str, Any], *, retire: Callable[[], None] | None = None) -> None:
+    """Delete only the saved profile that was selected for removal.
+
+    ``retire`` cleans up after the machine first, so a failure keeps the profile
+    and the same command can run again.
+    """
     host = expected["host"]
     path = get_cache_path_for_host(host)
     with resource_lock("setup-cache", path, wait=True):
         current = _cache_record(path)
         if current is None or _inventory_record(path, current) != expected:
             raise ValueError("Saved setup changed or disappeared since selection")
+        if retire is not None:
+            retire()
         if not remove_file_durable(path):
             raise ValueError("Saved setup disappeared during removal")
 
