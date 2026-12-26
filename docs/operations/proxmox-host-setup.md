@@ -154,9 +154,10 @@ before import. See [VM image selection](../reference/machine-types.md#provisioni
 
 For a new or saved managed guest, Basaltwater reads the Ed25519 host key from
 the selected VMID or CTID over authenticated Proxmox SSH. VMs need a working
-QEMU guest agent. A conflict in either trust file or a failed management-channel
-read stops setup before the first direct guest login. For explicit enrollment,
-rotation and address reuse, see [SSH authentication](ssh.md#proxmox-guest-host-keys).
+QEMU guest agent. A new guest replaces pins saved for a retired machine at its
+address. For a saved guest, a conflict in either trust file stops setup before
+the first direct guest login, as does a failed management-channel read. For
+explicit enrollment, rotation and address reuse, see [SSH authentication](ssh.md#proxmox-guest-host-keys).
 
 Guest SSH readiness accepts TCP reachability from either the Proxmox node or
 the controller. Source-restricted guest firewall rules can permit only the

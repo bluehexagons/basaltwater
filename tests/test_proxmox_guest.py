@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from contextlib import redirect_stdout
+import io
 import ipaddress
 import json
 import os
@@ -10,7 +12,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import MagicMock, patch
+from unittest.mock import ANY, MagicMock, patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
@@ -30,6 +32,7 @@ from lib.proxmox.guest import (
     probe_proxmox_host,
     refresh_managed_guest_host_keys,
     remote_proxmox_locks,
+    require_unused_guest_address,
     resolve_guest_ssh_key,
     guest_provisioning_locks,
 )
@@ -326,7 +329,7 @@ class TestProvisionedGuestHostKeyEnrollment(unittest.TestCase):
                 run.return_value = subprocess.CompletedProcess([], 0, response, "")
                 enroll_provisioned_guest_host_keys(
                     "192.0.2.40", "192.0.2.10", "root", ["node-options"],
-                    tool=tool, vmid=105,
+                    tool=tool, vmid=105, new_guest=True,
                 )
                 self.assertEqual(run.call_args.args[:3], ("192.0.2.10", "root", ["node-options"]))
                 args = shlex.split(run.call_args.args[3])
@@ -336,9 +339,40 @@ class TestProvisionedGuestHostKeyEnrollment(unittest.TestCase):
                 pin.assert_called_once_with(
                     "192.0.2.40", key, ["/workspace/known_hosts", "~/.ssh/known_hosts"],
                     additional_public_keys=expected_keys,
-                    confirm_replacement=None,
+                    confirm_replacement=ANY,
                 )
+                # Saved keys belong to an earlier machine at this address.
+                output_text = io.StringIO()
+                with patch("builtins.input", side_effect=AssertionError("prompted")), \
+                        redirect_stdout(output_text):
+                    self.assertTrue(pin.call_args.kwargs["confirm_replacement"]("conflict\nProxmox reports KEY."))
+                self.assertIn("earlier machine at 192.0.2.40", output_text.getvalue())
+                self.assertIn("Proxmox reports KEY.", output_text.getvalue())
                 pin.reset_mock()
+
+    @patch("lib.proxmox.guest.require_replaceable_pins")
+    @patch("lib.proxmox.guest._guest_ssh_reachable_from_controller", return_value=False)
+    @patch("lib.proxmox.guest._ssh_run")
+    def test_new_guest_address_must_be_unused_and_repinnable(self, run, reachable, pins):
+        def check():
+            require_unused_guest_address("192.0.2.40", "192.0.2.10", "root", ["node-options"])
+
+        run.return_value = subprocess.CompletedProcess([], 1, "", "")
+        check()
+        pins.assert_called_once()
+        self.assertEqual("192.0.2.40", pins.call_args.args[0])
+        pins.side_effect = RuntimeError("Review marked entries")
+        with self.assertRaisesRegex(ProvisionError, "Review marked entries"):
+            check()
+
+        pins.reset_mock()
+        for node_sees, controller_sees in (("IN_USE\n", False), ("", True)):
+            with self.subTest(node=node_sees, controller=controller_sees):
+                run.return_value = subprocess.CompletedProcess([], 0, node_sees, "")
+                reachable.return_value = controller_sees
+                with self.assertRaisesRegex(ProvisionError, "already answers at 192.0.2.40"):
+                    check()
+        pins.assert_not_called()
 
     @patch("lib.proxmox.guest._ssh_opts", return_value=["node-options"])
     @patch("lib.proxmox.guest._ssh_run")

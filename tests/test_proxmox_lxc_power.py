@@ -96,10 +96,11 @@ class TestOfflineLXCSetup(unittest.TestCase):
         self.assertFalse(any("create" in event for event in self.events))
 
     def test_wrong_name_or_address_never_starts_another_container(self) -> None:
-        for name, address in (("other-lxc", "10.0.0.50"), ("offline-lxc", "10.0.0.51")):
+        for name, address, message in (("other-lxc", "10.0.0.50", "exactly one"),
+                                       ("offline-lxc", "10.0.0.51", "basaltw rm 10.0.0.50")):
             with self.subTest(name=name, address=address):
                 self.name, self.address = name, address
-                with self.assertRaisesRegex(ProvisionError, "exactly one"):
+                with self.assertRaisesRegex(ProvisionError, message):
                     ensure_container_running(_config())
         self.assertNotIn("pct status 112", self.events)
         self.wait.assert_not_called()

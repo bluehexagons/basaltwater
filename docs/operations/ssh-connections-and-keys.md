@@ -220,7 +220,19 @@ SSH tunnels. A local SSH agent can still authenticate the connection. Use
 hosted `setup` to verify the guest key through its node. An existing guest
 without matching saved metadata requires explicit workspace enrollment.
 
-### Deliberate rotation or address reuse
+### Address reuse
+
+A new Proxmox guest can take over the address of a retired machine. Before
+creating it, setup confirms that nothing answers at the address through ping or
+TCP 22. After first boot it reads the new keys through Proxmox, replaces the
+retired machine's pins in both files and prints what it replaced. Marked or
+wildcard entries for the address stop setup before the guest is created.
+
+Setup never recreates a saved guest that is missing from its node, since it could
+have moved. After deleting one, run `basaltw rm ADDRESS` and repeat the full setup
+command.
+
+### Deliberate rotation
 
 To rotate a key before setup, identify the intended guest by its node and
 VMID or CTID. Verify the new fingerprint through the guest console with
@@ -238,10 +250,8 @@ This replaces the pins for that address, preserving unrelated entries and
 their aliases. Matching marked or wildcard entries require manual review
 before either file is changed. Then rerun the hosted setup.
 
-When reusing an address for a guest that has yet to be created, confirm the
-previous guest is retired and deliberately remove that address's obsolete
-pins from both files before provisioning. For a VM that could not supply its
-key, restore the QEMU guest agent or its Proxmox connection before retrying.
+For a VM that could not supply its key, restore the QEMU guest agent or its
+Proxmox connection before retrying.
 
 Hosted guest setup uses retained, key-only root SSH for both live route
 preparation and the streamed setup upload. The coding account is never asked

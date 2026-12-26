@@ -20,7 +20,7 @@ from lib.atomic_io import parse_json
 from lib.command_results import command_error
 from lib.concurrency import ResourceBusyError, resource_lock
 from lib.proxmox.hosts import ProxmoxHost, ProxmoxHostFacts, ProxmoxStoragePool
-from lib.ssh_enrollment import pin_verified_ed25519_key
+from lib.ssh_enrollment import pin_verified_ed25519_key, require_replaceable_pins
 from lib.ssh_utils import (
     build_ssh_command,
     ensure_remote_sudo,
@@ -1212,6 +1212,34 @@ def _wait_for_guest_ssh(
     )
 
 
+def _guest_known_hosts_paths() -> StrList:
+    return [get_workspace_known_hosts_path(), "~/.ssh/known_hosts"]
+
+
+def require_unused_guest_address(target_ip: str, node_ip: str, user: str, ssh_opts: StrList) -> None:
+    """Refuse a new guest's address while another machine still answers at it.
+
+    Together with creating the guest and reading its keys through Proxmox, this
+    is what lets a new guest replace SSH host keys saved for a retired machine.
+    """
+    if not validate_ip_address(target_ip):
+        raise ProvisionError("Invalid guest IPv4 address")
+    probe = (
+        f"{{ ping -c 1 -W 2 {target_ip} || timeout 3 bash -c '</dev/tcp/{target_ip}/22'; }} "
+        ">/dev/null 2>&1 && echo IN_USE"
+    )
+    result = _ssh_run(node_ip, user, ssh_opts, probe, dry_run=False, quiet=True)
+    if "IN_USE" in (result.stdout or "") or _guest_ssh_reachable_from_controller(target_ip):
+        raise ProvisionError(
+            f"A machine already answers at {target_ip}, but no guest on {node_ip} is configured with "
+            "that address. Choose a free address, or shut that machine down first"
+        )
+    try:
+        require_replaceable_pins(target_ip, _guest_known_hosts_paths())
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise ProvisionError(f"Could not prepare SSH host trust for {target_ip}: {exc}") from exc
+
+
 def enroll_provisioned_guest_host_keys(
     target_ip: str,
     node_ip: str,
@@ -1221,9 +1249,13 @@ def enroll_provisioned_guest_host_keys(
     tool: str,
     vmid: int | None,
     dry_run: bool = False,
-    prompt_on_conflict: bool = False,
+    new_guest: bool,
 ) -> None:
-    """Read the selected guest's host keys and pin its Ed25519 key."""
+    """Read the selected guest's host keys and pin its Ed25519 key.
+
+    Saved keys that differ belong to an earlier machine when this run created
+    the guest. For any other guest, an operator has to accept the change.
+    """
     if dry_run:
         print(f"  [DRY-RUN] Would verify the guest SSH host key for {target_ip}")
         return
@@ -1241,6 +1273,12 @@ def enroll_provisioned_guest_host_keys(
         ["qm", "guest", "exec", str(vmid), "--timeout", "15", "--synchronous", "1", "--"]
         if tool == "qm" else ["pct", "exec", str(vmid), "--"]
     )
+
+    def replace_retired(detail: str) -> bool:
+        print(f"  Replacing SSH host keys saved for an earlier machine at {target_ip}:")
+        for line in detail.splitlines():
+            print(f"    {line}")
+        return True
 
     def confirm_replacement(detail: str) -> bool:
         print(detail)
@@ -1269,10 +1307,11 @@ def enroll_provisioned_guest_host_keys(
             raise RuntimeError("guest returned an unexpected SSH public key list")
         ed25519_key, *alternate_keys = key_lines
         known_hosts_paths = pin_verified_ed25519_key(
-            target_ip, ed25519_key,
-            [get_workspace_known_hosts_path(), "~/.ssh/known_hosts"],
+            target_ip, ed25519_key, _guest_known_hosts_paths(),
             additional_public_keys=alternate_keys,
-            confirm_replacement=confirm_replacement if prompt_on_conflict and not ssh_batch_mode() else None,
+            confirm_replacement=(
+                replace_retired if new_guest else None if ssh_batch_mode() else confirm_replacement
+            ),
         )
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
         raise ProvisionError(
@@ -1299,7 +1338,7 @@ def refresh_managed_guest_host_keys(
     """
     enroll_provisioned_guest_host_keys(
         target_ip, node_ip, user, _ssh_opts(hosted_key),
-        tool=tool, vmid=vmid, dry_run=dry_run, prompt_on_conflict=True,
+        tool=tool, vmid=vmid, dry_run=dry_run, new_guest=False,
     )
 
 
@@ -1328,6 +1367,7 @@ __all__ = [
     "enroll_provisioned_guest_host_keys",
     "refresh_managed_guest_host_keys",
     "require_amd64_guest_host",
+    "require_unused_guest_address",
     "_wait_for_guest_ssh",
     "auto_detect_bridge",
     "probe_proxmox_cluster",

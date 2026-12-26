@@ -769,6 +769,7 @@ class TestCloudInitBootstrap(unittest.TestCase):
             "_create_vm": None,
             "_wait_for_guest_agent": None,
             "_wait_for_guest_ssh": None,
+            "require_unused_guest_address": None,
         }
         for name, value in defaults.items():
             self.enterContext(patch(f"lib.proxmox.vm.{name}", return_value=value))
@@ -809,6 +810,15 @@ class TestCloudInitBootstrap(unittest.TestCase):
             _provision_vm_locked(self.config)
 
         upload.assert_not_called()
+        self.assertEqual(self.events, [])
+
+    @patch("lib.proxmox.vm._create_vm")
+    @patch("lib.proxmox.vm.require_unused_guest_address", side_effect=ProvisionError("already answers"))
+    def test_used_address_stops_before_creation(self, require_unused, create):
+        with self.assertRaisesRegex(ProvisionError, "already answers"):
+            _provision_vm_locked(self.config)
+        self.assertEqual("10.0.0.50", require_unused.call_args.args[0])
+        create.assert_not_called()
         self.assertEqual(self.events, [])
 
     def test_success_verifies_before_enrollment_detachment_and_unlink(self):

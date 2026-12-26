@@ -14,6 +14,7 @@ from lib.ssh_enrollment import (
     enroll_host_key,
     is_host_key_enrolled,
     pin_verified_ed25519_key,
+    require_replaceable_pins,
 )
 
 
@@ -248,6 +249,21 @@ class TestVerifiedGuestPins(unittest.TestCase):
             self.pin()
         write.assert_not_called()
         self.assertEqual([path.read_bytes() for path in (self.workspace, self.user)], before)
+
+    def test_only_plain_and_hashed_pins_are_replaceable_without_review(self):
+        self.user.parent.mkdir()
+        for entry, replaceable in (
+            (f"{self.host},other.example {self.public_key}\n", True),
+            (f"|1|salt|hash {self.public_key}\n", True),
+            (f"@revoked {self.host} {self.public_key}\n", False),
+            (f"192.0.2.* {self.public_key}\n", False),
+        ):
+            with self.subTest(entry=entry):
+                self.user.write_text(entry)
+                self.find.return_value = subprocess.CompletedProcess([], 0, entry, "")
+                with nullcontext() if replaceable else self.assertRaisesRegex(RuntimeError, "Review marked or pattern"):
+                    require_replaceable_pins(self.host, self.paths)
+                self.assertEqual(entry, self.user.read_text())
 
     def test_conflicts_in_either_store_leave_both_untouched(self):
         self.workspace.parent.mkdir()

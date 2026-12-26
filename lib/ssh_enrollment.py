@@ -169,6 +169,16 @@ def _read_known_hosts(path: str) -> str | None:
         return file_obj.read()
 
 
+def require_replaceable_pins(host: str, paths: Sequence[str]) -> None:
+    """Fail early when a trust file needs manual review before ``host`` can be repinned."""
+    if not validate_host(host):
+        raise ValueError(f"Invalid host: {host}")
+    for path in sorted({os.path.abspath(os.path.expanduser(path)) for path in paths}):
+        content = _read_known_hosts(path)
+        if content is not None:
+            _without_host_pins(content, _matching_known_host_lines(path, host), host, path)
+
+
 def pin_verified_ed25519_key(
     host: str,
     public_key: str,
@@ -177,7 +187,7 @@ def pin_verified_ed25519_key(
     additional_public_keys: Sequence[str] = (),
     confirm_replacement: Callable[[str], bool] | None = None,
 ) -> list[str]:
-    """Pin a management-channel key, asking before replacing conflicting pins."""
+    """Pin a management-channel key, letting the caller decide on conflicting pins."""
     if not validate_host(host):
         raise ValueError(f"Invalid host: {host}")
     lines = public_key.strip().splitlines()

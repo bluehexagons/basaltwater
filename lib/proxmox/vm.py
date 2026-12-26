@@ -65,6 +65,7 @@ from lib.proxmox.guest import (
     guest_provisioning_locks,
     remote_proxmox_locks,
     require_amd64_guest_host,
+    require_unused_guest_address,
 )
 from lib.proxmox.memory import (
     DEFAULT_BALLOON_TARGET_PERCENT,
@@ -1020,7 +1021,8 @@ def _match_existing_vm(
         if require_existing:
             raise ProvisionError(
                 f"No VM matching saved name '{desired_name}' and IP {target_ip} "
-                f"was found on Proxmox node {node_ip}"
+                f"was found on Proxmox node {node_ip}. If it was deleted, run "
+                f"basaltw rm {target_ip}, then repeat the full setup command to create it again"
             )
         return None
 
@@ -2590,6 +2592,7 @@ def _provision_vm_locked(
         )
 
     require_amd64_guest_host(node_ip, user, ssh_opts, ssh_run=_ssh_run)
+    require_unused_guest_address(target_ip, node_ip, user, ssh_opts)
 
     root_pool = resolved_root_pool or _resolve_storage_pool(
         root_pool_arg, node_ip, user, ssh_opts, "images"
@@ -2767,6 +2770,7 @@ def _provision_vm_locked(
             tool="qm",
             vmid=vmid,
             dry_run=dry_run,
+            new_guest=True,
         )
         provision_complete = True
     except Exception:

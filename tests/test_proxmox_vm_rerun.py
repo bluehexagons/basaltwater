@@ -792,7 +792,7 @@ class TestExistingVMMemoryReconciliation(unittest.TestCase):
             stdout="VMID NAME STATUS\n",
         )
 
-        with self.assertRaisesRegex(ProvisionError, "No VM matching saved name"):
+        with self.assertRaisesRegex(ProvisionError, "No VM matching saved name .* basaltw rm"):
             _reconcile_existing_vm(
                 "10.0.0.11",
                 "10.0.0.50",

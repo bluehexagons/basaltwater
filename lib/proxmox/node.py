@@ -37,6 +37,7 @@ from lib.proxmox.guest import (
     guest_provisioning_locks,
     remote_proxmox_locks,
     require_amd64_guest_host,
+    require_unused_guest_address,
 )
 from lib.types import NestedStrList, StrList
 from lib.proxmox.lifecycle import guest_startup, print_guest_lifecycle, reconcile_guest_lifecycle
@@ -175,6 +176,11 @@ def _ensure_container_running_locked(
     user = config.hosted_user
     opts = _ssh_opts(config.hosted_key)
     matches = _find_containers_by_ip(node_ip, target_ip, user, opts)
+    if not matches:
+        raise ProvisionError(
+            f"No container with IP {target_ip} was found on {node_ip}. If it was deleted, run "
+            f"basaltw rm {target_ip}, then repeat the full setup command to create it again"
+        )
     if len(matches) != 1 or matches[0][1].get("hostname") != hostname:
         raise ProvisionError(
             f"Expected exactly one container named {hostname} with IP {target_ip} "
@@ -691,6 +697,7 @@ def _provision_container_locked(config: SetupConfig) -> None:
         raise ProvisionError("Missing root storage specification")
 
     require_amd64_guest_host(node_ip, user, ssh_opts, ssh_run=_ssh_run)
+    require_unused_guest_address(target_ip, node_ip, user, ssh_opts)
 
     template_spec = _get_storage_spec(storage_specs, "template")
 
@@ -792,6 +799,7 @@ def _provision_container_locked(config: SetupConfig) -> None:
         _wait_for_container_ssh(target_ip, node_ip, user, ssh_opts, dry_run=dry_run)
         enroll_provisioned_guest_host_keys(
             target_ip, node_ip, user, ssh_opts, tool="pct", vmid=vmid, dry_run=dry_run,
+            new_guest=True,
         )
     finally:
         if remote_pubkey_path and not dry_run:

@@ -251,7 +251,7 @@ class TestLifecycleProvisioning(unittest.TestCase):
             "_resolve_template_name": "/tmp/template.tar.zst",
             "_resolve_public_key_path": "/tmp/test.pub",
             "_upload_pubkey_to_host": "/tmp/uploaded.pub", "_get_next_vmid": 101,
-            "_wait_for_container_ssh": None,
+            "_wait_for_container_ssh": None, "require_unused_guest_address": None,
         }
         for name, value in defaults.items():
             self.enterContext(patch(f"lib.proxmox.node.{name}", return_value=value))
@@ -386,7 +386,7 @@ class TestProtectionBootstrap(unittest.TestCase):
             "_report_memory_capacity": True, "_preflight_data_disk_capacity": None,
             "_get_next_vmid": 101, "_create_vm": True,
             "_wait_for_guest_agent": None, "_wait_for_guest_ssh": None,
-            "enroll_provisioned_guest_host_keys": None,
+            "enroll_provisioned_guest_host_keys": None, "require_unused_guest_address": None,
         }
         for name, value in defaults.items():
             self.enterContext(patch(f"lib.proxmox.vm.{name}", return_value=value))
