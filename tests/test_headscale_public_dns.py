@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import redirect_stderr, redirect_stdout
 import io
+import os
 import json
 from pathlib import Path
 import tempfile
@@ -147,6 +148,12 @@ class RefreshTests(unittest.TestCase):
                 self.address.return_value = address
                 self.refresh(now)
                 self.assertEqual(contacted, self.reconcile.called)
+                self.assertGreater(self.state.stat().st_mtime, 1, "the server check reads each success")
+                os.utime(self.state, (1, 1))
+        self.address.side_effect = PublicDNSError("no address")
+        with self.assertRaises(PublicDNSError):
+            self.refresh(4300)
+        self.assertEqual(1, self.state.stat().st_mtime)
         self.assertNotIn(TOKEN, self.state.read_text())
 
     def test_failed_update_is_retried_and_reported(self):

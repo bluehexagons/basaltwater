@@ -103,7 +103,9 @@ class CommandTests(unittest.TestCase):
         self.control.assert_not_called()
 
     def test_check_reports_each_path_and_fails_for_any_problem(self):
-        self.control.return_value = {"nodes": [{"id": "1", "online": True}, {"id": "2", "online": False}]}
+        nodes = {"nodes": [{"id": "1", "online": True}, {"id": "2", "online": False}]}
+        status = {"problems": [], "checked": 1, "alerts": True, "version": "0.29.9", "newest": "0.29.9"}
+        self.control.side_effect = lambda _binding, action, _parameters: status if action == "status" else nodes
         server = SimpleNamespace(id=SERVER_ID, name="mesh", url=URL, onboarding_url=None)
         for ok in (True, False):
             with self.subTest(ok=ok), patch("lib.headscale.registry.resolve_server", return_value=server), \
@@ -112,6 +114,19 @@ class CommandTests(unittest.TestCase):
             self.assertEqual(0 if ok else 1, code)
             self.assertIn("1 of 2 enrolled systems online", output)
             self.assertIn("No backup on this controller: basaltw headscale-manage backup mesh", output)
+            self.assertIn("The server's own checks pass", output)
+        status.update(problems=[{"severity": "warning", "message": "The certificate expires"}], alerts=False, version="0.29.8")
+        with patch("lib.headscale.registry.resolve_server", return_value=server), \
+                patch.object(reachability, "check_reachability", return_value=[reachability.Check(True, "vpn")]):
+            code, output, _errors = self.run_command("check", "mesh")
+            self.assertEqual(1, code)
+            for message in ("The certificate expires", "with --notify", "with --headscale-upgrade for 0.29.9"):
+                self.assertIn(message, output)
+            # An earlier server has no such report, which is no failure.
+            self.control.side_effect = lambda _binding, action, _parameters: nodes if action == "admin" else exec("raise RuntimeError()")
+            code, output, _errors = self.run_command("check", "mesh")
+            self.assertEqual(0, code)
+            self.assertIn("patch it to install them", output)
 
 
 class ReachabilityTests(unittest.TestCase):
@@ -120,7 +135,7 @@ class ReachabilityTests(unittest.TestCase):
         relay = {address: relay_public for address in dns} | {"192.0.2.10": relay_direct}
         with patch.object(reachability, "_addresses", return_value=list(dns)), \
                 patch.object(reachability, "_https_ok", side_effect=lambda name, address, path: reachable[address]), \
-                patch.object(reachability, "_stun_ok", side_effect=relay.get):
+                patch.object(reachability, "stun_answers", side_effect=relay.get):
             return reachability.check_reachability(URL, "https://join.example.com", "192.0.2.10")
 
     def test_each_failure_names_the_step_that_fixes_it(self):
@@ -150,7 +165,7 @@ class ReachabilityTests(unittest.TestCase):
                 thread = threading.Thread(target=answer)
                 thread.start()
                 with patch.object(reachability, "STUN_PORT", server.getsockname()[1]):
-                    self.assertEqual(valid, reachability._stun_ok("127.0.0.1"))
+                    self.assertEqual(valid, reachability.stun_answers("127.0.0.1"))
                 thread.join(5)
 
 

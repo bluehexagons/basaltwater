@@ -54,7 +54,7 @@ def _stun_request(transaction: bytes) -> bytes:
     return head + struct.pack(">HHI", 0x8028, 4, zlib.crc32(head) ^ 0x5354554E)
 
 
-def _stun_ok(address: str) -> bool:
+def stun_answers(address: str) -> bool:
     family = socket.AF_INET6 if ":" in address else socket.AF_INET
     transaction = os.urandom(12)
     try:
@@ -94,9 +94,9 @@ def check_reachability(endpoint: str, onboarding_url: str | None, server: str) -
                 f"{name} works on the server but not at {', '.join(addresses)}: forward TCP 443 to {server}. "
                 "If it is forwarded, your router lacks NAT loopback; resolve this name to "
                 f"{server} in the router's DNS")))
-    if any(_stun_ok(address) for address in _addresses(control)):
+    if any(stun_answers(address) for address in _addresses(control)):
         results.append(Check(True, "The relay answers on UDP 3478"))
-    elif _stun_ok(server):
+    elif stun_answers(server):
         results.append(Check(False, f"The relay works on the server only: forward UDP 3478 to {server}, or resolve {control} to it on the LAN"))
     else:
         results.append(Check(False, "The relay does not answer on UDP 3478; check the server's setup output"))

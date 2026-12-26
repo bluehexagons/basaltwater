@@ -65,6 +65,7 @@ def extend_headscale_steps(config: SetupConfig, steps: list[tuple[str, StepFunc]
         align_certificate_renewal, configure_public_dns, preflight_public_dns,
     )
     from web.headscale_steps import configure_headscale
+    from web.headscale_watch_steps import configure_headscale_watch
     from web.headscale_onboarding_steps import configure_headscale_onboarding, preflight_onboarding
     from web.ssl_steps import install_certbot
     from web.web_steps import install_nginx
@@ -102,3 +103,5 @@ def extend_headscale_steps(config: SetupConfig, steps: list[tuple[str, StepFunc]
         steps.append(("Publishing static Headscale onboarding", configure_headscale_onboarding))
     if config.headscale_dns is not None:
         steps.append(("Checking certificate renewal", align_certificate_renewal))
+    if config.headscale is not None:
+        steps.append(("Scheduling the Headscale server check", configure_headscale_watch))

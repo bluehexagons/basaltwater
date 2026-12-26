@@ -251,6 +251,11 @@ def manage_access(reference: str, mode: str | None = None, *, workspace: str | N
     return _control(binding, "access", {"mode": mode})
 
 
+def inspect_status(reference: str, *, workspace: str | None = None) -> dict:
+    """Return the server's own view: version, last check, backup and alerts."""
+    return _control(resolve_management(reference, workspace=workspace), "status", {})
+
+
 def remove_management(reference: str, *, workspace: str | None = None, dry_run: bool = False) -> None:
     selected = resolve_server(reference, workspace)
     def remove():

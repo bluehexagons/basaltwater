@@ -47,7 +47,9 @@ more than one person exists, `--code` to skip the prompt, or `--auth-id-stdin` o
 `--auth-id-file` to supply the full ID privately.
 
 `basaltw headscale-manage check office` tests the public names, certificates and
-relay from the controller, and names the router or DNS step that a failure needs.
+relay from the controller, and names the router or DNS step that a failure needs. It
+adds the server's [own checks](headscale-hosting.md#server-checks-and-alerts), the age of
+the backup and a newer reviewed version.
 
 `backup` and `restore` copy the network to this controller and put it on a rebuilt
 server. See [recovery](headscale-recovery.md#back-up-and-restore-from-the-controller).

@@ -316,6 +316,9 @@ class PeopleAndAccessTests(unittest.TestCase):
             change.assert_not_called()
             self.assertEqual("personal", execute("access", {"mode": "personal"})["result"]["mode"])
             change.assert_called_once_with(adapter, "personal")
+            with patch("lib.headscale.status.server_status", return_value={"version": "0.29.9"}) as summary:
+                self.assertEqual({"version": "0.29.9"}, execute("status", {})["result"])
+                summary.assert_called_once_with(adapter)
             for parameters in ({}, {"action": "nodes_list"}, {"mode": None, "extra": 1}):
                 self.assertFalse(execute("admin", parameters)["ok"])
 

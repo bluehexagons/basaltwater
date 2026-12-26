@@ -131,6 +131,10 @@ def execute_request(payload: bytes) -> dict:
 
             mode = parameters["mode"]
             result = inspect_access(adapter) if mode is None else set_access(adapter, mode)
+        elif action == "status" and not parameters:
+            from lib.headscale.status import server_status
+
+            result = server_status(adapter)
         else:
             raise ValueError()
         return {"ok": True, "result": result}

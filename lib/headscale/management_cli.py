@@ -114,10 +114,31 @@ def _check(args: argparse.Namespace) -> int:
     nodes = management.administer(args.reference, "nodes_list", {}, workspace=args.workspace)["nodes"]
     print(f"✓ Control server managed over SSH; {sum(node['online'] for node in nodes)} of {len(nodes)} enrolled systems online")
     _report_backup(server.id, server.name, nodes, args.workspace)
-    if all(result.ok for result in results):
+    healthy = _report_status(args)
+    if healthy and all(result.ok for result in results):
         print("Test from outside too: turn off Wi-Fi on a phone and open a machine's address")
         return 0
     return 1
+
+
+def _report_status(args: argparse.Namespace) -> bool:
+    """Add what only the server can see between setups."""
+    from lib.headscale.management import inspect_status
+
+    try:
+        status = inspect_status(args.reference, workspace=args.workspace)
+    except (OSError, RuntimeError, ValueError):
+        print("⚠ The server's own checks are unavailable; patch it to install them")
+        return True
+    for problem in status["problems"]:
+        print(f"⚠ {problem['message']}")
+    if not status["problems"] and status["checked"]:
+        print("✓ The server's own checks pass")
+    if not status["alerts"]:
+        print("⚠ Nobody is told when a check fails; add a destination to the control server with --notify")
+    if status["version"] != status["newest"]:
+        print(f"⚠ Headscale {status['version']} runs; patch the control server with --headscale-upgrade for {status['newest']}")
+    return not status["problems"]
 
 
 def _report_backup(server_id: str, name: str, nodes: list[dict], workspace: str | None) -> None:

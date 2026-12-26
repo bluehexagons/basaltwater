@@ -17,6 +17,7 @@
 | `auto-update-godot.timer` | Sunday at 06:30 plus up to two hours of randomized delay | Setups with Godot or independent publishing tools. Also reconciles selected Godot bundles |
 | `auto-update-blender.timer` | Sunday at 07:30 plus up to two hours of randomized delay | Debian setups with [Blender](../workstations/blender.md) |
 | `codex-auth-maintenance.timer` | Daily and 15 minutes after boot | Setups with Codex; refreshes file-backed ChatGPT auth only when its cached token is approaching expiry or refresh metadata is overdue |
+| `basaltwater-headscale-watch.timer` | Every 15 minutes | Managed Headscale servers; [reports](../services/headscale-hosting.md#server-checks-and-alerts) what would cut off remote access |
 | `cleanup-maintenance.timer` | Sunday at 03:30 | Security-enabled setups |
 | `user-cache-maintenance.timer` | Daily at 07:00 | Security-enabled setups with a non-root setup user |
 

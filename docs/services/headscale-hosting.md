@@ -109,6 +109,28 @@ systemctl status basaltwater-headscale-dns.timer
 journalctl -u basaltwater-headscale-dns.service
 ```
 
+## Server checks and alerts
+
+`basaltwater-headscale-watch.timer` checks the server every 15 minutes. It reports:
+
+- Headscale, a public site or the relay not answering on the server
+- a certificate that devices reject, or one that missed its renewal
+- public DNS updates that stopped succeeding
+
+Add a destination to receive alerts. Setup and patch accept the same option:
+
+```bash
+basaltw patch 192.0.2.10 agent --notify webhook https://hooks.example.net/infra
+```
+
+A problem must last 90 seconds, so a backup or restart sends nothing. Basaltwater
+sends one notification when the problems change, a reminder each day and one when
+all are gone. See [notifications](notifications.md) for destinations and levels.
+
+`basaltw headscale-manage check mesh` prints the same results and adds the view from
+the controller. The server cannot report that it is off, or that the router stopped
+forwarding.
+
 ## Reruns, adoption and interrupted operations
 
 Managed reruns retain native config (including later verified DNS), policy,

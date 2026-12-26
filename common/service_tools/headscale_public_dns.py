@@ -31,6 +31,7 @@ def refresh(names: list[str], credentials: Path, state: Path, *, now: float) -> 
         previous = None
     if (isinstance(previous, dict) and previous.get("address") == address and previous.get("names") == names
             and type(previous.get("reviewed")) in (int, float) and 0 <= now - previous["reviewed"] < REVIEW_SECONDS):
+        os.utime(state)  # The server check reads this as the last success.
         return []
     changed = reconcile_records(parse_credentials(credentials.read_text()), names, address)
     write_json_atomic(str(state), {"address": address, "names": names, "reviewed": now}, mode=0o600)

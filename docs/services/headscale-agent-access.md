@@ -113,6 +113,9 @@ Revoking a device ends its network access. Revoke its T3 session separately.
   on the controller. Run `basaltw headscale-manage backup mesh` after approving a
   phone or laptop. To replace a lost control VM, rerun its setup command, then
   `basaltw headscale-manage restore mesh`.
+- The control server [checks itself](headscale-hosting.md#server-checks-and-alerts)
+  every 15 minutes. Add `--notify` to its setup or a patch to be told when a
+  certificate, the relay or an address update fails.
 - When setup reports an earlier Headscale version, patch the control server with
   `--headscale-upgrade`.
 - To replace the DNS token, rerun the control server's setup or patch it with
