@@ -118,18 +118,46 @@ can serve a stale cached `.db` alongside a newly refreshed `.db.sig`, which
 causes a `BAD signature` even when the local `CachyOS <admin@cachyos.org>` key
 is valid and fully trusted.
 
-Inspect the local sync timestamps and top mirror headers first:
+During CachyOS setup and `basaltw refresh`, when `pacman -Syu` fails with a
+recognized mirror signature or network error, Basaltwater automatically probes
+the remaining mirrors already listed in `/etc/pacman.conf` and its `Include`
+mirrorlists (including GPG signature verification of signed sync databases) and
+retries the full upgrade once via a temporary `pacman --config <tmp> -Syyu`.
+`/etc/pacman.conf`, `/etc/pacman.d/*`, and `SigLevel` are never modified. If no
+healthy configured mirror can be verified, setup defers the system upgrade and
+continues updating independent pieces while refusing partial package installs.
+
+You can also run the same zero-edit mirror verification and fallback upgrade on
+its own—either through an installed `basaltw` launcher or directly from a fresh
+Git clone without installing or setting up Basaltwater:
+
+```fish
+# Using an installed Basaltwater launcher:
+basaltw local cachyos-update --check-only
+basaltw local cachyos-update --dry-run
+basaltw local cachyos-update
+
+# Standalone from a fresh repository checkout (Python stdlib + curl/gpg only, no setup required):
+python3 scripts/cachyos_update.py --check-only
+python3 scripts/cachyos_update.py --dry-run
+python3 scripts/cachyos_update.py
+```
+
+Add `--noconfirm` for non-interactive upgrades or `--no-fallback` to skip
+temporary mirror fallback (with `--check-only --no-fallback`, only each
+repository's primary mirror is checked).
+
+To inspect the local sync timestamps and top mirror entries manually:
 
 ```fish
 ls -l /var/lib/pacman/sync/cachyos*
 grep -E '^Server' /etc/pacman.d/cachyos-v3-mirrorlist | head -n 5
 ```
 
-If the `.db` and `.db.sig` timestamps or mirror `Last-Modified` / `Age` headers
-disagree, comment out or move past the out-of-sync mirror in
-`/etc/pacman.d/cachyos*-mirrorlist` (or rerun `sudo cachyos-rate-mirrors` if
-the mirror has recovered), remove the affected sync files under
-`/var/lib/pacman/sync/`, and run a full forced refresh:
+If you want to permanently reorder mirrors after a broken mirror fails, rerun
+`sudo cachyos-rate-mirrors` (or edit `/etc/pacman.d/cachyos*-mirrorlist`
+yourself), remove any stale invalid sync files under `/var/lib/pacman/sync/`,
+and run a full forced refresh:
 
 ```fish
 sudo rm -f /var/lib/pacman/sync/cachyos*.db /var/lib/pacman/sync/cachyos*.db.sig

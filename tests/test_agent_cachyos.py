@@ -338,9 +338,11 @@ class CachyOSSetupTests(unittest.TestCase):
             "error: failed to synchronize all databases (unexpected error)\n"
         )
         with patch.object(steps, "run", return_value=subprocess.CompletedProcess([], 1, "", mirror_error)) as run, \
+                patch.object(steps, "retry_pacman_upgrade_with_fallback", return_value=(None, None)) as retry, \
                 patch("sys.stdout", new_callable=io.StringIO) as output:
             steps.upgrade_cachyos_packages(config)
         self.assertEqual(run.call_count, 1)
+        retry.assert_called_once()
         deferred = deferred_updates(config)
         self.assertEqual(len(deferred), 1)
         self.assertEqual(deferred[0].scope, "system_packages")
@@ -348,6 +350,55 @@ class CachyOSSetupTests(unittest.TestCase):
         self.assertEqual(deferred[0].failure.affected, ("cachyos-extra-v3",))
         self.assertIn("cachyos-extra-v3", output.getvalue())
         self.assertIn("Continuing setup with existing system packages", output.getvalue())
+
+    def test_mirror_failure_recovers_via_temporary_fallback_and_checks_python(self):
+        from lib.cachyos_pacman_fallback import FallbackSelection
+        from lib.package_update_errors import deferred_updates
+
+        config = self.config()
+        current_python = f"{sys.version_info.major}.{sys.version_info.minor}\n"
+        mirror_error = (
+            'error: cachyos-extra-v3: signature from "CachyOS <admin@cachyos.org>" is invalid\n'
+            "error: failed to synchronize all databases (unexpected error)\n"
+        )
+        selection = FallbackSelection(
+            skipped_hosts=("mirror6.example.test",),
+            selected_hosts={"cachyos-extra-v3": "cdn.example.test"},
+            verified_repos=("cachyos-extra-v3",),
+            probes=(),
+            needs_fallback=True,
+        )
+        with patch.object(steps, "run", side_effect=[
+            subprocess.CompletedProcess([], 1, "", mirror_error),
+            subprocess.CompletedProcess([], 0, stdout=current_python),
+        ]) as run, \
+                patch.object(
+                    steps,
+                    "retry_pacman_upgrade_with_fallback",
+                    return_value=(subprocess.CompletedProcess([], 0, "", ""), selection),
+                ) as retry, \
+                patch("sys.stdout", new_callable=io.StringIO) as output:
+            steps.upgrade_cachyos_packages(config)
+        self.assertEqual(run.call_count, 2)
+        retry.assert_called_once()
+        self.assertEqual(deferred_updates(config), ())
+        self.assertIn("Bypassed unhealthy pacman mirror(s) (mirror6.example.test)", output.getvalue())
+        self.assertIn("cdn.example.test", output.getvalue())
+        self.assertIn("/etc/pacman.d/* were not modified", output.getvalue())
+
+    def test_mirror_fallback_fatal_failure_stops_setup(self):
+        mirror_error = (
+            'error: cachyos-extra-v3: signature from "CachyOS <admin@cachyos.org>" is invalid\n'
+        )
+        disk_error = "error: Partition / too full: 500000 blocks needed\n"
+        with patch.object(steps, "run", return_value=subprocess.CompletedProcess([], 1, "", mirror_error)), \
+                patch.object(
+                    steps,
+                    "retry_pacman_upgrade_with_fallback",
+                    return_value=(subprocess.CompletedProcess([], 1, "", disk_error), None),
+                ), \
+                self.assertRaisesRegex(RuntimeError, "disk space"):
+            steps.upgrade_cachyos_packages(self.config())
 
     def test_local_fatal_upgrade_failure_stops_before_checking_python(self):
         for stderr, expected in (
@@ -389,6 +440,7 @@ class CachyOSSetupTests(unittest.TestCase):
                 patch.object(steps, "_home", return_value=Path("/home/human")), \
                 patch.object(steps.shutil, "which", side_effect=lambda name, **kw: "/usr/bin/" + name), \
                 patch.object(steps, "run", side_effect=fake_run), \
+                patch.object(steps, "retry_pacman_upgrade_with_fallback", return_value=(None, None)), \
                 patch.object(remote_setup, "get_steps_for_system_type", return_value=[
                     ("Updating CachyOS system packages (pacman -Syu)", steps.upgrade_cachyos_packages),
                     ("Installing missing workstation packages", steps.install_cachyos_packages),
@@ -415,6 +467,7 @@ class CachyOSSetupTests(unittest.TestCase):
             subprocess.CompletedProcess([], 1, "", sync_stderr),
             subprocess.CompletedProcess([], 0, "git\n", sync_stderr),
         ]) as run, \
+                patch.object(steps, "retry_pacman_upgrade_with_fallback", return_value=(None, None)), \
                 patch.object(steps, "_home", return_value=Path("/home/human")), \
                 patch.object(steps.shutil, "which", return_value=None):
             steps.upgrade_cachyos_packages(config)

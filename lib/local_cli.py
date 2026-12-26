@@ -1,4 +1,4 @@
-"""Local Debian maintenance and read-only CachyOS qualification diagnostics."""
+"""Local Debian maintenance and CachyOS qualification/update helpers."""
 
 from __future__ import annotations
 
@@ -162,6 +162,36 @@ def add_local_subparser(subparsers: argparse._SubParsersAction) -> None:
     doctor_parser.add_argument(
         "--attention", action="store_true",
         help="Show all deferred/failed observations and counts for the full inventory",
+    )
+
+    cachyos_update_parser = commands.add_parser(
+        "cachyos-update",
+        help="Update CachyOS packages with zero-edit mirror verification and fallback",
+        description=(
+            "Verify configured CachyOS pacman mirrors without modifying /etc/pacman.conf "
+            "or /etc/pacman.d/*, bypass unhealthy mirrors via a temporary --config when "
+            "needed, and run a full system upgrade."
+        ),
+    )
+    cachyos_update_parser.add_argument(
+        "--check-only",
+        action="store_true",
+        help="Verify configured mirrors and signed sync databases without running pacman",
+    )
+    cachyos_update_parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Verify configured mirrors and show the pacman command without changing the system",
+    )
+    cachyos_update_parser.add_argument(
+        "--noconfirm",
+        action="store_true",
+        help="Pass --noconfirm to pacman for a non-interactive upgrade",
+    )
+    cachyos_update_parser.add_argument(
+        "--no-fallback",
+        action="store_true",
+        help="Skip temporary mirror fallback (with --check-only, check only each repo's primary mirror)",
     )
 
     install_parser = commands.add_parser("install", help="Install one or more APT packages")
@@ -362,6 +392,17 @@ def _run_network_command(args: argparse.Namespace) -> int:
     return _run_step(config, "staging static network configuration", configure_static_network)
 
 
+def _run_cachyos_update_command(args: argparse.Namespace) -> int:
+    from lib.cachyos_pacman_fallback import run_standalone_cachyos_update
+
+    return run_standalone_cachyos_update(
+        dry_run=args.dry_run,
+        check_only=args.check_only,
+        noconfirm=args.noconfirm,
+        no_fallback=args.no_fallback,
+    )
+
+
 def run_local_command(args: argparse.Namespace) -> int:
     """Dispatch a focused local maintenance command."""
 
@@ -369,6 +410,7 @@ def run_local_command(args: argparse.Namespace) -> int:
 
     handlers = {
         "cachyos-doctor": run_cachyos_doctor,
+        "cachyos-update": _run_cachyos_update_command,
         "install": _run_install_command,
         "update": _run_update_command,
         "desktop": _run_desktop_command,
@@ -381,7 +423,7 @@ def run_local_command(args: argparse.Namespace) -> int:
     if handler is None:
         print(
             "Error: local command required "
-            "(install, update, desktop, browser, hostname, ip, network, cachyos-doctor)"
+            "(install, update, desktop, browser, hostname, ip, network, cachyos-doctor, cachyos-update)"
         )
         return 1
     try:

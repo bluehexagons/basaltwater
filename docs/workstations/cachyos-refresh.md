@@ -256,19 +256,27 @@ web mode updates and restarts its service, and desktop mode checks for T3 AUR
 updates with interactive package review when an update is available. Finish
 active work first.
 
-If `pacman -Syu` fails because of a recognized upstream or expected condition
-(such as an out-of-sync mirror serving a mismatched `.db` and `.db.sig`, a
-mirror/network outage, an upstream package conflict, or an active pacman lock),
-setup classifies the failure, prints recovery guidance, records a warning, and
-continues updating independent components (already-installed agents, skills,
-T3 Code, caches, and configuration). To avoid unsupported Arch partial upgrades,
-missing system packages are refused until `sudo pacman -Syu` succeeds, while
-already-installed packages let refresh complete with warnings. Local fatal
-errors (sudo privilege failure, insufficient disk space, or unreadable local
-pacman database) still stop setup immediately. Upstream update failures for
-already-installed user-managed agents, existing T3 runtimes, or NVM npm also
-warn and defer rather than aborting unrelated steps. When setup completes with
-deferred upstream updates, configured notifications send a `warning` summary.
+If `pacman -Syu` fails because of a recognized upstream mirror signature or
+network error (such as an out-of-sync mirror serving a mismatched `.db` and
+`.db.sig`), setup first probes other mirrors already listed in `/etc/pacman.conf`
+and its `Include` mirrorlists (verifying signed sync databases with `gpg`) and
+retries the full upgrade once via a temporary `pacman --config <tmp> -Syyu`
+without modifying `/etc/pacman.conf` or `/etc/pacman.d/*` or weakening
+`SigLevel`. When no healthy fallback mirror is available—or when `pacman -Syu`
+fails from an upstream package conflict or active pacman lock—setup classifies
+the failure, prints recovery guidance, records a warning, and continues updating
+independent components (already-installed agents, skills, T3 Code, caches, and
+configuration). To avoid unsupported Arch partial upgrades, missing system
+packages are refused until `sudo pacman -Syu` succeeds, while already-installed
+packages let refresh complete with warnings. Local fatal errors (sudo privilege
+failure, insufficient disk space, or unreadable local pacman database) still
+stop setup immediately. Upstream update failures for already-installed
+user-managed agents, existing T3 runtimes, or NVM npm also warn and defer
+rather than aborting unrelated steps. When setup completes with deferred
+upstream updates, configured notifications send a `warning` summary. You can
+also run the mirror-checked updater standalone via `basaltw local cachyos-update`
+or directly from a repository clone with `python3 scripts/cachyos_update.py`;
+see [mirror signature recovery](cachyos-diagnostics.md#repository-database-signature-mismatches).
 
 Missing or invalid saved options stop refresh before the source upgrade.
 An upgrade failure prevents setup. During the local coding tool readiness

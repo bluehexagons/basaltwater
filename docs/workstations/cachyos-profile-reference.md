@@ -6,16 +6,22 @@
 
 - Setup and refresh run `sudo pacman -Syu --noconfirm` using the enabled
   repositories before installing missing packages with `pacman -S --needed`.
-  If `pacman -Syu` fails due to a recognized upstream mirror, signature,
-  network, dependency conflict, or pacman lock error, setup logs recovery
-  guidance, defers the system upgrade, and continues updating independent
-  components as long as all requested system packages are already installed.
-  If a requested system package is missing after a deferred upgrade, setup
-  stops rather than running an unsupported partial upgrade. Pacman honors
-  configured package exclusions. Setup checks the installed package inventory
-  after installation and reports any requested package that was skipped. AUR
-  updates follow the selected tool's own workflow. `--dry-run` includes the
-  upgrade in the plan.
+  If `pacman -Syu` fails with a recognized mirror signature or network error,
+  setup verifies alternate mirrors already listed in `/etc/pacman.conf` and its
+  `Include` mirrorlists and retries once via a temporary
+  `pacman --config <tmp> -Syyu` without modifying `/etc/pacman.conf` or
+  `/etc/pacman.d/*`. If no healthy fallback mirror is available—or if
+  `pacman -Syu` fails due to an upstream dependency conflict or pacman lock—setup
+  logs recovery guidance, defers the system upgrade, and continues updating
+  independent components as long as all requested system packages are already
+  installed. If a requested system package is missing after a deferred upgrade,
+  setup stops rather than running an unsupported partial upgrade. The same
+  zero-edit mirror check and fallback upgrade can be run standalone with
+  `basaltw local cachyos-update` or `python3 scripts/cachyos_update.py` from a
+  raw checkout. Pacman honors configured package exclusions. Setup checks the
+  installed package inventory after installation and reports any requested
+  package that was skipped. AUR updates follow the selected tool's own workflow.
+  `--dry-run` includes the upgrade in the plan.
 - Package upgrades, installation and pruning old pacman downloads may prompt
   for sudo.
   Agent CLIs, the T3 web runtime, user-cache cleanup, and repository checks are

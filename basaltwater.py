@@ -3015,7 +3015,10 @@ def _dispatch_command(args: argparse.Namespace, parser: argparse.ArgumentParser)
     elif args.command == "notify":
         return _lazy("run_notify_command")(args)
     elif args.command == "local":
-        if args.local_command != "cachyos-doctor" and not _lazy("confirm_unsupported_environment")("local maintenance"):
+        if (
+            args.local_command not in {"cachyos-doctor", "cachyos-update"}
+            and not _lazy("confirm_unsupported_environment")("local maintenance")
+        ):
             return 1
         return _lazy("run_local_command")(args)
     elif args.command == "desktop":

@@ -45,6 +45,11 @@ basaltw setup agent_cachyos localhost --t3code-desktop --codex
 
 # Inspect desktop prerequisites without launching applications
 basaltw local cachyos-doctor
+
+# Check configured mirrors and run a zero-edit fallback-capable CachyOS update
+# (or `python3 scripts/cachyos_update.py` directly from a repo clone without setup)
+basaltw local cachyos-update --check-only
+basaltw local cachyos-update
 ```
 
 These examples explicitly select Codex. GitHub CLI is included by default;

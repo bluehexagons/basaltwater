@@ -24,6 +24,10 @@ from lib.command_results import command_error
 from lib.config import SetupConfig
 from lib.github_api import github_git_url
 from lib.github_clone import clone_github_repository
+from lib.cachyos_pacman_fallback import (
+    can_retry_with_mirror_fallback,
+    retry_pacman_upgrade_with_fallback,
+)
 from lib.package_update_errors import (
     PackageUpdateFailure,
     classify_pacman_failure,
@@ -331,10 +335,28 @@ def report_cachyos_host_health(config: SetupConfig) -> None:
         print(f"  {marker}{name}: {state} — {reason}")
 
 
+def _defer_cachyos_upgrade(
+    config: SetupConfig,
+    step_name: str,
+    failure: PackageUpdateFailure,
+) -> None:
+    record_deferred_update(config, scope="system_packages", step=step_name, failure=failure)
+    warning, guidance = format_deferred_update_warning(
+        failure,
+        continuing_detail=(
+            "Continuing setup with existing system packages; "
+            "missing system packages will not be installed until the full upgrade succeeds."
+        ),
+    )
+    print(warning, flush=True)
+    print(guidance, flush=True)
+
+
 def upgrade_cachyos_packages(config: SetupConfig) -> None:
     if config.dry_run or is_dry_run():
         return
     step_name = "Updating CachyOS system packages (pacman -Syu)"
+    failure: PackageUpdateFailure | None = None
     try:
         result = run(
             ["sudo", "pacman", "-Syu", "--noconfirm"],
@@ -342,7 +364,7 @@ def upgrade_cachyos_packages(config: SetupConfig) -> None:
             tee_output=True,
             check=False,
         )
-    except CommandTimeoutError as exc:
+    except CommandTimeoutError:
         failure = PackageUpdateFailure(
             manager="pacman",
             category="mirror_network",
@@ -351,33 +373,43 @@ def upgrade_cachyos_packages(config: SetupConfig) -> None:
             summary="CachyOS system upgrade timed out waiting for mirrors or network",
             guidance="Check network connectivity and mirrors (for example with sudo cachyos-rate-mirrors), then run sudo pacman -Syu.",
         )
-        record_deferred_update(config, scope="system_packages", step=step_name, failure=failure)
-        warning, guidance = format_deferred_update_warning(
-            failure,
-            continuing_detail=(
-                "Continuing setup with existing system packages; "
-                "missing system packages will not be installed until the full upgrade succeeds."
-            ),
-        )
-        print(warning, flush=True)
-        print(guidance, flush=True)
-        return
-    if result.returncode:
-        combined = "\n".join(part for part in (result.stderr, result.stdout) if part)
-        failure = classify_pacman_failure(combined, result.returncode)
+    else:
+        if result.returncode:
+            combined = "\n".join(part for part in (result.stderr, result.stdout) if part)
+            failure = classify_pacman_failure(combined, result.returncode)
+
+    if failure is not None:
         if not failure.recoverable:
             raise RuntimeError(f"{failure.summary}. {failure.guidance}")
-        record_deferred_update(config, scope="system_packages", step=step_name, failure=failure)
-        warning, guidance = format_deferred_update_warning(
-            failure,
-            continuing_detail=(
-                "Continuing setup with existing system packages; "
-                "missing system packages will not be installed until the full upgrade succeeds."
-            ),
-        )
-        print(warning, flush=True)
-        print(guidance, flush=True)
-        return
+        if can_retry_with_mirror_fallback(failure):
+            retry_result, selection = retry_pacman_upgrade_with_fallback(failure, noconfirm=True)
+            if retry_result is not None and retry_result.returncode == 0:
+                skipped = ", ".join(selection.skipped_hosts) if selection else "broken primary mirror"
+                chosen = (
+                    ", ".join(
+                        selection.fallback_hosts
+                        or tuple(dict.fromkeys(selection.selected_hosts.values()))
+                    )
+                    if selection and (selection.fallback_hosts or selection.selected_hosts)
+                    else "alternate configured mirror"
+                )
+                print(
+                    f"  ⚠ Bypassed unhealthy pacman mirror(s) ({skipped}) using temporary "
+                    f"fallback {chosen}; /etc/pacman.conf and /etc/pacman.d/* were not modified.",
+                    flush=True,
+                )
+                failure = None
+            elif retry_result is not None:
+                retry_combined = "\n".join(
+                    part for part in (retry_result.stderr, retry_result.stdout) if part
+                )
+                retry_failure = classify_pacman_failure(retry_combined, retry_result.returncode)
+                if not retry_failure.recoverable:
+                    raise RuntimeError(f"{retry_failure.summary}. {retry_failure.guidance}")
+                failure = retry_failure
+        if failure is not None:
+            _defer_cachyos_upgrade(config, step_name, failure)
+            return
 
     # A rolling upgrade can remove the standard library of the running Python.
     # Stop before later setup steps import modules from a replaced runtime.

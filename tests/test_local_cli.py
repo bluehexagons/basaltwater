@@ -48,11 +48,19 @@ class TestLocalCommandParser(unittest.TestCase):
     def test_parses_local_desktop_and_browser_commands(self):
         desktop = self.parser.parse_args(["local", "desktop", "cinnamon", "--dark"])
         browser = self.parser.parse_args(["local", "browser", "firefox", "--no-default"])
+        cachyos_update = self.parser.parse_args(
+            ["local", "cachyos-update", "--check-only", "--dry-run", "--noconfirm", "--no-fallback"]
+        )
 
         self.assertEqual(desktop.environment, "cinnamon")
         self.assertTrue(desktop.dark)
         self.assertEqual(browser.browser, "firefox")
         self.assertTrue(browser.no_default)
+        self.assertEqual(cachyos_update.local_command, "cachyos-update")
+        self.assertTrue(cachyos_update.check_only)
+        self.assertTrue(cachyos_update.dry_run)
+        self.assertTrue(cachyos_update.noconfirm)
+        self.assertTrue(cachyos_update.no_fallback)
 
 
 class TestLocalCommandExecution(unittest.TestCase):
@@ -97,6 +105,19 @@ class TestLocalCommandExecution(unittest.TestCase):
             network_interface="enp1s0",
         )
         run_step.assert_called_once()
+
+    def test_cachyos_update_dispatches_without_debian_prompt(self):
+        with patch("sys.argv", ["basaltwater", "local", "cachyos-update", "--check-only"]), \
+                patch.object(basaltwater, "confirm_unsupported_environment") as confirm, \
+                patch("lib.cachyos_pacman_fallback.run_standalone_cachyos_update", return_value=0) as runner:
+            self.assertEqual(basaltwater.main(), 0)
+        confirm.assert_not_called()
+        runner.assert_called_once_with(
+            dry_run=False,
+            check_only=True,
+            noconfirm=False,
+            no_fallback=False,
+        )
 
     def test_ip_without_an_address_reports_current_addresses(self):
         args = argparse.Namespace(
