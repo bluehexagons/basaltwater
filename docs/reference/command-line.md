@@ -85,6 +85,7 @@ basaltw rm <pattern> [--retired] [--yes]
 basaltw cleanup [host] [options]
 basaltw deploy <pattern> [--yes]
 basaltw credentials set <username> [password] --service SERVICE --destination DESTINATION
+basaltw credentials cloudflare <domain>
 basaltw credentials list
 basaltw credentials remove <username> --service SERVICE --destination DESTINATION
 basaltw credentials migrate <username> --service SERVICE --destination DESTINATION

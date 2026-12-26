@@ -41,7 +41,7 @@ __getattr__, _lazy = lazy_names(globals(), {
 
 CREDENTIALS_VERSION = 2
 MAX_CREDENTIAL_STORE_BYTES = 1024 * 1024
-CREDENTIAL_SERVICES = ("git", "gogs", "smb", "samba", "syncthing", "antistatic", "antistatic-deploy", "github")
+CREDENTIAL_SERVICES = ("git", "gogs", "smb", "samba", "syncthing", "antistatic", "antistatic-deploy", "github", "cloudflare")
 CredentialKey = tuple[str, str, str]
 
 
@@ -89,6 +89,8 @@ def _credential_key(service: str, destination: str | None, username: str) -> Cre
     else:
         if not _lazy("validate_host")(destination) and destination != "::1":
             raise ValueError("Credential destination must be a setup target hostname or IP")
+        if service == "cloudflare" and username != "dns":
+            raise ValueError("Cloudflare credentials are named dns, with the zone as destination")
         destination = destination.lower()
     return service, destination, username
 
@@ -576,4 +578,8 @@ def prepare_runtime_config(config: SetupConfig, workspace: str | None = None) ->
         runtime_config.copy_agent_keys = True
     if config.git_auth_token is not None or config.git_auth_credential is not None:
         validate_agent_git_settings(runtime_config)
+    if config.headscale and config.headscale_dns:
+        from lib.headscale.dns_token import find_token
+
+        runtime_config.headscale_dns_token = find_token(config, saved)
     return runtime_config

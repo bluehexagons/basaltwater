@@ -39,9 +39,13 @@ class PublicDNSError(RuntimeError):
     """A safe message; the token never appears in it."""
 
 
+class TokenRefused(PublicDNSError):
+    """Cloudflare answered, but this token does not permit the request."""
+
+
 def validate_token(value: object) -> str:
     if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_-]{20,255}", value):
-        raise ValueError("The DNS token file must contain only one Cloudflare API token")
+        raise ValueError("Expected one Cloudflare API token and nothing else")
     return value
 
 
@@ -81,7 +85,7 @@ def _request(token: str, method: str, path: str, body: dict | None = None) -> di
     if not isinstance(document, dict) or not isinstance(document.get("success"), bool):
         raise PublicDNSError("Cloudflare returned an unexpected response")
     if not document["success"]:
-        raise PublicDNSError(f"Cloudflare refused the request: {_reason(document.get('errors'))}")
+        raise TokenRefused(f"Cloudflare refused the request: {_reason(document.get('errors'))}")
     return document
 
 
@@ -106,8 +110,8 @@ def _listed(document: dict[str, Any]) -> list[dict]:
     return result
 
 
-def find_zone(token: str, name: str) -> str:
-    """Find the closest parent zone this token can use."""
+def locate_zone(token: str, name: str) -> tuple[str, str]:
+    """Return the ID and name of the closest parent zone this token can use."""
     if not validate_host(name):
         raise ValueError("Invalid public DNS name")
     labels = name.split(".")
@@ -116,8 +120,21 @@ def find_zone(token: str, name: str) -> str:
         zones = _listed(_request(token, "GET", "/zones?" + urllib.parse.urlencode({"name": candidate, "per_page": 1})))
         for zone in zones:
             if zone.get("name") == candidate:
-                return _identifier(zone.get("id"))
-    raise PublicDNSError(f"This token cannot edit a Cloudflare zone for {name}")
+                return _identifier(zone.get("id")), candidate
+    raise TokenRefused(f"This token cannot edit a Cloudflare zone for {name}")
+
+
+def find_zone(token: str, name: str) -> str:
+    return locate_zone(token, name)[0]
+
+
+def count_zones(token: str) -> int:
+    """How many zones this token reaches, to notice one that was not limited."""
+    document = _request(token, "GET", "/zones?per_page=1")
+    total = (document.get("result_info") or {}).get("total_count", len(_listed(document)))
+    if type(total) is not int:
+        raise PublicDNSError("Cloudflare returned an unexpected response")
+    return total
 
 
 def _address_record(token: str, zone: str, name: str) -> dict | None:

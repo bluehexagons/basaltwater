@@ -63,15 +63,10 @@ def preflight_setup(config: SetupConfig, *, workspace: str | None = None) -> Non
     journal = inspect_enrollment(workspace=workspace)
     if journal and journal["phase"] not in {"complete", "reconciled"}:
         raise ValueError("Reconcile retained enrollment before provisioning or setup")
-    if config.headscale and config.headscale_dns_token_file and not config.dry_run:
-        from lib.headscale.public_dns import PublicDNSError, check_access, public_names
-        from lib.setup_common import read_headscale_dns_token
+    if config.headscale and config.headscale_dns and not config.dry_run:
+        from lib.headscale.dns_token import check_token
 
-        # Report an unusable token or a conflicting record before any VM exists.
-        try:
-            check_access(read_headscale_dns_token(config.headscale_dns_token_file), public_names(config))
-        except PublicDNSError as exc:
-            raise ValueError(str(exc)) from None
+        check_token(config)
     if config.headscale and config.headscale_name:
         desired = {"endpoint": "https://" + config.headscale_domain,
                    "ssh": target.to_dict() if target else None}

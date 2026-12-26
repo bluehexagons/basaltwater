@@ -433,6 +433,7 @@ class SetupConfig:
     headscale: bool | None = None
     headscale_dns: bool | None = None  # Cloudflare address records for the public names
     headscale_dns_token_file: MaybeStr = None  # One-time controller path
+    headscale_dns_token: MaybeStr = None  # Resolved on the controller for one run
     headscale_certificates: bool | None = None  # Public certificates for enrolled machines
     headscale_user: MaybeStr = None  # One-time person to create after hosting setup
     headscale_access: MaybeStr = None  # One-time access preset
@@ -1396,6 +1397,7 @@ class SetupConfig:
             'ci_registration_token',
             'git_identity_payload',
             'headscale_dns_token_file',
+            'headscale_dns_token',
             'headscale_user',
             'headscale_access',
             'headscale_upgrade',

@@ -902,19 +902,6 @@ def prepare_device_pairing_payload(config: SetupConfig, payload_dir: str) -> Non
     print("  Staged device-pairing Basic Auth credentials")
 
 
-def read_headscale_dns_token(path: str) -> str:
-    """Read one Cloudflare API token from a private controller file."""
-    from lib.headscale.public_dns import validate_token
-
-    source = _credential_source_path(path, "Headscale DNS token file")
-    if os.stat(source).st_mode & 0o077:
-        raise ValueError(f"Headscale DNS token file must be private to its owner: chmod 600 {path}")
-    if os.path.getsize(source) > 1024:
-        raise ValueError("The DNS token file must contain only one Cloudflare API token")
-    with open(source, encoding="utf-8") as file_obj:
-        return validate_token(file_obj.read().strip())
-
-
 def prepare_web_panel_payload(config: SetupConfig, payload_dir: str) -> None:
     """Hash and stage the transient web panel password."""
 
@@ -1817,12 +1804,12 @@ def _run_remote_setup_locked(config: SetupConfig, *, expected_releases: object =
             prepare_web_panel_payload(config, web_panel_payload_dir)
             config.web_panel_payload = True
 
-        if config.headscale_dns_token_file is not None:
+        if config.headscale_dns_token is not None:
             if config.dry_run:
                 print("  [DRY RUN] Would stage the Headscale DNS token")
             else:
                 _copy_existing_path_value(
-                    read_headscale_dns_token(config.headscale_dns_token_file).encode(),
+                    config.headscale_dns_token.encode(),
                     os.path.join(build_dir, HEADSCALE_DNS_PAYLOAD_DIRNAME, "token"),
                 )
                 print("  Staged Headscale DNS token")

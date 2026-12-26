@@ -472,24 +472,25 @@ class SetupTests(unittest.TestCase):
         access.assert_not_called()
 
     def test_dns_token_is_checked_before_provisioning(self):
-        from lib.headscale.public_dns import PublicDNSError
+        from lib.headscale.public_dns import PublicDNSError, TokenRefused
 
         self.hosting()
         self.config.headscale_dns = True
-        token = Path(self.workspace) / "token"
-        self.config.headscale_dns_token_file = str(token)
-        token.write_text("t" * 40 + "\n")
-        with patch("lib.headscale.public_dns.check_access") as check:
-            token.chmod(0o644)
-            with self.assertRaisesRegex(ValueError, "chmod 600"):
-                preflight_setup(self.config, workspace=self.workspace)
-            check.assert_not_called()
-            token.chmod(0o600)
+        with patch("lib.headscale.dns_token.check_access") as check:
+            preflight_setup(self.config, workspace=self.workspace)
+            check.assert_not_called()  # The server keeps the copy it has.
+            self.config.headscale_dns_token = "t" * 40
             preflight_setup(self.config, workspace=self.workspace)
             check.assert_called_once_with("t" * 40, ["new-vpn.example.com", "join.example.com"])
-            check.side_effect = PublicDNSError("vpn is a CNAME record")
-            with self.assertRaisesRegex(ValueError, "CNAME"):
-                preflight_setup(self.config, workspace=self.workspace)
+            for failure, token_file, expected in (
+                (TokenRefused("Invalid token"), None, "Invalid token. If the saved token expired or was revoked, replace it: basaltw credentials cloudflare example.com"),
+                (TokenRefused("Invalid token"), "/private/token", "Invalid token"),
+                (PublicDNSError("vpn is a CNAME record"), None, "vpn is a CNAME record"),
+            ):
+                check.side_effect = failure
+                with self.subTest(expected=expected), self.assertRaises(ValueError) as caught:
+                    preflight_setup(replace(self.config, headscale_dns_token_file=token_file), workspace=self.workspace)
+                self.assertEqual(expected, str(caught.exception))
             check.reset_mock()
             preflight_setup(replace(self.config, dry_run=True), workspace=self.workspace)
             check.assert_not_called()

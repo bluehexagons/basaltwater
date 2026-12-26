@@ -33,14 +33,14 @@ management preserves its native identity and endpoint binding; leaving a network
 and purging data are separate operations. Changing a saved endpoint never
 silently moves an enrolled client. Registry renames retain the stable selection.
 
-`--headscale-dns-token-file PATH` keeps the public address records
+`--headscale-dns` keeps the public address records
 [current in Cloudflare](headscale-hosting.md#managed-public-dns).
-`--headscale-certificates` uses the same token to give enrolled machines
+`--headscale-certificates` enables it and uses the same token to give enrolled machines
 [publicly trusted certificates](headscale-hosting.md#public-certificates-for-machines).
 `--headscale-user NAME` creates a person and `--headscale-access personal|shared`
 applies an [access mode](headscale-management.md#people-devices-and-access) after
-hosting setup. The token path, user and access mode are not saved, so a rerun
-cannot undo later changes.
+hosting setup. The user and access mode are not saved, so a rerun cannot undo later
+changes.
 
 `--headscale-resolver IP` records an overlay resolver candidate on the controller.
 It does not publish DNS settings and is omitted from target transport. Resolver

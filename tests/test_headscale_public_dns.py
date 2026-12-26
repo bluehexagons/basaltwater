@@ -193,7 +193,7 @@ class StepTests(unittest.TestCase):
                               "headscale_base_domain": "mesh.example.com", **changes})
 
     def test_new_token_is_stored_after_cloudflare_accepts_it(self):
-        with self.assertRaisesRegex(ValueError, "--headscale-dns-token-file"):
+        with self.assertRaisesRegex(ValueError, "basaltw credentials cloudflare"):
             steps.preflight_public_dns(self.config())
         self.payload.write_text(TOKEN + "\n")
         steps.configure_public_dns(self.config())

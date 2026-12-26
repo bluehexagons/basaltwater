@@ -81,10 +81,12 @@ valid IPv6 addresses whose components happen to match reserved port numbers.
 
 ## Managed public DNS
 
-`--headscale-dns-token-file PATH` lets the control server keep its own IPv4
-address records in Cloudflare, which suits a changing home address. It enables
-`--headscale-dns`, which is saved. The token path is not. Create the token from
-Cloudflare's **Edit zone DNS** template, limited to one zone, in a mode-600 file.
+`--headscale-dns` lets the control server keep its own IPv4 address records in
+Cloudflare, which suits a changing home address. It uses the [token saved on the
+controller](../agents/credentials.md#cloudflare-dns-token) for the closest parent
+zone. The first setup asks for one in a terminal when none is saved, and stops before
+any change otherwise. `--headscale-dns-token-file PATH` uses a mode-600 file for one
+run instead, for example in automation.
 
 Before provisioning, the controller confirms that the token can read the zone and
 that no CNAME or second address blocks the control and onboarding names. Setup then
@@ -99,8 +101,9 @@ same token for DNS validation, so TCP 80 does not need forwarding. Setup reissue
 certificate that would still renew the other way.
 
 The token stays in `/var/lib/basaltwater/headscale/cloudflare.ini`, readable by
-root. It can change every record in the zone, and backups exclude it. A rerun
-without the option keeps it. `--no-headscale-dns` stops the timer, returns the
+root. It can change every record in the zone, and backups exclude it. Each setup or
+patch sends the token saved on the controller, so a rebuilt server gets it too.
+Without a saved one, the server keeps its copy. `--no-headscale-dns` stops the timer, returns the
 certificates to HTTP validation and then deletes the token, leaving the records.
 Forward TCP 80 first. If the switch fails, the token stays so renewal keeps working.
 
@@ -113,7 +116,7 @@ journalctl -u basaltwater-headscale-dns.service
 
 `--headscale-certificates` gives enrolled machines publicly trusted certificates for
 their MagicDNS names, so devices have no certificate authority to install. It
-requires managed public DNS and is saved. Let's Encrypt publishes every certificate,
+enables managed public DNS and is saved. Let's Encrypt publishes every certificate,
 so the names become public. The names do not resolve outside the network.
 
 ```bash

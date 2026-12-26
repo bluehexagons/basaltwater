@@ -83,7 +83,8 @@ def _token() -> str:
         return validate_token(Path(PAYLOAD_FILE).read_text(encoding="utf-8").strip())
     if CREDENTIALS.exists():
         return parse_credentials(regular_bytes(CREDENTIALS).decode("ascii"))
-    raise ValueError("Managed public DNS has no stored token on this server; rerun setup with --headscale-dns-token-file")
+    raise ValueError("This server has no Cloudflare token for managed DNS. On the controller, save one with "
+                     "basaltw credentials cloudflare DOMAIN, then repeat this setup")
 
 
 def preflight_public_dns(config: SetupConfig) -> None:
@@ -116,7 +117,7 @@ def align_certificate_renewal(config: SetupConfig) -> None:
             if not obtain_letsencrypt_certificate([name], config.ssl_email, dns_credentials=credentials, replace=True):
                 raise RuntimeError(
                     f"The certificate for {name} still renews the previous way; "
-                    + ("check the DNS token" if credentials else "forward TCP 80 or supply --headscale-dns-token-file")
+                    + ("check the DNS token" if credentials else "forward TCP 80 or keep --headscale-dns")
                     + ", then rerun setup")
             changed = True
     if changed:

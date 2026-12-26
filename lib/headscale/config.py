@@ -94,8 +94,8 @@ def add_headscale_arguments(parser: argparse.ArgumentParser, *, for_remote: bool
     for name, help_text in (
         ("headscale", "Manage Headscale hosting; disable preserves server data"),
         ("unbound", "Manage Unbound on an enrolled Debian DNS node; does not publish DNS"),
-        ("headscale_dns", "Keep the public control and join addresses current in Cloudflare; disable removes the stored token"),
-        ("headscale_certificates", "Give enrolled machines publicly trusted certificates through managed DNS; their names appear in public certificate logs"),
+        ("headscale_dns", "Keep the public control and join addresses current in Cloudflare; asks for a token once; disable removes the server's copy"),
+        ("headscale_certificates", "Give enrolled machines publicly trusted certificates; enables --headscale-dns; their names appear in public certificate logs"),
     ):
         parser.add_argument("--" + name.replace("_", "-"), action=argparse.BooleanOptionalAction, default=None, help=help_text)
     parser.add_argument("--headscale-upgrade", action="store_true", default=None,
@@ -107,7 +107,7 @@ def add_headscale_arguments(parser: argparse.ArgumentParser, *, for_remote: bool
         parser.add_argument("--headscale-zone", type=_domain, metavar="DOMAIN",
                             help="Host Headscale at vpn.DOMAIN and join.DOMAIN with devices below mesh.DOMAIN; registers it as mesh. Explicit options override each name")
         parser.add_argument("--headscale-dns-token-file", metavar="PATH",
-                            help="Private file with a Cloudflare API token that can edit DNS in this zone; enables --headscale-dns")
+                            help="Use this private file once instead of the token saved with basaltw credentials cloudflare; enables --headscale-dns")
         parser.add_argument("--headscale-user", metavar="NAME", help="Create this person after hosting setup unless present; not saved")
         parser.add_argument("--headscale-access", choices=("personal", "shared"),
                             help="Choose the access preset after hosting setup; custom policies are kept; not saved")
@@ -141,11 +141,23 @@ def headscale_from_args(args: argparse.Namespace) -> dict[str, Any]:
         if values["headscale_dns"] is False:
             raise ValueError("Cannot supply a DNS token and disable managed DNS together")
         values["headscale_dns"] = True
+    if values["headscale_certificates"] and values["headscale_dns"] is None:
+        values["headscale_dns"] = True  # The names are proven through managed DNS.
     if values["tailscale_server"] is not None or values["tailscale_login_server"] is not None:
         if values["tailscale"] is False:
             raise ValueError("Cannot select and disable Tailscale together")
         values["tailscale"] = True
     return values
+
+
+def require_dns_token(config: SetupConfig, previous: SetupConfig | None, *, workspace: str | None = None) -> None:
+    """The first managed setup needs a token; later the server has its own copy."""
+    if config.dry_run or not (config.headscale and config.headscale_dns) or config.headscale_dns_token_file:
+        return
+    if previous is None or not (previous.headscale and previous.headscale_dns):
+        from lib.headscale.dns_token import obtain_token
+
+        obtain_token(config, workspace=workspace)
 
 
 def validate_headscale_settings(config: SetupConfig, *, complete: bool = False) -> None:
@@ -191,12 +203,12 @@ def validate_headscale_settings(config: SetupConfig, *, complete: bool = False) 
             raise ValueError("Headscale user names need 1-32 lowercase letters, digits, - or _, starting with a letter") from exc
     if complete and config.headscale_upgrade and not config.headscale:
         raise ValueError("--headscale-upgrade requires Headscale hosting")
-    if complete and config.headscale_dns and config.headscale is None:
-        raise ValueError("Managed public DNS requires Headscale hosting")
     if complete and config.headscale_certificates and config.headscale is None:
         raise ValueError("--headscale-certificates requires Headscale hosting; use it on the control server")
+    if complete and config.headscale_dns and config.headscale is None:
+        raise ValueError("Managed public DNS requires Headscale hosting")
     if complete and config.headscale and config.headscale_certificates and not config.headscale_dns:
-        raise ValueError("--headscale-certificates requires managed DNS; add --headscale-dns-token-file or --no-headscale-certificates")
+        raise ValueError("--headscale-certificates requires managed DNS; add --headscale-dns or --no-headscale-certificates")
     if not any(getattr(config, name) is not None for name in FIELDS):
         return
     if config.system_type not in SUPPORTED_PROFILES or config.container_base != "debian":

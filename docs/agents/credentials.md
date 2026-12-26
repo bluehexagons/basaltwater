@@ -5,7 +5,7 @@ they have different storage, rotation, and sharing rules.
 
 | Credential | Used for | Manage it with |
 | --- | --- | --- |
-| Workspace password or token | Syncthing administration, initial Gogs administration, Samba, SMB mounts, managed non-GitHub Git origins, and explicitly selected GitHub tokens | `basaltw credentials` |
+| Workspace password or token | Syncthing administration, initial Gogs administration, Samba, SMB mounts, managed non-GitHub Git origins, Cloudflare DNS, and explicitly selected GitHub tokens | `basaltw credentials` |
 | HomeBox initial password and API-key pepper | Inventory login and API-key verification | Target-only `/etc/homebox/secrets.json`; see [HomeBox](../services/homebox.md) for recovery |
 | Secrets shared with agents | Logins, tokens and SSH keys that agents use with your approval, and ones agents create | [Stored secrets](secrets.md) in the VM's web panel |
 | GitHub CLI authentication | GitHub release discovery, HTTPS source fetches, private repositories and `gh` | Git or agent auth options |
@@ -20,6 +20,7 @@ they have different storage, rotation, and sharing rules.
 | Need | Guide |
 | --- | --- |
 | Save a service or self-hosted Git password | [Workspace credential store](#workspace-credential-store) |
+| Save a Cloudflare token for DNS and certificates | [Cloudflare DNS token](#cloudflare-dns-token) |
 | Give agents access to a login, token or key | [Stored secrets](secrets.md) |
 | Seed or rotate `gh`, Codex, Claude Code, or OpenCode auth | [Agent authentication](agent-authentication.md) |
 | Authorize or recover Codex on a VM | [Target-owned subscription or API-key login](agent-authentication.md#authorize-codex-on-a-target) |
@@ -58,6 +59,7 @@ select a different workspace. The default store lives at
 | `syncthing` | Setup target host | `--syncthing-admin USERNAME`, which defaults to `syncthing-admin` |
 | `antistatic` | Setup target host | `--antistatic-admin USERNAME` |
 | `github` | Setup target host receiving the token | `--git-auth-credential NAME` |
+| `cloudflare` | Cloudflare zone | Always `dns`, when `--headscale-dns` or `--headscale-certificates` is enabled |
 
 Use the host from the setup command for target-scoped services. For Gogs,
 this is the host running the instance. The public Gogs domain belongs in the
@@ -77,6 +79,35 @@ The store must be an owned regular file with one link, no symlink, and valid
 versioned JSON no larger than 1 MiB. Reads repair its permissions to `0600`
 through the opened file descriptor. Invalid stores block credential updates and
 remain available for recovery; only a missing file starts an empty store.
+
+### Cloudflare DNS token
+
+```bash
+basaltw credentials cloudflare example.com
+```
+
+The command opens Cloudflare's token form in your browser, or prints its address
+when the controller has no desktop. The permission, **Zone → DNS → Edit**, is filled
+in. Sign in there, change **Zone Resources** from all zones to your zone, create the
+token and paste it into the hidden prompt.
+
+Basaltwater asks Cloudflare which zone the token can use and saves it for that zone.
+It warns when the token reaches other zones too. [Headscale
+hosting](../services/headscale-hosting.md#managed-public-dns) then finds it without
+an option.
+
+Run the command again to replace an expired or revoked token, then patch the control
+server. Scripts can pipe the token in. Removing it here revokes nothing, so delete it
+at Cloudflare too.
+
+```bash
+basaltw credentials cloudflare example.com < token-file
+basaltw credentials remove dns --service cloudflare --destination example.com
+```
+
+Basaltwater uses a token because servers renew addresses and certificates
+unattended. Cloudflare's OAuth sign-in grants access by account, not by zone, and
+needs a client that someone registers with Cloudflare first.
 
 ### Migrate unbound credentials
 

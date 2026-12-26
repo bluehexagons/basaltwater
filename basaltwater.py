@@ -799,7 +799,8 @@ def _add_refresh_parser(subparsers, setup_parser: argparse.ArgumentParser) -> No
 
 
 def _add_credentials_parser(subparsers) -> None:
-    credential_services = _lazy("CREDENTIAL_SERVICES")
+    # The cloudflare command checks its token, so set and migrate do not offer that service.
+    credential_services = tuple(name for name in _lazy("CREDENTIAL_SERVICES") if name != "cloudflare")
     credentials_parser = subparsers.add_parser(
         "credentials",
         help="Manage workspace credentials",
@@ -819,6 +820,11 @@ def _add_credentials_parser(subparsers) -> None:
         help="Credential password (omit to enter it without exposing it in shell history or process arguments)",
     )
 
+    cloudflare_parser = credentials_subparsers.add_parser(
+        "cloudflare", help="Create a DNS token in your browser, check it and save it for setup",
+    )
+    cloudflare_parser.add_argument("domain", help="Cloudflare zone the token may change, such as example.com")
+
     credentials_subparsers.add_parser("list", help="List saved credential scopes and usernames")
 
     credentials_remove_parser = credentials_subparsers.add_parser("remove", help="Remove a saved credential")
@@ -829,8 +835,9 @@ def _add_credentials_parser(subparsers) -> None:
     credentials_migrate_parser.add_argument("username", help="Legacy credential username")
     for credential_parser in (credentials_set_parser, credentials_remove_parser, credentials_migrate_parser):
         migrating = credential_parser is credentials_migrate_parser
+        extra = ("cloudflare", "legacy") if credential_parser is credentials_remove_parser else ("legacy",)
         credential_parser.add_argument(
-            "--service", choices=credential_services if migrating else (*credential_services, "legacy"),
+            "--service", choices=credential_services if migrating else (*credential_services, *extra),
             default="legacy", required=migrating, help="Credential service (legacy means unbound)",
         )
         credential_parser.add_argument(
@@ -2334,8 +2341,10 @@ def run_setup_command(args: argparse.Namespace) -> int:
 
     try:
         from lib.builds.enrollment_cli import prepare_cli_build_enrollments
+        from lib.headscale.config import require_dns_token
 
         validate_final_selection(config, workspace=getattr(args, "workspace", None))
+        require_dns_token(config, cached_config, workspace=getattr(args, "workspace", None))
         prepare_cli_build_enrollments(config, args)
         runtime_config = prepare_validated_runtime_config(
             config, recovering_build_setup=recovering_build_setup,
@@ -2749,8 +2758,10 @@ def run_patch_command(args: argparse.Namespace) -> int:
         if getattr(args, "web_panel_port", None) is WEB_PANEL_DEFAULT_PORT_SENTINEL:
             merged_config.web_panel_port = 443 if merged_config.enable_ssl else 80
         from lib.builds.enrollment_cli import prepare_cli_build_enrollments
+        from lib.headscale.config import require_dns_token
 
         validate_final_selection(merged_config, workspace=getattr(args, "workspace", None))
+        require_dns_token(merged_config, cached_config, workspace=getattr(args, "workspace", None))
         prepare_cli_build_enrollments(merged_config, args)
     except (EOFError, KeyboardInterrupt, ValueError, OSError, ResourceBusyError, ResourceLockSafetyError) as exc:
         print(f"Error: {exc}")
@@ -3106,6 +3117,11 @@ def _dispatch_command(args: argparse.Namespace, parser: argparse.ArgumentParser)
                 else:
                     print(f"Saved {args.service} credential for {args.username} at {args.destination}")
                 return 0
+            if args.credentials_command == "cloudflare":
+                from lib.headscale.dns_token import save_token
+
+                save_token(args.domain)
+                return 0
             if args.credentials_command == "list":
                 identities = list_workspace_credentials()
                 if not identities:
@@ -3130,7 +3146,7 @@ def _dispatch_command(args: argparse.Namespace, parser: argparse.ArgumentParser)
         except (ValueError, OSError, ResourceBusyError, ResourceLockSafetyError) as e:
             print(f"Error: {e}")
             return 1
-        print("Error: credentials command required (set, list, remove, migrate)")
+        print("Error: credentials command required (set, cloudflare, list, remove, migrate)")
         return 1
     else:
         parser.print_help()

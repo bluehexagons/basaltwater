@@ -9,19 +9,21 @@ All names and addresses are fictional. Replace them with your own.
 ## Before you start
 
 - Forward TCP 443 and UDP 3478 to the control VM's LAN address. Do not forward
-  SSH or T3. Add TCP 80 when you skip the Cloudflare token below.
+  SSH or T3. Add TCP 80 when Cloudflare does not host your zone's DNS.
 - An ISP that shares one public address between customers (CGNAT) cannot forward
   ports. Host the control server on a small public VPS instead.
-- When Cloudflare hosts your zone's DNS, create an API token from its **Edit zone
-  DNS** template, limited to that zone. Save it on the controller:
+- When Cloudflare hosts your zone's DNS, save a token for it on the controller:
 
 ```bash
-install -m 600 /dev/null ~/headscale-dns-token
-editor ~/headscale-dns-token    # paste only the token
+basaltw credentials cloudflare example.com
 ```
 
-The control VM keeps this token in a root-only file. It can change every record
-in the zone, so use a zone without unrelated production services if you can.
+This opens Cloudflare in your browser with the DNS permission filled in. Sign in,
+limit the token to your zone, create it and paste it into the hidden prompt once.
+Every later setup uses the [saved token](../agents/credentials.md#cloudflare-dns-token).
+
+The control VM keeps its own copy in a root-only file. The token can change every
+record in the zone, so use a zone without unrelated production services if you can.
 
 ## Create the control server
 
@@ -33,8 +35,7 @@ basaltw setup server_lite 192.0.2.10/24 agent \
   --memory 2G --cores 2 --storage root local-lvm 16G \
   --gateway 192.0.2.1 --dns 192.0.2.1 \
   --ssh-access-source 192.0.2.0/24 \
-  --headscale-zone example.com --headscale-dns-token-file ~/headscale-dns-token \
-  --headscale-certificates \
+  --headscale-zone example.com --headscale-certificates \
   --headscale-user alice --headscale-access personal \
   --ssl-email operator@example.com
 ```
@@ -43,15 +44,16 @@ basaltw setup server_lite 192.0.2.10/24 agent \
 the device instructions and `mesh.example.com` for enrolled systems, and saves
 the network as `mesh`. Options such as `--headscale-domain` change one name.
 
-With the token, Basaltwater creates both public records, checks your Internet
-address every five minutes and proves the names to Let's Encrypt through DNS.
-Without it, point both names at your address yourself and keep them current.
-
-`--headscale-certificates` uses the token to give each agent VM a certificate that
-browsers and the T3 app already trust. Names such as `agent-1.mesh.example.com` then
-appear in public certificate logs; the addresses stay private. To keep the names
-private too, leave the option out and [install each VM's certificate
+`--headscale-certificates` gives each agent VM a certificate that browsers and the
+T3 app already trust. Names such as `agent-1.mesh.example.com` then appear in public
+certificate logs; the addresses stay private. To keep the names private too, use
+`--headscale-dns` instead and [install each VM's certificate
 authority](client-ca-trust.md) on your devices.
+
+With either option, Basaltwater creates both public records with the saved token,
+checks your Internet address every five minutes and proves the names to Let's
+Encrypt through DNS. Without both, point the names at your address yourself and keep
+them current.
 
 `--headscale-user` and `--headscale-access personal` run once: they create your
 user and let only personal devices start connections.
@@ -148,9 +150,9 @@ Revoking a device ends its network access. Revoke its T3 session separately.
   then repeat the patch on each agent VM.
 - When setup reports an earlier Headscale version, patch the control server with
   `--headscale-upgrade`.
-- To replace the DNS token, rerun the control server's setup or patch it with
-  `--headscale-dns-token-file`. `--no-headscale-dns` removes the stored token and
-  leaves the records.
+- To replace the DNS token, run `basaltw credentials cloudflare example.com` again,
+  then `basaltw patch 192.0.2.10 agent`. `--no-headscale-dns` removes the server's
+  copy and leaves the records.
 - Add a [DNS VM](headscale-vms.md) only when devices should also use Unbound.
 
 See [access modes](headscale-management.md#people-devices-and-access),

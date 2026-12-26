@@ -60,9 +60,9 @@ step. See [CachyOS package behavior](../workstations/cachyos-profile-reference.m
 | `--headscale-onboarding-domain HOSTNAME` | Separate static HTTPS device instruction hostname |
 | `--headscale-onboarding-control-url HTTPS_ORIGIN` | Non-secret external control endpoint for static onboarding; does not select a local client; requires an onboarding domain |
 | `--headscale-public-ipv4 IP`, `--headscale-public-ipv6 IP` | Optional fixed relay addresses; without them clients use the control hostname |
-| `--headscale-dns-token-file PATH` | Private file with a Cloudflare token; keeps the public address records current and enables `--headscale-dns` |
-| `--headscale-dns` / `--no-headscale-dns` | Saved state of managed public DNS; disable removes the stored token and keeps the records |
-| `--headscale-certificates` / `--no-headscale-certificates` | Publicly trusted certificates for enrolled machines, on a control server with managed public DNS; machine names appear in public certificate logs |
+| `--headscale-dns` / `--no-headscale-dns` | Keep the public address records current with the [saved Cloudflare token](../agents/credentials.md#cloudflare-dns-token); disable removes the server's copy and keeps the records |
+| `--headscale-dns-token-file PATH` | Use the Cloudflare token in this private file once instead of the saved one; enables `--headscale-dns` |
+| `--headscale-certificates` / `--no-headscale-certificates` | Publicly trusted certificates for enrolled machines, on the control server; enables `--headscale-dns`; machine names appear in public certificate logs |
 | `--headscale-user NAME` | Create this person after hosting setup unless present; not saved |
 | `--headscale-access personal\|shared` | Apply an access mode after hosting setup; keeps a custom policy; not saved |
 | `--headscale-upgrade` | Install the current reviewed Headscale version on a managed server, keeping its data; not saved |

@@ -96,11 +96,12 @@ class TestHeadscaleConfig(unittest.TestCase):
 
     def test_certificates_belong_to_a_control_server_with_managed_dns(self):
         flags = "--headscale-zone example.com --headscale-certificates"
-        with self.assertRaisesRegex(ValueError, "--headscale-dns-token-file"):
-            validate_headscale_settings(self.parse(flags), complete=True)
+        with self.assertRaisesRegex(ValueError, "add --headscale-dns or"):
+            validate_headscale_settings(self.parse(flags + " --no-headscale-dns"), complete=True)
         with self.assertRaisesRegex(ValueError, "control server"):
             validate_headscale_settings(self.parse("--headscale-certificates"), complete=True)
-        config = self.parse(flags + " --headscale-dns")
+        config = self.parse(flags)
+        self.assertIs(True, config.headscale_dns)
         validate_headscale_settings(config, complete=True)
         for command in (config.to_setup_command(), config.to_remote_args()):
             self.assertIn("--headscale-certificates", command)
