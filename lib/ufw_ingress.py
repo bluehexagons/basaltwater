@@ -15,6 +15,18 @@ _CONTINUE = {"LOG", "NFLOG", "MARK", "CONNMARK", "AUDIT"}
 _RATE_LIMIT_CHAINS = {"ufw-user-limit", "ufw6-user-limit"}
 _USER_INPUT_CHAINS = {"ufw-user-input", "ufw6-user-input"}
 _USER_ACCEPT_TARGETS = {"ACCEPT", "ufw-user-limit-accept", "ufw6-user-limit-accept"}
+# Tailscale inserts this chain ahead of UFW and accepts its own interface there.
+_TAILSCALE_CHAIN = "ts-input"
+_TAILSCALE_INTERFACE = "tailscale0"
+TAILNET_SOURCES = ("100.64.0.0/10", "fd7a:115c:a1e0::/48")
+
+
+def omits_tailnet(sources: Sequence[str]) -> bool:
+    """Whether a restricted source list leaves out part of the tailnet ranges."""
+    outside: list[Network] = [ip_network(source) for source in TAILNET_SOURCES]
+    for source in sources:
+        outside = _minus(outside, ip_network(source, strict=False))
+    return bool(sources and outside)
 
 
 def _minus(networks: Sequence[Network], excluded: Network) -> list[Network]:
@@ -69,8 +81,13 @@ class _InputRule:
 
     def matching_sources(
         self, networks: Sequence[Network], protocol: str, port: int, destination: str | None,
+        *, tailscale: bool = False,
     ) -> tuple[list[Network], bool]:
-        """Return possible source matches and whether the match is certain."""
+        """Return possible source matches and whether the match is certain.
+
+        In Tailscale's own chain, its interface carries only tailnet sources. A
+        connection to a tailnet address of this machine arrived through it.
+        """
         if not networks or not self.target or self.target in _CONTINUE:
             return [], False
         matched = list(networks)
@@ -103,6 +120,21 @@ class _InputRule:
                     continue
             elif key == "-i" and value == "lo":
                 applies = False
+            elif tailscale and key == "-i" and value == _TAILSCALE_INTERFACE:
+                overlay = [ip_network(source) for source in TAILNET_SOURCES]
+                arrived = destination is not None and any(ip_address(destination) in scope for scope in overlay)
+                if inverted:
+                    if arrived:
+                        return [], False
+                    certain = False
+                    continue
+                matched = [
+                    network if network.subnet_of(scope) else scope
+                    for network in matched for scope in overlay
+                    if network.version == scope.version and network.overlaps(scope)
+                ]
+                certain = certain and arrived
+                continue
             elif key == "--dst-type" and value in {"LOCAL", "MULTICAST", "BROADCAST"}:
                 applies = value == "LOCAL"
             elif key == "--rt-type" and value == "0":
@@ -150,7 +182,9 @@ def verify_filter_ingress(
             raise RuntimeError(f"Could not verify nested UFW input chain {chain}")
         returned: list[Network] = []
         for rule in chains[chain]:
-            matches, certain = rule.matching_sources(remaining, protocol, port, destination)
+            matches, certain = rule.matching_sources(
+                remaining, protocol, port, destination, tailscale=chain == _TAILSCALE_CHAIN,
+            )
             if not matches:
                 continue
             if before_changes and wanted and chain in _USER_INPUT_CHAINS and rule.target in _USER_ACCEPT_TARGETS:
@@ -161,7 +195,11 @@ def verify_filter_ingress(
             if rule.target == "ACCEPT" or rule.target in _DENY:
                 if wanted == (rule.target in _DENY):
                     problem = "can block the current SSH peer" if wanted else "allows sources outside the requested policy"
-                    raise RuntimeError(f"UFW IPv{family} {protocol.upper()} {port} rule {problem}: {rule.line}")
+                    hint = (
+                        f" (Tailscale admits enrolled devices ahead of UFW; allow {' and '.join(TAILNET_SOURCES)} to accept that access)"
+                        if not wanted and chain == _TAILSCALE_CHAIN else ""
+                    )
+                    raise RuntimeError(f"UFW IPv{family} {protocol.upper()} {port} rule {problem}: {rule.line}{hint}")
                 unresolved = []
             elif rule.target == "RETURN":
                 unresolved = matches

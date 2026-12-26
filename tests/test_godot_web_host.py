@@ -55,6 +55,7 @@ class TestGodotWebHost(unittest.TestCase):
             ),
             patch.object(godot_web_steps.socket, "getfqdn", return_value="godot-vm"),
             patch.object(godot_web_steps.socket, "gethostname", return_value="godot-vm"),
+            patch("lib.headscale.client.magic_dns_name", return_value="godot-vm.mesh.example.net"),
         ):
             identities = godot_web_steps.discover_local_web_identities()
 
@@ -64,6 +65,7 @@ class TestGodotWebHost(unittest.TestCase):
                 "192.0.2.10",
                 "fd00::10",
                 "godot-vm",
+                "godot-vm.mesh.example.net",
                 "localhost",
                 "127.0.0.1",
                 "::1",

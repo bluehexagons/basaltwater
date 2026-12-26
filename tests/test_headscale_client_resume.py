@@ -15,6 +15,7 @@ from unittest.mock import patch
 
 from common import tailscale_steps as steps
 from common.service_tools import headscale_client_remote as remote
+from lib.config import SetupConfig
 from lib.headscale import client
 from tests.test_headscale_client import URL, OTHER, observed
 
@@ -62,7 +63,8 @@ class ResumeTests(unittest.TestCase):
         return "active" if self.active else "inactive"
 
     def enable(self, **kwargs):
-        steps.configure_tailscale(SimpleNamespace(tailscale=True, tailscale_login_server=URL, **kwargs))
+        steps.configure_tailscale(SetupConfig("192.0.2.5", "agent", "agent_vm", tailscale=True,
+                                              tailscale_login_server=URL, **kwargs))
 
     def test_disable_enable_retains_exact_identity_without_credentials(self):
         client.disable_client(URL)

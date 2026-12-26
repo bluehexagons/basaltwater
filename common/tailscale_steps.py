@@ -18,6 +18,7 @@ from lib.machine_state import can_manage_firewall, can_manage_system_services
 from lib.maintenance_defaults import APT_LOCK_OPTIONS, APT_UPDATE_OPTIONS
 from lib.remote_utils import is_dry_run, missing_packages, run
 from lib.setup_directories import check_directory_path, directory_fd
+from lib.ufw_ingress import TAILNET_SOURCES, omits_tailnet
 
 if TYPE_CHECKING:
     from lib.config import SetupConfig
@@ -53,6 +54,30 @@ def preflight(config: SetupConfig) -> str:
         os.close(descriptor)
     client.native(["iptables", "--wait", "5", "--list", "--numeric"])
     return codename
+
+
+def _require_tailnet_sources(config: SetupConfig) -> None:
+    """Stop before joining when a source limit could not hold afterwards.
+
+    Tailscale accepts enrolled devices ahead of UFW, so later firewall checks
+    refuse a source list without the tailnet and leave its service offline.
+    """
+    if omits_tailnet(config.effective_access_sources()):
+        flags = ["--access-source"]
+    else:
+        flags = [flag for flag, sources in (
+            ("--ssh-access-source", config.effective_ssh_sources()),
+            ("--web-interface-source", config.effective_web_interface_sources()),
+            ("--rdp-source", config.effective_rdp_sources()),
+            ("--gogs-source", config.effective_gogs_sources()),
+            ("--samba-source", config.effective_samba_sources()),
+        ) if omits_tailnet(sources)]
+    if flags:
+        raise client.ClientError(
+            "Tailscale admits enrolled devices ahead of UFW. Before joining, add "
+            f"{' and '.join(TAILNET_SOURCES)} to {', '.join(flags)}; "
+            "limit devices with the Headscale access policy"
+        )
 
 
 def _owned_file(path: str, content: str | bytes) -> None:
@@ -93,7 +118,8 @@ def install_client(codename: str) -> None:
     # defaults were weakened. Subsequent ordinary APT security updates remain on.
     options = ["-o", f"Dir::Etc::sourcelist={SOURCE}", "-o", "Dir::Etc::sourceparts=-",
                "-o", "APT::Get::AllowUnauthenticated=false", "-o", "Acquire::AllowInsecureRepositories=false"]
-    run(["apt-get", *options, *APT_UPDATE_OPTIONS, "update"], timeout=180)
+    # Keep the lists for every other source; later steps install from them.
+    run(["apt-get", *options, *APT_UPDATE_OPTIONS, "--no-list-cleanup", "update"], timeout=180)
     policy = client.native(["apt-cache", *options, "policy", "tailscale"])
     candidates = [line.strip().removeprefix("Candidate: ") for line in policy.splitlines()
                   if line.strip().startswith("Candidate: ")]
@@ -153,6 +179,8 @@ def configure_tailscale(config: SetupConfig) -> None:
                 raise client.ClientError("Previous client transition uncertain; explicit reconciliation required")
         elif os.path.lexists(client.NATIVE_STATE) or shutil.which("tailscale"):
             raise client.ClientError("Existing native client requires explicit adoption")
+        if binding is None or binding["phase"] == "prepared":
+            _require_tailnet_sources(config)
         # A live identity must agree before package, service, or prefs changes.
         active = (client.native(["systemctl", "show", "--property=ActiveState", "--value", "tailscaled"]).strip()
                   if shutil.which("tailscale") else "inactive")

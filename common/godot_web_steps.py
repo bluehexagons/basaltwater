@@ -123,12 +123,15 @@ def identities_for_config(host: str, system_hostname: str | None = None) -> list
 def discover_local_web_identities() -> list[str]:
     """Return active interface addresses and hostnames for HTTPS access."""
 
+    from lib.headscale.client import magic_dns_name
+
     values: list[str] = []
     result = run("hostname -I", check=False, capture_output=True)
     if result.returncode == 0:
         values.extend((result.stdout or "").split())
     values.extend(
-        (socket.getfqdn(), socket.gethostname(), "localhost", "127.0.0.1", "::1")
+        (socket.getfqdn(), socket.gethostname(), magic_dns_name() or "",
+         "localhost", "127.0.0.1", "::1")
     )
 
     identities: list[str] = []

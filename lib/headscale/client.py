@@ -22,6 +22,7 @@ from lib.headscale.config import validate_headscale_url
 from lib.headscale.dns_binding import resolver_lifecycle_guard
 from lib.setup_directories import check_directory_path, directory_fd
 from lib.validation import validate_filesystem_path, validate_network_ip
+from lib.validators import validate_host
 
 CLIENT_STATE = "/var/lib/basaltwater/tailscale/client.json"
 NATIVE_STATE = "/var/lib/tailscale/tailscaled.state"
@@ -88,7 +89,8 @@ def native(args: list[str], *, timeout: int = 30, limit: int = 1024 * 1024) -> s
 
 
 def version(value: object) -> tuple[int, int, int]:
-    if not isinstance(value, str) or not re.fullmatch(r"\d+\.\d+\.\d+(?:-t[0-9a-f]+(?:-g[0-9a-f]+)?)?", value):
+    # Patched stable builds add a change count: 1.106.6-1-tHASH-gHASH.
+    if not isinstance(value, str) or not re.fullmatch(r"\d+\.\d+\.\d+(?:(?:-\d+)?-t[0-9a-f]+(?:-g[0-9a-f]+)?)?", value):
         raise ClientError("Unsupported native client version")
     result = tuple(int(n) for n in value.split("-", 1)[0].split("."))
     if result < SECURITY_FLOOR or result[0] != 1 or result[1] % 2:
@@ -207,6 +209,28 @@ def observe_client(expected_url: str, *, require_running: bool = True) -> Client
         raise
     except (ValueError, TypeError):
         raise ClientError("Invalid observed native identity") from None
+
+
+def magic_dns_name() -> str | None:
+    """Return the enrolled machine's overlay DNS name for web access metadata.
+
+    Certificates and links gain this name when it can be observed. A missing,
+    stopped or uncertain client never fails web setup or changes the client.
+    """
+    try:
+        binding = read_binding()
+        if binding is None or binding["phase"] != "enrolled":
+            return None
+        status, prefs = snapshot()
+        if _identity(status, prefs, binding["url"], False).node_id != binding["node_id"]:
+            return None
+        name = status["Self"].get("DNSName")
+    except (OSError, RuntimeError, ValueError, TypeError):
+        return None
+    if not isinstance(name, str):
+        return None
+    name = name.removesuffix(".").lower()
+    return name if "." in name and validate_host(name) else None
 
 
 def read_binding() -> dict | None:

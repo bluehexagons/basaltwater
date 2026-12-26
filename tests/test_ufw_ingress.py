@@ -4,7 +4,22 @@ from __future__ import annotations
 
 import unittest
 
-from lib.ufw_ingress import verify_filter_ingress
+from lib.ufw_ingress import TAILNET_SOURCES, omits_tailnet, verify_filter_ingress
+
+TAILSCALE_V4 = """:ts-input - [0:0]
+-A INPUT -j ts-input
+-A ts-input -s 100.64.0.2/32 -i lo -j ACCEPT
+-A ts-input -i tailscale0 -j ACCEPT
+-A ts-input -p udp -m udp --dport 41641 -j ACCEPT
+-A ts-input -s 100.115.92.0/23 ! -i tailscale0 -j RETURN
+-A ts-input -s 100.64.0.0/10 ! -i tailscale0 -j DROP
+"""
+TAILSCALE_V6 = """:ts-input - [0:0]
+-A INPUT -j ts-input
+-A ts-input -s fd7a:115c:a1e0::2/128 -i lo -j ACCEPT
+-A ts-input -i tailscale0 -j ACCEPT
+-A ts-input -p udp -m udp --dport 41641 -j ACCEPT
+"""
 
 
 class TestUfwIngress(unittest.TestCase):
@@ -24,6 +39,32 @@ class TestUfwIngress(unittest.TestCase):
             sources=sources if sources is not None else ["192.0.2.0/24"],
             peer=peer, before_changes=preflight,
         )
+
+    def test_tailscale_chain_passes_only_with_declared_tailnet_sources(self):
+        for family, rules, tailnet in ((4, TAILSCALE_V4, TAILNET_SOURCES[0]), (6, TAILSCALE_V6, TAILNET_SOURCES[1])):
+            with self.subTest(family=family):
+                self.verify(rules, family=family, sources=["192.0.2.0/24", *TAILNET_SOURCES])
+                for sources in (["192.0.2.0/24"], [s for s in TAILNET_SOURCES if s != tailnet]):
+                    with self.assertRaisesRegex(RuntimeError, "outside the requested policy.*tailscale0.*ahead of UFW"):
+                        self.verify(rules, family=family, sources=sources)
+
+    def test_tailscale_scope_requires_its_own_chain_and_interface(self):
+        for rules in ("-A INPUT -i tailscale0 -j ACCEPT", TAILSCALE_V4.replace("-i tailscale0 -j ACCEPT", "-i eth0 -j ACCEPT")):
+            with self.assertRaisesRegex(RuntimeError, "outside the requested policy"):
+                self.verify(rules, sources=list(TAILNET_SOURCES))
+
+    def test_tailnet_ssh_peer_is_admitted_but_cgnat_lan_peer_is_not(self):
+        sources = list(TAILNET_SOURCES)
+        self.verify(TAILSCALE_V4, sources=sources, peer=("100.64.0.1", "100.64.0.2"))
+        with self.assertRaisesRegex(RuntimeError, "can block the current SSH peer"):
+            self.verify(TAILSCALE_V4, sources=sources, peer=("100.64.0.1", "192.0.2.10"))
+
+    def test_omits_tailnet_ignores_unrestricted_lists(self):
+        self.assertFalse(omits_tailnet([]))
+        self.assertFalse(omits_tailnet(list(TAILNET_SOURCES)))
+        self.assertFalse(omits_tailnet(["0.0.0.0/0", "::/0"]))
+        self.assertTrue(omits_tailnet(["192.0.2.0/24"]))
+        self.assertTrue(omits_tailnet([TAILNET_SOURCES[0]]))
 
     def test_disallowed_subnet_matches_protocol_neutral_port_range_in_earlier_chain(self):
         with self.assertRaisesRegex(RuntimeError, "outside the requested policy.*20:30"):

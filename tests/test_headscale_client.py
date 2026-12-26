@@ -14,7 +14,9 @@ import unittest
 from unittest.mock import patch
 
 from common import tailscale_steps as steps
+from lib.config import SetupConfig
 from lib.headscale import client
+from lib.ufw_ingress import TAILNET_SOURCES
 
 URL = "https://vpn.example.com"
 OTHER = "https://other.example.com"
@@ -56,6 +58,28 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(identity.addresses, ("100.64.0.5", "fd7a:115c:a1e0::5"))
         self.assertNotIn("private-pending-id", repr(identity))
 
+    def test_magic_dns_name_requires_the_bound_enrolled_node(self):
+        def name(dns="Peer.mesh.example.net.", state="Running", url=URL, **self_fields):
+            status = observed(state)
+            status["Self"].update(DNSName=dns, **self_fields)
+            with patch.object(client, "native", side_effect=[json.dumps({"short": "1.104.7"}),
+                              json.dumps(status), json.dumps({"ControlURL": url})]):
+                return client.magic_dns_name()
+
+        with patch.object(client, "native", side_effect=AssertionError("no client to observe")):
+            self.assertIsNone(client.magic_dns_name())
+            client.save_binding(URL, "prepared")
+            self.assertIsNone(client.magic_dns_name())
+        client.save_binding(URL, "enrolled", "node123")
+        self.assertEqual("peer.mesh.example.net", name())
+        self.assertEqual("peer.mesh.example.net", name(state="Stopped"))
+        for changes in ({"dns": ""}, {"dns": None}, {"dns": "peer."}, {"dns": "bad name.example.net."},
+                        {"url": OTHER}, {"ID": "other"}, {"state": "NeedsLogin"}):
+            with self.subTest(changes=changes):
+                self.assertIsNone(name(**changes))
+        with patch.object(client, "native", side_effect=client.ClientError("unavailable")):
+            self.assertIsNone(client.magic_dns_name())
+
     def test_invalid_observations(self):
         cases = [("Version", "1.80.0"), ("Version", "1.104.6"),
                  ("BackendState", "Surprise"), ("BackendState", []), ("TUN", False)]
@@ -73,6 +97,13 @@ class ClientTests(unittest.TestCase):
             status["Self"][key] = value
             with self.subTest(key=key), self.assertRaises((client.ClientError, ValueError)):
                 client._identity(status, {"ControlURL": URL}, URL, True)
+
+    def test_version_accepts_release_and_patched_stable_builds(self):
+        for value in ("1.106.6", "1.106.6-tabc123-gdef456", "1.106.6-1-tabc123-gdef456"):
+            self.assertEqual(client.version(value), (1, 106, 6))
+        for value in (None, "", "1.106", "1.106.6-1", "1.106.6-1-", "1.106.6-dev", "1.107.6-tabc", "1.104.3"):
+            with self.subTest(value=value), self.assertRaises(client.ClientError):
+                client.version(value)
 
     def test_wrong_network_and_offline(self):
         with self.assertRaises(client.ClientError):
@@ -480,9 +511,29 @@ class SetupTests(unittest.TestCase):
                 steps.configure_tailscale(config)
             run.assert_not_called()
 
+    def join_config(self, **sources):
+        return SetupConfig("192.0.2.5", "agent", "agent_vm_lite", tailscale=True, tailscale_login_server=URL, **sources)
+
+    def test_join_requires_tailnet_in_restricted_sources_before_any_change(self):
+        lan = ["192.0.2.0/24"]
+        for phase in (None, "prepared"):
+            if phase:
+                client.save_binding(URL, phase)
+            else:
+                Path(client.NATIVE_STATE).unlink()
+            for field, flag in (("web_interface_sources", "--web-interface-source"),
+                                ("ssh_access_sources", "--ssh-access-source"), ("access_sources", "--access-source")):
+                with self.subTest(phase=phase, field=field), self.setup_context("NeedsLogin"), \
+                        patch.object(steps.shutil, "which", return_value=None), \
+                        patch.object(client, "native") as native, patch.object(steps, "run") as run:
+                    with self.assertRaisesRegex(client.ClientError, f"100.64.0.0/10 and fd7a:115c:a1e0::/48 to {flag};"):
+                        steps.configure_tailscale(self.join_config(**{field: lan}))
+                    native.assert_not_called()
+                    run.assert_not_called()
+
     def test_fresh_install_does_not_probe_missing_unit(self):
         Path(client.NATIVE_STATE).unlink()
-        config = SimpleNamespace(tailscale=True, tailscale_login_server=URL)
+        config = self.join_config(web_interface_sources=["192.0.2.0/24", *TAILNET_SOURCES])
         with self.setup_context("NeedsLogin"), patch.object(steps.shutil, "which", return_value=None), \
                 patch.object(steps, "install_client") as install, patch.object(steps, "run"), \
                 patch.object(client, "native") as native:
@@ -523,6 +574,7 @@ class SetupTests(unittest.TestCase):
         update = next(c for c in calls if c[0] == "apt-get" and "update" in c)
         install = next(c for c in calls if c[0] == "apt-get" and "install" in c)
         self.assertIn("APT::Update::Error-Mode=any", update)
+        self.assertIn("--no-list-cleanup", update)
         self.assertLess(calls.index(update), calls.index(install))
         self.assertIn("APT::Get::AllowUnauthenticated=false", install)
         self.assertIn("DPkg::Lock::Timeout=300", install)
