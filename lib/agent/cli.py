@@ -847,6 +847,70 @@ def _backup_executable(tool: str, path: str, home: str) -> str:
     return backup_path
 
 
+def _codex_backup_snapshot_root(home: str, backup_path: Optional[str]) -> Optional[str]:
+    """Return the validated codex-package-* snapshot root for a backup path."""
+    if not backup_path:
+        return None
+    _ensure_imports("codex_package_for_executable")
+    package = codex_package_for_executable(home, backup_path)
+    if package is None or backup_path != os.path.join(package, "bin", "codex"):
+        return None
+    backup_dir = os.path.join(
+        home, ".local", "state", "basaltwater", "agent-backups",
+    )
+    snapshot_root = os.path.dirname(package)
+    if (
+        os.path.dirname(snapshot_root) != backup_dir
+        or not os.path.basename(snapshot_root).startswith("codex-package-")
+    ):
+        return None
+    return snapshot_root
+
+
+def _path_inside_directory(candidate: str, directory: str) -> bool:
+    try:
+        return os.path.commonpath((os.path.realpath(directory), os.path.realpath(candidate))) == os.path.realpath(directory)
+    except ValueError:
+        return False
+
+
+def _release_redundant_codex_backup(
+    user_home: str,
+    state_path: str,
+    state: JSONDict,
+    record: JSONDict,
+    backup_path: str,
+    prior_backup_path: Optional[str],
+    current_path: Optional[str],
+) -> str:
+    """Drop a just-created duplicate Codex snapshot after a no-op update.
+
+    Preserves the prior validated rollback snapshot and avoids accumulating
+    500 MiB copies on desktop sessions where unprivileged /proc scans defer.
+    """
+    if record.get("status") != "current" or not current_path or not prior_backup_path:
+        return backup_path
+    new_root = _codex_backup_snapshot_root(user_home, backup_path)
+    prior_root = _codex_backup_snapshot_root(user_home, prior_backup_path)
+    if new_root is None or prior_root is None or os.path.realpath(new_root) == os.path.realpath(prior_root):
+        return backup_path
+    standalone_current = os.path.join(user_home, ".codex", "packages", "standalone", "current")
+    if _path_inside_directory(current_path, new_root):
+        return backup_path
+    if os.path.lexists(standalone_current) and _path_inside_directory(standalone_current, new_root):
+        return backup_path
+    # Persist the prior rollback pointer before removing the temporary snapshot
+    # so an interruption never leaves agent-tools.json pointing at a deleted path.
+    record["backup_path"] = prior_backup_path
+    state["tools"]["codex"] = record
+    _save_update_state(state_path, state)
+    try:
+        shutil.rmtree(new_root)
+    except OSError:
+        pass
+    return prior_backup_path
+
+
 def _restore_executable(path: str, backup_path: str) -> bool:
     parent = os.path.dirname(path)
     try:
@@ -1142,6 +1206,12 @@ def _update_agent_tools_locked(
             continue
 
         assert state is not None
+        prior_record = state["tools"].get(tool)
+        prior_backup_path = (
+            prior_record.get("backup_path")
+            if isinstance(prior_record, dict) and isinstance(prior_record.get("backup_path"), str)
+            else None
+        )
         attempted_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
         record["attempted_at"] = attempted_at
         native_target = None
@@ -1184,6 +1254,16 @@ def _update_agent_tools_locked(
             record["status"] = "updated" if after_version != before_version else "current"
             if native_target and current_path and _claude_native_target(current_path, user_home):
                 _release_claude_backup(record, backup_path, native_target)
+            elif tool == "codex" and record["status"] == "current":
+                backup_path = _release_redundant_codex_backup(
+                    user_home,
+                    state_path,
+                    state,
+                    record,
+                    backup_path,
+                    prior_backup_path,
+                    current_path,
+                )
         else:
             record["status"] = "failed"
             if "failure" not in record:

@@ -113,6 +113,48 @@ class CodexLifecycleTests(unittest.TestCase):
         self.assertTrue(old.exists())
         self.assertTrue(Path(result["backup_path"]).exists())
 
+    def test_noop_update_discards_redundant_snapshot_and_keeps_prior_rollback(self):
+        first = self.update()
+        self.assertEqual(first["status"], "updated")
+        backup_dir = self.home / ".local/state/basaltwater/agent-backups"
+        proc = self.home / "proc"
+        (proc / "123").mkdir(parents=True)
+
+        with patch.object(agent_cli, "_invoke_agent_update", return_value={"returncode": 0}), \
+                patch(
+                    "lib.agent.storage._active_codex_releases",
+                    side_effect=lambda releases, uid, _root: scan_codex_processes(releases, uid, str(proc)),
+                ):
+            second = agent_cli.update_agent_tools(["codex"], home=str(self.home))[0]
+
+        self.assertEqual(second["status"], "current")
+        self.assertEqual(second["backup_path"], first["backup_path"])
+        self.assertNotIn("backup_cleanup_deferred", second)
+        snapshots = [entry.name for entry in backup_dir.iterdir() if entry.name.startswith("codex-package-")]
+        self.assertEqual(len(snapshots), 1)
+        self.assertEqual(Path(second["backup_path"]).read_text(), "1.0.0")
+
+    def test_noop_update_without_prior_package_snapshot_keeps_initial_snapshot(self):
+        with patch.object(agent_cli, "_invoke_agent_update", return_value={"returncode": 0}):
+            first = agent_cli.update_agent_tools(["codex"], home=str(self.home))[0]
+        self.assertEqual(first["status"], "current")
+        self.assertTrue(Path(first["backup_path"]).is_file())
+        self.assertEqual(Path(first["backup_path"]).read_text(), "1.0.0")
+
+    def test_noop_update_never_releases_snapshot_referenced_by_launcher(self):
+        prior = agent_cli._backup_executable("codex", str(self.launcher), str(self.home))
+        new = agent_cli._backup_executable("codex", str(self.launcher), str(self.home))
+        self.launcher.unlink()
+        self.launcher.symlink_to(new)
+        state_path = agent_cli._state_path(str(self.home))
+        record = {"tool": "codex", "status": "current", "backup_path": new}
+        state = {"schema_version": 1, "tools": {"codex": record}}
+        kept = agent_cli._release_redundant_codex_backup(
+            str(self.home), state_path, state, record, new, prior, str(self.launcher),
+        )
+        self.assertEqual(kept, new)
+        self.assertTrue(Path(new).is_file())
+
     def test_backup_cleanup_retains_active_and_selected_snapshots(self):
         old = agent_cli._backup_executable("codex", str(self.launcher), str(self.home))
         current = agent_cli._backup_executable("codex", str(self.launcher), str(self.home))
