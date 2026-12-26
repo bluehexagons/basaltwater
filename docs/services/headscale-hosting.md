@@ -76,7 +76,7 @@ valid IPv6 addresses whose components happen to match reserved port numbers.
 
 Managed reruns retain native config (including later verified DNS), policy,
 database and keys. Setup verifies the installed version against the managed
-manifest and recognizes both reviewed patches. Endpoint and base domain changes
+manifest and recognizes the reviewed patches. Endpoint and base domain changes
 require explicit migration. Use the [controlled upgrade](#controlled-upgrades)
 for an existing database and update the Basaltwater controller and server tools
 before moving an existing server to 0.29.9.
@@ -250,7 +250,7 @@ review release notes, use latest patches and advance sequentially through minor
 versions. `validate_upgrade` checks an explicitly supplied reviewed release
 inventory; it does not discover releases or claim a caller's inventory is fresh.
 Obtain and review current upstream release metadata and checksums before an
-upgrade. Both reviewed patches share the same configuration and admin protocol
+upgrade. The reviewed patches share the same configuration and admin protocol
 schema.
 
 `upgrade_headscale` requires verified target and matching recovery DEBs, stopped
