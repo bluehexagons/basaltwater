@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 
 SUPPORTED_PROFILES = frozenset({
     "workstation_desktop", "pc_dev", "workstation_dev", "agent_workstation",
-    "agent_code_vm", "control_plane", "agent_vm", "server_dev", "server_web",
+    "agent_code_vm", "control_plane", "agent_vm", "agent_vm_lite", "server_dev", "server_web",
     "server_github_runner", "server_lite",
 })
 HOST_FIELDS = (
@@ -234,8 +234,9 @@ def validate_headscale_settings(config: SetupConfig, *, complete: bool = False) 
             raise ValueError("Onboarding control URL requires an onboarding domain")
         if onboarding and not page_control:
             raise ValueError("Onboarding requires a trusted Headscale HTTPS endpoint")
-        if config.headscale and (not control or not suffix or not (config.headscale_public_ipv4 or config.headscale_public_ipv6)):
-            raise ValueError("Headscale hosting requires control domain, MagicDNS base domain and public relay IP")
+        # Without a fixed relay address, clients resolve the control hostname.
+        if config.headscale and (not control or not suffix):
+            raise ValueError("Headscale hosting requires control domain and MagicDNS base domain")
         if config.tailscale and not config.tailscale_login_server:
             raise ValueError("Resolve the saved Tailscale selection on the controller before remote setup")
         if config.unbound and not (config.tailscale and config.tailscale_login_server):

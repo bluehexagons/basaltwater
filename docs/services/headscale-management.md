@@ -26,6 +26,47 @@ publication SSH authority from the existing controller bindings. They require
 no user-authored JSON or manual private-key transfer. Publication and withdrawal
 retain the [DNS transaction and recovery checks](headscale-dns.md).
 
+## People, devices and access
+
+Run these on the controller against a saved network:
+
+```bash
+basaltw headscale-manage users-create office --name alice
+basaltw headscale-manage users-list office
+basaltw headscale-manage approve office --user alice
+basaltw headscale-manage nodes-list office
+basaltw headscale-manage expire office --id 7
+basaltw headscale-manage revoke office --id 7
+basaltw headscale-manage users-delete office --id 2
+```
+
+`approve` admits a personal device. It asks for the Auth ID shown on that device
+at a hidden prompt; `--auth-id-stdin` and `--auth-id-file` accept it privately.
+Check the person and device through a trusted channel first.
+
+Show or choose who can start connections:
+
+```bash
+basaltw headscale-manage access office
+basaltw headscale-manage access office --mode personal
+```
+
+| Mode | Access |
+| --- | --- |
+| `shared` | Every enrolled system can reach every other. This is the default. |
+| `personal` | Devices approved for a person can reach everything. Tagged machines start no connections except DNS queries to `tag:dns`. |
+
+Headscale checks the new policy before it replaces the old one, then restarts.
+A failed start restores the old policy. An edited policy shows as `custom` and is
+never replaced.
+
+This policy is the access boundary on Linux. Tailscale accepts enrolled devices
+ahead of UFW, so source options such as `--access-source` cannot narrow it. Setup
+requires any restricted source list on an enrolled machine to include
+`100.64.0.0/10` and `fd7a:115c:a1e0::/48`.
+
+## SSH authority and machine enrollment
+
 The management adapter requires root SSH with an explicitly selected private key
 and an existing pinned known-hosts file. It disables password prompts, agent and
 connection sharing, forwarding, proxy commands and automatic host-key updates.

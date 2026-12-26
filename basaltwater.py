@@ -960,7 +960,7 @@ def create_basaltwater_parser(*, _command: str | None = None) -> Tuple[argparse.
     subparsers.add_parser("headscale", help="Manage saved Headscale server references", _loader="add_headscale_parser")
     subparsers.add_parser("headscale-admin", help="Root local Headscale recovery", _loader="add_headscale_admin_parser")
     subparsers.add_parser("headscale-client", help="Root local Headscale client lifecycle", _loader="add_headscale_client_parser")
-    subparsers.add_parser("headscale-manage", help="Manage saved networks, machine enrollment and DNS hookup", _loader="add_headscale_management_parser")
+    subparsers.add_parser("headscale-manage", help="Manage saved networks, people, devices, access, machine enrollment and DNS hookup", _loader="add_headscale_management_parser")
     subparsers.add_parser("headscale-dns", help="Explicit root DNS publication/recovery", _loader="add_headscale_dns_parser")
     subparsers.add_parser("headscale-maintenance", help="Root local backup and recovery", _loader="add_headscale_maintenance_parser")
     subparsers.add_parser("shell", help="Start the interactive basaltw REPL", _loader=_add_shell_parser)

@@ -14,9 +14,10 @@ resolver. See the [short VM walkthrough](headscale-vms.md).
 
 Hosting settings are `--headscale-domain`, `--headscale-base-domain` for the
 MagicDNS suffix, `--headscale-onboarding-domain`, and the relay address options
-`--headscale-public-ipv4` and `--headscale-public-ipv6`. The relay addresses must
-be reachable by the intended clients; an Internet-facing network needs public
-addresses. Private addresses can serve an explicitly private deployment. Keep
+`--headscale-public-ipv4` and `--headscale-public-ipv6`. Omit them when the
+Internet address can change; clients then use the control hostname. A supplied
+address must be reachable by the intended clients. Rerun hosting setup to change
+it. Omitting a saved address keeps it. Keep
 the control and onboarding names outside the MagicDNS suffix so public bootstrap
 resolution remains independent of the overlay.
 

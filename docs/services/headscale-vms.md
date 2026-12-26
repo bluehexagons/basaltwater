@@ -73,7 +73,8 @@ setup completes enrollment before installing Unbound. No separate enrollment or
 second configuration pass is needed.
 
 The control server stays outside its own overlay. New networks allow traffic
-among enrolled peers; host firewalls and application authentication still apply.
+among enrolled peers. [Choose an access mode](headscale-management.md#people-devices-and-access)
+to limit it; UFW does not filter this traffic on Linux.
 Proxmox startup order controls guest starts, not service readiness.
 
 ## Publish DNS
@@ -92,7 +93,8 @@ After success, enrolled clients use MagicDNS for device names and Unbound for
 other queries. More clients need only another setup command with
 `--tailscale mesh --tailscale-tag tag:service`; they receive the DNS settings.
 Personal devices use the instructions at `https://join.example.com` and require
-their own [administrator approval](headscale-onboarding.md).
+their own [approval](headscale-management.md#people-devices-and-access). For T3
+Code on agent VMs, see [remote agent access](headscale-agent-access.md).
 
 ## Operate the network
 

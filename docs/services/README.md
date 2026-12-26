@@ -17,10 +17,11 @@ see [Storage](../storage/README.md).
 | [GitHub runner operations](github-runner-operations.md) | Identity gate, isolation, recovery and live qualification |
 | [Multi-repository builds](github-runner-repositories.md) | Choose runner registrations and dependency checkouts |
 | [Cloudflare tunnels](cloudflare.md) | Public ingress, tunnel setup, firewall policy, and webhooks |
+| [Agent VMs from a phone or laptop](headscale-agent-access.md) | Set up a private network for remote T3 Code access and choose who can connect |
 | [Headscale and Unbound VMs](headscale-vms.md) | Provision separate control, DNS and application VMs; enroll, publish DNS and operate the group |
 | [Native network setup](headscale-setup.md) | Compose optional hosting, clients and Unbound in the required order |
 | [Headscale hosting](headscale-hosting.md) | Native control server, relay, TLS and managed adoption |
-| [Headscale management](headscale-management.md) | Bind explicit SSH authority and enroll tagged service machines |
+| [Headscale management](headscale-management.md) | Manage people, devices and access; bind SSH authority and enroll tagged machines |
 | [Headscale onboarding](headscale-onboarding.md) | Static HTTPS instructions and personal-device registration |
 | [Headscale administration](headscale-administration.md) | Reviewed user and node administration and SSH recovery |
 | [Headscale DNS publication](headscale-dns.md) | Verify an independent peer before publishing, replacing or withdrawing a resolver |

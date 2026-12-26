@@ -31,6 +31,10 @@ non-loopback bind, declare private source networks:
 --web-interface-source 192.168.1.0/24
 ```
 
+To reach T3 from outside the LAN without exposing it to the Internet, use a
+[private Headscale network](../services/headscale-agent-access.md). The gateway
+certificate then also covers the VM's MagicDNS name.
+
 Setup preserves the T3 HTTPS forward and its public port when removing the
 standalone portal on a full profile or a lite host with the HTTPS panel. A
 lite host with neither web option removes both managed forwards on setup.

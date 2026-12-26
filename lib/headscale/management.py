@@ -9,7 +9,7 @@ import re
 import uuid
 
 from lib.concurrency import resource_lock
-from lib.headscale.admin import approved_tags, identifier
+from lib.headscale.admin import approved_tags, identifier, validate_action
 from lib.headscale.client import _identity
 from lib.headscale.config import validate_headscale_url
 from lib.headscale.private import read_private, write_private
@@ -130,6 +130,30 @@ def inspect_enrollment(*, workspace: str | None = None) -> dict | None:
 
 def inspect_management(reference: str, *, workspace: str | None = None) -> dict:
     return _control(resolve_management(reference, workspace=workspace), "inspect", {})
+
+
+def administer(reference: str, action: str, parameters: dict, *, workspace: str | None = None,
+               dry_run: bool = False) -> dict:
+    """Run one fixed native people or device action over the saved root binding."""
+    validate_action(action, parameters)
+    binding = resolve_management(reference, workspace=workspace)
+    if dry_run:
+        return {"dry_run": True, "endpoint": binding.endpoint, "action": action,
+                "parameters": {key: value for key, value in parameters.items() if key != "auth_id"}}
+    return _control(binding, "admin", {"action": action, "parameters": parameters})
+
+
+def manage_access(reference: str, mode: str | None = None, *, workspace: str | None = None,
+                  dry_run: bool = False) -> dict:
+    """Show the access preset, or switch it when a mode is supplied."""
+    from lib.headscale.access import PRESETS
+
+    if mode is not None and mode not in PRESETS:
+        raise ValueError("Unknown access preset")
+    binding = resolve_management(reference, workspace=workspace)
+    if dry_run:
+        return {"dry_run": True, "endpoint": binding.endpoint, "mode": mode}
+    return _control(binding, "access", {"mode": mode})
 
 
 def remove_management(reference: str, *, workspace: str | None = None, dry_run: bool = False) -> None:

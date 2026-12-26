@@ -19,8 +19,21 @@ An isolated Debian 13 amd64 fixture ran Headscale 0.29.9 with the managed
 configuration and a SQLite database initialized by 0.29.8. Health, Unix-socket
 gRPC user and node listing, user creation and deletion, and SQLite integrity
 passed. The fixture restored its copied database and reopened it with 0.29.8.
-The arm64 check covered the published DEB checksum and metadata. Peer traffic
-and systemd package activation for 0.29.9 still need native deployment checks.
+The arm64 check covered the published DEB checksum and metadata.
+
+### Remote agent access
+
+Debian 13 amd64 VMs with Headscale 0.29.9, client 1.106.6 and T3 0.1.18 ran the
+[agent access guide](../services/headscale-agent-access.md) with a private CA:
+
+- Fresh hosting without a fixed relay address, relay changes on rerun and client reconnection
+- Controller user creation, device approval, expiry and revocation
+- `shared` and `personal` access, preserved custom policy and a new tagged enrollment under `personal`
+- Tagged enrollment of `agent_vm_lite` and `server_lite`, including recovery from an interrupted run
+- Panel sign-in, T3 pairing and WebSocket traffic by MagicDNS name in phone-sized Chromium
+- T3 access after an agent VM reboot and while the control server was stopped
+
+A stock Linux client stood in for personal devices.
 
 ## Offline and browser boundaries
 

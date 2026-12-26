@@ -58,7 +58,7 @@ step. See [CachyOS package behavior](../workstations/cachyos-profile-reference.m
 | `--headscale-base-domain HOSTNAME` | MagicDNS suffix, separate from public hostnames |
 | `--headscale-onboarding-domain HOSTNAME` | Separate static HTTPS device instruction hostname |
 | `--headscale-onboarding-control-url HTTPS_ORIGIN` | Non-secret external control endpoint for static onboarding; does not select a local client; requires an onboarding domain |
-| `--headscale-public-ipv4 IP`, `--headscale-public-ipv6 IP` | Public relay addresses for hosted Headscale |
+| `--headscale-public-ipv4 IP`, `--headscale-public-ipv6 IP` | Optional fixed relay addresses; without them clients use the control hostname |
 | `--headscale-resolver IP` | Candidate overlay resolver metadata; repeatable, does not publish DNS |
 | `--tailscale NAME` | Select a saved Headscale reference for local native client setup |
 | `--tailscale-tag TAG` | Authorize private automatic enrollment; repeatable for named client setup |

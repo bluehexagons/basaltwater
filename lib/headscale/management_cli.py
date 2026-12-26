@@ -8,7 +8,10 @@ import sys
 
 
 def add_headscale_management_parser(subparsers) -> argparse.ArgumentParser:
-    parser = subparsers.add_parser("headscale-manage", help="Manage saved networks, machine enrollment and DNS hookup")
+    from lib.headscale.admin_cli import ACTIONS, add_action_arguments
+
+    help_text = "Manage saved networks, people, devices, access, machine enrollment and DNS hookup"
+    parser = subparsers.add_parser("headscale-manage", help=help_text, description=help_text)
     commands = parser.add_subparsers(dest="headscale_management_action", required=True)
     for action, help_text in (
         ("bind", "Bind a saved network to a verified root SSH connection"),
@@ -21,11 +24,19 @@ def add_headscale_management_parser(subparsers) -> argparse.ArgumentParser:
         ("dns-withdraw", "Verify withdrawal before retiring the DNS VM"),
         ("dns-inspect", "Show DNS publication and retained transaction state"),
         ("dns-reconcile", "Complete an exactly reviewed uncertain DNS attempt"),
+        ("access", "Show or choose which enrolled systems can start connections"),
+        *ACTIONS.items(),
     ):
         command = commands.add_parser(action, help=help_text, description=help_text)
         command.add_argument("reference", help="Saved server name or stable ID")
         command.add_argument("--workspace")
         command.add_argument("--dry-run", action="store_true", help="Validate local inputs without connecting or changing state")
+        if action in ACTIONS:
+            add_action_arguments(command, action)
+        if action == "access":
+            command.add_argument("--mode", choices=("personal", "shared"),
+                                 help="personal: only personal devices start connections; "
+                                      "shared: every enrolled system can reach every other")
         if action == "dns-reconcile":
             command.add_argument("--expected-attempt", required=True, help="Absolute private JSON containing the exact inspected controller attempt")
         if action in {"dns-publish", "dns-withdraw"}:
@@ -49,6 +60,7 @@ def add_headscale_management_parser(subparsers) -> argparse.ArgumentParser:
 
 def run_headscale_management_command(args: argparse.Namespace) -> int:
     from lib.headscale import management
+    from lib.headscale.admin_cli import ACTIONS, action_request
     from lib.headscale.transport import SSHBinding
 
     try:
@@ -71,6 +83,17 @@ def run_headscale_management_command(args: argparse.Namespace) -> int:
                                     dry_run=args.dry_run, **keywords)
             except DNSPublicationExists:
                 print("DNS publication refused: an existing publication will not be reactivated; use dns-inspect and explicit headscale-dns inspect/reconcile", file=sys.stderr)
+                return 1
+        elif action in ACTIONS:
+            # Check the saved authority before asking for a private Auth ID.
+            management.resolve_management(args.reference, **keywords)
+            result = management.administer(args.reference, *action_request(action, args),
+                                           dry_run=args.dry_run, **keywords)
+        elif action == "access":
+            result = management.manage_access(args.reference, args.mode, dry_run=args.dry_run, **keywords)
+            if args.mode and result.get("mode") == "custom":
+                print("Custom access policy kept. Edit /etc/headscale/policy.hujson on the control server, check it with "
+                      "headscale policy check --file, then run systemctl reload headscale", file=sys.stderr)
                 return 1
         elif action == "bind":
             ssh = SSHBinding(args.ssh_host, args.ssh_key, args.ssh_known_hosts, args.ssh_port)

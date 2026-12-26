@@ -104,7 +104,8 @@ class RootHeadscaleTests(unittest.TestCase):
         code = '''
 import builtins
 real_import = builtins.__import__
-allowed = {"lib.headscale.management_cli", "lib.headscale.dns_cli", "lib.headscale.maintenance_cli"}
+allowed = {"lib.headscale.management_cli", "lib.headscale.admin_cli", "lib.headscale.dns_cli",
+           "lib.headscale.maintenance_cli"}
 def guarded(name, *args, **kwargs):
     if name.startswith(("lib.", "common.")) and name not in allowed:
         raise AssertionError(name)

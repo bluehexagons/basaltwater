@@ -3,7 +3,9 @@
 ## Access among enrolled systems
 
 New managed networks explicitly permit communication among enrolled nodes.
-Host firewalls, listening addresses and service authentication still apply.
+[Access modes](../services/headscale-management.md#people-devices-and-access)
+can limit it to personal devices. Listening addresses and service authentication
+still apply. Tailscale accepts overlay traffic ahead of UFW on Linux.
 Adopted servers retain their policy. [Enrollment](headscale-enrollment.md)
 admits the device to the network trust boundary.
 

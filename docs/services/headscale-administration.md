@@ -1,5 +1,8 @@
 # Headscale native administration
 
+For routine work use [`basaltw headscale-manage`](headscale-management.md#people-devices-and-access)
+from the controller. This guide covers root-local recovery on the control server.
+
 The local recovery adapter uses Headscale **0.29.7**, its private Unix socket,
 and the managed server manifest. Install distribution `python3-grpcio` and
 `python3-protobuf` before using native operations. Parser/help imports need only

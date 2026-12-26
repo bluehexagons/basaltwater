@@ -161,6 +161,106 @@ class ControllerTests(unittest.TestCase):
         self.assertNotIn(SECRET, stdout.getvalue() + stderr.getvalue())
 
 
+class PeopleAndAccessTests(unittest.TestCase):
+    AUTH_ID = "hskey-authreq-" + "a" * 24
+
+    def setUp(self):
+        self.ssh = SSHBinding("control.example.com", "/private/id_ed25519", "/private/known_hosts")
+        self.requests = []
+        self.enterContext(patch.object(management, "resolve_management", side_effect=self.resolve))
+        self.enterContext(patch.object(management, "exchange", side_effect=self.exchange))
+
+    def resolve(self, reference, *, workspace=None):
+        if reference != "office":
+            raise ValueError("Explicit SSH management binding is missing")
+        return management.ManagementBinding(str(uuid.UUID(int=1)), URL, self.ssh)
+
+    def exchange(self, *request):
+        self.requests.append(request)
+        return {"observed": True}
+
+    def command(self, *arguments, stdin=""):
+        parser = argparse.ArgumentParser()
+        add_headscale_management_parser(parser.add_subparsers())
+        args = parser.parse_args(["headscale-manage", *arguments])
+        output, errors = io.StringIO(), io.StringIO()
+        with redirect_stdout(output), redirect_stderr(errors), patch("sys.stdin", io.StringIO(stdin)):
+            code = run_headscale_management_command(args)
+        return code, output.getvalue(), errors.getvalue()
+
+    def test_people_and_devices_use_the_saved_binding(self):
+        for arguments, action, parameters in (
+            (("users-create", "office", "--name", "alice"), "users_create", {"name": "alice"}),
+            (("users-list", "office"), "users_list", {}),
+            (("nodes-list", "office"), "nodes_list", {}),
+            (("expire", "office", "--id", "7"), "node_expire", {"id": "7"}),
+            (("revoke", "office", "--id", "7"), "node_delete", {"id": "7"}),
+        ):
+            with self.subTest(arguments=arguments):
+                self.requests.clear()
+                self.assertEqual((0, '{"observed": true}\n', ""), self.command(*arguments))
+                self.assertEqual([(self.ssh, "management", {"endpoint": URL, "action": "admin", "parameters": {
+                    "action": action, "parameters": parameters}})], self.requests)
+
+    def test_approval_keeps_the_auth_id_on_private_input(self):
+        code, output, errors = self.command("approve", "office", "--user", "alice", "--auth-id-stdin",
+                                            "--dry-run", stdin=self.AUTH_ID + "\n")
+        self.assertEqual((0, "", []), (code, errors, self.requests))
+        self.assertNotIn(self.AUTH_ID, output)
+        code, output, errors = self.command("approve", "office", "--user", "alice", "--auth-id-stdin",
+                                            stdin=self.AUTH_ID + "\n")
+        self.assertEqual((0, ""), (code, errors))
+        self.assertEqual({"user": "alice", "auth_id": self.AUTH_ID},
+                         self.requests[0][2]["parameters"]["parameters"])
+        self.assertNotIn(self.AUTH_ID, output)
+
+    def test_invalid_or_unbound_requests_never_connect(self):
+        for arguments in (("users-create", "office", "--name", "alice;id"), ("revoke", "office", "--id", "x"),
+                          ("nodes-list", "missing")):
+            with self.subTest(arguments=arguments):
+                self.assertEqual(1, self.command(*arguments)[0])
+        with patch("lib.headscale.admin_cli._auth_id", side_effect=AssertionError("prompted without authority")):
+            self.assertEqual(1, self.command("approve", "missing", "--user", "alice")[0])
+        self.assertEqual([], self.requests)
+
+    def test_access_is_shown_or_switched(self):
+        for arguments, mode in ((("access", "office"), None), (("access", "office", "--mode", "personal"), "personal")):
+            with self.subTest(mode=mode):
+                self.requests.clear()
+                self.assertEqual(0, self.command(*arguments)[0])
+                self.assertEqual({"endpoint": URL, "action": "access", "parameters": {"mode": mode}},
+                                 self.requests[0][2])
+                self.requests.clear()
+                self.assertEqual(0, self.command(*arguments, "--dry-run")[0])
+                self.assertEqual([], self.requests)
+
+    def test_kept_custom_policy_is_explained(self):
+        with patch.object(management, "exchange", return_value={"mode": "custom", "changed": False}):
+            code, output, errors = self.command("access", "office", "--mode", "personal")
+        self.assertEqual((1, ""), (code, output))
+        self.assertIn("Custom access policy kept", errors)
+
+    def test_target_dispatches_only_fixed_admin_and_access_requests(self):
+        adapter = SimpleNamespace(verify=lambda: None, endpoint=URL)
+        def execute(action, parameters):
+            return server.execute_request(json.dumps(
+                {"endpoint": URL, "action": action, "parameters": parameters}).encode())
+        with patch.object(server.os, "geteuid", return_value=0), \
+                patch.object(server.admin, "NativeAdmin", return_value=adapter), \
+                patch.object(server.admin, "execute_admin_action", return_value={"nodes": []}) as native, \
+                patch("lib.headscale.access.inspect_access", return_value={"mode": "shared"}), \
+                patch("lib.headscale.access.set_access", return_value={"mode": "personal", "changed": True}) as change:
+            self.assertEqual({"ok": True, "result": {"nodes": []}},
+                             execute("admin", {"action": "nodes_list", "parameters": {}}))
+            native.assert_called_once_with("nodes_list", {}, expected_endpoint=URL)
+            self.assertEqual({"mode": "shared"}, execute("access", {"mode": None})["result"])
+            change.assert_not_called()
+            self.assertEqual("personal", execute("access", {"mode": "personal"})["result"]["mode"])
+            change.assert_called_once_with(adapter, "personal")
+            for parameters in ({}, {"action": "nodes_list"}, {"mode": None, "extra": 1}):
+                self.assertFalse(execute("admin", parameters)["ok"])
+
+
 class PrivateStateTests(unittest.TestCase):
     def test_target_refuses_retained_logout_intent_before_inspection_or_delivery(self):
         with patch.object(target.client, "client_lock", side_effect=nullcontext), \

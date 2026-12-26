@@ -218,6 +218,28 @@ def render_config(config: SetupConfig, paths: ServerPaths = ServerPaths()) -> st
     return json.dumps(content, indent=2) + "\n"
 
 
+def relay_update(config: SetupConfig, paths: ServerPaths = ServerPaths()) -> str | None:
+    """Return the retained config with changed relay addresses, or None if current.
+
+    The address of a home connection can change after installation. Every other
+    native setting, including published DNS, stays as it is.
+    """
+    desired = json.loads(render_config(config, paths))["derp"]["server"]
+    native = read_json_file(str(paths.config))
+    relay = native.get("derp", {}).get("server") if isinstance(native, dict) else None
+    if not isinstance(relay, dict):
+        raise ValueError("Managed native relay settings unavailable")
+    fields = ("ipv4", "ipv6", "stun_listen_addr")
+    if all(relay.get(field) == desired.get(field) for field in fields):
+        return None
+    for field in fields:
+        if field in desired:
+            relay[field] = desired[field]
+        else:
+            relay.pop(field, None)
+    return json.dumps(native, indent=2) + "\n"
+
+
 def render_nginx(domain: str, *, tls: bool = True) -> str:
     if not validate_host(domain) or not re.fullmatch(r"[a-z0-9.-]+", domain):
         raise ValueError("Invalid control hostname")

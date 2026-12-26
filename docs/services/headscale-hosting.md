@@ -35,9 +35,9 @@ retaining its endpoint binding, data, keys, configuration, policy and Nginx site
 Dry runs validate supplied settings without package, filesystem or service writes.
 
 Provide a direct public control hostname such as `vpn.example.com`, a distinct
-MagicDNS suffix such as `mesh.example.net`, and explicit relay IPv4 and/or IPv6
-addresses reachable by the intended clients. Internet deployments need publicly
-routable addresses; private deployments can use their own reachable addresses.
+MagicDNS suffix such as `mesh.example.net`. Relay IPv4 and IPv6 addresses are
+optional. Without them clients reach the relay through the control hostname, which
+suits a changing address. Supplied addresses must be reachable by the intended clients.
 Public DNS, NAT and external firewalls must deliver
 TCP 80/443 and UDP 3478 to this server. Address syntax cannot prove reachability;
 that requires disposable-system qualification. Nginx listens on both families;
@@ -52,12 +52,13 @@ and portal processes cannot. Config and policy are root-owned, readable by the
 service group; data and keys are private to the service account. The manifest
 and operation state under `/var/lib/basaltwater/headscale` are root-only.
 
-Embedded DERP verifies clients, advertises explicit relay addresses and uses
+Embedded DERP verifies clients, advertises any supplied relay addresses and uses
 direct STUN UDP 3478. The relay map uses only the embedded relay. Logtail is
 disabled, and fresh configurations use Headscale's default release checks and
 client update settings. Fresh networks receive an
 explicit all-to-all ACL policy: approving enrollment grants access to the shared
-network subject to host firewalls and service authentication. MagicDNS starts
+network subject to service authentication. [Access modes](headscale-management.md#people-devices-and-access)
+narrow it. Tailscale accepts this traffic ahead of UFW on Linux. MagicDNS starts
 with no global resolver override. Verified DNS adoption belongs to a later step.
 
 Nginx terminates trusted TLS using existing Certbot webroot and renewal patterns,
@@ -75,7 +76,7 @@ valid IPv6 addresses whose components happen to match reserved port numbers.
 ## Reruns, adoption and interrupted operations
 
 Managed reruns retain native config (including later verified DNS), policy,
-database and keys. Setup verifies the installed version against the managed
+database and keys. Only changed relay addresses are updated. Setup verifies the installed version against the managed
 manifest and recognizes the reviewed patches. Endpoint and base domain changes
 require explicit migration. Use the [controlled upgrade](#controlled-upgrades)
 for an existing database and update the Basaltwater controller and server tools
@@ -175,7 +176,8 @@ Use the root-local maintenance commands with a private explicit configuration:
 {"version":1,"headscale_domain":"vpn.example.com","headscale_base_domain":"mesh.example.net","headscale_public_ipv4":"192.0.2.10","headscale_public_ipv6":null}
 ```
 
-All five fields are required; at least one relay address must be supplied.
+All five fields are required. Set a relay address to `null` when the existing
+server does not configure it.
 No endpoint discovery or unrelated setup options are accepted in this document.
 
 ```bash

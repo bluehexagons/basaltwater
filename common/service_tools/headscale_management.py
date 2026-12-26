@@ -119,6 +119,14 @@ def execute_request(payload: bytes) -> dict:
             result = complete_delivery(adapter, parameters["id"], parameters["node_id"], parameters["tags"])
         elif action == "reconcile" and set(parameters) == {"expected_key_ids", "expected_node_ids"}:
             result = admin.reconcile_machine_key(**parameters)
+        elif action == "admin" and set(parameters) == {"action", "parameters"}:
+            result = admin.execute_admin_action(parameters["action"], parameters["parameters"],
+                                                expected_endpoint=adapter.endpoint)
+        elif action == "access" and set(parameters) == {"mode"}:
+            from lib.headscale.access import inspect_access, set_access
+
+            mode = parameters["mode"]
+            result = inspect_access(adapter) if mode is None else set_access(adapter, mode)
         else:
             raise ValueError()
         return {"ok": True, "result": result}

@@ -12,6 +12,7 @@ deletion. Remove a person's nodes before deleting their user. Verify the exact
 Auth ID and intended person over an authenticated channel; hostname alone is
 insufficient. Approval admits that device into the shared network trust boundary.
 New networks default to all-to-all access; adopted networks retain their policy.
+Change it with [`headscale-manage access`](headscale-management.md#people-devices-and-access).
 
 Every mutation creates a separate privilege review requiring an explicit decision
 through the existing approval service. Portal sign-in and T3 pairing do not

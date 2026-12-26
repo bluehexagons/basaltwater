@@ -102,13 +102,47 @@ class HeadscaleServerTests(unittest.TestCase):
             retained = [paths.config, paths.etc / "policy.hujson", paths.data / "noise_private.key"]
             for path in retained:
                 path.write_text("retained-private-fixture")
+            paths.config.write_text(server.render_config(configuration(), paths))
+            before = {path: path.read_text() for path in retained}
             preflight.return_value = server.manifest_for(configuration())
             run.return_value = subprocess.CompletedProcess([], 0, "Status: active")
-            with patch.object(steps, "ServerPaths", return_value=paths):
+            with patch.object(steps, "ServerPaths", return_value=paths), \
+                    patch.object(steps, "publish_config") as publish:
                 steps.configure_headscale(configuration(headscale_resolvers=["100.64.0.7"]))
             install.assert_not_called()
+            publish.assert_not_called()
             for path in retained:
-                self.assertEqual(path.read_text(), "retained-private-fixture")
+                self.assertEqual(path.read_text(), before[path])
+
+    def test_rerun_changes_only_relay_addresses(self):
+        with tempfile.TemporaryDirectory() as root:
+            paths = fixture_paths(root)
+            paths.etc.mkdir()
+            native = json.loads(server.render_config(configuration(), paths))
+            native["dns"]["nameservers"]["global"] = ["100.64.0.7"]
+            native["dns"]["override_local_dns"] = True
+            paths.config.write_text(json.dumps(native))
+            self.assertIsNone(server.relay_update(configuration(), paths))
+
+            moved = configuration(headscale_public_ipv6="2001:db8::34")
+            moved.headscale_public_ipv4 = "198.51.100.99"
+            updated = json.loads(server.relay_update(moved, paths))
+            relay = updated["derp"]["server"]
+            self.assertEqual(("198.51.100.99", "2001:db8::34", "[::]:3478"),
+                             (relay["ipv4"], relay["ipv6"], relay["stun_listen_addr"]))
+            self.assertEqual(native["dns"], updated["dns"])
+
+            # Without a fixed address, clients resolve the control hostname.
+            dynamic = configuration()
+            dynamic.headscale_public_ipv4 = None
+            updated = json.loads(server.relay_update(dynamic, paths))
+            self.assertNotIn("ipv4", updated["derp"]["server"])
+            del native["derp"]["server"]["ipv4"]
+            self.assertEqual(native, updated)
+
+            paths.config.write_text("{}")
+            with self.assertRaisesRegex(ValueError, "relay settings"):
+                server.relay_update(configuration(), paths)
 
     @patch.object(steps.os, "chown")
     @patch.object(server.os, "fchown")
