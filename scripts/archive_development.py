@@ -33,6 +33,9 @@ AGE = 14 * 86400
 GENERATED_AGE = 7 * 86400
 SETTLED_AGE = 48 * 3600
 THREAD_CHECK_AGE = 5 * 60
+MAX_FILES = 25_000
+# Each discarded frame repeats the producer and optional thread proof.
+MAX_MANIFEST_BYTES = 32 * 1024**2
 MEDIA = {".png", ".jpg", ".jpeg", ".webp", ".pfm"}
 REPORTS = {".md", ".txt", ".log", ".json", ".jsonl", ".ndjson", ".csv", ".html", ".pdf"}
 PROTECTED = re.compile(r"handoff|finding|checkpoint|deliverable|release|credential|secret|private.key", re.I)
@@ -109,16 +112,17 @@ def _check_group(root: Path, protected: set[Path], mounts: dict[str, str], cutof
 
 def _zip_index(bundle: zipfile.ZipFile) -> dict:
     names = bundle.namelist()
-    if len(names) > 25_002 or len(set(names)) != len(names):
+    if len(names) > MAX_FILES + 2 or len(set(names)) != len(names):
         raise ValueError("Unexpected prior archive members")
     if not {"README.md", "manifest.json"} <= set(names):
         raise ValueError("Missing prior archive README or manifest")
-    if any(bundle.getinfo(name).file_size > 16 * 1024**2 for name in ("README.md", "manifest.json")):
-        raise ValueError("Oversized prior archive index")
+    if (bundle.getinfo("README.md").file_size > 16 * 1024**2
+            or bundle.getinfo("manifest.json").file_size > MAX_MANIFEST_BYTES):
+        raise ValueError("Oversized archive index. Split new batches into smaller plans.")
     if not bundle.read("README.md").decode().strip():
         raise ValueError("Missing prior archive progress notes")
     records = json.loads(bundle.read("manifest.json"), object_pairs_hook=_unique)
-    if not isinstance(records, dict):
+    if not isinstance(records, dict) or len(records) > MAX_FILES:
         raise ValueError("Invalid prior archive manifest")
     expected = {"README.md", "manifest.json"}
     for source, record in records.items():
@@ -243,7 +247,7 @@ def _inspect(home: Path, plan: dict, checks: dict) -> tuple[list[Item], str, lis
     routine = plan.get("routine_captures", {})
     generated = plan.get("generated_retention", {})
     if (set(plan) - {"notes", "files", "prior_highlights", "routine_captures", "generated_retention"}
-            or not isinstance(files, dict) or not 1 <= len(files) <= 25000
+            or not isinstance(files, dict) or not 1 <= len(files) <= MAX_FILES
             or not isinstance(supplied, dict) or len(supplied) > len(files)
             or not isinstance(routine, dict) or len(routine) > len(files)
             or not isinstance(generated, dict) or len(generated) > len(files)
@@ -369,7 +373,8 @@ def _write(home: Path, items: list[Item], notes: str, temporary: BinaryIO,
         bundle.writestr("README.md", notes)
         bundle.writestr("manifest.json", json.dumps(records, sort_keys=True))
     with zipfile.ZipFile(temporary) as bundle:
-        if json.loads(bundle.read("manifest.json")) != records or bundle.read("README.md").decode() != notes:
+        # Never publish a receipt the next run cannot reopen.
+        if bundle.read("README.md").decode() != notes or _zip_index(bundle) != records:
             raise ValueError("Archive index mismatch")
         for name, record in records.items():
             if "sha256" in record:

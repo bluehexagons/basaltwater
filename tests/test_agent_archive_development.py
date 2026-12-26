@@ -68,6 +68,26 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(len(list(self.root.iterdir())), 3)
         self.assertFalse(list(self.home.rglob("*.zip")))
 
+    def test_reopens_large_discard_receipts_with_separate_index_limits(self):
+        _, source, _ = self.routine_plan()
+        result = archive.maintain(self.home, self.plan, apply=self.preview())
+        with zipfile.ZipFile(result["archive"]) as bundle:
+            manifest = bundle.getinfo("manifest.json")
+            with patch.object(manifest, "file_size", 18 * 1024**2):
+                self.assertEqual(archive._zip_index(bundle)[source]["action"], "discard")
+            for member, limit in (("README.md", 16 * 1024**2), ("manifest.json", archive.MAX_MANIFEST_BYTES)):
+                with self.subTest(member=member), patch.object(bundle.getinfo(member), "file_size", limit + 1):
+                    with self.assertRaisesRegex(ValueError, "Oversized"):
+                        archive._zip_index(bundle)
+
+    def test_unreadable_receipt_stops_before_publication_and_cleanup(self):
+        _, source, _ = self.routine_plan()
+        token = self.preview()
+        with patch.object(archive, "MAX_MANIFEST_BYTES", 32), self.assertRaisesRegex(ValueError, "Split"):
+            archive.maintain(self.home, self.plan, apply=token)
+        self.assertTrue((self.home / source).is_file())
+        self.assertFalse(list(self.home.rglob("*.zip")))
+
     def test_plan_drift_and_active_or_recent_evidence(self):
         token = self.preview()
         self.plan["notes"] += " revised"
