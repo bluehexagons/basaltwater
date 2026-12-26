@@ -6,6 +6,7 @@ import argparse
 from contextlib import redirect_stdout
 from io import StringIO
 import json
+import time
 import unittest
 from unittest.mock import patch
 
@@ -51,6 +52,21 @@ class AdminStatusTests(unittest.TestCase):
             self.assertEqual(run_privilege_command(args), 1)
         self.assertEqual(json.loads(output.getvalue())["issue"], "maintenance_status_unavailable")
         self.assertNotIn("private socket", output.getvalue())
+
+    def test_cli_text_dates_old_results(self):
+        parser = argparse.ArgumentParser()
+        add_privilege_parser(parser.add_subparsers(dest="command"))
+        args = parser.parse_args(["privilege", "admin-status"])
+        job = {"action": "refresh", "status": "failed", "started": 1_700_000_000, "finished": 1_700_100_000}
+        rows = [{"id": "a" * 32, "action": "refresh", "state": "dispatched", "created": 1_700_000_000},
+                {"id": "b" * 32, "action": "refresh", "state": "expired"}]
+        with patch("lib.privilege_client.exchange", return_value={"unit_state": "inactive", "latest": job, "requests": rows}), \
+                redirect_stdout(output := StringIO()):
+            self.assertEqual(run_privilege_command(args), 0)
+        started, finished = (time.strftime("%Y-%m-%d %H:%M", time.localtime(job[key])) for key in ("started", "finished"))
+        self.assertIn(f"Latest job: refresh (failed, {finished})\n", output.getvalue())
+        self.assertIn(f"{'a' * 32}: dispatched (refresh, requested {started})\n", output.getvalue())
+        self.assertIn(f"{'b' * 32}: expired (refresh, requested date unavailable)\n", output.getvalue())
 
     def test_malformed_optional_values_never_escape_as_text_or_zero_resources(self):
         value = {"unit_state": [], "latest": {"action": "refresh", "status": "running",

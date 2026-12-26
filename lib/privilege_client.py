@@ -259,6 +259,11 @@ def add_privilege_parser(commands: argparse._SubParsersAction) -> None:
     status.add_argument("--json", action="store_true")
 
 
+def _local_time(value: object) -> str:
+    """Date a record, so an old result is not mistaken for a current one."""
+    return time.strftime("%Y-%m-%d %H:%M", time.localtime(value)) if type(value) in {int, float} else "date unavailable"
+
+
 def _admin_status(args: argparse.Namespace) -> int:
     try:
         result = sanitize_admin_status(exchange({"action": "admin-status"}))
@@ -277,7 +282,8 @@ def _admin_status(args: argparse.Namespace) -> int:
         print("Maintenance service: " + result["unit_state"])
         latest = result["latest"]
         if latest:
-            print(f"Latest job: {latest.get('action', 'unavailable')} ({latest['status']})")
+            when = _local_time(latest.get("finished") or latest.get("started"))
+            print(f"Latest job: {latest.get('action', 'unavailable')} ({latest['status']}, {when})")
             print("Stage: " + STAGE_LABELS.get(latest.get("stage"), "Unavailable"))
             print("Command index: " + str(latest.get("command_index") or "Unavailable"))
             print("Failure: " + FAILURE_LABELS.get(latest.get("failure"), "Unavailable"))
@@ -287,7 +293,7 @@ def _admin_status(args: argparse.Namespace) -> int:
                 print("Setup step: " + str(setup["step_index"] or "Unavailable"))
                 print("Error class: " + (setup["error_type"] or "Unavailable"))
         for request in result["requests"]:
-            print(f"{request['id']}: {request['state']} ({request['action']})")
+            print(f"{request['id']}: {request['state']} ({request['action']}, requested {_local_time(request.get('created'))})")
     return 1 if result["unit_state"] == "unavailable" else 0
 
 
