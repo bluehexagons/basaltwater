@@ -96,9 +96,9 @@ It warns when the token reaches other zones too. [Headscale
 hosting](../services/headscale-hosting.md#managed-public-dns) then finds it without
 an option.
 
-Run the command again to replace an expired or revoked token, then patch the control
-server. Scripts can pipe the token in. Removing it here revokes nothing, so delete it
-at Cloudflare too.
+Run the command again to replace an expired or revoked token. Control servers keep
+their own copy, so it prints the patch command for each saved one. Scripts can pipe
+the token in. Removing it here revokes nothing, so delete it at Cloudflare too.
 
 ```bash
 basaltw credentials cloudflare example.com < token-file

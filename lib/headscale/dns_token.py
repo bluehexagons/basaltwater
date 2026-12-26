@@ -49,12 +49,14 @@ def _read_file(path: str) -> str:
     from lib.setup_common import _credential_source_path
 
     source = _credential_source_path(path, "Headscale DNS token file")
-    if os.stat(source).st_mode & 0o077:
-        raise ValueError(f"Headscale DNS token file must be private to its owner: chmod 600 {path}")
-    if os.path.getsize(source) > 1024:
-        raise ValueError("The DNS token file must contain only one Cloudflare API token")
-    with open(source, encoding="utf-8") as file_obj:
-        return validate_token(file_obj.read().strip())
+    try:
+        if os.stat(source).st_mode & 0o077:
+            raise ValueError(f"Headscale DNS token file must be private to its owner: chmod 600 {path}")
+        with open(source, "rb") as file_obj:
+            content = file_obj.read(1025)
+    except OSError as exc:
+        raise ValueError(f"Headscale DNS token file could not be read: {path}: {exc.strerror}") from None
+    return validate_token(content.decode("ascii", "replace").strip())
 
 
 def find_token(config: SetupConfig, saved: Mapping[CredentialKey, str]) -> str | None:
@@ -69,12 +71,10 @@ def find_token(config: SetupConfig, saved: Mapping[CredentialKey, str]) -> str |
     return None
 
 
-def check_token(config: SetupConfig) -> None:
+def check_token(config: SetupConfig, token: str) -> None:
     """Report an unusable token or a conflicting record before any change."""
-    if config.headscale_dns_token is None:
-        return  # The control server keeps the copy it already has.
     try:
-        check_access(config.headscale_dns_token, public_names(config))
+        check_access(token, public_names(config))
     except TokenRefused as exc:
         hint = "" if config.headscale_dns_token_file else f". If the saved token expired or was revoked, replace it: {save_command(_parent(config))}"
         raise ValueError(f"{exc}{hint}") from None
@@ -92,10 +92,25 @@ def obtain_token(config: SetupConfig, *, workspace: str | None = None) -> None:
     save_token(domain, workspace=workspace)
 
 
+def _show_patches(zone: str, workspace: str | None) -> None:
+    """Name each saved control server that still holds its earlier copy."""
+    from lib.cache import load_all_setup_commands
+
+    try:
+        saved = load_all_setup_commands(workspace)
+    except (OSError, ValueError):
+        print("  Patch each control server that uses this zone to send it the token")
+        return
+    for config in saved:
+        if config.headscale and config.headscale_dns and f".{config.headscale_domain}".endswith(f".{zone}"):
+            print("  Send it to the control server: " + shlex.join(["basaltw", "patch", config.host, config.username]))
+
+
 def _open_page(domain: str) -> None:
     page = token_page(domain)
+    zone = domain if domain.count(".") == 1 else f"the zone that contains {domain}"
     print(f"Create a Cloudflare token for {domain} in your browser. Cloudflare asks you to sign in.")
-    print(f"  1. Under Zone Resources, change All zones to Specific zone and choose {domain}.")
+    print(f"  1. Under Zone Resources, change All zones to Specific zone and choose {zone}.")
     print("  2. Continue to the summary, create the token and copy it.")
     print(f"\n{page}\n", flush=True)
     # Without a desktop, webbrowser would start a text browser in this terminal.
@@ -119,7 +134,10 @@ def _read_token(interactive: bool) -> str:
 
 def save_token(domain: str, *, workspace: str | None = None) -> str:
     """Guide the browser step, prove the token works, then save it for its zone."""
-    domain = _domain(domain)
+    try:
+        domain = _domain(domain)
+    except ValueError:
+        raise ValueError("Name the Cloudflare zone by its domain, such as example.com") from None
     interactive = sys.stdin.isatty()
     if interactive:
         _open_page(domain)
@@ -133,8 +151,7 @@ def save_token(domain: str, *, workspace: str | None = None) -> str:
         except (ValueError, PublicDNSError) as exc:
             if not remaining:
                 raise ValueError(f"{exc}. No Cloudflare token was saved") from None
-            print(f"  {exc}. Paste it again, or press Ctrl+C to stop.")
-    replaced = (SERVICE, zone, NAME) in load_workspace_credentials(workspace)
+            print(f"  {exc}. Try again, or press Ctrl+C to stop.")
     set_workspace_credential(NAME, token, workspace, service=SERVICE, destination=zone)
     print(f"  ✓ Cloudflare token for {zone} saved on this controller")
     try:
@@ -143,6 +160,5 @@ def save_token(domain: str, *, workspace: str | None = None) -> str:
         others = 0
     if others > 0:
         print(f"  ⚠ This token can also change {others} other zone{'s' if others > 1 else ''}. Limit it to {zone} at {TOKENS_URL}")
-    if replaced:
-        print("  Rerun setup or a patch for the control server to send it the new token")
+    _show_patches(zone, workspace)
     return zone

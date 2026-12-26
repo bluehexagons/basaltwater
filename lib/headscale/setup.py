@@ -63,10 +63,6 @@ def preflight_setup(config: SetupConfig, *, workspace: str | None = None) -> Non
     journal = inspect_enrollment(workspace=workspace)
     if journal and journal["phase"] not in {"complete", "reconciled"}:
         raise ValueError("Reconcile retained enrollment before provisioning or setup")
-    if config.headscale and config.headscale_dns and not config.dry_run:
-        from lib.headscale.dns_token import check_token
-
-        check_token(config)
     if config.headscale and config.headscale_name:
         desired = {"endpoint": "https://" + config.headscale_domain,
                    "ssh": target.to_dict() if target else None}

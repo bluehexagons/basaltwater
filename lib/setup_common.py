@@ -1579,6 +1579,10 @@ def prepare_validated_runtime_config(
     validate_network_setup_settings(runtime_config)
     validate_rdp_settings(runtime_config)
     validate_samba_share_credentials(runtime_config)
+    if runtime_config.headscale_dns_token is not None and not runtime_config.dry_run:
+        from lib.headscale.dns_token import check_token
+
+        check_token(runtime_config, runtime_config.headscale_dns_token)
     return runtime_config
 
 

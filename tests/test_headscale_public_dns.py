@@ -163,7 +163,13 @@ class RefreshTests(unittest.TestCase):
                 redirect_stderr(io.StringIO()) as errors:
             self.assertEqual(1, tool.main())
         self.assertIn("could not be reached", errors.getvalue())
+        self.assertNotIn("revoked", errors.getvalue())
         self.assertFalse(self.state.exists())
+        self.reconcile.side_effect = public_dns.TokenRefused("Invalid access token")
+        with patch.dict(tool.os.environ, environment), patch.object(tool.sys, "argv", ["tool", *NAMES]), \
+                redirect_stderr(io.StringIO()) as errors:
+            self.assertEqual(1, tool.main())
+        self.assertIn("Invalid access token\nIf the token expired or was revoked, run basaltw credentials cloudflare", errors.getvalue())
 
 
 class StepTests(unittest.TestCase):

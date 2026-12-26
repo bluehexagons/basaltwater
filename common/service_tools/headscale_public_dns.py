@@ -13,7 +13,7 @@ if __name__ == "__main__" and not __package__:
     sys.path.insert(0, "/opt/basaltwater")
 
 from lib.atomic_io import read_json_file, write_json_atomic
-from lib.headscale.public_dns import PublicDNSError, parse_credentials, public_ipv4, reconcile_records
+from lib.headscale.public_dns import PublicDNSError, TokenRefused, parse_credentials, public_ipv4, reconcile_records
 from lib.validators import validate_host
 
 CREDENTIAL = "cloudflare"
@@ -44,6 +44,9 @@ def main() -> int:
                           Path(os.environ["STATE_DIRECTORY"]) / "state.json", now=time.time())
     except (KeyError, OSError, ValueError, PublicDNSError) as exc:
         print(f"Public DNS was not updated: {exc}", file=sys.stderr)
+        if isinstance(exc, TokenRefused):
+            print("If the token expired or was revoked, run basaltw credentials cloudflare DOMAIN on the controller, "
+                  "then patch this server", file=sys.stderr)
         return 1
     if changed:
         print(json.dumps({"updated": changed}))

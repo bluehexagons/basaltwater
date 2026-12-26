@@ -471,30 +471,6 @@ class SetupTests(unittest.TestCase):
         administer.assert_not_called()
         access.assert_not_called()
 
-    def test_dns_token_is_checked_before_provisioning(self):
-        from lib.headscale.public_dns import PublicDNSError, TokenRefused
-
-        self.hosting()
-        self.config.headscale_dns = True
-        with patch("lib.headscale.dns_token.check_access") as check:
-            preflight_setup(self.config, workspace=self.workspace)
-            check.assert_not_called()  # The server keeps the copy it has.
-            self.config.headscale_dns_token = "t" * 40
-            preflight_setup(self.config, workspace=self.workspace)
-            check.assert_called_once_with("t" * 40, ["new-vpn.example.com", "join.example.com"])
-            for failure, token_file, expected in (
-                (TokenRefused("Invalid token"), None, "Invalid token. If the saved token expired or was revoked, replace it: basaltw credentials cloudflare example.com"),
-                (TokenRefused("Invalid token"), "/private/token", "Invalid token"),
-                (PublicDNSError("vpn is a CNAME record"), None, "vpn is a CNAME record"),
-            ):
-                check.side_effect = failure
-                with self.subTest(expected=expected), self.assertRaises(ValueError) as caught:
-                    preflight_setup(replace(self.config, headscale_dns_token_file=token_file), workspace=self.workspace)
-                self.assertEqual(expected, str(caught.exception))
-            check.reset_mock()
-            preflight_setup(replace(self.config, dry_run=True), workspace=self.workspace)
-            check.assert_not_called()
-
     def test_hosting_final_failure_does_not_register(self):
         self.hosting()
         self.assertEqual(8, self.run_flow(final=lambda c: 8))

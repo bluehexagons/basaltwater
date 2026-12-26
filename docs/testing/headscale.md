@@ -84,6 +84,15 @@ The same VMs and stand-ins ran the network with `--headscale-certificates`:
 - A rebuilt and restored control server issued the certificate again without the controller, and the machine collected it
 - Phone-sized Chromium signed in by name and followed the target of **Open in the T3 Code app on this phone** to T3
 
+### Saved Cloudflare token
+
+The same stand-ins ran hosting with a token from `basaltw credentials cloudflare`:
+
+- Without a saved token and a terminal, setup stopped before a VM existed; a refused token was not saved
+- Setup used the saved token without a file, and only the credential store and the server's root-only file held it
+- After the token was revoked, a patch stopped before changes and the address update named the replacement command
+- The patch command printed after saving a new token replaced the server's copy and corrected both addresses
+
 ## Offline and browser boundaries
 
 The integrated backend passed repository CI and the three-VM guide passed

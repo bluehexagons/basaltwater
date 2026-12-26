@@ -15,10 +15,12 @@ from urllib.parse import parse_qs, urlsplit
 
 import basaltwater
 from lib import setup_common
+from lib.cache import save_setup_command
 from lib.config import SetupConfig
 from lib.credentials import list_workspace_credentials, load_workspace_credentials, prepare_runtime_config, set_workspace_credential
 from lib.headscale import dns_token, public_dns
 from lib.headscale.config import require_dns_token
+from lib.headscale.public_dns import PublicDNSError, TokenRefused
 from tests.test_headscale_public_dns import FakeCloudflare, TOKEN, ZONE
 
 KEY = ("cloudflare", "example.com", "dns")
@@ -82,10 +84,11 @@ class SaveTests(TokenCase):
         self.assertEqual(0o600, (Path(self.workspace) / "credentials.json").stat().st_mode & 0o777)
         output = self.output.getvalue()
         self.assertIn(dns_token.token_page("vpn.example.com"), output)
-        self.assertIn("Paste it again", output)
+        self.assertIn("Try again", output)
+        self.assertIn("choose the zone that contains vpn.example.com.", output)
         self.assertNotIn(TOKEN, output)
         self.assertNotIn("other zone", output)
-        self.assertNotIn("Rerun setup", output)
+        self.assertNotIn("control server", output)
 
     def test_without_a_desktop_only_the_address_is_shown(self):
         with patch.dict(os.environ), patch.object(sys, "platform", "linux"):
@@ -95,13 +98,22 @@ class SaveTests(TokenCase):
         self.browser.assert_not_called()
         self.assertIn(dns_token.TOKENS_URL, self.output.getvalue())
 
-    def test_replacing_and_overly_broad_tokens_are_explained(self):
+    def test_servers_to_update_and_overly_broad_tokens_are_named(self):
         set_workspace_credential("dns", OLD, self.workspace, service="cloudflare", destination="example.com")
+        for host, changes in (("192.0.2.10", {}), ("192.0.2.11", {"headscale_domain": "vpn.notexample.com"}),
+                              ("192.0.2.12", {"headscale_dns": False})):
+            save_setup_command(self.config(host=host, **changes))
         self.account.zones = 3
         dns_token.save_token("example.com", workspace=self.workspace)
         self.assertEqual(TOKEN, self.saved())
         self.assertIn("also change 2 other zones. Limit it to example.com", self.output.getvalue())
-        self.assertIn("Rerun setup or a patch", self.output.getvalue())
+        self.assertIn("choose example.com.", self.output.getvalue())
+        self.assertEqual(["  Send it to the control server: basaltw patch 192.0.2.10 agent"],
+                         [line for line in self.output.getvalue().splitlines() if "patch" in line])
+        self.prompt.side_effect = [TOKEN]
+        with patch("lib.cache.load_all_setup_commands", side_effect=ValueError("unreadable")):
+            dns_token.save_token("example.com", workspace=self.workspace)
+        self.assertIn("Patch each control server", self.output.getvalue())
 
     def test_refused_or_cancelled_input_keeps_the_saved_token(self):
         set_workspace_credential("dns", OLD, self.workspace, service="cloudflare", destination="example.com")
@@ -118,7 +130,7 @@ class SaveTests(TokenCase):
                     dns_token.save_token(domain, workspace=self.workspace)
                 self.assertNotIn(TOKEN, str(caught.exception))
         for domain in ("localhost", "192.0.2.10", "bad domain"):
-            with self.subTest(domain=domain), self.assertRaises(ValueError):
+            with self.subTest(domain=domain), self.assertRaisesRegex(ValueError, "Name the Cloudflare zone"):
                 dns_token.save_token(domain, workspace=self.workspace)
         self.assertEqual(OLD, self.saved())
 
@@ -169,7 +181,16 @@ class SetupTests(TokenCase):
         path.chmod(0o644)
         with self.assertRaisesRegex(ValueError, "chmod 600"):
             prepare_runtime_config(config, self.workspace)
+        path.chmod(0)
+        with patch("builtins.open", side_effect=PermissionError(13, "Permission denied")), \
+                self.assertRaisesRegex(ValueError, "could not be read: .*: Permission denied"):
+            dns_token.find_token(config, {})
         path.chmod(0o600)
+        for content in (b"", b"x" * 2048, b"\xff" * 40, b"f" * 40 + b"\n" + b"f" * 40):
+            path.write_bytes(content)
+            with self.assertRaisesRegex(ValueError, "Expected one Cloudflare API token"):
+                dns_token.find_token(config, {})
+        path.write_text("f" * 40 + "\n")
         self.assertEqual("f" * 40, prepare_runtime_config(config, self.workspace).headscale_dns_token)
         self.assertEqual(TOKEN, self.saved(), "the file is used once")
 
@@ -204,6 +225,37 @@ class SetupTests(TokenCase):
                 self.assertEqual(1, getattr(basaltwater, f"run_{command}_command")(args))
                 remote.assert_not_called()
         self.assertEqual(2, self.output.getvalue().count("Save one first: basaltw credentials cloudflare example.com"))
+
+    def test_every_hosting_checks_the_token_before_provisioning(self):
+        self.save()
+        prepare = setup_common.prepare_validated_runtime_config
+        for name in ("mesh", None):
+            config = self.config(headscale_name=name, ssl_email="operator@example.com")
+            with self.subTest(name=name), patch.object(dns_token, "check_access") as check:
+                prepare(config)
+                check.assert_called_once_with(TOKEN, ["vpn.example.com", "join.example.com"])
+                for failure, expected in (
+                    (TokenRefused("Invalid token"), "Invalid token. If the saved token expired or was revoked, "
+                                                    "replace it: basaltw credentials cloudflare example.com"),
+                    (PublicDNSError("vpn is a CNAME record"), "vpn is a CNAME record"),
+                ):
+                    check.side_effect = failure
+                    with self.assertRaises(ValueError) as caught:
+                        prepare(config)
+                    self.assertEqual(expected, str(caught.exception))
+                check.reset_mock()
+                config.dry_run = True
+                prepare(config)
+                check.assert_not_called()
+        path = Path(self.workspace) / "token"
+        path.write_text(OLD)
+        path.chmod(0o600)
+        with patch.object(dns_token, "check_access", side_effect=TokenRefused("Invalid token")), \
+                self.assertRaisesRegex(ValueError, "^Invalid token$"):
+            prepare(self.config(headscale_dns_token_file=str(path)))
+        with patch.object(dns_token, "check_access") as check:
+            prepare(self.config(headscale_dns=None))
+        check.assert_not_called()
 
     def test_only_the_private_payload_carries_the_token(self):
         self.save()

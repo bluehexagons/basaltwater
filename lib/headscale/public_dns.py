@@ -40,7 +40,7 @@ class PublicDNSError(RuntimeError):
 
 
 class TokenRefused(PublicDNSError):
-    """Cloudflare answered, but this token does not permit the request."""
+    """Cloudflare answered, but did not permit the request."""
 
 
 def validate_token(value: object) -> str:
