@@ -137,7 +137,15 @@ can publish nightlies, multiple packages, or multiple supported release lines.
 - For Godot and Headscale, use the repository advisories and stable release
   notes in the inventory. Record an empty advisory feed as checked and use the
   release notes as a separate source. Preserve the prior cursor for any
-  unreadable source.
+  unreadable source. Treat these named sources as the advisory coverage for
+  both projects.
+- For GitHub self-hosted runners, check the [runner lifecycle API](https://docs.github.com/en/rest/actions/self-hosted-runners#get-runner-version-end-of-life-schedule-for-a-repository)
+  for the registered scope and installed version when available. Keep separate
+  dates for registration and job execution. Report an inaccessible scope as a
+  coverage gap and retain its previous successful cursor. Managed Debian runner
+  setup requires `2.339.1` or newer. Check the installed listener and complete
+  the [managed update](../services/github-runner-operations.md#updates-deregistration-and-recovery)
+  before resuming an older runner under the new policy.
 - For Debian runtime libraries, check the security tracker and published
   packages for the relevant suite and architecture. Check `trixie-backports`
   for XRDP and xorgxrdp, and for other packages when the base suite lacks a fix.
@@ -160,13 +168,17 @@ before reporting it as installable.
 
 ### Qualify unresolved findings
 
-- Check the installed `xrdp` version on each managed RDP host with
-  `dpkg-query -W xrdp xorgxrdp`. For GHSA-q78h-v6gv-p36p, XRDP `0.10.7` is the
-  first patched upstream release. On a host managed by Basaltwater, use the
-  [guarded XRDP setup](../workstations/xrdp-setup.md) to reconcile an older
-  installation. For a Debian package from another channel, check its exact
-  package changelog for the backported fix before closing the finding.
-  [XRDP advisory](https://github.com/neutrinolabs/xrdp/security/advisories/GHSA-q78h-v6gv-p36p)
+- Check the installed `xrdp` version and its candidate on managed RDP hosts.
+  XRDP `0.10.8` completes the fixes for CVE-2026-81171 and GHSA-q78h-v6gv-p36p.
+  For a lower Debian version, check its exact package changelog for both
+  fixes. Qualify the corrected Trixie backport with the supported xorgxrdp
+  package before reconciling deployments through [guarded XRDP setup](../workstations/xrdp-setup.md).
+  [XRDP release](https://github.com/neutrinolabs/xrdp/releases/tag/v0.10.8) ·
+  [Debian tracker](https://security-tracker.debian.org/tracker/CVE-2026-81171)
+- Track [Debian OpenSSH #1156771](https://bugs.debian.org/1156771) against the
+  exact Trixie package in use. Verify the `StrictModes` fix in the package
+  changelog or patch series before closing the finding. The Sid package is
+  a separate channel.
 - T3 `0.1.18` pins Headless Shell `159.0.8154.112`, the Linux build with the
   December 17 Chrome security fixes. T3 downloads it at the next preview after
   the update. Check for that version under `~/.t3/tools/chrome-headless-shell`.
@@ -195,6 +207,15 @@ before reporting it as installable.
   [Claude Code 2.1.353](https://github.com/anthropics/claude-code/releases/tag/v2.1.353) and
   [2.1.354 release notes](https://github.com/anthropics/claude-code/releases/tag/v2.1.354) ·
   [Bedrock Opus 4.1 lifecycle](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-opus-4-1.html)
+- On Windows, compare the Claude Code WinGet candidate with the vendor release.
+  Use attended approval for Git Bash removals with implicit targets until the
+  installed build includes the auto-mode fix from `2.1.358`.
+  [Claude Code 2.1.358](https://github.com/anthropics/claude-code/releases/tag/v2.1.358)
+- Check opt-in OpenCode profiles before moving to `2.6.7`. Migrate any values
+  the profile still needs out of the removed `env_secrets` experiment through
+  the approved credential source for that profile. Keep values out of reports
+  and verify provider selection with an attended turn.
+  [OpenCode 2.6.7](https://github.com/anomalyco/opencode/releases/tag/v2.6.7)
 
 ## Daily procedure
 

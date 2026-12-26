@@ -26,6 +26,14 @@ backports offer an upgrade. Use `--refresh-packages` on setup to refresh
 signed metadata, the XRDP pair, and supporting desktop packages, or inspect
 the installed version and next candidate with `apt-cache policy xrdp xorgxrdp`.
 
+XRDP `0.10.8` completes the upstream fixes for CVE-2026-81171 and
+GHSA-q78h-v6gv-p36p. If the backports candidate is older, check its changelog
+for both fixes and keep RDP restricted to trusted source networks while
+waiting for a corrected package. When the package is available, qualify login,
+rendering, and reconnect with the backported xorgxrdp before rollout.
+[XRDP release notes](https://github.com/neutrinolabs/xrdp/releases/tag/v0.10.8) ·
+[Debian security tracker](https://security-tracker.debian.org/tracker/CVE-2026-81171)
+
 For a remote target, provide the Unix account password through a secret source:
 
 ```bash
