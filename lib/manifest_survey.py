@@ -172,7 +172,7 @@ def _instructions(root: Path) -> dict | None:
     for name in found:
         target = (root / name).resolve()
         if not target.is_relative_to(root):
-            findings.append(f"{name} links outside the checkout.")
+            findings.append(f"{name} is a symlink to a file outside the checkout, so other checkouts lack its rules.")
             continue
         texts[name] = read_regular_file(str(target), max_bytes=_MAX_TEXT).decode("utf-8", errors="replace")
         # A link is resolved from the directory of the file that holds it.

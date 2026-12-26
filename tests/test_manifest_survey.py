@@ -188,6 +188,14 @@ class SurveyTests(unittest.TestCase):
         (self.root / "CLAUDE.md").symlink_to("AGENTS.md")
         self.assertNotIn("skips AGENTS.md", self.findings("instructions"))
         (self.root / "CLAUDE.md").unlink()
+        (self.root / "CLAUDE.md").symlink_to("missing.md")
+        self.assertNotIn("symlink", self.findings("instructions"))
+        (self.root / "CLAUDE.md").unlink()
+        outside = self.root.parent / "shared.md"
+        outside.write_text("@AGENTS.md\n")
+        (self.root / "CLAUDE.md").symlink_to(outside)
+        self.assertIn("CLAUDE.md is a symlink to a file outside", self.findings("instructions"))
+        (self.root / "CLAUDE.md").unlink()
         self.write(".claude/CLAUDE.md", "@../AGENTS.md\n")
         self.assertNotIn("skips AGENTS.md", self.findings("instructions"))
 
