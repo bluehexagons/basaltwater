@@ -46,6 +46,7 @@ def inspect_context(*, detailed: bool = True) -> dict[str, object]:
         "full feature index": "basaltw --help",
         "agent operations index": "basaltw agent --help",
         "project tools, recipes, deployment declarations": "basaltw agent manifest --help",
+        "project setup files and drift": "basaltw manifest survey --help",
         "private project notes and todos": "basaltw agent memory --help",
         "owned Git worktrees": "basaltw agent workspace --help",
         "independent persistent tasks": "basaltw agent tasks --help",

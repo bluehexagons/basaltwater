@@ -7,6 +7,41 @@
 These commands operate on local project files and toolchains without selecting
 a saved host. Paths default to the current directory.
 
+### Survey a project
+
+`manifest survey [REPOSITORY]` reports which optional Basaltwater files a Git
+checkout has and whether they still match the project. It reads files, asks Git
+about paths and runs no project code. A subdirectory selects its whole checkout.
+Findings leave the exit status at 0, because the survey itself succeeded. A
+path outside Git returns 2.
+
+With `--json`, `items` has one entry for each file:
+
+| `name` | File | Findings include |
+| --- | --- | --- |
+| `instructions` | `AGENTS.md` and Claude Code's files | Links to missing files, `CLAUDE.md` without an `@AGENTS.md` import |
+| `build` | `basaltwater.json` | The problems `manifest check` reports, built output that Git would add |
+| `recipes` | `basaltwater-agent.json` | Artifact directories that Git does not ignore |
+| `t3` | `t3.json` | Missing icon or sparse pattern file |
+| `publishing` | `.basaltwater/publishing.json` | Default builds that Testing does not cover, private records that Git would add |
+| `cleanup` | `.basaltwater/cleanup.json` | Generated directories that hold tracked files |
+| `node` | `.node-version` or `.nvmrc`, only with a `package.json` | No pinned version, a pin that `basaltw node` does not support or that breaks `engines` |
+
+- `status` is `configured`, `absent`, `invalid` or `not checked out`. The last
+  means that Git tracks the file and this checkout lacks it, as in a sparse worktree.
+- `git` is `tracked`, `untracked` or `ignored`.
+- `add_when` says when an absent file is worth adding. `next_argv` is a literal
+  command for the next step. `detected_kind` is the kind that `manifest init` would infer.
+- `unlisted_output` names ignored top-level directories that the cleanup policy
+  does not cover, without common dependency and cache directories.
+
+CI steps, component hooks, recipes, T3 actions and cleanup scripts are checked
+for package scripts and source files that do not exist. The check skips what it
+cannot resolve by reading, such as shell expansion, another workspace package
+or a command after `cd`. A missing file that Git ignores counts as build output.
+
+### Prepare and check a manifest
+
 `manifest init` proposes a version 1 `basaltwater.json` from project metadata
 without executing project scripts. `--dry-run` previews the proposal; normal
 initialization writes it only when no manifest exists. Existing manifests are

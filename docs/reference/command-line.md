@@ -98,6 +98,7 @@ basaltw bootstrap [options]
 basaltw self-setup [options]
 basaltw local [subcommand]
 basaltw notify list|status|test|trust|add|replace|remove|enable|disable|filter|flush
+basaltw manifest survey [REPOSITORY] [--json]
 basaltw manifest init [REPOSITORY] [--kind KIND] [--dry-run] [--json]
 basaltw manifest init-publishing [REPOSITORY] [--itch GAME [--testing-itch GAME] --channel CHANNEL=ARCHIVE ...] [--steam-app APPID --depot DEPOT=ARCHIVE ... [--testing-branch BRANCH] [--version-branch PATTERN [--stable-line LINE]]] [--unwrap] [--dry-run] [--json]
 basaltw manifest validate [REPOSITORY] [--json]

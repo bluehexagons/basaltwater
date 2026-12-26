@@ -19,7 +19,7 @@ Blank cells mean the profile omits the skill.
 | [code-review](../../common/agent_skills/basaltwater-code-review/SKILL.md) | Review a diff, verify findings or recheck fixes | ✓ | ✓ | ✓ | ✓ |
 | [catch-up](../../common/agent_skills/basaltwater-catch-up/SKILL.md) | Resume stale work, check a handoff or retire a task | ✓ | ✓ | ✓ | ✓ |
 | [docs](../../common/agent_skills/basaltwater-docs/SKILL.md) | Browse installed guides and search for tasks or exact flags | ✓ | ✓ | ✓ | ✓ |
-| [project-adoption](../../common/agent_skills/basaltwater-project-adoption/SKILL.md) | Connect project builds, CI and publishing | ✓ | ✓ | ✓ |  |
+| [project-adoption](../../common/agent_skills/basaltwater-project-adoption/SKILL.md) | Set up or audit a project's instructions, builds, CI, T3 actions, publishing and cleanup | ✓ | ✓ | ✓ |  |
 | [agent-workspace](../../common/agent_skills/basaltwater-agent-workspace/SKILL.md) | Debian worktrees and project memory | ✓ |  |  |  |
 | [agent-operations](../../common/agent_skills/basaltwater-agent-operations/SKILL.md) | Readiness, updates, maintenance holds, credentials and privilege | ✓ |  |  |  |
 | [agent-tasks](../../common/agent_skills/basaltwater-agent-tasks/SKILL.md) | Independent jobs, goals and receipts | ✓ |  |  |  |

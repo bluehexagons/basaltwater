@@ -67,6 +67,9 @@ setup result in a disposable T3 worktree.
 
 ## Initialize a manifest
 
+[Survey the project](../reference/cli-project-workflows.md#survey-a-project) first
+to see which files exist and which kind this command would infer.
+
 `manifest init [REPOSITORY]` inspects project files without executing scripts,
 installing dependencies, or contacting a deployment target. It writes a
 version 1 `basaltwater.json` only when no manifest exists. Existing manifests

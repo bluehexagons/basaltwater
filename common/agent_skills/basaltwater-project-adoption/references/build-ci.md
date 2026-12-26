@@ -1,0 +1,54 @@
+# Build and CI
+
+`basaltwater.json` declares CI steps, deployable components or both. For CI
+alone, leave `components` empty.
+
+```json
+{
+  "version": 1,
+  "components": [],
+  "ci": {
+    "install": [{"argv": ["npm", "ci"]}],
+    "build": [{"argv": ["npm", "run", "build"]}],
+    "test": [{"argv": ["npm", "run", "check:ci"]}]
+  }
+}
+```
+
+## Rehearse a build
+
+1. Preview with `basaltw manifest init --dry-run --json`. In a mixed
+   repository try `--kind make` when Make owns the build. For Godot with one
+   Web preset use `--kind godot-web` and check that the engine and Web
+   templates match. If the project's layout is unusual, write
+   the file from the [manifest guide](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/project-manifests.md#repository-owned-ci-workflows).
+2. Review the proposal against the actual build.
+   - An aggregate check must build and test everything intended, once.
+   - Steps need install commands and lockfiles, literal `argv`, and no secrets.
+     Use `directory` and `env` for locations and settings.
+   - Component `output` paths must match the build. Never serve the repository
+     root, credentials, caches or source by accident.
+   - A component needs its own `build` hooks, even when CI runs the same commands.
+   - Remove the site component if the project has no deployment.
+   - If a service declares `public_udp`, pass the port as `{{udp_PORT}}` so
+     [several deployments can share a host](https://github.com/bluehexagons/basaltwater/blob/main/docs/services/deployments.md#several-deployments-of-one-server).
+3. Save with `basaltw manifest init` and the same `--kind`. It never replaces
+   an existing file. Then check it and preview the steps.
+
+   ```bash
+   basaltw manifest check --json
+   basaltw manifest ci --dry-run --json
+   ```
+
+4. In a trusted checkout run `basaltw manifest ci --json`. It uses your
+   environment and sends logs to stderr. `step_results` gives each step's
+   status, time and exit code. `--stage test` repeats the tests alone.
+
+## Before the first remote build
+
+Local success says nothing about the worker. Compare the runtimes and tools
+the steps need with what it supplies, especially Make, game engines, SDKs
+and export templates. For pushes, check [signed webhook enrollment](https://github.com/bluehexagons/basaltwater/blob/main/docs/services/webhook-builds.md),
+the repository and branch allowlists, and the exact committed revision. Keep
+enrollment and secrets out of the repository. After an authorized deployment,
+open the intended route and check a changed page.

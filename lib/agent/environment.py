@@ -543,7 +543,7 @@ def inspect_environment(repository: str, *, project_runtime: bool = False,
             "legacy_browser_artifacts": os.path.join(home, ".local/state/basaltwater/playwright-mcp"),
             "artifact_directories": [
                 {"path": path, "ignored": agent_workspace._git(
-                    root, ["check-ignore", "-q", "--", path + "/"], check=False,
+                    root, ["check-ignore", "-q", "--", path + agent_workspace.IGNORE_PROBE], check=False,
                 ).returncode == 0}
                 for path in project["artifact_directories"]
             ],

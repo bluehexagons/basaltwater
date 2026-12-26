@@ -3,11 +3,14 @@
 Inspect the checkout without changing host setup.
 
 ```bash
+basaltw manifest survey
 basaltw manifest init --dry-run
 basaltw manifest validate --json
 basaltw manifest ci --dry-run
 ```
 
+The [survey](../reference/cli-project-workflows.md#survey-a-project) lists the
+project's Basaltwater files, their problems and the next command for each.
 For a new [manifest](project-manifests.md#initialize-a-manifest) review the
 preview before `basaltw manifest init`. Validate the file and inspect project
 commands before `basaltw manifest check` or [local CI](project-manifests.md#repository-owned-ci-workflows).

@@ -83,6 +83,50 @@ def _ci(root: Path, manifest: Manifest | None, args: argparse.Namespace) -> dict
     return success(status="passed", completed_steps=len(steps), step_results=results)
 
 
+def review_build(root: Path, manifest: Manifest) -> tuple[dict, list[str]]:
+    """Describe declared CI and components with the problems found in them, without running code."""
+    problems = []
+    stages = {}
+    programs = set()
+    components = []
+    runtimes = None
+    for name, _, step in _steps(root, manifest, None):
+        stages[name] = stages.get(name, 0) + 1
+        if "/" not in step.argv[0] and "PATH" not in step.env:
+            programs.add(step.argv[0])
+        if not (root / step.directory).is_dir():
+            problems.append(f"ci.{name} needs {step.directory}. Ensure an earlier step creates it.")
+    if stages:
+        parse_build_components(manifest_components(manifest, workflow=True))
+        missing = [program for program in sorted(programs) if shutil.which(program) is None]
+        if missing:
+            problems.append("Missing from the current PATH before installation: " + ", ".join(missing))
+        if "test" not in stages:
+            problems.append("No ci.test steps. Check that your build includes the intended tests.")
+    for component in manifest.components:
+        row = {"name": component.name, "type": component.type, "hooks": len(component.build)}
+        if component.public_udp:
+            row["public_udp"] = [listener.port for listener in component.public_udp]
+        components.append(row)
+    try:
+        resolve_public_udp(manifest, False)
+    except ValueError as exc:
+        problems.append(f"Only one deployment of this project can run per host. {exc}.")
+    if manifest.components or stages:
+        try:
+            runtimes = required_tools(manifest, source_path=str(root))
+            exports = parse_build_components(manifest_components(manifest)) if manifest.components else []
+        except ValueError as exc:
+            problems.append(f"Review remote build requirements and prebuilt artifact selection. {exc}")
+        else:
+            for item, export in zip(components, exports):
+                item["artifacts"] = export["artifacts"]
+                if "." in export["artifacts"]:
+                    problems.append(f"{item['name']} exports the repository root. Review every file for public access.")
+    return {"ci_stages": stages, "ci_programs": sorted(programs), "components": components,
+            "build_runtimes": runtimes}, problems
+
+
 def _check(root: Path, manifest: Manifest | None, args: argparse.Namespace) -> dict:
     from lib.manifest_publishing import check_publishing
 
@@ -92,53 +136,18 @@ def _check(root: Path, manifest: Manifest | None, args: argparse.Namespace) -> d
                                 checksums=args.checksums, testing_only=args.testing_only)
     if not manifest and not mappings:
         raise ValueError("No basaltwater.json or .basaltwater/publishing.json found. Try basaltw manifest init --dry-run.")
-    stages = {}
-    programs = set()
-    components = []
-    runtimes = None
+    build = {"ci_stages": {}, "ci_programs": [], "components": [], "build_runtimes": None}
     if manifest:
-        for name, _, step in _steps(root, manifest, None):
-            stages[name] = stages.get(name, 0) + 1
-            if "/" not in step.argv[0] and "PATH" not in step.env:
-                programs.add(step.argv[0])
-            if not (root / step.directory).is_dir():
-                guidance.append(f"ci.{name} needs {step.directory}. Ensure an earlier step creates it.")
-        if stages:
-            parse_build_components(manifest_components(manifest, workflow=True))
-            missing = [program for program in sorted(programs) if shutil.which(program) is None]
-            if missing:
-                guidance.append("Missing from the current PATH before installation: " + ", ".join(missing))
-            if "godot" in programs:
-                guidance.append("Confirm the worker has Godot and matching export templates.")
-            if "test" not in stages:
-                guidance.append("No ci.test steps. Check that your build includes the intended tests.")
-            guidance.append("Review basaltw manifest ci --dry-run before running local CI in a trusted checkout.")
-        else:
-            guidance.append("No explicit ci steps. Local CI does not execute deployment hooks.")
-        for component in manifest.components:
-            row = {"name": component.name, "type": component.type, "hooks": len(component.build)}
-            if component.public_udp:
-                row["public_udp"] = [listener.port for listener in component.public_udp]
-            components.append(row)
-        try:
-            resolve_public_udp(manifest, False)
-        except ValueError as exc:
-            guidance.append(f"Only one deployment of this project can run per host. {exc}.")
-        if manifest.components or stages:
-            try:
-                runtimes = required_tools(manifest, source_path=str(root))
-                exports = parse_build_components(manifest_components(manifest)) if manifest.components else []
-            except ValueError as exc:
-                guidance.append(f"Review remote build requirements and prebuilt artifact selection. {exc}")
-            else:
-                for item, export in zip(components, exports):
-                    item["artifacts"] = export["artifacts"]
-                    if "." in export["artifacts"]:
-                        guidance.append(f"{item['name']} exports the repository root. Review every file for public access.")
+        build, problems = review_build(root, manifest)
+        guidance.extend(problems)
+        if "godot" in build["ci_programs"]:
+            guidance.append("Confirm the worker has Godot and matching export templates.")
+        guidance.append("Review basaltw manifest ci --dry-run before running local CI in a trusted checkout."
+                        if build["ci_stages"] else
+                        "No explicit ci steps. Local CI does not execute deployment hooks.")
         if manifest.publishing and not mappings:
             guidance.append("Publishing languages describe communications. Add .basaltwater/publishing.json for GitHub archive mappings.")
-    details = dict(manifest=manifest is not None, ci_stages=stages, ci_programs=sorted(programs),
-                   components=components, build_runtimes=runtimes,
+    details = dict(manifest=manifest is not None, **build,
                    release_assets=mappings, testing_only=args.testing_only, guidance=guidance)
     if issues:
         return failure("invalid_input", "\n".join(issues), stage="check", effect="none", **details)

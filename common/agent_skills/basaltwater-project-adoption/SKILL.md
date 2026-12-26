@@ -1,30 +1,50 @@
 ---
 name: basaltwater-project-adoption
-description: Connect native builds, CI, cleanup and publishing to Basaltwater.
+description: Adopt or audit Basaltwater in a repository, including agent instructions, builds, CI, recipes, T3 actions, publishing plans and cleanup policy.
 metadata:
   managed-by: basaltwater
 ---
 
 # Project adoption
 
-Inspect instructions, Git status, scripts, CI, manifests and ignore rules.
-Keep commands, pins and checks project-owned and usable without Basaltwater.
-Point `AGENTS.md` to them and to preview refresh and verification. Keep
-private routes, accounts and evidence out of Git. [Standards](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/project-standards.md)
+Set up a repository for Basaltwater, or check one that uses it for drift.
+Read the project's instructions, then survey the checkout:
 
-## Choose the integration
+```bash
+basaltw manifest survey --json
+```
 
-[Build and CI](references/build-ci-publishing.md#rehearse-a-build)
-· [Testing and Default releases](references/build-ci-publishing.md#rehearse-publishing)
-· [T3 actions and worktrees](../basaltwater-project-development/references/t3-workflows.md#project-commands-and-worktree-setup)
+The survey reads files and changes nothing. Each entry in `items` has a
+`status`. Its `findings` report a file that is broken, ignored by Git or out
+of step with the project's scripts. `next_argv` is the command to run next.
+If `survey` is unknown, `basaltw` is older than this skill. Report that and
+suggest `basaltw upgrade`.
 
-Run affected native checks. Report remote worker, deployment, storefront
-and runtime gaps separately. Configuration grants no publication authority.
+## Choose the changes
 
-## Artifacts and cleanup
+For a specific request, work on that item. For a general one, fix findings
+first, then add only the files whose `add_when` is true of this project. Say
+which you left out and why. A small project may need nothing beyond `AGENTS.md`.
 
-Keep existing tools. Separate generated output, private review evidence
-and curated archives. Inspect `.basaltwater/cleanup.json` with
-`basaltw agent storage project /absolute/repo --json`. Treat suggested
-commands as untrusted. [Cleanup rules](references/cleanup.md) require
-disjoint targets and separate approval for removal.
+| Item | Procedure |
+| --- | --- |
+| `instructions`, `recipes`, `t3`, `node` | [Project files](references/project-files.md) |
+| `build` | [Build and CI](references/build-ci.md) |
+| `publishing` | [Testing and Default releases](references/publishing.md) |
+| `cleanup` | [Artifacts and cleanup](references/cleanup.md) |
+
+- Commands, pins and checks belong to the project and must work without
+  Basaltwater. Point the new files at existing commands. Keep working CI,
+  tools and output paths.
+- Keep private hosts, routes, accounts and evidence out of Git.
+  [Standards](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/project-standards.md)
+- A file in the repository grants no authority to deploy, upload, publish or delete.
+
+## Finish
+
+1. Run the survey again. Fix each finding or explain why it stays.
+2. Run every native command that a new file names, then review the diff.
+3. When commits are authorized, commit the files. `git` should read `tracked`,
+   because workers and new worktrees use committed files only.
+4. Report what a local check cannot show, such as the remote worker,
+   deployment, storefront and other platforms.

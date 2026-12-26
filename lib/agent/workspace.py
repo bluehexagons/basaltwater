@@ -28,6 +28,11 @@ _DEFAULT_WORKTREE_RELATIVE = os.path.join(
 )
 
 
+# Ask Git about a name inside an output directory. A pattern such as /artifacts/*
+# ignores the contents and leaves the directory itself visible.
+IGNORE_PROBE = "/basaltwater-ignore-probe"
+
+
 class WorkspaceIssue(ValueError):
     """An actionable workspace refusal with a stable automation code."""
 

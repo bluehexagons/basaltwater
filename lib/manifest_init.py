@@ -337,6 +337,7 @@ def add_project_manifest_subparser(subparsers: argparse._SubParsersAction) -> No
     parser = subparsers.add_parser("manifest", help="Prepare a project, run local CI and check publishing mappings")
     commands = parser.add_subparsers(dest="manifest_command", required=True)
     for name, help_text in (
+        ("survey", "Report the project's Basaltwater files, problems and next commands"),
         ("init", "Infer a manifest without executing project code"),
         ("init-publishing", "Create a Steam or itch.io publishing plan offline"),
         ("validate", "Validate basaltwater.json"),
@@ -382,6 +383,9 @@ def run_project_manifest_command(args: argparse.Namespace) -> int:
     if args.manifest_command in ("ci", "check"):
         from lib.manifest_workflows import run_workflow_command
         return run_workflow_command(args)
+    if args.manifest_command == "survey":
+        from lib.manifest_survey import run_survey_command
+        return run_survey_command(args)
     try:
         if args.manifest_command == "init":
             result = initialize_manifest(args.repository, kind=args.kind, dry_run=args.dry_run)

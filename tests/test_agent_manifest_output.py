@@ -83,7 +83,8 @@ class ManifestOutputTests(unittest.TestCase):
                 self.assertEqual((browser.called, development.called, skills.called,
                                   load_project.called, worktree.called), expected)
                 if worktree.called:
-                    git.assert_called_once_with(root, ["check-ignore", "-q", "--", ".artifacts/"], check=False)
+                    git.assert_called_once_with(
+                        root, ["check-ignore", "-q", "--", ".artifacts/basaltwater-ignore-probe"], check=False)
                     self.assertEqual(result["workspace"]["artifact_directories"],
                                      [{"path": ".artifacts", "ignored": True}])
                 else:

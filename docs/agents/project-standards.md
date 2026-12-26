@@ -122,8 +122,15 @@ unless the project requires it for every change. Preserve existing useful CI.
 
 ## Adopt only what helps
 
-Use the [project adoption skill](../../common/agent_skills/basaltwater-project-adoption/SKILL.md)
-to discover existing conventions and close concrete gaps. The
+Start with a read-only report. Run it again after changing scripts, CI or
+output paths to find files that no longer match the project.
+
+```bash
+basaltw manifest survey
+```
+
+The [project adoption skill](../../common/agent_skills/basaltwater-project-adoption/SKILL.md)
+covers each file it lists, with examples. The
 [project development skill](../../common/agent_skills/basaltwater-project-development/SKILL.md)
 covers scoped changes, checks and waiting for jobs. Projects do not need every
 manifest, standard directory or optional service.
