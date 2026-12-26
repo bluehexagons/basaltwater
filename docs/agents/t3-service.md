@@ -385,5 +385,9 @@ then disables and removes the old unit and clears its retained failed state.
 A failed legacy stop aborts before updating or activating the replacement.
 The old service is restarted if a later migration step fails.
 
+Setup then removes the unused npm runtime in `~/.local/share/basaltwater/t3code`,
+which can take about 600 MB. It keeps the folder if a process still runs from it
+or if it holds anything setup did not put there.
+
 Retired AppImage files remain user-owned. Check their provenance and current
 use before any separately authorized removal.

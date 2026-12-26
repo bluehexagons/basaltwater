@@ -41,7 +41,7 @@ _ROOTS = (
     ("go/pkg/mod", "go-modules", "Module downloads can include active Go toolchains. Check go env GOMODCACHE/GOTOOLCHAIN and project/offline dependencies; build-cache cleanup does not authorize go clean -modcache."),
     (".local/share/containers/storage", "container-storage", "Preview agent storage clean-podman for old unused testing images (including tagged images) and abandoned Buildah builders. Reuse compatible images; preserve active work, ordinary containers and volumes; never remove overlay storage directly."),
     (".local/share/godot/export_templates", "godot-templates", "Preserve versions required by project toolchain locks and exports; these are installed templates, not redundant download archives."),
-    (".local/share/basaltwater/t3code", "t3-launcher", "Managed T3 launcher dependencies; preserve active process/service references and use managed updates rather than deleting node_modules."),
+    (".local/share/basaltwater/t3code", "t3-launcher", "Unused npm copy of T3 from before T3 managed its own runtime. T3 setup removes it unless a process still runs from it or its files were changed."),
     (".local/share/basaltwater/evidence", "development-evidence", "Review and curate project evidence with provenance before selecting removals; preserve milestone captures and verification records."),
     (".local/state/basaltwater/development-artifacts", "development-artifacts", "Retained command logs and screenshot derivatives; review completed bundles and preserve active handoffs before removal."),
     (".local/state/basaltwater/desktop-artifacts", "desktop-artifacts", "Review completed bundles and preserve observations, receipts and media referenced by run ledgers or reports."),

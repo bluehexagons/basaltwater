@@ -39,6 +39,7 @@ from lib.auth_failure_bans import (
     configure_nginx_auth_failure_ban,
     remove_nginx_auth_failure_ban,
 )
+from lib.cleanup_paths import process_uses_path, remove_checked_path
 from lib.command_results import command_error
 from lib.config import SetupConfig
 from lib.local_http import open_loopback
@@ -119,6 +120,9 @@ DEVICE_PAIRING_AUTH_FAILURE_LOG = (
 )
 _UFW_NUMBERED_RULE_RE = re.compile(r"^\[\s*(\d+)\]\s+(.*)$")
 _T3_RUNTIME_RELATIVE_PATH = (".t3", "runtime")
+# Setup installed T3 from npm here until T3 began managing its own runtime.
+_LEGACY_T3_NPM_RUNTIME = (".local", "share", "basaltwater", "t3code")
+_LEGACY_T3_NPM_FILES = {"node_modules", "package.json", "package-lock.json"}
 _T3_GH_CONFIG_EXPORT = 'export GH_CONFIG_DIR="$HOME/.config/gh"'
 _T3_NATIVE_PACKAGES = ("node-pty", "msgpackr-extract")
 _T3_NPX_INNER_ENV = (
@@ -802,6 +806,41 @@ def _remove_legacy_shell_path(home: str, uid: int, gid: int) -> bool:
     return True
 
 
+def _remove_legacy_npm_runtime(home: str, uid: int) -> bool:
+    """Retire setup's old npm copy of T3 once nothing runs from it."""
+
+    path = os.path.join(home, *_LEGACY_T3_NPM_RUNTIME)
+    try:
+        info = os.lstat(path)
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != uid:
+            return False
+        with directory_fd(path) as descriptor:
+            names = set(os.listdir(descriptor))
+            manifest = read_json_file("package.json", dir_fd=descriptor, max_bytes=65536)
+        dependencies = manifest.get("dependencies") if isinstance(manifest, dict) else None
+        # Anything the user added or changed makes the directory theirs to keep.
+        if (
+            not names <= _LEGACY_T3_NPM_FILES
+            or not isinstance(dependencies, dict)
+            or set(manifest) != {"name", "private", "dependencies"}
+            or manifest["name"] != "infra-tools-t3code-runtime"
+            or set(dependencies) != {"t3"}
+        ):
+            return False
+        removed = remove_checked_path(
+            path, info, uid=uid, in_use=lambda: process_uses_path(path, uid=uid),
+        )
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError) as exc:
+        # The current service does not depend on this cleanup.
+        print(f"  Warning: could not remove the unused T3 Code npm runtime: {exc}")
+        return False
+    if removed:
+        print("  ✓ Removed the unused T3 Code npm runtime from an earlier setup")
+    return removed
+
+
 def _node_bin_directory(username: str, home: str) -> str:
     result = _run_as_login_user(
         username,
@@ -1481,6 +1520,7 @@ def _install_locked_t3_service(
         with open(legacy_wrapper, encoding="utf-8") as file_obj:
             if ".local/share/basaltwater/t3code" in file_obj.read():
                 os.remove(legacy_wrapper)
+    _remove_legacy_npm_runtime(home, uid)
 
     if update_failed and native_repaired:
         status = "retained and repaired after updater failure"

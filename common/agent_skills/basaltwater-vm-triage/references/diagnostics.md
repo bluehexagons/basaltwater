@@ -17,6 +17,12 @@ Check memory, swap, agent storage, timers and pending reboot warnings independen
   a historical peak with unknown time and capacity. T3 totals include builds
   and child agents. Inspect `t3_service.memory_accounting` for anonymous memory,
   cache, limits and cumulative OOM events.
+- T3 agents share a memory limit, so builds can stall while the VM has free
+  RAM. The reported events cover one agent only. For all of them read
+  `memory.events` and `memory.pressure` in
+  `/sys/fs/cgroup$(systemctl --user show app-t3code-agents.slice -p ControlGroup --value)`.
+  A rising `high` count with `full` pressure means agents are waiting. Run fewer
+  builds at once or clear your own files from a memory-backed `/tmp`.
 - Compare snapshots within one known service invocation, `counter_epoch` and
   scope (local or hierarchical). Keep missing counters unknown. Neither exit
   137 nor one `oom_kill` attributes a victim or proves a leak. Correlate logs

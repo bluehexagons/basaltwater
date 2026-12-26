@@ -64,10 +64,16 @@ already requires **2.5.1** or later in the stable 2.x channel.
 [OpenCode security advisory](https://github.com/anomalyco/opencode/security/advisories/GHSA-6rrh-crf8-pfvx)
 
 T3 owns its agent cgroup/resource priorities and supported keep-awake behavior.
+On Linux all agents and their builds share one memory limit. T3 sets it from the
+VM's RAM at each start and reports it in `boot-service.log` as `Agent scopes are
+on`. With swap, agents slow down at the larger of half the RAM or RAM minus 6 GB,
+and are killed at the larger of three quarters or RAM minus 4 GB. Files that
+agents leave in a memory-backed `/tmp` count toward it. See how to
+[check for throttling](../../common/agent_skills/basaltwater-vm-triage/references/diagnostics.md#pressure-and-exits).
 For deliberate Debian memory protection, use upstream `t3 service protect`
 only within an authorized host-tuning operation; it may require sudo and a
 service restart. It targets the upstream service, not CachyOS's separate web
-unit or desktop. See [upstream service protection](https://github.com/pingdotgg/t3code/blob/v0.1.10/docs/user/background-service.md#keep-the-server-responsive-when-agents-use-all-memory).
+unit or desktop. See [upstream service protection](https://github.com/pingdotgg/t3code/blob/v0.1.18/docs/user/background-service.md#keep-the-server-responsive-under-memory-pressure-linux).
 
 Native Windows 0.1.10 adds an upstream background service. Basaltwater continues
 to manage the packaged desktop; read the [platform boundary](../../common/agent_skills/basaltwater-project-development/references/t3-platforms.md#windows-background-service)

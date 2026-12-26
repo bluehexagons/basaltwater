@@ -23,6 +23,7 @@ from common.t3code_steps import (
     _install_t3_npm_shim,
     _install_t3_service,
     _rebuild_t3_native_runtime,
+    _remove_legacy_npm_runtime,
     _remove_t3_https,
     _restart_t3_service,
     _temporary_t3_loginctl_shim,
@@ -945,8 +946,60 @@ class T3CodeWebTest(unittest.TestCase):
             self._write_upstream_runtime(home, "1.2.3-01")
             self.assertIsNone(_active_t3_binary(home))
 
+    def _legacy_npm_runtime(self, home: str, **changes: object) -> Path:
+        path = Path(home) / ".local/share/basaltwater/t3code"
+        (path / "node_modules/t3/dist").mkdir(parents=True)
+        (path / "node_modules/t3/dist/bin.mjs").write_text("// fixture")
+        (path / "package-lock.json").write_text("{}")
+        (path / "package.json").write_text(json.dumps({
+            "name": "infra-tools-t3code-runtime", "private": True, "dependencies": {"t3": "^0.0.33"}, **changes,
+        }))
+        return path
+
+    def test_unused_legacy_npm_runtime_is_removed_without_touching_neighbours(self) -> None:
+        with tempfile.TemporaryDirectory() as home:
+            self.assertFalse(_remove_legacy_npm_runtime(home, os.getuid()))
+            path = self._legacy_npm_runtime(home)
+            outside = Path(home) / "outside"
+            outside.mkdir()
+            (outside / "keep").write_text("user data")
+            (path / "node_modules/linked").symlink_to(outside)
+            sibling = path.parent / "t3-npm"
+            sibling.mkdir()
+            self.assertTrue(_remove_legacy_npm_runtime(home, os.getuid()))
+            self.assertEqual(list(path.parent.iterdir()), [sibling])
+            self.assertEqual((outside / "keep").read_text(), "user data")
+
+    def test_legacy_npm_runtime_is_kept_when_in_use_or_changed(self) -> None:
+        uid = os.getuid()
+        for reason in ("in use", "user file", "other package", "extra dependency", "extra field", "invalid", "no manifest", "other owner"):
+            with self.subTest(reason=reason), tempfile.TemporaryDirectory() as home:
+                changes = {
+                    "other package": {"name": "my-t3-tools"},
+                    "extra dependency": {"dependencies": {"t3": "^0.0.33", "left-pad": "1"}},
+                    "extra field": {"scripts": {"start": "t3"}},
+                }.get(reason, {})
+                path = self._legacy_npm_runtime(home, **changes)
+                if reason == "user file":
+                    (path / "notes.md").write_text("mine")
+                elif reason == "invalid":
+                    (path / "package.json").write_text("{")
+                elif reason == "no manifest":
+                    (path / "package.json").unlink()
+                with patch("common.t3code_steps.process_uses_path", return_value=reason == "in use"):
+                    self.assertFalse(_remove_legacy_npm_runtime(home, uid + 1 if reason == "other owner" else uid))
+                self.assertTrue((path / "node_modules/t3/dist/bin.mjs").is_file())
+        with tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory() as other:
+            target = self._legacy_npm_runtime(other)
+            link = Path(home) / ".local/share/basaltwater/t3code"
+            link.parent.mkdir(parents=True)
+            link.symlink_to(target)
+            self.assertFalse(_remove_legacy_npm_runtime(home, uid))
+            self.assertTrue((target / "package.json").is_file())
+
     def test_service_upgrade_uses_latest_native_runtime_without_second_restart(self) -> None:
         with tempfile.TemporaryDirectory() as home:
+            legacy_runtime = self._legacy_npm_runtime(home)
             workspace = os.path.join(home, "repos")
             os.makedirs(workspace)
             node_bin = self._write_node_tools(home)
@@ -994,6 +1047,7 @@ class T3CodeWebTest(unittest.TestCase):
                 )
 
             self.assertEqual(binary, _active_t3_binary(home))
+            self.assertFalse(legacy_runtime.exists())
             actions = [call.args[2] for call in systemctl.call_args_list]
             self.assertIn("start", actions)
             self.assertNotIn("restart", actions)
