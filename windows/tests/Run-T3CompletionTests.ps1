@@ -14,9 +14,13 @@ $temporary = Join-Path ([IO.Path]::GetTempPath()) ('basaltwater-t3-completion-' 
 $savedLocal = $env:LOCALAPPDATA
 $savedPath = $env:PATH
 $savedSystemRoot = $env:SystemRoot
+$savedT3Home = $env:T3CODE_HOME
 New-Item -ItemType Directory -Path $temporary | Out-Null
 try {
     $env:LOCALAPPDATA = $temporary
+    $env:T3CODE_HOME = Join-Path $temporary 't3'
+    $clientSettings = Join-Path $env:T3CODE_HOME 'userdata\client-settings.json'
+    New-Item -ItemType Directory -Path (Split-Path -Parent $clientSettings) | Out-Null
     if (-not $env:SystemRoot) { $env:SystemRoot = $temporary }
     & {
         # Run a disposable console-subsystem app through the real launcher.
@@ -198,6 +202,18 @@ public static class T3GuiLaunchFixture {
         $root.Created = '1'
         Assert-Throws { Close-NativeT3Window $root } 'identity changed'
         Assert-True ($script:WindowCalls -eq 3) 'PID reuse reached the window-close operation'
+        $root.Created = $created.ToUniversalTime().Ticks.ToString()
+        foreach ($text in @('{"settings":{"keepRunningInTray":true}}', '{"keepRunningInTray":true}')) {
+            Set-Content -LiteralPath $clientSettings -Value $text -Encoding UTF8
+            Assert-Throws { Close-NativeT3Window $root } 'keeps running in the tray'
+        }
+        Assert-True ($script:WindowCalls -eq 3) 'Tray mode hid the window instead of leaving the app alone'
+        foreach ($text in @('{"settings":{"keepRunningInTray":false}}', '{"settings":{}}', '{', '')) {
+            Set-Content -LiteralPath $clientSettings -Value $text -Encoding UTF8
+            Close-NativeT3Window $root
+        }
+        Assert-True ($script:WindowCalls -eq 7) 'Disabled or unreadable tray settings stopped a graceful close'
+        Remove-Item -LiteralPath $clientSettings
     }
     & {
         # No task or process is launched: exercise request encoding and principal.
@@ -251,7 +267,16 @@ public static class T3GuiLaunchFixture {
             $checkedSource = if ($scenario -eq 'source') { $temporary } else { $source }
             Assert-True ((Get-NativeT3LoginHealth $checkedSource).State -eq 'failed') "Broken login task reported healthy: $scenario"
         }
+        $script:Started = ''
+        Set-Content -LiteralPath $clientSettings -Value '{"settings":{"keepRunningInTray":true}}' -Encoding UTF8
+        & {
+            function Get-NativeT3Roots($Desktop, $OwnerSid) { return [pscustomobject]@{ Id = 10; Session = 2; Created = '100' } }
+            Queue-NativeT3Completion $source 3>$null
+        }
+        Assert-True ($script:Started -eq '') 'Setup queued a restart that tray mode cannot finish'
+        # A stopped app still starts, whatever the setting says.
         Queue-NativeT3Completion $source
+        Remove-Item -LiteralPath $clientSettings
         Assert-True ($script:Registered.Action.Argument -match '-WindowStyle Hidden') 'Setup completion helper shows a PowerShell window'
         Assert-True ($script:Started -eq $script:Registered.Name -and $script:Registered.Principal.LogonType -eq 'Interactive' -and
             $script:Registered.Principal.RunLevel -eq 'Limited') 'Completion is not an independent limited interactive task'
@@ -332,5 +357,6 @@ public static class T3GuiLaunchFixture {
     $env:LOCALAPPDATA = $savedLocal
     $env:PATH = $savedPath
     $env:SystemRoot = $savedSystemRoot
+    $env:T3CODE_HOME = $savedT3Home
     Remove-Item -LiteralPath $temporary -Recurse -Force
 }

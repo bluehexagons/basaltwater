@@ -72,12 +72,27 @@ function Get-NativeT3Roots([string]$Desktop, [string]$OwnerSid) {
     }
 }
 
+function Test-NativeT3KeepsRunningInTray {
+    # From T3 0.1.18 this owner choice hides a closed window instead of quitting.
+    $t3Home = if ($env:T3CODE_HOME) { $env:T3CODE_HOME } else { Join-Path $env:USERPROFILE '.t3' }
+    try {
+        $path = Join-Path $t3Home 'userdata\client-settings.json'
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $false }
+        $settings = Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json
+        # Older files keep the settings at the top level.
+        if ($settings.PSObject.Properties['settings']) { $settings = $settings.settings }
+        $choice = $settings.PSObject.Properties['keepRunningInTray']
+        return ($null -ne $choice -and $choice.Value -eq $true)
+    } catch { return $false }
+}
+
 function Close-NativeT3Window($Root) {
     $process = Get-Process -Id $Root.Id -ErrorAction Stop
     # CIM timestamps have microsecond precision; tolerate only that rounding.
     if ([Math]::Abs($process.StartTime.ToUniversalTime().Ticks - [long]$Root.Created) -gt 10) {
         throw 'T3 process identity changed'
     }
+    if (Test-NativeT3KeepsRunningInTray) { throw 'T3 keeps running in the tray when its window closes' }
     if (-not $process.CloseMainWindow()) { throw 'T3 has no available graceful close window' }
     if (-not $process.WaitForExit(60000)) { throw 'T3 did not close within one minute' }
 }
@@ -251,6 +266,10 @@ function Queue-NativeT3Completion([string]$Source) {
     if (-not $desktop) { throw 'Selected T3 desktop is not installed' }
     $owner = Get-NativeCompletionOwner
     $roots = @(Get-NativeT3Roots $desktop $owner.User.Value)
+    if ($roots.Count -and (Test-NativeT3KeepsRunningInTray)) {
+        Write-Warning 'T3 Code is set to keep running in the tray, so setup cannot restart it. Choose Quit from its tray icon, then reopen it to load the updated PATH and skills.'
+        return
+    }
     $directory = Join-Path $env:LOCALAPPDATA 'Basaltwater\t3-completion'
     Assert-NativeSkillPath $directory
     New-Item -ItemType Directory -Path $directory -Force | Out-Null

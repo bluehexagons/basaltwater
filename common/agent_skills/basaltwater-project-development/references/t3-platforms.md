@@ -22,6 +22,29 @@ rather than the desktop command. Keep policy output in private evidence.
 
 Contract: [bundled command](https://github.com/pingdotgg/t3code/blob/v0.1.17/docs/user/install.md#the-t3-command).
 
+## Desktop app network and tray
+
+From 0.1.18 the desktop app listens on the machine's private LAN and Tailscale
+addresses while T3 Connect is on, over plain HTTP, so signed-in devices can
+connect directly.
+
+- **Windows** asks whether to allow T3 Code through the firewall. Allow it on
+  private networks only. Decline to keep every connection in T3 Connect.
+- **CachyOS** uses the workstation firewall. Only sources selected at setup can
+  reach the port.
+
+Closing the last window stops the local server and its agents. The owner can
+turn on **Settings → Labs → Keep running in tray** to keep them running until
+**Quit**. Linux needs a desktop with a system tray. CachyOS refresh still
+restarts the app. Windows refresh cannot, and asks you to choose **Quit** from
+the tray icon and reopen T3 Code.
+
+If a service already uses the same T3 home, the app offers **Turn off and open**.
+That turns off the app's own local environment and leaves the service running.
+
+Contract: [desktop access](https://github.com/pingdotgg/t3code/blob/v0.1.18/docs/user/remote-access.md),
+[one server per home](https://github.com/pingdotgg/t3code/blob/v0.1.18/docs/user/background-service.md#use-the-desktop-app-on-the-same-computer).
+
 ## Windows background service
 
 Upstream 0.1.10 supports a per-user Windows service through Task Scheduler,

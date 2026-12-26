@@ -144,6 +144,10 @@ authenticated provider turn and native terminal in the local Windows
 connection. See the [platform reference](../../common/agent_skills/basaltwater-project-development/references/t3-platforms.md#windows-background-service)
 for upstream background service ownership.
 
+Windows can ask to allow T3 Code through the firewall once T3 Connect is on.
+Read [what that opens](../../common/agent_skills/basaltwater-project-development/references/t3-platforms.md#desktop-app-network-and-tray)
+before you answer, and how to keep agents running after the window closes.
+
 The desktop supplies a `t3` command for managed-policy diagnostics. Check
 `Get-Command t3` and `t3 --version` in a new terminal before running
 `t3 policy show`. If the command is unavailable, use
@@ -162,7 +166,9 @@ its Windows login session and never forcibly terminates T3. Multiple instances,
 a blocked close, unavailable Task Scheduler, or an account without an interactive
 login require a manual close/reopen. A task assigned to a different Windows
 login session also requires a manual restart; it does not touch that session's
-desktop. Completion status is printed as a file
+desktop. With **Settings → Labs → Keep running in tray** on, closing the window
+only hides T3, so setup leaves a running app alone. Choose **Quit** from its
+tray icon and reopen it. Completion status is printed as a file
 under `%LOCALAPPDATA%\Basaltwater\t3-completion`; it contains no provider arguments
 or credentials. An app already relaunched after the completion request is kept.
 
