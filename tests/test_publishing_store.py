@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+import os
 import sqlite3
+import time
 import unittest
 from unittest.mock import patch
 
@@ -51,9 +53,23 @@ class PublishingStoreTests(unittest.TestCase):
         path.write_bytes(b"")
         self.assertEqual(self.publisher.status()["projects"], [])
 
+    def settle_database(self):
+        """Date the last write early enough for the scheduler to trust the file times."""
+        written = time.time() - 60
+        os.utime(self.publisher.store.root / "state.sqlite3", (written, written))
+
+    def test_idle_tick_is_not_remembered_right_after_a_write(self):
+        # A second write in the same step of the file clock can leave every file time unchanged.
+        self.publisher.tick()
+        self.assertIsNone(self.publisher._idle_tick)
+        self.settle_database()
+        self.publisher.tick()
+        self.assertIsNotNone(self.publisher._idle_tick)
+
     def test_idle_tick_skips_database_until_scheduled_post_is_due(self):
         draft = self.publisher.draft("game", "en", "Release notes", "A new release.", publish_at=1000)
         self.publisher.review_from_panel(draft["id"], draft["hash"], "editor", approve=True)
+        self.settle_database()
         with patch("lib.publishing.workflow.now", return_value=999):
             self.publisher.tick()
             with patch.object(self.publisher.store, "transaction", side_effect=AssertionError("should skip idle tick")):
@@ -74,8 +90,10 @@ class PublishingStoreTests(unittest.TestCase):
             with other.transaction() as db:
                 other.put(db, "preparations", {"id": "prep1", "state": "queued"})
 
+        self.settle_database()
         with patch.object(self.publisher.store, "transaction", transaction_then_queue):
             self.publisher.tick()
+        self.assertIsNotNone(self.publisher._idle_tick)
         with patch.object(self.publisher, "_wake_idle_worker") as wake:
             self.publisher.tick()
         wake.assert_called_once_with("preparation-worker.lock", queue="preparation")

@@ -14,6 +14,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import urllib.parse
 
 from lib.gogs_repository import normalize_repository_url
@@ -32,6 +33,8 @@ PROVIDERS = ("butler", "steamcmd")
 POST_CAPABILITIES = {"steamcmd": "human-editor-handoff", "butler": "human-editor-handoff"}
 MAX_DRAFT_BYTES = 64 * 1024
 MAX_STEAM_DEPOTS = 8
+# File times advance in steps: a few milliseconds in the kernel, up to two seconds on some filesystems.
+_FILE_TIME_STEP_NS = 2_000_000_000
 
 
 class DestinationExists(ValueError):
@@ -862,14 +865,18 @@ class Publishing:
                 job["next_at"] = now() + job["interval"]
             self._stop_job(db, job, {"pause": "paused", "resume": "enabled", "remove": "removed"}[action])
 
-    def _db_stat_signature(self) -> tuple[int, ...] | None:
+    def _db_stat_signature(self, *, settled: bool = False) -> tuple[int, ...] | None:
+        """Identify the database file. With settled, only once any later write must change the result."""
         db_path = self.store.root / "state.sqlite3"
         try:
             if any(os.path.lexists(str(db_path) + suffix) for suffix in ("-journal", "-wal")):
                 return None
+            observed = self.store.root.lstat(), db_path.lstat()
+            if settled and time.time_ns() - observed[1].st_mtime_ns < _FILE_TIME_STEP_NS:
+                return None
             return tuple(
                 field
-                for info in (self.store.root.lstat(), db_path.lstat())
+                for info in observed
                 for field in (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
             )
         except OSError:
@@ -978,7 +985,7 @@ class Publishing:
                     or self._due_posts(db, tick_time)):
                 # Capture metadata before releasing the transaction lock. An
                 # intervening writer could otherwise make an idle result stale.
-                signature = self._db_stat_signature()
+                signature = self._db_stat_signature(settled=True)
                 if signature is not None:
                     self._idle_tick = (signature, self._next_tick_deadline(db))
                 return
