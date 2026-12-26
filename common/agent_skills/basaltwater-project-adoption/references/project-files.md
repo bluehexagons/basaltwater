@@ -13,8 +13,8 @@ README or contributor guide. Put longer integration notes in a page such as
 Run `npm run check:ci` before committing. [Contributor guide](CONTRIBUTING.md)
 
 Basaltwater is optional. [Integration notes](docs/basaltwater.md) cover CI and
-previews. After changing a script that `basaltwater.json`, `t3.json` or
-`basaltwater-agent.json` names, run `basaltw manifest survey`.
+previews. Where it is installed, run `basaltw manifest survey` after changing a
+script that `basaltwater.json`, `t3.json` or `basaltwater-agent.json` names.
 ```
 
 - For a web app or game, say how to [refresh and verify its preview](../../basaltwater-project-development/SKILL.md#keep-development-previews-current).

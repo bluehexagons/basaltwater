@@ -13,6 +13,7 @@ import subprocess
 import tempfile
 import unittest
 
+from basaltwater import create_basaltwater_parser
 from lib.manifest_init import add_project_manifest_subparser, run_project_manifest_command
 from lib.manifest_survey import FILES
 
@@ -67,8 +68,8 @@ class SurveyTests(unittest.TestCase):
         self.write("package.json", {"scripts": {"build": "touch sentinel", "check": "touch sentinel"},
                                     "devDependencies": {"vite": "1"}})
         self.write(".github/workflows/ci.yml", "on: push\n")
-        self.write(".gitignore", "/dist/\nnode_modules/\n/artifacts/*\n!/artifacts/.gdignore\n")
-        for directory in ("dist", "node_modules", "artifacts", "src"):
+        self.write(".gitignore", "/dist/\nnode_modules/\n/artifacts/*\n!/artifacts/.gdignore\n.claude/\n.codex/\n")
+        for directory in ("dist", "node_modules", "artifacts", "src", ".claude", ".codex"):
             (self.root / directory).mkdir()
         before = sorted(self.root.rglob("*"))
         result = self.survey(path=self.root / "src")
@@ -105,9 +106,12 @@ class SurveyTests(unittest.TestCase):
         self.write(".node-version", "24.22.1\n")
         self.git("add", "--all")
         result = self.survey()
-        # The worker's tools and this machine's PATH are separate facts.
-        self.assertEqual([finding for item in result["items"] for finding in item["findings"]
-                          if not finding.startswith("Missing from the current PATH")], [])
+        self.assertEqual([finding for item in result["items"] for finding in item["findings"]], [])
+        commands = create_basaltwater_parser()[0]
+        for item in result["items"]:
+            if "next_argv" in item:
+                self.assertEqual(item["next_argv"][0], "basaltw")
+                commands.parse_args(item["next_argv"][1:])
         self.assertEqual({item["status"] for item in result["items"]}, {"configured"})
         self.assertEqual({self.items[name]["git"] for name in FILES}, {"tracked"})
         self.assertTrue(self.items["t3"]["prepares_worktrees"])
@@ -128,6 +132,9 @@ class SurveyTests(unittest.TestCase):
           "scripts": [
             {"name": "Check", "command": "npm run check && basaltw node exec -- npm run gone > out/log.txt"},
             {"name": "Elsewhere", "command": "cd app && npm run gone"},
+            {"name": "Lines", "command": "npm run check\\nnpm run later"},
+            {"name": "Windows", "command": "python .\\\\tools\\\\gone.py"},
+            {"name": "Home", "command": "~/bin/tool && ./tools/{a,b}.sh"},
             {"name": "Expanded", "command": "env PATH=\\"$PWD/bin:$PATH\\" ./missing"},
           ]}''')
         build = [line for line in self.findings("build").splitlines() if line.startswith("ci.")]
@@ -135,6 +142,7 @@ class SurveyTests(unittest.TestCase):
                                  "ci.test step 3: package.json has no 'test' script.",
                                  "ci.test step 7: tools/missing.sh does not exist."])
         self.assertEqual(self.items["t3"]["findings"], ["Action Check: package.json has no 'gone' script.",
+                                                        "Action Lines: package.json has no 'later' script.",
                                                         "iconPath names a missing file: logo.svg"])
 
     def test_git_state_of_policies_records_and_output(self):
@@ -155,7 +163,8 @@ class SurveyTests(unittest.TestCase):
 
     def test_node_pin_must_fit_the_runtime_policy_and_engines(self):
         self.write("package.json", {"engines": {"node": "^26.12.1"}})
-        for pin, expected in (("26", []), ("lts/*", []), ("v26.12.1", []), ("24", ["engines.node"]),
+        for pin, expected in (("26", []), ("lts/*", []), ("v26.12.1", []), ("24", []), ("24.22.1", ["engines.node"]),
+                              ("22", ["cannot select 22"]),
                               ("18.1.0", ["cannot select 18.1.0", "engines.node"])):
             with self.subTest(pin=pin):
                 self.write(".nvmrc", pin + "\n")
@@ -176,12 +185,15 @@ class SurveyTests(unittest.TestCase):
     def test_agent_instruction_loading_and_links(self):
         self.write("CLAUDE.md", "Follow the guide.\n")
         self.assertIn("other agents read AGENTS.md", self.findings("instructions"))
+        self.write(".gitignore", "/private/\n")
         self.write("AGENTS.md", "[Gone](docs/gone.md#part) [Kept](<docs/a b.md>) [Web](https://example.com/x)\n"
+                                "[Notes](private/notes.md) [Host](http://[host]/)\n"
                                 "`[inline](nope.md)`\n\n```text\n[fenced](nope.md)\n```\n")
         self.write("docs/a b.md", "")
         found = self.findings("instructions")
         self.assertIn("AGENTS.md links to missing files: docs/gone.md", found)
         self.assertNotIn("nope.md", found)
+        self.assertNotIn("private", found)
         self.assertNotIn("a b.md", found)
         self.assertIn("skips AGENTS.md", found)
         (self.root / "CLAUDE.md").unlink()
@@ -212,6 +224,31 @@ class SurveyTests(unittest.TestCase):
         self.assertEqual(self.findings("instructions") + self.findings("t3"), "")
         self.assertEqual(self.items["build"]["status"], "not checked out")
         self.assertNotIn("add_when", self.items["build"])
+
+    def test_submodules_symlinks_and_odd_names_do_not_stop_the_survey(self):
+        self.write("AGENTS.md", "[Engine](engine/README.md) [Gone](src/gone.md)\n")
+        self.write("src/main.c", "")
+        self.write("package.json", {})
+        self.write("t3.json", {"iconPath": "../logo.svg"})
+        (self.root / "gen").mkdir()
+        (self.root / "gen" / os.fsdecode(b"\xff.txt")).touch()
+        (self.root / "link").symlink_to("gen")
+        self.write("basaltwater-agent.json", {"version": 1, "artifact_directories": ["link/out", "dist"]})
+        self.write(".gitignore", "/dist/\n")
+        self.write(".basaltwater/cleanup.json", {"version": 1, "instructions": "Stop builds.", "rules": [
+            {"name": "output", "paths": ["gen"], "strategy": "generated", "instructions": "Rebuild it."}]})
+        self.git("add", "--all")
+        (self.root / "engine").mkdir()  # A submodule that nobody initialized.
+        self.git("update-index", "--add", "--cacheinfo", "160000," + "1" * 40 + ",engine")
+        self.write("dist/app", "")
+        self.assertEqual(self.findings("instructions"), "AGENTS.md links to missing files: src/gone.md")
+        self.assertEqual(self.findings("t3"), "iconPath names a missing file: ../logo.svg")
+        self.assertEqual(self.items["recipes"]["findings"],
+                         ["Git does not ignore link/out, which artifact_directories lists as output."])
+        self.assertEqual(self.items["cleanup"]["unlisted_output"], ["dist"])
+        self.assertIn("Git tracks files in gen", self.findings("cleanup"))
+        self.write("t3.json", {"iconPath": "https://example.com/icon.svg"})
+        self.assertEqual(self.findings("t3"), "")
 
     def test_one_invalid_file_leaves_the_other_entries_readable(self):
         self.write("AGENTS.md", "# Rules\n")

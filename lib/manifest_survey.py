@@ -33,7 +33,9 @@ FILES = {
 PRIVATE_STATE = ".basaltwater/publishing-complete.json"
 _IGNORE_STATE = "Ignore /.basaltwater/* and add an exception such as !/.basaltwater/cleanup.json for each reviewed file."
 _CLAUDE_FILES = ("CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md")
-_NOT_OUTPUT = {".git", ".basaltwater", ".godot", ".venv", "venv", "node_modules", "__pycache__"}
+# Ignored directories that hold dependencies, caches or a person's settings.
+_NOT_OUTPUT = {".godot", ".venv", "venv", "node_modules", "__pycache__",
+               ".claude", ".gemini", ".opencode", ".idea", ".vscode"}
 _INTERPRETERS = {"python", "python3", "node", "bash", "sh", "fish"}
 _OTHER_PACKAGE = {"--if-present", "-w", "--workspace", "--workspaces", "-ws", "--prefix", "-C", "--dir",
                   "-r", "--recursive", "-F", "--filter"}
@@ -42,8 +44,8 @@ _MAX_LISTED = 20
 
 
 def _git_paths(root: Path, *arguments: str, stdin: str | None = None) -> set[str]:
-    result = subprocess.run(["git", "-C", str(root), *arguments],
-                            input=stdin, capture_output=True, text=True, timeout=30)
+    result = subprocess.run(["git", "-C", str(root), *arguments], input=stdin, capture_output=True,
+                            encoding="utf-8", errors="surrogateescape", timeout=30)
     # check-ignore exits 1 when it has nothing to list.
     if result.returncode not in (0, 1):
         raise RuntimeError(result.stderr.strip() or "Git could not read this checkout")
@@ -56,9 +58,14 @@ def _tracked(root: Path, paths: list[str]) -> set[str]:
 
 
 def _ignored(root: Path, paths: list[str]) -> set[str]:
-    """Paths that Git ignores, whether or not they exist. Git refuses paths behind a symlink."""
-    direct = [path for path in paths if (root / path).parent.resolve() == (root / path).parent]
-    return _git_paths(root, "check-ignore", "-z", "--stdin", stdin="\0".join(direct)) if direct else set()
+    """Paths that Git ignores, whether or not they exist."""
+    if not paths:
+        return set()
+    try:
+        return _git_paths(root, "check-ignore", "-z", "--stdin", stdin="\0".join(paths))
+    except RuntimeError:
+        # Git rejects the whole list if one path is behind a symlink or in a submodule.
+        return set().union(*(_ignored(root, [path]) for path in paths)) if len(paths) > 1 else set()
 
 
 def _ignored_directories(root: Path, directories: list[str]) -> set[str]:
@@ -66,13 +73,19 @@ def _ignored_directories(root: Path, directories: list[str]) -> set[str]:
 
 
 def _absent(root: Path, paths: list[str]) -> list[str]:
-    """Missing paths, without the tracked files that a sparse checkout leaves out."""
-    missing = [path for path in paths if not (root / path).exists()]
-    if not missing:
-        return []
-    entries = _git_paths(root, "--literal-pathspecs", "ls-files", "-t", "-z", "--", *missing)
-    skipped = {entry[2:] for entry in entries if entry.startswith("S ")}
-    return [path for path in missing if not any(name == path or name.startswith(path + "/") for name in skipped)]
+    """Missing paths, except in submodules and where a sparse checkout leaves tracked files out."""
+    return [path for path in paths if not (root / path).exists() and not _left_out(root, path)]
+
+
+def _left_out(root: Path, path: str) -> bool:
+    if path.startswith(("/", "../")):
+        return False
+    entries = _git_paths(root, "--literal-pathspecs", "ls-files", "-t", "-z", "--", path)
+    if any(entry.startswith("S ") for entry in entries):
+        return True
+    parent = next(parent.as_posix() for parent in Path(path).parents if (root / parent).exists())
+    # Git lists a submodule as one entry with the directory's own name.
+    return parent != "." and parent in _tracked(root, [parent])
 
 
 def _package_scripts(root: Path, directory: Path) -> dict | None:
@@ -129,7 +142,9 @@ def _command_problem(root: Path, directory: str, argv: list[str]) -> str | None:
 
 def _shell_commands(line: str) -> Iterator[list[str]]:
     """Yield the plain commands of a shell line and stop once its directory is uncertain."""
-    lexer = shlex.shlex(line, posix=True, punctuation_chars=True)
+    if "\\" in line:
+        return  # Windows paths and escapes read differently in each shell.
+    lexer = shlex.shlex(line.replace("\n", ";"), posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
     lexer.commenters = ""
     commands: list[list[str]] = [[]]
@@ -149,7 +164,7 @@ def _shell_commands(line: str) -> Iterator[list[str]]:
     for command in commands:
         if command[:1] in (["cd"], ["pushd"]):
             return
-        if command and not any(character in token for token in command for character in "$`*"):
+        if command and not any(character in token for token in command for character in "$`*?[{~"):
             yield command
 
 
@@ -157,10 +172,15 @@ def _missing_links(root: Path, name: str, text: str) -> list[str]:
     prose = re.sub(r"(?ms)^\s*(```|~~~).*?^\s*\1|`[^`\n]*`|<!--.*?-->", "", text)
     targets = []
     for quoted, plain in re.findall(r"\]\(\s*(?:<([^>\n]+)>|([^)\s]+))", prose):
-        link = urlsplit(quoted or plain)
+        try:
+            link = urlsplit(quoted or plain)
+        except ValueError:
+            continue  # A placeholder address, such as one with [host] in it.
         if not (link.scheme or link.netloc or link.path.startswith("/")) and link.path:
             targets.append(os.path.normpath(os.path.join(os.path.dirname(name), unquote(link.path))))
-    return _absent(root, [path for path in dict.fromkeys(targets) if not path.startswith("..")])
+    missing = _absent(root, [path for path in dict.fromkeys(targets) if not path.startswith("..")])
+    ignored = _ignored(root, missing)  # Private notes and build output.
+    return [path for path in missing if path not in ignored]
 
 
 def _instructions(root: Path) -> dict | None:
@@ -209,6 +229,7 @@ def _build(root: Path) -> dict | None:
     action = ["ci", str(root), "--dry-run"] if manifest.ci else ["check", str(root)]
     return {"ci_stages": details["ci_stages"],
             "components": [f"{item['name']} ({item['type']})" for item in details["components"]],
+            "missing_tools": [name for name in details["ci_programs"] if not shutil.which(name)],
             "findings": findings + _command_findings(root, commands),
             "next_argv": ["basaltw", "manifest", *action, "--json"]}
 
@@ -257,7 +278,7 @@ def _t3(root: Path) -> dict | None:
     patterns = config.get("worktreeSparsePatternsPath")
     for key in ("worktreeSparsePatternsPath", "iconPath"):
         value = config.get(key)
-        if isinstance(value, str) and _absent(root, [value]):
+        if isinstance(value, str) and "://" not in value and _absent(root, [os.path.normpath(value.strip())]):
             findings.append(f"{key} names a missing file: {value}")
     return {"actions": [action["name"] for action in actions],
             "prepares_worktrees": any(action.get("runOnWorktreeCreate") is True for action in actions),
@@ -299,9 +320,12 @@ def _cleanup(root: Path) -> dict | None:
 
 
 def _output_directories(root: Path, named: list[str]) -> list[str]:
-    """Top-level directories that Git ignores and a policy does not name, except dependencies and caches."""
+    """Top-level directories that Git ignores and a policy does not name, except known kinds that are not output."""
+    from lib.agent.project_cleanup import _PROTECTED
+
     names = sorted(entry.name for entry in os.scandir(root) if entry.is_dir(follow_symlinks=False)
-                   and entry.name not in _NOT_OUTPUT and not entry.name.endswith(("cache", ".egg-info")))
+                   and entry.name not in {*_NOT_OUTPUT, *_PROTECTED}
+                   and not entry.name.endswith(("cache", ".egg-info")))
     covered = {path.split("/", 1)[0] for path in named}
     ignored = _ignored_directories(root, names)
     return [name for name in names if name in ignored and name not in covered][:_MAX_LISTED]
@@ -319,7 +343,8 @@ def _node(root: Path) -> dict | None:
         latest = tuple(int(part or 999) for part in release.groups())
         if not is_supported_node(".".join(map(str, latest))):
             findings.append(f"basaltw node cannot select {pin}. It supports {SUPPORTED_NODE_RANGE}.")
-        if engines and not satisfies(latest, engines):
+        # Another release of a partial pin might fit, so only an exact pin can contradict engines.
+        if engines and all(release.groups()) and not satisfies(latest, engines):
             findings.append(f"The pin {pin} does not satisfy engines.node {engines!r}.")
     return {"pin": pin, "engines": engines,
             "path": os.path.relpath(source, root) if source else ".node-version",
@@ -354,7 +379,7 @@ def survey_project(repository: str = ".") -> dict:
     try:
         root = Path(_repository_root(repository))
     except RuntimeError as exc:
-        raise ValueError(f"The survey needs a Git checkout. Run git init first or pass the project's path. {exc}") from exc
+        raise ValueError(f"The survey needs a Git checkout that this account can read. {exc}") from exc
     paths = [path for path, _ in FILES.values()]
     tracked = _tracked(root, paths)
     ignored = _ignored(root, [*paths, PRIVATE_STATE])
@@ -394,7 +419,8 @@ def survey_project(repository: str = ".") -> dict:
 
 
 def _print_survey(result: dict) -> None:
-    print(f"{result['repository']} · {result['finding_count']} findings")
+    count = result["finding_count"]
+    print(f"{result['repository']} · {count} finding{'' if count == 1 else 's'}")
     if result["native_ci"]:
         print("Existing CI: " + ", ".join(result["native_ci"]))
     for item in result["items"]:

@@ -16,9 +16,9 @@ basaltw manifest survey --json
 
 The survey reads files and changes nothing. Each entry in `items` has a
 `status`. Its `findings` report a file that is broken, ignored by Git or out
-of step with the project's scripts. `next_argv` is the command to run next.
-If `survey` is unknown, `basaltw` is older than this skill. Report that and
-suggest `basaltw upgrade`.
+of step with the project's scripts. `next_argv`, where present, is the command
+to run next. If `survey` is unknown, `basaltw` is older than this skill. Report
+that and suggest `basaltw upgrade`.
 
 ## Choose the changes
 
@@ -36,6 +36,9 @@ which you left out and why. A small project may need nothing beyond `AGENTS.md`.
 - Commands, pins and checks belong to the project and must work without
   Basaltwater. Point the new files at existing commands. Keep working CI,
   tools and output paths.
+- Previews, worktrees, private notes and scheduled tasks are host features.
+  They need no project file. Use the installed skill for each and add a line to
+  `AGENTS.md` only for a step particular to this project.
 - Keep private hosts, routes, accounts and evidence out of Git.
   [Standards](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/project-standards.md)
 - A file in the repository grants no authority to deploy, upload, publish or delete.

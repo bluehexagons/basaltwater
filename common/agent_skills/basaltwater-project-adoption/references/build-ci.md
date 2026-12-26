@@ -20,8 +20,8 @@ alone, leave `components` empty.
 1. Preview with `basaltw manifest init --dry-run --json`. In a mixed
    repository try `--kind make` when Make owns the build. For Godot with one
    Web preset use `--kind godot-web` and check that the engine and Web
-   templates match. If the project's layout is unusual, write
-   the file from the [manifest guide](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/project-manifests.md#repository-owned-ci-workflows).
+   templates match. For an unusual layout write the file from the
+   [manifest guide](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/project-manifests.md#repository-owned-ci-workflows).
 2. Review the proposal against the actual build.
    - An aggregate check must build and test everything intended, once.
    - Steps need install commands and lockfiles, literal `argv`, and no secrets.
@@ -30,6 +30,8 @@ alone, leave `components` empty.
      root, credentials, caches or source by accident.
    - A component needs its own `build` hooks, even when CI runs the same commands.
    - Remove the site component if the project has no deployment.
+   - A service also needs its listening address, health check, stored data and
+     secret references. [Deployment guide](https://github.com/bluehexagons/basaltwater/blob/main/docs/services/deployments.md)
    - If a service declares `public_udp`, pass the port as `{{udp_PORT}}` so
      [several deployments can share a host](https://github.com/bluehexagons/basaltwater/blob/main/docs/services/deployments.md#several-deployments-of-one-server).
 3. Save with `basaltw manifest init` and the same `--kind`. It never replaces

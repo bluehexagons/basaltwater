@@ -32,13 +32,16 @@ With `--json`, `items` has one entry for each file:
 - `git` is `tracked`, `untracked` or `ignored`.
 - `add_when` says when an absent file is worth adding. `next_argv` is a literal
   command for the next step. `detected_kind` is the kind that `manifest init` would infer.
+- `missing_tools` names programs that CI steps or recipes need and this
+  machine's `PATH` lacks. It is not a finding, since a worker can supply them.
 - `unlisted_output` names ignored top-level directories that the cleanup policy
-  does not cover, without common dependency and cache directories.
+  does not cover, without dependencies, caches, and editor or agent settings.
 
 CI steps, component hooks, recipes, T3 actions and cleanup scripts are checked
 for package scripts and source files that do not exist. The check skips what it
-cannot resolve by reading, such as shell expansion, another workspace package
-or a command after `cd`. A missing file that Git ignores counts as build output.
+cannot resolve by reading, such as shell expansion, a Windows path, another
+workspace package, a submodule or a command after `cd`. A missing file that Git
+ignores counts as build output.
 
 ### Prepare and check a manifest
 

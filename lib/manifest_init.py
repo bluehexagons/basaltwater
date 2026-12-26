@@ -334,7 +334,7 @@ def initialize_manifest(repository: str = ".", *, kind: str = "auto", dry_run: b
 
 
 def add_project_manifest_subparser(subparsers: argparse._SubParsersAction) -> None:
-    parser = subparsers.add_parser("manifest", help="Prepare a project, run local CI and check publishing mappings")
+    parser = subparsers.add_parser("manifest", help="Survey and prepare a project, run local CI and check publishing mappings")
     commands = parser.add_subparsers(dest="manifest_command", required=True)
     for name, help_text in (
         ("survey", "Report the project's Basaltwater files, problems and next commands"),

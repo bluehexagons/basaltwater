@@ -98,9 +98,6 @@ def review_build(root: Path, manifest: Manifest) -> tuple[dict, list[str]]:
             problems.append(f"ci.{name} needs {step.directory}. Ensure an earlier step creates it.")
     if stages:
         parse_build_components(manifest_components(manifest, workflow=True))
-        missing = [program for program in sorted(programs) if shutil.which(program) is None]
-        if missing:
-            problems.append("Missing from the current PATH before installation: " + ", ".join(missing))
         if "test" not in stages:
             problems.append("No ci.test steps. Check that your build includes the intended tests.")
     for component in manifest.components:
@@ -140,6 +137,9 @@ def _check(root: Path, manifest: Manifest | None, args: argparse.Namespace) -> d
     if manifest:
         build, problems = review_build(root, manifest)
         guidance.extend(problems)
+        missing = [program for program in build["ci_programs"] if shutil.which(program) is None]
+        if missing:
+            guidance.append("Missing from the current PATH before installation: " + ", ".join(missing))
         if "godot" in build["ci_programs"]:
             guidance.append("Confirm the worker has Godot and matching export templates.")
         guidance.append("Review basaltw manifest ci --dry-run before running local CI in a trusted checkout."

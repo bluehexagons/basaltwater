@@ -954,7 +954,7 @@ def create_basaltwater_parser(*, _command: str | None = None) -> Tuple[argparse.
     subparsers.add_parser("homebox", help="Inspect, back up, or restore managed HomeBox", _loader="add_homebox_subparser")
     subparsers.add_parser("kiosk", help="Inspect or control this host's console kiosk", _loader="add_kiosk_subparser")
     subparsers.add_parser("scrub", help="Inspect and remediate persistent file integrity findings", _loader="add_scrub_subparser")
-    subparsers.add_parser("manifest", help="Prepare a project, run local CI and check publishing mappings", _loader="add_project_manifest_subparser")
+    subparsers.add_parser("manifest", help="Survey and prepare a project, run local CI and check publishing mappings", _loader="add_project_manifest_subparser")
     subparsers.add_parser("node", help="Select and run project-specific Node runtimes", _loader="add_node_subparser")
     subparsers.add_parser("publish", help="Manage VM game uploads and optional release writing", _loader="add_publishing_subparser")
     subparsers.add_parser("headscale", help="Manage saved Headscale server references", _loader="add_headscale_parser")
