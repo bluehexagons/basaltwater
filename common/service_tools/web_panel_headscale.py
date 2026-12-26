@@ -76,6 +76,11 @@ def _render_server(server: dict | None) -> str:
         _metric("Last backup", _timestamp(server["backup"]) if server["backup"] else "None",
                 "Stored on the controller. Run <code>basaltw headscale-manage backup</code> after adding devices",
                 "" if server["backup"] else "warning"),
+        _metric("Certificates", "Private" if server["certificates"] is None else
+                f'Public on {server["certificates"]} machine{"" if server["certificates"] == 1 else "s"}',
+                "Each device installs every machine’s certificate authority. Patch this server with "
+                "<code>--headscale-certificates</code> to avoid that" if server["certificates"] is None else
+                "Renewed here. Devices have nothing to install"),
         _metric("Access", _escape(server["access"].capitalize()), _escape(ACCESS.get(server["access"], ""))),
         _metric("Version", _escape(server["version"]),
                 "Current reviewed version" if server["version"] == server["newest"] else
@@ -129,7 +134,7 @@ def render(state, style: str, *, error: str = "") -> str:
                     f'<p class="event-meta">{_escape(owner)} · {_escape(", ".join(node["addresses"]))} · {expiry} · ID {_escape(node["id"])}</p>'
                     '<div class="headscale-actions">')
         if base and "tag:agent" in node["tags"]:
-            content += (f'<a class="refresh-link" href="https://{_escape(node["hostname"])}.{_escape(base)}/" target="_blank" '
+            content += (f'<a class="refresh-link" href="https://{_escape(node["given_name"] or node["hostname"])}.{_escape(base)}/" target="_blank" '
                         'rel="noopener noreferrer">Open panel ↗</a>')
         if node["user_id"]:
             content += form("node_expire", identity(node), "Review sign-out")

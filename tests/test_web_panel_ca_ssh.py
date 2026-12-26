@@ -292,6 +292,20 @@ class PublicTrustPageTest(unittest.TestCase):
                 self.assertIn(f'<a class="trust-download" href="https://{expected}{port}{original.path}">', rendered)
                 self.assertNotIn("other.example.com", rendered)
 
+    def test_a_publicly_trusted_name_needs_no_installation(self) -> None:
+        name = "vm.mesh.example.com"
+        joined = {"identities": ["vm.example.test", name], "remote_host": name, "public_name": name,
+                  "panel_url": "https://vm.example.test/"}
+        rendered = self._render(TRUST, visited_host=name, **joined)
+        self.assertIn("<h1>Sign in to continue</h1>", rendered)
+        self.assertIn("already trust this address", rendered)
+        self.assertNotIn("--install-script", rendered)
+        rendered = self._render(TRUST, visited_host="vm.example.test", **joined)
+        self.assertIn("<h1>Trust this machine</h1>", rendered)
+        self.assertIn(f'With Tailscale, open <a href="https://{name}/">', rendered)
+        self.assertIn("--install-script", rendered)
+        self.assertNotIn("With Tailscale, open", self._render(TRUST, visited_host="vm.example.test"))
+
     def test_public_page_prefers_the_setup_address_and_proxmox_root(self) -> None:
         rendered = self._render(TRUST, ssh_host="192.0.2.10")
         self.assertIn("ssh -n USER@192.0.2.10 ", rendered)
@@ -388,6 +402,15 @@ class SetupTrustSummaryTest(unittest.TestCase):
                 SetupConfig(host="192.0.2.10", username="dev", system_type="server_dev", web_panel_port=443, enable_ssl=True),
                 remote_access_details={"web-panel-tailscale": "https://vm.mesh.example.com/"})
         self.assertIn("    Web panel over Tailscale: https://vm.mesh.example.com/ — works on any network", output.getvalue())
+
+    def test_summary_limits_enrollment_to_the_lan_beside_a_public_certificate(self) -> None:
+        with redirect_stdout(io.StringIO()) as output:
+            print_service_access_summary(
+                SetupConfig(host="192.0.2.10", username="dev", system_type="server_dev", web_panel_port=443, enable_ssl=True),
+                remote_access_details={"web-panel-tailscale": "https://vm.mesh.example.com/", "web-panel-ca-sha256": self.fingerprint,
+                                       "web-panel-tailscale-certificate": "public"})
+        self.assertIn("on your enrolled devices; no certificate to install", output.getvalue())
+        self.assertIn("/trust — install steps for devices that use this address", output.getvalue())
 
     def test_summary_omits_lines_it_cannot_support(self) -> None:
         rendered = self._summary(None)

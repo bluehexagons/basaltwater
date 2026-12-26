@@ -44,6 +44,8 @@ class SetupTests(unittest.TestCase):
         self.enroll = self.stack.enter_context(patch("lib.headscale.setup.enroll_machine",
             side_effect=lambda *a, **k: self.events.append("enroll") or {"node": {}}))
         self.backup = self.stack.enter_context(patch("lib.headscale.setup._keep_backup"))
+        self.certify = self.stack.enter_context(patch("lib.headscale.setup.certify_machine",
+            side_effect=lambda *a, **k: self.events.append("certify") or {"name": "worker.mesh.example.com", "reason": None}))
         self.bind = self.stack.enter_context(patch("lib.headscale.setup.bind_management"))
         self.reach = self.stack.enter_context(patch("lib.headscale.setup.check_reachability", return_value=[]))
 
@@ -69,6 +71,22 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(0, self.run_flow())
         self.assertEqual(["prepare", "enroll", "final"], self.events)
         self.assertEqual(before, self.config.to_dict())
+
+    def test_a_machine_with_a_panel_is_certified_before_its_profile_and_never_fails_setup(self):
+        self.config.web_panel_port, self.config.enable_ssl = 443, True
+        self.assertEqual(0, self.run_flow())
+        self.assertEqual(["prepare", "enroll", "certify", "final"], self.events)
+        for outcome, message in (
+            ({"name": "worker.mesh.example.com", "reason": None}, "nothing to install"),
+            ({"name": "worker.mesh.example.com", "reason": "disabled"}, "patch the control server with --headscale-certificates"),
+            ({"name": "worker.mesh.example.com", "reason": "The token expired"}, "No public certificate for worker.mesh.example.com: The token expired."),
+            (RuntimeError("private detail"), "patch it first if it runs an earlier version"),
+        ):
+            with self.subTest(message), redirect_stdout(io.StringIO()) as output:
+                self.certify.side_effect = [outcome]
+                self.assertEqual(0, self.run_flow())
+                self.assertIn(message, output.getvalue())
+                self.assertNotIn("private detail", output.getvalue())
 
     def test_new_devices_and_hosting_changes_are_backed_up(self):
         self.assertEqual(0, self.run_flow(final=lambda c: self.backup.assert_not_called() or 0))

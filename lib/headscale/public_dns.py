@@ -28,6 +28,7 @@ API = "https://api.cloudflare.com/client/v4"
 # A literal IPv4 address, so the answer is the IPv4 address devices must reach.
 ADDRESS_SOURCE = "https://1.1.1.1/cdn-cgi/trace"
 COMMENT = "Managed by Basaltwater Headscale hosting"
+CREDENTIALS_NAME = "cloudflare.ini"
 CREDENTIAL_KEY = "dns_cloudflare_api_token"  # Certbot's Cloudflare plugin reads the same file.
 RECORD_TTL = 60
 MAX_RESPONSE = 1024 * 1024

@@ -30,6 +30,10 @@ from lib.validators import validate_host
 
 INSTALL_VERSION = "0.29.9"
 PENDING_LOG_TAG = "basaltwater_headscale_pending"
+SITE_REVISION = 3
+# Certificates of enrolled machines, which each machine collects from this path.
+CERTIFICATES = "/var/lib/basaltwater-headscale-certificates"
+PUBLISHED_PATH = "/basaltwater/certificates/"
 SUPPORTED_ARCHITECTURES = {"amd64", "arm64"}
 # Retain prior reviewed packages for reconciliation and recovery.
 REVIEWED_SHA256 = {
@@ -241,10 +245,11 @@ def relay_update(config: SetupConfig, paths: ServerPaths = ServerPaths()) -> str
     return json.dumps(native, indent=2) + "\n"
 
 
-def render_nginx(domain: str, *, tls: bool = True, pending_log: bool = True) -> str:
+def render_nginx(domain: str, *, tls: bool = True, revision: int = SITE_REVISION) -> str:
     """Render the control site. Only opened sign-in pages are logged, by Auth ID.
 
-    ``pending_log=False`` renders the earlier form, to recognize unedited files.
+    Earlier revisions recognize unedited files: 1 had no sign-in log and 2 did not
+    publish certificates.
     """
     if not validate_host(domain) or not re.fullmatch(r"[a-z0-9.-]+", domain):
         raise ValueError("Invalid control hostname")
@@ -262,13 +267,18 @@ server {{
     if not tls:
         return http
     formats, access_log = "", "access_log off;"
-    if pending_log:
+    if revision >= 2:
         variable = "$" + PENDING_LOG_TAG
         formats = f"""map $uri {variable} {{ "~^/register/(hskey-authreq-[A-Za-z0-9_-]{{24}})$" $1; default ''; }}
 log_format {PENDING_LOG_TAG} '{variable}';
 """
         access_log = (f"access_log syslog:server=unix:/dev/log,nohostname,tag={PENDING_LOG_TAG} "
                       f"{PENDING_LOG_TAG} if={variable};")
+    certificates = f"""    location ~ "^{PUBLISHED_PATH}([a-z0-9.-]{{1,253}}[.]pem)$" {{
+        limit_except GET {{ deny all; }}
+        alias {CERTIFICATES}/$1;
+    }}
+""" if revision >= 3 else ""
     return http + f"""map $http_upgrade $basaltwater_headscale_connection {{ default upgrade; '' close; }}
 {formats}server {{
     listen 443 ssl;
@@ -278,7 +288,7 @@ log_format {PENDING_LOG_TAG} '{variable}';
     ssl_certificate_key /etc/letsencrypt/live/{domain}/privkey.pem;
     {access_log}
     error_log /dev/null;
-    location / {{
+{certificates}    location / {{
         proxy_pass http://127.0.0.1:8080;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
@@ -299,6 +309,11 @@ log_format {PENDING_LOG_TAG} '{variable}';
     }}
 }}
 """
+
+
+def is_managed_site(content: bytes, domain: str) -> bool:
+    """Whether Basaltwater wrote this control site and nobody edited it."""
+    return content in {render_nginx(domain, revision=revision).encode() for revision in range(1, SITE_REVISION + 1)}
 
 
 def configtest(path: Path, *, expected_database_schema: Path | None = None) -> None:

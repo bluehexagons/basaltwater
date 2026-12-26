@@ -62,6 +62,7 @@ step. See [CachyOS package behavior](../workstations/cachyos-profile-reference.m
 | `--headscale-public-ipv4 IP`, `--headscale-public-ipv6 IP` | Optional fixed relay addresses; without them clients use the control hostname |
 | `--headscale-dns-token-file PATH` | Private file with a Cloudflare token; keeps the public address records current and enables `--headscale-dns` |
 | `--headscale-dns` / `--no-headscale-dns` | Saved state of managed public DNS; disable removes the stored token and keeps the records |
+| `--headscale-certificates` / `--no-headscale-certificates` | Publicly trusted certificates for enrolled machines, on a control server with managed public DNS; machine names appear in public certificate logs |
 | `--headscale-user NAME` | Create this person after hosting setup unless present; not saved |
 | `--headscale-access personal\|shared` | Apply an access mode after hosting setup; keeps a custom policy; not saved |
 | `--headscale-upgrade` | Install the current reviewed Headscale version on a managed server, keeping its data; not saved |

@@ -126,6 +126,10 @@ def _check(args: argparse.Namespace) -> int:
     return 1
 
 
+def _machines(count: int) -> str:
+    return f"{count} machine" + ("" if count == 1 else "s")
+
+
 def _report_status(status: dict | None) -> bool:
     """Add what only the server can see between setups."""
     if status is None:
@@ -137,6 +141,8 @@ def _report_status(status: dict | None) -> bool:
         print("✓ The server's own checks pass")
     if not status["alerts"]:
         print("⚠ Nobody is told when a check fails; add a destination to the control server with --notify")
+    if status.get("certificates"):
+        print(f"✓ Public certificates are kept current for {_machines(status['certificates'])}")
     if status["version"] != status["newest"]:
         print(f"⚠ Headscale {status['version']} runs; patch the control server with --headscale-upgrade for {status['newest']}")
     return not status["problems"]
@@ -199,6 +205,13 @@ def _backup(args: argparse.Namespace) -> int:
         return 1
     nodes = administer(args.reference, "nodes_list", {}, workspace=args.workspace)["nodes"]
     print(f"✓ Restored {len(nodes)} enrolled systems; they reconnect within a few minutes")
+    try:
+        certified = backups.restore_certificates(args.reference, source, workspace=args.workspace)
+    except (OSError, RuntimeError, ValueError):
+        certified = 0
+        print("⚠ Public certificates were not registered again. Patch each machine that had one")
+    if certified:
+        print(f"✓ Public certificates for {_machines(certified)} are being issued again")
     print("  Then patch the control server once, so its current addresses apply")
     return 0
 

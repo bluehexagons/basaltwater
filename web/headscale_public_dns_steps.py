@@ -8,7 +8,7 @@ import shlex
 
 from lib.atomic_io import write_bytes_atomic
 from lib.config import SetupConfig
-from lib.headscale.public_dns import parse_credentials, public_ipv4, public_names, reconcile_records, render_credentials, validate_token
+from lib.headscale.public_dns import CREDENTIALS_NAME, parse_credentials, public_ipv4, public_names, reconcile_records, render_credentials, validate_token
 from lib.headscale.server import ServerPaths, private_directory, regular_bytes
 from lib.maintenance_defaults import APT_LOCK_OPTIONS, APT_UPDATE_OPTIONS
 from lib.remote_utils import is_dry_run, missing_packages, run
@@ -17,7 +17,7 @@ from web.ssl_steps import LETSENCRYPT_LIVE, obtain_letsencrypt_certificate
 
 PAYLOAD_NAME = "headscale_dns_payload"
 PAYLOAD_FILE = f"/opt/basaltwater/{PAYLOAD_NAME}/token"
-CREDENTIALS = ServerPaths().private / "cloudflare.ini"
+CREDENTIALS = ServerPaths().private / CREDENTIALS_NAME
 CERTBOT_PLUGIN = "python3-certbot-dns-cloudflare"
 SERVICE = "basaltwater-headscale-dns.service"
 TIMER = "basaltwater-headscale-dns.timer"

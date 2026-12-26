@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import grp
+from collections.abc import Mapping
 import hashlib
 import json
 import os
@@ -37,6 +38,7 @@ from lib.config import SetupConfig, WEB_PANEL_CA_HTTP_PORT
 from lib.data_actions import DATA_CONTROL, DATA_SOCKET, DATA_STATE
 from lib.github_runner_config import PROFILE as GITHUB_RUNNER_PROFILE
 from lib.machine_state import can_manage_auditd
+from lib.nginx_public_name import with_public_name
 from lib.privilege_setup import integrated_approvals
 from lib.remote_utils import install_package, is_dry_run, is_service_active, run
 from lib.unit_transaction import UnitOwnership, remove_units, replace_units, snapshot_unit_file, unit_ownership
@@ -125,6 +127,7 @@ def build_web_panel_manifest(
     config: SetupConfig,
     identities: list[str],
     remote_host: str | None = None,
+    public_name: str | None = None,
 ) -> dict[str, Any]:
     """Build non-secret configured service and access metadata."""
 
@@ -290,6 +293,8 @@ def build_web_panel_manifest(
             manifest["identities"] = identities
             if remote_host in identities:
                 manifest["remote_host"] = remote_host
+                if public_name == remote_host:
+                    manifest["public_name"] = public_name
                 access.append({"label": "From other networks",
                                "value": _http_url(remote_host, config.web_panel_port, scheme),
                                "description": "Devices with Tailscale in this machine’s network"})
@@ -307,6 +312,7 @@ def render_web_panel_nginx(
     github_runner_registration: bool = False,
     ca_https_download: bool = False,
     approvals: bool = False,
+    public_name: Mapping[str, str] | None = None,
 ) -> str:
     """Render the Basic-Auth reverse proxy for the Unix-socket app."""
 
@@ -532,7 +538,7 @@ map "$http_authorization:$status" $basaltwater_web_panel_auth_failure {{
 
 log_format basaltwater_web_panel_auth '$remote_addr [$time_local] basaltwater-auth-failure';
 {ca_download}
-
+""" + with_public_name(f"""
 server {{
     listen {port}{listen_options};
     listen [::]:{port}{listen_options};
@@ -587,7 +593,7 @@ server {{
         proxy_send_timeout 35s;
     }}
 }}
-"""
+""", public_name)
 
 
 def _validate_htpasswd_file(
@@ -1417,6 +1423,7 @@ def configure_web_panel(config: SetupConfig) -> None:
     )
 
     from lib.headscale.client import magic_dns_name
+    from lib.headscale.machine_certificate import installed as installed_public_certificate
 
     if config.system_type == "server_proxmox":
         from common.proxmox_web_panel_steps import preflight_proxmox_panel_nginx, preflight_proxmox_snapshot
@@ -1458,7 +1465,8 @@ def configure_web_panel(config: SetupConfig) -> None:
         _validate_ingest_token_path()
         if ingest_enabled:
             _install_ingest_token(True, account.pw_gid)
-        manifest = build_web_panel_manifest(config, identities, magic_dns_name())
+        public_name = installed_public_certificate() if config.enable_ssl else None
+        manifest = build_web_panel_manifest(config, identities, magic_dns_name(), public_name and public_name["name"])
         if config.system_type == "server_proxmox" and config.enable_ssl:
             manifest["certificate_trust"] = {"certificate": cert_path, "local_ca": local_ca}
         os.makedirs(WEB_PANEL_CONFIG_DIR, mode=0o750, exist_ok=True)
@@ -1509,6 +1517,7 @@ def configure_web_panel(config: SetupConfig) -> None:
                 github_runner_registration=runner_registration_enabled,
                 ca_https_download=config.system_type == "server_proxmox",
                 approvals=integrated_approvals(config),
+                public_name=public_name,
             )
         )
         if not ingest_enabled:
@@ -1545,6 +1554,8 @@ def configure_web_panel(config: SetupConfig) -> None:
     )
     if manifest.get("remote_host"):
         print("  ✓ Web panel over Tailscale: " + _http_url(manifest["remote_host"], config.web_panel_port, scheme))
+        if manifest.get("public_name"):
+            print("  ✓ Web panel certificate over Tailscale: public")
     if local_ca:
         from common.godot_web_steps import GODOT_WEB_CA_DOWNLOAD
 

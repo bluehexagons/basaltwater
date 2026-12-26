@@ -68,6 +68,7 @@ def _render_certificate_trust(
     proxmox: bool = False,
     public: bool = False,
     share_url: str | None = None,
+    public_url: str | None = None,
 ) -> str:
     """Render enrollment help; public pages omit the account and host diagnostics."""
     host_command = str(trust.get("host_command", "basaltwater-web ca"))
@@ -136,12 +137,14 @@ basaltwater-web ca --json</code></pre>
                         f"over SSH or the host console.")
     # Visitors reach the public page by name; it must not need a click to open.
     disclosure = '<details class="trust-disclosure" open>' if public else '<details class="trust-disclosure">'
+    remote = (f'<p class="trust-panel-public">With Tailscale, open <a href="{html.escape(public_url, quote=True)}">'
+              f'{html.escape(public_url)}</a> instead. That address needs no certificate installation.</p>' if public_url else "")
     share = (f'<p class="trust-intro">Other devices can open these instructions without signing in at '
              f'<a href="{html.escape(share_url, quote=True)}">{html.escape(share_url)}</a>.</p>' if share_url else "")
     return f'''<section aria-labelledby="trust-heading">
 <div class="section-heading"><div>
 {render_heading("Certificate trust", "certificate", heading_id="trust-heading")}</div>{PRESET_BUTTONS}</div>
-{disclosure}<summary><span><span class="trust-summary-label">Certificate trust</span>
+{remote}{disclosure}<summary><span><span class="trust-summary-label">Certificate trust</span>
 <span class="trust-summary-note">One-time setup for browsers and other devices</span></span></summary>
 <div class="trust-panel"><strong>Trust this machine on your device</strong>
 <p>Choose the operating system on the computer where you will run the command. Install the public CA once for the panel, hosted sites, and managed HTTPS services.</p>
@@ -172,8 +175,21 @@ basaltwater-web ca --json</code></pre>
 </div></details></section>'''
 
 
+def _visited_trust(trust: dict[str, Any], visited: str | None, manifest: dict[str, Any]) -> dict[str, Any]:
+    """Describe the certificate that this visitor's address uses.
+
+    The MagicDNS name can have a public certificate while LAN addresses keep the machine's own.
+    """
+    if visited and visited == manifest.get("public_name"):
+        return {"publicly_trusted": True}
+    return {**trust, "url": on_host(str(trust["url"]), visited, manifest)} if trust.get("url") else trust
+
+
 def _trust_options(manifest: dict[str, Any]) -> dict[str, Any]:
+    public_name = manifest.get("public_name")
     return {
+        "public_url": (on_host(str(manifest["panel_url"]), public_name, manifest)
+                       if public_name and manifest.get("panel_url") else None),
         "fallback_ip": manifest.get("ca_fallback_ip", manifest.get("host")),
         "ssh_host": manifest.get("ssh_host", manifest["host"]),
         "proxmox": manifest["system_type"] == "server_proxmox",
@@ -193,9 +209,8 @@ def render_public_trust(state: WebPanelState, visited_host: str | None = None) -
     """
     manifest = state.manifest
     trust = state.certificate_trust()
-    if trust and trust.get("url"):
-        trust = {**trust, "url": on_host(str(trust["url"]), visited_host, manifest)}
     if trust:
+        trust = _visited_trust(trust, visited_host, manifest)
         section = _render_certificate_trust(trust, **_trust_options(manifest), public=True)
     else:
         section = f'''<section aria-labelledby="trust-heading">
@@ -204,8 +219,13 @@ def render_public_trust(state: WebPanelState, visited_host: str | None = None) -
 <div class="trust-panel-public"><strong>No enrollment details published</strong>
 <p>This machine does not publish a certificate for client installation. Ask its administrator how to trust its HTTPS certificate.</p></div></section>'''
     host = html.escape(manifest["host"])
-    header = f'''<header class="dashboard-header"><div><p class="eyebrow">Basaltwater web panel</p><h1>Trust this machine</h1>
-<p>Install this machine's certificate once so browsers and tools trust the web panel and its sites without warnings. This page is public; the panel itself requires sign-in.</p>
+    title, introduction = (
+        ("Sign in to continue", "Browsers and apps already trust this address. This page is public; the panel itself requires sign-in.")
+        if trust and trust.get("publicly_trusted") is True else
+        ("Trust this machine", "Install this machine's certificate once so browsers and tools trust the web panel and its sites "
+         "without warnings. This page is public; the panel itself requires sign-in."))
+    header = f'''<header class="dashboard-header"><div><p class="eyebrow">Basaltwater web panel</p><h1>{title}</h1>
+<p>{introduction}</p>
 <dl class="meta"><div><dt>Host</dt><dd><code>{host}</code></dd></div></dl></div>
 <a class="refresh-link" href="/">Sign in</a></header>'''
     return render_document(
@@ -934,8 +954,7 @@ def render_page(state: WebPanelState, *, proxmox_query: ProxmoxQuery | None = No
     trust = state.certificate_trust()
     if trust:
         visited = VISITED_HOST.get()
-        if trust.get("url"):
-            trust = {**trust, "url": on_host(str(trust["url"]), visited, manifest)}
+        trust = _visited_trust(trust, visited, manifest)
         panel_url = manifest.get("panel_url")
         share_url = (on_host(panel_url, visited, manifest).rstrip("/") + PUBLIC_TRUST_PATH
                      if isinstance(panel_url, str) and urllib.parse.urlsplit(panel_url).scheme == "https" else None)

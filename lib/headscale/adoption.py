@@ -24,7 +24,7 @@ from lib.headscale.backup import snapshot_files, validate_backup
 from lib.headscale.private import read_private
 from lib.headscale.server import (
     REVIEWED_SHA256, SUPPORTED_ARCHITECTURES, Release, ServerManifest, ServerPaths, configtest, installed_version,
-    manifest_for, preflight, private_directory, regular_bytes, render_config, render_nginx,
+    is_managed_site, manifest_for, preflight, private_directory, regular_bytes, render_config,
     require_capabilities, stopped, verify_package,
 )
 from lib.operation_state import OperationStateStore
@@ -161,7 +161,7 @@ def _inspect(config: SetupConfig, package: Path, paths: ServerPaths) -> dict:
     native = parse_json(regular_bytes(paths.config))
     if json.dumps(native, sort_keys=True) != json.dumps(parse_json(render_config(config, paths)), sort_keys=True):
         raise ValueError("Unsupported native config/DNS/layout; use manual migration")
-    if regular_bytes(paths.nginx) != render_nginx(str(config.headscale_domain)).encode():
+    if not is_managed_site(regular_bytes(paths.nginx), str(config.headscale_domain)):
         raise ValueError("Ingress must already match the managed direct TLS contract")
     for suffix in ("-wal", "-shm", "-journal"):
         if os.path.lexists(paths.data / ("db.sqlite" + suffix)):

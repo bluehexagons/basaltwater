@@ -7,6 +7,7 @@ import json
 import os
 import re
 import sys
+import time
 from datetime import datetime, timezone
 
 if __name__ == "__main__" and not __package__:
@@ -92,6 +93,23 @@ def complete_delivery(adapter, key_id: str, node_id: str, tags: list[str]) -> di
         return {"node": projected, "key_id": key_id}
 
 
+def certify(adapter, node_id: object, request: object) -> dict:
+    """Certify one enrolled machine for the name this server knows it by."""
+    from lib.headscale import certificate_issuer as issuer
+
+    if not issuer.DIRECTORY.is_dir():
+        return {"name": None, "chain": None, "reason": "disabled"}
+    nodes = [node for node in adapter.nodes() if node["id"] == admin.identifier(node_id)]
+    if len(nodes) != 1 or not isinstance(request, str):
+        raise ValueError("Exact enrolled machine required")
+    name = None
+    try:
+        name = issuer.machine_name(nodes[0], adapter.config["dns"]["base_domain"])
+        return {"name": name, "chain": issuer.issue(name, request, now=time.time()), "reason": None}
+    except issuer.IssueError as exc:
+        return {"name": name, "chain": None, "reason": str(exc)}
+
+
 def execute_request(payload: bytes) -> dict:
     try:
         if os.geteuid() != 0 or len(payload) > 16384:
@@ -131,6 +149,8 @@ def execute_request(payload: bytes) -> dict:
 
             mode = parameters["mode"]
             result = inspect_access(adapter) if mode is None else set_access(adapter, mode)
+        elif action == "certificate" and set(parameters) == {"node_id", "request"}:
+            result = certify(adapter, parameters["node_id"], parameters["request"])
         elif action == "status" and not parameters:
             from lib.headscale.status import server_status
 

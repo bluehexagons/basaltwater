@@ -176,6 +176,10 @@ def _record_remote_access_output(line: str) -> None:
             _LAST_REMOTE_ACCESS_DETAILS["web-panel-ca-sha256"] = fingerprint
         return
 
+    if text == "Web panel certificate over Tailscale: public":
+        _LAST_REMOTE_ACCESS_DETAILS["web-panel-tailscale-certificate"] = "public"
+        return
+
     device_id_prefix = "Syncthing device ID:"
     if text.startswith(device_id_prefix):
         device_id = text[len(device_id_prefix) :].strip()

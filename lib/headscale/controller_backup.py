@@ -25,6 +25,7 @@ KEEP = 10
 MAX_AGE = timedelta(days=7)
 STAMP = "%Y%m%dT%H%M%SZ"
 DEVICES = "devices.json"
+CERTIFICATES = "certificates.json"  # Requests of certified machines; nothing in them is secret.
 FILES = ("config.yaml", "policy.hujson", "noise.key", "derp.key", "manifest.json", "db.sqlite", "backup.json", "RECOVERY.txt")
 
 
@@ -68,7 +69,8 @@ def back_up(reference: str, *, workspace: str | None = None) -> Path:
     binding = resolve_management(reference, workspace=workspace)
     with resource_lock("headscale-management", normalize_workspace_dir(workspace)):
         devices = [node["id"] for node in _control(binding, "admin", {"action": "nodes_list", "parameters": {}})["nodes"]]
-        files = unpack(_request(binding, "backup")["files"])
+        snapshot = _request(binding, "backup")
+        files = unpack(snapshot["files"])
         _verify(files, binding.endpoint)
         root = _directory(binding.server_id, workspace)
         for directory in (root.parent, root):
@@ -84,6 +86,7 @@ def back_up(reference: str, *, workspace: str | None = None) -> Path:
             for name, content in files.items():
                 write_bytes_atomic(str(staging / name), content)
             write_bytes_atomic(str(staging / DEVICES), json.dumps(devices).encode())
+            write_bytes_atomic(str(staging / CERTIFICATES), json.dumps(snapshot.get("certificates", {})).encode())
             fsync_tree(str(staging))
             rename_path_durable(str(staging), str(destination))
         _request(binding, "confirm")
@@ -113,6 +116,17 @@ def restore(reference: str, files: dict[str, bytes], *, workspace: str | None = 
     with resource_lock("headscale-management", normalize_workspace_dir(workspace)):
         result = _request(binding, "restore", pack(files))
     return None if result.get("restored") is True else str(result.get("reason"))
+
+
+def restore_certificates(reference: str, source: Path, *, workspace: str | None = None) -> int:
+    """Let a restored server renew its machines' certificates; return how many."""
+    try:
+        requests = parse_json((source / CERTIFICATES).read_bytes())
+    except (OSError, ValueError):
+        return 0  # Backups from earlier versions have none.
+    if not isinstance(requests, dict) or not requests:
+        return 0
+    return _request(resolve_management(reference, workspace=workspace), "certificates", requests)["registered"]
 
 
 def saved_devices(path: Path) -> list[str]:

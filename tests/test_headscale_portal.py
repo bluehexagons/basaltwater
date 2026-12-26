@@ -29,7 +29,7 @@ from lib.privilege_client import PrivilegeRequestRejected
 from tests.test_agent_privilege_broker import policy
 
 SERVER = {"endpoint": "https://vpn.example.com", "base_domain": "mesh.example.com", "version": "0.29.9", "newest": "0.29.9",
-          "access": "personal", "checked": None, "problems": [], "backup": None, "alerts": False}
+          "access": "personal", "checked": None, "problems": [], "backup": None, "certificates": None, "alerts": False}
 INVENTORY = {"users": [{"id": "12", "name": "alice"}], "nodes": [], "server": SERVER}
 SECRET = "hskey-authreq-verified_auth_id_1234567"
 CODE = SECRET[-6:]
@@ -360,7 +360,7 @@ class HeadscaleRouteTests(unittest.TestCase):
         self.assertEqual({"action": "headscale-register", "user": "12", "code": CODE}, self.exchange.call_args.args[0])
 
     def test_the_page_shows_what_needs_attention(self):
-        node = {"id": "7", "node_id": "7", "hostname": "agent-1", "addresses": ["100.64.0.7"], "tags": ["tag:agent"],
+        node = {"id": "7", "node_id": "7", "hostname": "agent", "given_name": "agent-1", "addresses": ["100.64.0.7"], "tags": ["tag:agent"],
                 "user_id": None, "online": True, "expiry": None}
         self.exchange.return_value = {
             "users": [{"id": "12", "name": "alice"}, {"id": "13", "name": "bob"}],

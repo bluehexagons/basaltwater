@@ -14,7 +14,7 @@ import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
-from urllib.parse import urlencode
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 from common.service_tools import web_panel_service as panel
 from common.service_tools import web_panel_t3 as t3
@@ -136,6 +136,26 @@ class PanelT3PairingTests(unittest.TestCase):
         page = self.request("GET", host="coding.mesh.example.com")
         self.assertNotIn('value="remote"', page)
         self.assertIn("They work on any network", page)
+
+    def test_a_publicly_trusted_name_has_nothing_to_install(self):
+        self._join_tailscale()
+        self.assertIn("trust its certificate", self.request("GET", host="coding.mesh.example.com"))
+        self.state.manifest["public_name"] = "coding.mesh.example.com"
+        page = self.request("GET", host="coding.mesh.example.com")
+        self.assertIn("There is no certificate to install.", page)
+        self.assertNotIn("trust its certificate", page)
+        page = self.request("GET", host="192.0.2.20")
+        self.assertIn("trust its certificate", page)
+        self.assertIn("and needs no certificate installation", page)
+
+    def test_a_phone_can_hand_the_link_to_its_own_app(self):
+        page = self.request("POST", fields=self.form("other"))
+        link = re.search(r'href="(t3code:[^"]+)"', page)
+        self.assertIsNotNone(link)
+        parts = urlsplit(link[1])
+        self.assertEqual(("t3code", "connections", "/new"), (parts.scheme, parts.netloc, parts.path))
+        self.assertEqual({"pairingUrl": [self.url]}, parse_qs(parts.query))
+        self.assertNotIn("t3code://", self.request("POST", fields=self.form("browser")))
 
     def test_a_machine_without_tailscale_offers_no_remote_pairing(self):
         self.assertNotIn("Tailscale", self.request("GET"))

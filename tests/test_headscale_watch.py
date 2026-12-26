@@ -17,6 +17,7 @@ from unittest.mock import MagicMock, patch
 from common.service_tools import headscale_watch as tool
 from lib.config import SetupConfig
 from lib.headscale import status, watch
+from lib.headscale.machine_certificate import Certificate
 from lib.headscale.server import INSTALL_VERSION, ServerPaths
 from lib.headscale.watch import Problem
 from web import headscale_watch_steps as steps
@@ -42,6 +43,9 @@ class InspectionTests(unittest.TestCase):
         self.connection = self.enterContext(patch.object(watch.http.client, "HTTPSConnection")).return_value
         self.connection.getresponse.return_value.status = 200
         self.certificate(80)
+        self.machines = {}
+        self.enterContext(patch.object(watch, "registered", side_effect=lambda directory: sorted(self.machines)))
+        self.enterContext(patch.object(watch, "read_certificate", side_effect=lambda path: self.machines[path.stem]))
 
     def certificate(self, days_left: float, lifetime: int = 90) -> None:
         form = "%b %d %H:%M:%S %Y GMT"
@@ -69,6 +73,21 @@ class InspectionTests(unittest.TestCase):
         self.assertEqual([f"error:certificate:{name}" for name in NAMES], self.keys())
         self.context.wrap_socket.side_effect = ConnectionRefusedError
         self.assertEqual([f"error:site:{name}" for name in NAMES], self.keys())
+
+    def test_a_machine_that_cannot_keep_its_certificate_is_reported(self):
+        good, late = (Certificate(frozenset(), "", NOW - (90 - left) * DAY, NOW + left * DAY) for left in (80, 17))
+        self.machines = {"agent-1.mesh.example.com": good, "agent-2.mesh.example.com": good}
+        self.assertEqual([], self.keys())
+        for unrenewed in (late, None):
+            self.machines["agent-2.mesh.example.com"] = unrenewed
+            self.assertEqual(["warning:machine-certificate:agent-2.mesh.example.com"], self.keys())
+        self.machines["agent-2.mesh.example.com"] = good
+        paths = []
+        self.connection.request.side_effect = lambda method, path, **options: paths.append(path)
+        self.connection.getresponse.side_effect = lambda: SimpleNamespace(
+            status=404 if paths[-1].endswith(".pem") else 200, read=lambda *size: b"")
+        self.assertEqual(["warning:machine-certificates"], self.keys())
+        self.assertEqual("/basaltwater/certificates/agent-1.mesh.example.com.pem", paths[-1])
 
     def test_a_stopped_server_is_one_problem(self):
         self.health.side_effect = RuntimeError("failed")
@@ -145,7 +164,7 @@ class NotificationTests(unittest.TestCase):
             summary = status.server_status(admin)
             self.assertEqual({
                 "endpoint": "https://vpn.example.com", "version": "0.29.8", "newest": INSTALL_VERSION, "access": "personal",
-                "checked": NOW, "problems": [{"severity": "error", "message": DOWN.message}], "backup": None, "alerts": False,
+                "checked": NOW, "problems": [{"severity": "error", "message": DOWN.message}], "backup": None, "certificates": None, "alerts": False,
             }, summary)
             (self.paths.private / "last-backup.json").write_text(json.dumps({"schema": 1, "time": "2027-01-15T08:00:00+00:00"}))
             self.assertEqual(NOW, status.server_status(admin)["backup"])

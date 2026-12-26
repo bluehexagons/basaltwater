@@ -59,15 +59,15 @@ class SyntheticHeadscaleBroker:
         self.inventory = {"users": [{"id": "12", "name": "alice <script>bad()</script>"},
                                     {"id": "13", "name": "unused & person"}],
                           "nodes": [{"id": "7", "node_id": "native-7", "user_id": "12",
-                                     "hostname": "laptop <img src=x onerror=bad()>",
+                                     "hostname": "laptop <img src=x onerror=bad()>", "given_name": "",
                                      "addresses": ["100.64.0.7"], "tags": [],
                                      "online": True, "expiry": "2030-01-01T00:00:00Z"},
-                                    {"id": "8", "node_id": "native-8", "user_id": None, "hostname": "agent-1",
+                                    {"id": "8", "node_id": "native-8", "user_id": None, "hostname": "agent-1", "given_name": "agent-1",
                                      "addresses": ["100.64.0.8"], "tags": ["tag:agent"], "online": False, "expiry": None}],
                           "server": {"endpoint": "https://vpn.example.test", "base_domain": "mesh.example.test",
                                      "version": "0.29.8", "newest": "0.29.9", "access": "personal", "checked": int(time.time()),
                                      "problems": [{"severity": "warning", "message": "The certificate <b>expires</b> in 5 days"}],
-                                     "backup": None, "alerts": False}}
+                                     "backup": None, "certificates": 1, "alerts": False}}
 
     def __call__(self, message: dict, *, timeout: float | None = None) -> dict:
         with self.lock:

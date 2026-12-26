@@ -106,7 +106,7 @@ class HeadscaleServerTests(unittest.TestCase):
                 path.write_text("retained-private-fixture")
             paths.config.write_text(server.render_config(configuration(), paths))
             domain = configuration().headscale_domain
-            paths.nginx.write_text(server.render_nginx(domain, pending_log=False))
+            paths.nginx.write_text(server.render_nginx(domain, revision=1))
             paths.nginx.chmod(0o644)
             before = {path: path.read_text() for path in retained}
             preflight.return_value = server.manifest_for(configuration())
@@ -114,9 +114,12 @@ class HeadscaleServerTests(unittest.TestCase):
             with patch.object(steps, "ServerPaths", return_value=paths), \
                     patch.object(steps, "publish_config") as publish:
                 steps.configure_headscale(configuration(headscale_resolvers=["100.64.0.7"]))
-                # An unedited earlier site gains device codes; an edited one is kept.
+                # An unedited earlier site is updated; an edited one is kept.
                 self.assertEqual(server.render_nginx(domain), paths.nginx.read_text())
-                paths.nginx.write_text("# edited\n" + server.render_nginx(domain, pending_log=False))
+                paths.nginx.write_text(server.render_nginx(domain, revision=2))
+                steps.configure_headscale(configuration())
+                self.assertEqual(server.render_nginx(domain), paths.nginx.read_text())
+                paths.nginx.write_text("# edited\n" + server.render_nginx(domain, revision=1))
                 steps.configure_headscale(configuration())
                 self.assertTrue(paths.nginx.read_text().startswith("# edited\n"))
                 self.assertNotIn("syslog", paths.nginx.read_text())

@@ -279,6 +279,17 @@ touch "$db/cert9.db"'''),
         self.assertEqual(result["status"], "public")
         self.assertEqual(failed["status"], "unknown")
 
+    def test_a_public_name_is_verified_on_this_machine_without_its_own_ca(self):
+        name = "vm.mesh.example.com"
+        policy = {"certificate": "/certs/server.crt", "ca_certificate": "/certs/ca.crt", "base_url": f"https://{name}:8443",
+                  "public_name": {"name": name, "certificate": "/public/chain.pem", "certificate_key": "/public/server.key"}}
+        with patch("common.service_tools.basaltwater_web.os.path.isfile", return_value=False), \
+                patch("common.service_tools.basaltwater_web._verify_live_tls") as verify:
+            self.assertEqual("public", _certificate_trust(policy)["status"])
+            verify.assert_called_once_with(name, 8443, None, connect_host="127.0.0.1")
+            other = _certificate_trust({**policy, "base_url": "https://vm.example.test:8443"})
+        self.assertEqual("configured CA certificate is missing", other["reason"])
+
     def test_live_vm_ca_cannot_be_reported_as_public(self):
         with (
             patch("common.service_tools.basaltwater_web.os.path.isfile", return_value=True),

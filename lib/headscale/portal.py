@@ -165,7 +165,7 @@ def snapshot() -> dict:
                 raise ValueError("Invalid Headscale inventory")
             safe = {}
             for key in (("id", "name") if collection == "users" else
-                        ("id", "node_id", "hostname", "addresses", "tags", "user_id", "online", "expiry")):
+                        ("id", "node_id", "hostname", "given_name", "addresses", "tags", "user_id", "online", "expiry")):
                 value = record.get(key)
                 if key in {"addresses", "tags"}:
                     if not isinstance(value, list) or len(value) > 32 or any(not isinstance(v, str) or len(v) > 128 for v in value):

@@ -66,7 +66,7 @@ class ApprovalTests(unittest.TestCase):
         self.assertEqual(1, site.count("access_log syslog:"))
         self.assertIn(f"if=${PENDING_LOG_TAG};", site)
         self.assertIn('"~^/register/(hskey-authreq-[A-Za-z0-9_-]{24})$" $1; default \'\';', site)
-        self.assertNotIn("syslog", render_nginx("vpn.example.com", pending_log=False))
+        self.assertNotIn("syslog", render_nginx("vpn.example.com", revision=1))
 
 
 class CommandTests(unittest.TestCase):

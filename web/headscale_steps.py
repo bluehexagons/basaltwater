@@ -16,7 +16,7 @@ from lib.headscale.backup import upgrade_headscale, validate_upgrade
 from lib.headscale.config import validate_headscale_settings
 from lib.headscale.server import (
     INSTALL_VERSION, REVIEWED_SHA256, Release, ServerPaths, configtest, health, install_deb,
-    installed_version, load_manifest, manifest_for, preflight, private_directory, publish_config,
+    installed_version, is_managed_site, load_manifest, manifest_for, preflight, private_directory, publish_config,
     regular_bytes, relay_update, render_config, render_nginx, require_capabilities,
     runtime_operation, stopped, verify_package,
 )
@@ -149,9 +149,10 @@ def configure_headscale(config: SetupConfig) -> None:
             if existing:
                 # Preserve policy, keys and verified DNS settings on ordinary reruns.
                 domain = str(config.headscale_domain)
-                if regular_bytes(paths.nginx) == render_nginx(domain, pending_log=False).encode():
+                site = regular_bytes(paths.nginx)
+                if site != render_nginx(domain).encode() and is_managed_site(site, domain):
                     _nginx_publish(render_nginx(domain), paths)
-                    print("  ✓ Short-code device approval enabled")
+                    print("  ✓ Control site updated")
                 updated = relay_update(config, paths)
                 if updated is not None:
                     publish_config(updated, paths, gid=pwd.getpwnam("headscale").pw_gid)

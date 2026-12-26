@@ -16,6 +16,10 @@ import unittest
 from unittest.mock import patch
 
 from common import godot_web_steps
+from common.service_tools import basaltwater_web
+from common.web_panel_steps import render_web_panel_nginx
+from lib.config import WEB_PANEL_CA_HTTP_PORT
+from lib.headscale import server as headscale_server
 from lib.nginx_config import generate_merged_nginx_config
 
 
@@ -68,8 +72,9 @@ class NginxServingCase(unittest.TestCase):
         site = re.sub(r"\n    listen \[::\]:[^\n]*", "", cls.site_config())
         site = re.sub(r"listen 80\b", f"listen 127.0.0.1:{cls.http_port}", site)
         site = re.sub(r"listen (?:443|8443) ssl", f"listen 127.0.0.1:{cls.https_port} ssl", site)
-        site = re.sub(r"ssl_certificate [^;]+;", f"ssl_certificate {cert};", site)
-        site = re.sub(r"ssl_certificate_key [^;]+;", f"ssl_certificate_key {key};", site)
+        # A test that names its own files below the root keeps them.
+        site = re.sub(rf"ssl_certificate (?!{re.escape(str(cls.root))})[^;]+;", f"ssl_certificate {cert};", site)
+        site = re.sub(rf"ssl_certificate_key (?!{re.escape(str(cls.root))})[^;]+;", f"ssl_certificate_key {key};", site)
         temporary = "".join(
             f"    {name}_temp_path {cls.root}/tmp;\n"
             for name in ("client_body", "proxy", "fastcgi", "uwsgi", "scgi")
@@ -234,6 +239,71 @@ class TestPreviewGateway(NginxServingCase):
                              ("/sites/dev/guide/", None)):
             with self.subTest(path=path):
                 self.assertEqual(self.get(path)[1]["Cross-Origin-Opener-Policy"], policy)
+
+
+class TestPublicName(NginxServingCase):
+    """One trusted name beside the addresses that keep this machine's own certificate."""
+
+    NAME = "vm.mesh.example.com"
+
+    @classmethod
+    def site_config(cls) -> str:
+        cls.write({"index.html": "landing"})
+        public = {"name": cls.NAME, "certificate": f"{cls.root}/public.pem", "certificate_key": f"{cls.root}/public.key"}
+        subprocess.run(
+            [_OPENSSL, "req", "-x509", "-nodes", "-days", "1", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
+             "-keyout", public["certificate_key"], "-out", public["certificate"], "-subj", f"/CN={cls.NAME}",
+             "-addext", f"subjectAltName=DNS:{cls.NAME}"], check=True, capture_output=True, timeout=30,
+        )
+        cls.forward_port, cls.panel_port, ca_port = _free_ports(3)
+        route = {"listen": cls.forward_port, "name": "app", "owner": "agent", "profile": "general",
+                 "target_host": "127.0.0.1", "target_port": 9}
+        policy = {"access_sources": [], "certificate": "/cert", "certificate_key": "/key", "public_name": public}
+        with patch.object(godot_web_steps, "GODOT_WEB_ROOT", str(cls.root)):
+            shared = godot_web_steps.render_nginx_config("/cert", "/key", public_name=public)
+        forward = basaltwater_web.render_forward_nginx([route], policy)
+        panel = render_web_panel_nginx(["vm.example.test", cls.NAME, "192.0.2.10"], cls.panel_port,
+                                       cert_path="/cert", key_path="/key", public_name=public)
+        panel = panel.replace("/var/log/nginx/", f"{cls.root}/").replace(
+            f"listen {WEB_PANEL_CA_HTTP_PORT}", f"listen 127.0.0.1:{ca_port}")
+        return re.sub(rf"listen ({cls.forward_port}|{cls.panel_port}) ssl", r"listen 127.0.0.1:\1 ssl", shared + forward + panel)
+
+    def test_only_the_public_name_uses_the_public_certificate(self) -> None:
+        own, public = ((self.root / name).read_text() for name in ("cert.pem", "public.pem"))
+        for port in (self.https_port, self.forward_port, self.panel_port):
+            for name, expected in ((self.NAME, public), ("vm.example.test", own), ("192.0.2.10", own), (None, own)):
+                with self.subTest(port=port, name=name):
+                    context = ssl._create_unverified_context()
+                    with socket.create_connection(("127.0.0.1", port), timeout=5) as raw, \
+                            context.wrap_socket(raw, server_hostname=name) as stream:
+                        self.assertEqual(expected, ssl.DER_cert_to_PEM_cert(stream.getpeercert(True) or b""))
+
+    def test_both_names_serve_the_same_site(self) -> None:
+        for name in (self.NAME, "vm.example.test"):
+            with self.subTest(name=name):
+                connection = http.client.HTTPSConnection("127.0.0.1", self.https_port, timeout=5,
+                                                         context=ssl._create_unverified_context())
+                self.addCleanup(connection.close)
+                connection.request("GET", "/", headers={"Host": name})
+                self.assertIn("landing", connection.getresponse().read().decode())
+
+
+class TestPublishedCertificates(NginxServingCase):
+    @classmethod
+    def site_config(cls) -> str:
+        cls.write({"published/agent-1.mesh.example.com.pem": "chain", "published/agent-1.mesh.example.com.csr": "request",
+                   "secret.pem": "secret"})
+        with patch.object(headscale_server, "CERTIFICATES", f"{cls.root}/published"):
+            site = headscale_server.render_nginx("vpn.example.com")
+        return site.replace("127.0.0.1:8080", f"127.0.0.1:{_free_ports(1)[0]}")
+
+    def test_the_control_site_publishes_certificates_only(self) -> None:
+        self.assert_page("/basaltwater/certificates/agent-1.mesh.example.com.pem", 200, "chain")
+        self.assert_page("/basaltwater/certificates/missing.pem", 404, "")
+        # Everything else is a request to Headscale, which does not run here.
+        for name in ("agent-1.mesh.example.com.csr", "", "%2e%2e/secret.pem", "..%2fsecret.pem", "%2e%2e%2fsecret.pem"):
+            with self.subTest(name=name):
+                self.assert_page("/basaltwater/certificates/" + name, 502, "")
 
 
 # The shared base has no site of its own to serve.

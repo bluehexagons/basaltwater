@@ -21,7 +21,7 @@ def messages() -> dict:
         "Node": [("id", 1, "uint64"), ("ip_addresses", 5, "string", True),
                  ("name", 6, "string"), ("user", 7, "User"),
                  ("expiry", 10, "Timestamp"), ("pre_auth_key", 11, "PreAuthKey"), ("tags", 26, "string", True),
-                 ("online", 22, "bool")],
+                 ("given_name", 21, "string"), ("online", 22, "bool")],
         "PreAuthKey": [("user", 1, "User"), ("id", 2, "uint64"),
                        ("key", 3, "string"), ("reusable", 4, "bool"),
                        ("ephemeral", 5, "bool"), ("used", 6, "bool"),

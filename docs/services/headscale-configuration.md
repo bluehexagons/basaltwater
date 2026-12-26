@@ -35,6 +35,8 @@ silently moves an enrolled client. Registry renames retain the stable selection.
 
 `--headscale-dns-token-file PATH` keeps the public address records
 [current in Cloudflare](headscale-hosting.md#managed-public-dns).
+`--headscale-certificates` uses the same token to give enrolled machines
+[publicly trusted certificates](headscale-hosting.md#public-certificates-for-machines).
 `--headscale-user NAME` creates a person and `--headscale-access personal|shared`
 applies an [access mode](headscale-management.md#people-devices-and-access) after
 hosting setup. The token path, user and access mode are not saved, so a rerun

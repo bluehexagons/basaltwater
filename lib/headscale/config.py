@@ -33,7 +33,7 @@ HOST_FIELDS = (
 )
 CLIENT_FIELDS = ("tailscale", "tailscale_server", "tailscale_server_id", "tailscale_login_server")
 CONTROLLER_FIELDS = ("headscale_name", "headscale_registration_id", "headscale_registration_binding", "tailscale_tags")
-TOGGLES = ("headscale", "headscale_dns", "unbound")
+TOGGLES = ("headscale", "headscale_dns", "headscale_certificates", "unbound")
 FIELDS = (*TOGGLES, *HOST_FIELDS, *CLIENT_FIELDS, *CONTROLLER_FIELDS)
 # Used once and never saved, so a rerun cannot undo later changes.
 ONE_TIME_FIELDS = ("headscale_dns_token_file", "headscale_user", "headscale_access", "headscale_upgrade")
@@ -95,6 +95,7 @@ def add_headscale_arguments(parser: argparse.ArgumentParser, *, for_remote: bool
         ("headscale", "Manage Headscale hosting; disable preserves server data"),
         ("unbound", "Manage Unbound on an enrolled Debian DNS node; does not publish DNS"),
         ("headscale_dns", "Keep the public control and join addresses current in Cloudflare; disable removes the stored token"),
+        ("headscale_certificates", "Give enrolled machines publicly trusted certificates through managed DNS; their names appear in public certificate logs"),
     ):
         parser.add_argument("--" + name.replace("_", "-"), action=argparse.BooleanOptionalAction, default=None, help=help_text)
     parser.add_argument("--headscale-upgrade", action="store_true", default=None,
@@ -192,6 +193,10 @@ def validate_headscale_settings(config: SetupConfig, *, complete: bool = False) 
         raise ValueError("--headscale-upgrade requires Headscale hosting")
     if complete and config.headscale_dns and config.headscale is None:
         raise ValueError("Managed public DNS requires Headscale hosting")
+    if complete and config.headscale_certificates and config.headscale is None:
+        raise ValueError("--headscale-certificates requires Headscale hosting; use it on the control server")
+    if complete and config.headscale and config.headscale_certificates and not config.headscale_dns:
+        raise ValueError("--headscale-certificates requires managed DNS; add --headscale-dns-token-file or --no-headscale-certificates")
     if not any(getattr(config, name) is not None for name in FIELDS):
         return
     if config.system_type not in SUPPORTED_PROFILES or config.container_base != "debian":

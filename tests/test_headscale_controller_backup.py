@@ -38,6 +38,7 @@ class ControllerBackupTests(unittest.TestCase):
         self.workspace = self.enterContext(tempfile.TemporaryDirectory())
         self.binding = ManagementBinding(SERVER, URL, SSHBinding("control.example.com", "/private/key", "/private/hosts"))
         self.files, self.nodes, self.reply, self.sent = snapshot(), [{"id": "1"}, {"id": "2"}], {"restored": True}, []
+        self.requests = {"agent-1.mesh.example.com": b"request"}
         for name, value in {
             "resolve_management": lambda *args, **options: self.binding,
             "resource_lock": lambda *args, **options: nullcontext(),
@@ -50,7 +51,12 @@ class ControllerBackupTests(unittest.TestCase):
         self.assertEqual(("backup", URL), (name, request["endpoint"]))
         self.sent.append(request["action"])
         if request["action"] == "backup":
-            return {"files": backup.pack(self.files)}
+            return {"files": backup.pack(self.files), "certificates": backup.pack(self.requests)}
+        if request["action"] == "certificates":
+            if isinstance(self.requests, Exception):
+                raise self.requests
+            self.assertEqual(self.requests, backup.unpack(request["files"]))
+            return {"registered": len(self.requests)}
         if request["action"] == "restore":
             self.assertEqual(self.files, backup.unpack(request["files"]))
             return self.reply
@@ -60,7 +66,7 @@ class ControllerBackupTests(unittest.TestCase):
         self.assertIsNone(backups.unsaved_devices(SERVER, ["1"], workspace=self.workspace))
         path = backups.back_up("mesh", workspace=self.workspace)
         self.assertEqual(["backup", "confirm"], self.sent)
-        self.assertEqual({*backups.FILES, backups.DEVICES}, {item.name for item in path.iterdir()})
+        self.assertEqual({*backups.FILES, backups.DEVICES, backups.CERTIFICATES}, {item.name for item in path.iterdir()})
         self.assertEqual({0o600}, {item.stat().st_mode & 0o777 for item in path.iterdir()})
         self.assertEqual({0o700}, {item.stat().st_mode & 0o777 for item in (path, path.parent, path.parent.parent)})
         self.assertEqual(self.files, backups.read_backup(path, URL)[0])
@@ -148,7 +154,15 @@ class ControllerBackupTests(unittest.TestCase):
         self.assertEqual((1, []), (code, self.sent))
         self.assertIn("has 2 enrolled systems now", output)
         self.assertEqual(0, self.command("restore", "mesh", "--yes")[0])
-        self.assertEqual(["restore"], self.sent)
+        self.assertEqual(["restore", "certificates"], self.sent)
+        self.requests = TransportError("Unconfirmed")
+        code, output, _ = self.command("restore", "mesh", "--yes")
+        self.assertEqual((0, True), (code, "were not registered again" in output))
+        self.requests = {}
+        backups.list_backups(SERVER, workspace=self.workspace)[-1].joinpath(backups.CERTIFICATES).unlink()
+        self.sent.clear()
+        self.assertEqual(0, self.command("restore", "mesh", "--yes")[0])
+        self.assertEqual(["restore"], self.sent, "Backups from earlier versions have no requests")
         self.reply = {"restored": False, "reason": "version"}
         code, _, errors = self.command("restore", "mesh", "--yes")
         self.assertEqual((1, True), (code, "Nothing changed: the server's Headscale version" in errors))
@@ -174,6 +188,26 @@ class ServiceTests(unittest.TestCase):
         with patch.object(service, "import_snapshot", side_effect=RuntimeError("secret detail")):
             self.assertNotIn("secret", json.dumps(self.request("restore", {})))
         self.assertFalse(self.request("other")["ok"])
+
+    def test_certified_machines_follow_the_network(self):
+        requests = {"agent-1.mesh.example.com": b"request"}
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        adapter = service.NativeAdmin.return_value
+        adapter.config = {"dns": {"base_domain": "mesh.example.com"}}
+        with patch.object(service.issuer, "DIRECTORY", directory), patch.object(service, "run") as run, \
+                patch.object(service.issuer, "register") as register, \
+                patch.object(service.issuer, "saved_requests", return_value=requests), \
+                patch.object(service, "export_snapshot", return_value={}):
+            saved = self.request("backup")["result"]["certificates"]
+            self.assertEqual({"registered": 1}, self.request("certificates", saved)["result"])
+            register.assert_called_once_with("agent-1.mesh.example.com", "request")
+            self.assertIn("basaltwater-headscale-certificates.service", run.call_args.args[0])
+            other = backup.pack({"agent-1.other.example.com": b"request"})
+            self.assertEqual({"registered": 0}, self.request("certificates", other)["result"])
+            directory.rmdir()
+            self.assertEqual({"registered": 0}, self.request("certificates", saved)["result"])
+            directory.mkdir()
+            register.assert_called_once()
 
     def test_compressed_content_is_bounded(self):
         with patch.object(backup, "MAX_FILE_BYTES", 10), self.assertRaises(ValueError):

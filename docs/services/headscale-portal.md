@@ -6,8 +6,8 @@ manifest. An external registry entry cannot enable administration. Proxmox
 panels retain their restricted scope. Rerun portal setup after installing
 Headscale. The private Headscale manifest keeps its existing permissions.
 
-The page shows the server's version, access mode, last backup, alerts and
-[check results](headscale-hosting.md#server-checks-and-alerts), then its devices
+The page shows the server's version, access mode, last backup, public certificates,
+alerts and [check results](headscale-hosting.md#server-checks-and-alerts), then its devices
 and people. Links to agent VMs open their panels at their MagicDNS names.
 
 To add a device, open the join page on it and sign in. In the portal, choose the

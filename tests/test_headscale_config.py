@@ -94,6 +94,22 @@ class TestHeadscaleConfig(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "Headscale hosting"):
                     validate_headscale_settings(patch_only, complete=True)
 
+    def test_certificates_belong_to_a_control_server_with_managed_dns(self):
+        flags = "--headscale-zone example.com --headscale-certificates"
+        with self.assertRaisesRegex(ValueError, "--headscale-dns-token-file"):
+            validate_headscale_settings(self.parse(flags), complete=True)
+        with self.assertRaisesRegex(ValueError, "control server"):
+            validate_headscale_settings(self.parse("--headscale-certificates"), complete=True)
+        config = self.parse(flags + " --headscale-dns")
+        validate_headscale_settings(config, complete=True)
+        for command in (config.to_setup_command(), config.to_remote_args()):
+            self.assertIn("--headscale-certificates", command)
+        with self.assertRaisesRegex(ValueError, "--no-headscale-certificates"):
+            validate_headscale_settings(merge_setup_configs(config, self.parse("--no-headscale-dns")), complete=True)
+        stopped = merge_setup_configs(config, self.parse("--no-headscale-dns --no-headscale-certificates"))
+        validate_headscale_settings(stopped, complete=True)
+        self.assertIn("--no-headscale-certificates", stopped.to_remote_args())
+
     def test_one_time_choices_are_neither_saved_nor_sent(self):
         config = self.parse("--headscale-zone example.com --headscale-dns-token-file /private/token "
                             "--headscale-user alice --headscale-access personal")

@@ -433,6 +433,7 @@ class SetupConfig:
     headscale: bool | None = None
     headscale_dns: bool | None = None  # Cloudflare address records for the public names
     headscale_dns_token_file: MaybeStr = None  # One-time controller path
+    headscale_certificates: bool | None = None  # Public certificates for enrolled machines
     headscale_user: MaybeStr = None  # One-time person to create after hosting setup
     headscale_access: MaybeStr = None  # One-time access preset
     headscale_upgrade: Optional[bool] = None  # One-time move to the reviewed Headscale version

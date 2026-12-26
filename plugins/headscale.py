@@ -61,6 +61,7 @@ def extend_headscale_steps(config: SetupConfig, steps: list[tuple[str, StepFunc]
     from common.unbound_steps import configure_unbound
     from lib.headscale.config import validate_headscale_settings, validate_ingress
     from security.steps import configure_firewall, configure_firewall_web
+    from web.headscale_certificate_steps import configure_collector, configure_issuer
     from web.headscale_public_dns_steps import (
         align_certificate_renewal, configure_public_dns, preflight_public_dns,
     )
@@ -97,11 +98,14 @@ def extend_headscale_steps(config: SetupConfig, steps: list[tuple[str, StepFunc]
         steps.append(("Disabling managed Unbound", configure_unbound))
     if config.tailscale is not None:
         steps.append(("Reconciling native Tailscale client", configure_tailscale))
+        steps.append(("Scheduling certificate renewal for this machine", configure_collector))
     if config.unbound:
         steps.append(("Reconciling managed Unbound", configure_unbound))
     if onboarding:
         steps.append(("Publishing static Headscale onboarding", configure_headscale_onboarding))
     if config.headscale_dns is not None:
         steps.append(("Checking certificate renewal", align_certificate_renewal))
+    if config.headscale_certificates is not None:
+        steps.append(("Scheduling certificate renewal for enrolled machines", configure_issuer))
     if config.headscale is not None:
         steps.append(("Scheduling the Headscale server check", configure_headscale_watch))

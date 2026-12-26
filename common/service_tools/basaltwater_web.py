@@ -54,11 +54,13 @@ from lib.validation import (
     validate_positive_integer,
 )
 from lib.remote_utils import CommandTimeoutError, run as run_command
+from lib.nginx_public_name import with_public_name
 from lib.node_project import NodePackageManager, select_package_manager
 from lib.systemd_values import quote_exec_argument, quote_unit_value
 from lib.t3_preview import add_t3_preview_arguments, preview_navigation_path, run_t3_preview_command
 from lib.tool_results import add_json_option, exception_issue, failure, from_report, success, write_result
 from lib.ufw_ingress import verify_live_ufw_ingress
+from lib.validators import validate_host
 
 
 POLICY_FILE = "/etc/basaltwater/internal-web/policy.json"
@@ -435,6 +437,16 @@ def _validate_policy(value: object) -> dict[str, object]:
     ca_certificate = value.get("ca_certificate")
     if ca_certificate is not None:
         ca_certificate = _validate_managed_path(ca_certificate, "CA certificate")
+    public_name = value.get("public_name")
+    if public_name is not None:
+        if (not isinstance(public_name, dict) or set(public_name) != {"name", "certificate", "certificate_key"}
+                or not isinstance(public_name["name"], str) or not validate_host(public_name["name"])):
+            raise RuntimeError("Invalid public name in internal-web policy")
+        public_name = {
+            "name": public_name["name"],
+            "certificate": _validate_managed_path(public_name["certificate"], "public certificate"),
+            "certificate_key": _validate_managed_path(public_name["certificate_key"], "public certificate key"),
+        }
     return {
         "access_sources": sources,
         "base_url": base_url,
@@ -443,6 +455,7 @@ def _validate_policy(value: object) -> dict[str, object]:
         "certificate_key": key_path,
         "forward_port_max": port_max,
         "forward_port_min": port_min,
+        **({"public_name": public_name} if public_name else {}),
         **({"route_access_sources": route_sources} if route_sources else {}),
         **({"upstream_access_sources": upstream_sources} if upstream_sources else {}),
         "users": users,
@@ -773,7 +786,7 @@ def render_forward_nginx(
         host_header = (
             "$proxy_host" if route["profile"] == "syncthing" else "$http_host"
         )
-        blocks.append(
+        blocks.append(with_public_name(
             f"""
 # {route['name']} ({route['owner']}, {route['profile']})
 server {{
@@ -801,8 +814,8 @@ server {{
         add_header Cache-Control "no-cache" always;
     }}
 }}
-""".rstrip()
-        )
+""".rstrip(), policy.get("public_name"),
+        ))
     return "\n".join(blocks) + "\n"
 
 
@@ -1461,9 +1474,14 @@ def _certificate_trust(policy: dict[str, object]) -> dict[str, object]:
 
     certificate = str(policy["certificate"])
     ca_path = policy.get("ca_certificate")
+    public_name = policy.get("public_name")
+    named_publicly = (isinstance(public_name, dict)
+                      and urllib.parse.urlsplit(str(policy["base_url"])).hostname == public_name["name"])
+    if named_publicly:
+        ca_path = None
     if isinstance(ca_path, str) and not os.path.isfile(ca_path):
         return {"status": "unknown", "reason": "configured CA certificate is missing"}
-    if ca_path is None and not certificate.startswith("/etc/letsencrypt/live/"):
+    if ca_path is None and not named_publicly and not certificate.startswith("/etc/letsencrypt/live/"):
         return {
             "status": "unknown",
             "reason": "no managed public certificate or local CA is configured",
@@ -1492,11 +1510,13 @@ def _certificate_trust(policy: dict[str, object]) -> dict[str, object]:
                 "sha256": digest.hexdigest(),
                 "url": f"{str(policy['base_url']).rstrip('/')}/basaltwater-ca.crt",
             }
-        _verify_live_tls(hostname, port, None)
+        # The VM may not resolve its own MagicDNS name.
+        address = {"connect_host": "127.0.0.1"} if named_publicly else {}
+        _verify_live_tls(hostname, port, None, **address)
         local_ca = "/srv/basaltwater/web/basaltwater-ca.crt"
         if os.path.isfile(local_ca):
             try:
-                _verify_live_tls(hostname, port, local_ca)
+                _verify_live_tls(hostname, port, local_ca, **address)
             except (OSError, ValueError, ssl.SSLError):
                 pass
             else:

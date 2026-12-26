@@ -10,7 +10,7 @@ import uuid
 from lib.config import SetupConfig
 from lib.headscale.config import validate_headscale_settings
 from lib.headscale.management import (
-    administer, bind_management, enroll_machine, inspect_enrollment, inspect_status, manage_access, resolve_management,
+    administer, bind_management, certify_machine, enroll_machine, inspect_enrollment, inspect_status, manage_access, resolve_management,
 )
 from lib.headscale.reachability import check_reachability
 from lib.headscale.registry import HeadscaleServer, list_servers, mutate_servers
@@ -125,12 +125,16 @@ def print_setup_plan(config: SetupConfig) -> int:
     if config.tailscale and config.tailscale_tags:
         print("  Prepare native client only; preserve the desired profile")
         print("  Enroll once through existing management authority; verify native association")
+        if _serves_https(config):
+            print("  Install a public certificate if the control server issues them")
     print("  Apply final desired profile" + (" through the selected builder" if config.build_on else ""))
     if config.headscale and config.headscale_name:
         if config.headscale_dns:
             from lib.headscale.public_dns import public_names
 
             print(f"  Keep Cloudflare address records current for {', '.join(public_names(config))}")
+        if config.headscale_certificates:
+            print(f"  Issue public certificates for enrolled machines below {config.headscale_base_domain}")
         print("  Register managed server and verify explicit pinned root SSH management binding")
         if config.headscale_user:
             print(f"  Create {config.headscale_user} unless present")
@@ -170,6 +174,8 @@ def run_setup(config: SetupConfig, *, apply_setup: Callable[..., int],
             if result:
                 return result
             enrolled = enroll_machine(config.tailscale_server_id, target, config.tailscale_tags, workspace=workspace)
+            if _serves_https(config):
+                _certify(config, target, workspace=workspace)
         result = apply_profile(config)
         if result:
             return result
@@ -196,6 +202,28 @@ def run_setup(config: SetupConfig, *, apply_setup: Callable[..., int],
         print(f"  Check again after router changes: basaltw headscale-manage check {shlex.quote(selected.name)}")
         _keep_backup(selected.id, selected.name, workspace=workspace)
     return 0
+
+
+def _serves_https(config: SetupConfig) -> bool:
+    """Whether people open this machine by name: its panel or a web interface."""
+    return bool(config.web_panel_port and config.enable_ssl or config.web_interfaces)
+
+
+def _certify(config: SetupConfig, target: SSHBinding, *, workspace: str | None) -> None:
+    """Install a public certificate before the profile that serves it; never fail setup."""
+    print("  Checking for a public certificate; a new one can take a minute")
+    try:
+        result = certify_machine(config.tailscale_server_id, target, config.tailscale_tags, workspace=workspace)
+    except (OSError, RuntimeError, ValueError, KeyError):
+        result = {"name": "this machine", "reason": "The control server did not answer; patch it first if it runs an earlier version"}
+    if result["reason"] is None:
+        print(f"  ✓ Public certificate for {result['name']}; its devices have nothing to install")
+    elif result["reason"] == "disabled":
+        print("  Devices must install this machine's certificate authority. To avoid that, patch the control server with "
+              "--headscale-certificates, then repeat this command")
+    else:
+        print(f"  ⚠ No public certificate for {result['name']}: {result['reason']}. Its private certificate still works. "
+              "Repeat this command to try again")
 
 
 def _keep_backup(server_id: str, name: str | None, *, workspace: str | None) -> None:

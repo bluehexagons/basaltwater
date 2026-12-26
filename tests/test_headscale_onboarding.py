@@ -68,7 +68,7 @@ class OnboardingPublicationTests(unittest.TestCase):
         self.qr = self.stack.enter_context(patch.object(onboarding.subprocess, "run", return_value=SimpleNamespace(stdout=b"PNG")))
         self.cert = self.stack.enter_context(patch.object(onboarding, "obtain_letsencrypt_certificate", return_value=True))
         self.renewal = self.stack.enter_context(patch.object(onboarding, "setup_certificate_renewal"))
-        self.config = SimpleNamespace(headscale_onboarding_domain="JOIN.example.com.", headscale=False, headscale_dns=None,
+        self.config = SimpleNamespace(headscale_onboarding_domain="JOIN.example.com.", headscale=False, headscale_dns=None, headscale_certificates=None,
                                       tailscale_login_server="https://vpn.example.com", headscale_base_domain=None,
                                       dry_run=False, ssl_email=None, effective_access_sources=lambda: [])
 

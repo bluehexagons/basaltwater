@@ -84,7 +84,9 @@ def node_projection(node) -> dict:
     tags = list(node.tags)
     if tags:
         approved_tags(tags)
-    return {"id": ident, "node_id": ident, "hostname": node.name, "addresses": addresses,
+    # MagicDNS uses the given name. It differs from the hostname when that was taken.
+    given_name = node.given_name if re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", node.given_name) else ""
+    return {"id": ident, "node_id": ident, "hostname": node.name, "given_name": given_name, "addresses": addresses,
             "tags": tags, "user_id": (identifier(str(node.user.id))
                                         if node.HasField("user") and node.user.id and not tags else None),
             "online": node.online,

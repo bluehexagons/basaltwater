@@ -5,11 +5,15 @@ Sign in to the HTTPS Basaltwater web panel. On the dashboard or under
 action is labeled **T3 access**.
 Choose **Pair this browser** to open and enroll the browser, or **Pair another
 device** to copy a one-time link into the T3 Code desktop or mobile app.
-Scan its QR code to open the link on a phone.
+In the app, choose **Settings → Environments → Add environment** and scan the QR
+code or paste the link. On a phone, **Open in the T3 Code app on this phone** fills
+in the form.
 Links use the address at which you opened the panel. On a VM that joined your
 [private network](headscale-agent-access.md), **Pair a device with Tailscale**
 uses its MagicDNS name instead, so the device keeps working away from home.
-The app or browser must be able to reach and trust the managed T3 HTTPS route.
+The app or browser must be able to reach and trust the managed T3 HTTPS route. A
+network with [public certificates](headscale-hosting.md#public-certificates-for-machines)
+needs no certificate installation at the MagicDNS name.
 For a host-only route, use the panel at its loopback address on the host to
 enroll a local browser. For other devices, configure a trusted T3 access
 source or use [T3 Connect](#t3-connect-management).

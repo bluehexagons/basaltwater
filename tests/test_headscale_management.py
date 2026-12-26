@@ -134,6 +134,28 @@ class ControllerTests(unittest.TestCase):
                 self.assertEqual([{"action": "node_delete", "parameters": {"id": "7"}}] if removed else [], deleted)
                 records.write_bytes(before)
 
+    def test_a_certificate_passes_between_the_two_machines(self):
+        for issued, reason, installs in (("chain", None, True), (None, "disabled", True), (None, "The token expired", False)):
+            with self.subTest(reason=reason):
+                sent = []
+
+                def exchange(ssh, service, request, **options):
+                    self.assertEqual(self.target if service == "client" else self.ssh, ssh)
+                    sent.append((request["action"], options))
+                    if request["action"] == "certificate-request":
+                        return {"node_id": "7", "name": "worker.mesh.example.com", "request": "request"}
+                    if request["action"] == "certificate":
+                        self.assertEqual({"node_id": "7", "request": "request"}, request["parameters"])
+                        return {"name": "worker.mesh.example.com", "chain": issued, "reason": reason}
+                    self.assertEqual(("worker.mesh.example.com", issued), (request["name"], request["chain"]))
+                    return {"changed": True}
+
+                self.transport.side_effect = exchange
+                self.assertEqual({"name": "worker.mesh.example.com", "reason": reason},
+                                 management.certify_machine("office", self.target, TAGS, workspace=self.workspace))
+                self.assertEqual([("certificate-request", {}), ("certificate", {"timeout": 300})]
+                                 + [("certificate-install", {})] * installs, sent)
+
     def test_retired_machine_takes_its_device_along(self):
         management.enroll_machine("office", self.target, TAGS, workspace=self.workspace)
         self.assertFalse(management.has_enrolled_device("other.example.com", workspace=self.workspace))
@@ -319,11 +341,43 @@ class PeopleAndAccessTests(unittest.TestCase):
             with patch("lib.headscale.status.server_status", return_value={"version": "0.29.9"}) as summary:
                 self.assertEqual({"version": "0.29.9"}, execute("status", {})["result"])
                 summary.assert_called_once_with(adapter)
+            with patch.object(server, "certify", return_value={"chain": "chain"}) as certify:
+                self.assertEqual({"chain": "chain"}, execute("certificate", {"node_id": "7", "request": "text"})["result"])
+                certify.assert_called_once_with(adapter, "7", "text")
+                self.assertFalse(execute("certificate", {"node_id": "7"})["ok"])
             for parameters in ({}, {"action": "nodes_list"}, {"mode": None, "extra": 1}):
                 self.assertFalse(execute("admin", parameters)["ok"])
 
 
 class PrivateStateTests(unittest.TestCase):
+    def test_target_certifies_only_its_enrolled_name(self):
+        name = "worker.mesh.example.com"
+        observed = {"phase": "enrolled", "identity": dict(IDENTITY), "hostname": "worker"}
+
+        def execute(action, **fields):
+            return target.execute_request(json.dumps({"action": action, "url": URL, "tags": TAGS, **fields}).encode())
+
+        with patch.object(target.os, "geteuid", return_value=0), \
+                patch.object(target.client, "client_lock", side_effect=nullcontext), \
+                patch.object(target, "inspect_client", return_value=observed) as inspect, \
+                patch.object(target.client, "magic_dns_name", return_value=name) as current, \
+                patch.multiple(target.machine_certificate, prepare=Mock(return_value="request"),
+                               install=Mock(return_value=True), withdraw=Mock()):
+            self.assertEqual({"node_id": "7", "name": name, "request": "request"}, execute("certificate-request")["result"])
+            self.assertEqual({"changed": True}, execute("certificate-install", name=name, chain="chain")["result"])
+            target.machine_certificate.install.assert_called_once_with(name, "chain")
+            target.machine_certificate.withdraw.assert_not_called()
+            self.assertTrue(execute("certificate-install", name=name, chain=None)["ok"])
+            target.machine_certificate.withdraw.assert_called_once_with(name)
+            self.assertTrue(all(call.kwargs == {"enrolled_only": True} for call in inspect.call_args_list))
+            for action, fields in (("certificate-install", {"name": "other.mesh.example.com", "chain": "chain"}),
+                                   ("certificate-install", {"name": name}), ("certificate-request", {"name": name})):
+                with self.subTest(action=action, fields=fields):
+                    self.assertFalse(execute(action, **fields)["ok"])
+            current.return_value = None
+            self.assertFalse(execute("certificate-request")["ok"])
+            self.assertEqual(1, target.machine_certificate.install.call_count)
+
     def test_target_refuses_retained_logout_intent_before_inspection_or_delivery(self):
         with patch.object(target.client, "client_lock", side_effect=nullcontext), \
                 patch.object(target.client, "reject_control_host"), \

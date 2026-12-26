@@ -71,6 +71,19 @@ with headless Chromium for the panels:
 - Restoring onto it reconnected the client and agent VM within 15 seconds without new approvals
 - `rm --retired` removed a deleted agent VM's setup, SSH host keys and network device
 
+### Public certificates and the phone app
+
+The same VMs and stand-ins ran the network with `--headscale-certificates`:
+
+- Joining an agent VM installed a certificate for its MagicDNS name before the panel was configured
+- The panel, shared site and T3 forward offered it for that name, and the VM's own certificate for LAN addresses
+- A client that trusted only the ACME root opened all three by name
+- A request with a second name was refused and changed nothing
+- With the clock 61 days ahead the server renewed the certificate, and the machine collected and served it
+- Collection reported the days left while the control server did not exist
+- A rebuilt and restored control server issued the certificate again without the controller, and the machine collected it
+- Phone-sized Chromium signed in by name and followed the target of **Open in the T3 Code app on this phone** to T3
+
 ## Offline and browser boundaries
 
 The integrated backend passed repository CI and the three-VM guide passed
@@ -83,6 +96,7 @@ execution have separate native evidence above. See
 
 Qualify managed public DNS against Cloudflare, the complete fresh Proxmox
 walkthrough with public ACME, router forwarding with a changing address, ARM64
-runtime and actually supported native mobile and desktop clients. Native Firefox ESR,
-client identity portability, off-host disaster recovery, sequential-minor
+runtime and actually supported native mobile and desktop clients. Machine
+certificates need a run against Let's Encrypt, and the pairing link one in the
+Android app. Native Firefox ESR, client identity portability, off-host disaster recovery, sequential-minor
 upgrades, lost enrollment/logout replies and power loss remain open.

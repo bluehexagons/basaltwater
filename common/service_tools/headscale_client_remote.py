@@ -16,7 +16,7 @@ import tempfile
 if __name__ == "__main__" and not __package__:
     sys.path.insert(0, "/opt/basaltwater")
 
-from lib.headscale import client
+from lib.headscale import client, machine_certificate
 from lib.atomic_io import parse_json
 from lib.headscale.admin import approved_tags
 from lib.headscale.config import validate_headscale_url
@@ -65,6 +65,21 @@ def inspect_client(url: str, tags: list[str], *, enrolled_only: bool = False) ->
         return {"phase": "prepared", "identity": None, "hostname": str(status.get("Self", {}).get("HostName", ""))}
 
 
+def _certificate(node_id: str, request: dict) -> dict:
+    """Hand out this machine's certificate request, or install what came back."""
+    name = client.magic_dns_name()
+    if name is None:
+        raise ValueError("Enrolled MagicDNS name required")
+    if request["action"] == "certificate-request":
+        return {"node_id": node_id, "name": name, "request": machine_certificate.prepare(name)}
+    if request["name"] != name:
+        raise ValueError("The certificate names another machine")
+    if request["chain"] is None:
+        machine_certificate.withdraw(name)
+        return {"changed": False}
+    return {"changed": machine_certificate.install(name, request["chain"])}
+
+
 def execute_request(payload: bytes) -> dict:
     try:
         if os.geteuid() != 0 or len(payload) > 16384:
@@ -73,21 +88,22 @@ def execute_request(payload: bytes) -> dict:
         if type(request) is not dict:
             raise ValueError()
         fields = {"action", "url", "tags"}
-        if request.get("action") == "enroll":
-            fields.add("key")
+        fields |= {"enroll": {"key"}, "certificate-install": {"name", "chain"}}.get(request.get("action"), set())
         if set(request) != fields:
             raise ValueError()
-        if request["action"] not in {"inspect", "enroll", "observe"}:
+        if request["action"] not in {"inspect", "enroll", "observe", "certificate-request", "certificate-install"}:
             raise ValueError()
         url = validate_headscale_url(request["url"])
         tags = ([] if request["action"] == "observe" and request["tags"] == []
                 else approved_tags(request["tags"]))
-        if request["action"] == "observe":
+        if request["action"] in {"observe", "certificate-request", "certificate-install"}:
             observed = inspect_client(url, tags, enrolled_only=True)
         else:
             observed = inspect_client(url, tags)
         if request["action"] in {"inspect", "observe"}:
             result = observed
+        elif request["action"].startswith("certificate-"):
+            result = _certificate(observed["identity"]["node_id"], request)
         else:
             secret = request["key"]
             if (observed["phase"] != "prepared" or not isinstance(secret, str)

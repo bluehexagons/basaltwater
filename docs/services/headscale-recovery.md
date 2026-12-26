@@ -14,7 +14,9 @@ basaltw headscale-manage backup mesh
 The server stops for about a second while it copies the database. Connected devices
 keep their connections. A backup holds the network's private keys, so copy it to
 encrypted storage besides this computer. It excludes the web certificates and the
-DNS token.
+DNS token. It includes the machines' [certificate
+requests](headscale-hosting.md#public-certificates-for-machines), so a restored server
+issues their certificates again.
 
 To replace a lost control server, remove its saved setup, run its original setup
 command again, restore, then patch it once:

@@ -72,8 +72,9 @@ def has_management(server: HeadscaleServer, *, workspace: str | None = None) -> 
     return binding is not None and binding.endpoint == server.url
 
 
-def _control(binding: ManagementBinding, action: str, parameters: dict) -> dict:
-    return exchange(binding.ssh, "management", {"endpoint": binding.endpoint, "action": action, "parameters": parameters})
+def _control(binding: ManagementBinding, action: str, parameters: dict, **options: int) -> dict:
+    return exchange(binding.ssh, "management", {"endpoint": binding.endpoint, "action": action, "parameters": parameters},
+                    **options)
 
 
 def _matches_control_identity(binding: ManagementBinding) -> bool:
@@ -366,6 +367,21 @@ def enroll_machine(reference: str, target: SSHBinding, tags: list[str], *,
         write_private(path, journal)
         _record_machine(workspace, binding.server_id, target, result["node"])
         return result
+
+
+def certify_machine(reference: str, target: SSHBinding, tags: list[str], *, workspace: str | None = None) -> dict:
+    """Give an enrolled machine a publicly trusted certificate for its MagicDNS name.
+
+    The request and the certificate pass through here because the two machines
+    have no other authenticated connection. Neither is secret.
+    """
+    binding = resolve_management(reference, workspace=workspace)
+    common = {"url": binding.endpoint, "tags": approved_tags(tags)}
+    prepared = exchange(target, "client", {"action": "certificate-request", **common})
+    issued = _control(binding, "certificate", {"node_id": prepared["node_id"], "request": prepared["request"]}, timeout=300)
+    if issued["chain"] is not None or issued["reason"] == "disabled":
+        exchange(target, "client", {"action": "certificate-install", **common, "name": prepared["name"], "chain": issued["chain"]})
+    return {"name": prepared["name"], "reason": issued["reason"]}
 
 
 def reconcile_enrollment(reference: str, expected_key_ids: list[str], expected_node_ids: list[str], *,

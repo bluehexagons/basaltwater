@@ -34,6 +34,7 @@ basaltw setup server_lite 192.0.2.10/24 agent \
   --gateway 192.0.2.1 --dns 192.0.2.1 \
   --ssh-access-source 192.0.2.0/24 \
   --headscale-zone example.com --headscale-dns-token-file ~/headscale-dns-token \
+  --headscale-certificates \
   --headscale-user alice --headscale-access personal \
   --ssl-email operator@example.com
 ```
@@ -45,6 +46,12 @@ the network as `mesh`. Options such as `--headscale-domain` change one name.
 With the token, Basaltwater creates both public records, checks your Internet
 address every five minutes and proves the names to Let's Encrypt through DNS.
 Without it, point both names at your address yourself and keep them current.
+
+`--headscale-certificates` uses the token to give each agent VM a certificate that
+browsers and the T3 app already trust. Names such as `agent-1.mesh.example.com` then
+appear in public certificate logs; the addresses stay private. To keep the names
+private too, leave the option out and [install each VM's certificate
+authority](client-ca-trust.md) on your devices.
 
 `--headscale-user` and `--headscale-access personal` run once: they create your
 user and let only personal devices start connections.
@@ -76,29 +83,43 @@ The saved network authorizes enrollment, and agent VMs join as `tag:agent`.
 `--lan-access` limits other access to the VM's LAN. Joined machines always accept
 their tailnet too, because Tailscale admits enrolled devices ahead of UFW.
 
-Join one VM at a time. Its certificate gains the MagicDNS name, and setup prints
-that address as **Web panel over Tailscale**.
+Join one VM at a time. Setup prints its address as **Web panel over Tailscale** and
+says when that address has no certificate to install.
 
-## Add your phone and laptop
+## Add a phone or laptop to the network
 
-On each device:
-
-1. Open `https://join.example.com`, install Tailscale and select your server.
+1. On the device, open `https://join.example.com`, install Tailscale and select
+   your server.
 2. Sign in. The page shows a command that contains an Auth ID.
 3. On the controller, run `basaltw headscale-manage approve mesh` and type the
    last six characters of that Auth ID.
-4. Open `https://agent-1.mesh.example.com/trust` and install that VM's
-   certificate authority. Each agent VM has its own.
-5. Open `https://agent-1.mesh.example.com`, sign in to the panel and choose
-   **T3 Code → Pair a device**.
+4. Open `https://agent-1.mesh.example.com`. The panel's sign-in appears without a
+   certificate warning.
 
-For the T3 desktop or mobile app, open that page on a computer, choose **Pair
-another device** and scan the QR code or copy the link. If you opened the panel
-at its LAN address, choose **Pair a device with Tailscale**. Links for the LAN
-address, including those from `basaltw agent web pair`, stop working away from
-home.
+On Android, the server setting is under **Settings → Accounts → ⋮ → Use an
+alternate server** in the Tailscale app. Keep **Settings → DNS settings → Use
+Tailscale DNS** on, or the names do not resolve.
 
-Turn off Wi-Fi on the phone and open T3 again to test access from outside.
+## Pair T3 Code
+
+Repeat this for each agent VM. A pairing link works once, until the time shown with it.
+
+- **Browser:** sign in to the panel, open **T3 Code → Pair a device** and choose
+  **Pair this browser**.
+- **Android or iOS app, with a computer nearby:** open that page on the computer and
+  choose **Pair another device**, or **Pair a device with Tailscale** when you opened
+  the panel at its LAN address. In the app, choose **Settings → Environments → Add
+  environment → Scan QR code**.
+- **Phone alone:** open the panel in the phone's browser, choose **Pair another
+  device**, then **Open in the T3 Code app on this phone** and confirm there. You can
+  also paste the link into the app's **Address** field.
+
+Links for the LAN address, including those from `basaltw agent web pair`, stop
+working away from home. Turn off Wi-Fi and open T3 again to test from outside.
+
+The app reaches your VMs only while Tailscale is connected. Notifications while the
+app is closed come through [T3 Connect](device-pairing.md#t3-connect-management),
+which is separate and optional.
 
 ## Operate it
 
@@ -122,6 +143,9 @@ Revoking a device ends its network access. Revoke its T3 session separately.
 - The control server [checks itself](headscale-hosting.md#server-checks-and-alerts)
   every 15 minutes. Add `--notify` to its setup or a patch to be told when a
   certificate, the relay or an address update fails.
+- To add [public certificates](headscale-hosting.md#public-certificates-for-machines)
+  to an existing network, patch the control server with `--headscale-certificates`,
+  then repeat the patch on each agent VM.
 - When setup reports an earlier Headscale version, patch the control server with
   `--headscale-upgrade`.
 - To replace the DNS token, rerun the control server's setup or patch it with

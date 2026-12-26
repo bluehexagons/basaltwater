@@ -49,6 +49,7 @@ class TestRemoteAccessDetails(unittest.TestCase):
         setup_common._record_remote_access_output(
             "  ✓ Web panel over Tailscale: https://vm.mesh.example.com/\n"
         )
+        setup_common._record_remote_access_output("  ✓ Web panel certificate over Tailscale: public\n")
 
         self.assertEqual(
             setup_common.get_last_remote_access_details(),
@@ -58,6 +59,7 @@ class TestRemoteAccessDetails(unittest.TestCase):
                 "syncthing-admin": "https://192.0.2.10:8446/",
                 "syncthing-device-id": device_id,
                 "web-panel-tailscale": "https://vm.mesh.example.com/",
+                "web-panel-tailscale-certificate": "public",
             },
         )
 

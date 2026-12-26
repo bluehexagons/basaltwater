@@ -48,6 +48,8 @@ class PanelAddressTests(unittest.TestCase):
         self.assertEqual(joined["remote_host"], name)
         self.assertIn({"label": "From other networks", "value": f"https://{name}/",
                        "description": "Devices with Tailscale in this machine’s network"}, joined["access"])
+        self.assertNotIn("public_name", joined)
+        self.assertEqual(name, build_web_panel_manifest(config, ["vm.example.test", name], name, name)["public_name"])
         for identities, remote in ((["vm.example.test"], name), (["vm.example.test"], None)):
             manifest = build_web_panel_manifest(config, identities, remote)
             self.assertNotIn("remote_host", manifest)

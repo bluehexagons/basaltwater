@@ -10,7 +10,7 @@ import shutil
 import subprocess
 import time
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 from common.service_tools.device_pairing_service import PairingState, T3_CONNECT_GUIDANCE
 from common.service_tools.web_panel_agent_hub import agent_document
@@ -94,6 +94,7 @@ def render_devices(
     can_open = route is not None and (not host_only or local_browser)
     host = urlsplit(route["url"]).hostname if route else None
     remote = state.manifest.get("remote_host")
+    public = state.manifest.get("public_name")
     offer_remote = bool(remote and can_open and not host_only and host != remote)
     if pairing is not None:
         url, expires = (escape(value, quote=True) for value in pairing)
@@ -102,7 +103,9 @@ def render_devices(
                       'Open and pair T3 Code ↗</a>')
         else:
             code = _qr_code(pairing[0])
-            action = (('<p>Scan this code with a phone, or copy the link into the T3 Code app on the device you want to pair.</p>'
+            action = (f'<p class="t3-phone-link"><a href="{escape(_phone_app_link(pairing[0]), quote=True)}" '
+                      'rel="noreferrer">Open in the T3 Code app on this phone</a></p>' +
+                      ('<p>Scan this code with a phone, or copy the link into the T3 Code app on the device you want to pair.</p>'
                        f'<div class="t3-pairing-code" role="img" aria-label="QR code of the pairing link">{code}</div>' if code else
                        '<p>Copy this link into the T3 Code app on the device you want to pair.</p>') +
                       ('<p class="agent-help">The device needs Tailscale, joined to your network.</p>' if device == "remote" else "") +
@@ -125,8 +128,9 @@ def render_devices(
             csrf = escape(state.csrf_token, quote=True)
             nonce = escape(state.t3_pairing.new_nonce(), quote=True)
             scope = ('<p class="agent-help">This route is reachable from the host only.</p>'
-                     if host_only else '<p class="agent-help">The device must reach the T3 HTTPS address and '
-                     '<a href="/#trust-heading">trust its certificate</a>.</p>' + _address_help(host, remote))
+                     if host_only else ('' if public and host == public else
+                     '<p class="agent-help">The device must reach the T3 HTTPS address and '
+                     '<a href="/#trust-heading">trust its certificate</a>.</p>') + _address_help(host, remote, public))
             other = ('' if host_only else
                      '<button type="submit" name="device" value="other">Pair another device</button>')
             action = (scope + f'<form method="post" action="{PAIRING_ACTION}">'
@@ -153,6 +157,10 @@ def render_devices(
 .t3-pairing-actions button:first-child { color:var(--panel); background:var(--accent); }
 .t3-pairing-code { width:min(100%, 15rem); margin:12px 0; padding:8px; background:#fff; border-radius:8px; }
 .t3-pairing-code svg { display:block; width:100%; height:auto; }
+.t3-phone-link { display:none; }
+@media (pointer:coarse) { .t3-phone-link { display:block; } }
+.t3-phone-link a { display:block; padding:12px 14px; text-align:center; text-decoration:none;
+  color:var(--panel); background:var(--accent); border-radius:8px; }
 #t3-pairing-link { display:block; width:100%; max-width:42rem; margin:6px 0;
   padding:8px; font:inherit; color:var(--text); background:var(--panel);
   border:1px solid var(--line); border-radius:8px; }
@@ -161,15 +169,22 @@ def render_devices(
     )
 
 
-def _address_help(host: str | None, remote: str | None) -> str:
+def _phone_app_link(url: str) -> str:
+    """Open the phone app's own pairing form, filled in; its owner still confirms there."""
+    return "t3code://connections/new?" + urlencode({"pairingUrl": url})
+
+
+def _address_help(host: str | None, remote: str | None, public: str | None = None) -> str:
     """Say where links from this page work, once this machine has a Tailscale name."""
     if not remote:
         return ""
     name = f"<code>{escape(remote)}</code>"
     if host == remote:
-        return f'<p class="agent-help">Links use {name}. They work on any network, on devices with Tailscale.</p>'
+        return f'<p class="agent-help">Links use {name}. They work on any network, on devices with Tailscale.' + (
+            " There is no certificate to install." if public == remote else "") + "</p>"
     return (f'<p class="agent-help">Links use <code>{escape(host or "")}</code> and work on this network. '
-            f'“Pair a device with Tailscale” uses {name}, which works everywhere.</p>')
+            f'“Pair a device with Tailscale” uses {name}, which works everywhere'
+            + (" and needs no certificate installation.</p>" if public == remote else ".</p>"))
 
 
 def _qr_code(url: str) -> str:

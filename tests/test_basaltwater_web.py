@@ -66,6 +66,15 @@ class TestInfraWebForwarding(unittest.TestCase):
         self.assertIn("Cross-Origin-Opener-Policy \"same-origin\"", content)
         self.assertIn("Cross-Origin-Embedder-Policy \"require-corp\"", content)
 
+    def test_policy_accepts_only_a_complete_public_name(self) -> None:
+        public = {"name": "vm.mesh.example.com", "certificate": "/public/chain.pem", "certificate_key": "/public/server.key"}
+        self.assertNotIn("public_name", basaltwater_web._validate_policy(_policy()))
+        self.assertEqual(public, basaltwater_web._validate_policy({**_policy(), "public_name": public})["public_name"])
+        for change in ({"name": "vm; include /tmp/unsafe"}, {"name": None}, {"certificate": "/public/../chain.pem"},
+                       {"certificate_key": "relative"}, {"extra": "value"}):
+            with self.subTest(change=change), self.assertRaises(RuntimeError):
+                basaltwater_web._validate_policy({**_policy(), "public_name": {**public, **change}})
+
     def test_renders_validated_per_route_request_body_limit(self) -> None:
         route = {
             "listen": 8444,

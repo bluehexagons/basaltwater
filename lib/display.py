@@ -86,7 +86,7 @@ def print_name_and_tags(config: SetupConfig) -> None:
 
 
 def _certificate_trust_lines(
-    config: SetupConfig, panel_url: str, fingerprint: str,
+    config: SetupConfig, panel_url: str, fingerprint: str, *, lan_only: bool = False,
 ) -> list[tuple[str, str, str | None]]:
     """Describe VM-local CA enrollment; setup output is already a trusted channel."""
 
@@ -95,7 +95,8 @@ def _certificate_trust_lines(
     )
 
     lines: list[tuple[str, str, str | None]] = [
-        ("Certificate trust", panel_url.rstrip("/") + PUBLIC_TRUST_PATH, "install steps for any device; no sign-in"),
+        ("Certificate trust", panel_url.rstrip("/") + PUBLIC_TRUST_PATH,
+         "install steps for devices that use this address" if lan_only else "install steps for any device; no sign-in"),
         ("Web panel CA", f"SHA-256 {fingerprint}", "compare before trusting the certificate"),
     ]
     platform = local_install_platform()
@@ -130,6 +131,7 @@ def print_service_access_summary(
         from common.web_panel_steps import web_panel_url
 
         panel_url = web_panel_url(config)
+        public = access_details.get("web-panel-tailscale-certificate") == "public"
         if panel_url:
             lines.append(
                 (
@@ -139,10 +141,11 @@ def print_service_access_summary(
                 )
             )
             if tailscale_url := access_details.get("web-panel-tailscale"):
-                lines.append(("Web panel over Tailscale", tailscale_url, "works on any network, on your enrolled devices"))
+                lines.append(("Web panel over Tailscale", tailscale_url, "works on any network, on your enrolled devices" +
+                              ("; no certificate to install" if public else "")))
         fingerprint = access_details.get("web-panel-ca-sha256")
         if panel_url and fingerprint:
-            lines.extend(_certificate_trust_lines(config, panel_url, fingerprint))
+            lines.extend(_certificate_trust_lines(config, panel_url, fingerprint, lan_only=public))
 
     if config.system_type == "server_web":
         lines.append(

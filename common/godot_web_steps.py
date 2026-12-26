@@ -22,7 +22,9 @@ from lib.agent.skill_bundles import BASE_AGENT_SKILL_NAMES
 from lib.atomic_io import _fsync_directory, write_text_atomic
 from lib.command_results import command_error
 from lib.config import GODOT_WEB_HTTPS_PORT
+from lib.headscale import machine_certificate
 from lib.nginx_config import certificate_matches_identity
+from lib.nginx_public_name import with_public_name
 from lib.remote_utils import install_package, is_package_installed, is_service_active, run
 from lib.source_revision import source_revision
 from lib.static_publication import GODOT_PROFILE_FILE
@@ -552,6 +554,7 @@ def _base_url(identities: list[str]) -> str:
 
 def render_nginx_config(
     cert_path: str, key_path: str, *, migrating_games: bool = False,
+    public_name: Mapping[str, str] | None = None,
 ) -> str:
     """Render the isolated HTTPS static host for web games and tools."""
     legacy_route = '''    location /games/ {
@@ -570,8 +573,7 @@ def render_nginx_config(
         add_header X-Content-Type-Options "nosniff" always;
         add_header Cache-Control "no-cache" always;"""
 
-    return f"""{_NGINX_MARKER}
-server {{
+    return f"{_NGINX_MARKER}\n" + with_public_name(f"""server {{
     listen {GODOT_WEB_HTTPS_PORT} ssl;
     listen [::]:{GODOT_WEB_HTTPS_PORT} ssl;
     http2 on;
@@ -635,7 +637,7 @@ server {{
         log_not_found off;
     }}
 }}
-"""
+""", public_name)
 
 
 def _landing_page(base_url: str, local_ca: bool, users: Sequence[str]) -> str:
@@ -806,19 +808,20 @@ def _configure_site_host(
     base_url: str, local_ca: bool, users: list[str],
     cert_path: str, key_path: str, *, reload_required: bool,
 ) -> bool:
+    public_name = machine_certificate.installed()
     changed = _configure_user_roots(users)
     changed = _configure_landing_page(base_url, local_ca, users) or changed
     if _LEGACY_GAMES_LOCATION in (_read_nginx_site() or ""):
         # Enable Godot isolation at the destination before moving any files.
         # Unmoved games remain reachable if a rolling upgrade is interrupted.
         changed = _configure_nginx_site(
-            render_nginx_config(cert_path, key_path, migrating_games=True),
+            render_nginx_config(cert_path, key_path, migrating_games=True, public_name=public_name),
             reload_required=True,
         ) or changed
         reload_required = False
     changed = _migrate_legacy_sites(users) or changed
     changed = _configure_nginx_site(
-        render_nginx_config(cert_path, key_path), reload_required=reload_required,
+        render_nginx_config(cert_path, key_path, public_name=public_name), reload_required=reload_required,
     ) or changed
     return changed
 
@@ -931,9 +934,11 @@ def _configure_web_policy(
         ]
         for port, allowed in (upstream_access_sources or {}).items()
     }
+    public_name = machine_certificate.installed()
     content = json.dumps(
         {
             "access_sources": list(dict.fromkeys(sources)),
+            **({"public_name": public_name} if public_name else {}),
             **({"route_access_sources": {
                 name: [validate_network_ip_or_cidr(source, "HTTPS route access source") for source in allowed]
                 for name, allowed in route_access_sources.items()

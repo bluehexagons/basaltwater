@@ -109,12 +109,51 @@ systemctl status basaltwater-headscale-dns.timer
 journalctl -u basaltwater-headscale-dns.service
 ```
 
+## Public certificates for machines
+
+`--headscale-certificates` gives enrolled machines publicly trusted certificates for
+their MagicDNS names, so devices have no certificate authority to install. It
+requires managed public DNS and is saved. Let's Encrypt publishes every certificate,
+so the names become public. The names do not resolve outside the network.
+
+```bash
+basaltw patch 192.0.2.10 agent --headscale-certificates
+basaltw patch 192.0.2.21 agent    # each machine with a panel or web interface
+```
+
+Each machine creates its own key, which never leaves it. The controller passes the
+machine's certificate request to the control server, which accepts exactly the name
+under which it knows that tagged machine. The DNS token stays on the control server.
+Personal devices get no certificate.
+
+The control server renews every day what has a third of its lifetime left, and
+publishes the result at `https://vpn.example.com/basaltwater/certificates/`. Machines
+collect it daily. Renewal needs neither the controller nor a new request. A machine
+removed from the network loses its registration at the next renewal.
+
+The panel, shared site and forwards serve this certificate for the MagicDNS name.
+LAN addresses keep the machine's own certificate authority. If a certificate cannot
+be issued, setup says why and continues with the private one.
+
+`--no-headscale-certificates` deletes the published certificates and requests. A
+machine returns to its private certificate at its next patch.
+
+```bash
+journalctl -u basaltwater-headscale-certificates.service    # control server
+journalctl -u basaltwater-machine-certificate.service       # machine
+```
+
+An Nginx site that you edited is kept, so it does not publish certificates until you
+add that location. The server check reports this. Let's Encrypt allows 50 new
+certificates per registered domain each week; renewals do not count.
+
 ## Server checks and alerts
 
 `basaltwater-headscale-watch.timer` checks the server every 15 minutes. It reports:
 
 - Headscale, a public site or the relay not answering on the server
 - a certificate that devices reject, or one that missed its renewal
+- a machine's public certificate that stopped renewing or is not published
 - public DNS updates that stopped succeeding
 
 Add a destination to receive alerts. Setup and patch accept the same option:
