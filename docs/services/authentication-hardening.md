@@ -111,8 +111,12 @@ It still collects available events from every source over the original window,
 then advances only that window's normal cursor after all queries and probes
 succeed. A gap produces error status and a nonzero service result even though
 this explicit policy advances the cursor. It never jumps the shared cursor to
-one source's boundary or labels the missing interval clean. This also handles
-the first observation of newly created logs without permanently stalling.
+one source's boundary or labels the missing interval clean.
+
+Setup marks a newly installed monitor. Until its first window that every source
+covers, logs that start late count as new instead of missing, and all available events
+are still reported. A state file that disappears later has no such marker, so the
+monitor reports the gap.
 
 The cursor and latest contiguous gap per source are saved atomically in
 `/opt/basaltwater/state/security_monitor_state.json` with mode `0600`. Gap

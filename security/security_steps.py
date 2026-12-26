@@ -22,7 +22,7 @@ from common.build_ssh_admission import (
     managed_transport_groups,
     ssh_admission_lock,
 )
-from lib.atomic_io import write_text_atomic
+from lib.atomic_io import write_json_atomic, write_text_atomic
 from lib.audit_rules import audit_permission_syscalls
 from lib.auth_failure_bans import reconcile_fail2ban_jails
 from lib.command_results import command_error
@@ -31,6 +31,7 @@ from lib.kernel_restart import install_kernel_restart_hook
 from lib.config import SetupConfig
 from lib.maintenance_defaults import APT_LOCK_OPTIONS, JOURNAL_MAX_USE
 from lib.machine_state import (
+    STATE_DIR,
     auditd_managed_system_type,
     can_manage_auditd,
     can_manage_firewall,
@@ -98,6 +99,7 @@ _PAM_FAILLOCK_PROFILE = "/usr/share/pam-configs/faillock-basaltwater"
 _PAM_COMMON_AUTH = "/etc/pam.d/common-auth"
 _ISSUE_BANNER = "Authorized access only. All activity is monitored and logged.\n"
 _SECURITY_MONITOR_SCRIPT = "/opt/basaltwater/security/service_tools/security_monitor.py"
+_SECURITY_MONITOR_STATE = os.path.join(STATE_DIR, "security_monitor_state.json")
 _SSH_RULE_COMMENT_PREFIX = "basaltwater SSH"
 _LEGACY_CLOUDFLARE_SSH_COMMENT_PREFIX = "basaltwater cloudflare ssh"
 _RDP_RULE_COMMENT_PREFIX = "basaltwater RDP"
@@ -2033,6 +2035,10 @@ def configure_security_monitor(config: SetupConfig) -> None:
         print("  ✓ Skipping security monitor (not applicable to containers)")
         return
 
+    # Without this marker a missing state file is reported as a coverage gap.
+    if not (config.dry_run or is_dry_run() or os.path.lexists(_SECURITY_MONITOR_STATE)):
+        os.makedirs(os.path.dirname(_SECURITY_MONITOR_STATE), exist_ok=True)
+        write_json_atomic(_SECURITY_MONITOR_STATE, {"first_run": True}, mode=0o600)
     configured = configure_maintenance_timer(
         service_name="security-monitor",
         service_desc="Security event monitor",

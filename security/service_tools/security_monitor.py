@@ -697,10 +697,12 @@ def _certificate_health_event(
 def _next_state(
     now: datetime, health: XrdpCertificateHealth, *,
     previous: dict[str, object] | None = None,
-    gaps: list[JSONDict] | None = None,
+    gaps: list[JSONDict] | None = None, first_run: bool = False,
 ) -> dict[str, object]:
     """Build persisted collection and certificate state."""
     next_state: dict[str, object] = {"last_run": now.isoformat()}
+    if first_run:
+        next_state['first_run'] = True
     history = retained_gaps(previous or {}, gaps or [])
     if history:
         next_state['retention_gaps'] = history
@@ -1216,6 +1218,10 @@ def main() -> int:
         )
 
     state = _load_state()
+    # Setup leaves this for a new monitor. Its first window begins at an arbitrary
+    # time, so logs that start later are new, not missing. It ends with the first
+    # window that every source covers.
+    first_run = state.get('first_run') is True
     wall_now = datetime.now()
 
     if 'last_run' in state:
@@ -1285,6 +1291,9 @@ def main() -> int:
     if fail2ban_scan.oldest is not None:
         floors['fail2ban'] = fail2ban_scan.oldest
     gaps = window_gaps(floors, since, now)
+    logs_starting = first_run and bool(gaps)
+    if first_run:
+        gaps = []
     for gap in gaps:
         log_event(logger, 'Security source interval coverage could not be established',
                   level=ERROR, source=gap['source'], since=gap['since'],
@@ -1354,7 +1363,7 @@ def main() -> int:
                 level=WARNING,
                 errors='; '.join(collection_errors),
             )
-        next_state = _next_state(since, certificate_health, previous=state, gaps=gaps)
+        next_state = _next_state(since, certificate_health, previous=state, gaps=gaps, first_run=first_run)
         next_state['collection_errors'] = collection_errors
         _save_state(next_state)
         return 1
@@ -1393,7 +1402,7 @@ def main() -> int:
             )
         elif not gaps:
             log_event(logger, "No noteworthy security events")
-        _save_state(_next_state(next_cursor, certificate_health, previous=state, gaps=gaps))
+        _save_state(_next_state(next_cursor, certificate_health, previous=state, gaps=gaps, first_run=logs_starting))
         return 1 if certificate_failed or gaps else 0
 
     # Determine notification severity.
@@ -1561,7 +1570,7 @@ def main() -> int:
     log_event(logger, "Security monitor check complete",
               status=status, events=', '.join(summary_parts),
               window=f"{since_str} → {now.strftime('%Y-%m-%d %H:%M:%S')}")
-    next_state = _next_state(next_cursor, certificate_health, previous=state, gaps=gaps)
+    next_state = _next_state(next_cursor, certificate_health, previous=state, gaps=gaps, first_run=logs_starting)
     if notification_configs and report_gaps:
         next_state['retention_notice_attempts'] = notice_attempts
         if delivered:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from contextlib import nullcontext
 from pathlib import Path
@@ -1446,6 +1447,8 @@ class TestConfigureAutoUpdates(unittest.TestCase):
 
 class TestConfigureMaintenanceTimers(unittest.TestCase):
     def setUp(self):
+        self.monitor_state = Path(self.enterContext(tempfile.TemporaryDirectory())) / "state" / "security_monitor_state.json"
+        self.enterContext(patch("security.security_steps._SECURITY_MONITOR_STATE", str(self.monitor_state)))
         self.enterContext(patch("security.security_steps.can_restart_system", return_value=True))
         patcher = patch("security.security_steps.install_kernel_restart_hook")
         patcher.start()
@@ -1461,6 +1464,21 @@ class TestConfigureMaintenanceTimers(unittest.TestCase):
             configure_security_monitor(
                 SetupConfig(username="u", host="h", system_type="server_lite")
             )
+
+    @patch("security.security_steps.is_vm", return_value=True)
+    def test_only_a_new_security_monitor_gets_the_first_run_marker(self, _vm):
+        config = SetupConfig(username="u", host="h", system_type="server_lite", dry_run=True)
+        with patch("security.security_steps.configure_maintenance_timer") as timer:
+            configure_security_monitor(config)
+            self.assertFalse(self.monitor_state.exists())
+            config.dry_run = False
+            timer.side_effect = lambda **_options: self.monitor_state.exists()
+            configure_security_monitor(config)
+            self.assertEqual({"first_run": True}, json.loads(self.monitor_state.read_text()))
+            self.assertEqual(0o600, self.monitor_state.stat().st_mode & 0o777)
+            self.monitor_state.write_text('{"last_run": "2026-01-02T03:04:05"}')
+            configure_security_monitor(config)
+        self.assertEqual({"last_run": "2026-01-02T03:04:05"}, json.loads(self.monitor_state.read_text()))
 
     @patch("security.security_steps.configure_maintenance_timer")
     @patch("security.security_steps.is_hardware", return_value=False)

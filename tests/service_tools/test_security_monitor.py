@@ -1271,6 +1271,34 @@ class TestSecurityRetentionLifecycle(unittest.TestCase):
         self.assertEqual(len(self.state['retention_gaps']), 2)
         self.assertEqual(self.state['last_run'], self.wall_now.isoformat())
 
+    def test_first_run_after_setup_does_not_report_logs_that_had_not_started(self):
+        self.state = {'first_run': True}
+        self.floors = {'auditd': self.wall_now - timedelta(minutes=9), 'ssh_journal': self.wall_now - timedelta(minutes=10)}
+        self.fail2ban.return_value = security_monitor.Fail2banScan(
+            bans=[{'type': 'fail2ban', 'timestamp': (self.wall_now - timedelta(minutes=1)).isoformat(),
+                   'action': 'ban', 'jail': 'sshd', 'source_ip': '192.0.2.4'}], ban_count=1,
+            oldest=self.wall_now - timedelta(minutes=8))
+        # An unreadable source keeps both the cursor and the marker.
+        with patch.object(security_monitor, '_check_ssh_failures', return_value=(0, 'SSH journal: unreadable')):
+            self.assertEqual(1, security_monitor.main())
+        since = (self.wall_now - timedelta(minutes=15)).isoformat()
+        self.assertEqual((since, True), (self.state['last_run'], self.state['first_run']))
+        self.notify.reset_mock()
+        self.assertEqual(0, security_monitor.main())
+        self.assertEqual((self.wall_now - timedelta(minutes=15), self.wall_now - timedelta(seconds=1)), self.audit.call_args.args[:2])
+        self.assertIn('1 fail2ban ban', self.notify.call_args.kwargs['subject'])
+        self.assertNotIn('coverage', self.notify.call_args.kwargs['subject'])
+        self.assertNotIn('retention_gaps', self.state)
+        # A covered window ends the exception, so later loss is reported.
+        self.fail2ban.return_value = security_monitor.Fail2banScan()
+        self.wall_now += timedelta(minutes=15)
+        self.assertEqual(0, security_monitor.main())
+        self.assertNotIn('first_run', self.state)
+        self.wall_now += timedelta(minutes=15)
+        self.floors['auditd'] = self.wall_now - timedelta(minutes=2)
+        self.assertEqual(1, security_monitor.main())
+        self.assertEqual('auditd', self.state['retention_gaps'][0]['source'])
+
     def test_gap_and_cursor_are_one_atomic_state_write_even_if_notification_fails(self):
         self.floors['auditd'] = self.start + timedelta(minutes=2)
         with tempfile.TemporaryDirectory() as directory:
