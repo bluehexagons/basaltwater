@@ -5,6 +5,8 @@ from __future__ import annotations
 import argparse
 from contextlib import redirect_stderr, redirect_stdout
 import io
+import os
+import tempfile
 import socket
 import struct
 import threading
@@ -18,6 +20,7 @@ from lib.headscale.management_cli import add_headscale_management_parser, run_he
 from lib.headscale.server import PENDING_LOG_TAG, render_nginx
 
 URL = "https://vpn.example.com"
+SERVER_ID = "e23c52b1-1e80-4f91-9a68-f15c530c1d21"
 FIRST = "hskey-authreq-" + "a" * 18 + "Xy3_9q"
 SECOND = "hskey-authreq-" + "b" * 18 + "xY3_9Q"
 OTHER = "hskey-authreq-" + "c" * 18 + "zzzz-1"
@@ -75,6 +78,8 @@ class CommandTests(unittest.TestCase):
         return code, output.getvalue(), errors.getvalue()
 
     def setUp(self):
+        workspace = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.dict(os.environ, {"BASALTWATER_WORKSPACE": workspace}))
         self.binding = SimpleNamespace(endpoint=URL, ssh=SimpleNamespace(host="192.0.2.10"))
         self.enterContext(patch.object(management, "resolve_management", return_value=self.binding))
         self.control = self.enterContext(patch.object(management, "_control"))
@@ -98,14 +103,15 @@ class CommandTests(unittest.TestCase):
         self.control.assert_not_called()
 
     def test_check_reports_each_path_and_fails_for_any_problem(self):
-        self.control.return_value = {"nodes": [{"online": True}, {"online": False}]}
-        server = SimpleNamespace(url=URL, onboarding_url=None)
+        self.control.return_value = {"nodes": [{"id": "1", "online": True}, {"id": "2", "online": False}]}
+        server = SimpleNamespace(id=SERVER_ID, name="mesh", url=URL, onboarding_url=None)
         for ok in (True, False):
             with self.subTest(ok=ok), patch("lib.headscale.registry.resolve_server", return_value=server), \
                     patch.object(reachability, "check_reachability", return_value=[reachability.Check(ok, "vpn")]):
                 code, output, _errors = self.run_command("check", "mesh")
             self.assertEqual(0 if ok else 1, code)
             self.assertIn("1 of 2 enrolled systems online", output)
+            self.assertIn("No backup on this controller: basaltw headscale-manage backup mesh", output)
 
 
 class ReachabilityTests(unittest.TestCase):

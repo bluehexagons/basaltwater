@@ -49,6 +49,9 @@ more than one person exists, `--code` to skip the prompt, or `--auth-id-stdin` o
 `basaltw headscale-manage check office` tests the public names, certificates and
 relay from the controller, and names the router or DNS step that a failure needs.
 
+`backup` and `restore` copy the network to this controller and put it on a rebuilt
+server. See [recovery](headscale-recovery.md#back-up-and-restore-from-the-controller).
+
 Show or choose who can start connections:
 
 ```bash

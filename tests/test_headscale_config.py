@@ -86,7 +86,7 @@ class TestHeadscaleConfig(unittest.TestCase):
 
     def test_patch_flags_rely_on_the_saved_hosting(self):
         saved = self.parse("--headscale-zone example.com --headscale-dns")
-        for flags in ("--headscale-dns-token-file /private/token", "--headscale-dns", "--headscale-user alice",
+        for flags in ("--headscale-dns-token-file /private/token", "--headscale-dns", "--headscale-user alice", "--headscale-upgrade",
                       "--headscale-access shared"):
             with self.subTest(flags=flags):
                 patch_only = self.parse(flags)
@@ -103,6 +103,11 @@ class TestHeadscaleConfig(unittest.TestCase):
             for value in ("/private/token", "alice", "personal"):
                 self.assertNotIn(value, " ".join(command))
         self.assertEqual([], [name for name in ONE_TIME_FIELDS if name in config.to_dict()])
+        # Only the server can upgrade, so it alone receives this choice.
+        upgrade = self.parse("--headscale-zone example.com --headscale-upgrade")
+        self.assertIn("--headscale-upgrade", upgrade.to_remote_args())
+        self.assertNotIn("--headscale-upgrade", upgrade.to_setup_command())
+        self.assertTrue(self.parse(" ".join(upgrade.to_remote_args()), remote=True).headscale_upgrade)
         saved = SetupConfig.from_dict(config.host, config.system_type, config.to_dict())
         self.assertEqual((True, None, None), (saved.headscale_dns, saved.headscale_dns_token_file, saved.headscale_user))
         patched = merge_setup_configs(saved, self.config(headscale_access="shared", headscale=True, headscale_name="mesh"))

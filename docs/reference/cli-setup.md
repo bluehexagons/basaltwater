@@ -64,6 +64,7 @@ step. See [CachyOS package behavior](../workstations/cachyos-profile-reference.m
 | `--headscale-dns` / `--no-headscale-dns` | Saved state of managed public DNS; disable removes the stored token and keeps the records |
 | `--headscale-user NAME` | Create this person after hosting setup unless present; not saved |
 | `--headscale-access personal\|shared` | Apply an access mode after hosting setup; keeps a custom policy; not saved |
+| `--headscale-upgrade` | Install the current reviewed Headscale version on a managed server, keeping its data; not saved |
 | `--headscale-resolver IP` | Candidate overlay resolver metadata; repeatable, does not publish DNS |
 | `--tailscale NAME` | Join a saved Headscale network; enrolls automatically when it has a management connection |
 | `--tailscale-tag TAG` | Enroll with this tag instead of the role's default; repeatable |

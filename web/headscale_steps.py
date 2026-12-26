@@ -6,14 +6,17 @@ from dataclasses import asdict
 import os
 from pathlib import Path
 import pwd
+import shutil
 import tempfile
+import time
 
 from lib.atomic_io import write_bytes_atomic, write_json_atomic
 from lib.config import SetupConfig
+from lib.headscale.backup import upgrade_headscale, validate_upgrade
 from lib.headscale.config import validate_headscale_settings
 from lib.headscale.server import (
     INSTALL_VERSION, REVIEWED_SHA256, Release, ServerPaths, configtest, health, install_deb,
-    load_manifest, manifest_for, preflight, private_directory, publish_config,
+    installed_version, load_manifest, manifest_for, preflight, private_directory, publish_config,
     regular_bytes, relay_update, render_config, render_nginx, require_capabilities,
     runtime_operation, stopped, verify_package,
 )
@@ -46,12 +49,17 @@ def _nginx_withdraw(paths: ServerPaths) -> None:
     run(["systemctl", "reload", "nginx"])
 
 
-def _download_package(package: Path) -> Release:
+def _reviewed_releases() -> dict[str, Release]:
     architecture = run(["dpkg", "--print-architecture"], capture_output=True).stdout.strip()
-    packages = REVIEWED_SHA256[INSTALL_VERSION]
-    if architecture not in packages:
+    releases = {version: Release(version, architecture, digests[architecture])
+                for version, digests in REVIEWED_SHA256.items() if architecture in digests}
+    if INSTALL_VERSION not in releases:
         raise ValueError("Headscale official native packages support amd64 and arm64")
-    release = Release(INSTALL_VERSION, architecture, packages[architecture])
+    return releases
+
+
+def _download_package(package: Path, version: str = INSTALL_VERSION) -> Release:
+    release = _reviewed_releases()[version]
     run(["curl", "--fail", "--location", "--proto", "=https", "--tlsv1.2",
          "--output", str(package), release.url], capture_output=True, timeout=300)
     verify_package(package, release)
@@ -70,6 +78,30 @@ def _obtain_first_certificate(config: SetupConfig, paths: ServerPaths) -> None:
                                "Correct the problem reported above, then rerun the same setup command")
     finally:
         _nginx_withdraw(paths)
+
+
+def _upgrade(version: str, paths: ServerPaths) -> None:
+    """Install the reviewed version, or return to the working one with its database."""
+    releases = _reviewed_releases()
+    current, target = releases[version], releases[INSTALL_VERSION]
+    validate_upgrade(current, target, reviewed_releases=list(releases.values()))
+    snapshots = paths.private / "before-upgrade"
+    private_directory(snapshots)
+    with tempfile.TemporaryDirectory(prefix="headscale-upgrade-") as download:
+        packages = [Path(download) / f"{name}.deb" for name in ("target", "recovery")]
+        for package, release in zip(packages, (target, current)):
+            _download_package(package, release.version)
+        run(["systemctl", "stop", "headscale"])
+        try:
+            upgrade_headscale(packages[0], packages[1], snapshots / f"{version}-{int(time.time())}",
+                              current=current, target=target, reviewed_releases=list(releases.values()), paths=paths)
+        except BaseException:
+            if installed_version() == version:
+                run(["systemctl", "start", "headscale"])
+            raise
+    for old in sorted(snapshots.iterdir(), key=lambda path: path.stat().st_mtime)[:-2]:
+        shutil.rmtree(old)
+    print(f"  ✓ Headscale upgraded from {version} to {INSTALL_VERSION}")
 
 
 def configure_headscale(config: SetupConfig) -> None:
@@ -107,6 +139,11 @@ def configure_headscale(config: SetupConfig) -> None:
             package = Path(download) / "headscale.deb"
             release = _download_package(package)
             _obtain_first_certificate(config, paths)
+        elif managed.version != INSTALL_VERSION:
+            if config.headscale_upgrade:
+                _upgrade(managed.version, paths)
+            else:
+                print(f"  ⚠ Headscale {managed.version} still works. Patch with --headscale-upgrade to install {INSTALL_VERSION}")
         with runtime_operation(paths, "headscale-configure"):
             existing = preflight(config, paths)
             if existing:

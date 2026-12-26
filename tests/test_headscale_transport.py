@@ -103,6 +103,14 @@ class TransportTests(unittest.TestCase):
                     transport.exchange(self.binding, "management", {})
             self.assertNotIn("secret", str(raised.exception))
 
+    def test_only_snapshots_may_be_large(self):
+        large = {"files": "x" * (2 * transport.MAX_REQUEST_BYTES)}
+        with self.assertRaisesRegex(ValueError, "exceeds limit"):
+            transport.exchange(self.binding, "management", large)
+        process = PipeProcess(json.dumps({"ok": True, "result": large}).encode())
+        with patch.object(transport, "MAX_BYTES", 256), patch.object(transport.subprocess, "Popen", return_value=process):
+            self.assertEqual(large, transport.exchange(self.binding, "backup", large))
+
     def test_arbitrary_commands_and_unsafe_bindings_are_rejected(self):
         with patch.object(transport.subprocess, "Popen") as popen:
             with self.assertRaises(ValueError):

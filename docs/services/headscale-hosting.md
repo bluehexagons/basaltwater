@@ -255,7 +255,8 @@ be completed from the same validated snapshot. No automatic purge is provided.
 
 ## Backups and recovery
 
-The caller must stop the service and observe it stopped before backup, restore
+Routine backups and restores run [from the controller](headscale-recovery.md#back-up-and-restore-from-the-controller).
+The rest of this section describes the local interfaces below them. The caller must stop the service and observe it stopped before backup, restore
 or upgrade. These APIs do not stop a running service implicitly. This freezes
 keys/config/policy with the database; SQLite's backup API consolidates committed
 WAL content. Snapshots contain config, policy, Noise key, DERP key, manifest and
@@ -283,6 +284,19 @@ not recover those services or establish their network binding.
 
 ## Controlled upgrades
 
+Setup reports when a managed server runs an earlier reviewed version. Patch it to
+install the current one:
+
+```bash
+basaltw patch 192.0.2.10 agent --headscale-upgrade
+```
+
+Basaltwater downloads and verifies both packages first, takes a snapshot, then
+installs the new version and checks it. If that fails, it reinstalls the earlier
+package with its own database and starts it again. The two newest snapshots stay in
+`/var/lib/basaltwater/headscale/before-upgrade`.
+
+For other packages, use the reviewed interfaces directly.
 Follow the [upstream upgrade requirements](https://headscale.net/stable/setup/upgrade/):
 review release notes, use latest patches and advance sequentially through minor
 versions. `validate_upgrade` checks an explicitly supplied reviewed release

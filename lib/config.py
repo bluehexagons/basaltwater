@@ -435,6 +435,7 @@ class SetupConfig:
     headscale_dns_token_file: MaybeStr = None  # One-time controller path
     headscale_user: MaybeStr = None  # One-time person to create after hosting setup
     headscale_access: MaybeStr = None  # One-time access preset
+    headscale_upgrade: Optional[bool] = None  # One-time move to the reviewed Headscale version
     headscale_name: MaybeStr = None
     headscale_registration_id: MaybeStr = None
     headscale_registration_binding: dict | None = None
@@ -1396,6 +1397,7 @@ class SetupConfig:
             'headscale_dns_token_file',
             'headscale_user',
             'headscale_access',
+            'headscale_upgrade',
             'device_pairing_auth_file',
             'device_pairing_auth_username',
             'device_pairing_auth_password',

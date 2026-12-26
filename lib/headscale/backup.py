@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from dataclasses import asdict, replace
-from contextlib import closing
+from datetime import datetime, timezone
+from contextlib import closing, contextmanager
+import base64
 import hashlib
 import json
 import os
@@ -11,17 +13,27 @@ from pathlib import Path
 import pwd
 import sqlite3
 import tempfile
-from collections.abc import Sequence
+import zlib
+from collections.abc import Iterator, Sequence
 
-from lib.atomic_io import fsync_tree, read_json_file, rename_path_durable, write_bytes_atomic, write_json_atomic
+from lib.atomic_io import fsync_tree, parse_json, read_json_file, rename_path_durable, write_bytes_atomic, write_json_atomic
 from lib.headscale.server import (
-    Release, ServerManifest, ServerPaths, configtest, health, install_deb,
+    REVIEWED_SHA256, Release, ServerManifest, ServerPaths, configtest, health, install_deb,
     installed_version, load_manifest, private_directory, regular_bytes, require_capabilities,
     runtime_operation, stopped, verify_package, version_tuple,
 )
+from lib.operation_state import OperationStateStore
 from lib.remote_utils import run
 from lib.setup_directories import check_directory_path
 from lib.validation import validate_filesystem_path
+
+
+MAX_FILE_BYTES = 64 * 1024 * 1024
+SNAPSHOT_EXTRAS = ("backup.json", "RECOVERY.txt")
+
+
+class RestoreRefused(ValueError):
+    """The snapshot does not fit this server; nothing changed."""
 
 
 def snapshot_files(paths: ServerPaths) -> dict[str, Path]:
@@ -151,6 +163,12 @@ def _restore(contents: dict[str, bytes], paths: ServerPaths) -> None:
     configtest(paths.config)
 
 
+def _activate(paths: ServerPaths) -> None:
+    run(["systemctl", "unmask", "headscale.service"])
+    run(["systemctl", "start", "headscale"])
+    health(paths)
+
+
 def restore_headscale(source: Path, *, expected: ServerManifest,
                       paths: ServerPaths = ServerPaths(), activate: bool = False) -> None:
     """Explicit exact snapshot binding; leave stopped unless activation requested."""
@@ -166,9 +184,7 @@ def restore_headscale(source: Path, *, expected: ServerManifest,
         _restore(contents, paths)
         if activate:
             try:
-                run(["systemctl", "unmask", "headscale.service"])
-                run(["systemctl", "start", "headscale"])
-                health(paths)
+                _activate(paths)
             except BaseException:
                 run(["systemctl", "stop", "headscale"])
                 stopped()
@@ -207,19 +223,134 @@ def upgrade_headscale(target_package: Path, recovery_package: Path, backup: Path
             raise ValueError("Upgrade source binary differs from managed version")
         _capture(backup, paths, manifest)
         contents = validate_backup(backup, expected=manifest, paths=paths)
+        failure = None
         try:
             install_deb(target_package, target)
             configtest(paths.config)
-            run(["systemctl", "unmask", "headscale.service"])
-            run(["systemctl", "start", "headscale"])
-            health(paths)
+            _activate(paths)
             write_json_atomic(str(paths.manifest), asdict(replace(manifest, version=target.version)))
-        except BaseException:
+        except Exception as exc:
+            # A recovered server is a finished operation, so it stays manageable.
+            failure = exc
             run(["systemctl", "stop", "headscale"])
             stopped()
             install_deb(recovery_package, current)
             _restore(contents, paths)
-            run(["systemctl", "unmask", "headscale.service"])
-            run(["systemctl", "start", "headscale"])
-            health(paths)
+            _activate(paths)
+    if failure is not None:
+        raise RuntimeError(f"Headscale {target.version} did not start; {current.version} is running again") from failure
+
+
+@contextmanager
+def _paused(paths: ServerPaths) -> Iterator[None]:
+    """Stop the server for one copy. Connected devices keep their connections."""
+    run(["systemctl", "stop", "headscale"])
+    try:
+        stopped()
+        yield
+    finally:
+        _activate(paths)
+
+
+def pack(files: dict[str, bytes]) -> dict[str, str]:
+    """Encode a snapshot for the private transport."""
+    return {name: base64.b64encode(zlib.compress(content)).decode() for name, content in files.items()}
+
+
+def unpack(files: object) -> dict[str, bytes]:
+    if not isinstance(files, dict) or not all(isinstance(value, str) for value in files.values()):
+        raise ValueError("Invalid snapshot")
+    result = {}
+    for name, value in files.items():
+        stream = zlib.decompressobj()
+        result[name] = stream.decompress(base64.b64decode(value, validate=True), MAX_FILE_BYTES + 1)
+        if len(result[name]) > MAX_FILE_BYTES or not stream.eof or stream.unused_data:
+            raise ValueError("Invalid snapshot")
+    return result
+
+
+def export_snapshot(*, paths: ServerPaths = ServerPaths()) -> dict[str, bytes]:
+    """Return one validated snapshot of the running server.
+
+    Only the copy needs the server stopped. This changes no managed state, so an
+    interruption needs no reconciliation.
+    """
+    require_capabilities()
+    store = OperationStateStore(str(paths.private / "operation.json"))
+    with store.ownership(), tempfile.TemporaryDirectory(prefix=".export-", dir=paths.private) as temporary:
+        if store.load() is not None:
+            raise RuntimeError("Unfinished Headscale operation requires recovery")
+        manifest = load_manifest(paths)
+        if manifest is None or installed_version() != manifest.version:
+            raise ValueError("Backup binary differs from managed version")
+        snapshot = Path(temporary) / "snapshot"
+        with _paused(paths):
+            _capture(snapshot, paths, manifest)
+        contents = validate_backup(snapshot, expected=manifest, paths=paths)
+        return contents | {name: regular_bytes(snapshot / name) for name in SNAPSHOT_EXTRAS}
+
+
+def record_backup(*, paths: ServerPaths = ServerPaths()) -> None:
+    """Note that a controller stored a snapshot; the panel shows its age."""
+    write_json_atomic(str(paths.private / "last-backup.json"),
+                      {"schema": 1, "time": datetime.now(timezone.utc).isoformat(timespec="seconds")})
+
+
+def _restorable(snapshot: ServerManifest, current: ServerManifest) -> None:
+    if (snapshot.endpoint, snapshot.base_domain) != (current.endpoint, current.base_domain):
+        raise RestoreRefused("name")
+    if snapshot.version != current.version:
+        # The newer server migrates the restored database, as in an upgrade.
+        reviewed = [Release(version, "amd64", digests["amd64"]) for version, digests in REVIEWED_SHA256.items()]
+        by_version = {release.version: release for release in reviewed}
+        try:
+            validate_upgrade(by_version[snapshot.version], by_version[current.version], reviewed_releases=reviewed)
+        except (KeyError, ValueError):
+            raise RestoreRefused("version") from None
+
+
+def import_snapshot(files: dict[str, bytes], *, paths: ServerPaths = ServerPaths()) -> None:
+    """Replace this server's network with an exported one, or put its own back.
+
+    The server must already be set up at the same names, so package, unit, web
+    server and certificates are in place.
+    """
+    require_capabilities()
+    if set(files) != {*snapshot_files(paths), *SNAPSHOT_EXTRAS}:
+        raise RestoreRefused("content")
+    current = load_manifest(paths)
+    if current is None or installed_version() != current.version:
+        raise ValueError("Set up the managed server before restoring its network")
+    with tempfile.TemporaryDirectory(prefix=".import-", dir=paths.private) as temporary:
+        source = Path(temporary) / "snapshot"
+        source.mkdir(mode=0o700)
+        for name, content in files.items():
+            write_bytes_atomic(str(source / name), content)
+        try:
+            snapshot = ServerManifest(**parse_json(files["manifest.json"]))
+            _restorable(snapshot, current)
+            contents = validate_backup(source, expected=snapshot, paths=paths)
+        except RestoreRefused:
             raise
+        except (TypeError, ValueError, sqlite3.Error):
+            raise RestoreRefused("content") from None
+        contents["manifest.json"] = regular_bytes(paths.manifest)
+        failure = None
+        with runtime_operation(paths, "headscale-restore"):
+            run(["systemctl", "stop", "headscale"])
+            previous = None
+            try:
+                own = Path(temporary) / "previous"
+                _capture(own, paths, current)
+                previous = validate_backup(own, expected=current, paths=paths)
+                _restore(contents, paths)
+                _activate(paths)
+            except Exception as exc:
+                # A recovered server is a finished operation, so it stays manageable.
+                failure = exc
+                run(["systemctl", "stop", "headscale"])
+                if previous is not None:
+                    _restore(previous, paths)
+                _activate(paths)
+        if failure is not None:
+            raise RuntimeError("Restore failed; the previous network is running again") from failure

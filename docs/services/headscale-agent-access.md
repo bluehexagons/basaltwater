@@ -108,7 +108,13 @@ Revoking a device ends its network access. Revoke its T3 session separately.
 - Basaltwater manages VMs at their saved LAN addresses. The control server is not
   on its own tailnet, so run `headscale-manage` from the LAN.
 - Existing connections can continue while the control server is offline. New
-  devices and relayed connections need it. [Back it up](headscale-recovery.md).
+  devices and relayed connections need it.
+- Setup keeps [backups](headscale-recovery.md#back-up-and-restore-from-the-controller)
+  on the controller. Run `basaltw headscale-manage backup mesh` after approving a
+  phone or laptop. To replace a lost control VM, rerun its setup command, then
+  `basaltw headscale-manage restore mesh`.
+- When setup reports an earlier Headscale version, patch the control server with
+  `--headscale-upgrade`.
 - To replace the DNS token, rerun the control server's setup or patch it with
   `--headscale-dns-token-file`. `--no-headscale-dns` removes the stored token and
   leaves the records.

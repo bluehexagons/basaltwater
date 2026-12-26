@@ -35,8 +35,8 @@ CLIENT_FIELDS = ("tailscale", "tailscale_server", "tailscale_server_id", "tailsc
 CONTROLLER_FIELDS = ("headscale_name", "headscale_registration_id", "headscale_registration_binding", "tailscale_tags")
 TOGGLES = ("headscale", "headscale_dns", "unbound")
 FIELDS = (*TOGGLES, *HOST_FIELDS, *CLIENT_FIELDS, *CONTROLLER_FIELDS)
-# Used once by the controller; never saved, so a rerun cannot undo later changes.
-ONE_TIME_FIELDS = ("headscale_dns_token_file", "headscale_user", "headscale_access")
+# Used once and never saved, so a rerun cannot undo later changes.
+ONE_TIME_FIELDS = ("headscale_dns_token_file", "headscale_user", "headscale_access", "headscale_upgrade")
 # Names that --headscale-zone fills in below one DNS zone.
 ZONE_NAMES = {"headscale_domain": "vpn", "headscale_onboarding_domain": "join", "headscale_base_domain": "mesh"}
 # Local listeners reserved for the later service installer (TCP); STUN is UDP.
@@ -97,6 +97,8 @@ def add_headscale_arguments(parser: argparse.ArgumentParser, *, for_remote: bool
         ("headscale_dns", "Keep the public control and join addresses current in Cloudflare; disable removes the stored token"),
     ):
         parser.add_argument("--" + name.replace("_", "-"), action=argparse.BooleanOptionalAction, default=None, help=help_text)
+    parser.add_argument("--headscale-upgrade", action="store_true", default=None,
+                        help="Upgrade hosted Headscale to the reviewed version now, with a snapshot to fall back to; not saved")
     selection = parser.add_mutually_exclusive_group()
     if not for_remote:
         selection.add_argument("--tailscale", dest="tailscale_server", metavar="NAME", help="Join the saved Headscale server selected by name")
@@ -186,6 +188,8 @@ def validate_headscale_settings(config: SetupConfig, *, complete: bool = False) 
             validate_action("users_create", {"name": config.headscale_user})
         except AdminError as exc:
             raise ValueError("Headscale user names need 1-32 lowercase letters, digits, - or _, starting with a letter") from exc
+    if complete and config.headscale_upgrade and not config.headscale:
+        raise ValueError("--headscale-upgrade requires Headscale hosting")
     if complete and config.headscale_dns and config.headscale is None:
         raise ValueError("Managed public DNS requires Headscale hosting")
     if not any(getattr(config, name) is not None for name in FIELDS):
@@ -342,6 +346,8 @@ def headscale_args(config: SetupConfig, *, for_remote: bool = False) -> list[str
     for name in TOGGLES:
         if getattr(config, name) is not None:
             result.append("--" + ("" if getattr(config, name) else "no-") + name.replace("_", "-"))
+    if for_remote and config.headscale_upgrade:
+        result.append("--headscale-upgrade")
     if config.tailscale is False:
         result.append("--no-tailscale")
     elif config.tailscale_server and not for_remote:

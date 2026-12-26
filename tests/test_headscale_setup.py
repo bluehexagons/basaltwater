@@ -42,7 +42,8 @@ class SetupTests(unittest.TestCase):
         self.journal = self.stack.enter_context(patch("lib.headscale.setup.inspect_enrollment", return_value=None))
         self.events = []
         self.enroll = self.stack.enter_context(patch("lib.headscale.setup.enroll_machine",
-            side_effect=lambda *a, **k: self.events.append("enroll")))
+            side_effect=lambda *a, **k: self.events.append("enroll") or {"node": {}}))
+        self.backup = self.stack.enter_context(patch("lib.headscale.setup._keep_backup"))
         self.bind = self.stack.enter_context(patch("lib.headscale.setup.bind_management"))
         self.reach = self.stack.enter_context(patch("lib.headscale.setup.check_reachability", return_value=[]))
 
@@ -68,6 +69,17 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(0, self.run_flow())
         self.assertEqual(["prepare", "enroll", "final"], self.events)
         self.assertEqual(before, self.config.to_dict())
+
+    def test_new_devices_and_hosting_changes_are_backed_up(self):
+        self.assertEqual(0, self.run_flow(final=lambda c: self.backup.assert_not_called() or 0))
+        self.assertEqual((self.server.id, "mesh"), self.backup.call_args.args)
+        self.enroll.side_effect = lambda *a, **k: {"node": {}, "already_enrolled": True}
+        self.backup.reset_mock()
+        self.assertEqual(0, self.run_flow(final=lambda c: 0))
+        self.backup.assert_not_called()
+        self.hosting()
+        self.assertEqual(0, self.run_flow(final=lambda c: 0))
+        self.assertEqual((self.config.headscale_registration_id, "new-mesh"), self.backup.call_args.args)
 
     def test_each_stage_failure_stops_following_stages(self):
         self.assertEqual(7, self.run_flow(prepare=lambda *a, **k: 7))

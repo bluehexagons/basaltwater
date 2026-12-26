@@ -117,7 +117,7 @@ basaltw headscale-admin <users-list|users-create|users-delete|nodes-list|approve
 basaltw headscale-client <status|enroll-personal|enroll-machine|reconcile|adopt|disable|leave|migrate|abandon> --url HTTPS_URL [options] [--dry-run]
 basaltw headscale-client reconcile --url HTTPS_URL [--confirm-logged-out] [--dry-run]
 basaltw headscale-client reconcile-selection HOST --expected-url HTTPS_URL [--expected-server-id ID] --server REFERENCE --new-url HTTPS_URL --node-id ID --target-host HOST --target-key PATH --target-known-hosts PATH [options] [--dry-run]
-basaltw headscale-manage <users-list|users-create|users-delete|nodes-list|approve|expire|revoke|access|check> REFERENCE [options] [--dry-run]
+basaltw headscale-manage <users-list|users-create|users-delete|nodes-list|approve|expire|revoke|access|check|backup|restore> REFERENCE [options] [--dry-run]
 basaltw headscale-manage <bind|show|remove|enroll|inspect|reconcile|dns-publish|dns-withdraw|dns-inspect|dns-reconcile> REFERENCE [options] [--dry-run]
 basaltw headscale-dns <publish|withdraw|inspect|reconcile> [--input PRIVATE_JSON] [--dry-run]
 basaltw headscale-maintenance <backup|validate|restore|upgrade|unbound-backup|unbound-validate|unbound-restore|unbound-recover-fresh|unbound-records-inspect|unbound-records-replace|adopt-inspect|adopt> [options] [--dry-run]

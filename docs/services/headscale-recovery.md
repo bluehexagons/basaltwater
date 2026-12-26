@@ -1,5 +1,38 @@
 # Private Headscale and DNS recovery
 
+## Back up and restore from the controller
+
+Setup keeps a copy of a managed network in the controller's workspace, under
+`headscale-backups/`. It makes one after hosting setup, after each machine it
+enrolls, and when the newest is a week old. The newest ten stay. Run one yourself
+after approving a phone or laptop:
+
+```bash
+basaltw headscale-manage backup mesh
+```
+
+The server stops for a few seconds while it copies the database. Connected devices
+keep their connections. A backup holds the network's private keys, so copy it to
+encrypted storage besides this computer. It excludes the web certificates and the
+DNS token.
+
+To replace a lost control server, run its original setup command again, restore,
+then patch it once:
+
+```bash
+basaltw headscale-manage restore mesh
+```
+
+Setup recognizes the saved network and reuses its names. Restored devices reconnect
+without joining again. Devices enrolled after the backup must join again, and a
+device revoked after it regains access until you revoke it again. `--from DIRECTORY`
+chooses another backup.
+
+The server refuses a backup made for other names or a Headscale version it cannot
+read. If the restored network does not start, it puts its own network back.
+
+## Local recovery commands
+
 Use independent root SSH access on the service host. The standalone adapter is
 available as `python3 -m lib.headscale.maintenance_cli` and through the root CLI
 as `basaltw headscale-maintenance`. These are local operations, with no SSH transport,
@@ -67,6 +100,10 @@ independent identity and peer-health verification before exposing the server.
 
 ## Controlled upgrade
 
+A managed server upgrades with one command from the controller. See
+[controlled upgrades](headscale-hosting.md#controlled-upgrades). The local adapter
+below covers other reviewed packages.
+
 Privately review upstream release notes, compatibility and official checksums.
 `current-release.json` and `target-release.json` each contain exactly
 `version`, `architecture` (`amd64` or `arm64`) and lowercase 64-digit `sha256`.
@@ -84,9 +121,9 @@ DEBs, captures a new preupgrade snapshot, installs the held target and checks
 configuration/health. Success starts Headscale. Failure attempts recovery using
 the verified prior package **and its matching database/config/keys**, then checks
 health. Never downgrade a migrated database by replacing only its binary.
-Failure retains the private backup and blocking operation marker, even when
-recovery appears successful; reconcile actual version, database and service state
-before resolving the marker. See [transaction recovery](../operations/transaction-recovery.md).
+A verified recovery completes the operation and reports that the earlier version
+runs again. A failed one keeps the private backup and a blocking operation marker;
+reconcile actual version, database and service state before resolving the marker. See [transaction recovery](../operations/transaction-recovery.md).
 
 ## Unbound snapshot and restore
 

@@ -169,10 +169,12 @@ def run_setup(config: SetupConfig, *, apply_setup: Callable[..., int],
             result = apply_setup(preparation, **preparation_options)
             if result:
                 return result
-            enroll_machine(config.tailscale_server_id, target, config.tailscale_tags, workspace=workspace)
+            enrolled = enroll_machine(config.tailscale_server_id, target, config.tailscale_tags, workspace=workspace)
         result = apply_profile(config)
         if result:
             return result
+    if config.tailscale and config.tailscale_tags and not enrolled.get("already_enrolled"):
+        _keep_backup(config.tailscale_server_id, config.tailscale_server, workspace=workspace)
     if config.headscale and config.headscale_name:
         # Network activation may have adopted a different, verified SSH host.
         target = target_binding(config, workspace=workspace)
@@ -192,7 +194,20 @@ def run_setup(config: SetupConfig, *, apply_setup: Callable[..., int],
         for check in check_reachability(selected.url, selected.onboarding_url, target.host):
             print(f"  {'✓' if check.ok else '⚠'} {check.message}")
         print(f"  Check again after router changes: basaltw headscale-manage check {shlex.quote(selected.name)}")
+        _keep_backup(selected.id, selected.name, workspace=workspace)
     return 0
+
+
+def _keep_backup(server_id: str, name: str | None, *, workspace: str | None) -> None:
+    """Back up the network here when devices were added or the newest copy is old."""
+    from lib.headscale.controller_backup import back_up, backup_is_current
+
+    try:
+        nodes = administer(server_id, "nodes_list", {}, workspace=workspace)["nodes"]
+        if not backup_is_current(server_id, [node["id"] for node in nodes], workspace=workspace):
+            print(f"  ✓ Network backed up to {back_up(server_id, workspace=workspace)}")
+    except (OSError, RuntimeError, ValueError):
+        print(f"  ⚠ The network was not backed up; run basaltw headscale-manage backup {shlex.quote(name or server_id)}")
 
 
 def _apply_initial_administration(config: SetupConfig, server_id: str, *, workspace: str | None) -> None:

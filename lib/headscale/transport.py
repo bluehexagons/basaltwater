@@ -22,8 +22,12 @@ SERVICES = {
     "dns": "/opt/basaltwater/common/service_tools/headscale_dns.py",
     "dns-authority": "/opt/basaltwater/common/service_tools/headscale_dns_authority.py",
     "dns-control": "/opt/basaltwater/common/service_tools/headscale_dns_control.py",
+    "backup": "/opt/basaltwater/common/service_tools/headscale_backup.py",
 }
 MAX_BYTES = 1024 * 1024
+MAX_REQUEST_BYTES = 16384
+# Snapshots travel both ways, compressed; each file is at most 64 MiB before that.
+MAX_BACKUP_BYTES = 96 * 1024 * 1024
 
 
 class TransportError(RuntimeError):
@@ -80,7 +84,9 @@ def exchange(binding: SSHBinding, service: str, request: dict, *, timeout: int =
     if service not in SERVICES or type(timeout) is not int or not 1 <= timeout <= 300:
         raise ValueError("Invalid private transport operation")
     payload = json.dumps(request, separators=(",", ":")).encode()
-    if len(payload) > 16384:
+    request_limit, response_limit = ((MAX_BACKUP_BYTES,) * 2 if service == "backup"
+                                     else (MAX_REQUEST_BYTES, MAX_BYTES))
+    if len(payload) > request_limit:
         raise ValueError("Private request exceeds limit")
     descriptors = []
     output = bytearray()
@@ -134,7 +140,7 @@ def exchange(binding: SSHBinding, service: str, request: dict, *, timeout: int =
                             selector.unregister(key.fileobj)
                         else:
                             received += len(chunk)
-                            if received > MAX_BYTES:
+                            if received > response_limit:
                                 raise TransportError("Private SSH response exceeds limit; reconcile")
                             if key.data == "out":
                                 output.extend(chunk)

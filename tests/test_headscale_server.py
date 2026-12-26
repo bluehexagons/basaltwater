@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from contextlib import ExitStack, redirect_stdout
 from dataclasses import asdict
+import io
 import json
 from pathlib import Path
 import subprocess
@@ -122,6 +124,34 @@ class HeadscaleServerTests(unittest.TestCase):
             publish.assert_not_called()
             for path in retained:
                 self.assertEqual(path.read_text(), before[path])
+
+    def test_older_server_is_upgraded_only_on_request(self):
+        for requested in (False, True):
+            with self.subTest(requested=requested), tempfile.TemporaryDirectory() as root, ExitStack() as stack:
+                paths = fixture_paths(root)
+                paths.private.mkdir(mode=0o700)
+                output = stack.enter_context(redirect_stdout(io.StringIO()))
+                stack.enter_context(patch.object(steps, "ServerPaths", return_value=paths))
+                run = stack.enter_context(patch.object(steps, "run"))
+                run.side_effect = lambda command, **options: subprocess.CompletedProcess(
+                    command, 0, "amd64\n" if command[0] == "dpkg" else "Status: active")
+                for name in ("require_capabilities", "configtest", "health", "verify_package", "relay_update"):
+                    stack.enter_context(patch.object(steps, name, return_value=None))
+                stack.enter_context(patch.object(server.os, "fchown"))
+                stack.enter_context(patch.object(steps, "regular_bytes", return_value=b"edited"))
+                stack.enter_context(patch.object(steps, "preflight", return_value=server.manifest_for(configuration(), "0.29.7")))
+                upgrade = stack.enter_context(patch.object(steps, "upgrade_headscale"))
+                steps.configure_headscale(configuration(headscale_upgrade=requested or None))
+                urls = [call.args[0][-1] for call in run.call_args_list if call.args[0][0] == "curl"]
+                if not requested:
+                    upgrade.assert_not_called()
+                    self.assertEqual([], urls)
+                    self.assertIn("--headscale-upgrade", output.getvalue())
+                    continue
+                self.assertEqual(2, len(urls))
+                self.assertEqual(("0.29.7", server.INSTALL_VERSION), tuple(
+                    upgrade.call_args.kwargs[name].version for name in ("current", "target")))
+                self.assertIn(["systemctl", "stop", "headscale"], [call.args[0] for call in run.call_args_list])
 
     def test_rerun_changes_only_relay_addresses(self):
         with tempfile.TemporaryDirectory() as root:
