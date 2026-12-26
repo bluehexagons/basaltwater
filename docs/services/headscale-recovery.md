@@ -11,17 +11,23 @@ after approving a phone or laptop:
 basaltw headscale-manage backup mesh
 ```
 
-The server stops for a few seconds while it copies the database. Connected devices
+The server stops for about a second while it copies the database. Connected devices
 keep their connections. A backup holds the network's private keys, so copy it to
 encrypted storage besides this computer. It excludes the web certificates and the
 DNS token.
 
-To replace a lost control server, run its original setup command again, restore,
-then patch it once:
+To replace a lost control server, remove its saved setup, run its original setup
+command again, restore, then patch it once:
 
 ```bash
+basaltw rm 192.0.2.10 --retired
+basaltw setup server_lite 192.0.2.10/24 agent ...    # the original command
 basaltw headscale-manage restore mesh
+basaltw patch 192.0.2.10 agent
 ```
+
+`rm --retired` removes the lost server's SSH host keys and keeps the saved network
+and its backups.
 
 Setup recognizes the saved network and reuses its names. Restored devices reconnect
 without joining again. Devices enrolled after the backup must join again, and a

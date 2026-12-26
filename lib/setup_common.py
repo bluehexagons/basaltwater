@@ -159,6 +159,7 @@ def _record_remote_access_output(line: str) -> None:
         "T3 Code HTTPS endpoint:": "t3code",
         "T3 Code pairing HTTPS endpoint:": "t3code-pairing",
         "Syncthing HTTPS admin:": "syncthing-admin",
+        "Web panel over Tailscale:": "web-panel-tailscale",
     }
     for prefix, name in url_prefixes.items():
         if not text.startswith(prefix):

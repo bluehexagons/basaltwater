@@ -382,6 +382,13 @@ class SetupTrustSummaryTest(unittest.TestCase):
         self.assertIn(f"ssh -n root@192.0.2.10 {install.PROXMOX_INSTALL_PROGRAM} --install-script macos | sh",
                       rendered)
 
+    def test_summary_names_the_address_for_other_networks(self) -> None:
+        with redirect_stdout(io.StringIO()) as output:
+            print_service_access_summary(
+                SetupConfig(host="192.0.2.10", username="dev", system_type="server_dev", web_panel_port=443, enable_ssl=True),
+                remote_access_details={"web-panel-tailscale": "https://vm.mesh.example.com/"})
+        self.assertIn("    Web panel over Tailscale: https://vm.mesh.example.com/ — works on any network", output.getvalue())
+
     def test_summary_omits_lines_it_cannot_support(self) -> None:
         rendered = self._summary(None)
         self.assertIn("Web panel CA: SHA-256", rendered)

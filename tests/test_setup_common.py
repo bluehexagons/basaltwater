@@ -46,6 +46,9 @@ class TestRemoteAccessDetails(unittest.TestCase):
         setup_common._record_remote_access_output(
             "  ✓ Syncthing HTTPS admin: https://192.0.2.10:8446/\n"
         )
+        setup_common._record_remote_access_output(
+            "  ✓ Web panel over Tailscale: https://vm.mesh.example.com/\n"
+        )
 
         self.assertEqual(
             setup_common.get_last_remote_access_details(),
@@ -54,6 +57,7 @@ class TestRemoteAccessDetails(unittest.TestCase):
                 "t3code-pairing": "https://192.0.2.10:8445/",
                 "syncthing-admin": "https://192.0.2.10:8446/",
                 "syncthing-device-id": device_id,
+                "web-panel-tailscale": "https://vm.mesh.example.com/",
             },
         )
 

@@ -1543,6 +1543,8 @@ def configure_web_panel(config: SetupConfig) -> None:
         "  ✓ Web panel: "
         + _http_url(host, config.web_panel_port, scheme)
     )
+    if manifest.get("remote_host"):
+        print("  ✓ Web panel over Tailscale: " + _http_url(manifest["remote_host"], config.web_panel_port, scheme))
     if local_ca:
         from common.godot_web_steps import GODOT_WEB_CA_DOWNLOAD
 

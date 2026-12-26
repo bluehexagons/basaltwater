@@ -76,7 +76,8 @@ The saved network authorizes enrollment, and agent VMs join as `tag:agent`.
 `--lan-access` limits other access to the VM's LAN. Joined machines always accept
 their tailnet too, because Tailscale admits enrolled devices ahead of UFW.
 
-Join one VM at a time. Its certificate gains the MagicDNS name.
+Join one VM at a time. Its certificate gains the MagicDNS name, and setup prints
+that address as **Web panel over Tailscale**.
 
 ## Add your phone and laptop
 
@@ -117,8 +118,7 @@ Revoking a device ends its network access. Revoke its T3 session separately.
   [panel to the control server](headscale-portal.md#open-it-on-a-control-server).
 - Setup keeps [backups](headscale-recovery.md#back-up-and-restore-from-the-controller)
   on the controller. Run `basaltw headscale-manage backup mesh` after approving a
-  phone or laptop. To replace a lost control VM, rerun its setup command, then
-  `basaltw headscale-manage restore mesh`.
+  phone or laptop. The same page shows how to replace a lost control VM.
 - The control server [checks itself](headscale-hosting.md#server-checks-and-alerts)
   every 15 minutes. Add `--notify` to its setup or a patch to be told when a
   certificate, the relay or an address update fails.

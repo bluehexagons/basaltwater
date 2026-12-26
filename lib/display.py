@@ -138,6 +138,8 @@ def print_service_access_summary(
                     "sign in with the setup username",
                 )
             )
+            if tailscale_url := access_details.get("web-panel-tailscale"):
+                lines.append(("Web panel over Tailscale", tailscale_url, "works on any network, on your enrolled devices"))
         fingerprint = access_details.get("web-panel-ca-sha256")
         if panel_url and fingerprint:
             lines.extend(_certificate_trust_lines(config, panel_url, fingerprint))
@@ -310,6 +312,7 @@ def print_service_access_summary(
         "Privilege approvals",
         "Web server",
         "Web panel",
+        "Web panel over Tailscale",
         "Certificate trust",
         "Web panel CA",
         "Trust this computer",
