@@ -286,9 +286,9 @@ python3 -m unittest tests.test_headscale_browser_fixture tests.test_web_browser_
 
 `tests/browser/headscale.spec.cjs` uses separate fixture frontends, the production
 Headscale renderer and POST handler, and a synthetic broker with fixed inventory
-and pending review records. It covers escaped inventory, create/delete person,
-exact password Auth ID plus required verification checkbox, separate pending
-review, node expiry/revocation forms, rejected CSRF/duplicate fields/unknown
+and pending review records. It covers escaped inventory, server checks,
+create/delete person, adding a device by its short code, a refused code, separate
+pending review, node expiry/revocation forms, rejected CSRF/duplicate fields/unknown
 actions, secret-free review metadata and rendered outcomes, desktop/320px layout,
 200% text and keyboard focus. Review is opened but never approved or executed.
 The broker has no executor; no native/admin commands or key issuance occur.

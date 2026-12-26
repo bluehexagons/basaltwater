@@ -74,7 +74,7 @@ CONFIRM_FIELD = "confirm"
 OPERATION_TITLES = {"software.install": "Install agent software", "command.run": "Run privileged command",
                     "script.run": "Run privileged script", "service.restart": "Restart service",
                     "system.reboot": "Restart host", "secret.grant": "Allow use of secrets",
-                    "secret.archive": "Archive secrets"}
+                    "secret.archive": "Archive secrets", "headscale.admin": "Change the private network"}
 ACTIVE_STATES = {"pending", "approved", "awaiting_controller", "saving", "ready", "executing", *JOB_ACTIVE_STATES}
 REQUEST_PAGES = {"", "log", "log.txt", "stop"}
 
@@ -164,7 +164,7 @@ def render_request(request: dict, token: str, *, integrated: bool = False, stop_
         content += render_secret_review(plan, request["reason"])
     elif plan["operation"] == "service.restart":
         content += '<dl class="approval-facts"><div><dt>Service</dt><dd>' + escape(plan["parameters"]["unit"]) + '</dd></div></dl>'
-    elif plan["operation"] != "admin.run" and plan["parameters"]:
+    elif plan["operation"] not in {"admin.run", "headscale.admin"} and plan["parameters"]:
         content += '<h3>Action parameters</h3><pre>' + escape(json.dumps(plan["parameters"], indent=2)) + '</pre>'
     if request["state"] == "pending":
         content += f'<p class="muted">Approve before {escape(expires)}.</p>'
@@ -187,6 +187,8 @@ def render_request(request: dict, token: str, *, integrated: bool = False, stop_
         content += f'<p><a href="/requests/{request["id"]}">Refresh request status</a>'
         if integrated and plan["operation"] == "admin.run":
             content += ' · <a href="/admin?view=activity">View latest maintenance activity</a>'
+        if integrated and plan["operation"] == "headscale.admin":
+            content += ' · <a href="/headscale">Back to Headscale</a>'
         content += '</p>'
     # The script is shown in full above; keep the remaining parameters here.
     parameters = {key: value for key, value in plan["parameters"].items()

@@ -11,10 +11,10 @@ import re
 
 from lib.headscale.admin import AdminError, NativeAdmin, execute_admin_action
 from lib.headscale.client import native
+from lib.headscale.portal import CODE_LENGTH
 from lib.headscale.server import PENDING_LOG_TAG
 
 AUTH_ID = re.compile(r"hskey-authreq-[A-Za-z0-9_-]{24}")
-CODE_LENGTH = 6
 
 
 def validate_code(value: object) -> str:
@@ -35,28 +35,34 @@ def pending_auth_ids() -> list[str]:
     return list(dict.fromkeys(line for line in output.splitlines() if AUTH_ID.fullmatch(line)))
 
 
-def approve_pending(admin: NativeAdmin, code: str, user: str | None) -> dict:
-    """Approve one exact match; explain every case that needs another try.
+def match_pending(code: str) -> tuple[str | None, str | None]:
+    """Return the one Auth ID this code names, or why there is none.
 
-    The person at the device supplies the code. Never approve the only waiting
+    The person at the device supplies the code. Never offer the only waiting
     device without it: anyone can open a sign-in page on a public server.
     """
+    code = validate_code(code)
+    if AUTH_ID.fullmatch(code):
+        return code, None
+    waiting = pending_auth_ids()
+    matches = ([auth_id for auth_id in waiting if auth_id.endswith(code)]
+               or [auth_id for auth_id in waiting if auth_id.casefold().endswith(code.casefold())])
+    return (matches[0], None) if len(matches) == 1 else (None, "ambiguous" if matches else "missing")
+
+
+def approve_pending(admin: NativeAdmin, code: str, user: str | None) -> dict:
+    """Approve one exact match; explain every case that needs another try."""
     code = validate_code(code)
     if user is None:
         names = [entry["name"] for entry in admin.users()]
         if len(names) != 1:
             return {"node": None, "reason": "user", "users": names}
         user = names[0]
-    if AUTH_ID.fullmatch(code):
-        matches = [code]
-    else:
-        waiting = pending_auth_ids()
-        matches = ([auth_id for auth_id in waiting if auth_id.endswith(code)]
-                   or [auth_id for auth_id in waiting if auth_id.casefold().endswith(code.casefold())])
-    if len(matches) != 1:
-        return {"node": None, "reason": "ambiguous" if matches else "missing"}
+    auth_id, reason = match_pending(code)
+    if auth_id is None:
+        return {"node": None, "reason": reason}
     try:
-        result = execute_admin_action("register", {"user": user, "auth_id": matches[0]}, expected_endpoint=admin.endpoint)
+        result = execute_admin_action("register", {"user": user, "auth_id": auth_id}, expected_endpoint=admin.endpoint)
     except AdminError:
         return {"node": None, "reason": "refused"}
     return {"node": result["node"], "user": user}

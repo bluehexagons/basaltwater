@@ -40,6 +40,7 @@ from scripts.panel_samples import job_rows
 from scripts.panel_specialized import SyntheticDesktop
 from lib.headscale.onboarding import render_onboarding_html, render_stylesheet
 from lib.headscale.portal import TransientRegistrations, validate_action
+from lib.privilege_client import PrivilegeRequestRejected
 
 
 ONBOARDING_PAGE = "https://join.example.test/"
@@ -59,10 +60,16 @@ class SyntheticHeadscaleBroker:
                                     {"id": "13", "name": "unused & person"}],
                           "nodes": [{"id": "7", "node_id": "native-7", "user_id": "12",
                                      "hostname": "laptop <img src=x onerror=bad()>",
-                                     "addresses": ["100.64.0.7"], "tags": ["tag:sample"],
-                                     "online": True, "expiry": "2030-01-01T00:00:00Z"}]}
+                                     "addresses": ["100.64.0.7"], "tags": [],
+                                     "online": True, "expiry": "2030-01-01T00:00:00Z"},
+                                    {"id": "8", "node_id": "native-8", "user_id": None, "hostname": "agent-1",
+                                     "addresses": ["100.64.0.8"], "tags": ["tag:agent"], "online": False, "expiry": None}],
+                          "server": {"endpoint": "https://vpn.example.test", "base_domain": "mesh.example.test",
+                                     "version": "0.29.8", "newest": "0.29.9", "access": "personal", "checked": int(time.time()),
+                                     "problems": [{"severity": "warning", "message": "The certificate <b>expires</b> in 5 days"}],
+                                     "backup": None, "alerts": False}}
 
-    def __call__(self, message: dict) -> dict:
+    def __call__(self, message: dict, *, timeout: float | None = None) -> dict:
         with self.lock:
             action = message["action"]
             if action == "headscale-inspect":
@@ -71,8 +78,10 @@ class SyntheticHeadscaleBroker:
                 if action == "headscale-register":
                     if message["user"] not in {row["id"] for row in self.inventory["users"]}:
                         raise ValueError("Unknown fixture user")
-                    token = self.registrations.capture(1000, message["user"], message["auth_id"])
-                    parameters = {"action": "register", "user": message["user"], "token": token}
+                    if message["code"] == "nobody":
+                        raise PrivilegeRequestRejected("No device is waiting with this code")
+                    token = self.registrations.capture(1000, message["user"], message["code"])
+                    parameters = {"action": "register", "user": message["user"], "token": token, "code": message["code"][-6:]}
                 else:
                     if message["operation"] != "headscale.admin":
                         raise ValueError("Unexpected fixture operation")

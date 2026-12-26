@@ -1530,11 +1530,12 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             self._send(HTTPStatus.BAD_REQUEST, "Invalid Headscale form\n", "text/plain")
             return
         try:
-            web_panel_headscale.submit({key: entries[0] for key, entries in values.items() if key != "csrf"})
-        except (OSError, ValueError, RuntimeError):
-            self._send(HTTPStatus.CONFLICT, "Request was not confirmed. Inspect requests and enrolled nodes before starting a fresh verified registration.\n", "text/plain")
+            request = web_panel_headscale.submit({key: entries[0] for key, entries in values.items() if key != "csrf"})
+        except (OSError, ValueError, RuntimeError) as exc:
+            self._send(HTTPStatus.CONFLICT, web_panel_headscale.render(
+                self.state, _PAGE_STYLE, error=web_panel_headscale.failure_message(exc)), "text/html")
             return
-        self._redirect("/admin?view=requests")
+        self._redirect(web_panel_headscale.review_location(request, integrated=self.state.features().approvals))
 
     def _post_notification_acknowledge(
         self, _path: str, values: dict[str, list[str]]

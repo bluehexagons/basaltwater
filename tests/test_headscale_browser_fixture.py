@@ -18,7 +18,7 @@ class HeadscaleBrowserFixtureTests(unittest.TestCase):
         secret = "fixture_exact_AuthID_123"
         with patch("lib.headscale.portal.native", side_effect=AssertionError("native")), \
                 patch("subprocess.run", side_effect=AssertionError("command")):
-            row = self.broker({"action": "headscale-register", "user": "12", "auth_id": secret})
+            row = self.broker({"action": "headscale-register", "user": "12", "code": secret})
             self.assertEqual(row["state"], "pending")
             self.assertNotIn(secret, json.dumps(self.broker({"action": "list"})))
             self.assertEqual(self.broker.registrations.consume(row), secret)
@@ -41,7 +41,7 @@ class HeadscaleBrowserFixtureTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.broker({"action": "request", "operation": "command.run", "parameters": {}})
         with self.assertRaises(ValueError):
-            self.broker({"action": "headscale-register", "user": "99", "auth_id": "synthetic-secret"})
+            self.broker({"action": "headscale-register", "user": "99", "code": "synthetic-secret"})
         self.assertEqual(self.broker.registrations.entries, {})
 
 

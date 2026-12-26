@@ -74,16 +74,18 @@ const test = base.extend({
 const form = (page, action) => page.locator('form').filter({ has: page.locator(`input[name="action"][value="${action}"]`) });
 const state = async context => (await context.request.get(origin + '/__fixture__/headscale')).json();
 
-test('Headscale inventory escapes native values and describes expiry and trust', async ({ page }) => {
+test('Headscale inventory escapes native values and shows what needs attention', async ({ page }) => {
   await page.goto(origin + '/headscale');
-  await expect(page.getByText('alice <script>bad()</script>', { exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'alice <script>bad()</script>' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'laptop <img src=x onerror=bad()>' })).toBeVisible();
   expect(await page.locator('script, img[src="x"]').count()).toBe(0);
-  for (const value of ['100.64.0.7', 'tag:sample', 'native-7', '2030-01-01T00:00:00Z'])
-    await expect(page.getByText(value, { exact: true })).toBeVisible();
-  await expect(page.getByText('Remove this person’s nodes before deleting their user.')).toBeVisible();
+  for (const value of [/100\.64\.0\.7 · Needs a new approval after 2030-01-01T00:00:00Z/, /tag:agent · 100\.64\.0\.8 · Stays signed in/,
+    'The certificate <b>expires</b> in 5 days', 'Remove their devices before deleting this person.'])
+    await expect(page.getByText(value)).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Open panel ↗' })).toHaveAttribute('href', 'https://agent-1.mesh.example.test/');
   await expect(form(page, 'users_delete')).toHaveCount(1);
-  await expect(page.getByText(/Every change requires a separate privilege review/)).toBeVisible();
+  await expect(form(page, 'node_expire')).toHaveCount(1);
+  await expect(page.getByText(/Nothing changes until you approve it there/)).toBeVisible();
 });
 
 for (const [action, parameters] of [
@@ -94,15 +96,13 @@ for (const [action, parameters] of [
     const secret = `synthetic_exact_AuthID_123456_${browserName}`;
     const before = await state(context);
     await page.goto(origin + '/headscale');
-    const target = form(page, action);
-    if (action === 'users_create') await target.getByLabel('Person name').fill(parameters.name);
+    const target = form(page, action).first();
+    if (action === 'users_create') await target.getByLabel('New person').fill(parameters.name);
     if (action === 'register') {
-      await expect(target.getByLabel('Exact pending Auth ID')).toHaveAttribute('type', 'password');
-      await target.getByLabel('Exact pending Auth ID').fill(secret);
+      await target.getByLabel(/Last 6 characters/).fill('short');
       await target.getByRole('button').click();
       expect((await state(context)).requests.length).toBe(before.requests.length);
-      await expect(target.getByRole('checkbox')).toHaveAttribute('required', '');
-      await target.getByRole('checkbox').check();
+      await target.getByLabel(/Last 6 characters/).fill(secret);
     }
     await target.getByRole('button').click();
     await expect(page).toHaveURL(origin + '/admin?view=requests');
@@ -136,6 +136,7 @@ test('Headscale rejects forged forms and simulated unauthenticated or insecure a
     [`csrf=${csrf}&action=users_create&name=alice&name=bob`, 400],
     [`csrf=${csrf}&action=unknown`, 409],
     [`csrf=${csrf}&action=register&user=12&auth_id=${secret}`, 409],
+    [`csrf=${csrf}&action=register&user=12&code=nobody`, 409],
   ]) {
     const response = await context.request.post(origin + '/actions/headscale', {
       data: body, headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, maxRedirects: 0,

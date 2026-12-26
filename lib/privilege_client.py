@@ -66,7 +66,7 @@ def exchange(message: dict, path: str = REQUEST_SOCKET, *, timeout: float | None
     if response.get("ok") is False:
         error = response.get("error")
         detail = error if isinstance(error, str) and error else "Broker returned an invalid error response"
-        if (message.get("action") in {"request", "stop", "log", "cancel", "secrets"} and response.get("code") == "request_rejected"
+        if (message.get("action") in {"request", "stop", "log", "cancel", "secrets", "headscale-register"} and response.get("code") == "request_rejected"
                 and set(response) == {"ok", "code", "error"} and isinstance(error, str) and error):
             raise PrivilegeRequestRejected(error)
         if message.get("action") == "secrets":
@@ -77,7 +77,7 @@ def exchange(message: dict, path: str = REQUEST_SOCKET, *, timeout: float | None
         raise PrivilegeRequestUnconfirmed("Invalid broker result; request acceptance is unknown")
     result = response["result"]
     action = message.get("action")
-    if action == "request":
+    if action in {"request", "headscale-register"}:
         request_id = result.get("id")
         if not isinstance(request_id, str) or not ID_PATTERN.fullmatch(request_id):
             raise PrivilegeRequestUnconfirmed(

@@ -12,6 +12,7 @@ import socket
 import stat
 import tempfile
 import threading
+import time
 import unittest
 from contextlib import redirect_stderr
 from types import SimpleNamespace
@@ -19,18 +20,23 @@ from unittest.mock import Mock, patch
 from urllib.parse import urlencode
 
 from common.service_tools.privilege_approval import render_request
-from common.service_tools.privilege_broker import Broker
+from common.service_tools.privilege_broker import Broker, BrokerRequestRejected
 from common.service_tools.web_panel_features import PanelFeatures, discover_features
 from common.service_tools.web_panel_service import WebPanelHandler, WebPanelState, _ThreadingUnixHTTPServer
 from common.service_tools.web_panel_templates import panel_navigation
 from lib.headscale import portal as boundary
+from lib.privilege_client import PrivilegeRequestRejected
 from tests.test_agent_privilege_broker import policy
 
-INVENTORY = {"users": [{"id": "12", "name": "alice"}], "nodes": []}
-SECRET = "verified_auth_id_123456789"
+SERVER = {"endpoint": "https://vpn.example.com", "base_domain": "mesh.example.com", "version": "0.29.9", "newest": "0.29.9",
+          "access": "personal", "checked": None, "problems": [], "backup": None, "alerts": False}
+INVENTORY = {"users": [{"id": "12", "name": "alice"}], "nodes": [], "server": SERVER}
+SECRET = "hskey-authreq-verified_auth_id_1234567"
+CODE = SECRET[-6:]
 NATIVE_ADAPTER = boundary.native
 REQUIRE_INSTALLED = boundary.require_installed
-REVIEW_ENDPOINT = boundary.review_endpoint
+REVIEW = boundary.review
+PENDING_DEVICE = boundary.pending_device
 ENDPOINT = "https://vpn.example.com"
 
 
@@ -42,7 +48,8 @@ class HeadscaleBrokerTests(unittest.TestCase):
         self.gate = patch.object(boundary, "require_installed")
         self.gate.start()
         self.addCleanup(self.gate.stop)
-        self.endpoint = self.enterContext(patch.object(boundary, "review_endpoint", return_value=ENDPOINT))
+        self.review = self.enterContext(patch.object(boundary, "review", return_value=(ENDPOINT, "Exact effect at vpn.example.com")))
+        self.pending = self.enterContext(patch.object(boundary, "pending_device", return_value=SECRET))
         self.inventory = patch.object(boundary, "snapshot", return_value=copy.deepcopy(INVENTORY))
         self.inventory.start()
         self.addCleanup(self.inventory.stop)
@@ -53,9 +60,9 @@ class HeadscaleBrokerTests(unittest.TestCase):
         self.addCleanup(lambda: self.broker.db.close())
 
     def register(self, **changes):
-        secret = SECRET + (str(self.registration_count) if self.registration_count else "")
+        self.pending.return_value = SECRET if not self.registration_count else SECRET[:-6] + f"{self.registration_count:06d}"
         self.registration_count += 1
-        return self.broker.dispatch({"action": "headscale-register", "user": "12", "auth_id": secret, **changes}, 1000)
+        return self.broker.dispatch({"action": "headscale-register", "user": "12", "code": CODE, **changes}, 1000)
 
     def approve(self, request):
         return self.broker.decide(request["id"], request["digest"], True, "reviewer")
@@ -67,6 +74,8 @@ class HeadscaleBrokerTests(unittest.TestCase):
         self.assertNotIn(SECRET, json.dumps(request))
         self.assertNotIn(SECRET, render_request(request, "csrf"))
         self.assertEqual(request["plan"]["argv"], [])
+        self.assertEqual({"action", "user", "token", "code"}, set(request["plan"]["parameters"]))
+        self.assertEqual(CODE, request["plan"]["parameters"]["code"])
         self.approve(request)
         self.assertTrue(self.broker.execute_next())
         self.assertFalse(self.broker.execute_next())
@@ -79,18 +88,24 @@ class HeadscaleBrokerTests(unittest.TestCase):
                 self.assertNotIn(SECRET.encode(), source.read())
 
     def test_unauthorized_forged_and_wrong_user_rejected(self):
-        for message in ({"action": "headscale-inspect"}, {"action": "headscale-register", "user": "12", "auth_id": SECRET}):
+        for message in ({"action": "headscale-inspect"}, {"action": "headscale-register", "user": "12", "code": CODE}):
             with self.assertRaises(PermissionError):
                 self.broker.dispatch(message, 1001)
+        self.review.side_effect = ValueError("Managed Headscale endpoint or subject unavailable")
         with self.assertRaises(ValueError):
             self.register(user="99")
+        self.assertEqual(self.broker.registrations.entries, {})
+        self.review.side_effect = None
         with self.assertRaises(ValueError):
             self.broker.request(1000, "headscale.admin", {"action": "register", "user": "12", "auth_id": SECRET}, SECRET)
         request = self.register()
         with self.assertRaises(ValueError):
             self.broker.request(1000, "headscale.admin", request["plan"]["parameters"], "")
+        self.registration_count = 0
+        with self.assertRaisesRegex(BrokerRequestRejected, "submitted once"):
+            self.register()
         with self.assertRaises(ValueError):
-            self.register(auth_id=SECRET + "1")
+            self.register(auth_id=SECRET)
         with self.assertRaises(PermissionError):
             self.broker.dispatch({"action": "decide", "id": request["id"], "digest": request["digest"], "approve": True, "actor": "forged"}, 1000)
 
@@ -150,13 +165,13 @@ class HeadscaleBrokerTests(unittest.TestCase):
     def test_endpoint_change_invalidates_approval_and_discards_registration(self):
         for action in ("node_delete", "register"):
             with self.subTest(action=action):
-                self.endpoint.return_value = ENDPOINT
+                self.review.return_value = (ENDPOINT, f"Effect at {ENDPOINT}")
                 request = (self.register() if action == "register" else
                            self.broker.request(1000, "headscale.admin", {"action": action, "id": "7"}, ""))
                 self.assertEqual(request["plan"]["headscale_endpoint"], ENDPOINT)
                 self.assertIn(ENDPOINT, render_request(request, "csrf"))
                 self.approve(request)
-                self.endpoint.return_value = "https://replacement.example.com"
+                self.review.return_value = ("https://replacement.example.com", f"Effect at {ENDPOINT}")
                 self.assertTrue(self.broker.execute_next())
                 self.assertEqual(self.broker.status(request["id"])["state"], "invalidated")
                 self.assertEqual(self.broker.registrations.entries, {})
@@ -165,21 +180,45 @@ class HeadscaleBrokerTests(unittest.TestCase):
     def test_unavailable_endpoint_invalidates_approval_before_native_dispatch(self):
         request = self.register()
         self.approve(request)
-        self.endpoint.side_effect = ValueError("Managed Headscale endpoint unavailable")
+        self.review.side_effect = ValueError("Managed Headscale endpoint unavailable")
         self.assertTrue(self.broker.execute_next())
         self.assertEqual(self.broker.status(request["id"])["state"], "invalidated")
         self.assertEqual(self.broker.registrations.entries, {})
         self.native.assert_not_called()
 
-    def test_review_endpoint_uses_verified_native_state_and_bounds_errors(self):
-        adapter = Mock(endpoint=ENDPOINT)
-        with patch("lib.headscale.admin.NativeAdmin", return_value=adapter):
-            self.assertEqual(REVIEW_ENDPOINT(), ENDPOINT)
-            adapter.verify.assert_called_once_with()
-            adapter.verify.side_effect = RuntimeError(SECRET)
+    def test_review_names_the_subject_and_bounds_errors(self):
+        admin = Mock(endpoint=ENDPOINT)
+        admin.users.return_value = [{"id": "12", "name": "alice"}]
+        admin.nodes.return_value = [{"id": "7", "hostname": "laptop"}]
+        with patch.object(boundary, "verified_admin", return_value=admin) as verified, \
+                patch("lib.headscale.access.inspect_access", return_value={"mode": "personal"}):
+            for parameters, expected in (
+                    ({"action": "users_create", "name": "bob"}, "Create the person bob on vpn.example.com"),
+                    ({"action": "users_delete", "id": "12"}, "Delete the person alice (ID 12)"),
+                    ({"action": "register", "user": "12", "code": CODE, "token": "0" * 32}, f"code {CODE} to vpn.example.com for alice. Personal"),
+                    ({"action": "node_expire", "id": "7"}, "Sign out laptop (ID 7)"),
+                    ({"action": "node_delete", "id": "7"}, "Remove laptop (ID 7) from vpn.example.com")):
+                with self.subTest(action=parameters["action"]):
+                    endpoint, effect = REVIEW(parameters)
+                    self.assertEqual(ENDPOINT, endpoint)
+                    self.assertIn(expected, effect)
+            with self.assertRaises(ValueError):
+                REVIEW({"action": "node_delete", "id": "8"})
+            verified.side_effect = RuntimeError(SECRET)
             with self.assertRaises(ValueError) as raised:
-                REVIEW_ENDPOINT()
+                REVIEW({"action": "node_delete", "id": "7"})
             self.assertNotIn(SECRET, str(raised.exception))
+
+    def test_a_code_without_one_waiting_device_tells_what_to_try(self):
+        for found, message in ((( None, "missing"), "Reload the sign-in page"), ((None, "ambiguous"), "more characters"),
+                               (RuntimeError(SECRET), "Paste the whole command")):
+            with self.subTest(message=message), patch("lib.headscale.pending.match_pending", side_effect=[found]), \
+                    self.assertRaisesRegex(ValueError, message) as raised:
+                PENDING_DEVICE(CODE)
+            self.assertNotIn(SECRET, str(raised.exception))
+        self.pending.side_effect = ValueError("No device is waiting with this code")
+        with self.assertRaisesRegex(BrokerRequestRejected, "No device is waiting"):
+            self.register()
 
     def test_fixed_mutations_require_review_and_dispatch_only_valid_fields(self):
         for parameters in ({"action": "users_create", "name": "alice"},
@@ -206,12 +245,20 @@ class HeadscaleBrokerTests(unittest.TestCase):
             NATIVE_ADAPTER("node_delete", {"id": "7"}, expected_endpoint=ENDPOINT)
         execute.assert_called_once_with("node_delete", {"id": "7"}, expected_endpoint=ENDPOINT)
 
-    def test_allowlist_discards_secret_urls(self):
-        self.native.side_effect = [{"users": [{"id": "12", "name": "alice", "url": SECRET}]},
-                                   {"nodes": []}]
-        # Call the real serializer despite the fixture's inventory mock.
+    def test_inventory_is_allowlisted_and_survives_a_missing_report(self):
         self.inventory.stop()
-        self.assertNotIn(SECRET, json.dumps(boundary.snapshot()))
+        admin = Mock(config={"dns": {"base_domain": "mesh.example.com"}})
+        admin.users.return_value = [{"id": "12", "name": "alice", "url": SECRET}]
+        admin.nodes.return_value = []
+        with patch.object(boundary, "verified_admin", return_value=admin), \
+                patch("lib.headscale.status.server_status", side_effect=[{"version": "0.29.9"}, RuntimeError(SECRET)]):
+            found = boundary.snapshot()
+            self.assertNotIn(SECRET, json.dumps(found))
+            self.assertEqual({"version": "0.29.9", "base_domain": "mesh.example.com"}, found["server"])
+            self.assertIsNone(boundary.snapshot()["server"])
+            admin.users.side_effect = RuntimeError(SECRET)
+            with self.assertRaisesRegex(RuntimeError, "^Headscale inventory unavailable$"):
+                boundary.snapshot()
 
     def test_root_gate_requires_exported_selection_and_native_socket(self):
         with patch("lib.privilege_policy.protected_path"), patch.object(boundary, "read_json_file") as manifest, \
@@ -234,10 +281,10 @@ class HeadscaleRouteTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.enabled = True
+        self.enabled = self.approvals = True
         self.state = SimpleNamespace(manifest={"username": "admin", "system_type": "server_lite"}, csrf_token="csrf",
                                      credential_transport_available=lambda: True,
-                                     features=lambda: PanelFeatures(headscale=self.enabled))
+                                     features=lambda: PanelFeatures(headscale=self.enabled, approvals=self.approvals))
         self.state.navigation = lambda current: panel_navigation(current=current, available=self.state.features().pages)
         handler = type("HeadscaleHandler", (WebPanelHandler,), {"state": self.state})
         self.server = _ThreadingUnixHTTPServer(os.path.join(self.temp.name, "http.sock"), handler)
@@ -267,6 +314,7 @@ class HeadscaleRouteTests(unittest.TestCase):
             connection.request(method, "/headscale" if method == "GET" else "/actions/headscale", body, headers)
         response = connection.getresponse()
         status, cache, content = response.status, response.getheader("Cache-Control"), response.read().decode()
+        self.location = response.getheader("Location")
         connection.close()
         self.assertEqual(cache, "no-store")
         return status, content
@@ -276,6 +324,7 @@ class HeadscaleRouteTests(unittest.TestCase):
         with patch("common.service_tools.web_panel_service.pwd.getpwnam", return_value=SimpleNamespace(pw_uid=os.getuid() + 1)):
             self.assertEqual(self.request()[0], 403)
         self.assertEqual(self.request()[0], 200)
+        self.exchange.side_effect = lambda message, **_options: {"id": "a" * 32} if message["action"] == "request" else INVENTORY
         for body, status in (("action=users_create&name=alice", 403),
                              ("csrf=csrf&action=users_create&name=alice&name=bob", 400),
                              ("csrf=csrf&action=users_create&name=alice", 303),
@@ -287,15 +336,49 @@ class HeadscaleRouteTests(unittest.TestCase):
         self.assertNotIn("headscale", self.state.features().pages)
 
     def test_native_html_is_escaped_and_secret_form_never_echoed(self):
-        self.exchange.return_value = {"users": [{"id": "12", "name": "<script>"}], "nodes": []}
+        self.exchange.return_value = {**INVENTORY, "users": [{"id": "12", "name": "<script>"}]}
         status, content = self.request()
         self.assertEqual(status, 200)
         self.assertIn("&lt;script&gt;", content)
         self.assertNotIn("<script>", content)
-        self.exchange.side_effect = RuntimeError(SECRET)
-        status, content = self.request("POST", urlencode({"csrf": "csrf", "action": "register", "user": "12", "verified": "yes", "auth_id": SECRET}))
-        self.assertEqual(status, 409)
-        self.assertNotIn(SECRET, content)
+        form = urlencode({"csrf": "csrf", "action": "register", "user": "12", "code": SECRET})
+        for error, message in ((RuntimeError(SECRET), "was not confirmed"), (PrivilegeRequestRejected("No device is waiting"), "No device is waiting")):
+            self.exchange.side_effect = [error, INVENTORY]
+            status, content = self.request("POST", form)
+            self.assertEqual(status, 409)
+            self.assertIn(message, content)
+            self.assertNotIn(SECRET, content)
+
+    def test_an_accepted_form_opens_its_own_review(self):
+        body = "csrf=csrf&action=register&user=12&code=" + CODE
+        self.exchange.return_value = {"id": "a" * 32}
+        for approvals, location in ((True, "/requests/" + "a" * 32), (False, "/admin?view=requests")):
+            with self.subTest(approvals=approvals):
+                self.approvals = approvals
+                self.assertEqual(303, self.request("POST", body)[0])
+                self.assertEqual(location, self.location)
+        self.assertEqual({"action": "headscale-register", "user": "12", "code": CODE}, self.exchange.call_args.args[0])
+
+    def test_the_page_shows_what_needs_attention(self):
+        node = {"id": "7", "node_id": "7", "hostname": "agent-1", "addresses": ["100.64.0.7"], "tags": ["tag:agent"],
+                "user_id": None, "online": True, "expiry": None}
+        self.exchange.return_value = {
+            "users": [{"id": "12", "name": "alice"}, {"id": "13", "name": "bob"}],
+            "nodes": [node, {**node, "id": "8", "hostname": "phone", "tags": [], "user_id": "12", "online": False}],
+            "server": {**SERVER, "newest": "0.29.10", "problems": [{"severity": "warning", "message": "The certificate expires"}]}}
+        content = self.request()[1]
+        for text in ("https://agent-1.mesh.example.com/", "The certificate expires", "--headscale-upgrade", "--notify", "Not current",
+                     '<option value="13">bob</option>', "Remove their devices before deleting this person"):
+            self.assertIn(text, content)
+        self.assertNotIn("https://phone.mesh.example.com/", content)
+        self.assertEqual((1, 2), (content.count('value="node_expire"'), content.count('value="node_delete"')))
+        for server in (None, {**SERVER, "checked": time.time(), "alerts": True, "backup": 1}):
+            self.exchange.return_value = {**INVENTORY, "server": server}
+            content = self.request()[1]
+            self.assertNotIn("<select", content)
+            self.assertEqual(server is not None, "Passed" in content)
+        self.exchange.return_value = {**INVENTORY, "users": []}
+        self.assertNotIn('value="register"', self.request()[1])
 
     def test_external_registry_cannot_enable_page(self):
         with patch("common.service_tools.web_panel_features._tool_path", return_value=None), patch("common.service_tools.web_panel_features.unit_installed", return_value=True), patch("os.path.isfile", return_value=True):

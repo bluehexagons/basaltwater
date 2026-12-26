@@ -530,8 +530,7 @@ class Broker:
                 parameters = dict(request["plan"]["parameters"])
                 action = parameters.pop("action")
                 if action == "register":
-                    parameters.pop("token")
-                    parameters["auth_id"] = self.registrations.consume(request)
+                    parameters = {"user": parameters["user"], "auth_id": self.registrations.consume(request)}
                 if action == "users_delete":
                     if any(node["user_id"] == parameters["id"] for node in _lazy("headscale_portal").snapshot()["nodes"]):
                         raise ValueError("Remove owned nodes first")
@@ -775,14 +774,17 @@ class Broker:
                     if len(canonical(result).encode()) > MAX_MESSAGE - 512:
                         raise ValueError("Headscale inventory exceeds portal limit")
                     return result
-                if action == "headscale-register" and set(message) == {"action", "user", "auth_id"}:
+                if action == "headscale-register" and set(message) == {"action", "user", "code"}:
                     user = message["user"]
-                    portal.validate_action({"action": "register", "user": user, "token": "0" * 32})
-                    if user not in {record["id"] for record in portal.snapshot()["users"]}:
-                        raise ValueError("Selected person unavailable")
-                    token = self.registrations.capture(uid, user, message["auth_id"])
+                    portal.validate_action({"action": "register", "user": user, "token": "0" * 32, "code": "0" * portal.CODE_LENGTH})
                     try:
-                        request = self.request(uid, "headscale.admin", {"action": "register", "user": user, "token": token}, "")
+                        auth_id = portal.pending_device(message["code"])
+                        token = self.registrations.capture(uid, user, auth_id)
+                    except ValueError as exc:
+                        raise BrokerRequestRejected(str(exc)) from None
+                    try:
+                        request = self.request(uid, "headscale.admin", {
+                            "action": "register", "user": user, "token": token, "code": auth_id[-portal.CODE_LENGTH:]}, "")
                         self.registrations.bind(token, request)
                         return request
                     except Exception:

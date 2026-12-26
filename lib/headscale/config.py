@@ -289,6 +289,11 @@ def validate_ingress(config: SetupConfig) -> None:
     """A public control endpoint cannot also obey a closed shared web port."""
     if not config.headscale:
         return
+    if config.web_panel_port in {80, 443}:
+        raise ValueError(
+            f"The web panel cannot share port {config.web_panel_port} with Headscale, because the internet reaches "
+            "that port. Give the panel its own port: --web-panel 9443 --ssl"
+        )
     if config.enable_cloudflare and not config.cloudflare_allow_direct:
         raise ValueError(
             "Headscale requires direct HTTPS ingress; Cloudflare's shared-port "

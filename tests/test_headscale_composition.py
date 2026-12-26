@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from lib.config import SetupConfig
-from lib.headscale.config import SUPPORTED_PROFILES
+from lib.headscale.config import SUPPORTED_PROFILES, validate_ingress
 from lib.system_types import get_steps_for_system_type
 from common import headscale_preflight as admission
 
@@ -71,6 +71,19 @@ class CompositionTests(unittest.TestCase):
             get_steps_for_system_type(config)
         config.cloudflare_allow_direct = True
         get_steps_for_system_type(config)
+
+    def test_control_server_panel_needs_its_own_port_and_may_stay_on_the_lan(self):
+        def panel(port, **values):
+            return configuration(headscale=True, headscale_domain="vpn.example.com", enable_ssl=True,
+                                 headscale_base_domain="nodes.example.net", headscale_public_ipv4="192.0.2.10",
+                                 web_panel_port=port, access_sources=["192.0.2.0/24"], **values)
+
+        for port in (80, 443):
+            with self.subTest(port=port), self.assertRaisesRegex(ValueError, "--web-panel 9443 --ssl"):
+                validate_ingress(panel(port))
+        separate = panel(9443)
+        validate_ingress(separate)
+        self.assertFalse({80, 443}.intersection(separate.effective_web_ports()))
 
 
 class AdmissionTests(unittest.TestCase):
