@@ -26,6 +26,7 @@ def _make_config(*, refresh_packages: bool = False) -> SetupConfig:
 
 class TestInstallGo(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch.object(common_steps, "missing_packages", return_value=[]))
         environment = patch.dict(os.environ, {"BASALTWATER_GO_VERSION": ""})
         environment.start()
         self.addCleanup(environment.stop)
@@ -212,8 +213,7 @@ class TestInstallGo(unittest.TestCase):
             self.fail(f"Unexpected command: {command}")
 
         config = _make_config(refresh_packages=True)
-        with patch("common.common_steps.missing_packages", return_value=[]), \
-             patch("common.common_steps.os.path.exists", return_value=True), \
+        with patch("common.common_steps.os.path.exists", return_value=True), \
              patch("common.common_steps.run", side_effect=fake_run):
             common_steps.install_go(config)
         self.assertEqual(deferred_updates(config)[0].scope, "go")

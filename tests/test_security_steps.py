@@ -38,6 +38,9 @@ from security.security_steps import (
 
 
 class TestAppArmorProfiles(unittest.TestCase):
+    def setUp(self):
+        self.missing = self.enterContext(patch.object(security_steps, "missing_packages", return_value=[]))
+
     @patch("security.security_steps.run")
     @patch("security.security_steps.os.path.isfile", return_value=True)
     @patch(
@@ -66,14 +69,14 @@ class TestAppArmorProfiles(unittest.TestCase):
         self.assertTrue(_ensure_browser_automation_userns_profile())
         mock_run.assert_not_called()
 
-    @patch("security.security_steps.missing_packages", return_value=["apparmor", "apparmor-utils"])
     @patch("security.security_steps._ensure_browser_automation_userns_profile")
     @patch("security.security_steps.is_hardware", return_value=False)
     @patch("security.security_steps.is_vm", return_value=True)
     @patch("security.security_steps.run")
     def test_configure_uses_supported_reload_and_preserves_declared_modes(
-        self, mock_run, _vm, _hardware, mock_userns, _missing
+        self, mock_run, _vm, _hardware, mock_userns
     ):
+        self.missing.return_value = ["apparmor", "apparmor-utils"]
         mock_userns.return_value = True
 
         def run_side_effect(command, **_kwargs):
@@ -94,13 +97,12 @@ class TestAppArmorProfiles(unittest.TestCase):
         self.assertFalse(any(command.startswith("aa-enforce ") for command in commands))
         mock_userns.assert_called_once_with(force_reload=True)
 
-    @patch("security.security_steps.missing_packages", return_value=[])
     @patch("security.security_steps._ensure_browser_automation_userns_profile", return_value=True)
     @patch("security.security_steps.is_hardware", return_value=False)
     @patch("security.security_steps.is_vm", return_value=True)
     @patch("security.security_steps.run")
     def test_configure_skips_redundant_apt_enable_and_reload_when_already_active(
-        self, mock_run, _vm, _hardware, mock_userns, _missing
+        self, mock_run, _vm, _hardware, mock_userns
     ):
         def run_side_effect(command, **_kwargs):
             if command == "systemctl is-enabled apparmor":
@@ -169,13 +171,13 @@ class TestAppArmorProfiles(unittest.TestCase):
             )
 
     def test_service_failures_stop_before_reporting_protection(self):
+        self.missing.return_value = ["apparmor"]
         for refused in ("systemctl enable apparmor", "systemctl start apparmor", "systemctl reload apparmor"):
             with (
                 self.subTest(refused=refused),
                 patch.dict(os.environ),
                 patch("security.security_steps.is_vm", return_value=True),
                 patch("security.security_steps.is_dry_run", return_value=False),
-                patch("security.security_steps.missing_packages", return_value=["apparmor"]),
                 patch("security.security_steps._ensure_browser_automation_userns_profile", return_value=True) as userns,
                 patch("security.security_steps.run") as run,
                 patch("builtins.print") as output,
@@ -262,6 +264,7 @@ class TestAppArmorProfiles(unittest.TestCase):
                 patch("security.security_steps.run") as run,
             ):
                 configure_apparmor(SetupConfig(username="u", host="h", system_type="server_lite", dry_run=dry_run))
+                self.missing.assert_not_called()
                 run.assert_not_called()
 
 
@@ -693,6 +696,9 @@ class TestConfigureFail2Ban(unittest.TestCase):
 
 
 class TestConfigureAuditd(unittest.TestCase):
+    def setUp(self):
+        self.missing = self.enterContext(patch.object(security_steps, "missing_packages", return_value=[]))
+
     @patch("security.security_steps.audit_permission_syscalls", return_value=frozenset({"openat", "fchmodat"}))
     def test_permission_rule_verification_uses_the_native_syscall_mask(self, compile_mask):
         managed = "-a always,exit -F arch=b32 -F path=/etc/passwd -F perm=wa -k identity"
@@ -724,13 +730,13 @@ class TestConfigureAuditd(unittest.TestCase):
                         with self.assertRaisesRegex(RuntimeError, message):
                             configure_auditd(config)
 
-    @patch("security.security_steps.missing_packages", side_effect=[["auditd", "audispd-plugins"], []])
     @patch("security.security_steps.can_manage_auditd", return_value=True)
     @patch("security.security_steps.os.makedirs")
     @patch("security.security_steps.run")
     def test_rules_are_loaded_without_restarting_the_debian_service(
-        self, mock_run, _makedirs, _auditd, _missing
+        self, mock_run, _makedirs, _auditd
     ):
+        self.missing.side_effect = [["auditd", "audispd-plugins"], []]
         config = SetupConfig(username="u", host="h", system_type="server_lite")
         with tempfile.TemporaryDirectory() as temporary:
             rules_file = os.path.join(temporary, "audit.rules")
@@ -804,11 +810,10 @@ class TestConfigureAuditd(unittest.TestCase):
         self.assertNotIn("augenrules --load", matching_commands)
         self.assertNotIn("systemctl restart auditd", matching_commands)
 
-    @patch("security.security_steps.missing_packages", return_value=[])
     @patch("security.security_steps.can_manage_auditd", return_value=True)
     @patch("security.security_steps.os.makedirs")
     @patch("security.security_steps.run")
-    def test_auditd_reloads_when_live_kernel_rules_drift(self, mock_run, _makedirs, _auditd, _missing):
+    def test_auditd_reloads_when_live_kernel_rules_drift(self, mock_run, _makedirs, _auditd):
         config = SetupConfig(username="u", host="h", system_type="server_lite")
         with tempfile.TemporaryDirectory() as temporary:
             rules_file = os.path.join(temporary, "audit.rules")
@@ -928,6 +933,7 @@ class TestConfigureAuditd(unittest.TestCase):
                     **({"ci_repository": "owner/repo", "ci_allowed_users": ["octocat"]} if system_type == "server_github_runner" else {}),
                 )
                 configure_auditd(config)
+        self.missing.assert_not_called()
         mock_run.assert_not_called()
 
 

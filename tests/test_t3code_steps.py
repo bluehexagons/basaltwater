@@ -44,6 +44,9 @@ from plugins.common import extend_agent_steps
 
 
 class T3CodeWebTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.missing_packages = self.enterContext(patch("common.t3code_steps.missing_packages", return_value=[]))
+
     def test_legacy_or_inconsistent_t3_state_refuses_service_actions(self) -> None:
         for entry, expected in (
             ("state.sqlite", "Orchestrator V1"),
@@ -64,14 +67,13 @@ class T3CodeWebTest(unittest.TestCase):
                 with (
                     patch("common.t3code_steps._user_systemctl") as systemctl,
                     patch("common.t3code_steps._run_as_login_user") as updater,
-                    patch("common.t3code_steps.install_package") as package,
                     patch("common.t3code_steps.run") as system_run,
                 ):
                     with self.assertRaisesRegex(RuntimeError, expected + r".*v2\.0\.0-rc\.7"):
                         _install_t3_service(home, "agent", uid, gid, home, "127.0.0.1", 3773, refresh=True)
                     with self.assertRaisesRegex(RuntimeError, expected):
                         _restart_t3_service("agent", uid, home, None)
-                    for action in (systemctl, updater, package, system_run):
+                    for action in (systemctl, updater, self.missing_packages, system_run):
                         action.assert_not_called()
                 self.assertEqual(state.read_bytes(), b"history fixture")
                 self.assertEqual(state.stat().st_mode & 0o777, 0o640)
@@ -122,6 +124,7 @@ class T3CodeWebTest(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "Could not verify the managed T3 service data directory"):
                     _install_t3_service(home, "agent", os.getuid(), os.getgid(), home, "127.0.0.1", 3773)
             run.assert_not_called()
+            self.missing_packages.assert_not_called()
 
     def _config(self, **overrides) -> SetupConfig:
         values = {
@@ -242,7 +245,6 @@ class T3CodeWebTest(unittest.TestCase):
             )
 
         state.systemctl = systemctl
-        stack.enter_context(patch("common.t3code_steps.install_package", return_value=True))
         stack.enter_context(patch("common.t3code_steps._ensure_user_manager"))
         stack.enter_context(patch("common.t3code_steps._node_bin_directory", return_value=node_bin))
         stack.enter_context(patch("common.t3code_steps.shutil.which", return_value="/bin/true"))
@@ -399,9 +401,6 @@ class T3CodeWebTest(unittest.TestCase):
             install_service = stack.enter_context(patch(
                 "common.t3code_steps._install_t3_service"
             ))
-            install_package = stack.enter_context(patch(
-                "common.t3code_steps.install_package"
-            ))
             steps = []
             extend_agent_steps(config, steps)
             cleanup = next(
@@ -435,7 +434,7 @@ class T3CodeWebTest(unittest.TestCase):
             self.assertEqual(remove_ban.call_count, 2)
             remove_ban.assert_called_with("device-pairing")
             install_service.assert_not_called()
-            install_package.assert_not_called()
+            self.missing_packages.assert_not_called()
 
     def test_pairing_removal_propagates_required_service_stop_failures(self) -> None:
         for key, unit in (
@@ -825,13 +824,12 @@ class T3CodeWebTest(unittest.TestCase):
             patch("common.t3code_steps.get_user_home") as home,
             patch("common.t3code_steps._configure_firewall") as firewall,
             patch("common.t3code_steps._t3_reconciliation_path") as lock,
-            patch("common.t3code_steps.install_package") as packages,
         ):
             with self.assertRaisesRegex(ValueError, "specific non-loopback"):
                 install_t3code_web(self._config(web_interface_host="192.168.1.2"))
             with self.assertRaisesRegex(ValueError, "specific non-loopback"):
                 _install_t3_service("/unused", "agent", 1000, 1000, "/unused", "fd00::2", 3773)
-        for operation in (home, firewall, lock, packages):
+        for operation in (home, firewall, lock, self.missing_packages):
             operation.assert_not_called()
 
     def test_non_loopback_bind_requires_private_source(self) -> None:
@@ -1013,7 +1011,6 @@ class T3CodeWebTest(unittest.TestCase):
                 return completed
 
             with (
-                patch("common.t3code_steps.install_package", return_value=True),
                 patch("common.t3code_steps._ensure_user_manager"),
                 patch(
                     "common.t3code_steps.shutil.which",
@@ -1224,7 +1221,6 @@ class T3CodeWebTest(unittest.TestCase):
             self._write_upstream_runtime(home)
             completed = SimpleNamespace(returncode=0, stdout="", stderr="")
             with (
-                patch("common.t3code_steps.install_package", return_value=True),
                 patch("common.t3code_steps._ensure_user_manager"),
                 patch(
                     "common.t3code_steps._node_bin_directory",
@@ -1286,7 +1282,6 @@ class T3CodeWebTest(unittest.TestCase):
                 return completed
 
             with (
-                patch("common.t3code_steps.install_package", return_value=True),
                 patch("common.t3code_steps._ensure_user_manager"),
                 patch(
                     "common.t3code_steps._node_bin_directory",
@@ -1410,7 +1405,6 @@ class T3CodeWebTest(unittest.TestCase):
                     )
 
                 with (
-                    patch("common.t3code_steps.install_package", return_value=True),
                     patch("common.t3code_steps._ensure_user_manager"),
                     patch(
                         "common.t3code_steps._node_bin_directory", return_value=node_bin
@@ -1456,7 +1450,6 @@ class T3CodeWebTest(unittest.TestCase):
             )
             completed = SimpleNamespace(returncode=0, stdout="", stderr="")
             with (
-                patch("common.t3code_steps.install_package", return_value=True),
                 patch("common.t3code_steps._ensure_user_manager"),
                 patch(
                     "common.t3code_steps.shutil.which",
@@ -1531,7 +1524,6 @@ class T3CodeWebTest(unittest.TestCase):
                 ),
             )
             with (
-                patch("common.t3code_steps.install_package", return_value=True),
                 patch("common.t3code_steps._ensure_user_manager"),
                 patch(
                     "common.t3code_steps.shutil.which",
@@ -1583,7 +1575,6 @@ class T3CodeWebTest(unittest.TestCase):
                 file_obj.write("# legacy basaltwater unit\n")
             completed = SimpleNamespace(returncode=0, stdout="", stderr="")
             with (
-                patch("common.t3code_steps.install_package", return_value=True),
                 patch("common.t3code_steps._ensure_user_manager"),
                 patch(
                     "common.t3code_steps._node_bin_directory",
@@ -1637,7 +1628,6 @@ class T3CodeWebTest(unittest.TestCase):
                 file_obj.write("# legacy basaltwater unit\n")
             completed = SimpleNamespace(returncode=0, stdout="", stderr="")
             with (
-                patch("common.t3code_steps.install_package", return_value=True),
                 patch("common.t3code_steps._ensure_user_manager"),
                 patch(
                     "common.t3code_steps._node_bin_directory",
@@ -1721,7 +1711,6 @@ class T3CodeWebTest(unittest.TestCase):
             binary = self._write_upstream_runtime(home)
             completed = SimpleNamespace(returncode=0, stdout="", stderr="")
             with (
-                patch("common.t3code_steps.install_package", return_value=True),
                 patch("common.t3code_steps._ensure_user_manager"),
                 patch(
                     "common.t3code_steps._node_bin_directory",
@@ -2054,6 +2043,7 @@ class T3CodeWebTest(unittest.TestCase):
                 self.assertTrue(os.path.lexists(state.marker))
                 with open(destination, "rb") as file_obj:
                     self.assertEqual(file_obj.read(), payload)
+                self.missing_packages.assert_not_called()
                 state.manager.assert_not_called()
                 state.updater.assert_not_called()
 
@@ -2083,6 +2073,7 @@ class T3CodeWebTest(unittest.TestCase):
                 self.assertTrue(os.path.lexists(lock))
                 with open(destination, encoding="utf-8") as file_obj:
                     self.assertEqual(file_obj.read(), "preserved\n")
+                self.missing_packages.assert_not_called()
                 state.manager.assert_not_called()
 
     def test_reconciliation_lock_prevents_concurrent_setup_and_false_marker_clear(self) -> None:
@@ -2150,7 +2141,6 @@ class T3CodeWebTest(unittest.TestCase):
                 return binary == active_binary
 
             with (
-                patch("common.t3code_steps.install_package", return_value=True),
                 patch("common.t3code_steps._ensure_user_manager"),
                 patch(
                     "common.t3code_steps._node_bin_directory",
@@ -2221,7 +2211,6 @@ class T3CodeWebTest(unittest.TestCase):
                     return SimpleNamespace(returncode=1, stdout="", stderr="unavailable")
 
                 with (
-                    patch("common.t3code_steps.install_package", return_value=True),
                     patch("common.t3code_steps._ensure_user_manager"),
                     patch(
                         "common.t3code_steps._node_bin_directory", return_value=node_bin

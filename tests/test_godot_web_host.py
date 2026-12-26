@@ -352,6 +352,7 @@ class TestGodotWebHost(unittest.TestCase):
                 with open(path, "w", encoding="utf-8") as file_obj:
                     file_obj.write("# original source\n")
             with (
+                patch.object(godot_web_steps, "INSTALLED_SOURCE_ROOT", directory),
                 patch.object(godot_web_steps, "GODOT_WEB_CONTROL", helper),
                 patch.object(godot_web_steps, "GODOT_WEB_UTILITY", utility),
                 patch.object(godot_web_steps, "GODOT_WEB_CONTROL_UNIT", unit),
@@ -376,6 +377,7 @@ class TestGodotWebHost(unittest.TestCase):
                 with open(path, "w", encoding="utf-8") as file_obj:
                     file_obj.write("# original source\n")
             with (
+                patch.object(godot_web_steps, "INSTALLED_SOURCE_ROOT", directory),
                 patch.object(godot_web_steps, "GODOT_WEB_CONTROL", helper),
                 patch.object(godot_web_steps, "GODOT_WEB_UTILITY", utility),
                 patch.object(godot_web_steps, "_write_if_changed", return_value=False),
@@ -422,6 +424,7 @@ class TestGodotWebHost(unittest.TestCase):
                 with open(path, "w", encoding="utf-8") as file_obj:
                     file_obj.write("# original source\n")
             with (
+                patch.object(godot_web_steps, "INSTALLED_SOURCE_ROOT", directory),
                 patch.object(godot_web_steps, "GODOT_WEB_CONTROL", helper),
                 patch.object(godot_web_steps, "GODOT_WEB_UTILITY", utility),
                 patch.object(godot_web_steps, "_write_if_changed", return_value=False),

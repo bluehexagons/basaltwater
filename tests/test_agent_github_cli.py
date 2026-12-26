@@ -20,6 +20,7 @@ class TestGitHubCliSetup(unittest.TestCase):
         self.output = io.StringIO()
         self.enterContext(redirect_stdout(self.output))
         self.enterContext(patch.dict(os.environ))
+        self.enterContext(patch("common.agent_steps.missing_packages", return_value=[]))
         self.dry_run = self.enterContext(patch("common.agent_steps.is_dry_run", return_value=False))
         self.gh_path = self.enterContext(patch("common.agent_steps._tool_path", return_value="/usr/bin/gh"))
         self.source = self.enterContext(patch("common.agent_steps.open", mock_open()))

@@ -758,7 +758,11 @@ class TestPrepareMount(unittest.TestCase):
 
 
 class TestSetupVMStorage(unittest.TestCase):
+    def setUp(self):
+        self.missing_packages = self.enterContext(patch.object(storage_steps, "missing_packages", return_value=[]))
+
     def test_btrfs_progs_is_installed_only_for_btrfs_mounts(self):
+        self.missing_packages.side_effect = list
         for filesystem in ("ext4", "xfs", "btrfs"):
             with self.subTest(filesystem=filesystem), tempfile.TemporaryDirectory() as root:
                 config = SetupConfig(
@@ -776,11 +780,6 @@ class TestSetupVMStorage(unittest.TestCase):
                         os.path.join(root, "state.json"),
                     ),
                     patch.object(storage_steps, "is_dry_run", return_value=False),
-                    patch.object(
-                        storage_steps,
-                        "missing_packages",
-                        side_effect=lambda pkgs: list(pkgs),
-                    ),
                     patch.object(
                         storage_steps, "_run_capture", return_value=_result()
                     ) as run,
@@ -811,11 +810,11 @@ class TestSetupVMStorage(unittest.TestCase):
             with (
                 patch.object(storage_steps, "STORAGE_STATE_FILE", os.path.join(root, "state.json")),
                 patch.object(storage_steps, "is_dry_run", return_value=False),
-                patch.object(storage_steps, "missing_packages", return_value=[]),
                 patch.object(storage_steps, "_run_capture", return_value=_result()) as run,
                 patch.object(storage_steps, "_prepare_mount", return_value={}),
             ):
                 storage_steps.setup_vm_storage(config)
+            self.missing_packages.assert_called_once()
             run.assert_not_called()
 
     def test_mount_failure_retains_completed_cache_identity(self):

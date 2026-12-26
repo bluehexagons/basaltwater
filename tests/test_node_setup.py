@@ -25,6 +25,7 @@ from web import dev_tools_steps
 
 class TestNodeSetup(unittest.TestCase):
     def setUp(self):
+        self.missing_packages = self.enterContext(patch.object(common_steps, "missing_packages", return_value=[]))
         resolution = patch.object(common_steps, "resolve_node_release", return_value="v24.22.1")
         self.resolve = resolution.start()
         self.addCleanup(resolution.stop)
@@ -54,10 +55,10 @@ class TestNodeSetup(unittest.TestCase):
             version = next(baseline_versions) if "subprocess.run" in script else ""
             return SimpleNamespace(returncode=0, stdout=version, stderr="")
 
+        self.missing_packages.return_value = ["libstdc++6", "libatomic1"]
         with patch.object(common_steps.os.path, "exists", return_value=True), \
                 patch.object(common_steps, "_chown_existing_paths"), \
                 patch.object(common_steps, "_ensure_nvm_shell_init"), \
-                patch.object(common_steps, "missing_packages", return_value=["libstdc++6", "libatomic1"]), \
                 patch.object(common_steps, "run") as host_run, \
                 patch.object(common_steps, "_run_as_login_user", side_effect=command) as run:
             common_steps.install_node_for_user("user", "/home/user")
@@ -287,9 +288,9 @@ class TestNodeSetup(unittest.TestCase):
             refresh_packages=True,
         )
 
+        self.missing_packages.return_value = ["libstdc++6", "libatomic1"]
         with (
             patch.dict(os.environ, {"DEBIAN_FRONTEND": "dialog"}),
-            patch.object(common_steps, "missing_packages", return_value=["libstdc++6", "libatomic1"]),
             patch.object(common_steps, "_ensure_user_tool_shell_environment"),
             self.assertRaisesRegex(RuntimeError, "could not verify the refreshed"),
         ):
@@ -373,6 +374,7 @@ class TestNodeSetup(unittest.TestCase):
                     patch.object(common_steps, "_run_as_login_user", return_value=SimpleNamespace(returncode=0)) as user_run, \
                     patch.object(common_steps, "run") as host_run, self.assertRaisesRegex(ValueError, "no supported LTS"):
                 common_steps.install_node_for_user("user", "/home/user", refresh=True)
+            self.missing_packages.assert_not_called()
             host_run.assert_not_called()
             self.assertTrue(all("nvm --version" in call.args[2] for call in user_run.call_args_list))
 

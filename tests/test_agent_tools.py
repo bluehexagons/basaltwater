@@ -461,7 +461,8 @@ class TestOfficialAgentInstallers(unittest.TestCase):
                 'common.agent_steps._tool_available',
                 side_effect=[False, True],
             ),
-            patch('common.agent_steps.run', return_value=completed),
+            patch('common.agent_steps.missing_packages', return_value=['curl']),
+            patch('common.agent_steps.run', return_value=completed) as run_command,
             patch(
                 'common.agent_steps._ensure_agent_directory',
                 side_effect=lambda path, mode: events.append(f'ensure:{path}:{mode:o}'),
@@ -480,6 +481,7 @@ class TestOfficialAgentInstallers(unittest.TestCase):
         ):
             install_codex(self.config)
 
+        run_command.assert_called_once_with(['apt-get', 'install', '-y', '-qq', 'curl'])
         self.assertEqual(
             events,
             [

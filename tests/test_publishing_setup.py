@@ -56,6 +56,7 @@ class ButlerRerunTests(unittest.TestCase):
         self.enterContext(patch.object(steps, "PUBLISHING_TOOL_STATE", str(root / "registry.json")))
         self.enterContext(patch.object(steps, "maintenance_lock"))
         self.enterContext(patch.object(steps, "is_dry_run", return_value=False))
+        self.enterContext(patch.object(steps, "missing_packages", return_value=[]))
         self.enterContext(patch.object(steps, "run"))
         self.enterContext(patch.object(godot_steps, "_validated_registered_bundles", return_value=([], [], [])))
         self.enterContext(patch.object(godot_steps, "detect_release_arch", return_value="amd64"))

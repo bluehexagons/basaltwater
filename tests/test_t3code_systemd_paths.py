@@ -37,7 +37,7 @@ class T3SystemdPathTests(unittest.TestCase):
                         self.assertIn("XDG_RUNTIME_DIR=/run/user/1000", run.call_args.args[0])
                     else:
                         stack.enter_context(patch.object(t3, "_load_t3_reconciliation", return_value=None))
-                        stack.enter_context(patch.object(t3, "install_package", return_value=True))
+                        stack.enter_context(patch.object(t3, "missing_packages", return_value=[]))
                         node = stack.enter_context(patch.object(t3, "_node_bin_directory"))
                         drop_in = stack.enter_context(patch.object(t3, "_configure_t3_service_drop_in"))
                         updater = stack.enter_context(patch.object(t3, "_run_as_login_user"))

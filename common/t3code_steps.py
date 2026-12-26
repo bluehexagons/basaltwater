@@ -45,7 +45,7 @@ from lib.config import SetupConfig
 from lib.local_http import open_loopback
 from lib.machine_state import can_manage_system_services
 from lib.node_toolchain import SUPPORTED_NODE_RANGE, is_supported_node
-from lib.remote_utils import get_user_home, install_package, is_dry_run, missing_packages, run
+from lib.remote_utils import get_user_home, is_dry_run, missing_packages, run
 from lib.setup_directories import directory_fd
 from lib.ufw_ingress import verify_live_ufw_ingress
 from lib.t3code_runtime import (

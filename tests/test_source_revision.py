@@ -71,7 +71,8 @@ class SourceRevisionTests(unittest.TestCase):
         for module in ("common.service_tools.basaltwater_web_control", "lib.agent.task_worker"):
             with self.subTest(module=module):
                 loaded = json.loads(subprocess.run(
-                    [sys.executable, "-c", _LOADED, str(ROOT), module],
+                    # Exclude site startup hooks from virtual environments inside the checkout.
+                    [sys.executable, "-I", "-S", "-c", _LOADED, str(ROOT), module],
                     check=True, capture_output=True, text=True, timeout=60,
                 ).stdout)
                 entry = ROOT / (module.replace(".", "/") + ".py")

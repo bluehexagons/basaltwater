@@ -67,6 +67,7 @@ class ClaudeSetupTests(unittest.TestCase):
             )
 
         with (
+            patch.object(agent_steps, "missing_packages", return_value=[]),
             patch.object(agent_steps, "_run_as_login_user", side_effect=login),
             redirect_stdout(io.StringIO()) as output,
         ):

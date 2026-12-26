@@ -27,7 +27,7 @@ class T3InstallPreflightTests(unittest.TestCase):
         self.database.symlink_to(relocated)
         self.binary = str(self.home / ".t3/runtime/versions/0.1.15/t3")
         completed = subprocess.CompletedProcess([], 0, "", "")
-        self.enterContext(patch.object(t3, "install_package", return_value=True))
+        self.missing_packages = self.enterContext(patch.object(t3, "missing_packages", return_value=[]))
         self.enterContext(patch.object(t3, "_ensure_user_manager"))
         self.enterContext(patch.object(t3, "_node_bin_directory", return_value="/tools/node/bin"))
         self.enterContext(patch.object(t3, "_active_t3_binary", side_effect=[None, self.binary]))
@@ -51,6 +51,21 @@ class T3InstallPreflightTests(unittest.TestCase):
             str(self.home), "fixture", os.getuid(), os.getgid(), str(self.home), "127.0.0.1",
             3773, str(self.home / "reconcile.json"), refresh=True,
         )
+
+    def test_install_stops_if_apt_succeeds_but_a_dependency_is_still_missing(self):
+        self.missing_packages.side_effect = [["dbus-user-session", "build-essential"], ["build-essential"]]
+        with (
+            patch.dict(os.environ),
+            patch.object(t3, "run", return_value=subprocess.CompletedProcess([], 0)) as run,
+            self.assertRaisesRegex(RuntimeError, "Could not install build-essential"),
+        ):
+            self.install()
+        run.assert_called_once_with(
+            ["apt-get", "install", "-y", "-qq", "dbus-user-session", "build-essential"], check=False,
+        )
+        self.assertEqual(self.missing_packages.call_count, 2)
+        self.user_run.assert_not_called()
+        self.systemctl.assert_not_called()
 
     def test_reinstall_checks_the_symlink_and_installs_the_verified_stable_release(self):
         legacy = self.database.with_name("state.sqlite")
@@ -104,6 +119,7 @@ class T3InstallPreflightTests(unittest.TestCase):
         self.database.resolve().unlink()
         with self.assertRaisesRegex(RuntimeError, "T3 data layout could not be inspected"):
             self.install()
+        self.missing_packages.assert_not_called()
         self.user_run.assert_not_called()
         self.drop_in.assert_not_called()
         self.systemctl.assert_not_called()

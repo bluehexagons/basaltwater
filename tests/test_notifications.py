@@ -1538,6 +1538,7 @@ class TestSelfSignedDefaultTrust(unittest.TestCase):
             ["openssl", "req", "-x509", "-nodes", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
              "-days", "365", "-subj", "/CN=Fixture Private CA",
              "-addext", "basicConstraints=critical,CA:TRUE",
+             "-addext", "subjectKeyIdentifier=hash",
              "-addext", "keyUsage=critical,keyCertSign,cRLSign", "-keyout", ca_key, "-out", ca_crt],
             check=True, capture_output=True,
         )
@@ -1547,7 +1548,8 @@ class TestSelfSignedDefaultTrust(unittest.TestCase):
             check=True, capture_output=True,
         )
         ext_cnf.write_text(
-            "basicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\nsubjectAltName=IP:127.0.0.1\n",
+            "basicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\nsubjectAltName=IP:127.0.0.1\n"
+            "authorityKeyIdentifier=keyid:always\n",
             encoding="utf-8",
         )
         subprocess.run(
@@ -1561,7 +1563,7 @@ class TestSelfSignedDefaultTrust(unittest.TestCase):
         self.assertTrue(send_setup_notification(
             [["webhook", f"https://127.0.0.1:{port}/api/webhook/hook"]],
             "agent_vm", "vm.example", True, delivery_issues=issues,
-        ))
+        ), issues)
         self.assertEqual(len(received), 1)
         self.assertEqual(len(issues), 1)
         self.assertTrue(issues[0].warning)

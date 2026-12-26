@@ -163,6 +163,7 @@ class ProviderSetupTests(unittest.TestCase):
 
         with (
             patch.dict(os.environ),
+            patch.object(agent_steps, "missing_packages", return_value=[]),
             patch.object(agent_steps, "_run_as_login_user", side_effect=login),
             patch.object(agent_steps, "run"),
             patch.object(agent_steps, "_prepare_agent_local_bin"),

@@ -715,6 +715,7 @@ class ConfigurationTests(unittest.TestCase):
 
     def test_allowlist_reconfigure_stops_listener_and_needs_no_token(self) -> None:
         with (patch.object(steps, "check_runner_platform"), patch.object(steps, "is_dry_run", return_value=False),
+              patch.object(steps, "missing_packages", return_value=[]),
               patch.object(steps, "_latest_runner_release", return_value=RELEASE),
               patch.object(steps, "configure_maintenance_timer", return_value=True),
               patch.object(steps, "runner_lock", side_effect=nullcontext), patch.object(gate, "check_installation"),

@@ -41,6 +41,7 @@ class TestPythonFlag(unittest.TestCase):
     @patch("common.common_steps.shutil.which", side_effect=["/usr/bin/python3", "/usr/bin/python"])
     @patch("common.common_steps.run")
     def test_remote_install_python_skips_completion(self, mock_run, _which, _home, install_uv):
+        self.enterContext(patch.object(common_steps, "missing_packages", return_value=[]))
         config = SetupConfig(host="host", username="user", system_type="server_dev", install_python=True)
         common_steps.install_python(config)
         commands = [args[0] for args, _ in mock_run.call_args_list]

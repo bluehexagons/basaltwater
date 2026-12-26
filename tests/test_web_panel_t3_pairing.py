@@ -38,6 +38,8 @@ class PanelT3PairingTests(unittest.TestCase):
         self.enterContext(patch.object(panel.pwd, "getpwnam", return_value=SimpleNamespace(pw_uid=33)))
         self.url = self.route["url"] + "pair#token=fixture-secret"
         self.result = {"pairUrl": self.url, "expiresAt": "2030-01-01T00:00:00Z"}
+        # The native pairing stub returns text. Only the QR test supplies a binary encoder.
+        self.enterContext(patch.object(t3.shutil, "which", return_value=None))
         self.native = self.enterContext(patch(
             "common.service_tools.device_pairing_service.subprocess.run",
             return_value=subprocess.CompletedProcess([], 0, json.dumps(self.result), ""),
@@ -108,7 +110,6 @@ class PanelT3PairingTests(unittest.TestCase):
     def _join_tailscale(self) -> None:
         self.state.manifest.update(identities=["coding.example.test", "192.0.2.20", "coding.mesh.example.com"],
                                    remote_host="coding.mesh.example.com")
-        self.enterContext(patch.object(t3.shutil, "which", return_value=None))
 
     def _paired_origin(self, device: str, **address: str) -> str:
         self.native.reset_mock()
