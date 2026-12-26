@@ -131,7 +131,7 @@ class ControllerTests(unittest.TestCase):
 
     def test_wrong_server_and_unprepared_target_fail_before_issuance(self):
         for reply in ({"endpoint": "https://other.example.com", "version": "0.29.8"},
-                      {"endpoint": URL, "version": "0.29.9"}, {"endpoint": URL, "version": []}):
+                      {"endpoint": URL, "version": "0.29.99"}, {"endpoint": URL, "version": []}):
             self.transport.side_effect = None
             self.transport.return_value = reply
             with self.assertRaisesRegex(ValueError, "identity differs"):

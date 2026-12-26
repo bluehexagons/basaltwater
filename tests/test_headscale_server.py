@@ -257,7 +257,7 @@ class HeadscaleServerTests(unittest.TestCase):
             with patch.object(server, "run", return_value=subprocess.CompletedProcess([], 0, "")), \
                     patch.object(server.Path, "glob", return_value=[]), \
                     patch.object(server, "installed_version") as installed_version:
-                for version in ("0.29.7", "0.29.8"):
+                for version in ("0.29.7", "0.29.8", "0.29.9"):
                     with self.subTest(version=version):
                         manifest = server.manifest_for(config, version)
                         write_json_atomic(str(paths.manifest), asdict(manifest))
@@ -266,7 +266,7 @@ class HeadscaleServerTests(unittest.TestCase):
                 installed_version.return_value = "0.29.7"
                 with self.assertRaisesRegex(ValueError, "version differs"):
                     server.preflight(config, paths)
-                write_json_atomic(str(paths.manifest), asdict(server.manifest_for(config, "0.29.9")))
+                write_json_atomic(str(paths.manifest), asdict(server.manifest_for(config, "0.29.99")))
                 with self.assertRaisesRegex(ValueError, "controlled upgrade"):
                     server.preflight(config, paths)
 

@@ -15,6 +15,13 @@ stay private.
 | Recovery | Stopped Headscale restore on a replacement guest preserved keys, client identity and connectivity. Actual native database upgrade with injected startup failure restored matching previous binary/state before a successful repeat. The resolver journal excluded conflicting requests and a lost withdrawal reply was reconciled without replay. |
 | Package versions | Headscale 0.29.8 opened the 0.29.7 SQLite database and retained clients with 1.104.7 and 1.106.4. Control socket user management passed. Separate 0.29.8 checks with userspace clients 1.104.7 and 1.106.6 passed same-host direct and forced embedded-DERP pings and retained identities across client restart. ARM64 verification covered package digest and metadata. |
 
+An isolated Debian 13 amd64 fixture ran Headscale 0.29.9 with the managed
+configuration and a SQLite database initialized by 0.29.8. Health, Unix-socket
+gRPC user and node listing, user creation and deletion, and SQLite integrity
+passed. The fixture restored its copied database and reopened it with 0.29.8.
+The arm64 check covered the published DEB checksum and metadata. Peer traffic
+and systemd package activation for 0.29.9 still need native deployment checks.
+
 ## Offline and browser boundaries
 
 The integrated backend passed repository CI and the three-VM guide passed

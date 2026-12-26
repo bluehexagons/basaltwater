@@ -28,9 +28,9 @@ from lib.setup_directories import check_directory_path, directory_fd
 from lib.validation import validate_filesystem_path
 from lib.validators import validate_host
 
-INSTALL_VERSION = "0.29.8"
+INSTALL_VERSION = "0.29.9"
 SUPPORTED_ARCHITECTURES = {"amd64", "arm64"}
-# Both official releases use the reviewed configuration and management schema.
+# Retain prior reviewed packages for reconciliation and recovery.
 REVIEWED_SHA256 = {
     "0.29.7": {
         "amd64": "d230c5fc8db06cf1868f4ec0077b89e5e2ccf3b22a3259efa6d080db2d5f921c",
@@ -39,6 +39,10 @@ REVIEWED_SHA256 = {
     "0.29.8": {
         "amd64": "11033dcbf681ff0d143fa1f4f9360ac69fe87d52e09228d4bd51c5d68577be50",
         "arm64": "9b81f14bd06486b2dc4b9eb3ef05e6df693cb6c0cbcf052fa09a1e05fd458b3d",
+    },
+    "0.29.9": {
+        "amd64": "cfda760efbbc2d619e02a4054a9eca5ac52797acb7120a0845d43535e816e0b5",
+        "arm64": "f806a35c05a2e73c002844b0987b0c731d5c7201ce24fa68abdb3c3c6af671a7",
     },
 }
 

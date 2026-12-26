@@ -12,13 +12,13 @@ qualify deployment or client platforms.
 The step requires Debian, root, APT, persistent systemd services, active Nginx,
 Certbot and an active project-managed UFW firewall. The parent setup plan must
 provision those prerequisites first. Fresh setup installs the official
-[Headscale 0.29.8 release](https://github.com/juanfont/headscale/releases/tag/v0.29.8)
-on amd64 or arm64 after verifying SHA-256 and DEB metadata. The patch fixes
-connectivity between Tailscale 1.106 and older peers. The
-[reviewed package digests](../../lib/headscale/server.py) cover both 0.29.7 and
-0.29.8 for setup reconciliation and administration.
+[Headscale 0.29.9 release](https://github.com/juanfont/headscale/releases/tag/v0.29.9)
+on amd64 or arm64 after verifying SHA-256 and DEB metadata. The release
+includes Go 1.27.5 security fixes and retains the Tailscale 1.80.0 client
+minimum. The [reviewed package digests](../../lib/headscale/server.py) cover
+0.29.7 through 0.29.9 for setup reconciliation and administration.
 
-The [tagged config example](https://github.com/juanfont/headscale/blob/v0.29.8/config-example.yaml)
+The [tagged config example](https://github.com/juanfont/headscale/blob/v0.29.9/config-example.yaml)
 is the configuration reference; the package supplies its native service account
 and hardened systemd unit. Installation persistently masks the service before
 APT runs and holds the package against unattended upgrades. The mask remains
@@ -79,7 +79,7 @@ database and keys. Setup verifies the installed version against the managed
 manifest and recognizes both reviewed patches. Endpoint and base domain changes
 require explicit migration. Use the [controlled upgrade](#controlled-upgrades)
 for an existing database and update the Basaltwater controller and server tools
-before moving an existing server to 0.29.8.
+before moving an existing server to 0.29.9.
 
 Existing unmanaged directories, binaries, systemd units, occupied listeners or
 conflicting ingress fail closed. Automatic adoption is intentionally unavailable.
