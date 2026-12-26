@@ -25,8 +25,8 @@ _TOTP_HASHES = {"SHA1": hashlib.sha1, "SHA256": hashlib.sha256, "SHA512": hashli
 _PUBLIC_KEY = re.compile(r"[a-z0-9@.-]{4,64} [A-Za-z0-9+/]{40,4000}={0,2}(?: .{0,200})?\Z")
 
 
-def totp_code(seed: str, now: float | None = None) -> str:
-    """Compute the current code from a base32 seed or an otpauth:// URL."""
+def _totp_settings(seed: str) -> tuple[bytes, int, int, str]:
+    """Read the key, digits, period and algorithm from a base32 seed or an otpauth:// URL."""
     digits, period, algorithm = 6, 30, "SHA1"
     try:
         if seed.strip().lower().startswith("otpauth://"):
@@ -36,12 +36,22 @@ def totp_code(seed: str, now: float | None = None) -> str:
             algorithm = query.get("algorithm", algorithm).upper().replace("-", "")
         text = re.sub(r"[\s-]", "", seed).upper().rstrip("=")
         key = base64.b32decode(text + "=" * (-len(text) % 8))
-        if not key or not 6 <= digits <= 8 or not 10 <= period <= 300:
+        if not key or not 6 <= digits <= 8 or not 10 <= period <= 300 or algorithm not in _TOTP_HASHES:
             raise ValueError
-        value = hmac.new(key, struct.pack(">Q", int((time.time() if now is None else now) // period)),
-                         _TOTP_HASHES[algorithm]).digest()
     except (KeyError, ValueError, binascii.Error):
         raise SecretError("The stored one-time code seed is not valid") from None
+    return key, digits, period, algorithm
+
+
+def totp_period(seed: str) -> int:
+    """How many seconds each code lasts."""
+    return _totp_settings(seed)[2]
+
+
+def totp_code(seed: str, now: float | None = None) -> str:
+    """Compute the code for a moment, by default the current one."""
+    key, digits, period, algorithm = _totp_settings(seed)
+    value = hmac.new(key, struct.pack(">Q", int((time.time() if now is None else now) // period)), _TOTP_HASHES[algorithm]).digest()
     offset = value[-1] & 15
     return str((struct.unpack(">I", value[offset:offset + 4])[0] & 0x7FFFFFFF) % 10 ** digits).zfill(digits)
 

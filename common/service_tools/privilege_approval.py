@@ -32,18 +32,20 @@ from lib.privilege_client import PrivilegeRequestRejected, exchange
 from lib.privilege_execution import JOB_ACTIVE_STATES, JOB_OPERATIONS, MAX_REQUEST_PAGE
 from lib.secret_store import SecretError
 from lib.privilege_policy import APPROVAL_SOCKET, ID_PATTERN, PANEL_APPROVAL_SOCKET, canonical, load_policy
-from common.service_tools.web_panel_templates import render_favicon
+from common.service_tools.web_panel_templates import BRAND_PALETTES, render_favicon
 from common.service_tools.privilege_approval_admin import ADMIN_PREFIX, admin_action, approve_review, render_catalog, render_review
-from common.service_tools.privilege_approval_secrets import (
-    COPY_SCRIPT, PREFIX as SECRETS_PREFIX, SCRIPT_SOURCE, SECRETS_STYLE, REVEAL_SECONDS, Pages, Reply, body_limit, handles, parse_form,
-    render_secret_outcome, render_secret_review,
+from common.service_tools.privilege_approval_secrets import REVEAL_SECONDS, Pages, Reply, body_limit, handles, parse_form
+from common.service_tools.privilege_secret_views import (
+    PREFIX as SECRETS_PREFIX, SCRIPT as SECRETS_SCRIPT, SCRIPT_SOURCE, STYLE as SECRETS_STYLE, render_secret_outcome, render_secret_review,
+    section_header,
 )
 from common.service_tools.privilege_secrets import OPERATIONS as SECRET_OPERATIONS
 from common.service_tools.privilege_approval_jobs import (
     JOB_STYLE, LOG_REFRESH_SECONDS, collect_log, parse_log_query, render_job_review, render_job_status, render_log,
 )
 
-STYLE = """
+STYLE = ":root{" + ";".join(f"--{name}:{value}" for name, value in BRAND_PALETTES["light"].items()) + """;
+--divider:#cfdadf;--section-ink:var(--sea);--section-soft:var(--sea-soft)}
 body{font:17px system-ui,sans-serif;color:#172a3a;background:#eef2f5;margin:0;overflow-wrap:anywhere}
 main{max-width:850px;margin:3rem auto;padding:2rem;background:white;border-radius:12px}
 h1{margin-top:0}a{color:#145c93}code,pre{overflow-wrap:anywhere;white-space:pre-wrap}
@@ -51,6 +53,9 @@ dt{font-weight:650;margin-top:1rem}dd{margin:.3rem 0}button{font:inherit;padding
 margin:.5rem .5rem 0 0;border:1px solid #36526a;border-radius:6px;cursor:pointer}
 button[value=approve]{background:#184f73;color:white}.notice{border-left:4px solid #d49828;padding:1rem;background:#fff6e5}
 li{margin:1rem 0}.muted{color:#4d6070}footer{margin-top:2rem;font-size:.85rem}
+main:has(.secret-page){max-width:1120px;line-height:1.5}main>.secret-header{margin-bottom:20px}
+nav.data-tabs{border-bottom:1px solid var(--divider)}nav.data-tabs a{padding:8px 12px;border-radius:7px;color:var(--muted);font-size:.86rem;font-weight:600}
+nav.data-tabs a:is(:hover,[aria-current]){background:var(--section-soft);color:var(--section-ink)}nav.data-tabs a[aria-current]{box-shadow:inset 0 -3px var(--section-ink)}
 """
 
 REVIEW_STYLE = """
@@ -74,12 +79,12 @@ ACTIVE_STATES = {"pending", "approved", "awaiting_controller", "saving", "ready"
 REQUEST_PAGES = {"", "log", "log.txt", "stop"}
 
 
-def page(content: str, *, title: str = "Privilege approvals") -> str:
+def page(content: str, *, title: str = "Privilege approvals", header: str = "") -> str:
     return ('<!doctype html><html lang="en"><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width,initial-scale=1">'
             '<link rel="icon" href="/favicon.svg" type="image/svg+xml">'
             '<title>' + html.escape(title) + ' · basaltwater</title><style>' + STYLE + REVIEW_STYLE + '</style>'
-            '<main><h1>' + html.escape(title) + '</h1>' + content +
+            '<main>' + (header or '<h1>' + html.escape(title) + '</h1>') + content +
             '<footer>Approve from your own device. Keep this password out of the agent VM’s browser and chat.</footer></main></html>')
 
 
@@ -203,12 +208,13 @@ def render_request(request: dict, token: str, *, integrated: bool = False, stop_
     return approval_page(content, integrated=integrated, title=title)
 
 
-def approval_page(content: str, *, integrated: bool = False, title: str = "Privilege approvals", section: str = "approvals") -> str:
+def approval_page(content: str, *, integrated: bool = False, title: str = "Privilege approvals", section: str = "approvals",
+                  header: str = "") -> str:
     if integrated:
         from common.service_tools.web_panel_approval import render_approval_page
 
-        return render_approval_page(content, title=title, section=section)
-    return page(content, title=title)
+        return render_approval_page(content, title=title, section=section, header=header)
+    return page(content, title=title, header=header)
 
 
 def render_queue(records: list[dict], *, page_number: int = 0, more: bool = False, running_jobs: int = 0) -> str:
@@ -318,8 +324,8 @@ class ApprovalHandler(BaseHTTPRequestHandler):
             return False
         return True
 
-    def page(self, content: str, *, title: str = "Privilege approvals", section: str = "approvals") -> str:
-        return approval_page(content, integrated=self.server.integrated, title=title, section=section)
+    def page(self, content: str, *, title: str = "Privilege approvals", section: str = "approvals", header: str = "") -> str:
+        return approval_page(content, integrated=self.server.integrated, title=title, section=section, header=header)
 
     def request_route(self) -> tuple[str, str, str]:
         """Split /requests/ID[/log|/log.txt|/stop][?query]; only the log view takes a query."""
@@ -350,7 +356,8 @@ class ApprovalHandler(BaseHTTPRequestHandler):
                          headers=(("Content-Disposition", f'attachment; filename="{reply.filename}"'),))
         else:
             headers = (("Refresh", f"{REVEAL_SECONDS}; url={reply.return_to}"),) if reply.return_to else ()
-            content = self.page(reply.content + (f"<script>{COPY_SCRIPT}</script>" if reply.script else ""), title=reply.title, section="secrets")
+            content = self.page(reply.content + (f"<script>{SECRETS_SCRIPT}</script>" if reply.script else ""), title=reply.title, section="secrets",
+                                header=reply.header or section_header())
             self.respond(reply.status, content, headers=headers, script=SCRIPT_SOURCE if reply.script else "")
 
     def read_form(self) -> dict[str, bytes]:

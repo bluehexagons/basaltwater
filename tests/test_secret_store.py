@@ -14,7 +14,7 @@ from lib.secret_store import (
     HISTORY_SECONDS, MAX_SECRET_BYTES, PROCESS_GRACE_SECONDS, PURGE_SECONDS, SESSION_GRACE_SECONDS, STALE_SECONDS,
     SecretError, SecretStore, UseLog, decode, describe, encode, stricter, validate_attributes, validate_name, validate_secret,
 )
-from lib.secret_tools import generate_password, generate_ssh_key, public_key, sign_certificate, totp_code
+from lib.secret_tools import generate_password, generate_ssh_key, public_key, sign_certificate, totp_code, totp_period
 
 OWNER = {"key": "", "label": "owner"}
 AGENT = {"key": "t3:thread-one", "label": "claude (T3 thread one)"}
@@ -219,9 +219,12 @@ class ToolTests(unittest.TestCase):
         seed = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
         self.assertEqual(totp_code(seed, 59), "287082")
         self.assertEqual(totp_code(f"otpauth://totp/Example?secret={seed}&digits=8", 1111111109), "07081804")
-        for value in ("not base32!", "otpauth://totp/Example", ""):
-            with self.subTest(value=value), self.assertRaises(SecretError):
-                totp_code(value)
+        self.assertEqual(totp_period(seed), 30)
+        self.assertEqual(totp_period(f"otpauth://totp/Example?secret={seed}&period=60"), 60)
+        for value in ("not base32!", "otpauth://totp/Example", "", f"otpauth://totp/Example?secret={seed}&algorithm=MD5"):
+            for read in (totp_code, totp_period):
+                with self.subTest(value=value, read=read.__name__), self.assertRaises(SecretError):
+                    read(value)
 
     def test_generated_passwords_need_no_quoting(self):
         self.assertRegex(generate_password(), r"\A[A-Za-z0-9]{32}\Z")

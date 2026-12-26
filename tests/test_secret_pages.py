@@ -12,16 +12,16 @@ from urllib.parse import urlencode
 from unittest.mock import patch
 
 from common.service_tools.privilege_approval import ApprovalServer, approval_page, render_request
-from common.service_tools.privilege_approval_secrets import (
-    COPY_SCRIPT, MAX_FORM_BYTES, SCRIPT_SOURCE, body_limit, handles, parse_form,
-)
+from common.service_tools.privilege_approval_secrets import MAX_FORM_BYTES, REVEAL_SECONDS, body_limit, handles, parse_form
+from common.service_tools.privilege_secret_views import SCRIPT, SCRIPT_SOURCE, activity, browser_pattern, event, level_mark, when
 from common.service_tools.privilege_broker import BrokerRequestRejected
 from common.service_tools.web_panel_features import discover_features
 from common.service_tools.web_panel_templates import panel_navigation
 from lib.privilege_client import PrivilegeRequestRejected
 from lib.privilege_policy import canonical
 from lib.secret_formats import parse
-from lib.secret_store import decode, encode
+from lib.secret_store import GROUP_PATTERN, LEVELS, NAME_PATTERN, decode, encode
+from lib.secret_tools import totp_code
 from tests.test_privilege_secrets import SecretCase
 
 ORIGIN = "https://vm.example:9443"
@@ -110,10 +110,15 @@ class SecretPageTests(PageCase):
         headers, data = self.submit(path, path + "/reveal", status=200)
         page = data.decode()
         self.assertIn("example-password", page)
-        self.assertRegex(page, r'id="value-1-0">[0-9]{6}<')
+        # Every code for as long as the page stays open, with the current one shown.
+        codes = re.search(r'id="value-code" data-codes="([0-9 ]+)" data-period="30" data-left="[0-9.]+">([0-9]{6})<', page)
+        self.assertEqual((len(codes[1].split()), codes[1].split()[0]), (REVEAL_SECONDS // 30 + 2, codes[2]))
+        self.assertIn(totp_code("GEZDGNBVGY3TQOJQ"), codes[1].split()[:2])
+        for beside in (">admin</span>", 'href="https://app.example"', "Example &lt;b&gt;app", "Hidden"):
+            self.assertEqual(beside in page, beside != "Hidden")
         self.assertIn(SCRIPT_SOURCE, headers["Content-Security-Policy"])
         self.assertEqual(page.count("<script"), 1)
-        self.assertIn(f"<script>{COPY_SCRIPT}</script>", page)
+        self.assertIn(f"<script>{SCRIPT}</script>", page)
         self.assertEqual((headers["Cache-Control"], headers["Refresh"]), ("no-store", f"120; url={path}"))
         edit = {"kind": "login", "revision": "1", "name": "example/renamed", "description": "", "url": "", "username": "admin", "password": "",
                 "remove_notes": "1", "level": "strict", "group": "", "limit": "", "lifetime": "keep"}
@@ -194,9 +199,100 @@ class SecretPageTests(PageCase):
         self.assertNotIn("example-value", page)
         headers, body = self.submit(listing, path, {"listing_query": listing.partition("?")[2]}, status=200)
         self.assertIn(b"example-value", body)
-        self.assertIn(b'href="/secrets?q=registry&amp;group=example-lab&amp;offset=1">Hide</a>', body)
-        self.assertEqual((headers["Cache-Control"], headers["Refresh"]), ("no-store", f"120; url={listing}"))
+        self.assertIn(f'href="/secrets?q=registry&amp;group=example-lab&amp;offset=1#s-{identifier}">Hide</a>'.encode(), body)
+        self.assertEqual((headers["Cache-Control"], headers["Refresh"]), ("no-store", f"120; url={listing}#s-{identifier}"))
         self.assertEqual(self.own("log")["records"][0]["action"], "revealed")
+
+    def test_requests_wait_at_the_top_of_the_list(self):
+        self.assertNotIn("Waiting for you", self.get("/secrets"))
+        self.own("group", name="example-lab", level="guarded")
+        self.add("example/one", group="example-lab")
+        request = self.ask("request", target="group", name="example-lab", reason="<i>Work</i>", seconds=7200)
+        page = self.get("/secrets")
+        for expected in ("Waiting for you", "claude (T3 thread one)", "<strong>example-lab</strong> (1 secret) for 2 hours", "&lt;i&gt;Work",
+                         f'href="/requests/{request["id"]}"'):
+            self.assertIn(expected, page)
+        self.assertNotIn("Waiting for you", self.get("/secrets?group=example-lab"))
+        self.decide(request)
+        page = self.get("/secrets")
+        self.assertNotIn("Waiting for you", page)
+        self.assertIn("</strong> can use <strong>example-lab</strong>", page)
+
+    def test_the_list_groups_secrets_and_filters_by_level(self):
+        self.own("group", name="example-lab", description="Lab machines", level="guarded")
+        self.save("agent/example/token")
+        self.add("example/loose", level="open")
+        self.add("example/member", group="example-lab")
+        page = self.get("/secrets")
+        order = [page.index(f'aria-label="{text}"') for text in ("example-lab", "Show value for example/member", "Not in a group",
+                                                                  "Show value for example/loose", "Show value for agent/example/token")]
+        self.assertEqual(order, sorted(order))
+        self.assertIn("Lab machines", page)
+        self.assertIn('Agents can use <a href="/secrets?level=open">2 of 3 secrets</a>', page)
+        page = self.get("/secrets?level=open")
+        self.assertIn("Show value for example/loose", page)
+        self.assertNotIn("Show value for example/member", page)
+        self.assertIn('<option value="open" selected>', page)
+        self.assertIn("No secrets match", self.get("/secrets?level=private"))
+        self.assertIn("Show value for example/member", self.get("/secrets?level=unknown"))
+        self.store.entries.clear()
+        self.assertIn("No secrets yet", self.get("/secrets"))
+
+    def test_long_lists_keep_their_filters_across_pages(self):
+        for number in range(30):
+            self.add(f"example/token-{number:02}")
+        first = self.get("/secrets?q=token")
+        self.assertIn("1 to 25 of 30", first)
+        self.assertIn('href="/secrets?q=token&amp;offset=25">Next</a>', first)
+        last = self.get("/secrets?q=token&offset=25")
+        self.assertIn("26 to 30 of 30", last)
+        self.assertIn('href="/secrets?q=token">Previous</a>', last)
+
+    def test_a_refused_change_explains_itself_beside_the_field(self):
+        self.add("example/taken")
+        fields = {"kind": "value", "name": "example/taken", "value": "typed-value", "level": ""}
+        page = self.submit("/secrets/new?kind=value", "/secrets/new", fields, status=409)[1].decode()
+        self.assertRegex(page, r'<input name="name" value="example/taken"[^>]* aria-invalid="true" autofocus><small id="hint-name">'
+                               r'<span class="secret-error">A secret named example/taken already exists')
+        self.assertIn("Enter any secret value again", page)
+        page = self.submit("/secrets/new?kind=value", "/secrets/new", {**fields, "name": "example/new", "value": ""}, status=409)[1].decode()
+        self.assertRegex(page, r'class="secret-error" role="alert">The value is empty')
+
+    def test_only_the_owners_addresses_are_links(self):
+        for name, linked in (("example/site", True), ("agent/example/site", False)):
+            save = self.own if linked else self.ask
+            save("create" if linked else "save", name=name, kind="value", secret={"value": encode("example-value")}, description="Example",
+                 attributes={"url": "https://app.example"})
+            page = self.get("/secrets/" + self.store.named(name)["id"])
+            self.assertIn("https://app.example", page)
+            self.assertEqual('href="https://app.example"' in page, linked)
+
+    def test_the_use_log_can_follow_one_secret(self):
+        self.add("example/one")
+        self.add("example/two")
+        self.assertIn("example/two</a>", self.get("/secrets/log"))
+        page = self.get("/secrets/log?name=example/one")
+        self.assertIn("<strong>owner</strong> added it", page)
+        self.assertNotIn("example/two", page)
+
+    def test_an_archived_secret_says_who_archived_it_and_why(self):
+        self.add("example/old")
+        identifier = self.store.named("example/old")["id"]
+        self.own("archive", id=identifier)
+        page = self.get("/secrets/" + identifier)
+        self.assertRegex(page, r"By owner, <time[^>]*>just now</time>\.</p>")
+        self.assertIn("Applies again if you restore this secret.", page)
+        self.save("agent/example/old")
+        self.ask("archive", names=["agent/example/old"], reason="No <b>longer</b> used")
+        page = self.get("/secrets/" + next(key for key, entry in self.store.entries.items() if entry["name"] == "agent/example/old"))
+        self.assertRegex(page, r"By claude[^<]*, <time[^>]*>just now</time>: “No &lt;b&gt;longer&lt;/b&gt; used”\.")
+
+    def test_a_search_counts_what_it_found_and_can_be_cleared(self):
+        self.add("example/one")
+        self.add("example/two")
+        self.assertNotIn("Clear filters", self.get("/secrets"))
+        page = self.get("/secrets?q=one&view=")
+        self.assertIn('<span role="status">1 secret found</span><a href="/secrets">Clear filters</a>', page)
 
     def test_import_previews_before_saving(self):
         self.add("example/a", "old")
@@ -255,7 +351,7 @@ class SecretPageTests(PageCase):
         self.add(value="same")
         self.save(value="same")
         self.store.damaged.append("x.json")
-        page = self.get("/secrets")
+        page = re.sub(r"<[^>]+>", "", self.get("/secrets"))
         for expected in ("example can use sudo", "agent/example/token holds the same value as your secret example/token", "1 stored file"):
             self.assertIn(expected, page)
 
@@ -283,6 +379,48 @@ class SecretPageTests(PageCase):
                     features = discover_features(self.directory, admin=True, configured={"approvals": enabled})
                     paths = {href for href, _label, _current in panel_navigation(current="dashboard", available=features.pages)}
                     self.assertEqual("/secrets" in paths, enabled)
+
+
+class ViewTests(unittest.TestCase):
+    def test_each_level_raises_one_more_column(self):
+        self.assertEqual([level_mark(level).count("is-low") for level in LEVELS], [3, 2, 1, 0])
+
+    def test_log_records_read_as_sentences(self):
+        for record, expected in (
+                ({"action": "read", "field": "password"}, "claude read example/x"),
+                ({"action": "read", "field": "totp"}, "claude read the one-time code of example/x"),
+                ({"action": "sign", "seconds": 28799}, "claude connected with example/xFor 8 hours"),
+                ({"action": "granted", "to": "codex", "entries": 2, "seconds": 3600}, "claude allowed the use of example/xBy codex, 2 secrets, for 1 hour"),
+                ({"action": "archived", "why": "Its <b>lifetime</b> ended"}, "claude archived example/xIts &lt;b&gt;lifetime&lt;/b&gt; ended"),
+                ({"action": "unknown"}, "claude unknown example/x")):
+            with self.subTest(record=record):
+                self.assertEqual(re.sub(r"<[^>]+>", "", event({"at": 0, "name": "example/x", "actor": "claude", "grant": "a" * 32, **record})), expected)
+
+    def test_repeats_in_a_row_share_one_line(self):
+        records = [{"at": at, "name": "example/x", "actor": actor, "action": "read", "field": "value"}
+                   for at, actor in ((50, "claude"), (40, "claude"), (30, "codex"), (20, "claude"))]
+        content = activity(records)
+        self.assertEqual([re.sub(r"<[^>]+>", "", row) for row in re.findall(r"<div>(.*?)</div>", content)],
+                         ["claude read it 2 times", "codex read it", "claude read it"])
+        self.assertIn("1970-01-01T00:00:50", content)
+        self.assertNotIn("1970-01-01T00:00:40", content)
+
+    def test_times_are_relative_with_the_exact_moment_at_hand(self):
+        with patch("common.service_tools.privilege_secret_views.time.time", return_value=10 * 86400):
+            for value, expected in ((10 * 86400, "just now"), (10 * 86400 - 60, "1 minute ago"), (0, "10 days ago"),
+                                    (17 * 86400 - 5, "in 7 days"), (10 * 86400 + 30, "in 1 minute")):
+                with self.subTest(value=value):
+                    self.assertIn(f">{expected}</time>", when(value))
+            self.assertIn('title="01 Jan 1970, 00:00 UTC"', when(0))
+
+    def test_the_browser_checks_names_as_the_store_does(self):
+        # Browsers reject a bare dash in a class; Python reads the escaped one alike.
+        self.assertNotRegex(browser_pattern(NAME_PATTERN.pattern) + browser_pattern(GROUP_PATTERN.pattern), r"[^\\]-\]")
+        for pattern, values in ((NAME_PATTERN, ("example/registry-token", "a", "Example", "a//b", "a b", "a/", "-a", "a/b/c/d/e/f", "a/b/c/d/e/f/g")),
+                                (GROUP_PATTERN, ("example-lab", "Example", "a/b", "-a", "a"))):
+            for value in values:
+                with self.subTest(value=value):
+                    self.assertEqual(bool(re.fullmatch(browser_pattern(pattern.pattern), value)), bool(pattern.fullmatch(value)))
 
 
 class FormTests(unittest.TestCase):

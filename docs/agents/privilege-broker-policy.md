@@ -102,8 +102,8 @@ so its responses must not be able to read or submit one:
   `Alt-Svc` from the panel.
 - Approval needs a tick and then the button, so one disguised click does nothing.
 - The [Secrets pages](secrets.md) have the same protections and one script, fixed
-  by its hash, for the copy buttons. Nginx keeps their forms and downloads in
-  memory.
+  by its hash. It runs only where a value is visible, for the copy buttons, the
+  countdown and one-time codes. Nginx keeps their forms and downloads in memory.
 
 `python3 tests/browser/isolation.py` attacks the real Nginx rules and approval
 service from a hostile panel process in Chromium and Firefox. Add `--page secrets`

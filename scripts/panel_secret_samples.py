@@ -90,7 +90,8 @@ class SecretSamples:
             if used is not None:
                 entry["used"] = now - int(used * DAY)
                 store._write(entry)
-                self.service.log.add("used" if kind == "ssh-key" else "read", name, THREAD.label)
+                self.service.log.add(*{"ssh-key": ("sign", name, THREAD.label), "ssh-ca": ("certify", name, THREAD.label)}.get(
+                    kind, ("read", name, THREAD.label)), **({"field": primary} if kind in {"login", "value"} else {"seconds": 1800}))
         if len(entries) == len(ENTRIES):
             wiki = store.named("example-lab/wiki")
             store.update(wiki["id"], secret={"password": encode("sample-newer-password")})

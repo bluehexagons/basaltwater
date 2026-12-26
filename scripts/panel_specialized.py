@@ -24,10 +24,12 @@ from aiohttp import ClientSession, web
 
 from common.service_tools import device_pairing_service as pairing
 from common.service_tools import privilege_approval as approval
+from common.service_tools.privilege_approval_secrets import body_limit
 from lib.atomic_io import read_json_file, write_json_atomic
 from lib.privilege_auth import password_record
 from scripts.panel_dev import RELOAD_SCRIPT, development_control, development_html
 from scripts.panel_approval_samples import admin_preview, admin_request, script_sample, simulate_script
+from scripts.panel_secret_samples import SecretSamples
 
 
 class SpecializedScenario:
@@ -38,6 +40,7 @@ class SpecializedScenario:
         self.lock = threading.RLock()
         self.name = settings["scenario"]
         self.url = settings["url"]
+        self.secrets = SecretSamples(home, self.name)
         records = {}
         if self.name != "empty":
             for digit, state in zip("abcd", ("pending", "approved", "denied", "expired")):
@@ -80,6 +83,8 @@ class SpecializedScenario:
         with self.lock:
             if self.name == "degraded":
                 raise OSError("Synthetic broker unavailable")
+            if message["action"] == "secrets":
+                return self.secrets.exchange(message)
             if message["action"] == "admin-catalog":
                 return {"blocked": {}}
             if message["action"] in {"admin-preview", "admin-approve"}:
@@ -217,7 +222,7 @@ def create_app(directory: Path, settings: dict, stack: ExitStack) -> web.Applica
             return web.Response(text=render_favicon(), content_type="image/svg+xml")
         app.router.add_get("/favicon.svg", favicon)
     else:
-        app = web.Application(client_max_size=8192)
+        app = web.Application(client_max_size=body_limit("/secrets/import"))
         if surface == "pairing":
             backend = http_backend(pairing.PairingRequestHandler, stack)
             backend.pairing_state = pairing.PairingState(scenario.providers())

@@ -119,6 +119,8 @@ class Broker:
     def __call__(self, message: dict) -> dict:
         if message["action"] == "secrets":
             return self.secrets.owner_call(message["actor"], message["call"], message["arguments"])
+        if message["action"] == "list":
+            return {"requests": []}
         if message["action"] == "decide":
             if message["digest"] != self.row["digest"] or self.row["state"] != "pending":
                 raise ValueError("Already decided")

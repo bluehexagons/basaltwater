@@ -30,6 +30,7 @@ LEASE_HELPER = "/opt/basaltwater/common/service_tools/secret_lease.py"
 LEASE_UNIT_PREFIX = "basaltwater-secret-lease-"
 RUNTIME_DIR = "/run/basaltwater-privilege-broker"
 OPERATIONS = frozenset({"secret.grant", "secret.archive"})
+OWNER_REASON = "Archived by the owner"
 DEFAULT_GRANT_SECONDS = 8 * 3600
 MAX_REQUEST_ENTRIES = 40
 MAX_LEASES = 8
@@ -676,16 +677,21 @@ class SecretService:
         return self._fit({
             "groups": {name: {**group, "count": sum(entry["group"] == name for entry in active)} for name, group in sorted(self.store.groups.items())},
             "active": len(active), "agent": sum(map(is_agent, active)), "archived": len(self.store.entries) - len(active),
+            "open": sum(entry["level"] == "open" for entry in active),
             "expiring": sorted(entry["name"] for entry in active if entry["expires"] and entry["expires"] - now <= EXPIRY_NOTICE_SECONDS)[:20],
             "copied": {self.store.entries[key]["name"]: name for key, name in list(copied.items())[:20]},
             "damaged": self.store.damaged[:20], "unprotected": self._root_path(policy["requester_uid"]),
             "disabled": policy.get("secrets") == "deny", "grants": rows, "more": False}, "grants")
 
     def _list(self, _actor: str, arguments: object) -> dict:
-        given = self._fields(arguments, set(), {"query", "group", "archived", "offset", "agent"})
+        given = self._fields(arguments, set(), {"query", "group", "archived", "offset", "agent", "level", "grouped"})
         offset = self._offset(given.get("offset", 0))
-        entries = [entry for entry in self.store.search(given.get("query", ""), archived=given.get("archived") is True)
-                   if given.get("group") in (None, entry["group"]) and given.get("agent") in (None, is_agent(entry))]
+        entries = [entry for entry in self.store.search(given.get("query") or "", archived=given.get("archived") is True)
+                   if given.get("group") in (None, entry["group"]) and given.get("agent") in (None, is_agent(entry))
+                   and given.get("level") in (None, entry["level"])]
+        if given.get("grouped") is True:
+            # Groups first, then what is in none, then what agents saved for themselves.
+            entries.sort(key=lambda entry: (not entry["group"], entry["group"], is_agent(entry), entry["name"]))
         rows = [{"id": entry["id"], **self._row(entry)} for entry in entries[offset:offset + PAGE]]
         return self._fit({"secrets": rows, "total": len(entries), "offset": offset, "more": len(entries) > offset + PAGE}, "secrets")
 
@@ -755,7 +761,7 @@ class SecretService:
 
     def _owner_archive(self, actor: str, arguments: object) -> dict:
         entry = self.store.get(self._fields(arguments, {"id"})["id"])
-        self._archive(entry, actor, "Archived by the owner")
+        self._archive(entry, actor, OWNER_REASON)
         return {"id": entry["id"]}
 
     def _owner_restore(self, actor: str, arguments: object) -> dict:
@@ -793,6 +799,7 @@ class SecretService:
         return {"ended": len(chosen)}
 
     def _log(self, _actor: str, arguments: object) -> dict:
-        offset = self._offset(self._fields(arguments, set(), {"offset"}).get("offset", 0))
-        records, more = self.log.read(offset=offset, limit=40)
+        given = self._fields(arguments, set(), {"offset", "name"})
+        offset = self._offset(given.get("offset", 0))
+        records, more = self.log.read(name=given.get("name") or None, offset=offset, limit=40)
         return self._fit({"records": records, "offset": offset, "more": more}, "records")

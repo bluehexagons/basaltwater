@@ -34,9 +34,14 @@ give any secret an expiry date. Expired secrets are archived.
 Agents see names, descriptions, usernames, addresses and hosts of all but
 private secrets. Private notes and one-time code seeds are part of the secret.
 
+The page marks each level with three columns. The more are raised, the more
+stands between an agent and the value.
+
 ## Add, import and export
 
-On **Secrets**:
+**Secrets** starts with requests that wait for you and the access agents have
+now. Below them it lists what is stored by group. Search, or filter by group and
+level.
 
 - **Add a secret** takes a login, a value or token, an SSH key or an SSH
   certificate authority. It can generate passwords and keys.
@@ -47,12 +52,13 @@ On **Secrets**:
 - **Export** downloads an encrypted backup or a plain CSV file for a password
   manager. A backup also opens with `gpg --decrypt`. Nobody can recover its
   passphrase.
-- **Use log** shows who used what and when.
+- **Use log** shows who used what and when. Select a name to follow one secret.
 
-Use **Show value** in the list to view, copy or download a stored value.
-**Hide** returns to the same list and filters. The page hides the value
-automatically after two minutes. Select the secret's name to edit or archive
-it, or to restore a previous value within 30 days.
+Use **Show value** in the list to view, copy or download a stored value and to
+get the current one-time code. **Hide** returns to the same list and filters.
+The page hides the value automatically after two minutes. Select the secret's
+name to see who used it, to edit or archive it, or to restore a previous value
+within 30 days.
 
 A controller with root SSH can do the same:
 
@@ -75,7 +81,7 @@ covered.
 
 Access belongs to the T3 Code thread that asked and survives an agent restart.
 Outside T3 Code it belongs to the agent or shell session and ends with it. It
-also ends when you choose **End access** on the Secrets page, when it expires and
+also ends when you choose **End access** under **Secrets**, when it expires and
 when the broker restarts, which includes setup reruns and reboots.
 
 ## Use secrets as an agent

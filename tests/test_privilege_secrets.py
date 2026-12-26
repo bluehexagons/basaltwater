@@ -397,6 +397,18 @@ class RequestTests(SecretCase):
         actions = [record["action"] for record in self.own("log")["records"]]
         self.assertEqual(actions, ["revealed", "read", "granted", "saved", "added"])
 
+    def test_the_owners_list_can_be_grouped_and_narrowed(self):
+        self.own("group", name="example-lab", level="guarded")
+        self.save("agent/example/token")
+        self.add("example/loose", level="open")
+        self.add("example/member", group="example-lab")
+        self.assertEqual(self.own("overview")["open"], 2)
+        names = lambda **arguments: [row["name"] for row in self.own("list", **arguments)["secrets"]]
+        self.assertEqual(names(grouped=True), ["example/member", "example/loose", "agent/example/token"])
+        self.assertEqual(names(level="guarded"), ["example/member"])
+        self.assertEqual(names(level="open", agent=True), ["agent/example/token"])
+        self.assertEqual({row["name"] for row in self.own("log", name="example/loose")["records"]}, {"example/loose"})
+
     def test_old_settled_secret_requests_are_pruned(self):
         self.add()
         settled = self.grant("example/token")

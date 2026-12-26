@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import html
 from common.service_tools.web_panel_features import AGENT_TOOLS, MANIFEST, PanelFeatures, t3_selected, unit_installed
-from common.service_tools.web_panel_templates import panel_navigation, render_document, render_icon
+from common.service_tools.web_panel_templates import panel_navigation, render_document
 from lib.atomic_io import read_json_file
 from lib.guacamole_config import SERVICE, SSH_SERVICE
 from lib.github_runner_config import SERVICE as RUNNER_SERVICE
@@ -79,14 +79,10 @@ def approval_navigation(section: str = "approvals") -> tuple:
     return panel_navigation(current=section, available=available)
 
 
-def render_approval_page(content: str, *, title: str = "Privilege approvals", section: str = "approvals") -> str:
+def render_approval_page(content: str, *, title: str = "Privilege approvals", section: str = "approvals", header: str = "") -> str:
     from common.service_tools.privilege_approval import REVIEW_STYLE
 
-    heading = '<h1>' + html.escape(title) + '</h1>'
-    if section == "secrets":
-        header = '<header class="secret-hero"><span class="action-icon tone-sea">' + render_icon("access") + '</span>' + heading + '</header>'
-    else:
-        header = '<header><p class="eyebrow">Host administration</p>' + heading + '</header>'
+    header = header or '<header><p class="eyebrow">Host administration</p><h1>' + html.escape(title) + '</h1></header>'
     return render_document(
         title=title, style=REVIEW_STYLE + STYLE,
         header=header,
