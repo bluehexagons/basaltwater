@@ -112,6 +112,37 @@ class TestUpdateAndUpgradePackages(unittest.TestCase):
         mock_run.assert_not_called()
         mock_check_sources.assert_called_once()
 
+    @patch("common.common_steps.check_debian_package_sources")
+    @patch("common.common_steps.run")
+    def test_refresh_defers_upstream_apt_failures_when_already_reconciled(self, mock_run, _sources):
+        from lib.package_update_errors import deferred_updates
+
+        with tempfile.TemporaryDirectory() as temporary:
+            marker = os.path.join(temporary, "package-update-complete")
+            open(marker, "w", encoding="utf-8").close()
+            with patch("common.common_steps.PACKAGE_UPDATE_MARKER", marker):
+                # Upstream mirror hash mismatch during apt-get update skips upgrade/autoremove.
+                mock_run.return_value = MagicMock(
+                    returncode=100,
+                    stdout="",
+                    stderr="E: Failed to fetch https://deb.debian.org/debian/dists/trixie/InRelease  Hash Sum mismatch\n",
+                )
+                config = SetupConfig(host="testhost", username="testuser", system_type="server_lite", refresh_packages=True)
+                update_and_upgrade_packages(config)
+                self.assertEqual(mock_run.call_count, 1)
+                self.assertEqual(deferred_updates(config)[0].failure.category, "mirror_hash_mismatch")
+
+                # Local dpkg corruption still fails closed even on refresh.
+                mock_run.reset_mock()
+                mock_run.return_value = MagicMock(
+                    returncode=100,
+                    stdout="",
+                    stderr="E: dpkg was interrupted, you must manually run 'dpkg --configure -a'\n",
+                )
+                config_local = SetupConfig(host="testhost", username="testuser", system_type="server_lite", refresh_packages=True)
+                with self.assertRaisesRegex(RuntimeError, "dpkg"):
+                    update_and_upgrade_packages(config_local)
+
 
 class TestTimeSynchronization(unittest.TestCase):
     @patch("common.common_steps.install_package")

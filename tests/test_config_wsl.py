@@ -69,6 +69,27 @@ class WslStepTests(unittest.TestCase):
         for invocation in run.call_args_list:
             self.assertEqual(invocation.kwargs["env"]["DEBIAN_FRONTEND"], "noninteractive")
 
+    def test_base_package_defers_upstream_apt_error_when_packages_installed(self):
+        from lib.package_update_errors import deferred_updates
+
+        config = self._config()
+        failed_update = subprocess.CompletedProcess(
+            ["apt-get", "update"], 100, "",
+            "E: Failed to fetch http://archive.ubuntu.com/ubuntu/dists/noble/InRelease  503  Service Unavailable\n",
+        )
+        with patch.object(wsl_steps, "is_dry_run", return_value=False), \
+             patch.object(wsl_steps, "run", return_value=failed_update) as run, \
+             patch.object(wsl_steps, "missing_packages", return_value=[]):
+            wsl_steps.install_wsl_base(config)
+        run.assert_called_once()
+        self.assertEqual(deferred_updates(config)[0].failure.category, "mirror_network")
+
+        with patch.object(wsl_steps, "is_dry_run", return_value=False), \
+             patch.object(wsl_steps, "run", return_value=failed_update), \
+             patch.object(wsl_steps, "missing_packages", return_value=["ripgrep"]), \
+             self.assertRaisesRegex(RuntimeError, "Required WSL packages are missing.*ripgrep"):
+            wsl_steps.install_wsl_base(self._config())
+
     def test_readiness_reports_pending_distro_restart(self):
         for pending in (False, True):
             with self.subTest(pending=pending), patch.object(wsl_steps, "is_dry_run", return_value=False), \

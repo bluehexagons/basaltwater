@@ -146,6 +146,22 @@ class TestLocalUpdates(unittest.TestCase):
         self.preflight.assert_not_called()
         self.lock.assert_not_called()
 
+    def test_explicit_debian_update_returns_nonzero_when_deferred(self):
+        from lib.package_update_errors import classify_apt_failure, record_deferred_update
+
+        self.proxmox.return_value = False
+
+        def defer_update(config):
+            record_deferred_update(
+                config,
+                scope="system_packages",
+                step="Updating and upgrading packages",
+                failure=classify_apt_failure("E: Failed to fetch https://deb.debian.org/debian/dists/trixie/InRelease  Hash Sum mismatch\n", 100),
+            )
+
+        self.generic.side_effect = defer_update
+        self.assertEqual(run_local_command(self.args), 1)
+
     def test_proxmox_uses_checked_nonremoving_steps_under_one_lock(self):
         self.preflight.side_effect = lambda config: self.events.append("preflight")
         self.upgrade.side_effect = lambda config: self.events.append("upgrade")

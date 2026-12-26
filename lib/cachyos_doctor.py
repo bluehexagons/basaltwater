@@ -17,6 +17,7 @@ import shutil
 
 from lib.antigravity import DISABLE_AUTO_UPDATE, parse_version as parse_antigravity_version
 from lib.cachyos import is_cachyos
+from lib.package_update_errors import strip_pacman_sync_db_stderr
 from lib.streamed_process import run_streamed
 from lib.validation import validate_arch_package_name
 from lib.validators import validate_username
@@ -119,6 +120,7 @@ class _OutputLimitError(RuntimeError):
 def _probe(command: list[str], uid: int) -> tuple[str, str]:
     """Bound elapsed time and memory; never include raw errors in reports."""
     output: list[str] = []
+    errors: list[str] = []
     size = 0
 
     def collect(chunk: str) -> None:
@@ -128,6 +130,23 @@ def _probe(command: list[str], uid: int) -> tuple[str, str]:
             raise _OutputLimitError
         output.append(chunk)
 
+    def collect_error(chunk: str) -> None:
+        nonlocal size
+        size += len(chunk.encode("utf-8"))
+        if size > OUTPUT_LIMIT:
+            raise _OutputLimitError
+        errors.append(chunk)
+
+    # Local read-only pacman queries (-Q/-Qq/-Qqo) still read /etc/pacman.conf
+    # and may emit sync-DB signature errors to stderr while returning valid
+    # local package inventory on stdout. Keep stderr separate so known sync-DB
+    # noise cannot taint local inventory, while failing closed on any other stderr.
+    local_pacman_query = (
+        len(command) >= 2
+        and command[0] == "/usr/bin/pacman"
+        and command[1] in {"-Q", "-Qq", "-Qqo"}
+    )
+
     # Do not inherit proxies, remote bus addresses, loaders, or personal PATH.
     runtime = f"/run/user/{uid}"
     environment = {
@@ -136,9 +155,16 @@ def _probe(command: list[str], uid: int) -> tuple[str, str]:
         "DBUS_SESSION_BUS_ADDRESS": f"unix:path={runtime}/bus",
         "COREPACK_ENABLE_NETWORK": "0", "COREPACK_ENABLE_PROJECT_SPEC": "0",
     }
+    stream_kwargs: dict[str, object] = {
+        "timeout": PROBE_TIMEOUT,
+        "on_output": collect,
+        "env": environment,
+        "cwd": "/",
+    }
+    if local_pacman_query:
+        stream_kwargs["on_error"] = collect_error
     try:
-        code = run_streamed(command, timeout=PROBE_TIMEOUT, on_output=collect,
-                            env=environment, cwd="/")
+        code = run_streamed(command, **stream_kwargs)
     except FileNotFoundError:
         return "missing", ""
     except _OutputLimitError:
@@ -150,6 +176,8 @@ def _probe(command: list[str], uid: int) -> tuple[str, str]:
     # this exact read-only query with no output; diagnostics still mean failure.
     if command == ["/usr/bin/pacman", "-Qu"] and code == 1 and not text:
         return "ok", ""
+    if code == 0 and local_pacman_query and strip_pacman_sync_db_stderr("".join(errors)):
+        return "error", ""
     return ("ok" if code == 0 else "error"), text if code == 0 else ""
 
 

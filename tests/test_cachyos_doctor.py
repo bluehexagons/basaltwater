@@ -111,6 +111,28 @@ class ProbeTests(unittest.TestCase):
         with patch.object(doctor, "run_streamed", side_effect=stream):
             self.assertEqual(doctor._probe(["/usr/bin/pacman"], 1000), ("error", ""))
 
+    def test_local_pacman_query_ignores_known_sync_db_signature_stderr_only(self):
+        sync_err = 'error: cachyos-extra-v3: signature from "CachyOS <admin@cachyos.org>" is invalid\n'
+
+        def stream_sync_noise(command, **kwargs):
+            self.assertIn("on_error", kwargs)
+            kwargs["on_error"](sync_err)
+            kwargs["on_output"]("kwin 6.0.0-1\n")
+            return 0
+
+        with patch.object(doctor, "run_streamed", side_effect=stream_sync_noise):
+            self.assertEqual(doctor._probe(["/usr/bin/pacman", "-Q", "--", "kwin"], 1000),
+                             ("ok", "kwin 6.0.0-1\n"))
+
+        def stream_unexpected_error(command, **kwargs):
+            kwargs["on_error"]("error: could not open local database\n")
+            kwargs["on_output"]("kwin 6.0.0-1\n")
+            return 0
+
+        with patch.object(doctor, "run_streamed", side_effect=stream_unexpected_error):
+            self.assertEqual(doctor._probe(["/usr/bin/pacman", "-Q", "--", "kwin"], 1000),
+                             ("error", ""))
+
     def test_socket_ownership_and_symlinks(self):
         for socket_mode, parent_mode, socket_uid, parent_uid, expected in (
             (stat.S_IFSOCK | 0o600, stat.S_IFDIR | 0o700, 1000, 1000, True),

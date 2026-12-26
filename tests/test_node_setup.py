@@ -305,6 +305,37 @@ class TestNodeSetup(unittest.TestCase):
     @patch("common.common_steps.os.path.exists")
     @patch("common.common_steps.run")
     @patch("common.common_steps.get_user_home", return_value="/home/user")
+    def test_refresh_defers_upstream_node_outage_when_existing_baseline_works(
+        self,
+        _get_home,
+        mock_run,
+        mock_exists,
+        _open,
+    ):
+        from lib.package_update_errors import deferred_updates
+
+        mock_exists.side_effect = lambda path: path in {"/home/user/.nvm", "/home/user/.nvm/nvm.sh"}
+        mock_run.return_value = SimpleNamespace(returncode=0, stdout="v24.22.1\n", stderr="")
+        config = SetupConfig(
+            host="host",
+            username="user",
+            system_type="server_web",
+            install_node=True,
+            refresh_packages=True,
+        )
+        with (
+            patch.object(common_steps, "_ensure_user_tool_shell_environment"),
+            patch.object(common_steps, "_node_baseline_is_usable", return_value=True),
+            patch.object(common_steps, "resolve_node_release", side_effect=OSError("Temporary failure in name resolution")),
+        ):
+            common_steps.install_node(config)
+        self.assertEqual(deferred_updates(config)[0].scope, "node")
+        self.assertEqual(deferred_updates(config)[0].failure.category, "upstream_network")
+
+    @patch("common.common_steps.open", new_callable=mock_open, read_data='export NVM_DIR="$HOME/.nvm"\n')
+    @patch("common.common_steps.os.path.exists")
+    @patch("common.common_steps.run")
+    @patch("common.common_steps.get_user_home", return_value="/home/user")
     def test_existing_unloadable_nvm_fails_setup(
         self,
         _get_home,

@@ -37,9 +37,13 @@ already accept SSH for its existing non-root desktop account. Review the
 for controller setup, desktop-session limits, and service commissioning.
 
 Setup and refresh upgrade enabled repository packages with `sudo pacman -Syu`
-before installing missing tools. Use the same full-upgrade workflow outside
-setup. Update externally managed tools with their original package manager.
-Bounded cleanup runs during setup and refresh.
+before installing missing tools. If `pacman -Syu` fails from an upstream mirror,
+signature, network, conflict, or lock error while required packages are already
+installed, setup warns, defers the system upgrade, and continues independent
+updates (refusing `pacman -S` if packages are missing so partial upgrades never
+occur). Use the same full-upgrade workflow outside setup. Update externally
+managed tools with their original package manager. Bounded cleanup runs during
+setup and refresh.
 See the [CachyOS maintenance guide](https://github.com/bluehexagons/basaltwater/blob/main/docs/workstations/cachyos-maintenance.md)
 for cleanup and diagnostics.
 

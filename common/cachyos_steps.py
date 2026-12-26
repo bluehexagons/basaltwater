@@ -24,6 +24,14 @@ from lib.command_results import command_error
 from lib.config import SetupConfig
 from lib.github_api import github_git_url
 from lib.github_clone import clone_github_repository
+from lib.package_update_errors import (
+    PackageUpdateFailure,
+    classify_pacman_failure,
+    format_deferred_update_warning,
+    has_deferred_update,
+    record_deferred_update,
+    strip_pacman_sync_db_stderr,
+)
 from lib.remote_utils import CommandTimeoutError, is_dry_run, run
 from lib.validation import validate_arch_package_name, validate_filesystem_path
 from lib.vendor_installer import install as install_vendor_tool
@@ -130,7 +138,8 @@ def _tool_path(home: Path) -> str:
 
 
 def _user_run(command: list[str], home: Path, **kwargs: Any) -> CompletedProcess[str]:
-    kwargs.setdefault("input_data", "")
+    if not kwargs.get("tee_output"):
+        kwargs.setdefault("input_data", "")
     return run(
         [
             "env",
@@ -204,12 +213,17 @@ def installed_package_names() -> set[str]:
     # A targeted pacman -Q returns 1 both for a missing name and for database
     # failures. Query the local inventory once so query failure stays distinct.
     result = run(["pacman", "-Qq"], check=False, capture_output=True, timeout=30)
-    if result.returncode or result.stderr or not result.stdout:
+    unexpected_stderr = strip_pacman_sync_db_stderr(result.stderr or "")
+    if result.returncode or unexpected_stderr or not result.stdout:
         raise RuntimeError("Could not read the installed pacman package list. Inspect pacman -Qq and rerun setup.")
     return set(result.stdout.splitlines())
 
 
-def install_missing_packages(packages: list[str]) -> None:
+def install_missing_packages(
+    packages: list[str],
+    *,
+    upgrade_deferred: bool = False,
+) -> None:
     """Install missing packages from the current sync database and verify them."""
     packages = list(dict.fromkeys(validate_arch_package_name(name) for name in packages))
     if is_dry_run():
@@ -222,6 +236,12 @@ def install_missing_packages(packages: list[str]) -> None:
     if not missing:
         print("  Requested system packages already installed")
         return
+    if upgrade_deferred:
+        raise RuntimeError(
+            "CachyOS system upgrade was deferred, so missing system packages cannot be "
+            f"installed safely without risking a partial upgrade: {', '.join(missing)}. "
+            "Resolve the pacman error above, run sudo pacman -Syu, and rerun setup."
+        )
     command = ["pacman", "-S", "--needed", "--noconfirm", "--", *missing]
     needs_sudo = os.geteuid() != 0
     if needs_sudo:
@@ -314,11 +334,50 @@ def report_cachyos_host_health(config: SetupConfig) -> None:
 def upgrade_cachyos_packages(config: SetupConfig) -> None:
     if config.dry_run or is_dry_run():
         return
-    result = run(["sudo", "pacman", "-Syu", "--noconfirm"], interactive=True, check=False)
-    if result.returncode:
-        raise RuntimeError(
-            "CachyOS system upgrade failed. Resolve the pacman error above and rerun setup."
+    step_name = "Updating CachyOS system packages (pacman -Syu)"
+    try:
+        result = run(
+            ["sudo", "pacman", "-Syu", "--noconfirm"],
+            interactive=True,
+            tee_output=True,
+            check=False,
         )
+    except CommandTimeoutError as exc:
+        failure = PackageUpdateFailure(
+            manager="pacman",
+            category="mirror_network",
+            upstream=True,
+            recoverable=True,
+            summary="CachyOS system upgrade timed out waiting for mirrors or network",
+            guidance="Check network connectivity and mirrors (for example with sudo cachyos-rate-mirrors), then run sudo pacman -Syu.",
+        )
+        record_deferred_update(config, scope="system_packages", step=step_name, failure=failure)
+        warning, guidance = format_deferred_update_warning(
+            failure,
+            continuing_detail=(
+                "Continuing setup with existing system packages; "
+                "missing system packages will not be installed until the full upgrade succeeds."
+            ),
+        )
+        print(warning, flush=True)
+        print(guidance, flush=True)
+        return
+    if result.returncode:
+        combined = "\n".join(part for part in (result.stderr, result.stdout) if part)
+        failure = classify_pacman_failure(combined, result.returncode)
+        if not failure.recoverable:
+            raise RuntimeError(f"{failure.summary}. {failure.guidance}")
+        record_deferred_update(config, scope="system_packages", step=step_name, failure=failure)
+        warning, guidance = format_deferred_update_warning(
+            failure,
+            continuing_detail=(
+                "Continuing setup with existing system packages; "
+                "missing system packages will not be installed until the full upgrade succeeds."
+            ),
+        )
+        print(warning, flush=True)
+        print(guidance, flush=True)
+        return
 
     # A rolling upgrade can remove the standard library of the running Python.
     # Stop before later setup steps import modules from a replaced runtime.
@@ -335,7 +394,10 @@ def upgrade_cachyos_packages(config: SetupConfig) -> None:
 
 
 def install_cachyos_packages(config: SetupConfig) -> None:
-    install_missing_packages(cachyos_packages(config))
+    if has_deferred_update(config, "system_packages"):
+        install_missing_packages(cachyos_packages(config), upgrade_deferred=True)
+    else:
+        install_missing_packages(cachyos_packages(config))
     if config.install_git_lfs:
         configure_cachyos_git_lfs(config)
 
@@ -421,7 +483,44 @@ def install_cachyos_agents(config: SetupConfig) -> None:
                     continue
             print(f"  Updating existing {tool} (vendor checks may take a while)")
             results = update_agent_tools([tool], home=str(home))
-            if any(result.get("status") == "failed" for result in results):
+            failed = [result for result in results if result.get("status") == "failed"]
+            if failed:
+                entry = failed[0]
+                reason = entry.get("failure")
+                still_usable = (
+                    bool(entry.get("after_version"))
+                    and not entry.get("rollback_failure")
+                    and (
+                        entry.get("rollback") is True
+                        or (
+                            reason in {"download_error", "updater_exit"}
+                            and entry.get("after_version") == entry.get("before_version")
+                        )
+                    )
+                    and reason in {"download_error", "updater_exit", "post_update_verification"}
+                )
+                if still_usable:
+                    failure = PackageUpdateFailure(
+                        manager="agent",
+                        category=str(reason),
+                        upstream=reason in {"download_error", "updater_exit"},
+                        recoverable=True,
+                        summary=f"Upstream update failed for {tool} ({reason}); kept existing working version",
+                        guidance=f"Inspect the private agent update record and retry `basaltw agent update --tool {tool}` later.",
+                    )
+                    record_deferred_update(
+                        config,
+                        scope=f"agent:{tool}",
+                        step="Installing or updating coding agents for the current user",
+                        failure=failure,
+                    )
+                    warning, guidance = format_deferred_update_warning(
+                        failure,
+                        continuing_detail="Continuing setup and remaining tool updates.",
+                    )
+                    print(warning, flush=True)
+                    print(guidance, flush=True)
+                    continue
                 raise RuntimeError(
                     f"{tool} update failed; inspect its private agent update record"
                 )

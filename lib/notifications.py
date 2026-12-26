@@ -1347,6 +1347,7 @@ def send_setup_notification(
     strict_https: object = None,
     ca_file: object = None,
     *,
+    warnings: Optional[list[str]] = None,
     webhook_failures: set[WebhookFailure] | None = None,
     delivery_issues: list[DeliveryIssue] | None = None,
     event_type: str = "setup",
@@ -1382,8 +1383,15 @@ def send_setup_notification(
     # Build a descriptive identifier: prefer friendly_name, fall back to host
     identifier = f"{friendly_name} ({host})" if friendly_name else host
 
-    if success:
-        status: NotificationStatus = "good"
+    if success and warnings:
+        status: NotificationStatus = "warning"
+        subject = f"Setup complete with warnings: {system_type} on {identifier}"
+        message = (
+            f"Setup of {system_type} on {identifier} completed, "
+            "but some upstream updates were deferred."
+        )
+    elif success:
+        status = "good"
         subject = f"Setup complete: {system_type} on {identifier}"
         message = f"Setup of {system_type} on {identifier} completed successfully."
     else:
@@ -1397,6 +1405,10 @@ def send_setup_notification(
     details_parts = [f"System type: {system_type}", f"Host: {host}"]
     if friendly_name:
         details_parts.append(f"Name: {friendly_name}")
+    if warnings:
+        details_parts.append(f"\nDeferred updates ({len(warnings)}):")
+        for warning in warnings:
+            details_parts.append(f"  - {warning}")
     if errors:
         details_parts.append(f"\nErrors ({len(errors)}):")
         for error in errors:

@@ -18,6 +18,7 @@ if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from lib.maintenance_defaults import CLEANUP_COMMAND_TIMEOUT_SECONDS
+from lib.package_update_errors import strip_pacman_sync_db_stderr
 from lib.remote_utils import is_dry_run, run
 from lib.streamed_process import run_captured
 from lib.validation import validate_arch_package_name, validate_filesystem_path
@@ -182,7 +183,7 @@ def prune_package_cache(
         query = run_captured(["/usr/bin/pacman", "-Q"], env=_ENVIRONMENT, timeout=30, max_bytes=_INVENTORY_LIMIT)
     except (OSError, subprocess.SubprocessError) as exc:
         raise RuntimeError("Installed package inventory failed or exceeded its limits; no archives were removed") from exc
-    if query.returncode or (query.stderr or "").strip():
+    if query.returncode or strip_pacman_sync_db_stderr(query.stderr or "").strip():
         raise RuntimeError("Cannot inspect installed package versions; no archives were removed")
     installed = {}
     for line in (query.stdout or "").splitlines():

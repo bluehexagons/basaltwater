@@ -279,11 +279,19 @@ class TestRequiredDesktopApps(unittest.TestCase):
         self.is_flatpak_app_installed.return_value = True
         self.apps.install_office_apps(self.config)
         self.run.assert_called_once_with(
-            ["flatpak", "update", "--system", "--app", "-y", "--", "org.libreoffice.LibreOffice"], check=False,
+            ["flatpak", "update", "--system", "--app", "-y", "--", "org.libreoffice.LibreOffice"],
+            check=False,
+            tee_output=True,
         )
         self.is_package_installed.assert_not_called()
 
-        self.run.return_value = Mock(returncode=1)
+        self.run.return_value = Mock(returncode=1, stdout="", stderr="Could not resolve host: dl.flathub.org\n")
+        self.apps.install_office_apps(self.config)
+        from lib.package_update_errors import has_deferred_update
+
+        self.assertTrue(has_deferred_update(self.config, "flatpak:org.libreoffice.LibreOffice"))
+
+        self.run.return_value = Mock(returncode=1, stdout="", stderr="unrecognized local failure\n")
         with self.assertRaisesRegex(RuntimeError, "Flatpak update failed for org.libreoffice.LibreOffice"):
             self.apps.install_office_apps(self.config)
 

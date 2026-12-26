@@ -51,10 +51,72 @@ def is_flatpak_app_installed(app_id: str, *, system: bool = False) -> bool:
     return result.returncode == 0 and app_id in result.stdout.splitlines()
 
 
-def update_system_flatpak(app_id: str) -> None:
+def update_system_flatpak(app_id: str, *, config: SetupConfig | None = None) -> None:
     """Update the selected system app using its installed branch and origin."""
-    result = run(["flatpak", "update", "--system", "--app", "-y", "--", app_id], check=False)
-    if result.returncode or not is_flatpak_app_installed(app_id, system=True):
+    from lib.package_update_errors import (
+        classify_upstream_tool_failure,
+        format_deferred_update_warning,
+        record_deferred_update,
+    )
+    from lib.remote_utils import CommandTimeoutError
+
+    try:
+        result = run(
+            ["flatpak", "update", "--system", "--app", "-y", "--", app_id],
+            check=False,
+            tee_output=True,
+        )
+    except CommandTimeoutError as exc:
+        if is_flatpak_app_installed(app_id, system=True):
+            failure = classify_upstream_tool_failure(
+                "tool",
+                f"Flatpak app {app_id}",
+                exc.stderr or "",
+                timed_out=True,
+            )
+            if failure is not None:
+                record_deferred_update(
+                    config,
+                    scope=f"flatpak:{app_id}",
+                    step=f"Updating Flatpak app {app_id}",
+                    failure=failure,
+                )
+                warning, guidance = format_deferred_update_warning(
+                    failure,
+                    continuing_detail=f"Continuing setup with existing Flatpak app {app_id}.",
+                )
+                print(warning, flush=True)
+                print(guidance, flush=True)
+                return
+        raise RuntimeError(f"Flatpak update failed for {app_id}") from exc
+    if result.returncode:
+        if is_flatpak_app_installed(app_id, system=True):
+            combined = "\n".join(
+                part for part in (getattr(result, "stderr", "") or "", getattr(result, "stdout", "") or "")
+                if part
+            )
+            failure = classify_upstream_tool_failure(
+                "tool",
+                f"Flatpak app {app_id}",
+                combined,
+                result.returncode,
+            )
+            if failure is not None:
+                record_deferred_update(
+                    config,
+                    scope=f"flatpak:{app_id}",
+                    step=f"Updating Flatpak app {app_id}",
+                    failure=failure,
+                )
+                warning, guidance = format_deferred_update_warning(
+                    failure,
+                    continuing_detail=f"Continuing setup with existing Flatpak app {app_id}.",
+                )
+                print(warning, flush=True)
+                print(guidance, flush=True)
+                return
+        raise RuntimeError(f"Flatpak update failed for {app_id}")
+    if not is_flatpak_app_installed(app_id, system=True):
         raise RuntimeError(f"Flatpak update failed for {app_id}")
     print(f"  ✓ {app_id} refreshed via Flatpak")
 
@@ -126,7 +188,7 @@ def install_office_apps(config: SetupConfig) -> None:
         app_id = "org.libreoffice.LibreOffice"
         if is_flatpak_app_installed(app_id, system=True):
             if config.refresh_packages:
-                update_system_flatpak(app_id)
+                update_system_flatpak(app_id, config=config)
             else:
                 print("  ✓ LibreOffice already installed via Flatpak")
             return

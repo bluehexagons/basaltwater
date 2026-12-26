@@ -166,7 +166,7 @@ class TestBrowserSteps(unittest.TestCase):
             patch("desktop.browser_steps.install_firefox_blocker") as blocker,
         ):
             install_browser(config)
-        update.assert_called_once_with("org.mozilla.firefox")
+        update.assert_called_once_with("org.mozilla.firefox", config=config)
         blocker.assert_called_once_with(flatpak=True)
         prepare.assert_not_called()
 

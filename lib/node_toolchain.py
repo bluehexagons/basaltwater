@@ -375,7 +375,7 @@ def upgrade_nvm_npm(runtime: Path, *, system_npm: str) -> tuple[str, bool]:
         # A working system npm can also recover a partially installed NVM npm.
         run([node, system_npm, "install", "--global", "--prefix", str(runtime),
              "--engine-strict", "--ignore-scripts", "--no-audit", "--no-fund", f"npm@{version}"],
-            cwd=temporary, env=environment, timeout=300)
+            cwd=temporary, env=environment, tee_output=True, timeout=300)
         if _version(run([node, npm, "--version"], **version_options).stdout) != available:
             raise RuntimeError(f"NVM npm did not activate the requested version {version}")
         return version, True

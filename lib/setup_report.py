@@ -49,6 +49,10 @@ class _ObservingStream:
             self._report.observe(self._pending, channel=self._channel)
             self._pending = ""
 
+    @property
+    def underlying_stream(self) -> TextIO:
+        return self._stream
+
     def isatty(self) -> bool:
         return self._stream.isatty()
 

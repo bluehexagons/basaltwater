@@ -41,6 +41,7 @@ from lib.notifications import (
     webhook_failure_guidance,
 )
 from lib.operation_state import OperationRecord, OperationStateStore
+from lib.package_update_errors import deferred_updates
 from lib.remote_utils import detect_os, is_dry_run, set_dry_run
 from lib.security_activity import record_setup_activity
 from lib.setup_report import SetupReport, get_setup_report
@@ -237,6 +238,7 @@ def _send_setup_notification(
     host: str,
     success: bool,
     errors: Optional[list[str]] = None,
+    warnings: Optional[list[str]] = None,
     friendly_name: Optional[str] = None,
     notification_level: object = None,
     strict_https: object = None,
@@ -248,6 +250,7 @@ def _send_setup_notification(
     failures = webhook_failures if webhook_failures is not None else set()
     issues: list[DeliveryIssue] = []
     unexpected_error: str | None = None
+    extra_kwargs = {"warnings": warnings} if warnings else {}
     try:
         delivered = send_setup_notification(
             notify_specs=notify_specs,
@@ -262,6 +265,7 @@ def _send_setup_notification(
             webhook_failures=failures,
             delivery_issues=issues,
             event_type=event_type,
+            **extra_kwargs,
         )
     except Exception as exc:
         # Delivery must neither fail a completed setup nor mask its original
@@ -476,7 +480,12 @@ def _print_dry_run_plan(steps: list[tuple[str, StepFunc]]) -> None:
 
 
 @contextmanager
-def _show_setup_step(name: str, position: tuple[int, int] | None = None) -> Iterator[None]:
+def _show_setup_step(
+    name: str,
+    position: tuple[int, int] | None = None,
+    *,
+    config: SetupConfig | None = None,
+) -> Iterator[None]:
     report = get_setup_report()
     if report is not None:
         report.set_step(name)
@@ -486,6 +495,7 @@ def _show_setup_step(name: str, position: tuple[int, int] | None = None) -> Iter
         prefix = f"{progress_bar(index, total)} [{index}/{total}] "
     print(f"\n{prefix}{name}", flush=True)
     started = time.monotonic()
+    deferred_before = len(deferred_updates(config))
     try:
         yield
     except Exception as exc:
@@ -495,7 +505,14 @@ def _show_setup_step(name: str, position: tuple[int, int] | None = None) -> Iter
         print(f"  ✗ Step '{name}' failed: {summary} ({elapsed:.1f}s)", flush=True)
         raise
     else:
-        print(f"  ✓ Step completed in {time.monotonic() - started:.1f}s", flush=True)
+        elapsed = time.monotonic() - started
+        if len(deferred_updates(config)) > deferred_before:
+            print(
+                f"  ! Step finished with deferred update(s) in {elapsed:.1f}s; continuing setup",
+                flush=True,
+            )
+        else:
+            print(f"  ✓ Step completed in {elapsed:.1f}s", flush=True)
     finally:
         if report is not None:
             report.set_step(None)
@@ -790,7 +807,7 @@ def _run_configured_setup_locked(config: SetupConfig, args: argparse.Namespace) 
             },
         )
         try:
-            with _show_setup_step(name, (i, total_steps)), machine_type_context(config.machine_type):
+            with _show_setup_step(name, (i, total_steps), config=config), machine_type_context(config.machine_type):
                 func(config)
         except Exception as e:
             if config.notify_specs:
@@ -808,16 +825,24 @@ def _run_configured_setup_locked(config: SetupConfig, args: argparse.Namespace) 
                 )
             raise
 
-    _print_setup_complete(total_steps, "Remote setup complete!")
+    deferred = deferred_updates(config)
+    _print_setup_complete(
+        total_steps,
+        "Remote setup complete with deferred upstream updates!"
+        if deferred
+        else "Remote setup complete!",
+    )
     if report is not None:
         report.include_disk_usage(config.username)
     
     if config.notify_specs:
+        warnings = [item.failure.notification_summary() for item in deferred] or None
         _send_setup_notification(
             notify_specs=config.notify_specs,
             system_type=config.system_type,
             host=config.host,
             success=True,
+            warnings=warnings,
             friendly_name=config.friendly_name,
             notification_level=config.notification_level,
             strict_https=config.notification_strict_https,
@@ -827,8 +852,14 @@ def _run_configured_setup_locked(config: SetupConfig, args: argparse.Namespace) 
     return 0
 
 
-def _send_cachyos_setup_notification(config: SetupConfig, *, success: bool, errors: list[str] | None = None,
-                                     event_type: str = "setup") -> None:
+def _send_cachyos_setup_notification(
+    config: SetupConfig,
+    *,
+    success: bool,
+    errors: list[str] | None = None,
+    warnings: list[str] | None = None,
+    event_type: str = "setup",
+) -> None:
     """Deliver and record the local result without changing the setup outcome."""
     try:
         host = socket.gethostname()
@@ -837,7 +868,7 @@ def _send_cachyos_setup_notification(config: SetupConfig, *, success: bool, erro
     webhook_failures: set[WebhookFailure] = set()
     delivered = _send_setup_notification(
         notify_specs=config.notify_specs, system_type=config.system_type,
-        host=host, success=success, errors=errors,
+        host=host, success=success, errors=errors, warnings=warnings,
         notification_level=config.notification_level,
         strict_https=config.notification_strict_https,
         ca_file=config.notification_ca_file,
@@ -847,8 +878,14 @@ def _send_cachyos_setup_notification(config: SetupConfig, *, success: bool, erro
     try:
         from lib.cachyos_notification_state import record_notification_result
 
-        record_notification_result(config, success=success, delivered=delivered, failures=webhook_failures,
-                                   event_type=event_type)
+        record_notification_result(
+            config,
+            success=success,
+            delivered=delivered,
+            failures=webhook_failures,
+            event_type=event_type,
+            has_warnings=bool(warnings),
+        )
     except Exception:
         print("  ⚠ Could not record webhook delivery metadata; setup outcome retained.", file=sys.stderr)
 
@@ -913,7 +950,7 @@ def _run_cachyos_setup_locked(config: SetupConfig) -> int:
         for index, (name, function) in enumerate(steps, 1):
             current_step = name
             current_function = function
-            with _show_setup_step(name, (index, len(steps))):
+            with _show_setup_step(name, (index, len(steps)), config=config):
                 function(config)
     except Exception as exc:
         if config.notify_specs:
@@ -925,15 +962,22 @@ def _run_cachyos_setup_locked(config: SetupConfig) -> int:
                 errors=[f"{current_step} failed ({type(exc).__name__}); inspect local setup output."],
             )
         raise
+    deferred = deferred_updates(config)
     if config.notify_specs:
-        _send_cachyos_setup_notification(config, success=True)
+        warnings = [item.failure.notification_summary() for item in deferred] or None
+        _send_cachyos_setup_notification(config, success=True, warnings=warnings)
     from common.cachyos_reboot import report_reboot_notice
     from common.cachyos_t3 import finalize_setup
 
-    with _show_setup_step("Finalizing workstation setup"):
+    with _show_setup_step("Finalizing workstation setup", config=config):
         report_reboot_notice(config)
         finalize_setup(config)
-    _print_setup_complete(len(steps), "CachyOS coding setup complete!")
+    _print_setup_complete(
+        len(steps),
+        "CachyOS coding setup complete with deferred upstream updates!"
+        if deferred
+        else "CachyOS coding setup complete!",
+    )
     print("  Authenticate providers locally before starting work.")
     if report := get_setup_report():
         report.include_disk_usage(config.username)

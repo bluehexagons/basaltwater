@@ -28,7 +28,13 @@ from lib.config import SetupConfig
 from lib.node_toolchain import SUPPORTED_NODE_RANGE, is_supported_node
 from common import cachyos_aur as aur
 from common import cachyos_t3_desktop as desktop
-from lib.remote_utils import is_dry_run, run
+from lib.package_update_errors import (
+    classify_upstream_tool_failure,
+    format_deferred_update_warning,
+    has_deferred_update,
+    record_deferred_update,
+)
+from lib.remote_utils import CommandExecutionError, CommandTimeoutError, is_dry_run, run
 from lib.t3code_runtime import is_t3_service_version, t3_native_probe_command
 from lib.t3code_state import T3_STATE_RECOVERY, t3_v2_database
 from lib.validation import validate_filesystem_path, validate_positive_integer
@@ -200,6 +206,7 @@ def install_desktop(config: SetupConfig) -> None:
     prefix, unit = _check_managed_paths(home)
     _check_service_ownership(prefix, unit)
     _desktop_data_paths(home)
+    already_desktop = (prefix / "desktop-mode").is_file() and not unit.exists()
     version = aur.package_version(DESKTOP_PACKAGE)
     if version is None:
         command = aur.install_command(home, DESKTOP_PACKAGE)
@@ -210,7 +217,31 @@ def install_desktop(config: SetupConfig) -> None:
         if version is None:
             raise RuntimeError("AUR installation finished without t3code-bin")
     else:
-        command = aur.update_command(home, DESKTOP_PACKAGE)
+        update_deferred = False
+        try:
+            command = aur.update_command(home, DESKTOP_PACKAGE)
+        except aur.AurUpdateQueryError as exc:
+            if (
+                already_desktop
+                and exc.failure is not None
+                and desktop_package_issue(_package_owner) is None
+            ):
+                record_deferred_update(
+                    config,
+                    scope="t3code_desktop",
+                    step="Installing T3 Code desktop and staging startup for setup completion",
+                    failure=exc.failure,
+                )
+                warning, guidance = format_deferred_update_warning(
+                    exc.failure,
+                    continuing_detail=f"Continuing setup with existing {DESKTOP_PACKAGE} {version}.",
+                )
+                print(warning, flush=True)
+                print(guidance, flush=True)
+                command = None
+                update_deferred = True
+            else:
+                raise
         if command is not None:
             print(f"  Updating {DESKTOP_PACKAGE} through your AUR helper; complete its review prompts", flush=True)
             aur.install_package(command, home)
@@ -219,7 +250,7 @@ def install_desktop(config: SetupConfig) -> None:
                 raise RuntimeError("AUR update did not change t3code-bin; finish the helper's review/install "
                                    "before rerunning setup. The update may have been cancelled.")
             version = updated
-        else:
+        elif not update_deferred:
             print("  No T3 desktop update reported by your AUR helper (including its ignore policy)")
     if issue := desktop_package_issue(_package_owner):
         raise RuntimeError(issue)
@@ -543,6 +574,9 @@ def _stage_completion(config: SetupConfig, prefix: Path, values: dict) -> None:
 
 def finalize_setup(config: SetupConfig) -> None:
     """Queue disruptive T3 work only after steps, saved state and notifications."""
+    if config.web_interfaces and has_deferred_update(config, "t3code_web"):
+        print("  T3 web update was deferred; keeping existing managed T3 web service unchanged")
+        return
     if config.t3code_desktop or config.web_interfaces:
         desktop.queue_refresh(config)
 
@@ -823,13 +857,42 @@ def _install_locked(config: SetupConfig, home: Path, prefix: Path, unit: Path) -
     had_binary = binary.exists() or binary.is_symlink()
     if had_binary:
         _check_binary(binary, prefix)
+    already_web = had_binary and unit.is_file() and not (prefix / "desktop-mode").exists()
     candidate = Path(tempfile.mkdtemp(prefix="candidate-", dir=releases))
     staged = False
     try:
         # npm never writes into the active prefix, even when the package version
         # is unchanged. Native dependencies may need rebuilding after a Node update.
-        _user_run(["npm", "install", "--global", "--prefix", str(candidate),
-                   "--allow-scripts=node-pty,msgpackr-extract", "t3@latest"], home)
+        try:
+            _user_run(["npm", "install", "--global", "--prefix", str(candidate),
+                       "--allow-scripts=node-pty,msgpackr-extract", "t3@latest"], home, tee_output=True)
+        except (CommandExecutionError, CommandTimeoutError) as exc:
+            timed_out = isinstance(exc, CommandTimeoutError)
+            output = exc.stderr or ""
+            if isinstance(exc, CommandExecutionError) and exc.result is not None:
+                output = "\n".join(part for part in (exc.result.stderr, exc.result.stdout) if part) or output
+            failure = classify_upstream_tool_failure(
+                "tool",
+                "T3 Code web runtime",
+                output,
+                None if timed_out else exc.returncode,
+                timed_out=timed_out,
+            )
+            if already_web and failure is not None:
+                record_deferred_update(
+                    config,
+                    scope="t3code_web",
+                    step="Installing or updating CachyOS T3 Code user service",
+                    failure=failure,
+                )
+                warning, guidance = format_deferred_update_warning(
+                    failure,
+                    continuing_detail="Keeping existing managed T3 Code web service and continuing setup.",
+                )
+                print(warning, flush=True)
+                print(guidance, flush=True)
+                return
+            raise
         version = _check_runtime(candidate, home)
         (candidate / ".basaltwater-release").write_text(_MARKER)
         release = releases / f"{version}-{candidate.name.removeprefix('candidate-')}"

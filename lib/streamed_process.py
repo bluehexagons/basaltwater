@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 import codecs
+from collections import deque
 from contextlib import contextmanager
 from contextvars import ContextVar
 import os
 import selectors
 import subprocess
+import sys
 import time
-from typing import Callable
+from typing import Callable, TextIO
 
 from lib.remote_utils import (
+    DEFAULT_COMMAND_TIMEOUT_SECONDS,
     CommandTimeoutError, _command_text, _terminate_timed_out_process, _validate_timeout,
 )
 
@@ -190,3 +193,100 @@ def run_captured(
         # Preserve the captured-subprocess timeout interface used by callers.
         raise subprocess.TimeoutExpired(command, timeout) from exc
     return subprocess.CompletedProcess(command, returncode, "".join(output), "".join(errors))
+
+
+class _BoundedTextBuffer:
+    """Retain the beginning and rolling tail of a stream within a byte budget."""
+
+    def __init__(self, max_bytes: int) -> None:
+        self._max_bytes = max_bytes
+        self._head_budget = max_bytes // 4
+        self._tail_budget = max(1, max_bytes - self._head_budget)
+        self._head: list[str] = []
+        self._head_bytes = 0
+        self._tail: deque[tuple[str, int]] = deque()
+        self._tail_bytes = 0
+        self._truncated = False
+
+    def append(self, text: str) -> None:
+        if not text:
+            return
+        size = len(text.encode("utf-8"))
+        if not self._truncated and self._head_bytes + size <= self._head_budget:
+            self._head.append(text)
+            self._head_bytes += size
+            return
+        if size > self._tail_budget:
+            encoded = text.encode("utf-8")[-self._tail_budget:]
+            text = encoded.decode("utf-8", errors="ignore")
+            size = len(text.encode("utf-8"))
+            self._truncated = True
+        self._tail.append((text, size))
+        self._tail_bytes += size
+        while self._tail_bytes > self._tail_budget and len(self._tail) > 1:
+            _, dropped = self._tail.popleft()
+            self._tail_bytes -= dropped
+            self._truncated = True
+
+    def text(self) -> str:
+        head = "".join(self._head)
+        tail = "".join(chunk for chunk, _ in self._tail)
+        if not self._truncated:
+            return head + tail
+        if head and tail:
+            return head + "\n... output omitted ...\n" + tail
+        return tail or head
+
+
+def _underlying_terminal_stream(stream: TextIO | None) -> TextIO | None:
+    """Bypass SetupReport stream observers so raw subprocess output stays live without polluting notes."""
+    while stream is not None and hasattr(stream, "underlying_stream"):
+        stream = stream.underlying_stream
+    return stream
+
+
+def run_live_captured(
+    command: list[str],
+    *,
+    timeout: float | None = DEFAULT_COMMAND_TIMEOUT_SECONDS,
+    max_bytes: int = 128 * 1024,
+    cwd: str | None = None,
+    env: dict[str, str] | None = None,
+    interactive: bool = False,
+    stream_to_terminal: bool = True,
+) -> subprocess.CompletedProcess[str]:
+    """Stream stdout/stderr live while keeping bounded head/tail text for classification.
+
+    When ``interactive=True``, the child stays in the caller's session so tools
+    such as ``sudo`` can prompt on ``/dev/tty`` and reuse tty credentials.
+    """
+    if type(max_bytes) is not int or max_bytes <= 0:
+        raise ValueError("Capture byte limit must be a positive integer")
+    stdout_buf = _BoundedTextBuffer(max_bytes)
+    stderr_buf = _BoundedTextBuffer(max_bytes)
+    stdout_sink = _underlying_terminal_stream(sys.stdout) if stream_to_terminal else None
+    stderr_sink = _underlying_terminal_stream(sys.stderr) if stream_to_terminal else None
+
+    def handle(buf: _BoundedTextBuffer, sink: TextIO | None, chunk: str) -> None:
+        buf.append(chunk)
+        if sink is not None:
+            sink.write(chunk)
+            sink.flush()
+
+    try:
+        returncode = run_streamed(
+            command,
+            timeout=timeout,
+            interactive=interactive,
+            on_output=lambda chunk: handle(stdout_buf, stdout_sink, chunk),
+            on_error=lambda chunk: handle(stderr_buf, stderr_sink, chunk),
+            cwd=cwd,
+            env=env,
+        )
+    except CommandTimeoutError as exc:
+        raise CommandTimeoutError(
+            exc.command,
+            exc.timeout,
+            stderr_buf.text() or stdout_buf.text() or exc.stderr,
+        ) from None
+    return subprocess.CompletedProcess(command, returncode, stdout_buf.text(), stderr_buf.text())

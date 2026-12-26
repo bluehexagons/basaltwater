@@ -195,6 +195,19 @@ class PackageCleanupTests(unittest.TestCase):
             cleanup.prune_package_cache(dry_run=False)
         self.assertTrue(old.exists())
 
+    def test_pacman_sync_db_signature_stderr_does_not_block_cache_pruning(self):
+        old = self.archive("example-1.0-1-x86_64.pkg.tar.zst", age=15)
+        sync_stderr = 'error: cachyos-extra-v3: signature from "CachyOS <admin@cachyos.org>" is invalid\n'
+
+        def command_with_sync_stderr(argv, **kwargs):
+            if argv[0] == "/usr/bin/pacman":
+                return subprocess.CompletedProcess(argv, 0, self.installed, sync_stderr)
+            return self.command(argv, **kwargs)
+
+        self.capture.side_effect = command_with_sync_stderr
+        self.assertEqual(cleanup.prune_package_cache(dry_run=False), 1)
+        self.assertFalse(old.exists())
+
     def test_rechecks_files_and_retains_signature_if_archive_changed(self):
         old = self.archive("example-1.0-1-x86_64.pkg.tar.zst")
         signature = self.archive(old.name + ".sig")

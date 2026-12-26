@@ -107,6 +107,42 @@ workflow if needed. Do not use `pacman -Sy` or replace DNS servers to hide a
 transient failure. A service with no recorded failure does not prove that its
 mirror list or package sync metadata is current.
 
+### Repository database signature mismatches
+
+If `pacman -Syu` reports an invalid signature for a CachyOS sync database
+(for example `error: cachyos-extra-v3: signature from "CachyOS <admin@cachyos.org>" is invalid`),
+check whether the top mirror in `/etc/pacman.d/cachyos-v3-mirrorlist` or
+`/etc/pacman.d/cachyos-mirrorlist` is serving mismatched `.db` and `.db.sig`
+files before resetting the keyring. A mirror behind a reverse-proxy cache or CDN
+can serve a stale cached `.db` alongside a newly refreshed `.db.sig`, which
+causes a `BAD signature` even when the local `CachyOS <admin@cachyos.org>` key
+is valid and fully trusted.
+
+Inspect the local sync timestamps and top mirror headers first:
+
+```fish
+ls -l /var/lib/pacman/sync/cachyos*
+grep -E '^Server' /etc/pacman.d/cachyos-v3-mirrorlist | head -n 5
+```
+
+If the `.db` and `.db.sig` timestamps or mirror `Last-Modified` / `Age` headers
+disagree, comment out or move past the out-of-sync mirror in
+`/etc/pacman.d/cachyos*-mirrorlist` (or rerun `sudo cachyos-rate-mirrors` if
+the mirror has recovered), remove the affected sync files under
+`/var/lib/pacman/sync/`, and run a full forced refresh:
+
+```fish
+sudo rm -f /var/lib/pacman/sync/cachyos*.db /var/lib/pacman/sync/cachyos*.db.sig
+sudo pacman -Syyu
+```
+
+If multiple healthy mirrors still fail signature verification, refresh
+`cachyos-keyring` and `archlinux-keyring` through CachyOS's normal keyring
+recovery procedure. Note that stale invalid sync files in
+`/var/lib/pacman/sync/` also cause `pacman -Q` to print the sync signature
+error on stderr; Basaltwater's local setup and doctor ignore those specific
+sync-database stderr lines when reading local package inventory.
+
 ## Surface resume and touchpad warnings
 
 Resume warnings and touchpad-jump messages are separate symptoms. A warning

@@ -129,7 +129,13 @@ def _install_browser_package(name: str, package: str) -> None:
     print(f"  ✓ {name} installed")
 
 
-def install_single_browser(browser: str, use_flatpak: bool, *, refresh_packages: bool = False) -> None:
+def install_single_browser(
+    browser: str,
+    use_flatpak: bool,
+    *,
+    refresh_packages: bool = False,
+    config: SetupConfig | None = None,
+) -> None:
     """Install a single browser."""
     os.environ["DEBIAN_FRONTEND"] = "noninteractive"
     app_id = FLATPAK_BROWSER_IDS.get(browser) if use_flatpak else None
@@ -137,7 +143,7 @@ def install_single_browser(browser: str, use_flatpak: bool, *, refresh_packages:
         name = "LibreWolf" if browser == "librewolf" else "Firefox"
         if is_flatpak_app_installed(app_id, system=True):
             if refresh_packages:
-                update_system_flatpak(app_id)
+                update_system_flatpak(app_id, config=config)
             else:
                 print(f"  ✓ {name} already installed")
         else:
@@ -193,7 +199,7 @@ def install_browser(config: SetupConfig) -> None:
         use_flatpak = False
     
     for browser in browsers:
-        install_single_browser(browser, use_flatpak, refresh_packages=config.refresh_packages)
+        install_single_browser(browser, use_flatpak, refresh_packages=config.refresh_packages, config=config)
 
 
 def _xfce_browser_helper(browser: str, command: str, *, flatpak: bool) -> str:

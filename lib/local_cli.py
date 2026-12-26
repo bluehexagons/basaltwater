@@ -265,7 +265,13 @@ def _run_update_command(args: argparse.Namespace) -> int:
         )
         return _run_step(config, "updating Proxmox packages", _update_proxmox)
     config = _make_config(dry_run=args.dry_run, refresh_packages=True)
-    return _run_step(config, "updating and upgrading packages", update_and_upgrade_packages)
+    status = _run_step(config, "updating and upgrading packages", update_and_upgrade_packages)
+    if status == 0:
+        from lib.package_update_errors import has_deferred_update
+
+        if has_deferred_update(config, "system_packages"):
+            return 1
+    return status
 
 
 def _update_proxmox(config: SetupConfig) -> None:

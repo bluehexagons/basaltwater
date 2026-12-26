@@ -187,6 +187,33 @@ class CachyOSDevelopmentTests(unittest.TestCase):
             development.update_cachyos_nvm_npm(config)
         run.assert_not_called()
 
+    def test_nvm_npm_upgrade_defers_upstream_registry_outage_when_existing_npm_works(self):
+        from lib.package_update_errors import deferred_updates
+        from lib.remote_utils import CommandExecutionError
+
+        script = self.make_nvm()
+        runtime = script.parent / "versions/node/v26.12.1"
+        binary = runtime / "bin/node"
+        binary.parent.mkdir(parents=True)
+        binary.touch(mode=0o700)
+        npm = runtime / "bin/npm"
+        npm.symlink_to("../lib/node_modules/npm/bin/npm-cli.js")
+        config = self.config("--node", "--update-nvm-npm", "26.12.1")
+        outage = CommandExecutionError(
+            "npm install", 1, "npm error code E503\n",
+            result=subprocess.CompletedProcess([], 1, "", "npm error code E503\n"),
+        )
+        with patch("lib.remote_utils.run", side_effect=[
+            subprocess.CompletedProcess([], 0, "v26.12.1"),
+            subprocess.CompletedProcess([], 0, "12.2.3"),
+            subprocess.CompletedProcess([], 0, "11.20.0"),
+            outage,
+            subprocess.CompletedProcess([], 0, "11.20.0"),
+        ]):
+            development.update_cachyos_nvm_npm(config)
+        self.assertEqual(deferred_updates(config)[0].scope, "nvm_npm")
+        self.assertEqual(deferred_updates(config)[0].failure.category, "upstream_network")
+
     def test_project_preparation_uses_the_existing_installer_without_replaying_setup(self):
         account = SimpleNamespace(pw_name='human', pw_dir=str(self.home))
 

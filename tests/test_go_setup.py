@@ -201,6 +201,24 @@ class TestInstallGo(unittest.TestCase):
 
         self.assertTrue(any("go1.27.3.linux-arm64.tar.gz" in command for command in commands))
 
+    def test_upstream_feed_outage_keeps_existing_working_go_and_defers(self):
+        from lib.package_update_errors import deferred_updates
+
+        def fake_run(command: str, **kwargs):
+            if "mode=json" in command:
+                return subprocess.CompletedProcess(command, 6, stdout="", stderr="Could not resolve host: go.dev\n")
+            if command == "/usr/local/go/bin/go version":
+                return subprocess.CompletedProcess(command, 0, stdout="go version go1.25.0 linux/amd64\n", stderr="")
+            self.fail(f"Unexpected command: {command}")
+
+        config = _make_config(refresh_packages=True)
+        with patch("common.common_steps.missing_packages", return_value=[]), \
+             patch("common.common_steps.os.path.exists", return_value=True), \
+             patch("common.common_steps.run", side_effect=fake_run):
+            common_steps.install_go(config)
+        self.assertEqual(deferred_updates(config)[0].scope, "go")
+        self.assertEqual(deferred_updates(config)[0].failure.category, "upstream_network")
+
 
 if __name__ == "__main__":
     unittest.main()

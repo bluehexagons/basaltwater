@@ -1062,6 +1062,53 @@ class T3InstallTests(unittest.TestCase):
         query = next(call for call in self.system_run.call_args_list if "-Qua" in call.args[0])
         self.assertEqual(query.kwargs["env"]["LC_ALL"], "C")
 
+    def test_existing_desktop_defers_upstream_aur_query_outage(self):
+        from lib.package_update_errors import deferred_updates
+
+        self.prefix.mkdir(parents=True, exist_ok=True)
+        (self.prefix / "desktop-mode").write_text(t3._MARKER + "\n")
+        config = self.desktop_config()
+        original = self.system_command
+
+        def network_fail(argv, **kwargs):
+            if argv[:3] == ["/usr/bin/shelly", "list-updates", "aur"]:
+                return subprocess.CompletedProcess(
+                    argv, 1, "", "Could not resolve host: aur.archlinux.org\n",
+                )
+            return original(argv, **kwargs)
+
+        self.system_run.side_effect = network_fail
+        self.stage_desktop(config)
+        self.assertEqual(deferred_updates(config)[0].scope, "t3code_desktop")
+        self.assertEqual(deferred_updates(config)[0].failure.category, "upstream_network")
+        self.assertTrue((self.prefix / "pending-completion.json").is_file())
+
+    def test_existing_web_runtime_defers_upstream_npm_registry_outage(self):
+        from lib.package_update_errors import deferred_updates
+        from lib.remote_utils import CommandExecutionError
+
+        target, content = self.legacy()
+        config = self.config
+        original = self.user_command
+
+        def npm_outage(argv, home, **kwargs):
+            if argv[:2] == ["npm", "install"]:
+                raise CommandExecutionError(
+                    "npm install", 1, "npm error code EAI_AGAIN\n",
+                    result=subprocess.CompletedProcess(argv, 1, "", "npm error code EAI_AGAIN\n"),
+                )
+            return original(argv, home, **kwargs)
+
+        self.user_run.side_effect = npm_outage
+        self.stage_install(config)
+        self.assertEqual(deferred_updates(config)[0].scope, "t3code_web")
+        self.assertEqual(self.binary.resolve(), target)
+        self.assertEqual(self.unit.read_text(), content)
+        self.assertFalse((self.prefix / "pending-completion.json").exists())
+        with patch.object(desktop, "queue_refresh") as queue:
+            t3.finalize_setup(config)
+        queue.assert_not_called()
+
     def test_t3_dry_runs_do_not_probe_install_or_change_files(self):
         for install, config in ((t3.install, self.config), (t3.install_desktop, self.desktop_config())):
             config.dry_run = True

@@ -54,7 +54,7 @@ def _configuration(config: SetupConfig, event_type: str = "setup") -> tuple[int,
 
 def record_notification_result(
     config: SetupConfig, *, success: bool, delivered: bool, failures: set[WebhookFailure] | None = None,
-    event_type: str = "setup",
+    event_type: str = "setup", has_warnings: bool = False,
 ) -> None:
     """Save aggregate delivery evidence without changing successful setup state."""
     if config.dry_run or is_dry_run() or not config.notify_specs:
@@ -66,7 +66,12 @@ def record_notification_result(
         raise ValueError("Notification outcomes must be boolean")
     count, digest = _configuration(config, event_type)
     level = normalize_notification_level(config.notification_level)
-    suppressed = not count or level == "off" or (success and level in {"warning", "error"})
+    suppressed = (
+        not count
+        or level == "off"
+        or (success and not has_warnings and level in {"warning", "error"})
+        or (success and has_warnings and level == "error")
+    )
     delivery = "failed" if not delivered else "suppressed" if suppressed else "delivered"
     failure_categories = (
         sorted(WebhookFailure(reason) for reason in (failures or {WebhookFailure.UNKNOWN}))

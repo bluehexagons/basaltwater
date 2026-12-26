@@ -327,12 +327,131 @@ class CachyOSSetupTests(unittest.TestCase):
             steps.upgrade_cachyos_packages(self.config())
         self.assertEqual(run.call_args_list[0].args[0], ["sudo", "pacman", "-Syu", "--noconfirm"])
         self.assertTrue(run.call_args_list[0].kwargs["interactive"])
+        self.assertTrue(run.call_args_list[0].kwargs["tee_output"])
 
-    def test_failed_upgrade_stops_before_checking_python(self):
-        with patch.object(steps, "run", return_value=subprocess.CompletedProcess([], 1)) as run, \
-                self.assertRaisesRegex(RuntimeError, "system upgrade failed"):
-            steps.upgrade_cachyos_packages(self.config())
+    def test_failed_upgrade_skips_python_check_and_defers_recoverable_errors(self):
+        from lib.package_update_errors import deferred_updates
+
+        config = self.config()
+        mirror_error = (
+            'error: cachyos-extra-v3: signature from "CachyOS <admin@cachyos.org>" is invalid\n'
+            "error: failed to synchronize all databases (unexpected error)\n"
+        )
+        with patch.object(steps, "run", return_value=subprocess.CompletedProcess([], 1, "", mirror_error)) as run, \
+                patch("sys.stdout", new_callable=io.StringIO) as output:
+            steps.upgrade_cachyos_packages(config)
         self.assertEqual(run.call_count, 1)
+        deferred = deferred_updates(config)
+        self.assertEqual(len(deferred), 1)
+        self.assertEqual(deferred[0].scope, "system_packages")
+        self.assertEqual(deferred[0].failure.category, "mirror_signature")
+        self.assertEqual(deferred[0].failure.affected, ("cachyos-extra-v3",))
+        self.assertIn("cachyos-extra-v3", output.getvalue())
+        self.assertIn("Continuing setup with existing system packages", output.getvalue())
+
+    def test_local_fatal_upgrade_failure_stops_before_checking_python(self):
+        for stderr, expected in (
+            ("sudo: 3 incorrect password attempts\n", "elevate privileges"),
+            ("error: Partition / too full: 500000 blocks needed\n", "disk space"),
+            ("error: failed to initialize alpm library\n", "local package database"),
+        ):
+            with self.subTest(expected=expected), \
+                    patch.object(steps, "run", return_value=subprocess.CompletedProcess([], 1, "", stderr)) as run, \
+                    self.assertRaisesRegex(RuntimeError, expected):
+                steps.upgrade_cachyos_packages(self.config())
+            self.assertEqual(run.call_count, 1)
+
+    def test_refresh_continues_when_pacman_sync_fails_and_required_packages_installed(self):
+        config = self.config()
+        sync_stderr = (
+            'error: cachyos-extra-v3: signature from "CachyOS <admin@cachyos.org>" is invalid\n'
+            "error: failed to synchronize all databases (unexpected error)\n"
+        )
+        installed_stdout = "\n".join([
+            "ca-certificates", "curl", "git", "ripgrep", "base-devel", "pacman-contrib",
+            "vim", "shellcheck", "github-cli",
+        ]) + "\n"
+        ran_later = []
+
+        def fake_run(argv, **kwargs):
+            if argv[:3] == ["sudo", "pacman", "-Syu"]:
+                return subprocess.CompletedProcess(argv, 1, "", sync_stderr)
+            if argv == ["pacman", "-Qq"]:
+                return subprocess.CompletedProcess(argv, 0, installed_stdout, sync_stderr.splitlines()[0] + "\n")
+            self.fail(f"Unexpected pacman invocation: {argv}")
+
+        with patch("lib.cachyos.preflight_cachyos"), \
+                patch("common.cachyos_t3.setup_completion_lock", return_value=nullcontext()), \
+                patch("common.cachyos_t3.finalize_setup") as finalize, \
+                patch("common.cachyos_reboot.report_reboot_notice"), \
+                patch("lib.cachyos_refresh.save_successful_setup") as save, \
+                patch.object(remote_setup.SetupReport, "include_disk_usage"), \
+                patch.object(steps, "_home", return_value=Path("/home/human")), \
+                patch.object(steps.shutil, "which", side_effect=lambda name, **kw: "/usr/bin/" + name), \
+                patch.object(steps, "run", side_effect=fake_run), \
+                patch.object(remote_setup, "get_steps_for_system_type", return_value=[
+                    ("Updating CachyOS system packages (pacman -Syu)", steps.upgrade_cachyos_packages),
+                    ("Installing missing workstation packages", steps.install_cachyos_packages),
+                    ("Installing CachyOS workstation skills", lambda cfg: ran_later.append("skills")),
+                    ("Saving successful local setup", steps.save_cachyos_setup),
+                ]), \
+                patch("sys.stdout", new_callable=io.StringIO) as output:
+            self.assertEqual(remote_setup.run_cachyos_setup(config), 0)
+
+        self.assertEqual(ran_later, ["skills"])
+        save.assert_called_once_with(config)
+        finalize.assert_called_once_with(config)
+        transcript = output.getvalue()
+        self.assertIn("Step finished with deferred update(s)", transcript)
+        self.assertIn("Requested system packages already installed", transcript)
+        self.assertIn("CachyOS coding setup complete with deferred upstream updates!", transcript)
+        self.assertIn("Warnings (1):", transcript)
+        self.assertNotIn("Errors (", transcript)
+
+    def test_missing_package_after_deferred_upgrade_refuses_partial_upgrade(self):
+        config = self.config()
+        sync_stderr = 'error: cachyos-extra-v3: signature from "CachyOS <admin@cachyos.org>" is invalid\n'
+        with patch.object(steps, "run", side_effect=[
+            subprocess.CompletedProcess([], 1, "", sync_stderr),
+            subprocess.CompletedProcess([], 0, "git\n", sync_stderr),
+        ]) as run, \
+                patch.object(steps, "_home", return_value=Path("/home/human")), \
+                patch.object(steps.shutil, "which", return_value=None):
+            steps.upgrade_cachyos_packages(config)
+            with self.assertRaisesRegex(RuntimeError, "without risking a partial upgrade.*ca-certificates"):
+                steps.install_cachyos_packages(config)
+        self.assertEqual(run.call_count, 2)
+        self.assertFalse(any("-S" in call.args[0] and "-Syu" not in call.args[0] for call in run.call_args_list))
+
+    def test_upstream_agent_update_failure_continues_to_other_agents(self):
+        config = self.config("--claude")
+        updates = []
+
+        def fake_update(tools, *, home):
+            updates.append(tools[0])
+            if tools[0] == "codex":
+                return [{"status": "failed", "failure": "download_error", "before_version": "0.1.0", "after_version": "0.1.0", "rollback": True}]
+            return [{"status": "updated", "before_version": "1.0.0", "after_version": "1.0.1"}]
+
+        with patch.object(steps, "_home", return_value=Path("/home/human")), \
+                patch.object(steps.shutil, "which", side_effect=lambda name, **kw: f"/home/human/.local/bin/{name}"), \
+                patch.object(steps, "codex_update_supported", return_value=True), \
+                patch("lib.agent.cli.update_agent_tools", side_effect=fake_update), \
+                patch("sys.stdout", new_callable=io.StringIO) as output:
+            steps.install_cachyos_agents(config)
+
+        self.assertEqual(updates, ["codex", "claude"])
+        self.assertIn("Upstream update failed for codex (download_error)", output.getvalue())
+
+        with patch.object(steps, "_home", return_value=Path("/home/human")), \
+                patch.object(steps.shutil, "which", return_value="/home/human/.local/bin/codex"), \
+                patch.object(steps, "codex_update_supported", return_value=True), \
+                patch("lib.agent.cli.update_agent_tools", return_value=[{
+                    "status": "failed", "failure": "updater_exit", "before_version": "0.1.0",
+                    "after_version": "0.1.0", "rollback": False, "rollback_failure": "verification",
+                }]), \
+                self.assertRaisesRegex(RuntimeError, "codex update failed"):
+            steps.install_cachyos_agents(self.config())
 
     def test_python_minor_upgrade_requires_fresh_setup_process(self):
         upgraded_python = f"{sys.version_info.major}.{sys.version_info.minor + 1}\n"

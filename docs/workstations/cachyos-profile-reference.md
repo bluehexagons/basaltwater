@@ -6,10 +6,16 @@
 
 - Setup and refresh run `sudo pacman -Syu --noconfirm` using the enabled
   repositories before installing missing packages with `pacman -S --needed`.
-  Pacman honors configured package exclusions. Setup checks the installed
-  package inventory after installation and reports any requested package that
-  was skipped. AUR updates follow the selected tool's own workflow.
-  `--dry-run` includes the upgrade in the plan.
+  If `pacman -Syu` fails due to a recognized upstream mirror, signature,
+  network, dependency conflict, or pacman lock error, setup logs recovery
+  guidance, defers the system upgrade, and continues updating independent
+  components as long as all requested system packages are already installed.
+  If a requested system package is missing after a deferred upgrade, setup
+  stops rather than running an unsupported partial upgrade. Pacman honors
+  configured package exclusions. Setup checks the installed package inventory
+  after installation and reports any requested package that was skipped. AUR
+  updates follow the selected tool's own workflow. `--dry-run` includes the
+  upgrade in the plan.
 - Package upgrades, installation and pruning old pacman downloads may prompt
   for sudo.
   Agent CLIs, the T3 web runtime, user-cache cleanup, and repository checks are

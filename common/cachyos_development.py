@@ -143,7 +143,12 @@ def update_cachyos_nvm_npm(config: SetupConfig) -> None:
     from common.cachyos_steps import _home
     from lib.node_runtime_ownership import runtime_lock
     from lib.node_toolchain import upgrade_nvm_npm
-    from lib.remote_utils import is_dry_run
+    from lib.package_update_errors import (
+        classify_upstream_tool_failure,
+        format_deferred_update_warning,
+        record_deferred_update,
+    )
+    from lib.remote_utils import CommandExecutionError, CommandTimeoutError, is_dry_run, run
 
     if config.dry_run or is_dry_run() or not config.update_nvm_npm:
         return
@@ -151,7 +156,43 @@ def update_cachyos_nvm_npm(config: SetupConfig) -> None:
     root = nvm_script(home).parent
     with runtime_lock(root):
         runtime = nvm_npm_runtime(home, config.update_nvm_npm)
-        version, updated = upgrade_nvm_npm(runtime, system_npm="/usr/bin/npm")
+        try:
+            version, updated = upgrade_nvm_npm(runtime, system_npm="/usr/bin/npm")
+        except (CommandExecutionError, CommandTimeoutError) as exc:
+            timed_out = isinstance(exc, CommandTimeoutError)
+            output = exc.stderr or ""
+            if isinstance(exc, CommandExecutionError) and exc.result is not None:
+                output = "\n".join(part for part in (exc.result.stderr, exc.result.stdout) if part) or output
+            failure = classify_upstream_tool_failure(
+                "tool",
+                f"NVM Node {config.update_nvm_npm} npm",
+                output,
+                None if timed_out else exc.returncode,
+                timed_out=timed_out,
+            )
+            if failure is not None:
+                # Confirm the existing NVM npm still works before deferring.
+                probe = run(
+                    [str(runtime / "bin/node"), str(runtime / "bin/npm"), "--version"],
+                    check=False,
+                    capture_output=True,
+                    timeout=15,
+                )
+                if probe.returncode == 0 and (probe.stdout or "").strip():
+                    record_deferred_update(
+                        config,
+                        scope="nvm_npm",
+                        step=f"Updating npm for NVM Node {config.update_nvm_npm}",
+                        failure=failure,
+                    )
+                    warning, guidance = format_deferred_update_warning(
+                        failure,
+                        continuing_detail="Continuing setup with existing NVM npm.",
+                    )
+                    print(warning, flush=True)
+                    print(guidance, flush=True)
+                    return
+            raise
     action = "updated to" if updated else "already at"
     print(f"  NVM Node {config.update_nvm_npm}: npm {action} {version}")
 

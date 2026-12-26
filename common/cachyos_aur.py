@@ -10,6 +10,11 @@ import shlex
 import shutil
 
 from common.cachyos_steps import _directory, _tool_path, installed_package_names
+from lib.package_update_errors import (
+    PackageUpdateFailure,
+    classify_upstream_tool_failure,
+    strip_pacman_sync_db_stderr,
+)
 from lib.remote_utils import CommandExecutionError, CommandTimeoutError, run
 from lib.validation import validate_arch_package_name, validate_filesystem_path
 
@@ -18,6 +23,14 @@ _PACKAGE_VERSION = r"[0-9A-Za-z.+_:~-]+"
 _PARU_UPDATE = re.compile(
     rf"(\S+)\s+{_PACKAGE_VERSION}\s+->\s+{_PACKAGE_VERSION}( \[ignored\])?"
 )
+
+
+class AurUpdateQueryError(RuntimeError):
+    """Raised when an AUR helper cannot determine whether updates exist."""
+
+    def __init__(self, message: str, *, failure: PackageUpdateFailure | None = None) -> None:
+        super().__init__(message)
+        self.failure = failure
 
 
 def package_version(package: str) -> str | None:
@@ -29,7 +42,8 @@ def package_version(package: str) -> str | None:
     if result.returncode == 1 and not result.stdout and package not in installed_package_names():
         return None
     parts = (result.stdout or "").split()
-    if (result.returncode or result.stderr or len(parts) != 2 or parts[0] != package
+    unexpected_stderr = strip_pacman_sync_db_stderr(result.stderr or "")
+    if (result.returncode or unexpected_stderr or len(parts) != 2 or parts[0] != package
             or not re.fullmatch(_PACKAGE_VERSION, parts[1])):
         raise RuntimeError(f"Cannot determine {package} package state; inspect pacman before retrying")
     return parts[1]
@@ -81,14 +95,18 @@ def update_command(home: Path, package: str) -> list[str] | None:
         query = [helper, "-Qua", "--color", "never", "--", package]
     else:
         query = [helper, "-Qua", "--quiet", "--color", "never", "--", package]
+    failure: PackageUpdateFailure | None = None
     try:
         result = run(query, capture_output=True, check=False, timeout=120,
                      env={**os.environ, "LC_ALL": "C"} if name == "paru" else None)
         output = (result.stdout or "").strip()
+        unexpected_stderr = strip_pacman_sync_db_stderr(result.stderr or "")
         # Pacman-compatible query commands return 1 for an empty result.
-        if name != "shelly" and result.returncode == 1 and not output and not result.stderr:
+        if name != "shelly" and result.returncode == 1 and not output and not unexpected_stderr:
             return None
         if result.returncode:
+            combined = "\n".join(part for part in (result.stderr, result.stdout) if part)
+            failure = classify_upstream_tool_failure("aur", package, combined, result.returncode)
             raise ValueError(f"helper exited with status {result.returncode}")
         if name == "shelly":
             records = json.loads(output)
@@ -102,10 +120,20 @@ def update_command(home: Path, package: str) -> list[str] | None:
             packages = [] if match[2] else [package]
         else:
             packages = [validate_arch_package_name(line) for line in output.splitlines()]
-    except (CommandExecutionError, CommandTimeoutError, ValueError, KeyError, TypeError) as exc:
-        raise RuntimeError(
+    except CommandTimeoutError as exc:
+        failure = classify_upstream_tool_failure("aur", package, exc.stderr or "", timed_out=True)
+        raise AurUpdateQueryError(
             f"Cannot check AUR updates for {package}; retry as your desktop user: "
-            f"{shlex.join(query)}. Resolve the helper error before rerunning setup."
+            f"{shlex.join(query)}. Resolve the helper error before rerunning setup.",
+            failure=failure,
+        ) from exc
+    except (CommandExecutionError, ValueError, KeyError, TypeError) as exc:
+        if isinstance(exc, CommandExecutionError) and failure is None:
+            failure = classify_upstream_tool_failure("aur", package, exc.stderr or "", exc.returncode)
+        raise AurUpdateQueryError(
+            f"Cannot check AUR updates for {package}; retry as your desktop user: "
+            f"{shlex.join(query)}. Resolve the helper error before rerunning setup.",
+            failure=failure,
         ) from exc
     if package not in packages:
         return None

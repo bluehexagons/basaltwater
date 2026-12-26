@@ -924,6 +924,67 @@ def _update_selected_agent_tools(config: SetupConfig, selected: list[str]) -> No
         if stream and str(stream).strip()
     ]
     if result.returncode != 0:
+        stdout_text = str(result.stdout or "")
+        tools_ready = "✓ post-update readiness (selected tools): healthy" in stdout_text
+        failed_tools: list[str] = []
+        all_recoverable = True
+        for line in stdout_text.splitlines():
+            stripped = line.strip()
+            if not stripped.startswith("✗ "):
+                continue
+            body = stripped[2:]
+            tool_name, separator, reason = body.partition(":")
+            if not separator or tool_name.strip() not in selected:
+                continue
+            reason_text = reason.strip()
+            recoverable_line = (
+                "rollback verification failed" not in reason_text
+                and (
+                    reason_text.startswith(("download_error", "updater_exit"))
+                    or "; rollback restored" in reason_text
+                )
+            )
+            if not recoverable_line:
+                all_recoverable = False
+                break
+            failed_tools.append(tool_name.strip())
+        if tools_ready and failed_tools and all_recoverable:
+            from lib.package_update_errors import (
+                PackageUpdateFailure,
+                format_deferred_update_warning,
+                record_deferred_update,
+            )
+
+            failure = PackageUpdateFailure(
+                manager="agent",
+                category="upstream_update",
+                upstream=True,
+                recoverable=True,
+                summary=f"Managed agent update deferred for {', '.join(failed_tools)}; existing tools remain healthy",
+                guidance="Inspect the private agent update record and retry `basaltw agent update --tools-only-readiness` later.",
+                affected=tuple(failed_tools),
+            )
+            record_deferred_update(
+                config,
+                scope="managed_agents",
+                step="Updating managed agent tools",
+                failure=failure,
+            )
+            warning, guidance = format_deferred_update_warning(
+                failure,
+                continuing_detail="Continuing setup; other managed agents and setup steps still ran.",
+            )
+            print(warning, flush=True)
+            print(guidance, flush=True)
+            if any(
+                "Warning: broader post-update readiness is unhealthy" in item
+                for item in output
+            ):
+                print(
+                    "  ⚠ Broader host/T3 readiness reported unhealthy. "
+                    "Run `basaltw agent doctor --capability host --capability t3code` to inspect it."
+                )
+            return
         detail = "\n".join(output) or "update failed"
         if len(detail) > 2000:
             head_length = 1000

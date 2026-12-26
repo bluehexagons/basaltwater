@@ -14,8 +14,20 @@ from lib.machine_state import detect_machine_type
 from lib.maintenance_defaults import (
     APT_DPKG_OPTIONS, APT_LOCK_OPTIONS, APT_UPDATE_OPTIONS, APT_UPGRADE_SAFETY_OPTIONS,
 )
-from lib.remote_utils import is_dry_run, run
+from lib.package_update_errors import (
+    PackageUpdateFailure,
+    classify_apt_failure,
+    format_deferred_update_warning,
+    record_deferred_update,
+)
+from lib.remote_utils import CommandTimeoutError, is_dry_run, missing_packages, run
 from lib.validators import validate_username
+
+
+_WSL_BASE_PACKAGES = (
+    "ca-certificates", "curl", "git", "git-lfs", "python3", "python3-venv",
+    "build-essential", "unzip", "ripgrep", "sudo",
+)
 
 
 WSL_SKILL_NAMES = (
@@ -64,16 +76,77 @@ def preflight_wsl(config: SetupConfig) -> None:
 
 
 def install_wsl_base(config: SetupConfig) -> None:
-    del config
     if is_dry_run():
         return
+    step_name = "Updating Ubuntu packages, installing build prerequisites, and pruning obsolete APT downloads"
     env = {**os.environ, "DEBIAN_FRONTEND": "noninteractive"}
     install_options = ["-y", "-qq", *APT_LOCK_OPTIONS, *APT_DPKG_OPTIONS, *APT_UPGRADE_SAFETY_OPTIONS]
-    run(["apt-get", "update", "-qq", *APT_UPDATE_OPTIONS], env=env)
-    run(["apt-get", "upgrade", "--with-new-pkgs", *install_options], env=env)
-    run(["apt-get", "install", *install_options, "ca-certificates", "curl", "git",
-         "git-lfs", "python3", "python3-venv", "build-essential", "unzip", "ripgrep",
-         "sudo"], env=env)
+
+    def _defer_or_fail(failure: PackageUpdateFailure) -> None:
+        missing = missing_packages(_WSL_BASE_PACKAGES)
+        if failure.recoverable and not missing:
+            record_deferred_update(config, scope="system_packages", step=step_name, failure=failure)
+            warning, guidance = format_deferred_update_warning(
+                failure,
+                continuing_detail="Required Ubuntu WSL base packages are already installed; continuing setup.",
+            )
+            print(warning, flush=True)
+            print(guidance, flush=True)
+            return
+        if missing:
+            raise RuntimeError(
+                f"{failure.summary}. Required WSL packages are missing ({', '.join(missing)}). {failure.guidance}"
+            )
+        raise RuntimeError(f"{failure.summary}. {failure.guidance}")
+
+    try:
+        update_result = run(["apt-get", "update", "-qq", *APT_UPDATE_OPTIONS], env=env, check=False, tee_output=True)
+    except CommandTimeoutError:
+        _defer_or_fail(PackageUpdateFailure(
+            manager="apt",
+            category="mirror_network",
+            upstream=True,
+            recoverable=True,
+            summary="Ubuntu APT package list update timed out waiting for mirrors or network",
+            guidance="Check DNS, network connectivity, and configured Ubuntu mirrors, then rerun apt-get update && apt-get upgrade.",
+        ))
+        return
+    update_rc = getattr(update_result, "returncode", 0)
+    if isinstance(update_rc, int) and update_rc != 0:
+        combined = "\n".join(
+            part for part in (getattr(update_result, "stderr", "") or "", getattr(update_result, "stdout", "") or "")
+            if part
+        )
+        _defer_or_fail(classify_apt_failure(combined, update_rc))
+        return
+
+    try:
+        upgrade_result = run(
+            ["apt-get", "upgrade", "--with-new-pkgs", *install_options],
+            env=env,
+            check=False,
+            tee_output=True,
+        )
+    except CommandTimeoutError:
+        _defer_or_fail(PackageUpdateFailure(
+            manager="apt",
+            category="mirror_network",
+            upstream=True,
+            recoverable=True,
+            summary="Ubuntu APT package upgrade timed out waiting for mirrors or network",
+            guidance="Check DNS, network connectivity, and configured Ubuntu mirrors, then rerun apt-get upgrade.",
+        ))
+        return
+    upgrade_rc = getattr(upgrade_result, "returncode", 0)
+    if isinstance(upgrade_rc, int) and upgrade_rc != 0:
+        combined = "\n".join(
+            part for part in (getattr(upgrade_result, "stderr", "") or "", getattr(upgrade_result, "stdout", "") or "")
+            if part
+        )
+        _defer_or_fail(classify_apt_failure(combined, upgrade_rc))
+        return
+
+    run(["apt-get", "install", *install_options, *_WSL_BASE_PACKAGES], env=env)
     run(["apt-get", "autoclean", "-qq", *APT_LOCK_OPTIONS], env=env)
 
 

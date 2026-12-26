@@ -600,6 +600,43 @@ class TestOfficialAgentInstallers(unittest.TestCase):
             "broader host/T3 readiness reported unhealthy", output.getvalue()
         )
 
+    def test_setup_agent_update_defers_upstream_failure_when_selected_tools_remain_healthy(self):
+        from lib.package_update_errors import deferred_updates
+
+        config = SetupConfig(
+            host="host",
+            username="agent",
+            system_type="server_dev",
+            agent_tools=["codex", "claude"],
+        )
+        partial_failure = type(
+            "Completed",
+            (),
+            {
+                "returncode": 1,
+                "stdout": (
+                    "Agent update result\n"
+                    "  ✗ codex: download_error at /home/agent/.local/bin/codex\n"
+                    "  ✓ claude: updated (1.0.0 → 1.0.1) at /home/agent/.local/bin/claude\n"
+                    "  ✓ post-update readiness (selected tools): healthy\n"
+                ),
+                "stderr": "",
+            },
+        )()
+        output = io.StringIO()
+        with (
+            patch("common.agent_steps.get_user_home", return_value="/home/agent"),
+            patch("common.agent_steps._tool_path", return_value="/home/agent/.local/bin/codex"),
+            patch("common.agent_steps._run_as_login_user", return_value=partial_failure),
+            redirect_stdout(output),
+        ):
+            update_managed_agent_tools(config)
+
+        deferred = deferred_updates(config)
+        self.assertEqual(len(deferred), 1)
+        self.assertEqual(deferred[0].failure.affected, ("codex",))
+        self.assertIn("Managed agent update deferred for codex", output.getvalue())
+
     def test_setup_skips_redundant_update_for_newly_installed_tool(self):
         config = SetupConfig(
             host="host",

@@ -84,8 +84,12 @@ def preflight_proxmox(config: SetupConfig) -> None:
         check=False, capture_output=True,
     )
     if refreshed.returncode != 0:
+        from lib.package_update_errors import classify_apt_failure
+
+        combined = "\n".join(part for part in (refreshed.stderr, refreshed.stdout) if part)
+        failure = classify_apt_failure(combined, refreshed.returncode)
         raise RuntimeError(
-            "Proxmox repository refresh failed; check signatures, network access, "
+            f"Proxmox repository refresh failed ({failure.summary}); check signatures, network access, "
             "and subscription validity for enabled enterprise repositories: "
             + command_error(refreshed, "unknown APT error")
         )
@@ -120,8 +124,12 @@ def upgrade_proxmox_packages(config: SetupConfig) -> None:
         check=False, capture_output=True, timeout=4 * 60 * 60,
     )
     if result.returncode != 0:
+        from lib.package_update_errors import classify_apt_failure
+
+        combined = "\n".join(part for part in (result.stderr, result.stdout) if part)
+        failure = classify_apt_failure(combined, result.returncode)
         detail = command_error(result, "unknown APT error")
-        raise RuntimeError("Proxmox package upgrade failed: " + detail[-2000:])
+        raise RuntimeError(f"Proxmox package upgrade failed ({failure.summary}): " + detail[-2000:])
     check_proxmox_installation()
     check_proxmox_upgrade_candidate(require_current=True)
     report = check_proxmox_update_safety(allow_inactive_storage=True, allow_drained_ha=True)

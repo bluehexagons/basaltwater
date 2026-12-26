@@ -25,7 +25,16 @@ from lib.config import SetupConfig
 from lib.software_requests import AV_TOOL_PACKAGES, GL_TOOL_PACKAGES, JUPYTERLAB_PACKAGES
 from lib.maintenance_defaults import APT_LOCK_OPTIONS, APT_UPDATE_OPTIONS, APT_UPGRADE_SAFETY_OPTIONS
 from lib.machine_state import can_manage_time_sync, can_modify_kernel
+from lib.package_update_errors import (
+    PackageUpdateFailure,
+    classify_apt_failure,
+    classify_upstream_tool_failure,
+    format_deferred_update_warning,
+    record_deferred_update,
+)
 from lib.remote_utils import (
+    CommandExecutionError,
+    CommandTimeoutError,
     DEFAULT_COMMAND_TIMEOUT_SECONDS,
     USER_SHELL_ENV_OPTIONS,
     file_contains,
@@ -209,25 +218,102 @@ def set_user_password(username: str, password: str) -> bool:
 
 def update_and_upgrade_packages(config: SetupConfig) -> None:
     check_debian_package_sources(config)
-    if not config.refresh_packages and os.path.exists(PACKAGE_UPDATE_MARKER):
+    already_reconciled = os.path.exists(PACKAGE_UPDATE_MARKER)
+    if not config.refresh_packages and already_reconciled:
         print(
             "  ✓ System packages already reconciled; skipping APT update/upgrade "
             "(use --refresh-packages to force it)"
         )
         return
 
+    step_name = "Updating and upgrading packages"
     print("  Updating package lists (APT may wait for another package operation)...")
     os.environ["DEBIAN_FRONTEND"] = "noninteractive"
-    update_result = run(
-        f"{_APT_GET} {shlex.join(APT_UPDATE_OPTIONS)} -o Dpkg::Use-Pty=0 update -q",
-        check=False,
-    )
-    if update_result.returncode != 0:
-        details = getattr(update_result, "stderr", "") or "check network connectivity and APT sources"
-        raise RuntimeError(f"APT package list update failed: {str(details).strip()[:300]}")
+    try:
+        update_result = run(
+            f"{_APT_GET} {shlex.join(APT_UPDATE_OPTIONS)} -o Dpkg::Use-Pty=0 update -q",
+            check=False,
+            tee_output=True,
+        )
+    except CommandTimeoutError as exc:
+        failure = PackageUpdateFailure(
+            manager="apt",
+            category="mirror_network",
+            upstream=True,
+            recoverable=True,
+            summary="APT package list update timed out waiting for mirrors or network",
+            guidance="Check DNS, network connectivity, and configured APT mirrors, then rerun apt-get update && apt-get upgrade.",
+        )
+        if already_reconciled:
+            record_deferred_update(config, scope="system_packages", step=step_name, failure=failure)
+            warning, guidance = format_deferred_update_warning(
+                failure,
+                continuing_detail="Continuing setup with existing system packages; other updates will still run.",
+            )
+            print(warning, flush=True)
+            print(guidance, flush=True)
+            return
+        raise RuntimeError(f"APT package list update failed: {failure.summary}") from exc
+    update_rc = getattr(update_result, "returncode", 0)
+    if isinstance(update_rc, int) and update_rc != 0:
+        stderr_text = getattr(update_result, "stderr", "") or ""
+        stdout_text = getattr(update_result, "stdout", "") or ""
+        combined = "\n".join(part for part in (str(stderr_text), str(stdout_text)) if part)
+        failure = classify_apt_failure(combined, update_rc)
+        if already_reconciled and failure.recoverable:
+            record_deferred_update(config, scope="system_packages", step=step_name, failure=failure)
+            warning, guidance = format_deferred_update_warning(
+                failure,
+                continuing_detail="Continuing setup with existing system packages; other updates will still run.",
+            )
+            print(warning, flush=True)
+            print(guidance, flush=True)
+            return
+        details = str(stderr_text).strip() or "check network connectivity and APT sources"
+        raise RuntimeError(f"APT package list update failed ({failure.summary}): {details[:300]}")
     print("  Upgrading packages...")
-    run(f"{_APT_GET} upgrade -y -q --with-new-pkgs {shlex.join(APT_UPGRADE_SAFETY_OPTIONS)} "
-        f"{_APT_DPKG_NONINTERACTIVE_OPTIONS}")
+    try:
+        upgrade_result = run(
+            f"{_APT_GET} upgrade -y -q --with-new-pkgs {shlex.join(APT_UPGRADE_SAFETY_OPTIONS)} "
+            f"{_APT_DPKG_NONINTERACTIVE_OPTIONS}",
+            check=False,
+            tee_output=True,
+        )
+    except CommandTimeoutError as exc:
+        failure = PackageUpdateFailure(
+            manager="apt",
+            category="mirror_network",
+            upstream=True,
+            recoverable=True,
+            summary="APT package upgrade timed out waiting for mirrors or network",
+            guidance="Check DNS, network connectivity, and configured APT mirrors, then rerun apt-get upgrade.",
+        )
+        if already_reconciled:
+            record_deferred_update(config, scope="system_packages", step=step_name, failure=failure)
+            warning, guidance = format_deferred_update_warning(
+                failure,
+                continuing_detail="Continuing setup with existing system packages; other updates will still run.",
+            )
+            print(warning, flush=True)
+            print(guidance, flush=True)
+            return
+        raise RuntimeError(f"{failure.summary}. {failure.guidance}") from exc
+    upgrade_rc = getattr(upgrade_result, "returncode", 0)
+    if isinstance(upgrade_rc, int) and upgrade_rc != 0:
+        stderr_text = getattr(upgrade_result, "stderr", "") or ""
+        stdout_text = getattr(upgrade_result, "stdout", "") or ""
+        combined = "\n".join(part for part in (str(stderr_text), str(stdout_text)) if part)
+        failure = classify_apt_failure(combined, upgrade_rc)
+        if already_reconciled and failure.recoverable:
+            record_deferred_update(config, scope="system_packages", step=step_name, failure=failure)
+            warning, guidance = format_deferred_update_warning(
+                failure,
+                continuing_detail="Continuing setup with existing system packages; other updates will still run.",
+            )
+            print(warning, flush=True)
+            print(guidance, flush=True)
+            return
+        raise RuntimeError(f"{failure.summary}. {failure.guidance}")
     run(f"{_APT_GET} autoremove -y -qq {_APT_DPKG_NONINTERACTIVE_OPTIONS}")
 
     try:
@@ -1059,12 +1145,71 @@ def install_go(config: SetupConfig) -> None:
     go_arch = _go_release_arch()
     if go_arch is None:
         raise RuntimeError(f"Unsupported Go architecture: {platform.machine()}")
-    result = run(
-        "curl -fsSL 'https://go.dev/dl/?mode=json'",
-        check=False,
-        capture_output=True,
-    )
+
+    def _existing_go_version() -> Optional[str]:
+        if not os.path.exists(go_binary):
+            return None
+        installed_result = run(f"{shlex.quote(go_binary)} version", check=False, capture_output=True)
+        if installed_result.returncode != 0:
+            return None
+        version_parts = (installed_result.stdout or "").strip().split()
+        candidate = version_parts[2] if len(version_parts) >= 3 else ""
+        if not re.fullmatch(r"go[0-9]+\.[0-9]+(?:\.[0-9]+)?", candidate):
+            return None
+        if requested_version and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", requested_version):
+            installed_nums = tuple(int(part) for part in candidate[2:].split("."))
+            if len(installed_nums) == 2:
+                installed_nums = (*installed_nums, 0)
+            requested_nums = tuple(int(part) for part in requested_version.split("."))
+            if installed_nums < requested_nums:
+                return None
+        return candidate
+
+    try:
+        result = run(
+            "curl -fsSL 'https://go.dev/dl/?mode=json'",
+            check=False,
+            capture_output=True,
+        )
+    except CommandTimeoutError:
+        existing_go = _existing_go_version()
+        if existing_go is not None:
+            failure = PackageUpdateFailure(
+                manager="tool",
+                category="upstream_network",
+                upstream=True,
+                recoverable=True,
+                summary="Upstream Go release check timed out",
+                guidance=f"Existing Go installation ({existing_go}) was kept. Rerun setup once go.dev is reachable.",
+            )
+            record_deferred_update(config, scope="go", step="Installing Go (latest version)", failure=failure)
+            warning, guidance = format_deferred_update_warning(
+                failure,
+                continuing_detail=f"Continuing setup with existing Go ({existing_go}).",
+            )
+            print(warning, flush=True)
+            print(guidance, flush=True)
+            return
+        raise
     if result.returncode != 0 or not result.stdout.strip():
+        existing_go = _existing_go_version()
+        if existing_go is not None:
+            failure = PackageUpdateFailure(
+                manager="tool",
+                category="upstream_network",
+                upstream=True,
+                recoverable=True,
+                summary="Failed to reach the official Go release feed",
+                guidance=f"Existing Go installation ({existing_go}) was kept. Rerun setup once go.dev is reachable.",
+            )
+            record_deferred_update(config, scope="go", step="Installing Go (latest version)", failure=failure)
+            warning, guidance = format_deferred_update_warning(
+                failure,
+                continuing_detail=f"Continuing setup with existing Go ({existing_go}).",
+            )
+            print(warning, flush=True)
+            print(guidance, flush=True)
+            return
         raise RuntimeError("Failed to retrieve the official Go release feed")
     try:
         payload = json.loads(result.stdout)
@@ -1076,6 +1221,7 @@ def install_go(config: SetupConfig) -> None:
         requested_version,
     )
 
+    installed_existing_go: Optional[str] = None
     if os.path.exists(go_binary):
         installed_result = run(f"{shlex.quote(go_binary)} version", check=False, capture_output=True)
         if installed_result.returncode == 0:
@@ -1084,6 +1230,8 @@ def install_go(config: SetupConfig) -> None:
             if installed_version == go_version:
                 print(f"  ✓ Go already up to date ({go_version})")
                 return
+            if re.fullmatch(r"go[0-9]+\.[0-9]+(?:\.[0-9]+)?", installed_version):
+                installed_existing_go = installed_version
             print(f"  Updating Go from {installed_version} to {go_version}...")
         else:
             print("  ⚠ Existing Go binary could not report a version; reinstalling")
@@ -1091,10 +1239,38 @@ def install_go(config: SetupConfig) -> None:
     download_url = f"https://go.dev/dl/{go_archive}"
     with tempfile.TemporaryDirectory(prefix="basaltwater-go-release-") as temporary_dir:
         archive_path = os.path.join(temporary_dir, go_archive)
-        run(
-            f"wget -q --https-only {shlex.quote(download_url)} "
-            f"-O {shlex.quote(archive_path)}"
-        )
+        try:
+            run(
+                f"wget -q --https-only {shlex.quote(download_url)} "
+                f"-O {shlex.quote(archive_path)}"
+            )
+        except (CommandExecutionError, CommandTimeoutError) as exc:
+            if installed_existing_go is not None:
+                timed_out = isinstance(exc, CommandTimeoutError)
+                output = exc.stderr or ""
+                failure = classify_upstream_tool_failure(
+                    "tool",
+                    "Go",
+                    output,
+                    None if timed_out else exc.returncode,
+                    timed_out=timed_out,
+                ) or PackageUpdateFailure(
+                    manager="tool",
+                    category="upstream_network",
+                    upstream=True,
+                    recoverable=True,
+                    summary=f"Upstream Go archive download failed ({go_version})",
+                    guidance=f"Existing Go installation ({installed_existing_go}) was kept. Rerun setup once go.dev is reachable.",
+                )
+                record_deferred_update(config, scope="go", step="Installing Go (latest version)", failure=failure)
+                warning, guidance = format_deferred_update_warning(
+                    failure,
+                    continuing_detail=f"Continuing setup with existing Go ({installed_existing_go}).",
+                )
+                print(warning, flush=True)
+                print(guidance, flush=True)
+                return
+            raise
         checksum_result = run(
             f"sha256sum {shlex.quote(archive_path)}",
             check=False,
@@ -1147,6 +1323,7 @@ def install_node_for_user(
     user_home: str,
     *,
     refresh: bool = False,
+    config: Optional[SetupConfig] = None,
 ) -> None:
     """Install nvm-managed Node.js for a specific login/build user."""
     if is_dry_run():
@@ -1212,28 +1389,65 @@ def install_node_for_user(
             print("  ✓ Node.js LTS + NPM + PNPM baseline repaired for user")
             return
         print("  Refreshing Node.js LTS, npm, and pnpm")
-        target = resolve_node_release("lts/*")
-        if missing_packages(("libstdc++6", "libatomic1")):
-            run(f"{_APT_GET} install -y -qq libstdc++6 libatomic1", env=apt_env)
-        nvm_target_env = f"{nvm_env} && nvm use {shlex.quote(target)}"
-        _run_as_login_user(
-            username,
-            user_home,
-            f'{nvm_env} && {install_binary} {target} && nvm use {target} && '
-            f'[ "$(node --version)" = {shlex.quote(target)} ] && nvm alias default {target}',
-        )
-        npm_freshness = shlex.join(npm_freshness_args())
-        npm_freshness_suffix = f" {npm_freshness}" if npm_freshness else ""
-        _run_as_login_user(
-            username,
-            user_home,
-            f"{nvm_target_env} && npm install -g npm@latest{npm_freshness_suffix}",
-        )
-        _run_as_login_user(
-            username,
-            user_home,
-            f"{nvm_target_env} && {_PNPM_INSTALL_COMMAND}{npm_freshness_suffix}",
-        )
+        existing_usable = _node_baseline_is_usable(username, user_home, nvm_env)
+        try:
+            target = resolve_node_release("lts/*")
+            if missing_packages(("libstdc++6", "libatomic1")):
+                run(f"{_APT_GET} install -y -qq libstdc++6 libatomic1", env=apt_env)
+            nvm_target_env = f"{nvm_env} && nvm use {shlex.quote(target)}"
+            _run_as_login_user(
+                username,
+                user_home,
+                f'{nvm_env} && {install_binary} {target} && nvm use {target} && '
+                f'[ "$(node --version)" = {shlex.quote(target)} ] && nvm alias default {target}',
+            )
+            npm_freshness = shlex.join(npm_freshness_args())
+            npm_freshness_suffix = f" {npm_freshness}" if npm_freshness else ""
+            _run_as_login_user(
+                username,
+                user_home,
+                f"{nvm_target_env} && npm install -g npm@latest{npm_freshness_suffix}",
+            )
+            _run_as_login_user(
+                username,
+                user_home,
+                f"{nvm_target_env} && {_PNPM_INSTALL_COMMAND}{npm_freshness_suffix}",
+            )
+        except (CommandExecutionError, CommandTimeoutError, OSError, RuntimeError) as exc:
+            timed_out = isinstance(exc, CommandTimeoutError)
+            detail = (getattr(exc, "stderr", None) or "") + "\n" + str(exc)
+            failure = classify_upstream_tool_failure(
+                "tool",
+                "Node.js/npm/pnpm",
+                detail,
+                getattr(exc, "returncode", None) if not timed_out else None,
+                timed_out=timed_out,
+            )
+            if failure is None and isinstance(exc, OSError) and not isinstance(exc, (PermissionError, FileNotFoundError)):
+                failure = PackageUpdateFailure(
+                    manager="tool",
+                    category="upstream_network",
+                    upstream=True,
+                    recoverable=True,
+                    summary="Upstream Node.js/npm/pnpm refresh failed due to a network error",
+                    guidance="Existing Node.js, npm, and pnpm baseline was kept. Rerun refresh once upstream registries recover.",
+                )
+            _chown_existing_paths(username, _user_tool_paths(user_home))
+            if existing_usable and failure is not None and _node_baseline_is_usable(username, user_home, nvm_env):
+                record_deferred_update(
+                    config,
+                    scope="node",
+                    step="Installing Node.js (nvm + latest LTS + PNPM)",
+                    failure=failure,
+                )
+                warning, guidance = format_deferred_update_warning(
+                    failure,
+                    continuing_detail="Continuing setup with existing Node.js, npm, and pnpm baseline.",
+                )
+                print(warning, flush=True)
+                print(guidance, flush=True)
+                return
+            raise
         _chown_existing_paths(username, _user_tool_paths(user_home))
         if not _node_baseline_is_usable(username, user_home, nvm_env):
             raise RuntimeError(
@@ -1298,6 +1512,7 @@ def install_node(config: SetupConfig) -> None:
         config.username,
         get_user_home(config.username),
         refresh=config.refresh_packages,
+        config=config,
     )
 
 
@@ -1651,7 +1866,7 @@ def install_flatpak_packages(config: SetupConfig) -> None:
     for package in config.flatpak_packages:
         if is_flatpak_app_installed(package, system=True):
             if config.refresh_packages:
-                update_system_flatpak(package)
+                update_system_flatpak(package, config=config)
             else:
                 print(f"  ✓ {package} already installed")
         else:

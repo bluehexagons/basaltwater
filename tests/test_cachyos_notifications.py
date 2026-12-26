@@ -368,6 +368,33 @@ class CachyOSNotificationTests(unittest.TestCase):
                     remote_setup.run_cachyos_setup(config)
                 self.assertEqual(self.request.call_count, failure_calls)
 
+    def test_deferred_upstream_update_sends_warning_notification_at_warning_and_normal_levels(self):
+        from lib.package_update_errors import classify_pacman_failure, record_deferred_update
+
+        def defer_step(config):
+            record_deferred_update(
+                config,
+                scope="system_packages",
+                step="Updating CachyOS system packages (pacman -Syu)",
+                failure=classify_pacman_failure(
+                    'error: cachyos-extra-v3: signature from "CachyOS <admin@cachyos.org>" is invalid\n', 1,
+                ),
+            )
+
+        for level, expected_calls in (("normal", 1), ("warning", 1), ("error", 0), ("off", 0)):
+            with self.subTest(level=level):
+                config = self.webhook_config("--notify", "webhook", TARGET, "--notification-level", level)
+                self.step.side_effect = defer_step
+                self.request.reset_mock()
+                self.assertEqual(remote_setup.run_cachyos_setup(config), 0)
+                self.assertEqual(self.request.call_count, expected_calls)
+                evidence = json.loads(self.record.with_name("last-notification.json").read_text())
+                self.assertEqual(evidence["delivery"], "delivered" if expected_calls else "suppressed")
+                if expected_calls:
+                    payload = json.loads(self.request.call_args.args[0].data.decode())
+                    self.assertEqual(payload["event"]["status"], "warning")
+                    self.assertIn("cachyos-extra-v3", payload["operator"]["details"])
+
     def test_notification_receipts_do_not_qualify_other_targets_or_later_setups(self):
         config = self.webhook_config()
         self.assertEqual(notification_state.collect_notification_health(config)[0], "deferred")

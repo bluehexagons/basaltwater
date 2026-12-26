@@ -184,17 +184,29 @@ def run(
     env: dict[str, str] | None = None,
     interactive: bool = False,
     preserve_terminal: bool = False,
+    tee_output: bool = False,
 ) -> subprocess.CompletedProcess[str]:
     """Run a command, isolating its process group unless it needs the terminal.
 
-    ``interactive`` requires inherited streams. ``preserve_terminal`` also
-    allows captured output or supplied stdin for tools such as SSH that read
-    authentication directly from /dev/tty. Both retain the caller's session;
-    cancellation and timeout cleanup then target only the immediate child.
+    ``interactive`` requires inherited streams unless ``tee_output`` is also
+    set, which streams stdout/stderr live to the terminal while retaining a
+    bounded diagnostic copy and preserving ``/dev/tty`` for prompts such as
+    ``sudo``. ``preserve_terminal`` also allows captured output or supplied
+    stdin for tools such as SSH that read authentication directly from
+    /dev/tty. Both retain the caller's session; cancellation and timeout
+    cleanup then target only the immediate child.
     """
     if capture_output and (stdout is not None or stderr is not None):
         raise ValueError("stdout/stderr and capture_output cannot be combined")
-    if interactive and (
+    if tee_output and (
+        capture_output
+        or input_data is not None
+        or stdout is not None
+        or stderr is not None
+        or not text
+    ):
+        raise ValueError("tee_output cannot be combined with capture_output, input_data, custom streams, or binary mode")
+    if interactive and not tee_output and (
         capture_output
         or input_data is not None
         or stdout is not None
@@ -230,6 +242,29 @@ def run(
     )
     if not command:
         raise ValueError("Command must not be empty")
+    if tee_output:
+        from lib.streamed_process import run_live_captured
+
+        result = run_live_captured(
+            command,
+            timeout=validated_timeout,
+            cwd=cwd,
+            env=env,
+            interactive=interactive or preserve_terminal,
+        )
+        if check and result.returncode != 0:
+            diagnostic = result.stderr or result.stdout
+            error = CommandExecutionError(
+                log_cmd,
+                result.returncode,
+                diagnostic,
+                result=result,
+            )
+            if error.stderr:
+                print(f"    Warning: {error.stderr[:200]}", file=diagnostic_output)
+                diagnostic_output.flush()
+            raise error
+        return result
     isolated = not (interactive or preserve_terminal)
     process = subprocess.Popen(
         command,
