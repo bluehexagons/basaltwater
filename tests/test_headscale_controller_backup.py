@@ -98,6 +98,46 @@ class ControllerBackupTests(unittest.TestCase):
                 redirect_stdout(output), redirect_stderr(errors):
             return run_headscale_management_command(args), output.getvalue(), errors.getvalue()
 
+    def _backed_up(self, days_ago, *devices):
+        self.nodes = [{"id": device} for device in devices]
+        path = backups.back_up("mesh", workspace=self.workspace)
+        return path.rename(path.with_name((datetime.now(timezone.utc) - timedelta(days=days_ago)).strftime(backups.STAMP)))
+
+    def test_restore_prefers_the_newest_backup_that_holds_devices(self):
+        self.assertIsNone(backups.default_backup(SERVER, workspace=self.workspace))
+        empty = self._backed_up(40)
+        self.assertEqual(empty, backups.default_backup(SERVER, workspace=self.workspace))
+        network = self._backed_up(20, "1", "2")
+        self._backed_up(1)
+        self.assertEqual(network, backups.default_backup(SERVER, workspace=self.workspace))
+        code, output, _ = self.command("restore", "mesh", "--dry-run")
+        self.assertEqual(0, code)
+        self.assertIn(f"Backup: {network} (Headscale 0.29.9, 2 enrolled systems)", output)
+
+    def _keep(self, *devices, backup_time=1):
+        from lib.headscale import setup
+
+        status = {"side_effect": backup_time} if isinstance(backup_time, Exception) else {"return_value": {"backup": backup_time}}
+        self.sent.clear()
+        self.nodes = [{"id": device} for device in devices]
+        with patch.object(setup, "administer", return_value={"nodes": self.nodes}), \
+                patch.object(setup, "inspect_status", **status), redirect_stdout(io.StringIO()) as output:
+            setup._keep_backup(SERVER, "mesh", workspace=self.workspace)
+        return output.getvalue()
+
+    def test_setup_never_backs_up_an_empty_server_over_a_saved_network(self):
+        self._backed_up(20, "1", "2")
+        output = self._keep(backup_time=None)
+        self.assertIn("holds 2. Bring them back: basaltw headscale-manage restore mesh", output)
+        self.assertEqual([], self.sent)
+
+    def test_setup_backs_up_a_new_server_whose_device_numbers_repeat(self):
+        self._backed_up(1, "1", "2")
+        self.assertEqual("", self._keep("1"))
+        self.assertEqual("", self._keep("1", backup_time=RuntimeError("an earlier server version")))
+        self.assertIn("Network backed up to", self._keep("1", backup_time=None))
+        self.assertEqual(["backup", "confirm"], self.sent)
+
     def test_restore_needs_a_matching_backup_and_consent(self):
         code, _, errors = self.command("restore", "mesh", "--yes")
         self.assertEqual((1, True), (code, "No backup of this network" in errors))

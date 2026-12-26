@@ -10,7 +10,7 @@ import uuid
 from lib.config import SetupConfig
 from lib.headscale.config import validate_headscale_settings
 from lib.headscale.management import (
-    administer, bind_management, enroll_machine, inspect_enrollment, manage_access, resolve_management,
+    administer, bind_management, enroll_machine, inspect_enrollment, inspect_status, manage_access, resolve_management,
 )
 from lib.headscale.reachability import check_reachability
 from lib.headscale.registry import HeadscaleServer, list_servers, mutate_servers
@@ -200,11 +200,19 @@ def run_setup(config: SetupConfig, *, apply_setup: Callable[..., int],
 
 def _keep_backup(server_id: str, name: str | None, *, workspace: str | None) -> None:
     """Back up the network here when devices were added or the newest copy is old."""
-    from lib.headscale.controller_backup import back_up, backup_is_current
+    from lib.headscale.controller_backup import back_up, backup_is_current, restore_hint
 
     try:
-        nodes = administer(server_id, "nodes_list", {}, workspace=workspace)["nodes"]
-        if not backup_is_current(server_id, [node["id"] for node in nodes], workspace=workspace):
+        nodes = [node["id"] for node in administer(server_id, "nodes_list", {}, workspace=workspace)["nodes"]]
+        hint = restore_hint(server_id, name or server_id, nodes, workspace=workspace)
+        if hint:
+            print(f"  ⚠ {hint}")
+            return
+        try:
+            recorded = inspect_status(server_id, workspace=workspace)["backup"] is not None
+        except (OSError, RuntimeError, ValueError):
+            recorded = True  # A server set up by an earlier version cannot tell.
+        if not recorded or not backup_is_current(server_id, nodes, workspace=workspace):
             print(f"  ✓ Network backed up to {back_up(server_id, workspace=workspace)}")
     except (OSError, RuntimeError, ValueError):
         print(f"  ⚠ The network was not backed up; run basaltw headscale-manage backup {shlex.quote(name or server_id)}")

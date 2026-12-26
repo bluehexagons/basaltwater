@@ -31,8 +31,11 @@ and its backups.
 
 Setup recognizes the saved network and reuses its names. Restored devices reconnect
 without joining again. Devices enrolled after the backup must join again, and a
-device revoked after it regains access until you revoke it again. `--from DIRECTORY`
-chooses another backup.
+device revoked after it regains access until you revoke it again.
+
+A plain `restore` uses the newest backup that holds devices. `--from DIRECTORY`
+chooses another. Setup never backs up a server without devices over a saved
+network that has some; it prints the restore command instead.
 
 The server refuses a backup made for other names or a Headscale version it cannot
 read. If the restored network does not start, it puts its own network back.

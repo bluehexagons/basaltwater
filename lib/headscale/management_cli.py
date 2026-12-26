@@ -44,7 +44,7 @@ def add_headscale_management_parser(subparsers) -> argparse.ArgumentParser:
                                  help="personal: only personal devices start connections; "
                                       "shared: every enrolled system can reach every other")
         if action == "restore":
-            command.add_argument("--from", dest="source", metavar="DIRECTORY", help="Backup directory (default: the newest)")
+            command.add_argument("--from", dest="source", metavar="DIRECTORY", help="Backup directory (default: the newest that holds devices)")
             command.add_argument("-y", "--yes", action="store_true", help="Restore without prompting")
         if action == "dns-reconcile":
             command.add_argument("--expected-attempt", required=True, help="Absolute private JSON containing the exact inspected controller attempt")
@@ -113,21 +113,22 @@ def _check(args: argparse.Namespace) -> int:
         print(f"{'✓' if result.ok else '⚠'} {result.message}")
     nodes = management.administer(args.reference, "nodes_list", {}, workspace=args.workspace)["nodes"]
     print(f"✓ Control server managed over SSH; {sum(node['online'] for node in nodes)} of {len(nodes)} enrolled systems online")
-    _report_backup(server.id, server.name, nodes, args.workspace)
-    healthy = _report_status(args)
+    try:
+        status = management.inspect_status(args.reference, workspace=args.workspace)
+    except (OSError, RuntimeError, ValueError):
+        status = None
+    _report_backup(server.id, server.name, [node["id"] for node in nodes], args.workspace,
+                   recorded=status is None or status["backup"] is not None)
+    healthy = _report_status(status)
     if healthy and all(result.ok for result in results):
         print("Test from outside too: turn off Wi-Fi on a phone and open a machine's address")
         return 0
     return 1
 
 
-def _report_status(args: argparse.Namespace) -> bool:
+def _report_status(status: dict | None) -> bool:
     """Add what only the server can see between setups."""
-    from lib.headscale.management import inspect_status
-
-    try:
-        status = inspect_status(args.reference, workspace=args.workspace)
-    except (OSError, RuntimeError, ValueError):
+    if status is None:
         print("⚠ The server's own checks are unavailable; patch it to install them")
         return True
     for problem in status["problems"]:
@@ -141,13 +142,17 @@ def _report_status(args: argparse.Namespace) -> bool:
     return not status["problems"]
 
 
-def _report_backup(server_id: str, name: str, nodes: list[dict], workspace: str | None) -> None:
-    from lib.headscale.controller_backup import backup_time, list_backups, unsaved_devices
+def _report_backup(server_id: str, name: str, nodes: list[str], workspace: str | None, *, recorded: bool) -> None:
+    from lib.headscale.controller_backup import backup_time, list_backups, restore_hint, unsaved_devices
 
-    unsaved = unsaved_devices(server_id, [node["id"] for node in nodes], workspace=workspace)
+    hint = restore_hint(server_id, name, nodes, workspace=workspace)
+    if hint:
+        print(f"⚠ {hint}")
+        return
+    unsaved = unsaved_devices(server_id, nodes, workspace=workspace) if recorded else None
     command = f"basaltw headscale-manage backup {shlex.quote(name)}"
     if unsaved is None:
-        print(f"⚠ No backup on this controller: {command}")
+        print(f"⚠ No backup of this server on this controller: {command}")
         return
     taken = backup_time(list_backups(server_id, workspace=workspace)[-1])
     print(f"⚠ {unsaved} enrolled since the backup of {taken:%Y-%m-%d}: {command}" if unsaved
@@ -166,17 +171,17 @@ def _backup(args: argparse.Namespace) -> int:
         print(f"✓ Backed up to {backups.back_up(args.reference, workspace=args.workspace)}")
         print("  It holds the network's private keys. Copy it somewhere safe besides this computer")
         return 0
-    saved = backups.list_backups(binding.server_id, workspace=args.workspace)
-    if args.source is None and not saved:
+    saved = backups.default_backup(binding.server_id, workspace=args.workspace)
+    if args.source is None and saved is None:
         print("No backup of this network on this controller; choose one with --from DIRECTORY", file=sys.stderr)
         return 1
-    source = Path(os.path.abspath(os.path.expanduser(args.source))) if args.source else saved[-1]
+    source = Path(os.path.abspath(os.path.expanduser(args.source))) if args.source else saved
     try:
         files, manifest = backups.read_backup(source, binding.endpoint)
     except (OSError, ValueError) as exc:
         print(f"Error: Cannot use {source}: {exc}", file=sys.stderr)
         return 1
-    print(f"Backup: {source} (Headscale {manifest['version']})")
+    print(f"Backup: {source} (Headscale {manifest['version']}, {len(backups.saved_devices(source))} enrolled systems)")
     if args.dry_run:
         return 0
     nodes = administer(args.reference, "nodes_list", {}, workspace=args.workspace)["nodes"]

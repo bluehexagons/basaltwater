@@ -104,7 +104,7 @@ class CommandTests(unittest.TestCase):
 
     def test_check_reports_each_path_and_fails_for_any_problem(self):
         nodes = {"nodes": [{"id": "1", "online": True}, {"id": "2", "online": False}]}
-        status = {"problems": [], "checked": 1, "alerts": True, "version": "0.29.9", "newest": "0.29.9"}
+        status = {"problems": [], "checked": 1, "backup": None, "alerts": True, "version": "0.29.9", "newest": "0.29.9"}
         self.control.side_effect = lambda _binding, action, _parameters: status if action == "status" else nodes
         server = SimpleNamespace(id=SERVER_ID, name="mesh", url=URL, onboarding_url=None)
         for ok in (True, False):
@@ -113,7 +113,7 @@ class CommandTests(unittest.TestCase):
                 code, output, _errors = self.run_command("check", "mesh")
             self.assertEqual(0 if ok else 1, code)
             self.assertIn("1 of 2 enrolled systems online", output)
-            self.assertIn("No backup on this controller: basaltw headscale-manage backup mesh", output)
+            self.assertIn("No backup of this server on this controller: basaltw headscale-manage backup mesh", output)
             self.assertIn("The server's own checks pass", output)
         status.update(problems=[{"severity": "warning", "message": "The certificate expires"}], alerts=False, version="0.29.8")
         with patch("lib.headscale.registry.resolve_server", return_value=server), \

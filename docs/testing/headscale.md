@@ -53,6 +53,24 @@ Encrypt (Pebble). The real Certbot Cloudflare plugin used them.
 - An agent VM rebuilt at its old address replaced its saved SSH host keys and earlier device, and kept its MagicDNS name
 - Setup refused a new guest at an address that another machine answered
 
+### Care, recovery and the web panel
+
+Debian 13 amd64 VMs with client 1.106.6 and T3 0.1.18 used the same stand-ins,
+with headless Chromium for the panels:
+
+- A backup stopped the server for 0.6 seconds and held owner-only files
+- `--headscale-upgrade` moved 0.29.8 to 0.29.9 with a device connected, and that device stayed enrolled
+- A stalled address update sent one webhook alert after the confirming check, then a recovery notice
+- A panel on port 9443 stayed limited to its access sources beside public ports 80 and 443
+- The panel refused a wrong code, showed the exact effect for the right one, and added or denied the device
+- Panel links and T3 pairing used the LAN address or the MagicDNS name that the browser opened
+- A pairing link made on the LAN with **Pair a device with Tailscale** opened T3 from the enrolled client
+- The QR code decoded to the exact pairing link
+- The client reached the agent VM while the control server did not exist
+- A deleted control VM was set up again from the same command after `rm --retired`, and refused to back up its empty network over the saved one
+- Restoring onto it reconnected the client and agent VM within 15 seconds without new approvals
+- `rm --retired` removed a deleted agent VM's setup, SSH host keys and network device
+
 ## Offline and browser boundaries
 
 The integrated backend passed repository CI and the three-VM guide passed

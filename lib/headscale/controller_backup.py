@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import stat
 import tempfile
@@ -114,19 +115,44 @@ def restore(reference: str, files: dict[str, bytes], *, workspace: str | None = 
     return None if result.get("restored") is True else str(result.get("reason"))
 
 
+def saved_devices(path: Path) -> list[str]:
+    """IDs of the devices that a backup holds; none when its list is unreadable."""
+    try:
+        saved = parse_json((path / DEVICES).read_bytes())
+    except (OSError, ValueError):
+        return []
+    return saved if isinstance(saved, list) else []
+
+
+def default_backup(server_id: str, *, workspace: str | None = None) -> Path | None:
+    """The newest backup that holds devices, else the newest.
+
+    A server that was set up again can have been backed up while still empty.
+    """
+    backups = list_backups(server_id, workspace=workspace)
+    return next((path for path in reversed(backups) if saved_devices(path)), backups[-1] if backups else None)
+
+
+def restore_hint(server_id: str, name: str, device_ids: list[str], *, workspace: str | None = None) -> str | None:
+    """Point an empty server at its saved network."""
+    saved = default_backup(server_id, workspace=workspace)
+    if device_ids or saved is None or not saved_devices(saved):
+        return None
+    return (f"No system is enrolled on this server, but the backup of {backup_time(saved):%Y-%m-%d} holds "
+            f"{len(saved_devices(saved))}. Bring them back: basaltw headscale-manage restore {shlex.quote(name)}")
+
+
 def unsaved_devices(server_id: str, device_ids: list[str], *, workspace: str | None = None) -> int | None:
     """Count enrolled devices that the newest backup lacks; None without a backup."""
     backups = list_backups(server_id, workspace=workspace)
-    if not backups:
-        return None
-    try:
-        saved = parse_json((backups[-1] / DEVICES).read_bytes())
-    except (OSError, ValueError):
-        saved = []
-    return len(set(device_ids) - set(saved if isinstance(saved, list) else []))
+    return len(set(device_ids) - set(saved_devices(backups[-1]))) if backups else None
 
 
 def backup_is_current(server_id: str, device_ids: list[str], *, workspace: str | None = None) -> bool:
-    """Whether the newest backup is recent and holds every enrolled device."""
+    """Whether the newest backup is recent and holds every enrolled device.
+
+    A server that was set up again numbers its devices from 1, so callers must
+    also know that this server was backed up.
+    """
     return (unsaved_devices(server_id, device_ids, workspace=workspace) == 0
             and datetime.now(timezone.utc) - backup_time(list_backups(server_id, workspace=workspace)[-1]) < MAX_AGE)
