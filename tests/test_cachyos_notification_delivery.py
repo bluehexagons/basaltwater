@@ -136,9 +136,17 @@ class DeliveryTests(unittest.TestCase):
             peer.return_value.connect.assert_called_once()
             peer.return_value.request.assert_not_called()
             peer.return_value.connect.side_effect = ssl.SSLError(TOKEN)
-            self.assertIn("probe failed", self.command("test", "1", "--probe-only", code=1))
+            probe_err = self.command("test", "1", "--probe-only", code=1)
+            self.assertIn("probe failed", probe_err)
+            self.assertIn("TLS handshake failed", probe_err)
         self.request.assert_not_called()
         self.assertFalse(delivery._directory().exists())
+
+    def test_notify_test_prints_contextual_http_error_without_secrets(self):
+        self.request.side_effect = HTTPError(HOOK, 403, TOKEN, None, None)
+        output = self.command("test", "2", code=1)
+        self.assertIn("HTTP 403 (Forbidden)", output)
+        self.assertIn("basaltw notify replace", output)
 
     def test_delivery_test_and_disabled_destinations(self):
         self.command("disable", "1")

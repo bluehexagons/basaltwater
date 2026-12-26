@@ -32,7 +32,14 @@ from lib.machine_state import (
     save_machine_state,
     save_setup_config,
 )
-from lib.notifications import WebhookFailure, parse_notification_args, send_setup_notification, webhook_failure_guidance
+from lib.notifications import (
+    DeliveryIssue,
+    WebhookFailure,
+    format_delivery_issue,
+    parse_notification_args,
+    send_setup_notification,
+    webhook_failure_guidance,
+)
 from lib.operation_state import OperationRecord, OperationStateStore
 from lib.remote_utils import detect_os, is_dry_run, set_dry_run
 from lib.security_activity import record_setup_activity
@@ -239,6 +246,8 @@ def _send_setup_notification(
 ) -> bool:
     """Send the setup result and make best-effort delivery failures visible."""
     failures = webhook_failures if webhook_failures is not None else set()
+    issues: list[DeliveryIssue] = []
+    unexpected_error: str | None = None
     try:
         delivered = send_setup_notification(
             notify_specs=notify_specs,
@@ -251,21 +260,50 @@ def _send_setup_notification(
             strict_https=strict_https,
             ca_file=ca_file,
             webhook_failures=failures,
+            delivery_issues=issues,
             event_type=event_type,
         )
-    except Exception:
+    except Exception as exc:
         # Delivery must neither fail a completed setup nor mask its original
         # error. Exception text can contain a receiver URL or bearer token.
         delivered = False
-    if not delivered:
-        guidance = (
-            webhook_failure_guidance(failures)
-            if failures
-            else "Check the saved notification targets, receiver connectivity, and local mail configuration."
+        unexpected_error = type(exc).__name__
+    for warning in (item for item in issues if item.warning):
+        print(
+            f"  ⚠ Setup notification warning ({warning.target}): "
+            f"{format_delivery_issue(warning, include_target=False)}",
+            file=sys.stderr,
         )
-        trust_error = failures & {WebhookFailure.CERTIFICATE, WebhookFailure.CA_FILE, WebhookFailure.PANEL_CA}
-        prefix = "Notification error:" if trust_error else "⚠"
-        print(f"  {prefix} Setup notification delivery was incomplete. {guidance}", file=sys.stderr)
+    if not delivered:
+        failure_issues = [item for item in issues if not item.warning]
+        if failure_issues:
+            for item in failure_issues:
+                trust_error = item.category in {
+                    WebhookFailure.CERTIFICATE,
+                    WebhookFailure.CA_FILE,
+                    WebhookFailure.PANEL_CA,
+                }
+                prefix = "Notification error:" if trust_error else "⚠"
+                print(
+                    f"  {prefix} Setup notification delivery was incomplete ({item.target}): "
+                    f"{format_delivery_issue(item, include_target=False)}",
+                    file=sys.stderr,
+                )
+        elif unexpected_error is not None:
+            print(
+                f"  ⚠ Setup notification delivery was incomplete due to an internal error ({unexpected_error}). "
+                "Update Basaltwater or run 'basaltw notify test' on this host to inspect delivery.",
+                file=sys.stderr,
+            )
+        else:
+            guidance = (
+                webhook_failure_guidance(failures)
+                if failures
+                else "Run 'basaltw notify status' and 'basaltw notify test' on this host to inspect each target."
+            )
+            trust_error = failures & {WebhookFailure.CERTIFICATE, WebhookFailure.CA_FILE, WebhookFailure.PANEL_CA}
+            prefix = "Notification error:" if trust_error else "⚠"
+            print(f"  {prefix} Setup notification delivery was incomplete. {guidance}", file=sys.stderr)
     return delivered
 
 

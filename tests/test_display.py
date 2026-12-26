@@ -171,6 +171,27 @@ class TestRdpDisplay(unittest.TestCase):
                 self.assertIn("webhook: http://legacy.example (unencrypted HTTP)\n", rendered)
                 self.assertIn(f"webhook: https://hooks.example ({tls_label})\n", rendered)
 
+    def test_setup_summary_shows_default_self_signed_and_lan_panel_labels(self) -> None:
+        token = "a" * 43
+        config = SetupConfig(
+            host="agent-vm",
+            username="agent",
+            system_type="server_dev",
+            notify_specs=[
+                ["webhook", "https://hooks.example/event"],
+                ["webhook", f"https://192.168.0.44/api/v1/notifications#{token}"],
+            ],
+        )
+        with redirect_stdout(io.StringIO()) as output:
+            print_setup_summary(config)
+        rendered = output.getvalue()
+        self.assertIn("webhook: https://hooks.example (HTTPS; trusts valid self-signed certificates)\n", rendered)
+        self.assertIn(
+            "web-panel: https://192.168.0.44 (HTTPS; auto-enrolls LAN panel CA or trusts valid self-signed)\n",
+            rendered,
+        )
+        self.assertNotIn(token, rendered)
+
     def test_setup_summary_warns_only_for_an_enabled_http_panel(self) -> None:
         for port, tls, remove, warns in (
             (80, False, False, True),

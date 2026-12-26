@@ -190,11 +190,69 @@ class TestRemoteSetupArgsFile(unittest.TestCase):
             )
 
         self.assertFalse(delivered)
-        self.assertIn("HTTPS certificate verification failed", output.getvalue())
-        self.assertIn("--notification-ca-file", output.getvalue())
-        for detail in ("receiver.example", "private-path", "a" * 32, "private TLS details"):
-            self.assertNotIn(detail, output.getvalue())
+        rendered = output.getvalue()
+        self.assertIn("https://receiver.example", rendered)
+        self.assertIn("HTTPS certificate verification failed", rendered)
+        self.assertIn("--notification-ca-file", rendered)
+        for detail in ("private-path", "a" * 32, "private TLS details"):
+            self.assertNotIn(detail, rendered)
         request.assert_called_once()
+
+    def test_setup_reports_per_target_http_and_connection_context_without_secrets(self):
+        ha_url = "http://192.168.0.64:8123/api/webhook/secret_ha_id_12345"
+        panel_token = "t" * 43
+        panel_url = f"https://192.168.0.44/api/v1/notifications#{panel_token}"
+        response = MagicMock()
+        response.__enter__.return_value.status = 200
+        response.__exit__.return_value = False
+        http_err = urllib.error.HTTPError(panel_url.partition("#")[0], 401, "secret server msg", None, None)
+        with patch("lib.notifications._panel_context_for_target", return_value=None), \
+                patch("lib.notifications._open_webhook_request", side_effect=[response, http_err]), \
+                patch("sys.stderr", new_callable=io.StringIO) as output:
+            delivered = remote_setup._send_setup_notification(
+                notify_specs=[["webhook", ha_url], ["webhook", panel_url]],
+                system_type="agent_vm",
+                host="agent-vm",
+                success=True,
+            )
+
+        self.assertFalse(delivered)
+        rendered = output.getvalue()
+        self.assertIn("https://192.168.0.44", rendered)
+        self.assertIn("HTTP 401 (Unauthorized)", rendered)
+        self.assertNotIn("192.168.0.64", rendered)
+        for secret in ("secret_ha_id_12345", panel_token, "secret server msg"):
+            self.assertNotIn(secret, rendered)
+
+    def test_setup_prints_self_signed_warning_on_successful_delivery(self):
+        from lib.notifications import DeliveryIssue, WebhookFailure
+
+        def fake_send(**kwargs):
+            kwargs["delivery_issues"].append(
+                DeliveryIssue(
+                    target="https://192.168.0.64:8123",
+                    category=WebhookFailure.CERTIFICATE_WARNING,
+                    summary="self-signed certificate fingerprint changed (was sha256:1111, now sha256:2222)",
+                    guidance="Confirm this was an intentional certificate renewal.",
+                    warning=True,
+                )
+            )
+            return True
+
+        with patch("remote_setup.send_setup_notification", side_effect=fake_send), \
+                patch("sys.stderr", new_callable=io.StringIO) as output:
+            delivered = remote_setup._send_setup_notification(
+                notify_specs=[["webhook", "https://192.168.0.64:8123/api/webhook/secret"]],
+                system_type="agent_vm",
+                host="agent-vm",
+                success=True,
+            )
+
+        self.assertTrue(delivered)
+        rendered = output.getvalue()
+        self.assertIn("Setup notification warning (https://192.168.0.64:8123)", rendered)
+        self.assertIn("fingerprint changed", rendered)
+        self.assertNotIn("secret", rendered)
 
     def test_remembered_state_is_finalized_only_after_steps_succeed(self):
         args = SimpleNamespace(

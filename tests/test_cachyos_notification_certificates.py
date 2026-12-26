@@ -77,7 +77,13 @@ class NotificationCertificateTests(unittest.TestCase):
 
     def test_non_panel_https_target_describes_system_trust(self):
         config = NotificationConfig(type="webhook", target="https://hooks.example.net/events")
-        self.assertIn("system certificate store", describe_trust(config))
+        with patch("lib.notification_certificates.read_observed_self_signed_fingerprint", return_value=None):
+            description = describe_trust(config)
+        self.assertIn("system certificate store", description)
+        self.assertIn("self-signed", description)
+        with patch("lib.notification_certificates.read_observed_self_signed_fingerprint", return_value="ab" * 32):
+            observed_desc = describe_trust(config)
+        self.assertIn("observed self-signed fingerprint " + "ab" * 32, observed_desc)
         with self.assertRaises(ValueError):
             renew_trust(config, "1" * 64)
 

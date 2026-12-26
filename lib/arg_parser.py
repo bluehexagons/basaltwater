@@ -1747,14 +1747,14 @@ def _add_notification_arguments(parser: argparse.ArgumentParser) -> None:
         "--notification-strict-https",
         action=argparse.BooleanOptionalAction,
         default=None,
-        help="Verify HTTPS webhook certificates and hostnames (default)",
+        help="Require system or configured CA verification for HTTPS webhooks; by default, valid self-signed certificates are trusted with sanity checks and warnings",
     )
     parser.add_argument(
         "--notification-allow-unverified-https",
         dest="notification_strict_https",
         action="store_false",
         default=None,
-        help="Override saved strict checking and allow unverified HTTPS webhook certificates",
+        help="Disable HTTPS certificate and hostname verification for notification webhooks",
     )
     parser.add_argument(
         "--notification-ca-file",

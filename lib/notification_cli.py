@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from lib.notifications import NotificationConfig
 
 _lazy_getattr, _lazy = lazy_names(globals(), {
+    "ssl": ("ssl", None),
     "urlsplit": ("urllib.parse", "urlsplit"),
     "delivery": ("lib.notification_delivery", None),
     "configure_notification_retry": ("common.notification_retry", "configure_notification_retry"),
@@ -22,12 +23,21 @@ _lazy_getattr, _lazy = lazy_names(globals(), {
     "prompt_for_webhook_targets": ("lib.interactive_setup", "prompt_for_webhook_targets"),
     "describe_trust": ("lib.notification_certificates", "describe_trust"),
     "renew_trust": ("lib.notification_certificates", "renew_trust"),
+    "PanelTrustError": ("lib.notification_trust", "PanelTrustError"),
+    "SELF_SIGNED_VERIFY_CODES": ("lib.notification_trust", "SELF_SIGNED_VERIFY_CODES"),
+    "SelfSignedTrustError": ("lib.notification_trust", "SelfSignedTrustError"),
+    "describe_cert_verification_error": ("lib.notification_trust", "describe_cert_verification_error"),
+    "verify_self_signed_context": ("lib.notification_trust", "verify_self_signed_context"),
     "Notification": ("lib.notifications", "Notification"),
     "NotificationConfig": ("lib.notifications", "NotificationConfig"),
     "NotificationSender": ("lib.notifications", "NotificationSender"),
+    "_classify_webhook_failure": ("lib.notifications", "_classify_webhook_failure"),
+    "_describe_delivery_failure": ("lib.notifications", "_describe_delivery_failure"),
     "_panel_context_for_target": ("lib.notifications", "_panel_context_for_target"),
+    "_webhook_connection_error": ("lib.notifications", "_webhook_connection_error"),
     "_webhook_request_target": ("lib.notifications", "_webhook_request_target"),
     "_webhook_ssl_context": ("lib.notifications", "_webhook_ssl_context"),
+    "format_delivery_issue": ("lib.notifications", "format_delivery_issue"),
     "validate_notification_args": ("lib.notifications", "validate_notification_args"),
     "validate_positive_integer": ("lib.validation", "validate_positive_integer"),
 })
@@ -92,6 +102,7 @@ def _selected(targets: list[NotificationConfig], index: int) -> NotificationConf
 def _probe(target: NotificationConfig) -> str:
     if target.type == "mailbox" or not target.target.lower().startswith("https://"):
         return "skipped (no HTTPS listener)"
+    ssl_mod = _lazy("ssl")
     url, _, digest = _lazy("_webhook_request_target")(target.target)
     parsed = _lazy("urlsplit")(url)
     tls = _lazy("_panel_context_for_target")(url, digest, enroll=False, automatic=target.auto_enroll)
@@ -107,6 +118,22 @@ def _probe(target: NotificationConfig) -> str:
             if isinstance(expiry, str):
                 return f"TLS verified, listener certificate expires {expiry}"
         return "TLS verified"
+    except ssl_mod.SSLCertVerificationError as exc:
+        if (
+            target.implicit_tls
+            and tls is None
+            and getattr(exc, "verify_code", None) in _lazy("SELF_SIGNED_VERIFY_CODES")
+        ):
+            result = _lazy("verify_self_signed_context")(url)
+            summary = f"TLS verified (self-signed, sha256:{result.fingerprint[:16]}"
+            if result.not_after:
+                summary += f", expires {result.not_after}"
+            summary += ")"
+            if result.warnings:
+                warning_text = "; ".join(w.summary for w in result.warnings)
+                summary += f" — warning: {warning_text}"
+            return summary
+        raise
     finally:
         peer.close()
 
@@ -146,15 +173,33 @@ def _inspect(args: argparse.Namespace) -> int:
             if args.probe_only:
                 try:
                     print("   " + _probe(target))
-                except (OSError, ValueError, RuntimeError, _http_client().HTTPException):
-                    print("   TLS probe failed, check receiver availability and notify trust list")
+                except (OSError, ValueError, RuntimeError, _http_client().HTTPException) as exc:
+                    category = _lazy("_classify_webhook_failure")(exc)
+                    issue = _lazy("_describe_delivery_failure")(target, exc, category, enroll=False)
+                    print("   TLS probe failed: " + _lazy("format_delivery_issue")(issue, include_target=False))
                     failed = True
             else:
                 failures = set()
+                issues = []
                 event = _lazy("Notification")("Notification test", "notify", "info", "Sender connectivity test.",
                                               event_type="notification.test")
-                ok = _lazy("NotificationSender")([target], test=True, webhook_failures=failures).send(event)
-                print("   accepted" if ok else "   failed " + ", ".join(sorted(failures)))
+                ok = _lazy("NotificationSender")(
+                    [target], test=True, webhook_failures=failures, delivery_issues=issues,
+                ).send(event)
+                if ok:
+                    print("   accepted")
+                    for warning in (item for item in issues if item.warning):
+                        print("   warning: " + _lazy("format_delivery_issue")(warning, include_target=False))
+                else:
+                    failure_issues = [item for item in issues if not item.warning]
+                    if failure_issues:
+                        for item in failure_issues:
+                            print(
+                                f"   failed ({item.category}): "
+                                + _lazy("format_delivery_issue")(item, include_target=False)
+                            )
+                    else:
+                        print("   failed " + ", ".join(sorted(failures)))
                 failed |= not ok
     return int(failed)
 
@@ -269,6 +314,28 @@ def run_notify_command(args: argparse.Namespace) -> int:
         return 0
     except _UsageError as exc:
         print(f"Error: {exc}")
-    except (OSError, ValueError, RuntimeError, TypeError, KeyError, EOFError, _http_client().HTTPException):
-        print("Notification command failed. Check the saved selection, permissions, receiver and trust settings.")
+    except (OSError, ValueError, RuntimeError, TypeError, KeyError, EOFError, _http_client().HTTPException) as exc:
+        panel_err = _lazy("PanelTrustError")
+        self_signed_err = _lazy("SelfSignedTrustError")
+        ssl_mod = _lazy("ssl")
+        if isinstance(exc, (panel_err, self_signed_err)):
+            detail = str(exc).rstrip(".")
+            guidance = f" {exc.guidance}" if getattr(exc, "guidance", None) else ""
+            print(f"Error: {detail}.{guidance}")
+        elif isinstance(exc, PermissionError):
+            print("Error: Permission denied accessing notification settings or trust state. "
+                  "Run as root on Debian or as the configured workstation account on CachyOS.")
+        elif isinstance(exc, FileNotFoundError):
+            print("Error: Saved notification configuration or trust state was not found. "
+                  "Run setup first before managing notification targets.")
+        elif isinstance(exc, ssl_mod.SSLCertVerificationError):
+            reason = _lazy("describe_cert_verification_error")(exc)
+            print(f"Error: HTTPS certificate verification failed ({reason}). "
+                  "Inspect with 'basaltw notify test --probe-only' or 'basaltw notify trust list'.")
+        elif isinstance(exc, OSError):
+            print(f"Error: Notification command failed ({_lazy('_webhook_connection_error')(exc)}). "
+                  "Check receiver connectivity and local state permissions.")
+        else:
+            print(f"Error: Notification command failed ({type(exc).__name__}). "
+                  "Inspect 'basaltw notify list' and 'basaltw notify trust list'.")
     return 1

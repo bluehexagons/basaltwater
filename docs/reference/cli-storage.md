@@ -51,8 +51,8 @@ a new baseline. All paths refer to the target. Commands support `--json`,
 | `--scrub DIR DBPATH REDUNDANCY FREQ` | Configure par2 integrity checking |
 | `--notify TYPE TARGET` | Configure notifications. Use `--notify webhook -` for hidden URL entry or `--notify lan-panel -` to enroll a private-IP panel CA on first use |
 | `--notification-level LEVEL` | Set outbound volume to `verbose`, `normal` (default), `warning`, `error`, or `off`; local logs are unaffected |
-| `--notification-strict-https` | Verify HTTPS webhook certificates and hostnames (default), including after a saved opt-out |
-| `--notification-allow-unverified-https` | Override saved strict checking and accept unverified HTTPS webhook certificates |
+| `--notification-strict-https` | Require system or configured CA verification for HTTPS webhooks (by default, valid self-signed certificates are trusted with sanity checks and warnings) |
+| `--notification-allow-unverified-https` | Disable HTTPS certificate and hostname verification for notification webhooks |
 | `--notification-ca-file PATH` | Enable webhook HTTPS verification with an additional sender-local PEM trust bundle at an absolute path. Pass an empty value to clear the bundle |
 | `--notification-panel-ca-sha256 PANEL_HOST HASH` | Patch only. Pin or rotate the verified public CA file hash for one saved panel while preserving other targets |
 

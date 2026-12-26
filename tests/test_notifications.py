@@ -1323,5 +1323,352 @@ class TestLoadNotificationConfigsFromState(unittest.TestCase):
         self.assertIn('Ignored 1 invalid target(s)', log_stream.getvalue())
 
 
+class TestSelfSignedDefaultTrust(unittest.TestCase):
+    """End-to-end TLS tests for default self-signed trust, sanity checks, and diagnostics."""
+
+    def setUp(self):
+        self.tmpdir = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        observed = self.tmpdir / "trust" / "observed-self-signed.json"
+        self.enterContext(
+            patch("lib.notification_trust._observed_self_signed_paths", return_value=[(observed, os.geteuid())])
+        )
+        self.enterContext(patch("lib.notification_trust.resource_lock", return_value=nullcontext()))
+        self.enterContext(patch("lib.notifications.time.sleep"))
+
+    def _make_self_signed(self, name: str, extra_args: list[str], *, rsa: bool = False) -> tuple[str, str]:
+        key = str(self.tmpdir / f"{name}.key")
+        crt = str(self.tmpdir / f"{name}.crt")
+        key_args = ["-newkey", "rsa:2048"] if rsa else ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1"]
+        subprocess.run(
+            ["openssl", "req", "-x509", "-nodes", *key_args,
+             "-keyout", key, "-out", crt, *extra_args],
+            check=True, capture_output=True,
+        )
+        return crt, key
+
+    def _start_https_server(self, cert_file: str, key_file: str, *, status: int = 202):
+        import http.server
+        import threading
+
+        received: list[tuple[str, str | None, dict[str, object]]] = []
+
+        class QuietTLSServer(http.server.ThreadingHTTPServer):
+            def handle_error(self, request, client_address):
+                del request, client_address
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                body = json.loads(self.rfile.read(length).decode("utf-8"))
+                received.append((self.path, self.headers.get("Authorization"), body))
+                self.send_response(status)
+                self.end_headers()
+
+            def log_message(self, format, *args):
+                del format, args
+
+        server = QuietTLSServer(("127.0.0.1", 0), Handler)
+        tls_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls_ctx.load_cert_chain(cert_file, key_file)
+        server.socket = tls_ctx.wrap_socket(server.socket, server_side=True)
+        server._tls_ctx = tls_ctx
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return server, port, received
+
+    def test_valid_self_signed_cert_is_trusted_by_default_without_warnings(self):
+        crt, key = self._make_self_signed(
+            "valid",
+            ["-days", "365", "-subj", "/CN=127.0.0.1",
+             "-addext", "basicConstraints=critical,CA:FALSE",
+             "-addext", "extendedKeyUsage=serverAuth",
+             "-addext", "subjectAltName=IP:127.0.0.1"],
+            rsa=True,
+        )
+        _server, port, received = self._start_https_server(crt, key)
+        issues = []
+        ok = send_setup_notification(
+            [["webhook", f"https://127.0.0.1:{port}/api/webhook/secret_hook"]],
+            "agent_vm", "vm.example", True, delivery_issues=issues,
+        )
+        self.assertTrue(ok, issues)
+        self.assertEqual(issues, [])
+        self.assertEqual(len(received), 1)
+        self.assertEqual(received[0][0], "/api/webhook/secret_hook")
+        self.assertEqual(received[0][2]["schema_version"], 2)
+
+    def test_strict_https_rejects_self_signed_cert_without_sending_payload(self):
+        crt, key = self._make_self_signed(
+            "strict",
+            ["-days", "365", "-subj", "/CN=127.0.0.1",
+             "-addext", "subjectAltName=IP:127.0.0.1"],
+        )
+        _server, port, received = self._start_https_server(crt, key)
+        issues = []
+        failures = set()
+        ok = send_setup_notification(
+            [["webhook", f"https://127.0.0.1:{port}/api/webhook/secret_hook"]],
+            "agent_vm", "vm.example", True,
+            strict_https=True, webhook_failures=failures, delivery_issues=issues,
+        )
+        self.assertFalse(ok)
+        self.assertEqual(received, [])
+        self.assertEqual(failures, {WebhookFailure.CERTIFICATE})
+        self.assertEqual(len(issues), 1)
+        self.assertIn("strict HTTPS certificate verification failed", issues[0].summary)
+        self.assertIn("self-signed certificate", issues[0].summary)
+        self.assertNotIn("secret_hook", issues[0].summary + issues[0].guidance)
+
+    def test_expired_self_signed_cert_is_rejected_with_expiry_context(self):
+        crt, key = self._make_self_signed(
+            "expired",
+            ["-not_before", "20200101000000Z", "-not_after", "20210101000000Z",
+             "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1"],
+        )
+        _server, port, received = self._start_https_server(crt, key)
+        issues = []
+        failures = set()
+        ok = send_setup_notification(
+            [["webhook", f"https://127.0.0.1:{port}/api/webhook/secret_hook"]],
+            "agent_vm", "vm.example", True,
+            webhook_failures=failures, delivery_issues=issues,
+        )
+        self.assertFalse(ok)
+        self.assertEqual(received, [])
+        self.assertEqual(failures, {WebhookFailure.CERTIFICATE_WARNING})
+        self.assertEqual(len(issues), 1)
+        self.assertIn("expired", issues[0].summary)
+        self.assertIn("2021", issues[0].summary)
+        self.assertIn("--notification-allow-unverified-https", issues[0].guidance)
+
+    def test_mismatched_self_signed_cert_is_rejected_with_san_context(self):
+        crt, key = self._make_self_signed(
+            "mismatch",
+            ["-days", "365", "-subj", "/CN=other.local",
+             "-addext", "subjectAltName=DNS:other.local"],
+        )
+        _server, port, received = self._start_https_server(crt, key)
+        issues = []
+        ok = send_setup_notification(
+            [["webhook", f"https://127.0.0.1:{port}/api/webhook/secret_hook"]],
+            "agent_vm", "vm.example", True, delivery_issues=issues,
+        )
+        self.assertFalse(ok)
+        self.assertEqual(received, [])
+        self.assertEqual(len(issues), 1)
+        self.assertIn("IP address mismatch", issues[0].summary)
+        self.assertIn("DNS:other.local", issues[0].summary)
+        self.assertIn("127.0.0.1", issues[0].summary)
+
+    def test_wrong_eku_self_signed_cert_is_rejected(self):
+        crt, key = self._make_self_signed(
+            "client_only",
+            ["-days", "365", "-subj", "/CN=127.0.0.1",
+             "-addext", "extendedKeyUsage=clientAuth",
+             "-addext", "subjectAltName=IP:127.0.0.1"],
+        )
+        _server, port, received = self._start_https_server(crt, key)
+        issues = []
+        ok = send_setup_notification(
+            [["webhook", f"https://127.0.0.1:{port}/api/webhook/secret_hook"]],
+            "agent_vm", "vm.example", True, delivery_issues=issues,
+        )
+        self.assertFalse(ok)
+        self.assertEqual(received, [])
+        self.assertIn("serverAuth", issues[0].summary)
+
+    def test_self_signed_fingerprint_change_delivers_and_emits_warning(self):
+        crt1, key1 = self._make_self_signed(
+            "first",
+            ["-days", "365", "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1"],
+        )
+        crt2, key2 = self._make_self_signed(
+            "second",
+            ["-days", "365", "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1"],
+        )
+        server, port, received = self._start_https_server(crt1, key1)
+        first_issues = []
+        self.assertTrue(send_setup_notification(
+            [["webhook", f"https://127.0.0.1:{port}/api/webhook/hook"]],
+            "agent_vm", "vm.example", True, delivery_issues=first_issues,
+        ))
+        self.assertEqual(first_issues, [])
+
+        # Rotate the listener's self-signed certificate on the same origin.
+        server._tls_ctx.load_cert_chain(crt2, key2)
+
+        second_issues = []
+        self.assertTrue(send_setup_notification(
+            [["webhook", f"https://127.0.0.1:{port}/api/webhook/hook"]],
+            "agent_vm", "vm.example", True, delivery_issues=second_issues,
+        ))
+        self.assertEqual(len(received), 2)
+        self.assertEqual(len(second_issues), 1)
+        self.assertTrue(second_issues[0].warning)
+        self.assertIn("fingerprint changed", second_issues[0].summary)
+
+    def test_self_signed_expiring_soon_delivers_and_warns(self):
+        crt, key = self._make_self_signed(
+            "soon",
+            ["-days", "5", "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1"],
+        )
+        _server, port, received = self._start_https_server(crt, key)
+        issues = []
+        self.assertTrue(send_setup_notification(
+            [["webhook", f"https://127.0.0.1:{port}/api/webhook/hook"]],
+            "agent_vm", "vm.example", True, delivery_issues=issues,
+        ))
+        self.assertEqual(len(received), 1)
+        self.assertEqual(len(issues), 1)
+        self.assertTrue(issues[0].warning)
+        self.assertIn("expires soon", issues[0].summary)
+
+    def test_private_ca_chain_delivers_and_warns_about_unpinned_chain(self):
+        ca_key = str(self.tmpdir / "ca.key")
+        ca_crt = str(self.tmpdir / "ca.crt")
+        srv_key = str(self.tmpdir / "srv.key")
+        srv_csr = str(self.tmpdir / "srv.csr")
+        srv_crt = str(self.tmpdir / "srv.crt")
+        ext_cnf = self.tmpdir / "ext.cnf"
+        fullchain = str(self.tmpdir / "fullchain.crt")
+        subprocess.run(
+            ["openssl", "req", "-x509", "-nodes", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
+             "-days", "365", "-subj", "/CN=Fixture Private CA",
+             "-addext", "basicConstraints=critical,CA:TRUE",
+             "-addext", "keyUsage=critical,keyCertSign,cRLSign", "-keyout", ca_key, "-out", ca_crt],
+            check=True, capture_output=True,
+        )
+        subprocess.run(
+            ["openssl", "req", "-new", "-nodes", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
+             "-subj", "/CN=127.0.0.1", "-keyout", srv_key, "-out", srv_csr],
+            check=True, capture_output=True,
+        )
+        ext_cnf.write_text(
+            "basicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\nsubjectAltName=IP:127.0.0.1\n",
+            encoding="utf-8",
+        )
+        subprocess.run(
+            ["openssl", "x509", "-req", "-in", srv_csr, "-CA", ca_crt, "-CAkey", ca_key,
+             "-CAcreateserial", "-days", "365", "-extfile", str(ext_cnf), "-out", srv_crt],
+            check=True, capture_output=True,
+        )
+        Path(fullchain).write_text(Path(srv_crt).read_text() + Path(ca_crt).read_text(), encoding="utf-8")
+        _server, port, received = self._start_https_server(fullchain, srv_key)
+        issues = []
+        self.assertTrue(send_setup_notification(
+            [["webhook", f"https://127.0.0.1:{port}/api/webhook/hook"]],
+            "agent_vm", "vm.example", True, delivery_issues=issues,
+        ))
+        self.assertEqual(len(received), 1)
+        self.assertEqual(len(issues), 1)
+        self.assertTrue(issues[0].warning)
+        self.assertIn("unpinned private CA chain", issues[0].summary)
+
+    def test_non_private_host_detection_and_warning(self):
+        from lib import notification_trust as trust
+
+        self.assertTrue(trust._is_private_or_local_host("192.168.0.64"))
+        self.assertTrue(trust._is_private_or_local_host("10.0.0.5"))
+        self.assertTrue(trust._is_private_or_local_host("100.64.0.10"))
+        self.assertTrue(trust._is_private_or_local_host("127.0.0.1"))
+        self.assertTrue(trust._is_private_or_local_host("homeassistant.local"))
+        self.assertTrue(trust._is_private_or_local_host("panel.lan"))
+        self.assertFalse(trust._is_private_or_local_host("hooks.example.com"))
+        self.assertFalse(trust._is_private_or_local_host("203.0.113.10"))
+
+        crt, key = self._make_self_signed(
+            "pub",
+            ["-days", "365", "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1"],
+        )
+        _server, port, _received = self._start_https_server(crt, key)
+        with patch.object(trust, "_is_private_or_local_host", return_value=False):
+            result = trust.verify_self_signed_context(f"https://127.0.0.1:{port}/hook")
+        self.assertEqual(len(result.warnings), 1)
+        self.assertIn("non-private address", result.warnings[0].summary)
+
+    def test_lan_panel_falls_back_to_self_signed_when_port_8442_is_unavailable(self):
+        from lib import notification_trust as trust
+
+        token = "x" * 43
+        url = f"https://192.168.0.44/api/v1/notifications#{token}"
+        pin_path = self.tmpdir / "lan" / "pin.json"
+        self_signed_err = ssl.SSLCertVerificationError(1, "self-signed")
+        self_signed_err.verify_code = 18
+        with patch.object(trust, "_lan_pin_path", return_value=(pin_path, os.geteuid())), \
+                patch.object(trust.http.client, "HTTPSConnection") as peer, \
+                patch.object(trust, "_download", side_effect=trust.PanelTrustError("port 8442 refused")):
+            peer.return_value.connect.side_effect = self_signed_err
+            self.assertIsNone(trust.lan_panel_context(url, enroll=True, automatic=True))
+
+    def test_lan_panel_reports_port_8442_error_for_untrusted_non_self_signed_ca(self):
+        from lib import notification_trust as trust
+
+        token = "x" * 43
+        url = f"https://192.168.0.44/api/v1/notifications#{token}"
+        pin_path = self.tmpdir / "lan" / "pin.json"
+        unknown_ca = ssl.SSLCertVerificationError(1, "unknown issuer")
+        unknown_ca.verify_code = 20
+        issues = []
+        with patch.object(trust, "_lan_pin_path", return_value=(pin_path, os.geteuid())), \
+                patch.object(trust.http.client, "HTTPSConnection") as peer, \
+                patch.object(trust.http.client, "HTTPConnection") as ca_conn:
+            peer.return_value.connect.side_effect = unknown_ca
+            ca_conn.return_value.request.side_effect = ConnectionRefusedError(111, "Connection refused")
+            ok = send_setup_notification([["webhook", url]], "agent_vm", "vm.example", True, delivery_issues=issues)
+        self.assertFalse(ok)
+        self.assertEqual(len(issues), 1)
+        self.assertIn("http://192.168.0.44:8442/basaltwater-ca.crt", issues[0].summary)
+        self.assertIn("ConnectionRefusedError", issues[0].summary)
+        self.assertIn("--notification-ca-file", issues[0].guidance)
+        self.assertNotIn(token, issues[0].summary + issues[0].guidance)
+
+    def test_contextual_delivery_issues_cover_http_connection_and_internal_errors(self):
+        token = "p" * 43
+        panel = NotificationConfig("webhook", f"https://192.168.0.44/api/v1/notifications#{token}")
+        hook = NotificationConfig("webhook", "http://192.168.0.64:8123/api/webhook/secret_id")
+        event = Notification("Test", "setup", "good", "ok")
+
+        cases = (
+            (panel, HTTPError("https://192.168.0.44/api/v1/notifications", 401, "secret", Message(), None),
+             "HTTP 401 (Unauthorized)", "bearer token"),
+            (hook, HTTPError("http://192.168.0.64:8123/api/webhook/secret_id", 404, "secret", Message(), None),
+             "HTTP 404 (Not Found)", "webhook receiver"),
+            (hook, HTTPError("http://192.168.0.64:8123/api/webhook/secret_id", 302, "secret", Message(), None),
+             "HTTP 302 (Found)", "redirect"),
+            (hook, URLError(ConnectionRefusedError(111, "Connection refused")),
+             "ConnectionRefusedError: Connection refused", "listening on that port"),
+            (hook, AttributeError("internal secret_id"),
+             "unexpected internal sender error (AttributeError)", "internal Basaltwater error"),
+        )
+        for cfg, exc, expected_summary, expected_guidance in cases:
+            with self.subTest(expected=expected_summary), \
+                    patch("lib.notifications._panel_context_for_target", return_value=None), \
+                    patch("lib.notifications._open_webhook_request", side_effect=exc):
+                issues = []
+                sender = NotificationSender([cfg], delivery_issues=issues)
+                self.assertFalse(sender.send(event))
+                self.assertEqual(len(issues), 1)
+                self.assertIn(expected_summary, issues[0].summary)
+                self.assertIn(expected_guidance, issues[0].guidance)
+                self.assertNotIn("secret_id", issues[0].summary + issues[0].guidance)
+                self.assertNotIn(token, issues[0].summary + issues[0].guidance)
+
+    def test_notify_cli_probe_reports_self_signed_verification(self):
+        from lib import notification_cli as cli
+
+        crt, key = self._make_self_signed(
+            "probe",
+            ["-days", "365", "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1"],
+        )
+        _server, port, _received = self._start_https_server(crt, key)
+        target = NotificationConfig("webhook", f"https://127.0.0.1:{port}/api/webhook/secret")
+        summary = cli._probe(target)
+        self.assertIn("TLS verified (self-signed, sha256:", summary)
+        self.assertNotIn("secret", summary)
+
+
 if __name__ == '__main__':
     unittest.main()

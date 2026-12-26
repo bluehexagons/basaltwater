@@ -32,26 +32,36 @@ commands replace webhook URLs with `https://REPLACE_WITH_WEBHOOK_URL`; insert
 the real target before replaying a command. The saved target remains available
 to scheduled notification jobs.
 
-HTTPS webhook delivery verifies the certificate chain and hostname by default.
-With no explicit TLS policy, certificate verification errors produce a warning
-and leave delivery incomplete. The sender never retries with verification
-disabled. An explicit strict policy, CA file or panel pin makes verification
-errors delivery failures. For a private CA, install its verified public certificate in the
-sender's trust store or pass
-`--notification-ca-file /etc/basaltwater/receiver-ca.pem` to add a sender-local
-CA bundle. Use `--notification-strict-https` to re-enable verification after
-an explicit opt-out.
+By default, HTTPS webhook delivery tries the system certificate store first and
+trusts valid self-signed certificates (and self-signed chains) after minimal
+sanity checks: valid cryptographic signature, valid `notBefore`/`notAfter`
+dates, matching hostname or IP SAN, `serverAuth` purpose, and TLS 1.2 or newer.
+Expired, not-yet-valid, hostname/IP-mismatched, wrong-purpose, or tampered
+certificates are rejected without sending webhook credentials or payloads.
+Suspicious conditions on an accepted self-signed certificate — such as a
+changed leaf fingerprint compared to prior deliveries, a self-signed
+certificate on a non-private address, imminent expiry (within 14 days), or an
+unpinned multi-certificate private CA chain — produce a warning with the
+redacted target and certificate fingerprint.
+
+Use `--notification-strict-https` to require system or configured CA
+verification without self-signed fallback. For a private CA, install its
+verified public certificate in the sender's trust store or pass
+`--notification-ca-file /etc/basaltwater/receiver-ca.pem` to enable strict
+verification with an additional sender-local CA bundle. An explicit strict
+policy, CA file, or panel pin disables self-signed fallback and makes
+verification errors delivery failures.
 Keep the file and its directory under the control of the account that manages
 sender trust. The bundle adds trust for notification webhooks alongside the
 system CAs. Use `--notification-ca-file ''` to clear the saved bundle path.
 
 An explicitly saved opt-out remains in effect. Use
 `--notification-allow-unverified-https` (or `--no-notification-strict-https`)
-to override a saved strict setting. Clear any saved CA bundle in the same
-command. The policy applies to setup and scheduled notifications. Tokenless
-HTTP targets remain available on trusted networks. The setup summary labels
-HTTP webhooks as unencrypted and shows the certificate verification policy
-next to each HTTPS webhook.
+to disable certificate and hostname verification completely. Clear any saved CA
+bundle in the same command. The policy applies to setup and scheduled
+notifications. Tokenless HTTP targets remain available on trusted networks.
+The setup summary labels HTTP webhooks as unencrypted and shows the certificate
+verification policy next to each HTTPS webhook.
 
 ## CachyOS workstation webhooks
 
@@ -247,12 +257,15 @@ spelling. Use `--notify web-panel -` to require this link format at entry.
 
 For a private IP on a trusted LAN, setup and refresh reuse an existing origin
 pin or try system trust first. If the issuer is unknown or self-signed, they
-automatically [enroll the panel CA](#enroll-on-a-trusted-lan). The first
-download relies on the security of that LAN. On an untrusted network, use a
-verified hash or `--notification-strict-https` before refresh. Explicit TLS
-settings and CA files disable automatic enrollment. DNS names and public IPs
-need system trust, a CA file or a verified hash. Scheduled jobs never enroll
-a LAN CA. Dry runs and level `off` skip network checks.
+automatically [enroll the panel CA](#enroll-on-a-trusted-lan). If port 8442 is
+not available and the receiver serves a valid self-signed certificate directly,
+the default policy verifies and trusts that self-signed certificate with sanity
+checks and warnings. A previously saved LAN pin is never bypassed if the
+receiver certificate stops matching it. The first download relies on the
+security of that LAN. On an untrusted network, use a verified hash or
+`--notification-strict-https` before refresh. Explicit TLS settings and CA
+files disable automatic enrollment. Scheduled jobs never enroll a LAN CA.
+Dry runs and level `off` skip network checks.
 
 If a Debian sender reports a certificate verification failure after a
 refresh, check the panel hostname and issuer. For a private panel CA, get
@@ -442,12 +455,14 @@ disabling other targets.
 
 Setup follows the same best-effort rule. Remote step failures include the
 step number and exception type. Inspect the original setup output for
-details. If the completion or failure
-notification cannot be delivered, setup prints the available failure categories
-and troubleshooting steps without including receiver URLs or tokens. If HTTPS
-certificate verification fails, check the receiver's hostname and certificate
-chain. For a private CA, supply its verified public PEM with
-`--notification-ca-file` on the sender.
+details. If the completion or failure notification cannot be delivered (or if
+an accepted self-signed certificate triggers a suspicious-certificate warning),
+setup prints the redacted target (`scheme://host[:port]` or `*@domain`), the
+specific failure or warning reason (such as HTTP status code, connection error,
+certificate expiry/SAN mismatch, or port 8442 download error), and the next
+command or flag to resolve it, while keeping URL paths, queries, and bearer
+tokens redacted. Run `basaltw notify test --probe-only` or `basaltw notify test`
+on the sender to inspect individual receivers.
 
 Common checks:
 

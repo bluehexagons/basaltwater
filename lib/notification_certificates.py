@@ -18,6 +18,7 @@ from lib.notification_trust import (
     _download,
     _lan_pin_path,
     _read_lan_pin,
+    read_observed_self_signed_fingerprint,
     split_panel_fragment,
     validate_panel_pin,
 )
@@ -59,7 +60,18 @@ def describe_trust(config: NotificationConfig) -> str:
     if not config.has_panel_pin and not config.auto_enroll:
         if config.strict_https is False:
             return "HTTPS certificate verification disabled by configuration."
-        policy = "system certificate store (verification warnings)" if config.implicit_tls else "strict system certificate store"
+        policy = (
+            "system certificate store (trusts valid self-signed certificates with checks)"
+            if config.implicit_tls
+            else "strict system certificate store"
+        )
+        if config.implicit_tls:
+            request_url, _, _ = _webhook_request_target(config.target)
+            parsed = urlsplit(request_url)
+            if parsed.hostname:
+                observed = read_observed_self_signed_fingerprint(parsed.hostname, parsed.port or 443)
+                if observed:
+                    return f"Trust source {policy}; observed self-signed fingerprint {observed}."
         return f"Trust source {policy}."
     request_url, _, digest = _webhook_request_target(config.target)
     parsed = urlsplit(request_url)

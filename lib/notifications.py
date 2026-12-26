@@ -21,18 +21,23 @@ if TYPE_CHECKING:
     import ssl
     import urllib.error
     import urllib.request
-    from lib.notification_trust import PanelTrustError, panel_context
+    from lib.notification_trust import PanelTrustError, SelfSignedTrustError, panel_context
 
 _load_name, _lazy = lazy_names(globals(), {
     "ssl": ("ssl", None),
     "LAN_FIRST_USE": ("lib.notification_trust", "LAN_FIRST_USE"),
     "LAN_SUFFIX": ("lib.notification_trust", "LAN_SUFFIX"),
     "PanelTrustError": ("lib.notification_trust", "PanelTrustError"),
+    "SELF_SIGNED_VERIFY_CODES": ("lib.notification_trust", "SELF_SIGNED_VERIFY_CODES"),
+    "SelfSignedTrustError": ("lib.notification_trust", "SelfSignedTrustError"),
+    "describe_cert_verification_error": ("lib.notification_trust", "describe_cert_verification_error"),
+    "has_saved_lan_pin": ("lib.notification_trust", "has_saved_lan_pin"),
     "lan_panel_context": ("lib.notification_trust", "lan_panel_context"),
     "panel_context": ("lib.notification_trust", "panel_context"),
     "split_panel_fragment": ("lib.notification_trust", "split_panel_fragment"),
     "validate_lan_panel": ("lib.notification_trust", "validate_lan_panel"),
     "validate_panel_pin": ("lib.notification_trust", "validate_panel_pin"),
+    "verify_self_signed_context": ("lib.notification_trust", "verify_self_signed_context"),
 })
 DEBUG = 10
 INFO = 20
@@ -134,16 +139,36 @@ class WebhookFailure(StrEnum):
 
 
 _WEBHOOK_FAILURE_GUIDANCE = {
-    WebhookFailure.PANEL_CA: "Panel CA enrollment failed. Check port 8442, the receiver certificate and saved CA trust.",
+    WebhookFailure.PANEL_CA: "Panel CA enrollment failed. Check port 8442, the receiver certificate and saved CA trust, or run 'basaltw notify test --probe-only'.",
     WebhookFailure.CA_FILE: "The sender could not load the configured CA file. Check --notification-ca-file.",
-    WebhookFailure.CERTIFICATE: "HTTPS certificate verification failed. Check the receiver hostname and chain. "
+    WebhookFailure.CERTIFICATE: "HTTPS certificate verification failed. Check the receiver certificate expiry, hostname/IP SAN, and issuer CA with 'basaltw notify test --probe-only'. "
+    "Valid self-signed certificates are trusted by default unless strict verification, --notification-ca-file, or a panel pin is configured. "
     "For a private CA, verify it independently and supply its PEM with --notification-ca-file. "
     "For a Basaltwater panel, use its full link with the CA hash or choose --notify lan-panel - on a trusted LAN.",
-    WebhookFailure.TLS: "The HTTPS handshake failed. Check the receiver's TLS configuration.",
-    WebhookFailure.HTTP: "The receiver returned an unsuccessful HTTP status. Check the endpoint and token.",
-    WebhookFailure.CONNECTION: "The connection failed. Check DNS, routing, and receiver availability.",
-    WebhookFailure.UNKNOWN: "Check receiver connectivity, target/token, and setup output locally.",
+    WebhookFailure.TLS: "The HTTPS handshake failed. Verify the URL scheme (http:// vs https://), port, and that the receiver supports TLS 1.2 or newer.",
+    WebhookFailure.HTTP: "The receiver returned an unsuccessful HTTP status. Check the endpoint path, receiver status, and bearer token.",
+    WebhookFailure.CONNECTION: "The connection failed. Check DNS, routing, firewall rules, and receiver availability.",
+    WebhookFailure.UNKNOWN: "Delivery failed for an unexpected reason. Check receiver connectivity, run 'basaltw notify test', and inspect local logs.",
 }
+
+
+@dataclass(frozen=True)
+class DeliveryIssue:
+    """Secret-safe per-target failure or warning for setup output and CLI tools."""
+
+    target: str
+    category: WebhookFailure
+    summary: str
+    guidance: str
+    warning: bool = False
+
+
+def format_delivery_issue(issue: DeliveryIssue, *, include_target: bool = True) -> str:
+    """Format one DeliveryIssue concisely without trailing duplicate punctuation."""
+    summary = issue.summary.rstrip(".")
+    guidance = issue.guidance.strip()
+    body = f"{summary}. {guidance}" if guidance else f"{summary}."
+    return f"{issue.target}: {body}" if include_target else body
 
 
 def webhook_failure_guidance(failures: Iterable[WebhookFailure]) -> str:
@@ -160,9 +185,19 @@ class _WebhookCAError(RuntimeError):
 
 
 def _classify_webhook_failure(error: Exception) -> WebhookFailure:
+    import http.client
     import urllib.error
 
     ssl_mod = _lazy("ssl")
+    if isinstance(error, _lazy("SelfSignedTrustError")):
+        cause = error.__cause__
+        if isinstance(cause, ssl_mod.SSLCertVerificationError) or error.verify_code is not None:
+            return WebhookFailure.CERTIFICATE
+        if isinstance(cause, ssl_mod.SSLError):
+            return WebhookFailure.TLS
+        if isinstance(cause, OSError):
+            return WebhookFailure.CONNECTION
+        return WebhookFailure.CERTIFICATE
     if isinstance(error, _lazy("PanelTrustError")) and not isinstance(error.__cause__, ssl_mod.SSLCertVerificationError):
         return WebhookFailure.PANEL_CA
     if isinstance(error, _WebhookCAError):
@@ -175,9 +210,216 @@ def _classify_webhook_failure(error: Exception) -> WebhookFailure:
         return WebhookFailure.CERTIFICATE
     if isinstance(reason, ssl_mod.SSLError):
         return WebhookFailure.TLS
-    if isinstance(cause, OSError):
+    if isinstance(cause, (OSError, http.client.HTTPException)) or isinstance(reason, (OSError, http.client.HTTPException)):
         return WebhookFailure.CONNECTION
     return WebhookFailure.UNKNOWN
+
+
+def _http_status_label(code: int) -> str:
+    import http
+
+    try:
+        phrase = http.HTTPStatus(code).phrase
+    except ValueError:
+        return f"HTTP {code}"
+    return f"HTTP {code} ({phrase})"
+
+
+def _http_status_guidance(code: int, *, is_panel: bool) -> str:
+    if code in (401, 403):
+        if is_panel:
+            return "The panel rejected the bearer token. Confirm the sender link and update it with --notify webhook - or 'basaltw notify replace'."
+        return "The receiver rejected authentication. Verify the webhook token/secret and update the target with --notify webhook - or 'basaltw notify replace'."
+    if code in (404, 405):
+        if is_panel:
+            return "The panel ingest endpoint was not found or rejected POST. Confirm --web-panel-notification-ingest is enabled on the panel host."
+        return "The webhook endpoint was not found or rejected POST. Verify the receiver URL path and confirm the webhook receiver is enabled."
+    if code in (301, 302, 303, 307, 308):
+        return "The receiver returned an HTTP redirect (redirects are refused to protect credentials). Update --notify to the final URL."
+    if code == 413:
+        return "The receiver rejected the request body size. Check reverse-proxy upload limits (such as client_max_body_size)."
+    if code == 429:
+        return "The receiver rate-limited delivery. Wait and retry with 'basaltw notify flush --force'."
+    if 500 <= code <= 599:
+        return "The receiver returned a server error after retries. Check the receiver service status and logs."
+    return "Verify the webhook URL path, receiver status, and authentication settings."
+
+
+def _safe_ssl_reason(exc: ssl.SSLError) -> str:
+    reason = getattr(exc, "reason", None)
+    mapping = {
+        "WRONG_VERSION_NUMBER": "wrong TLS version (receiver may be serving plain HTTP on this port)",
+        "UNSUPPORTED_PROTOCOL": "unsupported TLS protocol version",
+        "SSLV3_ALERT_HANDSHAKE_FAILURE": "TLS handshake rejected by receiver",
+        "TLSV1_ALERT_PROTOCOL_VERSION": "receiver rejected TLS protocol version",
+        "UNEXPECTED_EOF_WHILE_READING": "connection closed during TLS handshake",
+    }
+    if isinstance(reason, str):
+        if reason in mapping:
+            return mapping[reason]
+        if re.fullmatch(r"[A-Z0-9_]{3,64}", reason):
+            return reason.lower().replace("_", " ")
+    return type(exc).__name__
+
+
+def _describe_delivery_failure(
+    config: NotificationConfig,
+    error: Exception,
+    category: WebhookFailure,
+    *,
+    enroll: bool = False,
+) -> DeliveryIssue:
+    """Build a secret-safe, actionable per-target failure diagnostic."""
+    import http.client
+    import socket
+    import subprocess
+    import urllib.error
+
+    ssl_mod = _lazy("ssl")
+    target = _redact_notification_target(config)
+
+    if isinstance(error, _lazy("SelfSignedTrustError")):
+        return DeliveryIssue(
+            target=target,
+            category=category,
+            summary=str(error),
+            guidance=error.guidance,
+        )
+
+    if isinstance(error, _lazy("PanelTrustError")):
+        return DeliveryIssue(
+            target=target,
+            category=category,
+            summary=str(error),
+            guidance=error.guidance or _WEBHOOK_FAILURE_GUIDANCE[WebhookFailure.PANEL_CA],
+        )
+
+    if isinstance(error, _WebhookCAError):
+        cause_detail = _webhook_connection_error(error.__cause__) if error.__cause__ else "read failed"
+        return DeliveryIssue(
+            target=target,
+            category=category,
+            summary=f"could not load --notification-ca-file ({cause_detail})",
+            guidance="Verify the absolute PEM path exists on the sender, is readable, and contains valid PEM certificates.",
+        )
+
+    cause = error.__cause__ if isinstance(error, RuntimeError) and error.__cause__ is not None else error
+
+    if config.type == "mailbox":
+        if isinstance(cause, FileNotFoundError):
+            return DeliveryIssue(
+                target=target,
+                category=category,
+                summary="local 'mail' command is not installed",
+                guidance="Install and configure a local mail transport agent (MTA) and mailutils on the sender.",
+            )
+        if isinstance(cause, subprocess.CalledProcessError):
+            return DeliveryIssue(
+                target=target,
+                category=category,
+                summary=f"local 'mail' command exited with status {cause.returncode}",
+                guidance="Check the local MTA configuration and mail logs on the sender.",
+            )
+        return DeliveryIssue(
+            target=target,
+            category=category,
+            summary=f"mailbox delivery failed ({type(cause).__name__})",
+            guidance="Check the local MTA configuration and mail logs on the sender.",
+        )
+
+    if isinstance(cause, urllib.error.HTTPError):
+        return DeliveryIssue(
+            target=target,
+            category=category,
+            summary=f"receiver returned {_http_status_label(cause.code)}",
+            guidance=_http_status_guidance(cause.code, is_panel=config.type == "web-panel"),
+        )
+
+    reason = cause.reason if isinstance(cause, urllib.error.URLError) else cause
+
+    if isinstance(reason, ssl_mod.SSLCertVerificationError):
+        verify_desc = _lazy("describe_cert_verification_error")(reason)
+        verify_code = getattr(reason, "verify_code", None)
+        pinned_panel = config.has_panel_pin or (
+            config.auto_enroll and _lazy("has_saved_lan_pin")(config.target)
+        )
+        if pinned_panel:
+            return DeliveryIssue(
+                target=target,
+                category=category,
+                summary=f"certificate no longer matches the saved panel CA pin ({verify_desc})",
+                guidance=(
+                    "Inspect cached trust with 'basaltw notify trust list'. If the panel CA was rotated, "
+                    "verify the new PEM SHA-256 on the panel host and run "
+                    "'basaltw notify trust renew INDEX --sha256 HASH' or "
+                    "'basaltw patch HOST USER --notification-panel-ca-sha256 PANEL_HOST HASH'."
+                ),
+            )
+        if config.auto_enroll and not enroll and verify_code in {20, 21}:
+            return DeliveryIssue(
+                target=target,
+                category=category,
+                summary=f"LAN panel CA is not enrolled on this sender yet ({verify_desc})",
+                guidance=(
+                    "Rerun setup or run 'basaltw notify test' to enroll the panel CA on port 8442, "
+                    "or supply its PEM with --notification-ca-file PATH."
+                ),
+            )
+        if not config.implicit_tls:
+            return DeliveryIssue(
+                target=target,
+                category=category,
+                summary=f"strict HTTPS certificate verification failed ({verify_desc})",
+                guidance=(
+                    "Check certificate expiry, hostname/IP SAN, and issuer CA with 'basaltw notify test --probe-only'. "
+                    "For a private CA, supply its PEM with --notification-ca-file PATH, or omit "
+                    "--notification-strict-https to trust valid self-signed certificates."
+                ),
+            )
+        return DeliveryIssue(
+            target=target,
+            category=category,
+            summary=f"HTTPS certificate verification failed ({verify_desc})",
+            guidance=(
+                "Inspect the receiver certificate with 'basaltw notify test --probe-only'. "
+                "For a private CA, supply its verified PEM with --notification-ca-file PATH; "
+                "for a Basaltwater panel, use its full link with .ca-sha256=HASH or --notify lan-panel -; "
+                "or pass --notification-allow-unverified-https to bypass certificate checks."
+            ),
+        )
+
+    if isinstance(reason, ssl_mod.SSLError):
+        return DeliveryIssue(
+            target=target,
+            category=category,
+            summary=f"HTTPS TLS handshake failed ({_safe_ssl_reason(reason)})",
+            guidance="Verify the URL scheme (http:// vs https://), port, and that the receiver supports TLS 1.2 or newer.",
+        )
+
+    if isinstance(reason, (OSError, http.client.HTTPException)) or isinstance(cause, (OSError, http.client.HTTPException)):
+        err = reason if isinstance(reason, (OSError, http.client.HTTPException)) else cause
+        detail = _webhook_connection_error(err)
+        if isinstance(err, ConnectionRefusedError):
+            guidance = "Verify the receiver service is running, listening on that port, and allowed by firewall rules."
+        elif isinstance(err, TimeoutError):
+            guidance = "Connection timed out. Verify network routing, firewall rules, and receiver availability from this host."
+        elif isinstance(err, socket.gaierror):
+            guidance = "DNS lookup failed. Verify the receiver hostname and DNS configuration on this sender."
+        else:
+            guidance = "Check network routing, firewall rules, and receiver availability, or run 'basaltw notify test'."
+        return DeliveryIssue(
+            target=target,
+            category=category,
+            summary=f"connection failed ({detail})",
+            guidance=guidance,
+        )
+
+    return DeliveryIssue(
+        target=target,
+        category=category,
+        summary=f"unexpected internal sender error ({type(error).__name__})",
+        guidance="This indicates an internal Basaltwater error rather than a receiver or flag issue; update Basaltwater or inspect local logs.",
+    )
 
 
 @dataclass
@@ -309,6 +551,7 @@ class NotificationSender:
     def __init__(
         self, configs: list[NotificationConfig], logger: Optional[Logger] = None, *,
         webhook_failures: set[WebhookFailure] | None = None,
+        delivery_issues: list[DeliveryIssue] | None = None,
         replay: bool = False, test: bool = False,
     ):
         """Initialize notification sender.
@@ -317,10 +560,13 @@ class NotificationSender:
             configs: List of notification configurations
             logger: Optional logger for debugging
             webhook_failures: Optional set populated with sanitized failure categories
+            delivery_issues: Optional list populated with secret-safe per-target
+                failure diagnostics and non-blocking warnings
         """
         self.configs = configs
         self.logger = logger
         self.webhook_failures = webhook_failures
+        self.delivery_issues = delivery_issues
         self.replay = replay
         self.test = test
     
@@ -338,7 +584,16 @@ class NotificationSender:
 
         try:
             rules = delivery.routes()
-        except (OSError, RuntimeError, ValueError):
+        except (OSError, RuntimeError, ValueError) as exc:
+            if self.delivery_issues is not None:
+                self.delivery_issues.append(
+                    DeliveryIssue(
+                        target="notification routes",
+                        category=WebhookFailure.UNKNOWN,
+                        summary=f"notification filter configuration could not be read ({type(exc).__name__})",
+                        guidance="Check permissions and syntax of /etc/basaltwater/notification-routes.json (or user notification-routes.json).",
+                    )
+                )
             if self.logger:
                 _log_event(self.logger, "Notification filters unavailable, skipping delivery", level=ERROR)
             return False
@@ -349,6 +604,7 @@ class NotificationSender:
         all_succeeded = True
         eligible_count = 0
         suppressed_levels: set[NotificationLevel] = set()
+        enroll_allowed = (notification.job == "setup" or self.test) and not self.replay
         for config in self.configs:
             tracked = False
             category = None
@@ -361,7 +617,12 @@ class NotificationSender:
                     # Check trust and reachability before the first alert.
                     if (notification.job == "setup" and config.level != "off"
                             and (config.has_panel_pin or config.auto_enroll)):
-                        _probe_pinned_webhook(config.target, automatic=config.auto_enroll)
+                        _probe_pinned_webhook(
+                            config.target,
+                            automatic=config.auto_enroll,
+                            warnings_out=self.delivery_issues,
+                            logger=self.logger,
+                        )
                     suppressed_levels.add(config.level)
                     continue
                 eligible_count += 1
@@ -379,8 +640,10 @@ class NotificationSender:
                         outgoing,
                         strict_https=config.strict_https,
                         ca_file=config.ca_file,
+                        implicit_tls=config.implicit_tls,
                         automatic=config.auto_enroll,
                         replay=self.replay,
+                        warnings_out=self.delivery_issues,
                     )
                 elif config.type == "mailbox":
                     self._send_mailbox(config.target, notification)
@@ -398,6 +661,11 @@ class NotificationSender:
                         category = WebhookFailure.CERTIFICATE_WARNING
                     if self.webhook_failures is not None:
                         self.webhook_failures.add(category)
+                issue = _describe_delivery_failure(
+                    config, e, category, enroll=enroll_allowed,
+                )
+                if self.delivery_issues is not None:
+                    self.delivery_issues.append(issue)
                 if self.logger:
                     _log_event(
                         self.logger,
@@ -405,10 +673,8 @@ class NotificationSender:
                         level=WARNING if category == WebhookFailure.CERTIFICATE_WARNING else ERROR,
                         job=notification.job,
                         notification_type=config.type,
-                        target=_redact_notification_target(config),
-                        error=(webhook_failure_guidance([category]) if category in {
-                            WebhookFailure.CERTIFICATE, WebhookFailure.CERTIFICATE_WARNING,
-                        } else str(e)),
+                        target=issue.target,
+                        error=format_delivery_issue(issue, include_target=False),
                     )
             if tracked:
                 try:
@@ -438,10 +704,13 @@ class NotificationSender:
         *,
         strict_https: bool | None = None,
         ca_file: str | None = None,
+        implicit_tls: bool = False,
         automatic: bool = False,
         replay: bool = False,
+        warnings_out: list[DeliveryIssue] | None = None,
     ) -> None:
         """Send webhook notification via HTTP POST."""
+        import http.client
         import json
         import urllib.error
         import urllib.request
@@ -460,8 +729,12 @@ class NotificationSender:
         if bearer_token is not None:
             headers['Authorization'] = f'Bearer {bearer_token}'
 
-        attempts = 1 if replay else len(_WEBHOOK_RETRY_DELAYS_SECONDS) + 1
-        for attempt in range(attempts):
+        max_attempts = 1 if replay else len(_WEBHOOK_RETRY_DELAYS_SECONDS) + 1
+        attempt = 0
+        active_tls = panel_tls
+        self_signed_checked = False
+        self_signed_result = None
+        while attempt < max_attempts:
             request = urllib.request.Request(
                 request_url,
                 data=data,
@@ -473,7 +746,7 @@ class NotificationSender:
                     request,
                     strict_https=strict_https,
                     ca_file=ca_file,
-                    panel_tls=panel_tls,
+                    panel_tls=active_tls,
                 ) as response:
                     status = int(response.status)
                     if not 200 <= status < 300:
@@ -484,35 +757,72 @@ class NotificationSender:
                             getattr(response, "headers", None),
                             response,
                         )
+                target_summary = notification_target_summary("webhook", url)
+                if self_signed_result is not None and self_signed_result.warnings:
+                    for warning in self_signed_result.warnings:
+                        issue = DeliveryIssue(
+                            target=target_summary,
+                            category=WebhookFailure.CERTIFICATE_WARNING,
+                            summary=warning.summary,
+                            guidance=warning.guidance,
+                            warning=True,
+                        )
+                        if warnings_out is not None:
+                            warnings_out.append(issue)
+                        if self.logger:
+                            _log_event(
+                                self.logger,
+                                "Self-signed webhook certificate warning",
+                                level=WARNING,
+                                job=notification.job,
+                                target=target_summary,
+                                warning=format_delivery_issue(issue, include_target=False),
+                            )
                 if self.logger:
+                    extra: dict[str, Any] = {}
+                    if self_signed_result is not None:
+                        extra["trust"] = "self-signed"
+                        extra["certificate_sha256"] = self_signed_result.fingerprint[:16]
                     _log_event(
                         self.logger,
                         "Webhook notification sent",
                         level=INFO,
                         job=notification.job,
                         status=notification.status,
-                        target=_redact_notification_target(
-                            NotificationConfig(type="webhook", target=url)
-                        ),
+                        target=target_summary,
                         attempts=attempt + 1,
+                        **extra,
                     )
                 return
             except urllib.error.HTTPError as exc:
                 exc.close()
                 if (
                     exc.code not in _WEBHOOK_RETRYABLE_STATUS_CODES
-                    or attempt == attempts - 1
+                    or attempt == max_attempts - 1
                 ):
                     raise RuntimeError(
                         f"Webhook returned HTTP {exc.code}"
                     ) from exc
                 failure = f"HTTP {exc.code}"
                 delay = _webhook_retry_delay(exc, attempt)
-            except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
+                attempt += 1
+            except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException) as exc:
                 reason = getattr(exc, "reason", exc)
                 if (
+                    implicit_tls
+                    and active_tls is None
+                    and request.type == "https"
+                    and isinstance(reason, ssl_mod.SSLCertVerificationError)
+                    and getattr(reason, "verify_code", None) in _lazy("SELF_SIGNED_VERIFY_CODES")
+                    and not self_signed_checked
+                ):
+                    self_signed_checked = True
+                    self_signed_result = _lazy("verify_self_signed_context")(request_url)
+                    active_tls = self_signed_result.context
+                    continue
+                if (
                     isinstance(reason, ssl_mod.SSLError)
-                    or attempt == attempts - 1
+                    or attempt == max_attempts - 1
                 ):
                     raise RuntimeError(
                         "Webhook connection failed: "
@@ -520,6 +830,7 @@ class NotificationSender:
                     ) from exc
                 failure = _webhook_connection_error(reason)
                 delay = _WEBHOOK_RETRY_DELAYS_SECONDS[attempt]
+                attempt += 1
 
             if self.logger:
                 _log_event(
@@ -527,10 +838,8 @@ class NotificationSender:
                     "Webhook notification retry scheduled",
                     level=WARNING,
                     job=notification.job,
-                    target=_redact_notification_target(
-                        NotificationConfig(type="webhook", target=url)
-                    ),
-                    failed_attempt=attempt + 1,
+                    target=notification_target_summary("webhook", url),
+                    failed_attempt=attempt,
                     reason=failure,
                     delay_seconds=delay,
                 )
@@ -600,7 +909,7 @@ class NotificationSender:
                 )
                     
         except (FileNotFoundError, subprocess.CalledProcessError) as e:
-            raise Exception(f"Failed to send email: {e}")
+            raise RuntimeError(f"Failed to send email ({type(e).__name__})") from e
 
 
 def send_notification(
@@ -619,6 +928,7 @@ def send_notification(
     delivery_policy: NotificationDeliveryPolicy = "always",
     *,
     webhook_failures: set[WebhookFailure] | None = None,
+    delivery_issues: list[DeliveryIssue] | None = None,
 ) -> bool:
     """Send a notification to configured targets."""
     notification = Notification(
@@ -635,7 +945,12 @@ def send_notification(
         delivery_policy=delivery_policy,
     )
     
-    sender = NotificationSender(configs, logger=logger, webhook_failures=webhook_failures)
+    sender = NotificationSender(
+        configs,
+        logger=logger,
+        webhook_failures=webhook_failures,
+        delivery_issues=delivery_issues,
+    )
     return sender.send(notification)
 
 
@@ -1033,6 +1348,7 @@ def send_setup_notification(
     ca_file: object = None,
     *,
     webhook_failures: set[WebhookFailure] | None = None,
+    delivery_issues: list[DeliveryIssue] | None = None,
     event_type: str = "setup",
 ) -> bool:
     """Send a notification summarizing setup results.
@@ -1099,6 +1415,7 @@ def send_setup_notification(
         state="success" if success else "firing",
         dedup_key=f"setup:{system_type}:{host}",
         webhook_failures=webhook_failures,
+        delivery_issues=delivery_issues,
     )
 
 
@@ -1189,18 +1506,26 @@ def _open_webhook_request(
     return opener.open(request, timeout=NETWORK_TIMEOUT_SECONDS)
 
 
-def _probe_pinned_webhook(target: str, *, automatic: bool = False) -> None:
+def _probe_pinned_webhook(
+    target: str,
+    *,
+    automatic: bool = False,
+    warnings_out: list[DeliveryIssue] | None = None,
+    logger: Optional[Logger] = None,
+) -> None:
     """Verify the pinned HTTPS origin without sending notification data."""
     import http.client
     import urllib.error
     import urllib.parse
     import urllib.request
 
+    ssl_mod = _lazy("ssl")
     request_url, _, digest = _webhook_request_target(target)
     context = _panel_context_for_target(request_url, digest, enroll=True, automatic=automatic)
     parsed = urllib.parse.urlsplit(request_url)
     origin = parsed._replace(path="/", query="").geturl()
     request = urllib.request.Request(origin, method="HEAD")
+    self_signed_result = None
     try:
         _open_webhook_request(request, panel_tls=context).close()
     except urllib.error.HTTPError as exc:
@@ -1208,7 +1533,43 @@ def _probe_pinned_webhook(target: str, *, automatic: bool = False) -> None:
         # may require authentication or redirect from its root page.
         exc.close()
     except (OSError, http.client.HTTPException) as exc:
-        raise RuntimeError("Could not verify the panel HTTPS listener") from exc
+        reason = getattr(exc, "reason", exc)
+        if (
+            automatic
+            and context is None
+            and isinstance(reason, ssl_mod.SSLCertVerificationError)
+            and getattr(reason, "verify_code", None) in _lazy("SELF_SIGNED_VERIFY_CODES")
+        ):
+            self_signed_result = _lazy("verify_self_signed_context")(request_url)
+            try:
+                _open_webhook_request(request, panel_tls=self_signed_result.context).close()
+            except urllib.error.HTTPError as http_exc:
+                http_exc.close()
+            except (OSError, http.client.HTTPException) as probe_exc:
+                raise RuntimeError("Could not verify the panel HTTPS listener") from probe_exc
+        else:
+            raise RuntimeError("Could not verify the panel HTTPS listener") from exc
+    if self_signed_result is not None and self_signed_result.warnings:
+        target_summary = notification_target_summary("webhook", target)
+        for warning in self_signed_result.warnings:
+            issue = DeliveryIssue(
+                target=target_summary,
+                category=WebhookFailure.CERTIFICATE_WARNING,
+                summary=warning.summary,
+                guidance=warning.guidance,
+                warning=True,
+            )
+            if warnings_out is not None:
+                warnings_out.append(issue)
+            if logger:
+                _log_event(
+                    logger,
+                    "Self-signed webhook certificate warning",
+                    level=WARNING,
+                    job="setup",
+                    target=target_summary,
+                    warning=format_delivery_issue(issue, include_target=False),
+                )
 
 
 def _webhook_ssl_context(strict_https: bool | None = None, ca_file: str | None = None) -> ssl.SSLContext:

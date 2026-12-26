@@ -102,11 +102,13 @@ Omitted options
 preserve saved targets, level, and HTTPS policy. Use
 `basaltw refresh --notification-level off` to pause delivery; restore `normal`
 to receive completion/failure results again. `warning` or `error` keeps only
-failures. HTTPS verifies certificates and hostnames by default. Use
-`--notification-strict-https` to restore verification after an opt-out, or
-`--notification-ca-file PATH` to enable verification with an additional CA.
-Use `--notification-allow-unverified-https` to override a saved strict setting.
-Use `--notification-ca-file ''` in the same command to clear a saved CA bundle.
+failures. By default, HTTPS checks the system store first and trusts valid
+self-signed certificates with sanity checks and warnings. Use
+`--notification-strict-https` to require system or configured CA verification,
+or `--notification-ca-file PATH` to enable strict verification with an
+additional CA. Use `--notification-allow-unverified-https` to disable
+certificate checks completely. Use `--notification-ca-file ''` in the same
+command to clear a saved CA bundle.
 Use [local notification management](../services/notifications.md#manage-notifications-on-the-sender)
 to replace, filter, disable or remove a destination without repeating setup.
 Run `basaltw notify test --probe-only` for a credential-free HTTPS check.

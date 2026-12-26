@@ -295,10 +295,14 @@ Fully restart the client after installation. Obtain first-enrollment
 instructions and the expected hash through a trusted channel; do not trust
 a script or checksum from a page opened past a certificate warning.
 
-Webhook delivery verifies the certificate chain and hostname by default.
-For a private CA, independently verify its fingerprint and install the CA in
-the sender's trust store, or pass its absolute PEM path with
-`--notification-ca-file` to add it for webhook delivery. [Notification delivery](notifications.md)
+By default, webhook delivery checks the system certificate store first and
+trusts valid self-signed certificates after sanity checks (valid signature,
+dates, matching hostname/IP SAN, and `serverAuth` purpose) with warnings on
+suspicious changes or non-private hosts. For a private CA (such as a managed
+VM CA), independently verify its fingerprint and install the CA in the sender's
+trust store, use automatic LAN enrollment for a private-IP panel, or pass its
+absolute PEM path with `--notification-ca-file` for strict verification.
+[Notification delivery](notifications.md)
 
 ## Linux
 
