@@ -443,6 +443,14 @@ def _probe_peer_certificates(host: str, port: int, *, timeout: float) -> tuple[b
                 chain = list(tls_sock.get_unverified_chain() or ())
                 if chain:
                     return leaf_der, chain
+            else:
+                # CPython 3.11 and 3.12 expose the chain on the TLS engine,
+                # whose certificate objects serialize to PEM by default.
+                get_chain = getattr(getattr(tls_sock, "_sslobj", None), "get_unverified_chain", None)
+                if get_chain is not None:
+                    chain = get_chain()
+                    if chain:
+                        return leaf_der, [ssl.PEM_cert_to_DER_cert(cert.public_bytes()) for cert in chain]
             return leaf_der, [leaf_der]
 
 
