@@ -95,13 +95,17 @@ agent session** to reload one thread without restarting the whole server.
   The CachyOS staging and database checks ran on Linux. On 0.1.18 a fresh
   server started and created its database at migration 185. Preflight accepted
   protocols 3 and 4 through a symlink. A managed Debian VM updated to 0.1.18
-  passes doctor, with launcher and server on the same version. Downgrade
-  refusal and pairing have not been repeated on 0.1.18. Managed service recovery
-  and native workstation activation still need qualification.
+  passes doctor, with launcher and server on the same version. Pairing,
+  managed service recovery, and native workstation activation still need
+  qualification on 0.1.18.
 - **Service recovery.** Disposable checks exercised WAL data behind a
   symlinked V2 database and confirmed that an older runtime stays stopped
   after a failed update if it cannot read the migrated database. Native
   authentication and Connect CLI queries can migrate offline state.
+  A separate Debian amd64 fixture used the native `t3 serve` binaries on
+  loopback. T3 0.1.18 migrated a copy of a 0.1.17 V2 database from migration
+  164 to 185. T3 0.1.17 rejected the migrated copy and started from the
+  restored pre-upgrade copy. Both database versions passed SQLite integrity.
   Basaltwater checks the matching running version before its advisory
   Connect probe or one-time pairing operation.
   [Runtime updates and recovery](t3-service.md#runtime-updates-and-recovery)
