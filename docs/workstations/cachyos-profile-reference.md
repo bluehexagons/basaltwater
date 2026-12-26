@@ -127,12 +127,29 @@ account cannot inspect every process. It keeps the recorded rollback and
 running releases. Incomplete observations still defer removal.
 
 The job runs the shared [user cache policies](../agents/storage-cleanup-caches.md)
-including eligible Podman images, then ordinary pacman retention. It never
+including eligible Podman images, then the selected pacman policy. It never
 runs upgrades or pressure recovery. Existing distro timers stay unchanged.
 For future disposable build trees, use
 `basaltw agent storage register-artifact --keep-days 7 --json` and write
 reproducible output into the returned path. Keep reports and source elsewhere.
 Only registered scratch directories qualify for that policy.
+
+For a smaller download cache, preview the compact policy and select it when
+installing or refreshing the timer. The installer records the selection in
+the root-owned deployment. Running it again without the flag restores the
+ordinary two-version policy.
+
+```fish
+python3 -I common/cachyos_cleanup.py --compact --dry-run --json
+sudo /usr/bin/bash scripts/cachyos-cleanup/install.sh --compact-packages
+```
+
+Compact cleanup keeps the newest complete download per package and
+architecture. It keeps two for the boot, kernel, firmware and graphics
+families listed in `_ROLLBACK_PACKAGE`. It also preserves installed versions,
+the 14-day access and modification window, partial downloads and linked
+files. For an immediate package-only pass after installation, run
+`sudo /usr/bin/python3 -I /usr/local/lib/basaltwater-cachyos-cleanup/common/cachyos_cleanup.py --compact --apply --json`.
 
 To stop future runs for this account, use
 `sudo systemctl disable --now "basaltwater-cachyos-cleanup@$USER.timer"`.

@@ -32,6 +32,11 @@ PACMAN_LOCK = Path("/var/lib/pacman/db.lck")
 PACSORT = "/usr/bin/pacsort"
 KEEP_VERSIONS = 2
 MIN_AGE_DAYS = 14
+_ROLLBACK_PACKAGE = re.compile(
+    r"^(?:lib32-)?(?:linux|dkms|mesa|vulkan|nvidia|amdvlk|intel-media|libva|libglvnd|libdrm|xf86-video|"
+    r"amd-ucode|intel-ucode|grub|systemd|dracut|mkinitcpio|limine|efibootmgr|refind|shim|"
+    r"cachyos-kernel|cachyos-plymouth)(?:-|$)"
+)
 PRESSURE_KEEP_VERSIONS = 1
 PRESSURE_MIN_AGE_DAYS = 7
 PRESSURE_TARGET_BYTES = 2 * 1024**3
@@ -79,7 +84,7 @@ def _under_pressure() -> bool:
             or (capacity.f_files > 0 and capacity.f_favail < PRESSURE_MIN_INODES))
 
 
-def _surplus_archives(keep: int) -> list[PackageArchive]:
+def _surplus_archives(keep: int, *, compact: bool = False) -> list[PackageArchive]:
     # Feed only completed files to the native version sorter. paccache's
     # filename glob includes .part files and counts duplicate formats as versions.
     archives: dict[str, PackageArchive] = {}
@@ -98,7 +103,7 @@ def _surplus_archives(keep: int) -> list[PackageArchive]:
             info = path.lstat()
         except FileNotFoundError:
             continue
-        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0:
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_nlink != 1:
             continue
         archives[path.name] = PackageArchive(path, info, package, f"{version}-{release}", architecture)
         inventory_size += len(path.name) + 1  # The archive pattern permits only ASCII.
@@ -123,7 +128,8 @@ def _surplus_archives(keep: int) -> list[PackageArchive]:
     for name in names:
         archive = archives[name]
         versions = retained.setdefault((archive.package, archive.architecture), set())
-        if len(versions) < keep:
+        limit = 1 if compact and not _ROLLBACK_PACKAGE.match(archive.package) else keep
+        if len(versions) < limit:
             versions.add(archive.version)
         elif archive.version not in versions:
             surplus.append(archive)
@@ -131,11 +137,13 @@ def _surplus_archives(keep: int) -> list[PackageArchive]:
 
 
 def prune_package_cache(
-    *, dry_run: bool, pressure: bool = False, summary: dict[str, object] | None = None,
+    *, dry_run: bool, pressure: bool = False, compact: bool = False, summary: dict[str, object] | None = None,
 ) -> int:
     """Prune old top-level archives after retaining complete cached versions."""
     if not dry_run and os.geteuid() != 0:
         raise RuntimeError("Package-cache removal must run as root through the setup step")
+    if compact and pressure:
+        raise ValueError("Choose one package cache policy")
     def report(text: str) -> None:
         if summary is None:
             print(text)
@@ -171,7 +179,7 @@ def prune_package_cache(
         return 0
     keep = PRESSURE_KEEP_VERSIONS if pressure else KEEP_VERSIONS
     age = PRESSURE_MIN_AGE_DAYS if pressure else MIN_AGE_DAYS
-    surplus = _surplus_archives(keep)
+    surplus = _surplus_archives(keep, compact=compact)
     if not surplus:
         report("  Pacman cache: no old surplus downloads to prune")
         if summary is not None:
@@ -183,12 +191,12 @@ def prune_package_cache(
         query = run_captured(["/usr/bin/pacman", "-Q"], env=_ENVIRONMENT, timeout=30, max_bytes=_INVENTORY_LIMIT)
     except (OSError, subprocess.SubprocessError) as exc:
         raise RuntimeError("Installed package inventory failed or exceeded its limits; no archives were removed") from exc
-    if query.returncode or strip_pacman_sync_db_stderr(query.stderr or "").strip():
+    if query.returncode or strip_pacman_sync_db_stderr(query.stderr or "") or not (query.stdout or "").strip():
         raise RuntimeError("Cannot inspect installed package versions; no archives were removed")
     installed = {}
     for line in (query.stdout or "").splitlines():
         fields = line.split()
-        if len(fields) != 2:
+        if len(fields) != 2 or fields[0] in installed:
             raise RuntimeError("Unrecognized pacman package inventory; no archives were removed")
         installed[validate_arch_package_name(fields[0])] = fields[1]
     cutoff = time.time() - age * 86400
@@ -206,7 +214,7 @@ def prune_package_cache(
             info = signature.lstat()
         except FileNotFoundError:
             continue
-        if (stat.S_ISREG(info.st_mode) and info.st_uid == 0
+        if (stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_nlink == 1
                 and max(info.st_atime, info.st_mtime) < cutoff):
             eligible[signature] = Archive(signature, info)
     removed = 0
@@ -228,7 +236,7 @@ def prune_package_cache(
             current = archive.path.lstat()
         except FileNotFoundError:
             continue
-        if (not stat.S_ISREG(current.st_mode) or current.st_uid != 0
+        if (not stat.S_ISREG(current.st_mode) or current.st_uid != 0 or current.st_nlink != 1
                 or (current.st_dev, current.st_ino, current.st_atime_ns, current.st_mtime_ns)
                 != (archive.info.st_dev, archive.info.st_ino, archive.info.st_atime_ns, archive.info.st_mtime_ns)):
             continue
@@ -238,8 +246,9 @@ def prune_package_cache(
         removed_bytes += current.st_size
     count = len(eligible) if dry_run else removed
     size = sum(archive.info.st_size for archive in eligible.values()) if dry_run else removed_bytes
+    versions = "one version, two for boot, kernel and graphics packages" if compact else f"{keep} versions"
     report(f"  Pacman cache: {'would remove' if dry_run else 'removed'} {count} old archive/signature files "
-           f"({size:,} bytes); keeping {keep} versions and {age} days (plus installed versions)")
+           f"({size:,} bytes), keeping {versions} and {age} days (plus installed versions)")
     if summary is not None:
         free, low = capacity()
         archive_count = sum(not archive.path.name.endswith(".sig") for archive in eligible.values()) if dry_run else sum(
@@ -305,12 +314,14 @@ def main() -> int:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--apply", action="store_true")
     mode.add_argument("--dry-run", action="store_true")
-    parser.add_argument("--pressure", action="store_true", help="Below 2 GiB or 10,000 free inodes, keep one version and seven days")
+    policy = parser.add_mutually_exclusive_group()
+    policy.add_argument("--pressure", action="store_true", help="Below 2 GiB or 10,000 free inodes, keep one version and seven days")
+    policy.add_argument("--compact", action="store_true", help="Keep one download per architecture, two for boot, kernel and graphics packages, plus installed and recent versions")
     parser.add_argument("--json", action="store_true", help="Emit a machine-readable cleanup summary")
     args = parser.parse_args()
     summary: dict[str, object] | None = {} if args.json else None
     try:
-        prune_package_cache(dry_run=not args.apply, pressure=args.pressure, summary=summary)
+        prune_package_cache(dry_run=not args.apply, pressure=args.pressure, compact=args.compact, summary=summary)
     except (OSError, RuntimeError, ValueError) as exc:
         if summary is None:
             print(f"Error: {exc}")

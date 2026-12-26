@@ -132,7 +132,9 @@ same scope and protected categories.
    dependencies. For Codex and T3 sessions, use metadata only and refer
    native Codex cleanup to the dedicated pass below. Check the existing
    CachyOS cleanup timer, last outcome and read-only package preview
-   (`python3 -B -I common/cachyos_cleanup.py --dry-run --json`). Report
+   (`python3 -B -I common/cachyos_cleanup.py --dry-run --json`). Add
+   `--compact` when the installed timer has the root-owned marker
+   `/usr/local/lib/basaltwater-cachyos-cleanup/.compact-packages`. Report
    eligible downloads separately from total cache size. Preserve T3 conversations
    and all provider history outside that pass.
 

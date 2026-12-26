@@ -29,7 +29,7 @@ class PackageCleanupTests(unittest.TestCase):
         self.cache.mkdir()
         self.lock = self.home / "db.lck"
         self.sorted_names = None
-        self.installed = ""
+        self.installed = "pacman 1.0-1\n"
         self.error = ""
         stack.enter_context(patch.object(cleanup, "PACKAGE_CACHE", self.cache))
         stack.enter_context(patch.object(cleanup, "PACMAN_LOCK", self.lock))
@@ -44,7 +44,7 @@ class PackageCleanupTests(unittest.TestCase):
             info = actual_lstat(path)
             # Simulate pacman's root-owned archives without chown or sudo.
             return SimpleNamespace(**{key: 0 if key == "st_uid" else getattr(info, key)
-                                      for key in ("st_uid", "st_mode", "st_dev", "st_ino", "st_size",
+                                      for key in ("st_uid", "st_mode", "st_nlink", "st_dev", "st_ino", "st_size",
                                                   "st_atime", "st_mtime", "st_atime_ns", "st_mtime_ns")})
 
         stack.enter_context(patch.object(Path, "lstat", root_owned))
@@ -116,6 +116,33 @@ class PackageCleanupTests(unittest.TestCase):
         self.assertTrue(old.exists())
         self.assertTrue(all(call.args[0][0] != "sudo" for call in self.capture.call_args_list))
         self.run.assert_not_called()
+
+    def test_compact_retains_installed_recent_and_platform_rollback_downloads(self):
+        self.installed = "example 1.0-1\n"
+        kept = [self.archive("example-1.0-1-any.pkg.tar.zst", surplus=False)]
+        for package in ("example", "linux-cachyos-lts", "grub", "lib32-vulkan-intel", "nvidia-utils", "systemd"):
+            kept.append(self.archive(f"{package}-3.0-1-any.pkg.tar.zst", surplus=False))
+            if package != "example":
+                kept.append(self.archive(f"{package}-2.0-1-any.pkg.tar.zst", surplus=False))
+        old = self.archive("example-2.0-1-any.pkg.tar.zst", surplus=False)
+        kept.append(self.archive("example-2.0-1-aarch64.pkg.tar.zst", surplus=False))
+        kept.append(self.archive("example-0.9-1-any.pkg.tar.zst", age=13, surplus=False))
+        self.assertEqual(cleanup.prune_package_cache(dry_run=True), 0)
+        self.assertEqual(cleanup.prune_package_cache(dry_run=True, compact=True), 1)
+        self.assertTrue(old.exists())
+        self.assertEqual(cleanup.prune_package_cache(dry_run=False, compact=True), 1)
+        self.assertFalse(old.exists())
+        self.assertTrue(all(path.exists() for path in kept))
+
+    def test_empty_or_conflicting_inventory_and_hardlinks_protect_archives(self):
+        old = self.archive("example-1.0-1-any.pkg.tar.zst")
+        for self.installed in ("", "example 1.0-1\nexample 2.0-1\n"):
+            with self.assertRaisesRegex(RuntimeError, "no archives were removed"):
+                cleanup.prune_package_cache(dry_run=False, compact=True)
+        self.installed = "pacman 1.0-1\n"
+        (self.cache / "another-name").hardlink_to(old)
+        self.assertEqual(cleanup.prune_package_cache(dry_run=False, compact=True), 0)
+        self.assertTrue(old.exists())
 
     def test_pressure_retains_recent_and_installed_versions_and_stops_at_target(self):
         old = self.archive("example-1.0-1-x86_64.pkg.tar.zst", age=10, surplus=False)

@@ -93,8 +93,11 @@ def run_weekly(username: str) -> int:
     # Measure before package pruning, which can share the home filesystem.
     after = _snapshot(account)
     try:
+        command = ["/usr/bin/python3", "-I", str(PACKAGE_CLEANUP), "--apply", "--json"]
+        if (ROOT / ".compact-packages").is_file():
+            command.append("--compact")
         package_cache = run_captured(
-            ["/usr/bin/python3", "-I", str(PACKAGE_CLEANUP), "--apply", "--json"],
+            command,
             env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"}, max_bytes=8192, timeout=1800,
         )
         package_result = json.loads(package_cache.stdout)

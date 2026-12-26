@@ -77,13 +77,16 @@ class CachyOSNotificationTests(unittest.TestCase):
         after = {"home_free_bytes": 2048, "development_archive_count": 1,
                  "development_archive_bytes": 900, "development_evidence_files": 3}
         package = SimpleNamespace(returncode=0, stdout=json.dumps({"reclaimed_bytes": 4096}))
-        with patch.object(weekly.sys, "flags", SimpleNamespace(isolated=True)), \
+        with tempfile.TemporaryDirectory() as root, patch.object(weekly, "ROOT", Path(root)), \
+                patch.object(weekly.sys, "flags", SimpleNamespace(isolated=True)), \
                 patch.object(weekly.os, "geteuid", return_value=0), \
                 patch.object(weekly, "_safe_account", return_value=account), \
                 patch.object(weekly, "_snapshot", side_effect=[before, after, {"home_free_bytes": 6144}]), \
-                patch.object(weekly, "run_captured", return_value=package), \
+                patch.object(weekly, "run_captured", return_value=package) as prune, \
                 patch.object(weekly.subprocess, "run", return_value=SimpleNamespace(returncode=0)) as run:
+            (Path(root) / ".compact-packages").touch()
             self.assertEqual(weekly.run_weekly("human"), 0)
+            self.assertEqual(prune.call_args.args[0][-3:], ["--apply", "--json", "--compact"])
         command = run.call_args.args[0]
         self.assertEqual(command[0], "/usr/bin/setpriv")
         self.assertIn("--reuid=1000", command)
