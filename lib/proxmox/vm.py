@@ -62,6 +62,7 @@ from lib.proxmox.guest import (
     _wait_for_guest_ssh,
     auto_detect_bridge,
     enroll_provisioned_guest_host_keys,
+    find_guests_mentioning,
     guest_provisioning_locks,
     remote_proxmox_locks,
     require_amd64_guest_host,
@@ -781,28 +782,17 @@ def _parse_existing_vm(vmid: int, config_text: str) -> _ExistingVM:
     )
 
 
-def _list_existing_vms(
+def _find_existing_vms(
     node_ip: str,
     user: str,
     ssh_opts: StrList,
+    target_ip: str,
+    desired_name: Optional[str],
 ) -> list[_ExistingVM]:
-    """Return identity data for every QEMU VM on ``node_ip``."""
+    """Return identity data for QEMU VMs that may use this address or name."""
 
-    result = _ssh_run(node_ip, user, ssh_opts, "qm list", dry_run=False)
-    if result.returncode != 0:
-        detail = command_error(result)
-        raise ProvisionError(f"Failed to query VMs on {node_ip}: {detail}")
-    vmids: list[int] = []
-    for line in (result.stdout or "").splitlines()[1:]:
-        parts = line.split()
-        if not parts:
-            continue
-        try:
-            vmids.append(int(parts[0]))
-        except ValueError:
-            continue
     existing: list[_ExistingVM] = []
-    for vmid in vmids:
+    for vmid in find_guests_mentioning(node_ip, user, ssh_opts, "qm", [target_ip, desired_name or ""], ssh_run=_ssh_run):
         cfg = _ssh_run(node_ip, user, ssh_opts, f"qm config {vmid}", dry_run=False)
         if cfg.returncode != 0:
             detail = command_error(cfg)
@@ -1411,7 +1401,7 @@ def _reconcile_existing_vm(
     attachments = set(attach_missing_data_disks or ())
     desired.validate(attachments)
     vm = _match_existing_vm(
-        _list_existing_vms(node_ip, user, ssh_opts),
+        _find_existing_vms(node_ip, user, ssh_opts, target_ip, desired_name),
         node_ip,
         target_ip,
         desired_name,
@@ -1525,7 +1515,7 @@ def verify_vm_rebind_source_stopped(
     ssh_opts = _ssh_opts(config.hosted_key)
     matches = [
         vm
-        for vm in _list_existing_vms(node_ip, config.hosted_user, ssh_opts)
+        for vm in _find_existing_vms(node_ip, config.hosted_user, ssh_opts, target_ip, desired_name)
         if target_ip in vm.ipv4_addresses
         or vm.name.lower() == desired_name.lower()
     ]

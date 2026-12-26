@@ -349,7 +349,7 @@ class TestLifecycleProvisioning(unittest.TestCase):
     def test_existing_vm_policy_is_applied_after_identity_and_reachability_checks(self) -> None:
         config_text = "name: example\nonboot: 1\nipconfig0: ip=192.0.2.50/24,gw=192.0.2.1\n"
         replies = [
-            _result("VMID NAME STATUS\n101 example running\n"),
+            _result("./101.conf\n"),
             _result(config_text), _result("status: running\n"), _result("READY\n"),
             _result(config_text), _result(), _result(config_text.replace("onboot: 1", "onboot: 0")),
         ]
@@ -362,7 +362,7 @@ class TestLifecycleProvisioning(unittest.TestCase):
 
     def test_existing_vm_identity_mismatch_never_changes_policy(self) -> None:
         with patch("lib.proxmox.vm._ssh_run", side_effect=[
-            _result("VMID NAME STATUS\n101 other running\n"),
+            _result("./101.conf\n"),
             _result("name: other\nipconfig0: ip=192.0.2.50/24,gw=192.0.2.1\n"),
         ]) as run:
             with self.assertRaisesRegex(ProvisionError, "expected saved name"):

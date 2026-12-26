@@ -34,6 +34,7 @@ from lib.proxmox.guest import (
     _wait_for_guest_ssh,
     auto_detect_bridge,
     enroll_provisioned_guest_host_keys,
+    find_guests_mentioning,
     guest_provisioning_locks,
     remote_proxmox_locks,
     require_amd64_guest_host,
@@ -118,30 +119,11 @@ def _find_containers_by_ip(
     dry_run: bool = False,
 ) -> list[tuple[int, dict[str, str]]]:
     """Inspect successful inventory/config queries before returning IP matches."""
-    result = _ssh_run(
-        node_ip, user, opts,
-        "pct list",
-        dry_run=dry_run
-    )
-
-    if dry_run:
-        return []
-    if result.returncode != 0:
-        detail = command_error(result)
-        raise ProvisionError(f"Failed to query containers on {node_ip}: {detail}")
-    if not result.stdout.strip():
-        return []
-
     matches: list[tuple[int, dict[str, str]]] = []
-    for line in result.stdout.splitlines():
-        fields = line.split()
-        if not fields or not fields[0].isdigit():
-            continue
-        vmid = fields[0]
+    for vmid in find_guests_mentioning(node_ip, user, opts, "pct", [target_ip], ssh_run=_ssh_run, dry_run=dry_run):
         config_result = _ssh_run(
             node_ip, user, opts,
             f"pct config {vmid}",
-            dry_run=dry_run
         )
         if config_result.returncode != 0:
             detail = command_error(config_result)
@@ -162,7 +144,7 @@ def _find_containers_by_ip(
                 continue
             container_ip = match.group(1).split('/', 1)[0].strip()
             if container_ip == target_ip:
-                matches.append((int(vmid), observed))
+                matches.append((vmid, observed))
                 break
 
     return matches

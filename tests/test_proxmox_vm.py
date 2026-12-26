@@ -1020,10 +1020,9 @@ class TestVMDataDisks(unittest.TestCase):
 class TestReuseExistingVM(unittest.TestCase):
     @patch("lib.proxmox.vm._ssh_run")
     def test_finds_match(self, mock_run):
-        # First call: qm list. Second call: qm config 100 (no match).
-        # Third call: qm config 101 (match).
+        # The stored configurations of both mention the address; only 101 uses it.
         mock_run.side_effect = [
-            MagicMock(returncode=0, stdout="VMID NAME STATUS\n100 a running\n101 b running\n"),
+            MagicMock(returncode=0, stdout="./101.conf\n./100.conf\n"),
             MagicMock(returncode=0, stdout="name: a\nnet0: virtio,bridge=vmbr0\nipconfig0: ip=10.0.0.1/24,gw=10.0.0.254\n"),
             MagicMock(returncode=0, stdout="name: b\nipconfig0: ip=10.0.0.50/24,gw=10.0.0.254\n"),
             MagicMock(returncode=0, stdout="status: running\n"),
@@ -1034,7 +1033,7 @@ class TestReuseExistingVM(unittest.TestCase):
     @patch("lib.proxmox.vm._ssh_run")
     def test_no_match(self, mock_run):
         mock_run.side_effect = [
-            MagicMock(returncode=0, stdout="VMID NAME STATUS\n100 a running\n"),
+            MagicMock(returncode=0, stdout="./100.conf\n"),
             MagicMock(returncode=0, stdout="ipconfig0: ip=10.0.0.99/24,gw=10.0.0.254\n"),
         ]
         self.assertIsNone(_reconcile_existing_vm("10.0.0.1", "10.0.0.50", None, "root", []))
@@ -1053,7 +1052,7 @@ class TestReuseExistingVM(unittest.TestCase):
     @patch("lib.proxmox.vm._ssh_run")
     def test_unreachable_match_is_not_silently_reused(self, mock_run):
         mock_run.side_effect = [
-            MagicMock(returncode=0, stdout="VMID NAME STATUS\n101 b running\n"),
+            MagicMock(returncode=0, stdout="./101.conf\n"),
             MagicMock(returncode=0, stdout="ipconfig0: ip=10.0.0.50/24,gw=10.0.0.254\n"),
             MagicMock(returncode=0, stdout="status: stopped\n"),
             MagicMock(returncode=1, stdout=""),
@@ -1064,7 +1063,7 @@ class TestReuseExistingVM(unittest.TestCase):
     @patch("lib.proxmox.vm._ssh_run")
     def test_existing_target_is_renamed_and_verified(self, mock_run):
         mock_run.side_effect = [
-            MagicMock(returncode=0, stdout="VMID NAME STATUS\n112 agent-min-1 running\n"),
+            MagicMock(returncode=0, stdout="./112.conf\n"),
             MagicMock(
                 returncode=0,
                 stdout="name: agent-min-1\nipconfig0: ip=10.0.0.50/24,gw=10.0.0.1\n",
@@ -1092,7 +1091,7 @@ class TestReuseExistingVM(unittest.TestCase):
     @patch("lib.proxmox.vm._ssh_run")
     def test_existing_target_cores_are_reconciled_and_verified(self, mock_run):
         mock_run.side_effect = [
-            MagicMock(returncode=0, stdout="VMID NAME STATUS\n112 agent-2 running\n"),
+            MagicMock(returncode=0, stdout="./112.conf\n"),
             MagicMock(
                 returncode=0,
                 stdout=(
@@ -1137,7 +1136,7 @@ class TestReuseExistingVM(unittest.TestCase):
     @patch("lib.proxmox.vm._ssh_run")
     def test_existing_target_matching_cores_are_not_rewritten(self, mock_run):
         mock_run.side_effect = [
-            MagicMock(returncode=0, stdout="VMID NAME STATUS\n112 agent-2 running\n"),
+            MagicMock(returncode=0, stdout="./112.conf\n"),
             MagicMock(
                 returncode=0,
                 stdout=(
@@ -1166,7 +1165,7 @@ class TestReuseExistingVM(unittest.TestCase):
     @patch("lib.proxmox.vm._ssh_run")
     def test_existing_target_rejects_unverified_core_update(self, mock_run):
         mock_run.side_effect = [
-            MagicMock(returncode=0, stdout="VMID NAME STATUS\n112 agent-2 running\n"),
+            MagicMock(returncode=0, stdout="./112.conf\n"),
             MagicMock(
                 returncode=0,
                 stdout=(
@@ -1201,7 +1200,7 @@ class TestReuseExistingVM(unittest.TestCase):
     @patch("lib.proxmox.vm._ssh_run")
     def test_duplicate_desired_name_stops_before_creation(self, mock_run):
         mock_run.side_effect = [
-            MagicMock(returncode=0, stdout="VMID NAME STATUS\n112 agent-min-1 running\n"),
+            MagicMock(returncode=0, stdout="./112.conf\n"),
             MagicMock(
                 returncode=0,
                 stdout="name: agent-min-1\nipconfig0: ip=10.0.0.40/24,gw=10.0.0.1\n",
@@ -1218,11 +1217,7 @@ class TestReuseExistingVM(unittest.TestCase):
         mock_run.side_effect = [
             MagicMock(
                 returncode=0,
-                stdout=(
-                    "VMID NAME STATUS\n"
-                    "112 agent-min-2 running\n"
-                    "113 agent-min-1 running\n"
-                ),
+                stdout="./112.conf\n./113.conf\n",
             ),
             MagicMock(
                 returncode=0,
@@ -1244,7 +1239,7 @@ class TestReuseExistingVM(unittest.TestCase):
         mock_run.side_effect = [
             MagicMock(
                 returncode=0,
-                stdout="VMID NAME STATUS\n112 one running\n113 two running\n",
+                stdout="./112.conf\n./113.conf\n",
             ),
             MagicMock(
                 returncode=0,

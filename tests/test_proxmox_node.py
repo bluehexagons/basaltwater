@@ -346,7 +346,7 @@ class TestResolveTemplateName(unittest.TestCase):
 class TestCheckContainerExists(unittest.TestCase):
     @patch("lib.proxmox.node._ssh_run")
     def test_no_containers(self, mock_run):
-        mock_run.return_value = MagicMock(stdout="", returncode=0)
+        mock_run.return_value = MagicMock(stdout="", returncode=1)
         result = check_container_exists("10.0.0.1", "10.0.0.50")
         self.assertFalse(result)
 
@@ -360,11 +360,11 @@ class TestCheckContainerExists(unittest.TestCase):
 
         with self.assertRaisesRegex(ProvisionError, "Failed to query containers"):
             check_container_exists("10.0.0.1", "10.0.0.50")
-        self.assertEqual(mock_run.call_args.args[3], "pct list")
+        self.assertEqual(mock_run.call_args.args[3], "cd /etc/pve/lxc || exit 2; grep -rliF -e 10.0.0.50 .")
 
     @patch("lib.proxmox.node._ssh_run")
     def test_container_with_matching_ip(self, mock_run):
-        list_result = MagicMock(stdout="VMID Status Lock Name\n100 running web\n101 stopped db\n", returncode=0)
+        list_result = MagicMock(stdout="./100.conf\n./101.conf\n", returncode=0)
         config_100 = MagicMock(
             stdout="net0: name=eth0,bridge=vmbr0,ip=10.0.0.50/24,gw=10.0.0.1,type=veth\n",
             returncode=0
@@ -378,7 +378,7 @@ class TestCheckContainerExists(unittest.TestCase):
 
     @patch("lib.proxmox.node._ssh_run")
     def test_container_without_matching_ip(self, mock_run):
-        list_result = MagicMock(stdout="100\n", returncode=0)
+        list_result = MagicMock(stdout="./100.conf\n", returncode=0)
         config_100 = MagicMock(
             stdout="net0: name=eth0,bridge=vmbr0,ip=10.0.0.99/24,gw=10.0.0.1,type=veth\n",
             returncode=0
@@ -391,7 +391,7 @@ class TestCheckContainerExists(unittest.TestCase):
     def test_substring_ip_does_not_false_positive(self, mock_run):
         # Regression: previously "10.0.0.5" would falsely match a container
         # whose IP was "10.0.0.50/24" because of substring matching.
-        list_result = MagicMock(stdout="100\n", returncode=0)
+        list_result = MagicMock(stdout="./100.conf\n", returncode=0)
         config_100 = MagicMock(
             stdout="net0: name=eth0,bridge=vmbr0,ip=10.0.0.50/24,gw=10.0.0.1,type=veth\n",
             returncode=0,
@@ -401,7 +401,7 @@ class TestCheckContainerExists(unittest.TestCase):
 
     @patch("lib.proxmox.node._ssh_run")
     def test_matches_when_no_cidr_suffix(self, mock_run):
-        list_result = MagicMock(stdout="100\n", returncode=0)
+        list_result = MagicMock(stdout="./100.conf\n", returncode=0)
         config_100 = MagicMock(
             stdout="net0: name=eth0,bridge=vmbr0,ip=10.0.0.50,gw=10.0.0.1,type=veth\n",
             returncode=0,

@@ -82,7 +82,7 @@ class TestExistingVMMemoryReconciliation(unittest.TestCase):
         mock_enforce,
     ) -> None:
         mock_run.side_effect = [
-            MagicMock(returncode=0, stdout="VMID NAME STATUS\n112 agent-2 running\n"),
+            MagicMock(returncode=0, stdout="./112.conf\n"),
             MagicMock(
                 returncode=0,
                 stdout=(
@@ -140,7 +140,7 @@ class TestExistingVMMemoryReconciliation(unittest.TestCase):
         mock_enforce,
     ) -> None:
         mock_run.side_effect = [
-            MagicMock(returncode=0, stdout="VMID NAME STATUS\n112 agent-2 running\n"),
+            MagicMock(returncode=0, stdout="./112.conf\n"),
             MagicMock(
                 returncode=0,
                 stdout=(
@@ -178,7 +178,7 @@ class TestExistingVMMemoryReconciliation(unittest.TestCase):
         mock_disk_capacity,
     ) -> None:
         mock_run.side_effect = [
-            MagicMock(returncode=0, stdout="VMID NAME STATUS\n112 agent-2 running\n"),
+            MagicMock(returncode=0, stdout="./112.conf\n"),
             MagicMock(
                 returncode=0,
                 stdout=(
@@ -223,7 +223,7 @@ class TestExistingVMMemoryReconciliation(unittest.TestCase):
         self, command,
     ) -> None:
         command.side_effect = [
-            MagicMock(returncode=0, stdout="VMID NAME STATUS\n112 agent-2 running\n"),
+            MagicMock(returncode=0, stdout="./112.conf\n"),
             MagicMock(
                 returncode=0,
                 stdout=(
@@ -267,7 +267,7 @@ class TestExistingVMMemoryReconciliation(unittest.TestCase):
     @patch("lib.proxmox.vm._ssh_run")
     def test_cpu_and_disk_hints_are_reconciled_and_verified(self, mock_run) -> None:
         mock_run.side_effect = [
-            MagicMock(returncode=0, stdout="VMID NAME STATUS\n112 agent-2 running\n"),
+            MagicMock(returncode=0, stdout="./112.conf\n"),
             MagicMock(
                 returncode=0,
                 stdout=(
@@ -335,7 +335,7 @@ class TestExistingVMMemoryReconciliation(unittest.TestCase):
         mock_capacity,
     ) -> None:
         mock_run.side_effect = [
-            MagicMock(returncode=0, stdout="VMID NAME STATUS\n112 agent-2 running\n"),
+            MagicMock(returncode=0, stdout="./112.conf\n"),
             MagicMock(
                 returncode=0,
                 stdout=(
@@ -414,7 +414,7 @@ class TestExistingVMMemoryReconciliation(unittest.TestCase):
             for index in range(1, 30)
         )
         mock_run.side_effect = [
-            MagicMock(returncode=0, stdout="VMID NAME STATUS\n112 agent-2 running\n"),
+            MagicMock(returncode=0, stdout="./112.conf\n"),
             MagicMock(
                 returncode=0,
                 stdout=(
@@ -462,7 +462,7 @@ class TestExistingVMMemoryReconciliation(unittest.TestCase):
         mock_run,
     ) -> None:
         mock_run.side_effect = [
-            MagicMock(returncode=0, stdout="VMID NAME STATUS\n112 agent-2 running\n"),
+            MagicMock(returncode=0, stdout="./112.conf\n"),
             MagicMock(
                 returncode=0,
                 stdout=(
@@ -522,7 +522,7 @@ class TestExistingVMMemoryReconciliation(unittest.TestCase):
         mock_capacity,
     ) -> None:
         mock_run.side_effect = [
-            MagicMock(returncode=0, stdout="VMID NAME STATUS\n112 agent-2 running\n"),
+            MagicMock(returncode=0, stdout="./112.conf\n"),
             MagicMock(
                 returncode=0,
                 stdout=(
@@ -573,7 +573,7 @@ class TestExistingVMMemoryReconciliation(unittest.TestCase):
     @patch("lib.proxmox.vm._ssh_run")
     def test_unsaved_named_disks_are_rejected_before_mutation(self, mock_run) -> None:
         mock_run.side_effect = [
-            MagicMock(returncode=0, stdout="VMID NAME STATUS\n112 agent-2 running\n"),
+            MagicMock(returncode=0, stdout="./112.conf\n"),
             MagicMock(
                 returncode=0,
                 stdout=(
@@ -611,7 +611,7 @@ class TestExistingVMMemoryReconciliation(unittest.TestCase):
     @patch("lib.proxmox.vm._ssh_run")
     def test_migrated_vm_bridge_and_storage_are_verified(self, mock_run) -> None:
         mock_run.side_effect = [
-            MagicMock(returncode=0, stdout="VMID NAME STATUS\n112 agent-2 running\n"),
+            MagicMock(returncode=0, stdout="./112.conf\n"),
             MagicMock(
                 returncode=0,
                 stdout=(
@@ -649,7 +649,7 @@ class TestExistingVMMemoryReconciliation(unittest.TestCase):
     @patch("lib.proxmox.vm._ssh_run")
     def test_migrated_vm_storage_mismatch_stops_before_mutation(self, mock_run) -> None:
         mock_run.side_effect = [
-            MagicMock(returncode=0, stdout="VMID NAME STATUS\n112 agent-2 running\n"),
+            MagicMock(returncode=0, stdout="./112.conf\n"),
             MagicMock(
                 returncode=0,
                 stdout=(
@@ -686,7 +686,7 @@ class TestExistingVMMemoryReconciliation(unittest.TestCase):
     @patch("lib.proxmox.vm._ssh_run")
     def test_provider_rebind_requires_saved_destination_name(self, mock_run) -> None:
         mock_run.side_effect = [
-            MagicMock(returncode=0, stdout="VMID NAME STATUS\n112 copied-vm running\n"),
+            MagicMock(returncode=0, stdout="./112.conf\n"),
             MagicMock(
                 returncode=0,
                 stdout=(
@@ -718,7 +718,7 @@ class TestExistingVMMemoryReconciliation(unittest.TestCase):
         mock_capacity,
     ) -> None:
         mock_run.side_effect = [
-            MagicMock(returncode=0, stdout="VMID NAME STATUS\n112 agent-2 stopped\n"),
+            MagicMock(returncode=0, stdout="./112.conf\n"),
             MagicMock(
                 returncode=0,
                 stdout=(
@@ -769,7 +769,7 @@ class TestExistingVMMemoryReconciliation(unittest.TestCase):
             "ipconfig0: ip=10.0.0.50/24,gw=10.0.0.1\n"
         )
         command.side_effect = [
-            MagicMock(returncode=0, stdout="VMID NAME STATUS\n112 agent-2 stopped\n"),
+            MagicMock(returncode=0, stdout="./112.conf\n"),
             MagicMock(returncode=0, stdout=config),
             MagicMock(returncode=0, stdout="status: stopped\n"),
             MagicMock(returncode=0, stdout=config),
@@ -789,7 +789,7 @@ class TestExistingVMMemoryReconciliation(unittest.TestCase):
     def test_provider_rebind_refuses_missing_destination(self, mock_run) -> None:
         mock_run.return_value = MagicMock(
             returncode=0,
-            stdout="VMID NAME STATUS\n",
+            stdout="",
         )
 
         with self.assertRaisesRegex(ProvisionError, "No VM matching saved name .* basaltw rm"):
@@ -808,7 +808,7 @@ class TestExistingVMMemoryReconciliation(unittest.TestCase):
     @patch("lib.proxmox.vm._ssh_run")
     def test_provider_rebind_requires_stopped_source_vm(self, mock_run) -> None:
         mock_run.side_effect = [
-            MagicMock(returncode=0, stdout="VMID NAME STATUS\n112 agent-2 running\n"),
+            MagicMock(returncode=0, stdout="./112.conf\n"),
             MagicMock(
                 returncode=0,
                 stdout=(
@@ -834,7 +834,7 @@ class TestExistingVMMemoryReconciliation(unittest.TestCase):
     @patch("lib.proxmox.vm._ssh_run")
     def test_provider_rebind_accepts_stopped_source_vm(self, mock_run) -> None:
         mock_run.side_effect = [
-            MagicMock(returncode=0, stdout="VMID NAME STATUS\n112 agent-2 stopped\n"),
+            MagicMock(returncode=0, stdout="./112.conf\n"),
             MagicMock(
                 returncode=0,
                 stdout=(

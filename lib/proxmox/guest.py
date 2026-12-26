@@ -1212,6 +1212,28 @@ def _wait_for_guest_ssh(
     )
 
 
+def find_guests_mentioning(
+    node_ip: str, user: str, ssh_opts: StrList, tool: str, values: StrList, *,
+    ssh_run: Callable[..., subprocess.CompletedProcess[str]], dry_run: bool = False,
+) -> list[int]:
+    """Return VMIDs whose stored ``qm`` or ``pct`` configuration contains any value.
+
+    This includes partial, pending and snapshot matches, so callers still read
+    each result. Reading every guest instead takes about a second for each one.
+    """
+    directory, label = {"qm": ("/etc/pve/qemu-server", "VMs"), "pct": ("/etc/pve/lxc", "containers")}[tool]
+    patterns = " ".join(f"-e {shlex.quote(value)}" for value in values if value)
+    if not patterns:
+        raise ValueError("A guest lookup needs an address or name")
+    result = ssh_run(node_ip, user, ssh_opts, f"cd {directory} || exit 2; grep -rliF {patterns} .", dry_run=dry_run)
+    if dry_run or result.returncode == 1:  # grep found nothing
+        return []
+    if result.returncode != 0:
+        raise ProvisionError(f"Failed to query {label} on {node_ip}: {command_error(result)}")
+    names = (re.fullmatch(r"\./([0-9]+)\.conf", line) for line in (result.stdout or "").splitlines())
+    return sorted(int(name[1]) for name in names if name)
+
+
 def _guest_known_hosts_paths() -> StrList:
     return [get_workspace_known_hosts_path(), "~/.ssh/known_hosts"]
 
@@ -1365,6 +1387,7 @@ __all__ = [
     "_storage_pool_supports_content",
     "ensure_guest_ipv4_route",
     "enroll_provisioned_guest_host_keys",
+    "find_guests_mentioning",
     "refresh_managed_guest_host_keys",
     "require_amd64_guest_host",
     "require_unused_guest_address",

@@ -14,6 +14,8 @@ from lib.proxmox.vm import ProvisionError, _reconcile_existing_vm, ensure_vm_run
 from lib.proxmox.vm_restart import request_vm_shutdown
 from lib.setup_reboot import shutdown_after_setup
 
+LOOKUP = "find guests by address or name"
+
 
 def _config(**overrides: object) -> SetupConfig:
     values: dict[str, object] = {
@@ -44,7 +46,7 @@ class TestOfflineVMSetup(unittest.TestCase):
         self.status = "stopped"
         self.name = "offline-vm"
         self.address = "10.0.0.50"
-        self.inventory = "VMID NAME STATUS\n112 offline-vm stopped\n"
+        self.inventory = "./112.conf\n"
         self.probe_ready = True
         self.power_error = False
         self.events: list[str] = []
@@ -52,9 +54,11 @@ class TestOfflineVMSetup(unittest.TestCase):
         self.capacity.side_effect = lambda **kw: self.events.append("capacity") or True
 
     def _command(self, node, user, ssh_opts, command, **kwargs):
+        if command.startswith("cd /etc/pve/qemu-server "):
+            command = LOOKUP
         self.events.append(command)
-        if command == "qm list":
-            output = self.inventory
+        if command == LOOKUP:
+            return subprocess.CompletedProcess(command, 0 if self.inventory else 1, self.inventory, "")
         elif command == "qm config 112":
             output = (
                 f"name: {self.name}\nmemory: 4096\nballoon: 2048\n"
@@ -167,12 +171,12 @@ class TestOfflineVMSetup(unittest.TestCase):
         self.capacity.assert_not_called()
 
     def test_missing_saved_vm_is_not_recreated(self) -> None:
-        self.inventory = "VMID NAME STATUS\n"
+        self.inventory = ""
 
         with self.assertRaisesRegex(ProvisionError, "No VM matching saved name"):
             ensure_vm_running(_config())
 
-        self.assertEqual(self.events, ["qm list"])
+        self.assertEqual(self.events, [LOOKUP])
 
     def test_reconciliation_refuses_an_unexpected_vm_at_the_saved_address(self) -> None:
         self.name = "other-vm"
@@ -181,7 +185,7 @@ class TestOfflineVMSetup(unittest.TestCase):
                 "10.0.0.10", self.address, "renamed-vm", "root", [],
                 require_existing=True, saved_existing_name="offline-vm", start_existing=True,
             )
-        self.assertEqual(self.events, ["qm list", "qm config 112"])
+        self.assertEqual(self.events, [LOOKUP, "qm config 112"])
 
     def test_unknown_state_is_not_started(self) -> None:
         self.status = "unknown"

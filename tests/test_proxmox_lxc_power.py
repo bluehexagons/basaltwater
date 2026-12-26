@@ -15,6 +15,8 @@ from lib.proxmox.node import (
     ensure_container_running,
 )
 
+LOOKUP = "find guests by address"
+
 
 def _config(**overrides: object) -> SetupConfig:
     values: dict[str, object] = {
@@ -44,17 +46,19 @@ class TestOfflineLXCSetup(unittest.TestCase):
         self.status = "stopped"
         self.name = "offline-lxc"
         self.address = "10.0.0.50"
-        self.inventory = "VMID Status Lock Name\n112 stopped offline-lxc\n"
+        self.inventory = "./112.conf\n"
         self.lock = ""
         self.failure = ""
         self.events: list[str] = []
         self.wait.side_effect = lambda *a, **kw: self.events.append("wait")
 
     def _command(self, node, user, opts, command, **kwargs):
+        if command.startswith("cd /etc/pve/lxc "):
+            command = LOOKUP
         self.events.append(command)
         if command == self.failure:
-            return subprocess.CompletedProcess(command, 1, "", "provider failure")
-        if command == "pct list":
+            return subprocess.CompletedProcess(command, 255, "", "provider failure")
+        if command == LOOKUP:
             output = self.inventory
         elif command.startswith("pct config "):
             output = (
@@ -106,13 +110,13 @@ class TestOfflineLXCSetup(unittest.TestCase):
         self.wait.assert_not_called()
 
     def test_duplicate_addresses_abort_before_power_operation(self) -> None:
-        self.inventory += "113 stopped offline-lxc\n"
+        self.inventory += "./113.conf\n"
         with self.assertRaisesRegex(ProvisionError, "exactly one"):
             ensure_container_running(_config())
         self.assertNotIn("pct status 112", self.events)
 
     def test_provider_errors_never_wait_or_destroy_guest(self) -> None:
-        for command in ("pct list", "pct config 112", "pct status 112", "pct start 112"):
+        for command in (LOOKUP, "pct config 112", "pct status 112", "pct start 112"):
             with self.subTest(command=command):
                 self.failure = command
                 with self.assertRaisesRegex(ProvisionError, "Failed"):
