@@ -1,4 +1,4 @@
-"""Check repository publishing mappings offline with the panel's plan parser."""
+"""Check repository publishing mappings with the panel's plan parser."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from pathlib import Path
 import secrets
 
 from lib.atomic_io import read_regular_file
-from lib.manifest_assets import inspect_assets
+from lib.manifest_assets import inspect_assets, inspect_release
 from lib.publishing.branches import previous_branch, version_target
 from lib.publishing.github import expand_asset_pattern, release_asset_name
 from lib.publishing.plan import PLAN_MAX_BYTES, parse_plan
@@ -155,10 +155,15 @@ def _destinations(track: dict):
 
 
 def check_publishing(root: Path, tag: str | None, assets_dir: str | None,
-                     guidance: list[str], issues: list[str], *, checksums: str | None, testing_only: bool) -> list[dict]:
+                     guidance: list[str], issues: list[str], *, checksums: str | None, testing_only: bool,
+                     release: str | None = None) -> list[dict]:
     """Expand mappings, checking both audiences against one set of archive names."""
+    if release is not None:
+        if any(value is not None for value in (tag, assets_dir, checksums)):
+            raise ValueError("Use --release without --tag, --assets-dir or --checksums.")
+        tag = release
     if testing_only and tag is None:
-        raise ValueError("--testing-only requires --tag.")
+        raise ValueError("--testing-only requires --tag or --release.")
     if checksums is not None and assets_dir is None:
         raise ValueError("--checksums requires --assets-dir.")
     if tag is not None:
@@ -235,9 +240,14 @@ def check_publishing(root: Path, tag: str | None, assets_dir: str | None,
     elif audiences["live"] and not audiences["itch"]:
         guidance.append("Default only. Add a testing_game or testing_branch to rehearse releases on Testing.")
 
-    if assets_dir is not None:
+    if release is not None:
+        repository = inspect_release(root, release, rows, issues)
+        guidance.append(f"Checked GitHub release {repository}@{release} against the local plan.")
+    elif assets_dir is not None:
         inspect_assets(root, assets_dir, checksums, rows, issues)
         guidance.append("Checked file names, sizes and archive layouts. Verify contents and storefront settings before upload.")
     else:
-        guidance.append("Use --tag and --assets-dir with the built archives to verify filenames locally.")
+        guidance.append("Use --tag and --assets-dir with the built archives to verify filenames locally, or --release TAG for GitHub.")
+    if any(row.get("index_truncated") for row in rows):
+        guidance.append("Only the first 2 MiB of large index.html files were checked. Verify remaining references in a browser.")
     return rows

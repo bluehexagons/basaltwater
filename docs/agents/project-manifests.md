@@ -257,6 +257,7 @@ folder layouts on itch.io. A standalone plan needs no root manifest.
 basaltw manifest check --tag v1.2.3
 basaltw manifest check --tag v1.2.3 --assets-dir dist --json
 basaltw manifest check --tag v1.2.3 --assets-dir dist --checksums SHA256SUMS
+basaltw manifest check --release v1.2.3 --json
 basaltw manifest check --tag v1.3.0 --testing-only
 ```
 
@@ -268,10 +269,24 @@ tar.gz checks. It validates paths, entry types, size limits and wrapping,
 including lowercase `index.html` at the prepared root of browser builds.
 Omitting `unwrap` assumes no unwrapping locally. Confirm VM settings separately.
 
+For browser channels the checker applies [itch.io’s HTML5 limits](https://itch.io/docs/creators/html5)
+after unwrapping (1,000 files, 240 characters per path, 500 MB total and
+200 MB per file, using decimal MB). It reads up to 2 MiB of the entry page
+to check common script, media and stylesheet paths for leading slashes,
+missing files and incorrect case. Test runtime requests, CSS dependencies,
+module imports and gameplay in a browser.
+
+Use `--release TAG` instead of the local file options to check one published
+release or prerelease on the checkout’s GitHub `origin`. It uses the **local**
+plan, reads the saved GitHub CLI login when available and downloads each
+distinct mapped attachment once into temporary storage. The publishing
+importer requires an uploaded asset with a matching size and SHA-256 digest.
+Use `--testing-only` with either source to limit the mappings.
+
 The optional SHA-256 list lives in the archive directory. Use `sha256sum`
 format with plain filenames and one digest per mapped file. Compare against
 a trusted list. The check never extracts or runs project files and does
-not test gameplay or decompress ZIP payloads. In JSON, `release_assets`
+not execute HTML or JavaScript. In JSON, `release_assets`
 identifies the provider, stage (`itch`, `testing`, `live` for Default, or `advanced`),
 edition, destination and resolved file. Steam rows include app, depot and
 branch. File checks add sizes and file counts. Digest checks add `sha256` and
@@ -279,8 +294,7 @@ branch. File checks add sizes and file counts. Digest checks add `sha256` and
 
 The last command checks only Testing for a future release while the stable
 line still limits Default. It requires a Testing track. Run the full check
-again before promotion. All commands use the panel's version 1 and 2 parser
-offline. Commit the reviewed plan on the default branch for panel import.
+again before promotion. Checks stay offline unless you use `--release`. Commit the reviewed plan on the default branch for panel import.
 Verify the actual release assets, branch access and storefront visibility
 separately. These commands never upload files or approve publication.
 

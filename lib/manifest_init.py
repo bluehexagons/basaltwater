@@ -341,7 +341,7 @@ def add_project_manifest_subparser(subparsers: argparse._SubParsersAction) -> No
         ("init", "Infer a manifest without executing project code"),
         ("init-publishing", "Create a Steam or itch.io publishing plan offline"),
         ("validate", "Validate basaltwater.json"),
-        ("check", "Check build, CI and release mappings offline"),
+        ("check", "Check build, CI and release mappings (offline unless --release is set)"),
         ("ci", "Execute explicit CI steps in a trusted local checkout with your environment"),
     ):
         command = commands.add_parser(name, help=help_text, description=help_text, allow_abbrev=False)
@@ -368,6 +368,7 @@ def add_project_manifest_subparser(subparsers: argparse._SubParsersAction) -> No
             command.add_argument("--dry-run", action="store_true", help="Show literal commands without executing them")
             command.add_argument("--timeout", type=int, default=3600, help="Total time in seconds (1–14400, default 3600)")
         elif name == "check":
+            command.add_argument("--release", metavar="TAG", help="Check mapped archives attached to a published GitHub release on origin")
             command.add_argument("--tag", help="Resolve release archive names for this tag")
             command.add_argument("--assets-dir", help="Check release archives in a repository-relative directory (requires --tag)")
             command.add_argument("--checksums", metavar="FILE", help="Verify mapped files against a SHA-256 list in --assets-dir")

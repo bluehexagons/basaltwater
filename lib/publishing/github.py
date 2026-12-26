@@ -705,7 +705,8 @@ class _ReleaseTarInfo(tarfile.TarInfo):
 
 
 def read_release_tar(stream, *, destination: Path | None = None, max_files: int = MAX_FILES,
-                     max_bytes: int = MAX_BYTES) -> tuple[set[str], set[str], int]:
+                     max_bytes: int = MAX_BYTES,
+                     inspect_file: Callable | None = None) -> tuple[set[str], set[str], int]:
     """Inspect the same bounded tar stream for offline review and optional extraction."""
     seen: set[str] = set()
     files: set[str] = set()
@@ -733,6 +734,8 @@ def read_release_tar(stream, *, destination: Path | None = None, max_files: int 
                 if destination is not None:
                     with packed.extractfile(member) as source:
                         _extract_file(source, destination / path, member.mode)
+                elif inspect_file is not None:
+                    inspect_file(path, member.size, partial(packed.extractfile, member))
             # Reach the gzip trailer for CRC and truncation checks. Bound extra padding.
             padding = packed.fileobj.read(1024 * 1024)
             if len(padding) == 1024 * 1024 or padding.strip(b"\0"):

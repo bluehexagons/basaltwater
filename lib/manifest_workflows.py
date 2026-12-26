@@ -130,7 +130,7 @@ def _check(root: Path, manifest: Manifest | None, args: argparse.Namespace) -> d
     guidance = []
     issues = []
     mappings = check_publishing(root, args.tag, args.assets_dir, guidance, issues,
-                                checksums=args.checksums, testing_only=args.testing_only)
+                                checksums=args.checksums, testing_only=args.testing_only, release=args.release)
     if not manifest and not mappings:
         raise ValueError("No basaltwater.json or .basaltwater/publishing.json found. Try basaltw manifest init --dry-run.")
     build = {"ci_stages": {}, "ci_programs": [], "components": [], "build_runtimes": None}

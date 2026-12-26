@@ -431,3 +431,64 @@ class WorkflowTests(unittest.TestCase):
         self.command("check")
         self.command("check", "--tag", "v1")
         self.assertIn("Testing does not cover", self.command("check", "--tag", "1", code=2)["error"])
+
+    def test_browser_limits_and_static_dependencies_after_unwrapping(self):
+        self.command(*self.init_args, "--unwrap", "--channel", "linux=fable-{version}.zip")
+        args = ("check", "--tag", "v1", "--assets-dir", ".")
+        web = self.root / "fable-1.zip"
+        with zipfile.ZipFile(web, "w") as archive:
+            archive.writestr("outer/index.html", '<script src="/game.js"></script><img src="logo.png"><audio src="absent">')
+            archive.writestr("outer/Logo.png", "image")
+            archive.writestr("outer/" + "a" * 241, "long")
+            for i in range(1499):
+                archive.writestr(f"outer/{i}", "")
+        result = self.command(*args, code=2)
+        for hint in ("1502", "240", "relative", "wrong case", "Logo.png", "absent"):
+            self.assertIn(hint, result["error"])
+        self.assertEqual({r["status"] for r in result["release_assets"] if not r["browser"]}, {"present"})
+        with zipfile.ZipFile(web, "w") as archive:
+            archive.writestr("outer/index.html", '<base href="./assets/"><link rel="stylesheet" href="a%20b.css?v=1#x">'
+                             '<script src="../game.js"></script><img src="data:,x"><script src="https://example.org/x"></script>')
+            archive.writestr("outer/assets/a b.css", "")
+            archive.writestr("outer/game.js", "")
+            archive.writestr("outer/" + "a" * 240, "")
+        self.command(*args)
+
+    def test_browser_byte_limits(self):
+        from lib.publishing.html5 import browser_issues
+
+        sizes = {"a": 200_000_000, "b": 200_000_000, "c": 100_000_000}
+        self.assertFalse(browser_issues(sizes, b""))
+        sizes["a"] += 1
+        self.assertEqual(len(browser_issues(sizes, b"")), 2)
+
+    def test_release_uses_origin_and_checks_pinned_attachment_once(self):
+        self.command(*self.init_args)
+        cmd = ("check", "--release", "v1")
+        with patch("lib.github_maintenance._git_remote_url", return_value="git@example.org:studio/fable.git"):
+            self.assertIn("GitHub origin", self.command(*cmd, code=2)["error"])
+        for option in ("--tag", "--assets-dir", "--checksums"):
+            self.assertIn("without", self.command(*cmd, option, "x", code=2)["error"])
+        data = BytesIO()
+        with zipfile.ZipFile(data, "w") as archive:
+            archive.writestr("index.html", '<script src="main.js"></script>')
+        blob = data.getvalue()
+        asset = dict(name="fable-1.zip", state="uploaded", id=7, size=len(blob),
+                     digest="sha256:" + hashlib.sha256(blob).hexdigest())
+        release = dict(tag_name="v1", draft=False, prerelease=True, assets=[asset])
+        with patch("lib.github_maintenance._git_remote_url", return_value="git@github.com:studio/fable.git"), \
+                patch("lib.publishing.github._release_token", return_value=""), \
+                patch("lib.publishing.github._metadata", return_value=release) as metadata, \
+                patch("lib.publishing.github._response") as response:
+            response.return_value.__enter__.return_value = BytesIO(blob)
+            result = self.command(*cmd, code=2)
+            self.assertIn("main.js", result["error"])
+            self.assertEqual(metadata.call_args.args[0], "/repos/studio/fable/releases/tags/v1")
+            self.assertEqual(response.call_count, 1)
+            self.assertEqual(response.call_args.args[0], "/repos/studio/fable/releases/assets/7")
+            self.assertTrue(all(row["checksum_verified"] for row in result["release_assets"]))
+            response.return_value.__enter__.return_value = BytesIO(b"x" * len(blob))
+            self.assertIn("SHA-256", self.command(*cmd, code=2)["error"])
+            release["assets"] = []
+            self.assertIn("missing", self.command(*cmd, code=2)["error"])
+        self.assertFalse((self.root / asset["name"]).exists())
