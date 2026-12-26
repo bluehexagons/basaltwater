@@ -60,6 +60,25 @@ JSON examples. Either depth can use procedures [on demand](https://learn.chatgpt
 Test [one deletion at a time](https://developers.openai.com/api/docs/guides/latest-model#prompting-best-practices)
 when trimming broad instructions.
 
+### Refresh design guidance
+
+The looks that models fall back on change with each release. Before editing
+[frontend-design](../../common/agent_skills/basaltwater-frontend-design/SKILL.md),
+read the current versions of these sources. Prefer the newest, and keep rules
+that hold across providers.
+
+- Anthropic's [design skill](https://github.com/anthropics/skills/blob/main/skills/frontend-design/SKILL.md)
+  and the design sections of its [per-model prompting guides](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices)
+- OpenAI's [model guide](https://developers.openai.com/api/docs/guides/latest-model)
+  and [plugins](https://github.com/openai/plugins). Its older skills repository is deprecated.
+- Google's [Gemini design skill](https://github.com/google-gemini/demolab/blob/main/skills/gemini-frontend-design/SKILL.md)
+  and Vercel's [interface rules](https://github.com/vercel-labs/web-interface-guidelines)
+
+Name each pattern to avoid. Asking for a less generic look
+[swaps one default for another](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-opus-5-5#frontend-design-defaults).
+Keep the direction, that list and the finish line in `SKILL.md`, because agents
+do not always open a reference. Drop rules that a new model no longer needs.
+
 ### Checks
 
 Run from the root of a Basaltwater checkout:
