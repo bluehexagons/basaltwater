@@ -53,7 +53,8 @@ tracked regular helpers and supporting library in this clean clone. Read
 the Weekly development archive section of
 `docs/workstations/cachyos-maintenance.md` there. Verify
 `scripts/archive_development.py`, `scripts/archive_reference_index.py`,
-`scripts/cleanup_codex_sessions.py` and their supporting `lib`. Run all
+`scripts/cleanup_codex_sessions.py`, `scripts/cleanup_project_material_caches.py`
+and their supporting `lib`. Run all
 maintenance commands there, adding `-B` to isolated Python invocations to
 keep the clone clean. Record the pin in the ledger. Repeat the clone checks
 before apply. Source edits, pulls and branch changes can proceed independently.
@@ -137,6 +138,35 @@ same scope and protected categories.
    `/usr/local/lib/basaltwater-cachyos-cleanup/.compact-packages`. Report
    eligible downloads separately from total cache size. Preserve T3 conversations
    and all provider history outside that pass.
+
+### Disposable material caches and build output
+
+Run this independent cache pass once for the Antistatic project root, even
+when no media qualifies. Authorized cache paths end in
+`antistatic/cache/material-textures` inside dated projects, including test
+profiles outside the media folders. The helper recognizes only exact generated
+detail, compressed map, and legacy RGBA record names and sizes. Use seven full
+days without cache writes. Preserve the rest of each profile, including
+settings, saves and replays. Leave any cache retained as a benchmark input or
+under active or uncertain project ownership.
+
+From the pinned clone, use
+`python3 -B -I scripts/cleanup_project_material_caches.py --projects [GAME_PROJECT_ROOT] --reviewed-through [REVIEWED_THROUGH]`
+at reduced CPU and disk priority. Pass `--skip-project DATED_NAME` for each
+active, unresolved, or retained cache group. Check T3, QA and worktrees
+before preview and again before applying. Review the projects and byte totals.
+Repeat the command with the same options and `--apply PREVIEW_SHA256` for the
+exact returned token. If the inventory changes, omit the affected groups and
+preview once more. Report deferrals and verify removals against the private
+receipt. Reconcile any interrupted cache receipt before retrying.
+
+Use the installed CachyOS timer for builds explicitly enrolled through
+`basaltw agent storage register-artifact --keep-days 7`. Antistatic's
+`archive-release-asset --disposable` and `tmp:project --disposable` enroll
+their scratch output with this same policy. Check registered output and timer
+health during the storage inventory. Keep canonical packages, development
+logs and unique work outside these directories. Older unregistered builds
+still require an exact producer review and a separate disposal decision.
 
 ### Idle native Codex sessions
 
