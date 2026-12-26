@@ -1,6 +1,7 @@
 # Project manifests and runtimes
 
-Inspect the checkout without changing host setup.
+Inspect the checkout without changing host setup. When updating project
+instructions, check [Changes for projects](project-changes.md).
 
 ```bash
 basaltw manifest survey

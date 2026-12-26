@@ -286,6 +286,9 @@ def check_browser(engine: str, context: str, project: str | None, *, install: bo
 def add_browser_parser(commands: argparse._SubParsersAction) -> None:
     parser = commands.add_parser("browser", help="Check native T3 preview or manage a Playwright engine")
     actions = parser.add_subparsers(dest="browser_command", required=True)
+    from lib.agent.game_profile import add_profile_arguments
+
+    add_profile_arguments(actions.add_parser("profile-game", help="Measure Chromium startup, errors and idle or play CPU"))
     preview = actions.add_parser("resolve-preview", help="Check a loopback service for native T3 preview")
     add_t3_preview_arguments(preview)
     for name in ("doctor", "install", "register"):
@@ -330,6 +333,10 @@ def _doctor_options(result: dict[str, object], project: str | None) -> None:
 
 
 def run_browser_command(args: argparse.Namespace) -> int:
+    if args.browser_command == "profile-game":
+        from lib.agent.game_profile import run_profile
+
+        return run_profile(args)
     if args.browser_command == "resolve-preview":
         return run_t3_preview_command(args)
     result = None

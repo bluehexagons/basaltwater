@@ -16,6 +16,51 @@ Check [input timing and capture](browser-workflows.md#real-time-canvas-testing).
 Use a [bounded sequence](browser-workflows.md#held-input-without-intermediate-tool-delays)
 for repeatable gestures.
 
+## Measure a browser game
+
+Use `basaltw agent browser profile-game` with a trusted HTTPS URL or a
+loopback HTTP server. The default uses the existing managed Chromium
+runtime. For a trusted project's installed Playwright add
+`--context project --project .`. Check [runtime readiness](browser-readiness.md#verification)
+first. No packages or browser payloads are installed.
+
+```bash
+basaltw agent browser profile-game http://127.0.0.1:5173/ \
+  --ready '#menu' --play-click '#start' --play-ready '#playing' \
+  --hold-key ArrowRight --seconds 10 --json
+```
+
+The first sample measures the state reached after loading. Use up to five
+`--setup-click` selectors in order to enter a specific idle or paused state.
+Supply `--play-click` or `--hold-key` to take a second sample. Confirm the
+game actually entered play with a visible `--play-ready` selector after
+the click. The key is held for the sample. Choose controls that have no
+unwanted side effects. Each interval defaults to five seconds (1–60).
+
+For a [prepared build](../workstations/publishing-review.md#play-a-prepared-browser-build),
+pass the link on standard input to keep it out of shell history and process
+arguments. The launch button is outside the game frame. Change the remaining
+selectors to match the game.
+
+```bash
+read -rs play_url
+printf '%s\n' "$play_url" | basaltw agent browser profile-game - \
+  --launch-click button --frame iframe --ready canvas --play-click canvas
+unset play_url
+```
+
+- `load_ms` measures navigation through the page load event. With `--ready`,
+  `ready_ms` also includes launch and the wait for the selected element.
+- `samples.idle` and optional `samples.play` report elapsed and CPU milliseconds
+  for a fresh headless Chromium process tree. In `cpu_percent`, 100 means
+  one busy core. Several cores can exceed 100. A process that exits during
+  sampling can leave work uncounted. Check `exited_processes` and compare
+  repeated runs on the same host, browser and scene.
+- `errors` counts exceptions, console errors, failed requests and HTTP errors
+  by phase. One failure can trigger multiple events. The command exits
+  nonzero on errors or a failed stage. It omits page text, URLs and raw
+  messages. Use the browser console to investigate.
+
 ## Installed components and agent configuration
 
 [Managed Playwright](browser-provisioning.md#installed-components-and-agent-configuration)

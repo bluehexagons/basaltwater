@@ -47,14 +47,19 @@ basaltw manifest check --tag v1.2.3 --assets-dir dist --json
 
 Use the project's tag and output directory. Add `--checksums SHA256SUMS` if
 that directory has a trusted list. Check `ok` and the resolved `release_assets`
-for each stage and depot.
+for each stage and depot. For an existing GitHub release use
+`basaltw manifest check --release v1.2.3 --json` instead. It reads the local
+plan and checks the attachments on the checkout’s GitHub origin.
 
 - For versions outside `stable_line` add `--testing-only`, then repeat without
   it before promotion.
 - Testing must cover every Default build and depot. The version branch, Testing
   and Default share one Steam BuildID. Verify that the branch exists in Steamworks.
 - Browser exports need a lowercase `index.html` at the prepared root and
-  relative asset paths. Test browser play.
+  relative paths with matching case. Check the HTML5 limits, then
+  [play the prepared build](https://github.com/bluehexagons/basaltwater/blob/main/docs/workstations/publishing-review.md#play-a-prepared-browser-build)
+  when gateway exposure is authorized. A release step starts uploads after
+  preparation. Use the individual destination for preparation alone.
 
 On a publishing host, `basaltw agent manifest . --capability publishing --json`
 lists its upload tools. It does not check their login.
