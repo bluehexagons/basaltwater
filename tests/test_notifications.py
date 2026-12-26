@@ -604,6 +604,72 @@ class TestNotificationSender(unittest.TestCase):
         self.assertEqual(https_handler._context.verify_mode, ssl.CERT_REQUIRED)
         self.assertTrue(https_handler._context.check_hostname)
 
+    @patch('urllib.request.build_opener')
+    def test_open_webhook_request_loads_redirect_handler_without_prior_import(self, mock_build):
+        import lib.notifications as notifications_mod
+
+        saved = notifications_mod.__dict__.pop("_RejectWebhookRedirects", None)
+        try:
+            response = unittest.mock.MagicMock()
+            mock_build.return_value.open.return_value = response
+            request = urllib.request.Request(
+                'http://127.0.0.1:8123/api/webhook/fixture',
+                data=b'{}',
+                method='POST',
+            )
+            self.assertIs(_open_webhook_request(request), response)
+            self.assertIn("_RejectWebhookRedirects", notifications_mod.__dict__)
+            self.assertIsInstance(mock_build.call_args.args[0], notifications_mod._RejectWebhookRedirects)
+        finally:
+            if saved is not None:
+                notifications_mod.__dict__["_RejectWebhookRedirects"] = saved
+
+    def test_cold_http_webhook_delivery_succeeds_end_to_end(self):
+        import http.server
+        import threading
+
+        received: list[tuple[str, dict[str, object]]] = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                body = json.loads(self.rfile.read(length).decode("utf-8"))
+                received.append((self.path, body))
+                self.send_response(200)
+                self.end_headers()
+
+            def log_message(self, format, *args):
+                del format, args
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            script = (
+                "import sys\n"
+                "from lib.notifications import send_setup_notification\n"
+                f"ok = send_setup_notification([['webhook', 'http://127.0.0.1:{port}/api/webhook/fixture']], "
+                "'agent_vm', 'vm.example', True)\n"
+                "sys.exit(0 if ok else 1)\n"
+            )
+            result = subprocess.run(
+                [sys.executable, "-c", script],
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+        finally:
+            server.shutdown()
+            server.server_close()
+
+        self.assertEqual(len(received), 1)
+        path, payload = received[0]
+        self.assertEqual(path, "/api/webhook/fixture")
+        self.assertEqual(payload["schema_version"], 2)
+        self.assertEqual(payload["event"]["type"], "setup")
+
     def test_webhook_tls_context_allows_unverified_certificates_on_opt_out(self):
         context = _webhook_ssl_context(False)
 

@@ -40,27 +40,34 @@ WARNING = 30
 ERROR = 40
 
 
+def _reject_webhook_redirects() -> type[Any]:
+    handler = globals().get("_RejectWebhookRedirects")
+    if handler is not None:
+        return handler
+    import urllib.request
+
+    class _RejectWebhookRedirects(urllib.request.HTTPRedirectHandler):
+        """Keep delivery and setup probes on the configured origin."""
+
+        def redirect_request(
+            self,
+            req: urllib.request.Request,
+            fp: Any,
+            code: int,
+            msg: str,
+            headers: Any,
+            newurl: str,
+        ) -> None:
+            del req, fp, code, msg, headers, newurl
+            return None
+
+    globals()["_RejectWebhookRedirects"] = _RejectWebhookRedirects
+    return _RejectWebhookRedirects
+
+
 def __getattr__(name: str) -> Any:
     if name == "_RejectWebhookRedirects":
-        import urllib.request
-
-        class _RejectWebhookRedirects(urllib.request.HTTPRedirectHandler):
-            """Keep delivery and setup probes on the configured origin."""
-
-            def redirect_request(
-                self,
-                req: urllib.request.Request,
-                fp: Any,
-                code: int,
-                msg: str,
-                headers: Any,
-                newurl: str,
-            ) -> None:
-                del req, fp, code, msg, headers, newurl
-                return None
-
-        globals()[name] = _RejectWebhookRedirects
-        return _RejectWebhookRedirects
+        return _reject_webhook_redirects()
     return _load_name(name)
 
 
@@ -1171,7 +1178,7 @@ def _open_webhook_request(
 ) -> Any:
     import urllib.request
 
-    handlers: list[Any] = [_lazy("_RejectWebhookRedirects")()]
+    handlers: list[Any] = [_reject_webhook_redirects()()]
     if request.type == "https":
         handlers.append(
             urllib.request.HTTPSHandler(
