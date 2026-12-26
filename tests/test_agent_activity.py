@@ -286,6 +286,23 @@ class AgentActivityTest(unittest.TestCase):
                     payload_json=json.dumps({"pendingBackgroundTasks": [{"kind": "subagent"}]}))
         self.assertTrue(self.active())
 
+    def test_claude_scheduled_jobs_are_idle_between_runs(self):
+        job = {"kind": "command", "taskId": "claude-session-cron:job-1"}
+        self.insert("provider_threads", status="idle", updated_at=NOW,
+                    payload_json=json.dumps({"pendingBackgroundTasks": [job]}))
+        self.assertFalse(self.active())
+        self.insert("provider_threads", status="idle", updated_at=NOW,
+                    payload_json=json.dumps({"pendingBackgroundTasks": [
+                        job, {"kind": "command", "taskId": "build"}]}))
+        self.assertTrue(self.active())
+
+    def test_a_due_claude_scheduled_job_is_active(self):
+        self.insert("provider_threads", status="active", updated_at=NOW,
+                    payload_json=json.dumps({"pendingBackgroundTasks": [
+                        {"kind": "command", "taskId": "claude-session-cron:job-1"}]}))
+        self.insert("runs", run_id="due", thread_id="thread", status="running", requested_at=NOW)
+        self.assertTrue(self.active())
+
     def test_queued_and_human_waiting_runs_are_idle(self):
         self.insert("runs", run_id="queued", thread_id="thread", status="queued", requested_at=NOW)
         self.insert("runs", run_id="waiting", thread_id="other", status="running", requested_at=NOW)

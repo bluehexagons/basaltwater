@@ -25,8 +25,10 @@ another location. Queued work, requests waiting for human input, and activity
 predating the current server process do not block a restart. This applies to
 all providers managed through T3, including native subagents and
 background commands that outlive their parent turn. A request waiting for human
-input does not hide work in another provider turn or child. Passive monitors
-and abandoned rolled-back work do not count as executing background tasks.
+input does not hide work in another provider turn or child. Passive monitors,
+abandoned rolled-back work and Claude `/loop` or cron jobs between runs do not
+count as executing background tasks. Those jobs live in the Claude process, so
+hold the host when a schedule must survive the restart window.
 Standalone Codex turns are detected
 from lifecycle events in rollouts held open by the provider. Executing Codex
 `exec`/`review`, including scheduled tasks with global options before the

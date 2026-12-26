@@ -277,6 +277,9 @@ def _t3_work_active(database: Path, started_at: str, uid: int) -> bool:
               AND EXISTS (
                 SELECT 1 FROM json_each(thread.payload_json, '$.pendingBackgroundTasks') AS task
                 WHERE COALESCE(json_extract(task.value, '$.kind'), '') != 'monitor'
+                  -- Claude's recurring jobs stay listed while idle. Each due job starts a run.
+                  AND COALESCE(json_extract(task.value, '$.taskId'), '')
+                    NOT LIKE 'claude-session-cron:%'
               )
             LIMIT 1
         """
