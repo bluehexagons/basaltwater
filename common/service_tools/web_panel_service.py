@@ -20,6 +20,7 @@ import threading
 import urllib.parse
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager, nullcontext
+from dataclasses import replace
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import Any
@@ -56,6 +57,7 @@ from common.service_tools.web_panel_samba import PanelSamba
 from common.service_tools.web_panel_share_actions import PanelShares
 from common.service_tools import web_panel_routine_actions as routine_actions
 from common.service_tools import web_panel_headscale
+from common.service_tools.web_panel_address import VISITED_HOST, on_host, reachable_services
 from common.service_tools import web_panel_status as status_model
 from common.service_tools import web_panel_refresh as refresh_ui
 from lib.data_preview import COMPARE_ACTION, MEDIA_PATH
@@ -906,7 +908,13 @@ class WebPanelState:
                     probes += 1
                 record["limited"] = limited
             return services[:64]
-        return self.status_cache.read("web", 60, collect)
+        reading = self.status_cache.read("web", 60, collect)
+        return replace(reading, value=reachable_services(reading.value, self.manifest)) if reading.value else reading
+
+    def t3_route(self) -> dict[str, Any] | None:
+        """Read the T3 route again, on the address this visitor opened."""
+        routes = discover_basaltwater_web_services(forwards_only=True)
+        return t3_panel.pairing_route(reachable_services(routes, self.manifest))
 
     def certificate_trust(self) -> dict[str, str | bool] | None:
         def collect() -> dict[str, str | bool] | None:
@@ -1100,6 +1108,11 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             "application/json",
         )
 
+    def parse_request(self) -> bool:
+        parsed = super().parse_request()
+        VISITED_HOST.set(self._visited_host() if parsed else None)
+        return parsed
+
     def do_GET(self) -> None:
         try:
             self._get()
@@ -1225,7 +1238,7 @@ class WebPanelHandler(BaseHTTPRequestHandler):
     def _get_t3_devices(self, _path: str, query: str) -> None:
         _refuse_query(query, "Invalid pairing page")
         if self._require_https_operator():
-            route = t3_panel.pairing_route(discover_basaltwater_web_services(forwards_only=True))
+            route = self.state.t3_route()
             self._send_page(t3_panel.render_devices(self.state, _PAGE_STYLE, route,
                                                     local_browser=self._local_pairing_browser(route)))
 
@@ -1645,14 +1658,14 @@ class WebPanelHandler(BaseHTTPRequestHandler):
 
     def _post_t3_pairing(self, _path: str, values: dict[str, list[str]]) -> None:
         if (set(values) != {"csrf", "nonce", "device"} or any(len(items) != 1 for items in values.values())
-                or values["device"][0] not in {"browser", "other"}):
+                or values["device"][0] not in {"browser", "other", "remote"}):
             self._send(HTTPStatus.BAD_REQUEST, "Invalid T3 device pairing request\n", "text/plain")
             return
         pairing = self.state.t3_pairing
         if not pairing.consume_nonce(values["nonce"][0]):
             self._send(HTTPStatus.FORBIDDEN, "Pairing form expired. Return to T3 Code devices to try again.\n", "text/plain")
             return
-        route = t3_panel.pairing_route(discover_basaltwater_web_services(forwards_only=True))
+        route = self.state.t3_route()
         if route is None:
             self._send(HTTPStatus.SERVICE_UNAVAILABLE, t3_panel.render_devices(self.state, _PAGE_STYLE, None), "text/html")
             return
@@ -1663,6 +1676,12 @@ class WebPanelHandler(BaseHTTPRequestHandler):
                                           error="This request needs a T3 HTTPS route that the device can reach.")
             self._send(HTTPStatus.FORBIDDEN, body, "text/html")
             return
+        if device == "remote":
+            remote = self.state.manifest.get("remote_host")
+            route = {**route, "url": on_host(route["url"], remote, self.state.manifest)}
+            if urllib.parse.urlsplit(route["url"]).hostname != remote:
+                self._send(HTTPStatus.BAD_REQUEST, "This machine has no Tailscale address\n", "text/plain")
+                return
         if not pairing.allow_request("panel"):
             body = t3_panel.render_devices(self.state, _PAGE_STYLE, route, local_browser=local_browser,
                                           error="Too many pairing requests. Try again in a minute.")

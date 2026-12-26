@@ -18,6 +18,7 @@ from urllib.parse import urlencode
 
 from common.service_tools import web_panel_service as panel
 from common.service_tools import web_panel_t3 as t3
+from common.service_tools.web_panel_address import VISITED_HOST
 from common.service_tools.web_panel_features import PanelFeatures
 
 
@@ -65,6 +66,9 @@ class PanelT3PairingTests(unittest.TestCase):
         handler.request_version = "HTTP/1.1"
         handler.wfile = BytesIO()
         handler.log_message = Mock()
+        with patch.object(panel.BaseHTTPRequestHandler, "parse_request", return_value=True):
+            self.assertTrue(handler.parse_request())
+        self.addCleanup(VISITED_HOST.set, None)
         getattr(handler, "do_" + method)()
         return handler.wfile.getvalue().decode()
 
@@ -100,6 +104,66 @@ class PanelT3PairingTests(unittest.TestCase):
         response = self.request("POST", fields=self.form("other"))
         self.assertIn(f'rows="3" readonly>{self.url}</textarea>', response)
         self.assertNotIn("Open and pair T3 Code", response)
+
+    def _join_tailscale(self) -> None:
+        self.state.manifest.update(identities=["coding.example.test", "192.0.2.20", "coding.mesh.example.com"],
+                                   remote_host="coding.mesh.example.com")
+        self.enterContext(patch.object(t3.shutil, "which", return_value=None))
+
+    def _paired_origin(self, device: str, **address: str) -> str:
+        self.native.reset_mock()
+        with patch.object(self.state.t3_pairing, "allow_request", return_value=True):
+            self.request("POST", fields=self.form(device, **address), **address)
+        command = self.native.call_args.args[0]
+        return command[command.index("--base-url") + 1]
+
+    def test_links_use_the_opened_address_and_only_this_machines_names(self):
+        self._join_tailscale()
+        for visited, origin in (("coding.mesh.example.com", "https://coding.mesh.example.com:8457/"),
+                                ("192.0.2.20", "https://192.0.2.20:8457/"), ("foreign.example.test", self.route["url"]),
+                                ("localhost", self.route["url"])):
+            for device in ("browser", "other"):
+                with self.subTest(visited=visited, device=device):
+                    self.assertEqual(self._paired_origin(device, host=visited), origin)
+
+    def test_a_device_can_be_paired_for_other_networks_from_the_lan(self):
+        self._join_tailscale()
+        page = self.request("GET")
+        self.assertIn('value="remote">Pair a device with Tailscale</button>', page)
+        self.assertIn("which works everywhere", page)
+        self.assertEqual(self._paired_origin("remote"), "https://coding.mesh.example.com:8457/")
+        # Someone who already opened the Tailscale name gets that name from the ordinary buttons.
+        page = self.request("GET", host="coding.mesh.example.com")
+        self.assertNotIn('value="remote"', page)
+        self.assertIn("They work on any network", page)
+
+    def test_a_machine_without_tailscale_offers_no_remote_pairing(self):
+        self.assertNotIn("Tailscale", self.request("GET"))
+        response = self.request("POST", fields=self.form("remote"))
+        self.assertIn("400 Bad Request", response)
+        self.native.assert_not_called()
+
+    def test_qr_code_receives_the_link_only_on_standard_input(self):
+        drawing = b'<?xml version="1.0"?>\n<svg width="1"><path d="M1,1"/></svg>\n'
+        with (patch.object(t3.shutil, "which", return_value="/usr/bin/qrencode"),
+              patch.object(t3.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, drawing, b"")) as draw):
+            # Both modules share subprocess.run; only the drawing is under test here.
+            code = t3._qr_code(self.url)
+            self.assertEqual(code, '<svg width="1"><path d="M1,1"/></svg>')
+            self.assertEqual(draw.call_args.kwargs["input"], self.url.encode())
+            self.assertNotIn("fixture-secret", " ".join(draw.call_args.args[0]))
+            for failure in (OSError("missing"), subprocess.CalledProcessError(1, "qrencode"),
+                            subprocess.TimeoutExpired("qrencode", 5)):
+                draw.side_effect = failure
+                self.assertEqual(t3._qr_code(self.url), "")
+            draw.side_effect = None
+            draw.return_value = subprocess.CompletedProcess([], 0, b"no drawing", b"")
+            self.assertEqual(t3._qr_code(self.url), "")
+        with patch.object(t3, "_qr_code", return_value="<svg></svg>"):
+            page = self.request("POST", fields=self.form("other"))
+            self.assertIn('aria-label="QR code of the pairing link"><svg></svg></div>', page)
+            self.assertIn(self.url, page)
+            self.assertNotIn("<svg></svg>", self.request("POST", fields=self.form("browser")))
 
     def test_gateway_must_still_reach_t3_on_form_submission(self):
         fields = self.form()

@@ -158,8 +158,8 @@ devices.
 
 Use **Pair a device** for a browser or app that needs enrollment. Select
 **Pair this browser**, then **Open and pair T3 Code**, to exchange the one-time
-link in your browser. **Pair another device** displays a link to copy into a T3
-Code client. Pairing uses the HTTPS panel's login and works with the standalone
+link in your browser. **Pair another device** displays a QR code and a link to
+copy into a T3 Code client. Pairing uses the HTTPS panel's login and works with the standalone
 portal disabled. Use the **T3 Connect** section to continue to native account
 linking, approvals, and remote access. [Device pairing](device-pairing.md)
 

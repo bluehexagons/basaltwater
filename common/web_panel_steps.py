@@ -124,6 +124,7 @@ def _preferred_host(config: SetupConfig, identities: list[str]) -> str:
 def build_web_panel_manifest(
     config: SetupConfig,
     identities: list[str],
+    remote_host: str | None = None,
 ) -> dict[str, Any]:
     """Build non-secret configured service and access metadata."""
 
@@ -287,6 +288,11 @@ def build_web_panel_manifest(
             if fallback_ip:
                 manifest["ca_fallback_ip"] = fallback_ip
             manifest["identities"] = identities
+            if remote_host in identities:
+                manifest["remote_host"] = remote_host
+                access.append({"label": "From other networks",
+                               "value": _http_url(remote_host, config.web_panel_port, scheme),
+                               "description": "Devices with Tailscale in this machine’s network"})
     return manifest
 
 
@@ -1409,12 +1415,16 @@ def configure_web_panel(config: SetupConfig) -> None:
         validate_web_identities,
     )
 
+    from lib.headscale.client import magic_dns_name
+
     if config.system_type == "server_proxmox":
         from common.proxmox_web_panel_steps import preflight_proxmox_panel_nginx, preflight_proxmox_snapshot
 
         preflight_proxmox_panel_nginx()
         preflight_proxmox_snapshot()
     _ensure_nginx()
+    if config.t3_panel_pairing and not install_package("qrencode", "qrencode", "apt-get install -y -qq qrencode"):
+        print("  ⚠ T3 Code pairing links will have no QR code")
     if config.system_type == "server_proxmox":
         from common.proxmox_web_panel_steps import configure_proxmox_panel_nginx
 
@@ -1447,7 +1457,7 @@ def configure_web_panel(config: SetupConfig) -> None:
         _validate_ingest_token_path()
         if ingest_enabled:
             _install_ingest_token(True, account.pw_gid)
-        manifest = build_web_panel_manifest(config, identities)
+        manifest = build_web_panel_manifest(config, identities, magic_dns_name())
         if config.system_type == "server_proxmox" and config.enable_ssl:
             manifest["certificate_trust"] = {"certificate": cert_path, "local_ca": local_ca}
         os.makedirs(WEB_PANEL_CONFIG_DIR, mode=0o750, exist_ok=True)

@@ -6,6 +6,8 @@ from datetime import datetime, timezone
 from html import escape
 import ipaddress
 import os
+import shutil
+import subprocess
 import time
 from typing import Any
 from urllib.parse import urlsplit
@@ -90,13 +92,20 @@ def render_devices(
 ) -> str:
     host_only = route is not None and route.get("access_scope") == "host"
     can_open = route is not None and (not host_only or local_browser)
+    host = urlsplit(route["url"]).hostname if route else None
+    remote = state.manifest.get("remote_host")
+    offer_remote = bool(remote and can_open and not host_only and host != remote)
     if pairing is not None:
         url, expires = (escape(value, quote=True) for value in pairing)
         if device == "browser":
             action = (f'<a class="refresh-link" href="{url}" rel="noreferrer">'
                       'Open and pair T3 Code ↗</a>')
         else:
-            action = ('<p>Copy this link into the T3 Code app on the device you want to pair.</p>'
+            code = _qr_code(pairing[0])
+            action = (('<p>Scan this code with a phone, or copy the link into the T3 Code app on the device you want to pair.</p>'
+                       f'<div class="t3-pairing-code" role="img" aria-label="QR code of the pairing link">{code}</div>' if code else
+                       '<p>Copy this link into the T3 Code app on the device you want to pair.</p>') +
+                      ('<p class="agent-help">The device needs Tailscale, joined to your network.</p>' if device == "remote" else "") +
                       '<label for="t3-pairing-link">One-time pairing link</label>'
                       f'<textarea id="t3-pairing-link" rows="3" readonly>{url}</textarea>')
         content = ('<section class="card agent-panel" aria-labelledby="t3-link-heading">'
@@ -117,7 +126,7 @@ def render_devices(
             nonce = escape(state.t3_pairing.new_nonce(), quote=True)
             scope = ('<p class="agent-help">This route is reachable from the host only.</p>'
                      if host_only else '<p class="agent-help">The device must reach the T3 HTTPS address and '
-                     '<a href="/#trust-heading">trust its certificate</a>.</p>')
+                     '<a href="/#trust-heading">trust its certificate</a>.</p>' + _address_help(host, remote))
             other = ('' if host_only else
                      '<button type="submit" name="device" value="other">Pair another device</button>')
             action = (scope + f'<form method="post" action="{PAIRING_ACTION}">'
@@ -125,7 +134,8 @@ def render_devices(
                       f'<input type="hidden" name="nonce" value="{nonce}">'
                       '<div class="t3-pairing-actions">'
                       '<button type="submit" name="device" value="browser">Pair this browser</button>' +
-                      other + '</div></form>')
+                      other + ('<button type="submit" name="device" value="remote">Pair a device with Tailscale</button>'
+                               if offer_remote else "") + '</div></form>')
         content = ('<section class="card agent-panel" aria-labelledby="t3-pair-heading">'
                    '<h2 id="t3-pair-heading">Pair a device</h2>' + notice + action + '</section>')
     destination = (
@@ -141,12 +151,39 @@ def render_devices(
 .t3-pairing-actions button { min-height:44px; max-width:100%; padding:8px 14px; font:inherit;
   color:var(--accent); background:var(--panel); border:1px solid var(--accent); border-radius:8px; }
 .t3-pairing-actions button:first-child { color:var(--panel); background:var(--accent); }
+.t3-pairing-code { width:min(100%, 15rem); margin:12px 0; padding:8px; background:#fff; border-radius:8px; }
+.t3-pairing-code svg { display:block; width:100%; height:auto; }
 #t3-pairing-link { display:block; width:100%; max-width:42rem; margin:6px 0;
   padding:8px; font:inherit; color:var(--text); background:var(--panel);
   border:1px solid var(--line); border-radius:8px; }
 """, title="T3 Code devices", current="t3", content=content,
         description="Create a one-time link to enroll a browser or app.",
     )
+
+
+def _address_help(host: str | None, remote: str | None) -> str:
+    """Say where links from this page work, once this machine has a Tailscale name."""
+    if not remote:
+        return ""
+    name = f"<code>{escape(remote)}</code>"
+    if host == remote:
+        return f'<p class="agent-help">Links use {name}. They work on any network, on devices with Tailscale.</p>'
+    return (f'<p class="agent-help">Links use <code>{escape(host or "")}</code> and work on this network. '
+            f'“Pair a device with Tailscale” uses {name}, which works everywhere.</p>')
+
+
+def _qr_code(url: str) -> str:
+    """Draw a link that carries a one-time credential; it leaves only by stdin."""
+    command = shutil.which("qrencode")
+    if command is None:
+        return ""
+    try:
+        result = subprocess.run([command, "--type=SVG", "--output=-", "--margin=2", "--svg-path"], input=url.encode(),
+                                capture_output=True, timeout=5, check=True)
+        image = result.stdout.decode("ascii")
+        return image[image.index("<svg "):image.index("</svg>") + len("</svg>")]
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return ""
 
 
 def _running_version(upstream: str | None) -> str | None:

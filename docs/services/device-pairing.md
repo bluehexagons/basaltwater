@@ -5,6 +5,10 @@ Sign in to the HTTPS Basaltwater web panel. On the dashboard or under
 action is labeled **T3 access**.
 Choose **Pair this browser** to open and enroll the browser, or **Pair another
 device** to copy a one-time link into the T3 Code desktop or mobile app.
+Scan its QR code to open the link on a phone.
+Links use the address at which you opened the panel. On a VM that joined your
+[private network](headscale-agent-access.md), **Pair a device with Tailscale**
+uses its MagicDNS name instead, so the device keeps working away from home.
 The app or browser must be able to reach and trust the managed T3 HTTPS route.
 For a host-only route, use the panel at its loopback address on the host to
 enroll a local browser. For other devices, configure a trusted T3 access
@@ -141,7 +145,8 @@ basaltw agent web pair 192.168.0.41 agent
 ```
 
 It is useful for recovery, for a loopback-only service, or when the pairing
-portal was not selected. It uses the same administrative flow. Sessions paired
+portal was not selected. It uses the same administrative flow, and its link uses
+the VM's configured address. Sessions paired
 before this support was installed remain standard sessions; remove and re-pair
 the environment when T3 reports that `access:write` is unavailable.
 

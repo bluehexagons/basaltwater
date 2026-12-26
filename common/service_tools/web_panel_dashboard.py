@@ -13,6 +13,7 @@ from common.service_tools import web_panel_status as status_model
 from common.service_tools import web_panel_refresh as refresh_ui
 from common.service_tools.web_panel_diagnostics import SOURCES, load_errors_link
 from common.service_tools.web_panel_notification_details import render_security_findings
+from common.service_tools.web_panel_address import VISITED_HOST, on_host
 from common.service_tools.web_panel_ca_ui import PRESET_BUTTONS, STYLE as CA_STYLE
 from common.service_tools.web_panel_ca_install import (
     PUBLIC_TRUST_PATH, _certificate_scripts, certificate_ip_url, ssh_target_host,
@@ -192,11 +193,8 @@ def render_public_trust(state: WebPanelState, visited_host: str | None = None) -
     """
     manifest = state.manifest
     trust = state.certificate_trust()
-    if trust and trust.get("url") and visited_host in manifest.get("identities", ()):
-        url = urllib.parse.urlsplit(str(trust["url"]))
-        authority = f"[{visited_host}]" if ":" in str(visited_host) else str(visited_host)
-        trust = {**trust, "url": url._replace(
-            netloc=authority if url.port is None else f"{authority}:{url.port}").geturl()}
+    if trust and trust.get("url"):
+        trust = {**trust, "url": on_host(str(trust["url"]), visited_host, manifest)}
     if trust:
         section = _render_certificate_trust(trust, **_trust_options(manifest), public=True)
     else:
@@ -935,8 +933,11 @@ def render_page(state: WebPanelState, *, proxmox_query: ProxmoxQuery | None = No
 {render_heading("Proxmox overview", "dashboard", heading_id="proxmox-heading")}{inventory}</section>'''
     trust = state.certificate_trust()
     if trust:
+        visited = VISITED_HOST.get()
+        if trust.get("url"):
+            trust = {**trust, "url": on_host(str(trust["url"]), visited, manifest)}
         panel_url = manifest.get("panel_url")
-        share_url = (panel_url.rstrip("/") + PUBLIC_TRUST_PATH
+        share_url = (on_host(panel_url, visited, manifest).rstrip("/") + PUBLIC_TRUST_PATH
                      if isinstance(panel_url, str) and urllib.parse.urlsplit(panel_url).scheme == "https" else None)
         trust_section = _render_certificate_trust(trust, **_trust_options(manifest), ssh_username=manifest["username"],
                                                   share_url=share_url)

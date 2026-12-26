@@ -91,8 +91,12 @@ On each device:
 5. Open `https://agent-1.mesh.example.com`, sign in to the panel and choose
    **T3 Code → Pair a device**.
 
-Use **Pair another device** to copy a link for the T3 desktop or mobile app.
-From the controller, `basaltw agent web pair 192.0.2.21 agent` prints one too.
+For the T3 desktop or mobile app, open that page on a computer, choose **Pair
+another device** and scan the QR code or copy the link. If you opened the panel
+at its LAN address, choose **Pair a device with Tailscale**. Links for the LAN
+address, including those from `basaltw agent web pair`, stop working away from
+home.
+
 Turn off Wi-Fi on the phone and open T3 again to test access from outside.
 
 ## Operate it
@@ -109,6 +113,8 @@ Revoking a device ends its network access. Revoke its T3 session separately.
   on its own tailnet, so run `headscale-manage` from the LAN.
 - Existing connections can continue while the control server is offline. New
   devices and relayed connections need it.
+- To approve devices and see the server's state in a browser at home, add a
+  [panel to the control server](headscale-portal.md#open-it-on-a-control-server).
 - Setup keeps [backups](headscale-recovery.md#back-up-and-restore-from-the-controller)
   on the controller. Run `basaltw headscale-manage backup mesh` after approving a
   phone or laptop. To replace a lost control VM, rerun its setup command, then

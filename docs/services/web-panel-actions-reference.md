@@ -6,14 +6,21 @@
 
 `GET /t3/devices` shows the enrollment controls for the ready, unambiguous
 managed T3 HTTPS route. `POST /actions/t3/pair` accepts `csrf`, a single-use
-`nonce`, and `device=browser` or `device=other` in a form up to 1 KiB. Both
+`nonce`, and `device=browser`, `device=other` or `device=remote` in a form up to
+1 KiB. Both
 routes require the HTTPS Nginx proxy on the panel Unix socket and the
 configured Basic Auth user. Issuance is limited to five requests per minute
 per panel. Host-only routes allow only the current browser through the HTTPS
 panel's loopback address. On submission, the panel re-reads the gateway route.
 The upstream must answer as T3 and match the listener configured in the managed
 pairing helper. The helper issues a native link on the managed HTTPS origin
-and revokes its temporary administrative session. The result is rendered in
+and revokes its temporary administrative session.
+The link uses the address in the `Host` header when the manifest lists it as one
+of this machine's names, and the configured address otherwise. `device=remote`
+uses the manifest's `remote_host`, the machine's MagicDNS name, and is refused
+without one. For `other` and `remote` the page also draws the link as a QR code
+when `qrencode` is installed; the link reaches that program only on standard
+input. The result is rendered in
 a no-store response, and
 its credential stays in the link fragment.
 
