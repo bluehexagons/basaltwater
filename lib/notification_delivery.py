@@ -19,7 +19,7 @@ from typing import Any
 from lib.atomic_io import read_json_file, write_json_atomic
 from lib.cachyos import is_cachyos
 from lib.notifications import (
-    Notification, NotificationConfig, NotificationSender, WebhookFailure,
+    DeliveryIssue, Notification, NotificationConfig, NotificationSender, WebhookFailure,
     _should_deliver, notification_configs_from_state, parse_notification_args,
 )
 from lib.setup_directories import directory_fd
@@ -241,7 +241,7 @@ def record(config: NotificationConfig, event: Notification, failure: WebhookFail
         _write(state)
 
 
-def flush(*, force: bool = False) -> tuple[int, int]:
+def flush(*, force: bool = False, issues_out: list[DeliveryIssue] | None = None) -> tuple[int, int]:
     """Recheck current receiver, trust policy and filters before each retry."""
     sent = failed = 0
     with _lock("replay.lock", wait=False):
@@ -272,7 +272,7 @@ def flush(*, force: bool = False) -> tuple[int, int]:
                 continue
             if item not in snapshot()["pending"]:
                 continue
-            sender = NotificationSender([config], replay=True)
+            sender = NotificationSender([config], replay=True, delivery_issues=issues_out)
             if sender.send(event):
                 sent += 1
             else:

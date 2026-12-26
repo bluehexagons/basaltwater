@@ -657,7 +657,8 @@ class NotificationSender:
                     retryable = category == WebhookFailure.CONNECTION or (
                         isinstance(cause, urllib.error.HTTPError) and cause.code in _WEBHOOK_RETRYABLE_STATUS_CODES
                     )
-                    if config.implicit_tls and category == WebhookFailure.CERTIFICATE:
+                    pinned_lan = config.auto_enroll and _lazy("has_saved_lan_pin")(config.target)
+                    if config.implicit_tls and not pinned_lan and category == WebhookFailure.CERTIFICATE:
                         category = WebhookFailure.CERTIFICATE_WARNING
                     if self.webhook_failures is not None:
                         self.webhook_failures.add(category)
@@ -758,26 +759,6 @@ class NotificationSender:
                             response,
                         )
                 target_summary = notification_target_summary("webhook", url)
-                if self_signed_result is not None and self_signed_result.warnings:
-                    for warning in self_signed_result.warnings:
-                        issue = DeliveryIssue(
-                            target=target_summary,
-                            category=WebhookFailure.CERTIFICATE_WARNING,
-                            summary=warning.summary,
-                            guidance=warning.guidance,
-                            warning=True,
-                        )
-                        if warnings_out is not None:
-                            warnings_out.append(issue)
-                        if self.logger:
-                            _log_event(
-                                self.logger,
-                                "Self-signed webhook certificate warning",
-                                level=WARNING,
-                                job=notification.job,
-                                target=target_summary,
-                                warning=format_delivery_issue(issue, include_target=False),
-                            )
                 if self.logger:
                     extra: dict[str, Any] = {}
                     if self_signed_result is not None:
@@ -806,7 +787,7 @@ class NotificationSender:
                 failure = f"HTTP {exc.code}"
                 delay = _webhook_retry_delay(exc, attempt)
                 attempt += 1
-            except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException) as exc:
+            except (urllib.error.URLError, OSError, http.client.HTTPException) as exc:
                 reason = getattr(exc, "reason", exc)
                 if (
                     implicit_tls
@@ -818,6 +799,27 @@ class NotificationSender:
                 ):
                     self_signed_checked = True
                     self_signed_result = _lazy("verify_self_signed_context")(request_url)
+                    if self_signed_result.warnings:
+                        target_summary = notification_target_summary("webhook", url)
+                        for warning in self_signed_result.warnings:
+                            issue = DeliveryIssue(
+                                target=target_summary,
+                                category=WebhookFailure.CERTIFICATE_WARNING,
+                                summary=warning.summary,
+                                guidance=warning.guidance,
+                                warning=True,
+                            )
+                            if warnings_out is not None:
+                                warnings_out.append(issue)
+                            if self.logger:
+                                _log_event(
+                                    self.logger,
+                                    "Self-signed webhook certificate warning",
+                                    level=WARNING,
+                                    job=notification.job,
+                                    target=target_summary,
+                                    warning=format_delivery_issue(issue, include_target=False),
+                                )
                     active_tls = self_signed_result.context
                     continue
                 if (
@@ -1553,6 +1555,27 @@ def _probe_pinned_webhook(
             and getattr(reason, "verify_code", None) in _lazy("SELF_SIGNED_VERIFY_CODES")
         ):
             self_signed_result = _lazy("verify_self_signed_context")(request_url)
+            if self_signed_result.warnings:
+                target_summary = notification_target_summary("webhook", target)
+                for warning in self_signed_result.warnings:
+                    issue = DeliveryIssue(
+                        target=target_summary,
+                        category=WebhookFailure.CERTIFICATE_WARNING,
+                        summary=warning.summary,
+                        guidance=warning.guidance,
+                        warning=True,
+                    )
+                    if warnings_out is not None:
+                        warnings_out.append(issue)
+                    if logger:
+                        _log_event(
+                            logger,
+                            "Self-signed webhook certificate warning",
+                            level=WARNING,
+                            job="setup",
+                            target=target_summary,
+                            warning=format_delivery_issue(issue, include_target=False),
+                        )
             try:
                 _open_webhook_request(request, panel_tls=self_signed_result.context).close()
             except urllib.error.HTTPError as http_exc:
@@ -1561,27 +1584,6 @@ def _probe_pinned_webhook(
                 raise RuntimeError("Could not verify the panel HTTPS listener") from probe_exc
         else:
             raise RuntimeError("Could not verify the panel HTTPS listener") from exc
-    if self_signed_result is not None and self_signed_result.warnings:
-        target_summary = notification_target_summary("webhook", target)
-        for warning in self_signed_result.warnings:
-            issue = DeliveryIssue(
-                target=target_summary,
-                category=WebhookFailure.CERTIFICATE_WARNING,
-                summary=warning.summary,
-                guidance=warning.guidance,
-                warning=True,
-            )
-            if warnings_out is not None:
-                warnings_out.append(issue)
-            if logger:
-                _log_event(
-                    logger,
-                    "Self-signed webhook certificate warning",
-                    level=WARNING,
-                    job="setup",
-                    target=target_summary,
-                    warning=format_delivery_issue(issue, include_target=False),
-                )
 
 
 def _webhook_ssl_context(strict_https: bool | None = None, ca_file: str | None = None) -> ssl.SSLContext:

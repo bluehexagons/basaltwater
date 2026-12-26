@@ -304,8 +304,13 @@ def _manage(args: argparse.Namespace) -> None:
 def run_notify_command(args: argparse.Namespace) -> int:
     try:
         if args.notify_action == "flush":
-            sent, failed = _lazy("delivery").flush(force=args.force)
+            issues = []
+            sent, failed = _lazy("delivery").flush(force=args.force, issues_out=issues)
             print(f"Retried {sent + failed}, accepted {sent}, failed {failed}")
+            format_issue = _lazy("format_delivery_issue")
+            for issue in issues:
+                label = "warning" if issue.warning else f"failed ({issue.category})"
+                print(f"  {label}: {format_issue(issue)}")
             return int(bool(failed))
         if args.notify_action in ("list", "status", "test") or getattr(args, "trust_action", None) == "list":
             return _inspect(args)

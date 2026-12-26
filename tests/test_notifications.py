@@ -1669,6 +1669,86 @@ class TestSelfSignedDefaultTrust(unittest.TestCase):
         self.assertIn("TLS verified (self-signed, sha256:", summary)
         self.assertNotIn("secret", summary)
 
+    def test_saved_lan_pin_mismatch_stays_hard_certificate_error(self):
+        token = "p" * 43
+        url = f"https://192.168.0.44/api/v1/notifications#{token}"
+        cert_err = ssl.SSLCertVerificationError(1, "unknown issuer")
+        cert_err.verify_code = 20
+        failures = set()
+        issues = []
+        with patch("lib.notifications._panel_context_for_target", return_value=ssl.create_default_context()), \
+                patch("lib.notifications.has_saved_lan_pin", return_value=True), \
+                patch("lib.notifications._open_webhook_request", side_effect=URLError(cert_err)):
+            ok = send_setup_notification(
+                [["webhook", url]], "agent_vm", "vm.example", True,
+                webhook_failures=failures, delivery_issues=issues,
+            )
+        self.assertFalse(ok)
+        self.assertEqual(failures, {WebhookFailure.CERTIFICATE})
+        self.assertIn("saved panel CA pin", issues[0].summary)
+        self.assertIn("notify trust renew", issues[0].guidance)
+
+    def test_automatic_lan_panel_tls_handshake_error_not_misclassified_as_panel_ca(self):
+        from lib import notification_trust as trust
+
+        token = "p" * 43
+        url = f"https://192.168.0.44/api/v1/notifications#{token}"
+        pin_path = self.tmpdir / "lan" / "pin.json"
+        tls_err = ssl.SSLError(1, "wrong version number")
+        tls_err.reason = "WRONG_VERSION_NUMBER"
+        failures = set()
+        issues = []
+        with patch.object(trust, "_lan_pin_path", return_value=(pin_path, os.geteuid())), \
+                patch.object(trust.http.client, "HTTPSConnection") as peer, \
+                patch("lib.notifications._open_webhook_request", side_effect=URLError(tls_err)):
+            peer.return_value.connect.side_effect = tls_err
+            ok = send_setup_notification(
+                [["webhook", url]], "agent_vm", "vm.example", True,
+                webhook_failures=failures, delivery_issues=issues,
+            )
+        self.assertFalse(ok)
+        self.assertEqual(failures, {WebhookFailure.TLS})
+        self.assertIn("plain HTTP", issues[0].summary)
+
+    def test_self_signed_fingerprint_warning_is_preserved_when_post_returns_http_error(self):
+        crt1, key1 = self._make_self_signed(
+            "warn_first",
+            ["-days", "365", "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1"],
+        )
+        crt2, key2 = self._make_self_signed(
+            "warn_second",
+            ["-days", "365", "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1"],
+        )
+        server, port, _received = self._start_https_server(crt1, key1, status=202)
+        self.assertTrue(send_setup_notification(
+            [["webhook", f"https://127.0.0.1:{port}/api/webhook/hook"]],
+            "agent_vm", "vm.example", True,
+        ))
+        # Rotate cert and return HTTP 404 on the same origin.
+        server._tls_ctx.load_cert_chain(crt2, key2)
+        orig_handler = server.RequestHandlerClass
+
+        class RejectingHandler(orig_handler):
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                self.rfile.read(length)
+                self.send_response(404)
+                self.end_headers()
+
+        server.RequestHandlerClass = RejectingHandler
+        issues = []
+        ok = send_setup_notification(
+            [["webhook", f"https://127.0.0.1:{port}/api/webhook/hook"]],
+            "agent_vm", "vm.example", True, delivery_issues=issues,
+        )
+        self.assertFalse(ok)
+        warnings = [item for item in issues if item.warning]
+        failures = [item for item in issues if not item.warning]
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("fingerprint changed", warnings[0].summary)
+        self.assertEqual(len(failures), 1)
+        self.assertIn("HTTP 404 (Not Found)", failures[0].summary)
+
 
 if __name__ == '__main__':
     unittest.main()

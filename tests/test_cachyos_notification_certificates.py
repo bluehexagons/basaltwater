@@ -42,6 +42,15 @@ class NotificationCertificateTests(unittest.TestCase):
         self.assertIn("fingerprint abc", description)
         self.assertNotIn(TOKEN, description)
 
+        with patch("lib.notification_certificates._lan_pin_path", return_value=(Path("/tmp/missing"), 1000)), \
+             patch("lib.notification_certificates._read_lan_pin", side_effect=FileNotFoundError), \
+             patch("lib.notification_certificates.read_observed_self_signed_fingerprint", return_value="cd" * 32), \
+             patch("lib.notification_certificates._download") as download:
+            fallback_desc = describe_trust(config)
+        download.assert_not_called()
+        self.assertIn("observed self-signed fingerprint " + "cd" * 32, fallback_desc)
+        self.assertNotIn(TOKEN, fallback_desc)
+
     def test_describe_explicit_ca_file_and_ordinary_https_policy(self):
         ca = NotificationConfig(type="webhook", target="https://hooks.example.net/events", ca_file="/secret/ca.pem")
         strict = NotificationConfig(type="webhook", target="https://hooks.example.net/events", strict_https=True)

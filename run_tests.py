@@ -961,7 +961,7 @@ def _run_parallel(suite: unittest.TestSuite, jobs: int, show_output: bool) -> Ti
     return total
 
 
-_RESOURCE_GUARD_MIN_MODULES = 5
+_RESOURCE_GUARD_MIN_MODULES = 4
 
 
 def _parse_jobs_value(raw: object) -> tuple[int, bool]:

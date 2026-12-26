@@ -96,6 +96,13 @@ def describe_trust(config: NotificationConfig) -> str:
                 raise PanelTrustError("Invalid LAN trust record")
             return f"Panel {host}: " + _describe_pem(pem, "trust source saved LAN pin (offline)")
         except FileNotFoundError:
+            if config.auto_enroll and digest != LAN_FIRST_USE and parsed.hostname:
+                observed = read_observed_self_signed_fingerprint(parsed.hostname, parsed.port or 443)
+                if observed:
+                    return (
+                        f"Panel {host}: LAN pin is not enrolled; "
+                        f"observed self-signed fingerprint {observed} (offline)."
+                    )
             return f"Panel {host}: LAN pin is not enrolled (offline)."
         except (OSError, UnicodeError, ValueError, ssl.SSLError, PanelTrustError):
             return f"Panel {host}: LAN trust record is unreadable (offline)."

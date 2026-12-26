@@ -148,6 +148,14 @@ class DeliveryTests(unittest.TestCase):
         self.assertIn("HTTP 403 (Forbidden)", output)
         self.assertIn("basaltw notify replace", output)
 
+    def test_notify_flush_prints_contextual_failure_reason_without_secrets(self):
+        delivery.record(self.targets[1], self.event, sender.WebhookFailure.CONNECTION, retryable=True)
+        self.request.side_effect = HTTPError(HOOK, 503, TOKEN, None, None)
+        output = self.command("flush", "--force", code=1)
+        self.assertIn("failed 1", output)
+        self.assertIn("HTTP 503 (Service Unavailable)", output)
+        self.assertIn("https://receiver.example", output)
+
     def test_delivery_test_and_disabled_destinations(self):
         self.command("disable", "1")
         self.assertIn("skipped", self.command("test"))

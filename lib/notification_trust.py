@@ -585,7 +585,8 @@ def verify_self_signed_context(url: str, *, timeout: float = 10.0) -> SelfSigned
             )
 
     leaf_fp = hashlib.sha256(leaf_der).hexdigest()
-    not_after = peer_cert.get("notAfter") if isinstance(peer_cert.get("notAfter"), str) else None
+    raw_not_after = peer_cert.get("notAfter") if isinstance(peer_cert.get("notAfter"), str) else None
+    not_after = _clean_cert_text(raw_not_after, 64) if raw_not_after else None
     warnings: list[SelfSignedWarning] = []
 
     previous_fp = _observe_self_signed_fingerprint(host, port, leaf_fp)
@@ -718,12 +719,10 @@ def lan_panel_context(url: str, *, enroll: bool, automatic: bool = False) -> ssl
                     system_verify_code = getattr(exc, "verify_code", None)
                     if system_verify_code not in _UNTRUSTED_ISSUER_VERIFY_CODES:
                         raise
-                except ssl.SSLError:
-                    raise
-                except OSError:
-                    # Let the normal webhook transport handle transient retries,
-                    # queueing, and connection diagnostics instead of reporting
-                    # an offline receiver as a panel CA error.
+                except (ssl.SSLError, OSError):
+                    # Let the normal webhook transport handle TLS handshake errors,
+                    # transient retries, queueing, and connection diagnostics instead
+                    # of reporting port-443 errors as panel CA download failures.
                     return None
                 finally:
                     peer.close()
@@ -750,6 +749,16 @@ def lan_panel_context(url: str, *, enroll: bool, automatic: bool = False) -> ssl
                 raise PanelTrustError(
                     f"Downloaded panel CA does not verify the HTTPS listener ({describe_cert_verification_error(exc)})",
                     guidance="Confirm the panel's HTTPS certificate matches its local CA and IP address, or run 'basaltw notify test --probe-only'.",
+                ) from exc
+            except ssl.SSLError as exc:
+                raise PanelTrustError(
+                    f"HTTPS TLS handshake with panel listener on port {port} failed after downloading CA ({type(exc).__name__})",
+                    guidance="Verify the panel HTTPS port and TLS 1.2+ configuration, or run 'basaltw notify test --probe-only'.",
+                ) from exc
+            except OSError as exc:
+                raise PanelTrustError(
+                    f"Could not connect to panel HTTPS listener on port {port} after downloading CA ({_safe_os_error(exc)})",
+                    guidance="Verify the web panel HTTPS service is listening on that port and reachable from this sender.",
                 ) from exc
             finally:
                 peer.close()

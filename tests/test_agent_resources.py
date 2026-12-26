@@ -225,3 +225,26 @@ class ResourceTests(unittest.TestCase):
             capped = resources.inspect_compute_summary(proc_root=str(self.proc))
             self.assertEqual(capped["recommended_parallel_jobs"], 1)
             self.assertFalse(capped["parallel_tests_recommended"])
+
+            # A nearly-full cgroup forces serial even when the cgroup limit is > 8 GiB and host RAM is free.
+            self.write(self.leaf, **{"memory.high": str(10 * gib), "memory.current": str(8 * gib)})
+            low_headroom = resources.inspect_compute_summary(proc_root=str(self.proc))
+            self.assertEqual(low_headroom["cgroup_memory_headroom_bytes"], 2 * gib)
+            self.assertEqual(low_headroom["recommended_parallel_jobs"], 1)
+            self.assertFalse(low_headroom["parallel_tests_recommended"])
+            self.assertTrue(any("cgroup memory headroom" in reason for reason in low_headroom["constraint_reasons"]))
+
+    def test_compute_summary_ignores_non_finite_and_boolean_limit_values(self):
+        summary = resources.summarize_workload_limits(
+            {
+                "cpu_budget_upper_bound": float("inf"),
+                "memory_max": {"value": True},
+                "memory_high": {"value": False},
+                "memory_accounting": {"current_bytes": True},
+            },
+            proc_root=str(self.proc),
+        )
+        self.assertIsNone(summary["cgroup_memory_max_bytes"])
+        self.assertIsNone(summary["cgroup_memory_high_bytes"])
+        self.assertIsNone(summary["cgroup_memory_headroom_bytes"])
+        self.assertEqual(summary["recommended_parallel_jobs"], 1)

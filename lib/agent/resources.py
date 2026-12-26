@@ -416,11 +416,16 @@ def summarize_workload_limits(limits: dict, *, proc_root: str = "/proc") -> dict
     meminfo = _read_meminfo(Path(proc_root))
     raw_cpu = limits.get("cpu_budget_upper_bound")
     cpu_budget: float | int | None = (
-        raw_cpu if isinstance(raw_cpu, (int, float)) and not isinstance(raw_cpu, bool) and raw_cpu > 0 else None
+        raw_cpu
+        if isinstance(raw_cpu, (int, float))
+        and not isinstance(raw_cpu, bool)
+        and math.isfinite(raw_cpu)
+        and raw_cpu > 0
+        else None
     )
     if cpu_budget is None:
         detected = os.cpu_count()
-        cpu_budget = detected if isinstance(detected, int) and detected > 0 else None
+        cpu_budget = detected if type(detected) is int and detected > 0 else None
 
     memory_total = meminfo.get("MemTotal")
     memory_available = meminfo.get("MemAvailable")
@@ -433,10 +438,23 @@ def summarize_workload_limits(limits: dict, *, proc_root: str = "/proc") -> dict
     )
     mem_max_entry = limits.get("memory_max") if isinstance(limits.get("memory_max"), dict) else {}
     mem_high_entry = limits.get("memory_high") if isinstance(limits.get("memory_high"), dict) else {}
-    cgroup_max = mem_max_entry.get("value") if isinstance(mem_max_entry.get("value"), int) else None
-    cgroup_high = mem_high_entry.get("value") if isinstance(mem_high_entry.get("value"), int) else None
+    raw_cg_max = mem_max_entry.get("value")
+    raw_cg_high = mem_high_entry.get("value")
+    cgroup_max = raw_cg_max if type(raw_cg_max) is int and raw_cg_max >= 0 else None
+    cgroup_high = raw_cg_high if type(raw_cg_high) is int and raw_cg_high >= 0 else None
+    accounting = limits.get("memory_accounting") if isinstance(limits.get("memory_accounting"), dict) else {}
+    raw_cg_current = accounting.get("current_bytes")
+    cgroup_current = raw_cg_current if type(raw_cg_current) is int and raw_cg_current >= 0 else None
+    cgroup_limits = [value for value in (cgroup_max, cgroup_high) if value is not None]
+    cgroup_headroom = (
+        max(0, min(cgroup_limits) - cgroup_current)
+        if cgroup_limits and cgroup_current is not None
+        else None
+    )
     memory_bounds = [value for value in (memory_total, cgroup_max, cgroup_high) if value is not None]
     effective_memory = min(memory_bounds) if memory_bounds else None
+    available_bounds = [value for value in (memory_available, cgroup_headroom) if value is not None]
+    effective_available = min(available_bounds) if available_bounds else None
 
     mem_pressure = _max_pressure_avg60(limits, "memory")
     cpu_pressure = _max_pressure_avg60(limits, "cpu")
@@ -450,8 +468,11 @@ def summarize_workload_limits(limits: dict, *, proc_root: str = "/proc") -> dict
         reasons.append("memory limit unavailable")
     elif effective_memory <= _MIN_PARALLEL_EFFECTIVE_MEMORY_BYTES:
         reasons.append(f"effective memory limit {_format_gib(effective_memory)} <= 8.0 GiB")
-    if memory_available is not None and memory_available < _MIN_PARALLEL_AVAILABLE_MEMORY_BYTES:
-        reasons.append(f"available RAM {_format_gib(memory_available)} < 4.0 GiB")
+    if effective_available is not None and effective_available < _MIN_PARALLEL_AVAILABLE_MEMORY_BYTES:
+        if cgroup_headroom is not None and (memory_available is None or cgroup_headroom < memory_available):
+            reasons.append(f"cgroup memory headroom {_format_gib(cgroup_headroom)} < 4.0 GiB")
+        else:
+            reasons.append(f"available RAM {_format_gib(effective_available)} < 4.0 GiB")
     if mem_pressure is not None and mem_pressure >= _MAX_PARALLEL_MEMORY_PRESSURE_AVG60:
         reasons.append(f"memory pressure avg60={mem_pressure:.1f}%")
     if cpu_pressure is not None and cpu_pressure >= _MAX_PARALLEL_CPU_PRESSURE_AVG60:
@@ -462,7 +483,7 @@ def summarize_workload_limits(limits: dict, *, proc_root: str = "/proc") -> dict
     else:
         assert cpu_budget is not None and effective_memory is not None
         by_cpu = max(1, int(cpu_budget) - 2)
-        mem_basis = memory_available if memory_available is not None else effective_memory
+        mem_basis = effective_available if effective_available is not None else effective_memory
         by_mem = max(1, int(mem_basis // (2 * _GIB)))
         recommended = max(1, min(by_cpu, by_mem, _MAX_AUTO_PARALLEL_JOBS))
 
@@ -508,7 +529,9 @@ def summarize_workload_limits(limits: dict, *, proc_root: str = "/proc") -> dict
         "swap_used_bytes": swap_used,
         "cgroup_memory_max_bytes": cgroup_max,
         "cgroup_memory_high_bytes": cgroup_high,
+        "cgroup_memory_headroom_bytes": cgroup_headroom,
         "effective_memory_bytes": effective_memory,
+        "effective_available_memory_bytes": effective_available,
         "memory_pressure_avg60": mem_pressure,
         "cpu_pressure_avg60": cpu_pressure,
         "recommended_parallel_jobs": recommended,
