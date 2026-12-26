@@ -372,14 +372,22 @@ def add_project_manifest_subparser(subparsers: argparse._SubParsersAction) -> No
             command.add_argument("--assets-dir", help="Check release archives in a repository-relative directory (requires --tag)")
             command.add_argument("--checksums", metavar="FILE", help="Verify mapped files against a SHA-256 list in --assets-dir")
             command.add_argument("--testing-only", action="store_true", help="Rehearse a tag without checking Default eligibility")
+    from lib.project_tests.cli import add_commands, related
+    add_commands(commands)
     worktree = commands.add_parser("check-t3-worktree", help="Check sparse checkout at a committed revision")
     worktree.add_argument("repository", nargs="?", default=".")
+    worktree.add_argument("--antistatic", action="store_true", help="Inspect game, Animator and translations together")
+    related(worktree)
     worktree.add_argument("--ref", default="HEAD")
     worktree.add_argument("--require-file", action="append", default=[])
     worktree.add_argument("--json", action="store_true")
 
 
 def run_project_manifest_command(args: argparse.Namespace) -> int:
+    if args.manifest_command == "tests" or (args.manifest_command == "check-t3-worktree" and
+            (getattr(args, "antistatic", False) or getattr(args, "animator", None) or getattr(args, "translations", None))):
+        from lib.project_tests.cli import run_command
+        return run_command(args)
     if args.manifest_command in ("ci", "check"):
         from lib.manifest_workflows import run_workflow_command
         return run_workflow_command(args)

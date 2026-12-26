@@ -38,7 +38,11 @@ on separate fixtures.
    Add a prepared CI image or dependency cache only after repeated phase
    measurements justify its maintenance. Keep the full suite and exact
    artifact checks in CI.
-2. **Establish local test ownership before experimenting with workers.**
+2. **Qualify local test ownership before experimenting with workers.**
+   The [Antistatic pilot](../agents/shared-project-tests.md) serializes
+   foreground Linux runs for one account, checks the game lock, drains
+   adopted children and retains uncertain claims. Its matching gate results
+   are local evidence. General multi-slot admission remains open.
    Derive a grant from observed cgroup/affinity limits, memory and storage
    headroom, process limits, existing commitments and parent policy. Use
    `lib.agent.resources` for observations. Define a private coordination

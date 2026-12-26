@@ -65,6 +65,11 @@ layout. Verify the project's selected repositories, any shared paths, and the
 setup result in a disposable T3 worktree.
 [Upstream multi-repository projects](https://github.com/pingdotgg/t3code/blob/v0.1.12/docs/user/multi-repo-projects.md)
 
+For Antistatic, run `basaltw manifest check-t3-worktree --antistatic --json`
+in the selected game checkout to check all three repositories at their
+current revisions. Use the [shared test runner](shared-project-tests.md)
+for checkout selection, queued gates, encounter evidence and Windows checks.
+
 ## Initialize a manifest
 
 [Survey the project](../reference/cli-project-workflows.md#survey-a-project) first

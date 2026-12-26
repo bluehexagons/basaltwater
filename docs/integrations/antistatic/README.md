@@ -11,6 +11,7 @@ access may be required; Basaltwater setup does not grant it.
 | Deploy lobby, reports, STUN or antistatic-db | [Services](services.md) |
 | Develop the game, Animator or Blender sources on CachyOS | [CachyOS development](cachyos.md) |
 | Build and qualify on native Windows | [Windows development](windows.md) |
+| Coordinate linked worktrees, play encounters and hand off Windows checks | [Shared project tests](../../agents/shared-project-tests.md) |
 | Select dependencies and runner prerequisites | [Runner inputs](runners.md) |
 
 Start with the general [CachyOS game tooling](../../workstations/cachyos-game-development.md),
