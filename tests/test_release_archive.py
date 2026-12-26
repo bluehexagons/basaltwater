@@ -16,8 +16,8 @@ from unittest.mock import patch
 from lib import release_archive
 
 
-# Debian 12's Python has no extraction filter, which "fully_trusted" reproduces.
-FILTERS = ("data", "fully_trusted")
+# Reproduce unfiltered extraction on newer Python and use it directly on Debian 12.
+FILTERS = ("data", "fully_trusted") if hasattr(tarfile, "data_filter") else (None,)
 
 
 class ReleaseArchiveTests(unittest.TestCase):
@@ -53,9 +53,10 @@ class ReleaseArchiveTests(unittest.TestCase):
             path, self.destination, digest=digest, member_root="tool", label="Tool")
 
     @contextmanager
-    def python(self, extraction_filter: str) -> Iterator[None]:
+    def python(self, extraction_filter: str | None) -> Iterator[None]:
+        options = {} if extraction_filter is None else {"filter": extraction_filter}
         with self.subTest(filter=extraction_filter), tempfile.TemporaryDirectory(dir=self.root) as temporary, \
-                patch.object(release_archive, "_EXTRACT_OPTIONS", {"filter": extraction_filter}):
+                patch.object(release_archive, "_EXTRACT_OPTIONS", options):
             self.destination = Path(temporary, "extracted")
             yield
 
@@ -92,15 +93,18 @@ class ReleaseArchiveTests(unittest.TestCase):
     def test_a_chain_of_internal_looking_links_cannot_escape(self) -> None:
         # Each target stays inside by name, but together they lead above the release.
         archive = self.archive(("tool/lib/up", ".."), ("tool/out", "lib/up/../outside"))
-        with self.python("fully_trusted"), self.assertRaisesRegex(RuntimeError, "Escaping"):
-            self.extract(*archive)
-        # Current filters can rewrite such a link to an internal target instead.
-        with self.python("data"):
-            try:
-                root = self.extract(*archive)
-            except (RuntimeError, tarfile.TarError):
-                return
-            self.assertTrue((root / "out").resolve().is_relative_to(root.resolve()))
+        for extraction_filter in FILTERS:
+            with self.python(extraction_filter):
+                if extraction_filter != "data":
+                    with self.assertRaisesRegex(RuntimeError, "Escaping"):
+                        self.extract(*archive)
+                    continue
+                # Current filters can rewrite such a link to an internal target instead.
+                try:
+                    root = self.extract(*archive)
+                except (RuntimeError, tarfile.TarError):
+                    continue
+                self.assertTrue((root / "out").resolve().is_relative_to(root.resolve()))
 
     def test_a_missing_or_ambiguous_checksum_is_rejected(self) -> None:
         manifest = self.root / "checksums"

@@ -180,6 +180,9 @@ def _add_capture_commands(parser: argparse.ArgumentParser, commands: argparse._S
                             help="Observation lifetime, 1–600 seconds (default: 60); longer ages suit stable, untimed scenes")
     screenshot.add_argument("--next-frame", action="store_true", help="Native: skip the initial PipeWire sample and await a subsequent sample (8-second frame budget)")
     screenshot.add_argument("--crop", nargs=4, type=int, metavar=("X", "Y", "WIDTH", "HEIGHT"), help="Native: crop selected-monitor pixels and return image_origin for coordinate mapping")
+    # Keep the window group last. When --native hides the whole group, early
+    # Python 3.11 argparse fails to wrap usage if another option follows it.
+    add_json_to_leaves(screenshot, default=True)
     target = screenshot.add_mutually_exclusive_group()
     target.add_argument("--window", help="Capture a window ID from 'desktop windows'")
     target.add_argument("--active-window", action="store_true", help="Capture the active application without changing focus")
