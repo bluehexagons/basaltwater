@@ -33,6 +33,7 @@ sys.path.insert(0, str(ROOT))
 
 from common.service_tools import web_panel_service as panel
 from common.service_tools import web_panel_t3 as t3
+from common.service_tools.privilege_approval_secrets import body_limit, handles
 from lib import setup_release_notice
 from lib.atomic_io import read_json_file, write_json_atomic
 from lib.validation import validate_filesystem_path, validate_network_port
@@ -207,7 +208,7 @@ def development_handler(state: panel.WebPanelState, settings: dict, generation: 
             except ValueError:
                 self._send(HTTPStatus.BAD_REQUEST, "Invalid review length\n", "text/plain")
                 return
-            if not 0 <= length <= 2048:
+            if not 0 <= length <= (body_limit(self.path) if handles(self.path) else 2048):
                 self._send(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "Invalid review\n", "text/plain")
                 return
             connection = http.client.HTTPConnection("localhost", timeout=5)
@@ -219,14 +220,13 @@ def development_handler(state: panel.WebPanelState, settings: dict, generation: 
                 headers["X-Basaltwater-User"] = settings["username"]
                 connection.request(self.command, self.path, self.rfile.read(length), headers)
                 response = connection.getresponse()
-                content = response.read().decode()
+                payload = response.read()
                 if response.getheader("Content-Type", "").startswith("text/html"):
-                    content = development_html(content, settings, generation, state.csrf_token)
+                    payload = development_html(payload.decode(), settings, generation, state.csrf_token).encode()
                 self.send_response(response.status)
                 for key, value in response.getheaders():
                     if key.lower() not in {"content-length", "connection", "date", "server"}:
                         self.send_header(key, value)
-                payload = content.encode()
                 self.send_header("Content-Length", str(len(payload)))
                 self.end_headers()
                 self.wfile.write(payload)
@@ -241,7 +241,7 @@ def development_handler(state: panel.WebPanelState, settings: dict, generation: 
                 # for the redirect. Send them back to the shared listener.
                 self._send(HTTPStatus.SEE_OTHER, "", "text/plain", headers={"Location": "/", "Connection": "close"})
                 return
-            if approval_backend and (self.path.startswith("/approvals") or self.path.startswith("/requests/")):
+            if approval_backend and (self.path.startswith(("/approvals", "/requests/")) or handles(self.path)):
                 self.proxy_approval()
                 return
             if self.path == "/__dev__/status":
@@ -258,7 +258,7 @@ def development_handler(state: panel.WebPanelState, settings: dict, generation: 
         def do_POST(self) -> None:
             if not self.authenticated():
                 return
-            if approval_backend and (self.path.startswith("/approvals") or self.path.startswith("/requests/")):
+            if approval_backend and (self.path.startswith(("/approvals", "/requests/")) or handles(self.path)):
                 self.proxy_approval()
                 return
             if self.path != "/__dev__/control":

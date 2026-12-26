@@ -76,7 +76,7 @@ class PanelDevelopmentTests(unittest.TestCase):
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
         self.settings["url"] = f"http://127.0.0.1:{self.server.server_port}"
         with patch("common.service_tools.privilege_approval.os.chown"):
-            backend = panel_dev.development_approvals(self.directory, self.settings, self.scenario.exchange, self.stack)
+            backend = self.approvals = panel_dev.development_approvals(self.directory, self.settings, self.scenario.exchange, self.stack)
         self.server.RequestHandlerClass = panel_dev.development_handler(self.state, self.settings, "generation-1", self.directory, backend)
         thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
         thread.start()
@@ -363,6 +363,27 @@ class PanelDevelopmentTests(unittest.TestCase):
         self.assertEqual(self.request(path, fields, headers={"Origin": self.settings["url"]})[0], 303)
         self.assertIn("Status: denied", self.request(path)[2])
         self.assertEqual(self.request(path, fields, headers={"Origin": self.settings["url"]})[0], 409)
+
+    def test_secrets_use_a_disposable_store_and_a_simulated_grant(self) -> None:
+        self.serve()
+        self.assertIn("need HTTPS", self.request("/secrets")[2])
+        origin = self.settings["url"].replace("http:", "https:")
+        self.approvals.origins = (origin,)
+        opened = {"Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document", "Origin": origin}
+        status, _, listing = self.request("/secrets", headers=opened)
+        self.assertEqual(status, 200)
+        self.assertIn("example-lab/router", listing)
+        self.assertNotIn("sample-example-lab-router", listing)
+        form = re.search(r'action="(/secrets/[0-9a-f]{32}/reveal)"><input type="hidden" name="csrf" value="([0-9a-f]+)"', listing)
+        status, _, revealed = self.request(form[1], {"csrf": form[2]}, headers=opened)
+        self.assertEqual(status, 200)
+        self.assertIn('class="secret-value"', revealed)
+        request = self.scenario.data["secret_requests"][0]
+        path, granted = "/requests/" + request["id"], len(self.scenario.secrets.service.grants)
+        token = re.search(rf'action="{path}"><input type="hidden" name="csrf" value="([^"]+)"', self.request(path, headers=opened)[2])[1]
+        decision = {"csrf": token, "digest": request["digest"], "decision": "approve", "confirm": "1"}
+        self.assertEqual(self.request(path, decision, headers=opened)[0], 303)
+        self.assertEqual(len(self.scenario.secrets.service.grants), granted + 1)
 
     def test_empty_scenario_retains_forms_without_seeded_records(self) -> None:
         self.serve("empty")

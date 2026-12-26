@@ -40,6 +40,7 @@ from lib.proxmox.panel import sanitize_cluster
 from lib.validation import validate_git_author_email, validate_git_author_name, validate_github_token, validate_runner_registration_token
 from scripts.panel_samples import finding_catalog_page, job_rows, shares_data_snapshot
 from scripts.panel_approval_samples import admin_preview, admin_request, privilege_request, script_sample, simulate_script
+from scripts.panel_secret_samples import SecretSamples
 from scripts.panel_storage_samples import storage_snapshot
 
 SCENARIOS = ("minimal", "full", "empty", "degraded", "proxmox")
@@ -111,7 +112,7 @@ def _request_target(row: dict) -> str:
     """Name the subject of a request as the broker's listings do."""
     plan = row.get("plan", {"operation": "admin.run", "parameters": {"action": row["action"]}})
     key = {"admin.run": "action", "script.run": "interpreter", "service.restart": "unit",
-           "software.install": "name"}.get(plan["operation"], "")
+           "software.install": "name", "secret.grant": "name"}.get(plan["operation"], "")
     return plan["parameters"].get(key, "")
 
 
@@ -125,9 +126,11 @@ class Scenario:
         self.home = Path(state.agent_tasks.home)
         self.path = self.home / "scenario.json"
         self.lock = threading.RLock()
+        self.secrets = SecretSamples(self.home, name)
         self.data = read_json_file(str(self.path)) if self.path.exists() else {
             "name": "Development Operator", "email": "operator@example.test", "github_present": False,
             "requests": [script_sample()] if name == "full" else [],
+            "secret_requests": self.secrets.requests() if name == "full" else [],
             "policy": {**DEFAULTS, "enabled": True}, "hold": False, "checked": False,
         }
         self.features = PanelFeatures(admin_page=name != "proxmox") if name in {"minimal", "proxmox"} else PanelFeatures(
@@ -348,6 +351,8 @@ class Scenario:
 
     def exchange(self, message: dict) -> dict:
         with self.lock:
+            if message["action"] == "secrets":
+                return self.secrets.exchange(message)
             if message["action"] == "admin-catalog":
                 if self.name == "degraded":
                     raise OSError("Synthetic broker unavailable")
@@ -368,7 +373,7 @@ class Scenario:
             if message["action"] == "list":
                 return {"requests": [{"id": row["id"], "uid": 1000, "operation": row.get("plan", {}).get("operation", "admin.run"),
                                        "target": _request_target(row),
-                                       "state": row["state"]} for row in self.data["requests"][:20]]}
+                                       "state": row["state"]} for row in (*self.data["secret_requests"], *self.data["requests"][:20])]}
             if message["action"] == "samba-stage-password":
                 # Never retain even a fixture password in scenario state.
                 return {"job_id": message["parameters"]["job_id"], "expires": time.time() + 3600}
@@ -435,7 +440,7 @@ class Scenario:
                 self.save()
                 return copy.deepcopy(request)
             if message["action"] in {"status", "cancel", "decide", "log", "stop"}:
-                request = next((item for item in self.data["requests"] if item["id"] == message["id"]), None)
+                request = next((item for item in (*self.data["requests"], *self.data["secret_requests"]) if item["id"] == message["id"]), None)
                 if request is None:
                     raise ValueError("Synthetic request was not found")
                 if request["plan"]["operation"] == "script.run" and message["action"] in {"status", "decide", "log", "stop"}:
@@ -449,6 +454,9 @@ class Scenario:
                     if request["state"] != "pending" or message["digest"] != request["digest"]:
                         raise ValueError("Synthetic request already decided or changed")
                     request["state"] = "approved" if message["approve"] else "denied"
+                    if message["approve"] and request["plan"]["operation"] == "secret.grant":
+                        self.secrets.approve(request, actor=message["actor"])
+                        request["state"] = "succeeded"
                     self.save()
                 return copy.deepcopy(request)
             raise ValueError("Unsupported synthetic broker operation")

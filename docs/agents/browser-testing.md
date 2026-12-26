@@ -78,6 +78,10 @@ verification or add this CA to the host trust store. The certificate and login
 survive source reloads; all CA material is removed when the development session
 ends. The same TLS option is available for pairing and approval development.
 
+The Secrets pages need `--https`. They run the real secret service on a temporary
+store with fictional entries, two access requests to review and one thread that
+has access. Keys never reach an SSH agent.
+
 ### Component gallery
 
 Follow **Component gallery** in the development toolbar to open
