@@ -74,8 +74,9 @@ Compare with **Settings → Providers → Antigravity**. T3 prefers a compatible
   [unlocked collection](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/agent-authentication.md#linux-keyring-for-antigravity).
 - Basaltwater installs skills under `~/.gemini/config/skills`. Check
   `antigravity_manifest_present` in `basaltw agent manifest . --capability skills --json`:
-  a legacy `~/.gemini/config/skills.json` can shadow `~/.gemini/config/skills`
-  in `agy` 1.5. Remove or trim an unneeded manifest and restart the session.
+  a `~/.gemini/config/skills.json` can shadow `~/.gemini/config/skills` in `agy`
+  1.5. `basaltw agent skills refresh` removes one that Basaltwater generated.
+  Leave a personal manifest to its owner. Restart the session after a change.
 - Servers listed in `~/.gemini/config/mcp_config.json` add up to 10 seconds to
   session startup and stop Antigravity from generating thread titles or commit
   messages while present (T3 falls back to another ready provider).

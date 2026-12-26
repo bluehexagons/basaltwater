@@ -66,6 +66,20 @@ class SkillRefreshTests(unittest.TestCase):
         return status, {(Path(skill["path"]).parents[1].name, skill["name"].removeprefix("basaltwater-")):
                         skill["outcome"] for skill in report["skills"]}
 
+    def test_retires_the_old_generated_antigravity_manifest(self) -> None:
+        self.install("basaltwater-one", ".gemini/config")
+        manifest = self.home / ".gemini/config/skills.json"
+        manifest.write_text(json.dumps({"entries": [
+            {"path": str(self.home / ".agents/skills"), "include_only": ["basaltwater-one"]}]}))
+        status, output = self.run_command("--dry-run")
+        self.assertEqual(status, 0)
+        self.assertIn(f"Would remove the old generated Antigravity skill list {manifest}", output)
+        self.assertTrue(manifest.exists())
+        status, output = self.run_command("--json")
+        self.assertEqual((status, json.loads(output)["retired_manifest"]), (0, str(manifest)))
+        self.assertFalse(manifest.exists())
+        self.assertIsNone(json.loads(self.run_command("--json")[1])["retired_manifest"])
+
     def test_updates_every_provider_copy_and_then_reports_current(self) -> None:
         self.write_source("basaltwater-one", "Second")
         status, outcomes = self.outcomes()

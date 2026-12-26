@@ -11,7 +11,7 @@ import tempfile
 from typing import Iterable
 
 from lib.agent.skill_metadata import UNIVERSAL_SKILLS, has_managed_metadata, skill_front_matter
-from lib.atomic_io import read_json_file, write_json_atomic
+from lib.atomic_io import parse_json, read_json_file, write_json_atomic
 from lib.validation import validate_filesystem_path
 
 
@@ -435,6 +435,36 @@ def install_skill_bundle(source: Path, directory: Path, uid: int, gid: int) -> b
         inventory_path.chmod(0o600)
         changed = True
     return changed
+
+
+def legacy_antigravity_manifest(home: Path, uid: int) -> Path | None:
+    """Find the skills.json that Basaltwater generated before it installed skills directly.
+
+    It points Antigravity at the shared catalog and leaves out skills added since.
+    Anything else in the file makes it personal. Skills must already be installed
+    directly, so that retiring the file never takes one away.
+    """
+    path = home / ANTIGRAVITY_CATALOG / "skills.json"
+    shared, direct = home / ".agents/skills", path.parent / "skills"
+    try:
+        content = _read(path, uid)
+        value = None if content is None else parse_json(content)
+    except (OSError, ValueError, RuntimeError):
+        return None
+    entry = value["entries"][0] if (
+        isinstance(value, dict) and set(value) == {"entries"}
+        and isinstance(value["entries"], list) and len(value["entries"]) == 1
+    ) else None
+    if not isinstance(entry, dict) or set(entry) != {"path", "include_only"} or entry["path"] != str(shared):
+        return None
+    names = entry["include_only"]
+    if not isinstance(names, list) or not names or any(
+        not isinstance(name, str) or not re.fullmatch(r"basaltwater-[a-z0-9-]{1,64}", name) for name in names
+    ):
+        return None
+    if any((shared / name / "SKILL.md").exists() and not (direct / name / "SKILL.md").is_file() for name in names):
+        return None
+    return path
 
 
 def remove_skill_bundle(directory: Path, uid: int) -> bool:

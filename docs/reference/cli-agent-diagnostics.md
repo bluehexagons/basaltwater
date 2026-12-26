@@ -81,7 +81,9 @@ Undeclared mappings remain unknown. See
 from the invoked source without running setup. `--dry-run` lists outdated copies.
 Each JSON `skills` entry has an `outcome` of `current`, `updated`, `outdated`
 (preview only), `skipped` (personal) or `blocked`, with a `reason` for the last
-two. Any blocked copy returns exit 1 with `issue: skills_blocked`. See
+two. Any blocked copy returns exit 1 with `issue: skills_blocked`.
+`retired_manifest` is the path of an old generated Antigravity skill list that
+was removed, or would be with `--dry-run`, and otherwise null. See
 [ownership and recovery](../agents/agent-skill-maintenance.md#reconciliation-and-ownership).
 
 `agent blender smoke` deliberately runs the active PATH's Blender without a

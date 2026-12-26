@@ -27,6 +27,7 @@ from lib.agent.skill_bundles import (
     SKILL_AGENT_TOOLS,
     ensure_skill_directory,
     install_skill_bundle,
+    legacy_antigravity_manifest,
     remove_skill_bundle,
     skill_catalogs,
 )
@@ -201,6 +202,10 @@ def install_managed_agent_skills(
             ) or changed
         for skill_name in set(reconcile_skill_names).difference(skill_names):
             changed = remove_skill_bundle(skills_root / skill_name, uid) or changed
+        if catalog == ANTIGRAVITY_CATALOG and (manifest := legacy_antigravity_manifest(Path(home), uid)):
+            manifest.unlink()
+            print(f"  ✓ Removed the old generated Antigravity skill list: {manifest}")
+            changed = True
     return changed
 
 

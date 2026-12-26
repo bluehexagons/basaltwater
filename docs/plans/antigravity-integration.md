@@ -12,9 +12,10 @@ Selected Debian Supervised T3 turns passed with the standalone executable and
 an existing Google sign-in, including reading installed skill references,
 approval of scratch edits/tests and denial of a file creation. The check
 used a manually configured skills manifest. Setup now delivers the selected
-skills directly to `~/.gemini/config/skills`. A legacy `skills.json` can
-still take precedence in `agy`; inspect `antigravity_manifest_present` in
-the skills manifest report before interpreting discovery.
+skills directly to `~/.gemini/config/skills` and removes the manifest an
+earlier version generated. A personal `skills.json` can still take precedence
+in `agy`; inspect `antigravity_manifest_present` in the skills manifest report
+before interpreting discovery.
 
 ## Remaining qualification
 

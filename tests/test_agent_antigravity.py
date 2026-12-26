@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 import tempfile
@@ -9,7 +10,7 @@ from unittest.mock import patch
 
 from common import agent_steps, t3code_steps, wsl_steps
 from lib.t3code_readiness import _t3_agent_skills_ready
-from lib.agent.skill_bundles import skill_catalogs
+from lib.agent.skill_bundles import legacy_antigravity_manifest, skill_catalogs
 from lib.antigravity import parse_version, version_tuple
 from lib.config import SetupConfig
 from lib.system_types import get_steps_for_system_type
@@ -70,6 +71,56 @@ class AntigravitySkillSetupTests(unittest.TestCase):
             for name in wsl_steps.WSL_SKILL_NAMES:
                 self.assertTrue((root / name / "SKILL.md").is_file())
             self.assertFalse((root / "basaltwater-t3code").exists())
+
+    def _write_generated_manifest(self, *names: str) -> Path:
+        manifest = self.config_dir / "skills.json"
+        manifest.parent.mkdir(parents=True, exist_ok=True)
+        manifest.write_text(json.dumps({"entries": [
+            {"path": str(self.home / ".agents/skills"), "include_only": list(names)},
+        ]}, indent=2) + "\n")
+        return manifest
+
+    def test_setup_retires_the_manifest_an_earlier_basaltwater_generated(self) -> None:
+        names = ("basaltwater-project-development", "basaltwater-docs")
+        manifest = self._write_generated_manifest(*names, "basaltwater-retired-guide")
+        install = agent_steps.install_managed_agent_skills
+        with patch("builtins.print") as messages:
+            install("agent", ["codex"], names)
+            self.assertTrue(manifest.exists())
+            install("agent", ["antigravity"], names[:1])
+            self.assertTrue(manifest.exists(), "a listed skill is not installed directly yet")
+            self.assertTrue(install("agent", ["antigravity"], names))
+            self.assertFalse(manifest.exists())
+            self.assertFalse(install("agent", ["antigravity"], names))
+        self.assertEqual(messages.call_count, 1)
+
+    def test_only_the_exact_generated_manifest_is_recognized(self) -> None:
+        uid = os.getuid()
+        manifest = self._write_generated_manifest("basaltwater-docs")
+        self.assertEqual(legacy_antigravity_manifest(self.home, uid), manifest)
+        generated = json.loads(manifest.read_text())
+        entry = generated["entries"][0]
+        for value in (
+            {**generated, "inherits": []},
+            {"entries": [entry, {"path": "/example/other"}]},
+            {"entries": [{**entry, "path": "/example/other"}]},
+            {"entries": [{**entry, "exclude": ["basaltwater-docs"]}]},
+            {"entries": [{**entry, "include_only": ["basaltwater-docs", "personal"]}]},
+            {"entries": [{**entry, "include_only": []}]},
+            {"entries": [{"path": entry["path"]}]},
+            {"entries": []}, {"entries": [None]}, [], None,
+        ):
+            with self.subTest(value=value):
+                manifest.write_text(json.dumps(value))
+                self.assertIsNone(legacy_antigravity_manifest(self.home, uid))
+        manifest.write_text("{")
+        self.assertIsNone(legacy_antigravity_manifest(self.home, uid))
+        outside = self.home / "outside.json"
+        outside.write_text(json.dumps(generated))
+        manifest.unlink()
+        self.assertIsNone(legacy_antigravity_manifest(self.home, uid))
+        manifest.symlink_to(outside)
+        self.assertIsNone(legacy_antigravity_manifest(self.home, uid))
 
     def test_unselected_provider_and_linked_config_are_untouched(self) -> None:
         install = agent_steps.install_managed_agent_skills

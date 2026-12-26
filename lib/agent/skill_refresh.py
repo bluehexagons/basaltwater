@@ -8,7 +8,7 @@ from pathlib import Path
 import pwd
 
 from lib.agent import skill_catalog as catalog
-from lib.agent.skill_bundles import _INVENTORY, install_skill_bundle
+from lib.agent.skill_bundles import _INVENTORY, install_skill_bundle, legacy_antigravity_manifest
 from lib.tool_results import add_json_option, exception_issue, exit_status, failure, from_report, write_result
 from lib.types import JSONDict
 
@@ -81,7 +81,11 @@ def refresh_skills(home: str, names: list[str], *, dry_run: bool = False) -> JSO
             outcome, reason = _refresh_bundle(skill["name"], destination, skill["status"], dry_run=dry_run)
             skills.append({"name": skill["name"], "path": str(destination), "providers": entry["providers"],
                            "outcome": outcome, **({"reason": reason} if reason else {})})
-    report = {"source": source, "dry_run": dry_run, "skills": skills}
+    manifest = legacy_antigravity_manifest(Path(home), os.geteuid())
+    if manifest and not dry_run:
+        manifest.unlink()
+    report = {"source": source, "dry_run": dry_run, "skills": skills,
+              "retired_manifest": str(manifest) if manifest else None}
     if not skills:
         return failure("not_installed", "No matching skills are installed for this account. "
                        "Run setup with a coding agent to install them.", **report)
@@ -98,10 +102,14 @@ def _print_report(report: JSONDict) -> None:
     for skill in report["skills"]:
         if label := labels.get(skill["outcome"]):
             print(f"  {label} {skill['path']}{': ' + skill['reason'] if 'reason' in skill else ''}")
+    if report["retired_manifest"]:
+        action = "Would remove" if report["dry_run"] else "✓ Removed"
+        print(f"  {action} the old generated Antigravity skill list {report['retired_manifest']}")
     current = sum(skill["outcome"] == "current" for skill in report["skills"])
     if current:
         print(f"  ✓ {current} already current")
-    if any(skill["outcome"] == "updated" for skill in report["skills"]):
+    if any(skill["outcome"] == "updated" for skill in report["skills"]) or (
+            report["retired_manifest"] and not report["dry_run"]):
         print("Restart open agent sessions to load the updated skills.")
     if not report["ok"]:
         print(report["error"])

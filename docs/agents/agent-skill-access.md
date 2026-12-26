@@ -51,11 +51,14 @@ without reading it (`false` when absent, `null` when unsafe or inaccessible).
 In `agy` 1.5, entries listed in `~/.gemini/config/skills.json` can take
 precedence over `~/.gemini/config/skills` even though T3's offline skill scan
 checks `~/.gemini/config/skills` first (and `agy` does not expand `~` in
-`skills.json`). For example, a legacy `skills.json` pointing at
-`~/.agents/skills` causes Antigravity to load Basaltwater skills from
-`~/.agents/skills` instead of `~/.gemini/config/skills`. Remove or trim an
-unneeded legacy `skills.json` if Antigravity loads shadowed copies, then
-restart the session.
+`skills.json`).
+
+An earlier Basaltwater generated a `skills.json` that listed its skills in
+`~/.agents/skills`. That list hides skills added later. Setup and
+`basaltw agent skills refresh` remove it once the listed skills are installed in
+`~/.gemini/config/skills`. A manifest with any other content is personal and
+stays. Trim one yourself if Antigravity loads shadowed copies, then restart the
+session.
 
 ## Linux inventory
 

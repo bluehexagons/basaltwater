@@ -202,7 +202,7 @@ provider selections.
 [standalone CLI](agent-authentication.md#antigravity-cli) and refreshes the
 [platform's skills](agent-skill-catalog.md) in the provider account's
 `~/.gemini/config/skills`. This works with Antigravity as the only provider.
-Setup preserves personal skills and any existing `skills.json`. Enabling
+Setup preserves personal skills and a personal `skills.json`. Enabling
 the provider only in T3 leaves Basaltwater's setup selection unchanged.
 
 1. After remote setup, run `basaltw agent doctor HOST USER --tool antigravity --capability t3code`
@@ -243,7 +243,9 @@ T3 isolates each instance's `GEMINI_HOME` under
 `~/.gemini/antigravity-cli/skills` into the profile (on Windows it creates
 directory junctions for the two skill folders and copies the four config
 files). It does not link `~/.gemini/config/hooks.json` or
-`~/.gemini/antigravity-cli/settings.json`.
+`~/.gemini/antigravity-cli/settings.json`. On Linux, T3 0.1.18 no longer
+links `skills.json` or the skill folders. It writes a `skills.json` in the
+profile that lists both folders and inherits your own manifest if you have one.
 
 - **Rules**. Use `~/.gemini/AGENTS.md` or `~/.gemini/GEMINI.md` for global
   rules shared with T3. The global rule files and folders under
@@ -252,7 +254,7 @@ files). It does not link `~/.gemini/config/hooks.json` or
   [T3 profile setup](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/server/src/provider/antigravityAuthSupport.ts#L286-L317)
 - **Skill manifests**: `basaltw agent manifest . --capability skills --json`
   reports `antigravity_manifest_present` for `~/.gemini/config/skills.json`.
-  Remove or trim an unneeded legacy `skills.json` if it shadows
+  Setup removes the one an earlier Basaltwater generated. Trim a personal one if it shadows
   `~/.gemini/config/skills`; see [Antigravity skill manifest](agent-skill-access.md#antigravity-skill-manifest).
 - **Workspace directories**: Antigravity creates empty untracked
   `.gemini/skills` and `.agents/skills` directories in workspaces on start.
