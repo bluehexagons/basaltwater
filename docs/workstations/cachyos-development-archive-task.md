@@ -217,6 +217,16 @@ Distinguish disposable test frames from saved inputs needed by a retained
 comparison. A self-contained metrics table can name cases without reading
 back the saved copies. Keep the table, comparisons and selected witnesses.
 
+For scripted screenshots, match a successful request and result to the
+exact output path, dimensions and run. Check the producer's selection
+logic for the saved review. A transcript can record an output without
+consuming it. A sheet builder that reads those frames, a linked finding
+or a test workspace deliberately saved on failure still needs protection.
+Check for the same generated family in approved temporary directories.
+For finalized desktop sessions use recorded hashes to find repeated
+outputs without viewing images. Check both copies for review links and
+distinct roles. A hash match alone never authorizes removal.
+
 Run one shared reference index for the selected paths and relevant retained
 docs, logs, reviews, QA worktrees and handoffs. Use a private JSON file with
 home-relative `files` and `roots` at
@@ -225,7 +235,9 @@ symlink targets separately. Check whether a hit records a tool's own output
 or relies on the file. For example, validate structured lighting benchmark
 capture paths against the trusted producer and output fields. These are
 provenance. A developer or QA link used as evidence, a source dependency,
-or an unresolved hit remains protected. If the index fails, narrow once
+or an unresolved hit remains protected. When a smaller apply batch makes
+a name ambiguous, resolve the full link against the original inventory
+and confirm the distinct target still exists. If the index fails, narrow once
 after it stops and defer paths whose reference coverage is still incomplete.
 
 ### Apply, reconcile and report
@@ -288,7 +300,11 @@ result and act on the verified findings before finishing the run. A ledger
 checkpoint saves recovery state while that work continues.
 
 Before ending, reconcile reviewed paths with receipts and sum pending
-review entries by collection. Record `complete` in the private ledger
+review entries by collection. Store the remaining paths by decision and
+check that each group's allocated bytes balance after removal. Keep a
+running total of the measured change around each apply, separate from
+the whole-run filesystem delta while other agents are working.
+Record `complete` in the private ledger
 only when no entry still needs a review that can proceed in this run.
 If a concrete runtime, access, or authorization limit stops the work,
 record `incomplete`, the exact blocker, the pending counts and bytes, and
