@@ -1116,9 +1116,17 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             return
         if parsed.path == PUBLIC_TRUST_PATH:
             # Headers only: _send omits the body for HEAD.
-            self._send(HTTPStatus.OK, render_public_trust(self.state), "text/html")
+            self._send(HTTPStatus.OK, render_public_trust(self.state, self._visited_host()), "text/html")
             return
         self.send_error(HTTPStatus.NOT_IMPLEMENTED, "Unsupported method ('HEAD')")
+
+    def _visited_host(self) -> str | None:
+        """Return the host name the visitor opened; callers must check it."""
+        hosts = self.headers.get_all("Host") or []
+        try:
+            return urllib.parse.urlsplit("//" + hosts[0]).hostname if len(hosts) == 1 else None
+        except ValueError:
+            return None
 
     def _get(self) -> None:
         parsed = urllib.parse.urlsplit(self.path)
@@ -1158,7 +1166,7 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             self._send(HTTPStatus.OK, "ok\n", "text/plain")
         elif path == PUBLIC_TRUST_PATH:
             # Public: Nginx also returns this page as the body of each 401 response.
-            self._send_page(render_public_trust(self.state))
+            self._send_page(render_public_trust(self.state, self._visited_host()))
         else:
             return False
         return True

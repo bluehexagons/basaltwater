@@ -11,8 +11,10 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+import urllib.parse
 from contextlib import redirect_stderr, redirect_stdout
-from unittest.mock import Mock, patch
+from email.message import Message
+from unittest.mock import Mock, call, patch
 
 from common import godot_web_steps
 from common import web_panel_steps as steps
@@ -261,11 +263,11 @@ class SshInstallEntryPointTest(unittest.TestCase):
 
 
 class PublicTrustPageTest(unittest.TestCase):
-    def _render(self, trust: dict[str, object] | None, **manifest: object) -> str:
+    def _render(self, trust: dict[str, object] | None, *, visited_host: str | None = None, **manifest: object) -> str:
         directory = self.enterContext(tempfile.TemporaryDirectory())
         state = panel.WebPanelState(_manifest(**manifest), agent_home=directory)
         with patch.object(state, "certificate_trust", return_value=trust):
-            return panel.render_public_trust(state)
+            return panel.render_public_trust(state, visited_host)
 
     def test_public_page_offers_ssh_without_naming_the_account(self) -> None:
         rendered = self._render(TRUST)
@@ -278,6 +280,17 @@ class PublicTrustPageTest(unittest.TestCase):
         self.assertNotIn("Other devices can open these instructions", rendered)
         self.assertNotIn("/t3/", rendered)
         self.assertNotIn('src="', rendered)
+
+    def test_public_page_downloads_from_the_visited_name_only_when_it_is_ours(self) -> None:
+        original = urllib.parse.urlsplit(str(TRUST["url"]))
+        names = ["vm.mesh.example.com", "fd7a:115c:a1e0::2"]
+        for visited, expected in (("vm.mesh.example.com", "vm.mesh.example.com"), ("fd7a:115c:a1e0::2", "[fd7a:115c:a1e0::2]"),
+                                  ("other.example.com", original.hostname), (None, original.hostname)):
+            with self.subTest(visited=visited):
+                rendered = self._render(TRUST, visited_host=visited, identities=names)
+                port = f":{original.port}" if original.port else ""
+                self.assertIn(f'<a class="trust-download" href="https://{expected}{port}{original.path}">', rendered)
+                self.assertNotIn("other.example.com", rendered)
 
     def test_public_page_prefers_the_setup_address_and_proxmox_root(self) -> None:
         rendered = self._render(TRUST, ssh_host="192.0.2.10")
@@ -299,6 +312,8 @@ class PublicTrustPageTest(unittest.TestCase):
         directory = self.enterContext(tempfile.TemporaryDirectory())
         handler = object.__new__(panel.WebPanelHandler)
         handler.state = panel.WebPanelState(_manifest(), agent_home=directory)
+        handler.headers = Message()
+        handler.headers["Host"] = "VM.mesh.example.com"
         handler._send = Mock()
         with patch.object(panel, "render_public_trust", return_value="<p>trust</p>") as render:
             for method in (handler.do_GET, handler.do_HEAD):
@@ -307,7 +322,7 @@ class PublicTrustPageTest(unittest.TestCase):
                     handler.path = install.PUBLIC_TRUST_PATH
                     method()
                     handler._send.assert_called_once_with(200, "<p>trust</p>", "text/html")
-        self.assertEqual(render.call_count, 2)
+        self.assertEqual([call(handler.state, "vm.mesh.example.com")] * 2, render.call_args_list)
 
 
 class PublicTrustNginxTest(unittest.TestCase):

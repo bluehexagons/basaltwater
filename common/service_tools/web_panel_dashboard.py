@@ -184,10 +184,19 @@ def _trust_options(manifest: dict[str, Any]) -> dict[str, Any]:
 PUBLIC_TRUST_NAVIGATION = ((PUBLIC_TRUST_PATH, "Certificate trust", "trust"), ("/", "Sign in", None))
 
 
-def render_public_trust(state: WebPanelState) -> str:
-    """Render certificate enrollment for visitors who have not signed in."""
+def render_public_trust(state: WebPanelState, visited_host: str | None = None) -> str:
+    """Render certificate enrollment for visitors who have not signed in.
+
+    A device away from the LAN may reach only the address it opened, so downloads
+    use that address when it is one of this machine's own names.
+    """
     manifest = state.manifest
     trust = state.certificate_trust()
+    if trust and trust.get("url") and visited_host in manifest.get("identities", ()):
+        url = urllib.parse.urlsplit(str(trust["url"]))
+        authority = f"[{visited_host}]" if ":" in str(visited_host) else str(visited_host)
+        trust = {**trust, "url": url._replace(
+            netloc=authority if url.port is None else f"{authority}:{url.port}").geturl()}
     if trust:
         section = _render_certificate_trust(trust, **_trust_options(manifest), public=True)
     else:

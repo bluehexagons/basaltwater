@@ -286,6 +286,7 @@ def build_web_panel_manifest(
             fallback_ip = certificate_download_ip(config.host, *static_addresses, *identities)
             if fallback_ip:
                 manifest["ca_fallback_ip"] = fallback_ip
+            manifest["identities"] = identities
     return manifest
 
 
