@@ -16,6 +16,8 @@ from scripts import cleanup_project_material_caches as cleanup
 
 class ProjectMaterialCacheTests(unittest.TestCase):
     def setUp(self):
+        # The cleanup refuses projects that a group can write to.
+        self.addCleanup(os.umask, os.umask(0o022))
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.root = "repos/example/local-artifacts/projects"
         self.project = self.home / self.root / "2026-01-02-example"
@@ -85,8 +87,8 @@ class ProjectMaterialCacheTests(unittest.TestCase):
 
     def test_changed_preview_token_leaves_file(self):
         token = self.run_cleanup()["preview"]
-        self.record.write_bytes(b"0" * cleanup.DETAIL[256])
-        self.age(self.record)
+        # A rewrite within one clock tick can keep the change time, so move the modification time.
+        os.utime(self.record, (self.old - 1, self.old - 1))
         with self.assertRaisesRegex(ValueError, "changed"):
             self.run_cleanup(token)
         self.assertTrue(self.record.exists())
