@@ -589,7 +589,8 @@ LoadState=not-found
                 "paths": {},
                 "size_bytes": {
                     "npm_cache": 3 * BYTES_PER_GB,
-                    "browser_cache": 0,
+                    # Setup's own current and previous browsers can reach this size.
+                    "browser_cache": 4 * BYTES_PER_GB,
                     "t3_logs": 0,
                     "codex_packages": 0,
                     "claude_releases": 3 * BYTES_PER_GB,
@@ -637,6 +638,10 @@ LoadState=not-found
         )
         self.assertIn(
             "npm_cache exceeds its diagnostic size threshold",
+            result["warnings"],
+        )
+        self.assertNotIn(
+            "browser_cache exceeds its diagnostic size threshold",
             result["warnings"],
         )
         self.assertIn(

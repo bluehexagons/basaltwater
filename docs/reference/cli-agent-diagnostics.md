@@ -300,11 +300,11 @@ and support snapshots retain these states without paths. A separate listing
 reports `codex_release_count` as null if unavailable or over 1024 entries. Use
 `basaltw agent storage inspect --path "$HOME/repos" --json` for a deeper scan.
 
-The `browser_cache` warning reports a Playwright cache larger than 2 GiB.
-Review its browser revisions and package references with the
-[shared cache guidance](../agents/storage-cleanup-caches.md#shared-cache-conventions).
-Start by measuring the cache with
-`basaltw agent storage inspect --path "$HOME/.cache/ms-playwright" --json`.
+The `browser_cache` warning reports a Playwright cache larger than 5 GiB. Setup
+keeps the current and previous browsers of two Playwright runtimes, which can
+reach about 4 GiB, and projects can add their own. See why each build is kept with
+`basaltw agent storage downloads --json` and the
+[retention rules](../agents/storage-cleanup-caches.md#browser-and-node-downloads).
 
 The `claude_releases` warning reports more than 2 GiB under
 `~/.local/share/claude/versions`, about six releases. Claude Code's installer
