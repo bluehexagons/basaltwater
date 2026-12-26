@@ -384,11 +384,15 @@ def _build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
-        "-j", "--jobs", type=int, default=1, metavar="N",
+        "-j", "--jobs", default="1", metavar="N|auto",
         help=(
-            "Run test modules in N worker processes (1-32, default 1). "
-            "Leave room for other work on the machine."
+            "Run test modules in N worker processes (1-32, 'auto', default 1). "
+            "On constrained hosts, multi-module runs automatically clamp to safe headroom unless --force-jobs is set."
         ),
+    )
+    parser.add_argument(
+        "--force-jobs", action="store_true",
+        help="Honor an explicit --jobs N even when it exceeds this host's recommended concurrency headroom.",
     )
     parser.add_argument(
         "-v", "--verbose", action="store_true",
@@ -956,6 +960,65 @@ def _run_parallel(suite: unittest.TestSuite, jobs: int, show_output: bool) -> Ti
     return total
 
 
+_RESOURCE_GUARD_MIN_MODULES = 5
+
+
+def _parse_jobs_value(raw: object) -> tuple[int, bool]:
+    if isinstance(raw, int) and not isinstance(raw, bool):
+        if not 1 <= raw <= 32:
+            raise ValueError("--jobs must be between 1 and 32")
+        return raw, False
+    text = str(raw).strip().lower()
+    if text == "auto":
+        return 0, True
+    if text.isdigit():
+        value = int(text)
+        if 1 <= value <= 32:
+            return value, False
+    raise ValueError("--jobs must be 'auto' or an integer between 1 and 32")
+
+
+def _compute_resource_summary() -> dict[str, object] | None:
+    try:
+        from lib.agent.resources import inspect_compute_summary
+
+        return inspect_compute_summary()
+    except (ImportError, OSError, RuntimeError, ValueError):
+        return None
+
+
+def _resolve_effective_jobs(
+    requested: int,
+    *,
+    auto: bool,
+    force: bool,
+    module_count: int,
+) -> int:
+    if not auto and requested <= 1:
+        return 1
+    summary = _compute_resource_summary()
+    recommended = (
+        int(summary["recommended_parallel_jobs"])
+        if isinstance(summary, dict) and isinstance(summary.get("recommended_parallel_jobs"), int)
+        else 1
+    )
+    detail = (
+        str(summary["summary_line"])
+        if isinstance(summary, dict) and isinstance(summary.get("summary_line"), str)
+        else "constrained host"
+    )
+    if auto:
+        return max(1, min(recommended, module_count or 1))
+    if not force and module_count >= _RESOURCE_GUARD_MIN_MODULES and requested > recommended:
+        print(
+            f"Note: Reducing --jobs from {requested} to {recommended} for this environment "
+            f"({detail}). Pass --force-jobs to override.",
+            file=sys.stderr,
+        )
+        return recommended
+    return requested
+
+
 def _run_selected(args: argparse.Namespace) -> TimedTextTestResult | int:
     """Load and run the selection. An exit status means that no result exists."""
     loader = unittest.TestLoader()
@@ -971,9 +1034,16 @@ def _run_selected(args: argparse.Namespace) -> TimedTextTestResult | int:
 
     if args.verbose:
         return unittest.TextTestRunner(verbosity=2, resultclass=TimedTextTestResult).run(suite)
-    if args.jobs > 1:
+    module_count = len({type(test).__module__ for test in _iter_test_cases(suite)})
+    effective_jobs = _resolve_effective_jobs(
+        args.jobs_count,
+        auto=args.jobs_auto,
+        force=args.force_jobs,
+        module_count=module_count,
+    )
+    if effective_jobs > 1:
         try:
-            return _run_parallel(suite, args.jobs, args.show_output)
+            return _run_parallel(suite, effective_jobs, args.show_output)
         except RuntimeError as exc:
             print(f"Error: {exc}", file=sys.stderr)
             return 2
@@ -989,9 +1059,11 @@ def main(argv: list[str] | None = None) -> int:
     for name in args.suite:
         if name not in TEST_SUITES:
             parser.error(_unknown_suite_message(name))
-    if not 1 <= args.jobs <= 32:
-        parser.error("--jobs must be between 1 and 32")
-    if args.jobs > 1 and (args.verbose or args.expensive):
+    try:
+        args.jobs_count, args.jobs_auto = _parse_jobs_value(args.jobs)
+    except ValueError as exc:
+        parser.error(str(exc))
+    if (args.jobs_auto or args.jobs_count > 1) and (args.verbose or args.expensive):
         parser.error("--jobs cannot be combined with --verbose or --expensive")
 
     if args.list_suites:

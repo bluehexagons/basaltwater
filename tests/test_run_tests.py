@@ -395,6 +395,47 @@ class TestRunTestsWorkers(unittest.TestCase):
                 self.assertEqual(status, 2, output)
                 self.assertIn(message, output)
 
+    def test_jobs_auto_and_constrained_host_guardrail(self) -> None:
+        constrained = {
+            "recommended_parallel_jobs": 1,
+            "summary_line": "3 CPUs, 4.8 GiB RAM — prefer serial tests/builds (JOBS=1)",
+        }
+        large = {
+            "recommended_parallel_jobs": 4,
+            "summary_line": "12 CPUs, 32.0 GiB RAM — up to 4 parallel workers fit current headroom",
+        }
+        self.assertEqual(run_tests._parse_jobs_value("auto"), (0, True))
+        self.assertEqual(run_tests._parse_jobs_value("4"), (4, False))
+        with self.assertRaises(ValueError):
+            run_tests._parse_jobs_value("0")
+
+        with patch.object(run_tests, "_compute_resource_summary", return_value=constrained):
+            self.assertEqual(
+                run_tests._resolve_effective_jobs(0, auto=True, force=False, module_count=20), 1,
+            )
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr):
+                self.assertEqual(
+                    run_tests._resolve_effective_jobs(4, auto=False, force=False, module_count=20), 1,
+                )
+            self.assertIn("Reducing --jobs from 4 to 1", stderr.getvalue())
+            self.assertIn("--force-jobs", stderr.getvalue())
+            self.assertEqual(
+                run_tests._resolve_effective_jobs(4, auto=False, force=True, module_count=20), 4,
+            )
+            # Small fixture selections keep explicit --jobs so worker tests still exercise forks.
+            self.assertEqual(
+                run_tests._resolve_effective_jobs(2, auto=False, force=False, module_count=2), 2,
+            )
+
+        with patch.object(run_tests, "_compute_resource_summary", return_value=large):
+            self.assertEqual(
+                run_tests._resolve_effective_jobs(0, auto=True, force=False, module_count=20), 4,
+            )
+            self.assertEqual(
+                run_tests._resolve_effective_jobs(4, auto=False, force=False, module_count=20), 4,
+            )
+
 
 class TestRunTestsExpensivePrereqs(unittest.TestCase):
     def test_all_expands_to_known_prereq_categories(self) -> None:

@@ -39,7 +39,12 @@ if TYPE_CHECKING:
     from lib.agent.probe import AGENT_SYSTEM_PATH as _UPDATE_SYSTEM_PATH
     from lib.agent.probe import run_check as _run_check, tool_path as _tool_path, tool_version as _tool_version
     from lib.agent.skill_bundles import browser_workflow_skills as _browser_workflow_skills
-    from lib.agent.resources import inspect_service_memory, inspect_workload_limits, sanitize_t3_resources
+    from lib.agent.resources import (
+        inspect_service_memory,
+        inspect_workload_limits,
+        sanitize_t3_resources,
+        summarize_workload_limits,
+    )
     from lib.disk_utils import filesystem_usage_percent
     from lib.maintenance_defaults import DEFAULT_SETUP_TMPDIR
     from lib.vendor_installer import POLICIES, download_installer
@@ -93,6 +98,7 @@ _LAZY_IMPORTS: dict[str, tuple[str, str | None]] = {
     "_browser_workflow_skills": ("lib.agent.skill_bundles", "browser_workflow_skills"),
     "inspect_service_memory": ("lib.agent.resources", "inspect_service_memory"),
     "inspect_workload_limits": ("lib.agent.resources", "inspect_workload_limits"),
+    "summarize_workload_limits": ("lib.agent.resources", "summarize_workload_limits"),
     "sanitize_t3_resources": ("lib.agent.resources", "sanitize_t3_resources"),
     "filesystem_usage_percent": ("lib.disk_utils", "filesystem_usage_percent"),
     "DEFAULT_SETUP_TMPDIR": ("lib.maintenance_defaults", "DEFAULT_SETUP_TMPDIR"),
@@ -2463,9 +2469,10 @@ def run_agent_command(args: argparse.Namespace) -> int:
 
 
 def _run_resources_command(args: argparse.Namespace) -> int:
-    _ensure_imports("inspect_workload_limits")
+    _ensure_imports("inspect_workload_limits", "summarize_workload_limits")
     try:
-        return write_result(success(**inspect_workload_limits()))
+        limits = inspect_workload_limits()
+        return write_result(success(**limits, compute_summary=summarize_workload_limits(limits)))
     except (OSError, ValueError, RuntimeError) as exc:
         return write_result(failure(exception_issue(exc), str(exc)))
 

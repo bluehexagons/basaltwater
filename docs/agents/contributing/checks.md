@@ -12,7 +12,7 @@ Fish uses `source .venv/bin/activate.fish`.
 | Several areas, tests only | `make test SUITE="web network"` |
 | Modules that match a pattern | `make test TEST='test_publishing*'` |
 | One module, class or test | `make test TEST=tests.test_gogs_steps.TestGogsNginx` |
-| Everything before a push | [`make -j2 check-ci JOBS=4`](#run-the-full-check) |
+| Everything before a push | [`make check-ci`](#run-the-full-check) |
 
 `make check-fast` also checks syntax, suite ownership, documentation and package
 metadata. It omits brand examples and the wheel build. `SUITE` and `TEST`
@@ -28,26 +28,35 @@ characters on failure and says when earlier output was omitted. Use
 
 ### Use several workers
 
-`JOBS=4` runs test modules in four worker processes. It works with `check-fast`,
-`test`, `check`, `coverage` and `check-ci`. The default is one process. Choose
-a number that leaves room for other agents, services and builds on the machine.
-The runner imports every selected module first, then forks the workers. Each
-module stays in one worker, and a worker runs many modules in turn. If a
-test fails only with several workers, rerun it alone and then with `JOBS=1`
-to look for state shared between modules. Live tests and verbose output use
-one process.
+The default is one process (`JOBS=1`), which is appropriate for most agent VMs.
+Check `basaltw agent context` or `basaltw agent resources --json` before adding
+workers: stay serial on hosts with `<= 4` CPUs, `<= 8 GiB` effective RAM or
+cgroup memory limit, less than 4 GiB available RAM, or elevated memory/CPU
+pressure.
+
+`JOBS=auto` selects a conservative worker count from current CPU, RAM, cgroup
+limits and pressure (staying at `1` on constrained hosts). Explicit `JOBS=N`
+(`1`–`32`) works with `check-fast`, `test`, `check`, `coverage` and `check-ci`;
+for multi-module runs on constrained hosts, `run_tests.py` automatically
+reduces `JOBS` to the host's recommended headroom unless `--force-jobs` is
+passed in `TEST_ARGS`. The runner imports every selected module first, then
+forks the workers. Each module stays in one worker, and a worker runs many
+modules in turn. If a test fails only with several workers, rerun it alone and
+then with `JOBS=1` to look for state shared between modules. Live tests and
+verbose output use one process.
 
 ### Run the full check
 
 ```bash
-make -j2 check-ci JOBS=4
+make check-ci
 ```
 
-This runs the static, brand and wheel checks beside the complete suite with
-coverage. On a six-core development VM it took about two minutes, compared
-with about five for plain `make check-ci`. Use the plain form on a small or
-busy machine. [CI](ci.md) runs the suite in one process, so it still
-catches state that leaks from one module to the next.
+This runs the static, brand and wheel checks and the complete suite with
+coverage in one process, keeping memory and CPU usage predictable on agent VMs.
+On a dedicated larger host (`> 4` CPUs, `> 8 GiB` effective memory limit and
+low pressure), `make -j2 check-ci JOBS=auto` overlaps independent static/artifact
+checks with safe parallel test workers. [CI](ci.md) runs the suite in one
+process, so it still catches state that leaks from one module to the next.
 
 ### Check Windows changes
 

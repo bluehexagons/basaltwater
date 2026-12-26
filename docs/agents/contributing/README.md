@@ -47,6 +47,9 @@ if `basaltw` still runs an older wheel.
 
 Use `make docs-check` for docs and `make check-fast SUITE=web` for a focused
 web check. Focused checks skip other suites, the wheel and brand examples.
-Run `make -j2 check-ci JOBS=4` before pushing to `main` or after a shared
-change. Lower `JOBS` on a small or busy machine.
+Run `make check-ci` before pushing to `main` or after a shared change. Check
+host and cgroup headroom (`basaltw agent context` or
+`basaltw agent resources --json`) before opting into parallel runs
+(`make -j2 check-ci JOBS=auto`); stay serial on small or busy VMs
+(`<= 4` CPUs, `<= 8 GiB` effective memory, or active memory/swap pressure).
 [Suite selection, workers, Windows and browser checks](checks.md)

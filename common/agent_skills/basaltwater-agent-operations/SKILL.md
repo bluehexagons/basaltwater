@@ -7,8 +7,10 @@ metadata:
 
 # Debian agent operations
 
-Outside Git use `basaltw agent context`. In a checkout scope discovery,
-for example `basaltw agent manifest . --capability development --json`.
+Outside Git use `basaltw agent context` (includes compute limits and serial vs
+parallel guidance). Check `basaltw agent resources --json` before heavy builds
+or parallel tests. In a checkout scope discovery, for example
+`basaltw agent manifest . --capability development --json`.
 
 - [Readiness and updates](references/readiness.md) · [Project tools](references/project-tools.md)
   · [Shared holds](references/maintenance.md)

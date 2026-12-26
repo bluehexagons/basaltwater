@@ -9,6 +9,7 @@ import shutil
 from desktop.browser_session import BROWSERS
 
 from lib import user_paths
+from lib.agent.resources import inspect_compute_summary
 from lib.agent.skill_catalog import inspect_skill_catalogs, installed_skill_names
 from lib.agent.environment import DESKTOP_APPLICATIONS, MUSESCORE_EXECUTABLES, TERMINAL_EDITING_TOOLS
 from lib.cachyos import is_cachyos
@@ -64,14 +65,29 @@ def inspect_context(*, detailed: bool = True) -> dict[str, object]:
     elif distribution == "debian" and not wsl:
         routes["managed desktop"] = "basaltw desktop --help"
         routes["host and managed T3 diagnostics"] = "basaltw agent doctor --help"
+    try:
+        compute = inspect_compute_summary()
+    except (OSError, ValueError, RuntimeError):
+        compute = {
+            "cpu_budget": None,
+            "memory_total_bytes": None,
+            "memory_available_bytes": None,
+            "effective_memory_bytes": None,
+            "recommended_parallel_jobs": 1,
+            "parallel_tests_recommended": False,
+            "constraint_reasons": ["resource summary unavailable"],
+            "guidance": "Prefer serial tests and builds (JOBS=1) until host resources are verified.",
+            "summary_line": "unavailable — prefer serial tests/builds (JOBS=1)",
+        }
     result = {
         "schema_version": 1,
         "host_profile": host,
+        "compute_resources": compute,
         "tools_on_path": {group: [name for name in names if shutil.which(name)]
                           for group, names in TOOL_GROUPS.items()},
         "help_routes": routes,
         "readiness": "unverified",
-        "instructions": "Use relevant features under the active task and session policy. PATH presence and installed guidance do not verify authentication, services, loaded skills, browser tools, or desktop consent. CLI routes describe commands, not provisioned services. In T3, use its live tools for delegation, schedules and browser work as session policy directs.",
+        "instructions": "Use relevant features under the active task and session policy. Check compute_resources before running parallel tests or builds; stay serial (JOBS=1) on constrained hosts. PATH presence and installed guidance do not verify authentication, services, loaded skills, browser tools, or desktop consent. CLI routes describe commands, not provisioned services. In T3, use its live tools for delegation, schedules and browser work as session policy directs.",
         "details_command": "basaltw agent manifest --help",
         "guide": GUIDE,
     }
@@ -104,6 +120,9 @@ def run_context_command(args: argparse.Namespace) -> int:
     if args.json:
         return write_result(success(**result))
     print(f"Basaltwater agent context: {result['host_profile']} (readiness unverified)")
+    compute = result.get("compute_resources")
+    if isinstance(compute, dict) and isinstance(compute.get("summary_line"), str):
+        print(f"Resources: {compute['summary_line']}")
     for group, names in result["tools_on_path"].items():
         print(f"PATH {group}: {', '.join(names) or 'none observed'}")
     print("Skill entrypoints: " + (", ".join(result["guidance_entrypoints"]) or "none observed"))

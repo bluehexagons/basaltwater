@@ -354,3 +354,172 @@ def sanitize_workload_limits(value: object, *, include_accounting: bool = True) 
     if include_accounting:
         result["memory_accounting"] = sanitize_memory_accounting(record.get("memory_accounting"))
     return result
+
+
+_GIB = 1024 ** 3
+_MIN_PARALLEL_CPUS = 5
+_MIN_PARALLEL_EFFECTIVE_MEMORY_BYTES = 8 * _GIB
+_MIN_PARALLEL_AVAILABLE_MEMORY_BYTES = 4 * _GIB
+_MAX_PARALLEL_MEMORY_PRESSURE_AVG60 = 5.0
+_MAX_PARALLEL_CPU_PRESSURE_AVG60 = 25.0
+_MAX_AUTO_PARALLEL_JOBS = 4
+
+
+def _read_meminfo(proc: Path) -> dict[str, int]:
+    """Read selected /proc/meminfo byte totals without failing on non-Linux hosts."""
+    text = _read(proc / "meminfo")
+    if not text:
+        return {}
+    wanted = {"MemTotal", "MemAvailable", "SwapTotal", "SwapFree"}
+    parsed: dict[str, int] = {}
+    for line in text.splitlines():
+        key, sep, rest = line.partition(":")
+        if not sep or key not in wanted:
+            continue
+        parts = rest.split()
+        if not parts or not parts[0].isdigit():
+            continue
+        value = int(parts[0])
+        unit = parts[1].lower() if len(parts) > 1 else "kb"
+        scale = 1024 if unit == "kb" else 1
+        parsed[key] = value * scale
+    return parsed
+
+
+def _format_gib(value: int) -> str:
+    return f"{value / _GIB:.1f} GiB"
+
+
+def _max_pressure_avg60(limits: dict, resource: str) -> float | None:
+    pressure = limits.get("pressure")
+    if not isinstance(pressure, dict):
+        return None
+    values: list[float] = []
+    for scope in ("guest", "workload"):
+        scope_map = pressure.get(scope)
+        if not isinstance(scope_map, dict):
+            continue
+        entry = scope_map.get(resource)
+        if not isinstance(entry, dict) or not entry.get("available"):
+            continue
+        some = entry.get("some")
+        if isinstance(some, dict):
+            avg60 = some.get("avg60")
+            if isinstance(avg60, (int, float)) and math.isfinite(avg60):
+                values.append(float(avg60))
+    return max(values) if values else None
+
+
+def summarize_workload_limits(limits: dict, *, proc_root: str = "/proc") -> dict[str, object]:
+    """Derive a concise compute summary and safe concurrency guidance."""
+    validate_filesystem_path(proc_root)
+    meminfo = _read_meminfo(Path(proc_root))
+    raw_cpu = limits.get("cpu_budget_upper_bound")
+    cpu_budget: float | int | None = (
+        raw_cpu if isinstance(raw_cpu, (int, float)) and not isinstance(raw_cpu, bool) and raw_cpu > 0 else None
+    )
+    if cpu_budget is None:
+        detected = os.cpu_count()
+        cpu_budget = detected if isinstance(detected, int) and detected > 0 else None
+
+    memory_total = meminfo.get("MemTotal")
+    memory_available = meminfo.get("MemAvailable")
+    swap_total = meminfo.get("SwapTotal")
+    swap_free = meminfo.get("SwapFree")
+    swap_used = (
+        max(0, swap_total - swap_free)
+        if swap_total is not None and swap_free is not None
+        else None
+    )
+    mem_max_entry = limits.get("memory_max") if isinstance(limits.get("memory_max"), dict) else {}
+    mem_high_entry = limits.get("memory_high") if isinstance(limits.get("memory_high"), dict) else {}
+    cgroup_max = mem_max_entry.get("value") if isinstance(mem_max_entry.get("value"), int) else None
+    cgroup_high = mem_high_entry.get("value") if isinstance(mem_high_entry.get("value"), int) else None
+    memory_bounds = [value for value in (memory_total, cgroup_max, cgroup_high) if value is not None]
+    effective_memory = min(memory_bounds) if memory_bounds else None
+
+    mem_pressure = _max_pressure_avg60(limits, "memory")
+    cpu_pressure = _max_pressure_avg60(limits, "cpu")
+
+    reasons: list[str] = []
+    if cpu_budget is None:
+        reasons.append("CPU budget unavailable")
+    elif cpu_budget < _MIN_PARALLEL_CPUS:
+        reasons.append(f"<= 4 CPUs ({cpu_budget:g})")
+    if effective_memory is None:
+        reasons.append("memory limit unavailable")
+    elif effective_memory <= _MIN_PARALLEL_EFFECTIVE_MEMORY_BYTES:
+        reasons.append(f"effective memory limit {_format_gib(effective_memory)} <= 8.0 GiB")
+    if memory_available is not None and memory_available < _MIN_PARALLEL_AVAILABLE_MEMORY_BYTES:
+        reasons.append(f"available RAM {_format_gib(memory_available)} < 4.0 GiB")
+    if mem_pressure is not None and mem_pressure >= _MAX_PARALLEL_MEMORY_PRESSURE_AVG60:
+        reasons.append(f"memory pressure avg60={mem_pressure:.1f}%")
+    if cpu_pressure is not None and cpu_pressure >= _MAX_PARALLEL_CPU_PRESSURE_AVG60:
+        reasons.append(f"CPU pressure avg60={cpu_pressure:.1f}%")
+
+    if reasons:
+        recommended = 1
+    else:
+        assert cpu_budget is not None and effective_memory is not None
+        by_cpu = max(1, int(cpu_budget) - 2)
+        mem_basis = memory_available if memory_available is not None else effective_memory
+        by_mem = max(1, int(mem_basis // (2 * _GIB)))
+        recommended = max(1, min(by_cpu, by_mem, _MAX_AUTO_PARALLEL_JOBS))
+
+    parts: list[str] = []
+    if cpu_budget is not None:
+        label = f"{int(cpu_budget)}" if float(cpu_budget).is_integer() else f"{cpu_budget:.2f}"
+        parts.append(f"{label} CPU{'s' if cpu_budget != 1 else ''}")
+    if memory_total is not None:
+        mem_text = f"{_format_gib(memory_total)} RAM"
+        if memory_available is not None:
+            mem_text += f" ({_format_gib(memory_available)} available)"
+        parts.append(mem_text)
+    if cgroup_max is not None or cgroup_high is not None:
+        cg_bits = []
+        if cgroup_max is not None:
+            cg_bits.append(f"max {_format_gib(cgroup_max)}")
+        if cgroup_high is not None:
+            cg_bits.append(f"high {_format_gib(cgroup_high)}")
+        parts.append("cgroup memory " + ", ".join(cg_bits))
+    if swap_used is not None and swap_used >= 256 * 1024 * 1024:
+        parts.append(f"swap used {_format_gib(swap_used)}")
+
+    parallel_ok = recommended > 1
+    if parallel_ok:
+        short_advice = f"up to {recommended} parallel workers fit current headroom"
+        guidance = (
+            f"Up to {recommended} parallel workers fit current headroom; "
+            "keep serial (JOBS=1) when sharing the host with other heavy tasks."
+        )
+    else:
+        short_advice = "prefer serial tests/builds (JOBS=1)"
+        guidance = (
+            "Prefer serial tests and builds (JOBS=1, avoid make -j and parallel test workers); "
+            + ("host or cgroup resources are constrained (" + "; ".join(reasons) + ")." if reasons
+               else "host or cgroup resources are constrained.")
+        )
+    summary_line = (", ".join(parts) + " — " + short_advice) if parts else short_advice
+
+    return {
+        "cpu_budget": cpu_budget,
+        "memory_total_bytes": memory_total,
+        "memory_available_bytes": memory_available,
+        "swap_used_bytes": swap_used,
+        "cgroup_memory_max_bytes": cgroup_max,
+        "cgroup_memory_high_bytes": cgroup_high,
+        "effective_memory_bytes": effective_memory,
+        "memory_pressure_avg60": mem_pressure,
+        "cpu_pressure_avg60": cpu_pressure,
+        "recommended_parallel_jobs": recommended,
+        "parallel_tests_recommended": parallel_ok,
+        "constraint_reasons": reasons,
+        "guidance": guidance,
+        "summary_line": summary_line,
+    }
+
+
+def inspect_compute_summary(*, proc_root: str = "/proc") -> dict[str, object]:
+    """Observe current CPU, RAM, cgroup limits, and safe concurrency guidance."""
+    limits = inspect_workload_limits(proc_root=proc_root)
+    return summarize_workload_limits(limits, proc_root=proc_root)

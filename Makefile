@@ -42,15 +42,15 @@ help:
 	@echo ""
 	@echo "Examples:"
 	@echo "  make check-fast              # Quick edit/test loop; no wheel build"
-	@echo "  make check-ci                # Run the same checks as branch CI"
-	@echo "  make -j2 check-ci JOBS=4     # Spare cores: overlap checks and run four test workers"
+	@echo "  make check-ci                # Serial full check matching branch CI (default for VMs)"
+	@echo "  make -j2 check-ci JOBS=auto  # Large host (>4 CPUs, >8 GiB free): overlap checks + safe workers"
 	@echo "  make test                    # Concise output, shows summary only"
 	@echo "  make test-verbose            # Full test names and all output"
 	@echo "  make test TEST=test_scrub_par2"
 	@echo "  make test TEST=service_tools/test_storage_ops"
 	@echo '  make test SUITE="web network" TEST_ARGS="--durations 20"'
 	@echo '  make panel-dev PANEL_ARGS="--surface pairing"'
-	@echo "  make test TEST='test_publishing*' JOBS=4"
+	@echo "  make test TEST='test_publishing*' JOBS=auto"
 	@echo "  make coverage          Run the default suite with branch coverage"
 
 # Full verification with or without coverage. CI does not repeat the suite.

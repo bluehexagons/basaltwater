@@ -175,3 +175,53 @@ class ResourceTests(unittest.TestCase):
             result = self.inspect()
         self.assertEqual(result["memory_max"]["value"], 4096)
         self.assertFalse(result["memory_max"]["ancestry_complete"])
+
+    def test_compute_summary_recommends_serial_on_small_or_constrained_vm(self):
+        self.hierarchy()
+        gib = 1024 ** 3
+        (self.proc / "meminfo").write_text(
+            f"MemTotal:       {5 * 1024 * 1024} kB\n"
+            f"MemAvailable:   {2 * 1024 * 1024} kB\n"
+            f"SwapTotal:      {4 * 1024 * 1024} kB\n"
+            f"SwapFree:       {2 * 1024 * 1024} kB\n"
+        )
+        self.write(self.leaf, **{"cpu.max": "max 100000", "memory.max": str(4 * gib), "memory.high": str(2 * gib)})
+        with patch.object(resources.os, "sched_getaffinity", return_value={0, 1, 2}):
+            summary = resources.inspect_compute_summary(proc_root=str(self.proc))
+        self.assertEqual(summary["cpu_budget"], 3)
+        self.assertEqual(summary["effective_memory_bytes"], 2 * gib)
+        self.assertEqual(summary["recommended_parallel_jobs"], 1)
+        self.assertFalse(summary["parallel_tests_recommended"])
+        self.assertIn("prefer serial tests/builds (JOBS=1)", summary["summary_line"])
+        self.assertIn("3 CPUs", summary["summary_line"])
+
+    def test_compute_summary_allows_bounded_parallelism_only_on_headroom_rich_idle_host(self):
+        self.hierarchy()
+        gib = 1024 ** 3
+        (self.proc / "meminfo").write_text(
+            f"MemTotal:       {32 * 1024 * 1024} kB\n"
+            f"MemAvailable:   {24 * 1024 * 1024} kB\n"
+            f"SwapTotal:      0 kB\n"
+            f"SwapFree:       0 kB\n"
+        )
+        (self.proc / "pressure").mkdir()
+        (self.proc / "pressure/cpu").write_text("some avg10=1.0 avg60=1.0 avg300=1.0 total=10\n")
+        (self.proc / "pressure/memory").write_text("some avg10=0.0 avg60=0.0 avg300=0.0 total=0\n")
+        self.write(self.leaf, **{"cpu.max": "max 100000", "memory.max": "max", "memory.high": "max"})
+        with patch.object(resources.os, "sched_getaffinity", return_value=set(range(12))):
+            summary = resources.inspect_compute_summary(proc_root=str(self.proc))
+            self.assertEqual(summary["recommended_parallel_jobs"], 4)
+            self.assertTrue(summary["parallel_tests_recommended"])
+
+            # High memory pressure forces serial even on a 12-CPU / 32-GiB host.
+            (self.proc / "pressure/memory").write_text("some avg10=10.0 avg60=8.5 avg300=4.0 total=100\n")
+            pressured = resources.inspect_compute_summary(proc_root=str(self.proc))
+            self.assertEqual(pressured["recommended_parallel_jobs"], 1)
+            self.assertFalse(pressured["parallel_tests_recommended"])
+
+            # Tight cgroup memory.high forces serial even when host RAM is large.
+            (self.proc / "pressure/memory").write_text("some avg10=0.0 avg60=0.0 avg300=0.0 total=0\n")
+            self.write(self.leaf, **{"memory.high": str(4 * gib)})
+            capped = resources.inspect_compute_summary(proc_root=str(self.proc))
+            self.assertEqual(capped["recommended_parallel_jobs"], 1)
+            self.assertFalse(capped["parallel_tests_recommended"])

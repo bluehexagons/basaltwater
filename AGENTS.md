@@ -15,6 +15,12 @@ Run `git status -sb`. Preserve unrelated changes. Read each target file
 completely before editing it. Stage only in-scope files.
 Review `git diff --check` and the final diff before committing.
 
+Check host and cgroup capacity (`basaltw agent context` or
+`basaltw agent resources --json`) before running parallel tests, builds, or
+concurrent jobs. Stay serial (`make check-ci`, `JOBS=1`) on small, shared, or
+memory-constrained VMs (`<= 4` CPUs, `<= 8 GiB` effective memory, or active
+memory/swap pressure).
+
 ## Repository rules
 
 - Use fictional examples. Keep secrets and raw evidence outside Git. Private

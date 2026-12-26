@@ -12,6 +12,13 @@ unrelated work. Verify the user path, run project checks and review the diff
 for scope and secrets. Report gaps. [Find local guidance](../basaltwater-docs/SKILL.md)
 when the procedure is unclear.
 
+Before running parallel tests, builds or concurrent verification jobs, check
+the host's CPU budget, available RAM and cgroup memory limits
+(`basaltw agent context` or `basaltw agent resources --json`). Default to
+serial runs (`JOBS=1`, no `make -j`) on small, shared or memory-constrained
+VMs (`<= 4` CPUs, `<= 8 GiB` effective memory limit, or active memory/swap
+pressure).
+
 Use the dedicated test node, test VMs or CI for disposable container tests.
 Reserve development hosts for [critical container checks](references/containers.md#choose-the-test-host).
 

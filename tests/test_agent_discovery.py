@@ -110,7 +110,16 @@ class AgentDiscoveryTests(unittest.TestCase):
         for omitted in ("basaltwater-t3code", "basaltwater-desktop", "personal-helper", "/skills/",
                         "basaltw agent storage --help"):
             self.assertNotIn(omitted, text)
+        self.assertIn("Resources:", text)
         self.assertIn("basaltw agent context --json", text)
+
+    def test_context_includes_compute_resources_summary_and_guidance(self):
+        result = self.inspect()
+        compute = result["compute_resources"]
+        self.assertIn("recommended_parallel_jobs", compute)
+        self.assertIn("parallel_tests_recommended", compute)
+        self.assertIn("summary_line", compute)
+        self.assertGreaterEqual(compute["recommended_parallel_jobs"], 1)
 
 
 if __name__ == "__main__":
