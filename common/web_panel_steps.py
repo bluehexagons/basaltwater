@@ -552,7 +552,8 @@ server {{
 
     location = /actions/headscale {{
         limit_except POST {{ deny all; }}
-        limit_req zone=basaltwater_web_panel_auth burst=1 nodelay;
+        # Opening the page counts too, and a mistyped code needs another try.
+        limit_req zone=basaltwater_web_panel_auth burst=5 nodelay;
         limit_req_status 429;
         client_max_body_size 16k;
         client_body_buffer_size 16k;
