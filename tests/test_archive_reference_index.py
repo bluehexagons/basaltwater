@@ -84,11 +84,32 @@ class ReferenceIndexTests(unittest.TestCase):
         self.assertTrue(launch.call_args.kwargs["start_new_session"])
         self.assertEqual(len(launch.call_args.kwargs["pass_fds"]), 1)
 
-    def test_oversized_event_fails_closed_and_releases_scan_lease(self):
+    def test_large_gallery_resolves_both_sides_of_embedded_data(self):
+        report = self.project / "reports" / "gallery:large.html"
+        link = "<a href='../captures/scene%20final.png'>View</a>"
+        second = self.project / "captures" / "other.png"
+        self.write(report, f"Caption\n{link}<img src='data:{'x' * 5000000}'><img src='../captures/other.png'>")
+        result = index(self.home, [str(self.target), str(self.other_target), str(second)], ["repos"])
+        self.assertEqual(result["references"], {
+            str(self.target): {"exact": [str(report) + ":2"]},
+            str(second): {"exact": [str(report) + ":2"]},
+        })
+
+    def test_truncated_token_or_changed_offset_is_ambiguous(self):
+        report = self.project / "reports" / "review.txt"
+        self.write(report, f"{'x' * 20000}/scene%20final.png\n")
+        result = index(self.home, [str(self.target)], ["repos"])
+        self.assertIn("ambiguous", result["references"][str(self.target)])
+        self.write(report, "../captures/scene%20final.png\n")
+        with patch("scripts.archive_reference_index.os.pread", return_value=b""):
+            result = index(self.home, [str(self.target)], ["repos"])
+        self.assertIn("ambiguous", result["references"][str(self.target)])
+
+    def test_oversized_locator_fails_closed_and_releases_scan_lease(self):
         report = self.project / "reports" / "gallery.html"
         self.write(report, f"<a href='../captures/scene%20final.png'>{'x' * 600}</a>\n")
-        with patch("scripts.archive_reference_index.MAX_EVENT", 400):
-            with self.assertRaisesRegex(ValueError, "Oversized reference scan event"):
+        with patch("scripts.archive_reference_index.MATCH_LIMIT", 40):
+            with self.assertRaisesRegex(ValueError, "oversized reference locator"):
                 index(self.home, [str(self.target)], ["repos"])
         self.write(report, "<a href='../captures/scene%20final.png'>View</a>\n")
         result = index(self.home, [str(self.target)], ["repos"])

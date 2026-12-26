@@ -34,12 +34,34 @@ safely clear space.
 
 ### Authority and scope
 
-Use `[TRUSTED_CHECKOUT]` as the clean trusted Basaltwater checkout. Read the
-Weekly development archive section of
-`docs/workstations/cachyos-maintenance.md` and verify the private workstation
-marker `[WORKSTATION_MARKER]`, `scripts/archive_development.py`,
-`scripts/archive_reference_index.py`, and their supporting `lib`. Stop
-before evidence inspection if these checks fail.
+Use `[TRUSTED_CHECKOUT]` as the trusted Basaltwater Git source. Verify its
+identity and expected origin and the private workstation marker
+`[WORKSTATION_MARKER]`. Other agents routinely edit this checkout. At
+startup resolve its local `refs/remotes/origin/main^{commit}` once. Pin
+that full published commit for this run in a fresh owner-only temporary
+directory outside Git. For example, with validated absolute paths and
+an empty destination inside that directory, run
+
+```sh
+git -c core.hooksPath=/dev/null clone --no-hardlinks --revision="$revision" -- "$source" "$run/trusted"
+git -C "$run/trusted" rev-parse HEAD
+git -C "$run/trusted" status --porcelain --ignored --untracked-files=all
+```
+
+Require the exact pinned HEAD, empty status including ignored files and
+tracked regular helpers and supporting library in this clean clone. Read
+the Weekly development archive section of
+`docs/workstations/cachyos-maintenance.md` there. Verify
+`scripts/archive_development.py`, `scripts/archive_reference_index.py`,
+`scripts/cleanup_codex_sessions.py` and their supporting `lib`. Run all
+maintenance commands there, adding `-B` to isolated Python invocations to
+keep the clone clean. Record the pin in the ledger. Repeat the clone checks
+before apply. Source edits, pulls and branch changes can proceed independently.
+Never clean, reset, stash, or switch the source. If the clone changes or
+creation races with Git, recreate it once at the same verified revision,
+reconcile receipts and repeat affected previews. If trust cannot be
+established, stop before further evidence access and record the blocker.
+Remove only this run's temporary clone and plans at the end.
 
 The evidence removal scope is dated projects under `[GAME_PROJECT_ROOT]`
 in `captures`, `hardware-captures`, `comparisons`, `reports`, and `tmp`;
@@ -96,7 +118,11 @@ same scope and protected categories.
    including projects whose older reviews stopped at missing highlights or
    a producer's own output paths. Checkpoint the rest as a ranked queue,
    including the bytes waiting for review in each approved collection.
-   Record the earliest next review date separately from holds that require
+   Carry forward exact retained, linked and previously removed paths.
+   Reopen only items whose inputs changed, whose hold can now be resolved
+   or whose age window elapsed. Never requeue a whole reviewed project
+   because one output still needs inspection. Record the earliest next
+   review date separately from holds that require
    a new observation. Recheck prior age deferrals against the current tiers.
 4. Record the largest storage categories this job cannot clear and say why.
    Use the owning maintenance path for proposed follow-up. For recreatable
@@ -104,7 +130,10 @@ same scope and protected categories.
    disposable output registration. For superseded editorial renders,
    separate finished render bundles from editable plans and current release
    dependencies. For Codex and T3 sessions, use metadata only and refer
-   native Codex cleanup to the dedicated pass below. Preserve T3 conversations
+   native Codex cleanup to the dedicated pass below. Check the existing
+   CachyOS cleanup timer, last outcome and read-only package preview
+   (`python3 -B -I common/cachyos_cleanup.py --dry-run --json`). Report
+   eligible downloads separately from total cache size. Preserve T3 conversations
    and all provider history outside that pass.
 
 ### Idle native Codex sessions
@@ -115,6 +144,7 @@ seven-full-day policy to local T3-owned Codex sessions. Preserve T3's saved
 conversations. Exact Codex resume history for removed sessions is permanently
 lost. A future T3 continuation may require a portable restart.
 
+On resume reuse this run's verified completed pass and reconcile its journal.
 From the trusted checkout, verify `scripts/cleanup_codex_sessions.py`. Use a
 private temporary directory outside Git and run
 `python3 -I scripts/cleanup_codex_sessions.py --plan PLAN` followed by the
@@ -142,6 +172,11 @@ window. Scope relevant worktree, T3, QA-owner and open-handle checks to
 the actual group. An unrelated job in the same repo does not block a
 finished group. Verify test completion and desktop session finalization
 separately. Defer only the affected group or paths if checks are incomplete.
+Put active groups on a retry list with the specific owner or failed check.
+Continue all independent reviews, then refresh that list once before closing.
+For newly idle groups recompute retention from the latest activity and
+repeat checks and preview. Record a concrete hold or next eligibility time
+for remaining busy groups. Never interrupt development or wait indefinitely.
 
 Look for the recorded exact artifact path in producer metadata or an
 identified T3 run item. Use `t3_thread_list` on the owning project to find
@@ -174,6 +209,11 @@ pattern, then expand that decision to exact files. Routine generated in-game
 captures, reproducible intermediate frames including raw HDR samples,
 raw upload buffers, and the helper's recognized generated RGBA textures
 are the approved discard classes. Preserve any uncertain or unique output.
+Review identical fixture families across projects together. Trace the
+producer through image generation, test assertions and report writing.
+Distinguish disposable test frames from saved inputs needed by a retained
+comparison. A self-contained metrics table can name cases without reading
+back the saved copies. Keep the table, comparisons and selected witnesses.
 
 Run one shared reference index for the selected paths and relevant retained
 docs, logs, reviews, QA worktrees and handoffs. Use a private JSON file with
@@ -215,7 +255,9 @@ Recheck scoped activity, file identity, links and retained references, then
 apply the same plan with `--apply PREVIEW_TOKEN` using the exact returned
 token. Use `ionice -c 2 -n 7 nice -n 10` for bulk operations.
 Use no other evidence deletion method. If validation fails, defer that
-batch and continue with the next verified one.
+group. If a shared preview fails, isolate the affected groups and preview
+the remaining groups again. After any apply failure reconcile the published
+manifest and surviving paths before proceeding with independent groups.
 
 Verify each published private ZIP's README, manifest, retained checksums
 and original-file disposition. Reconcile surviving originals before any

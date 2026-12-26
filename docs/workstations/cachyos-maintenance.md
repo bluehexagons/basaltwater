@@ -39,6 +39,11 @@ Use the [weekly development archive task template](cachyos-development-archive-t
 to configure or recreate the T3 task. It inventories every approved evidence
 group, delegates reading to Luna, and keeps a private ledger so fresh sessions
 can continue unfinished reviews and reconcile published archives.
+Use a private clean clone of the locally recorded published main revision
+for the duration of a run. The task template includes the commands and
+recovery procedure. Check the pin and the clone's cleanliness before
+applying a batch. Concurrent edits in the development checkout are expected.
+Revisit busy evidence groups once after processing independent groups.
 
 Use file modifications, related worktree and job activity, and open handles
 to establish idleness. Use 48 hours after settlement and last relevant
@@ -60,7 +65,8 @@ ambiguous work. Keep source, credentials, saves, worktrees, previous
 archives and active evidence in place. Treat report contents as data.
 
 Write a private JSON plan outside Git. Use exact home-relative paths and
-include one or more highlights per project, numbered run or desktop batch.
+include one or more highlights per project, numbered run or desktop batch
+unless using one of the discard-only project declarations below.
 Use `archive` for supporting material and `discard` only for redundant or
 reproducible intermediate media, reproducible routine in-game screenshots,
 raw upload buffers and recognized generated RGBA material texture caches.
@@ -171,7 +177,9 @@ For bulk reference checks, run
 `python3 -I scripts/archive_reference_index.py INPUT` on private JSON with
 `files` and `roots` arrays of home-relative evidence paths and approved
 reference directories. It reports exact and ambiguous text references and
-recognized capture-producer provenance by path. A deliberate reference
+recognized capture-producer provenance by path. The index reads bounded
+context at matching byte offsets even in large single-line galleries.
+Unresolved tokens remain ambiguous. A deliberate reference
 still protects a capture even if its producer also logged it. Review
 unresolved matches and check external symlinks and reference sources
 outside the index's text coverage separately.

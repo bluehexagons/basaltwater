@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import argparse
-import base64
 from collections import defaultdict
 import fcntl
 import html
+from itertools import groupby
 import json
 import os
 from pathlib import Path
@@ -28,7 +28,8 @@ from scripts.archive_development import _group, _unique
 TEXT_FILES = "*.{md,rst,adoc,txt,log,json,jsonl,ndjson,csv,html,yml,yaml,toml,ini,xml,sh,py,ts,js,mjs,org,patch,diff}"
 SKIP_DIRS = (".git", "node_modules", ".venv", "__pycache__", "sessions", "chat", "chat-history")
 BOUNDARY = b" \t\r\n\"'<>=,;{}[]()?`#\x00"
-MAX_EVENT = 4 * 1024**2
+MATCH_LIMIT = 16 * 1024
+CONTEXT = 8192
 SCAN_SECONDS = 180
 CAPTURE_RECEIPT = ".capture.json"
 CAPTURE_STDOUT = ".stdout.log"
@@ -42,10 +43,47 @@ def _relative(value: str) -> Path:
     return path
 
 
-def _bytes(field: dict) -> bytes:
-    if "text" in field:
-        return field["text"].encode()
-    return base64.b64decode(field["bytes"], validate=True)
+def _locations(stream):
+    # JSON mode includes the entire line even with --only-matching. A gallery
+    # with embedded images can put hundreds of MiB on a single line.
+    while record := stream.readline(MATCH_LIMIT + 1):
+        if len(record) > MATCH_LIMIT or not record.endswith(b"\n"):
+            raise ValueError("Invalid or oversized reference locator")
+        filename, position = record[:-1].split(b"\0", 1)
+        number, offset, match = position.split(b":", 2)
+        if not number.isdigit() or not offset.isdigit() or not match:
+            raise ValueError("Invalid reference locator")
+        yield Path(os.fsdecode(filename)), int(number), int(offset), match
+
+
+def _matches(home: Path, stream):
+    for path, records in groupby(_locations(stream), key=lambda record: record[0]):
+        relative = path.relative_to(home)
+        with directory_fd(str(path.parent)) as parent:
+            fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+        with os.fdopen(fd, "rb") as source:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode):
+                raise ValueError("Expected a regular reference file")
+            for _, number, offset, match in records:
+                start = max(0, offset - CONTEXT)
+                data = os.pread(source.fileno(), 2 * CONTEXT + len(match), start)
+                left = offset - start
+                right = left + len(match)
+                # A transcoded match or a token crossing the window boundary
+                # still protects every candidate with this basename.
+                token = None
+                line = b""
+                if (data[left:right] == match
+                        and (start == 0 or any(c in BOUNDARY for c in data[:left]))
+                        and (start + len(data) == info.st_size or any(c in BOUNDARY for c in data[right:]))):
+                    token = _token(data, left, right)
+                    if ((start == 0 or b"\n" in data[:left])
+                            and (start + len(data) == info.st_size or b"\n" in data[right:])):
+                        line = data[data.rfind(b"\n", 0, left) + 1:].split(b"\n", 1)[0]
+                yield path, f"{relative}:{number}", os.fsdecode(match).casefold(), token, line
+            if os.fstat(fd).st_ctime_ns != info.st_ctime_ns or not os.path.samestat(info, path.lstat()):
+                raise ValueError("Reference file changed during scan")
 
 
 def _token(line: bytes, start: int, end: int) -> str:
@@ -182,7 +220,9 @@ def index(home: Path, paths: list[str], roots: list[str]) -> dict:
         patterns.seek(0)
         cmd = ["/usr/bin/timeout", "--kill-after=5s", f"{SCAN_SECONDS}s",
                "/usr/bin/ionice", "-c", "2", "-n", "7", "/usr/bin/nice", "-n", "10",
-               "/usr/bin/rg", "--threads", "2", "--no-config", "--json", "--fixed-strings", "--ignore-case",
+               "/usr/bin/rg", "--threads", "2", "--no-config", "--fixed-strings", "--ignore-case",
+               "--with-filename", "--null", "--no-heading", "--color", "never",
+               "--line-number", "--byte-offset", "--only-matching",
                "--hidden", "--no-ignore", "--text", *globs, "-f", "-", "--", *locations]
         # Inherit the lease through the exec chain so an interrupted parent
         # cannot release it while its bounded scan is still running.
@@ -190,35 +230,21 @@ def index(home: Path, paths: list[str], roots: list[str]) -> dict:
                               start_new_session=True, pass_fds=(lease,)) as rg:
             assert rg.stdout is not None
             try:
-                while event := rg.stdout.readline(MAX_EVENT + 1):
-                    if len(event) > MAX_EVENT:
-                        raise ValueError("Oversized reference scan event. Narrow the reference roots.")
-                    entry = json.loads(event)
-                    if entry["type"] != "match":
-                        continue
-                    data = entry["data"]
-                    referrer = Path(os.fsdecode(_bytes(data["path"])))
-                    line = _bytes(data["lines"])
-                    locator = f"{referrer.relative_to(home).as_posix()}:{data['line_number']}"
-                    for match in data["submatches"]:
-                        key = os.fsdecode(_bytes(match["match"])).casefold()
-                        if key not in variants:
-                            raise ValueError("Could not normalize a matched evidence basename")
-                        token = _token(line, match["start"], match["end"])
-                        candidates = set().union(*(names[name] for name in variants[key]))
-                        if variants[key] != {Path(token).name.casefold()}:
-                            targets, certainty = candidates, "ambiguous"
-                        else:
-                            targets, certainty = _targets(home, referrer, token, candidates)
-                        for target in targets:
-                            producer = _is_provenance(home, referrer, line, token, target, receipts,
-                                                      exact=certainty == "exact")
-                            kind = "provenance" if producer else certainty
-                            # Keep a bounded set of examples. One hit is enough
-                            # to report a classification for the candidate.
-                            hits = references[target.relative_to(home).as_posix()][kind]
-                            if len(hits) < 8:
-                                hits.add(locator)
+                for referrer, locator, key, token, line in _matches(home, rg.stdout):
+                    if key not in variants:
+                        raise ValueError("Could not normalize a matched evidence basename")
+                    candidates = set().union(*(names[name] for name in variants[key]))
+                    if token is None or variants[key] != {Path(token).name.casefold()}:
+                        targets, certainty = candidates, "ambiguous"
+                    else:
+                        targets, certainty = _targets(home, referrer, token, candidates)
+                    for target in targets:
+                        producer = bool(line and token) and _is_provenance(
+                            home, referrer, line, token, target, receipts, exact=certainty == "exact")
+                        kind = "provenance" if producer else certainty
+                        hits = references[target.relative_to(home).as_posix()][kind]
+                        if len(hits) < 8:
+                            hits.add(locator)
             except BaseException:
                 try:
                     os.killpg(rg.pid, signal.SIGKILL)
