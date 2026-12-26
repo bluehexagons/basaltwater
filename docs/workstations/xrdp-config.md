@@ -33,6 +33,8 @@ environments are not supported guarantees. Human override is not a screen lock.
 | `/etc/apt/preferences.d/basaltwater-xrdp.pref` | Prefers Trixie backports for XRDP and xorgxrdp |
 | `/etc/apparmor.d/local/Xorg` | Allows xorgxrdp sockets, capture buffers, and the selected render node |
 | `~/.local/share/xorg/Xorg.<display>.log` | Per-session Xorg diagnostics |
+| `~/.config/autostart/xfce4-notifyd.desktop` | Starts XFCE notifications inside the shared desktop |
+| `~/.config/systemd/user/xfce4-notifyd.service.d/basaltwater.conf` | Skips the packaged notification service where no display exists, such as when a headless browser requests it |
 | `/etc/xrdp/basaltwater-startwm.sh` | Root-owned shared desktop supervisor entry point |
 | `/etc/basaltwater/desktop.json` | Versioned owner and environment declaration |
 | `/run/user/UID/basaltwater-desktop/control.sock` | Private same-UID control channel |

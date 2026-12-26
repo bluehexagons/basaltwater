@@ -3,6 +3,7 @@
 from __future__ import annotations
 import glob
 import os
+import pwd
 import shlex
 
 from desktop.home_setup import apply_home_settings
@@ -52,11 +53,29 @@ def install_desktop(config: SetupConfig) -> None:
         )
 
 
+def _reload_notification_service(username: str) -> None:
+    """Apply the notification condition to a running user manager."""
+    runtime = f"/run/user/{pwd.getpwnam(username).pw_uid}"
+    if not os.path.exists(f"{runtime}/bus"):
+        return  # The next login reads the new definition.
+    # A pattern succeeds when the service was never loaded.
+    for arguments in (["daemon-reload"], ["reset-failed", "xfce4-notifyd*"]):
+        result = run(
+            ["runuser", "-u", username, "--", "env", f"XDG_RUNTIME_DIR={runtime}",
+             f"DBUS_SESSION_BUS_ADDRESS=unix:path={runtime}/bus", "systemctl", "--user", *arguments],
+            check=False, capture_output=True, timeout=30,
+        )
+        if result.returncode != 0:
+            print("  ⚠ Could not refresh the notification service; the change applies after the next reboot")
+            return
+
+
 def configure_xfce_for_rdp(config: SetupConfig) -> None:
     """Configure XFCE to work properly in RDP sessions.
     
     Fixes common issues:
     - Disables light-locker (crashes without display manager)
+    - Starts notifications in the desktop session instead of the user manager
     - Disables xfce4-power-manager display features (no DPMS in RDP)
     - Retires the legacy global power-management stub
     - Removes problematic autostart entries
@@ -72,7 +91,9 @@ def configure_xfce_for_rdp(config: SetupConfig) -> None:
     
     edits = []
     # The shared desktop has a private bus/display; the global user manager
-    # deliberately has neither. Start notifications directly in this session.
+    # deliberately has neither. Start notifications directly in this session,
+    # and skip the packaged user service there. Headless browsers ask that bus
+    # for notifications, which otherwise leaves the service failed.
     notify_paths = sorted(glob.glob("/usr/lib/*/xfce4/notifyd/xfce4-notifyd")
                           + glob.glob("/usr/lib/xfce4/notifyd/xfce4-notifyd"))
     if notify_paths:
@@ -81,6 +102,8 @@ def configure_xfce_for_rdp(config: SetupConfig) -> None:
         edits.append(("write", ".config/autostart/xfce4-notifyd.desktop",
                       "[Desktop Entry]\nType=Application\nName=XFCE Notifications\n"
                       f"Exec={notifyd}\nOnlyShowIn=XFCE;\nTerminal=false\n"))
+        edits.append(("write", ".config/systemd/user/xfce4-notifyd.service.d/basaltwater.conf",
+                      "# Managed by basaltwater desktop setup\n[Unit]\nConditionEnvironment=DISPLAY\n"))
     
     # 1. Disable light-locker (crashes in RDP sessions without display manager)
     edits.append(("write", ".config/autostart/light-locker.desktop", """[Desktop Entry]
@@ -119,6 +142,8 @@ Hidden=true
         ("clean-xfwm", f"{_XFCE_CHANNELS}/xfwm4.xml", ""),
     ])
     apply_home_settings(config.username, edits)
+    if notify_paths:
+        _reload_notification_service(config.username)
     
     print("  ✓ XFCE configured for RDP compatibility")
     print("    - light-locker disabled (prevents crashes)")

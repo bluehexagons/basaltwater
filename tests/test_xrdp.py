@@ -1058,10 +1058,13 @@ class TestConfigureXfceForRdp(unittest.TestCase):
     def setUp(self):
         from desktop import desktop_environment_steps as steps
 
-        for name in ("apply_home_settings", "remove_legacy_pm_stub"):
+        for name in ("apply_home_settings", "remove_legacy_pm_stub", "run"):
             patcher = patch.object(steps, name)
             setattr(self, name, patcher.start())
             self.addCleanup(patcher.stop)
+        self.run.return_value = SimpleNamespace(returncode=0)
+        self.enterContext(patch.object(steps.pwd, "getpwnam", return_value=SimpleNamespace(pw_uid=4321)))
+        self.bus = self.enterContext(patch.object(steps.os.path, "exists", return_value=True))
         patcher = patch.object(steps.glob, "glob", side_effect=[
             ["/usr/lib/aarch64-linux-gnu/xfce4/notifyd/xfce4-notifyd"], [],
         ])
@@ -1076,6 +1079,9 @@ class TestConfigureXfceForRdp(unittest.TestCase):
         notify = settings[".config/autostart/xfce4-notifyd.desktop"][1]
         self.assertIn("Exec=/usr/lib/aarch64-linux-gnu/xfce4/notifyd/xfce4-notifyd", notify)
         self.assertNotIn("systemctl --user", notify)
+        action, condition = settings[".config/systemd/user/xfce4-notifyd.service.d/basaltwater.conf"]
+        self.assertEqual(action, "write")
+        self.assertIn("[Unit]\nConditionEnvironment=DISPLAY\n", condition)
         self.assertIn("Hidden=true", settings[".config/autostart/light-locker.desktop"][1])
         channels = ".config/xfce4/xfconf/xfce-perchannel-xml"
         action, power = settings[f"{channels}/xfce4-power-manager.xml"]
@@ -1084,6 +1090,30 @@ class TestConfigureXfceForRdp(unittest.TestCase):
         for path in (".config/autostart/xfsettingsd.desktop", f"{channels}/displays.xml"):
             self.assertEqual(settings[path][0], "retire")
         self.remove_legacy_pm_stub.assert_called_once_with()
+
+    def test_reloads_the_notification_service_only_in_a_running_user_manager(self):
+        config = SetupConfig(host="vm", username="testuser", system_type="agent_workstation")
+        configure_xfce_for_rdp(config)
+        commands = [call_.args[0] for call_ in self.run.call_args_list]
+        for command in commands:
+            self.assertEqual(command[:4], ["runuser", "-u", "testuser", "--"])
+            self.assertIn("XDG_RUNTIME_DIR=/run/user/4321", command)
+        self.assertEqual([command[command.index("--user") + 1:] for command in commands],
+                         [["daemon-reload"], ["reset-failed", "xfce4-notifyd*"]])
+        self.bus.assert_called_once_with("/run/user/4321/bus")
+
+    def test_a_refused_or_absent_user_manager_does_not_fail_setup(self):
+        from desktop import desktop_environment_steps as steps
+
+        self.run.return_value = SimpleNamespace(returncode=1)
+        with patch("builtins.print") as messages:
+            steps._reload_notification_service("testuser")
+        self.run.assert_called_once()
+        self.assertIn("after the next reboot", messages.call_args.args[0])
+        self.run.reset_mock()
+        self.bus.return_value = False
+        steps._reload_notification_service("testuser")
+        self.run.assert_not_called()
 
     def test_skips_non_xfce_desktop(self):
         configure_xfce_for_rdp(SetupConfig(host="vm", username="testuser",
