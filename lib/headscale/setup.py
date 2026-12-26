@@ -4,11 +4,15 @@ from __future__ import annotations
 
 from collections.abc import Callable
 import os
+import shlex
 import uuid
 
 from lib.config import SetupConfig
 from lib.headscale.config import validate_headscale_settings
-from lib.headscale.management import bind_management, enroll_machine, inspect_enrollment, resolve_management
+from lib.headscale.management import (
+    administer, bind_management, enroll_machine, inspect_enrollment, manage_access, resolve_management,
+)
+from lib.headscale.reachability import check_reachability
 from lib.headscale.registry import HeadscaleServer, list_servers, mutate_servers
 from lib.headscale.transport import SSHBinding, _credential
 from lib.ssh_enrollment import is_host_key_enrolled
@@ -59,6 +63,15 @@ def preflight_setup(config: SetupConfig, *, workspace: str | None = None) -> Non
     journal = inspect_enrollment(workspace=workspace)
     if journal and journal["phase"] not in {"complete", "reconciled"}:
         raise ValueError("Reconcile retained enrollment before provisioning or setup")
+    if config.headscale and config.headscale_dns_token_file and not config.dry_run:
+        from lib.headscale.public_dns import PublicDNSError, check_access, public_names
+        from lib.setup_common import read_headscale_dns_token
+
+        # Report an unusable token or a conflicting record before any VM exists.
+        try:
+            check_access(read_headscale_dns_token(config.headscale_dns_token_file), public_names(config))
+        except PublicDNSError as exc:
+            raise ValueError(str(exc)) from None
     if config.headscale and config.headscale_name:
         desired = {"endpoint": "https://" + config.headscale_domain,
                    "ssh": target.to_dict() if target else None}
@@ -107,7 +120,15 @@ def print_setup_plan(config: SetupConfig) -> int:
         print("  Enroll once through existing management authority; verify native association")
     print("  Apply final desired profile" + (" through the selected builder" if config.build_on else ""))
     if config.headscale and config.headscale_name:
+        if config.headscale_dns:
+            from lib.headscale.public_dns import public_names
+
+            print(f"  Keep Cloudflare address records current for {', '.join(public_names(config))}")
         print("  Register managed server and verify explicit pinned root SSH management binding")
+        if config.headscale_user:
+            print(f"  Create {config.headscale_user} unless present")
+        if config.headscale_access:
+            print(f"  Apply the {config.headscale_access} access preset; keep a custom policy")
     print("  Complete requested power action and record its outcome")
     return 0
 
@@ -160,4 +181,22 @@ def run_setup(config: SetupConfig, *, apply_setup: Callable[..., int],
 
         selected = mutate_servers(workspace, register)
         bind_management(selected.id, target, workspace=workspace)
+        _apply_initial_administration(config, selected.id, workspace=workspace)
+        for check in check_reachability(selected.url, selected.onboarding_url, target.host):
+            print(f"  {'✓' if check.ok else '⚠'} {check.message}")
+        print(f"  Check again after router changes: basaltw headscale-manage check {shlex.quote(selected.name)}")
     return 0
+
+
+def _apply_initial_administration(config: SetupConfig, server_id: str, *, workspace: str | None) -> None:
+    """Carry out one-time people and access choices over the new binding."""
+    if config.headscale_user:
+        users = administer(server_id, "users_list", {}, workspace=workspace)["users"]
+        if any(user["name"] == config.headscale_user for user in users):
+            print(f"  ✓ Headscale user {config.headscale_user} already exists")
+        else:
+            administer(server_id, "users_create", {"name": config.headscale_user}, workspace=workspace)
+            print(f"  ✓ Headscale user {config.headscale_user} created")
+    if config.headscale_access:
+        mode = manage_access(server_id, config.headscale_access, workspace=workspace)["mode"]
+        print("  ⚠ Custom access policy kept" if mode == "custom" else f"  ✓ Access preset: {mode}")

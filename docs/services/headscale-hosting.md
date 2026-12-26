@@ -20,7 +20,9 @@ minimum. The [reviewed package digests](../../lib/headscale/server.py) cover
 
 The [tagged config example](https://github.com/juanfont/headscale/blob/v0.29.9/config-example.yaml)
 is the configuration reference; the package supplies its native service account
-and hardened systemd unit. Installation persistently masks the service before
+and hardened systemd unit. A fresh setup downloads the package and obtains the
+control certificate first, so correct a DNS or router mistake and rerun the same
+command. Installation then persistently masks the service before
 APT runs and holds the package against unattended upgrades. The mask remains
 after failed or interrupted installation, including across reboot. Activation
 unmasks only after configuration validation. A caught fresh-setup failure masks
@@ -64,14 +66,48 @@ with no global resolver override. Verified DNS adoption belongs to a later step.
 Nginx terminates trusted TLS using existing Certbot webroot and renewal patterns,
 forwards native control/WebSocket upgrades and replaces forwarding headers with
 observed values. Access and error logging for this virtual host are disabled to
-avoid recording native registration Auth IDs. Existing usable certificates are
-reused. There is no browser login gate, SSO, route advertisement, exit node or
+avoid recording visitors. The one exception is an opened sign-in page, whose Auth
+ID goes to the system journal so that
+[`approve`](headscale-management.md#people-devices-and-access) can match a short
+code. Headscale forgets an Auth ID after 15 minutes, and using one needs root on
+this server. A rerun adds this to an unedited site from an earlier version and
+keeps an edited one. Existing usable certificates are reused. There is no browser login gate, SSO, route advertisement, exit node or
 Cloudflare route for the control endpoint. Unrelated Cloudflare services remain
 supported. Existing conventional Cloudflare YAML ingress files and effective
 Nginx hostname bindings are checked; external/provider-managed routes require
 operator reconciliation during qualification.
 Listener checks inspect the local endpoint's final port and transport, preserving
 valid IPv6 addresses whose components happen to match reserved port numbers.
+
+## Managed public DNS
+
+`--headscale-dns-token-file PATH` lets the control server keep its own IPv4
+address records in Cloudflare, which suits a changing home address. It enables
+`--headscale-dns`, which is saved. The token path is not. Create the token from
+Cloudflare's **Edit zone DNS** template, limited to one zone, in a mode-600 file.
+
+Before provisioning, the controller confirms that the token can read the zone and
+that no CNAME or second address blocks the control and onboarding names. Setup then
+creates or updates one DNS-only `A` record per name. It adopts an existing record
+that already holds the current address and refuses one that points elsewhere, since
+Basaltwater did not create it. IPv6 (`AAAA`) records are reported and never changed.
+
+`basaltwater-headscale-dns.timer` looks up the public IPv4 address through
+Cloudflare's `1.1.1.1` every five minutes and reviews the records hourly or after a
+change. The service runs as a temporary unprivileged user. New certificates use the
+same token for DNS validation, so TCP 80 does not need forwarding. Setup reissues a
+certificate that would still renew the other way.
+
+The token stays in `/var/lib/basaltwater/headscale/cloudflare.ini`, readable by
+root. It can change every record in the zone, and backups exclude it. A rerun
+without the option keeps it. `--no-headscale-dns` stops the timer, returns the
+certificates to HTTP validation and then deletes the token, leaving the records.
+Forward TCP 80 first. If the switch fails, the token stays so renewal keeps working.
+
+```bash
+systemctl status basaltwater-headscale-dns.timer
+journalctl -u basaltwater-headscale-dns.service
+```
 
 ## Reruns, adoption and interrupted operations
 

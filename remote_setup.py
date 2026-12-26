@@ -74,6 +74,7 @@ from lib.managed_storage import guarded_setup
 REMOTE_AGENT_PAYLOAD_DIR = "/opt/basaltwater/agent_payload"
 REMOTE_DEVICE_PAIRING_PAYLOAD_DIR = "/opt/basaltwater/device_pairing_payload"
 REMOTE_WEB_PANEL_PAYLOAD_DIR = "/opt/basaltwater/web_panel_payload"
+REMOTE_HEADSCALE_DNS_PAYLOAD_DIR = "/opt/basaltwater/headscale_dns_payload"
 SETUP_OPERATION_FILE = os.path.join(STATE_DIR, "setup-operation.json")
 _active_setup_operation: Optional[tuple[OperationStateStore, OperationRecord]] = None
 _completed_setup_store: Optional[OperationStateStore] = None
@@ -215,6 +216,7 @@ def _remove_secret_payloads() -> None:
         REMOTE_AGENT_PAYLOAD_DIR,
         REMOTE_DEVICE_PAIRING_PAYLOAD_DIR,
         REMOTE_WEB_PANEL_PAYLOAD_DIR,
+        REMOTE_HEADSCALE_DNS_PAYLOAD_DIR,
         "/opt/basaltwater/" + RUNNER_PAYLOAD_NAME,
     ):
         if not os.path.isdir(payload_dir):

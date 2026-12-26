@@ -16,7 +16,6 @@ from unittest.mock import patch
 from common import tailscale_steps as steps
 from lib.config import SetupConfig
 from lib.headscale import client
-from lib.ufw_ingress import TAILNET_SOURCES
 
 URL = "https://vpn.example.com"
 OTHER = "https://other.example.com"
@@ -511,29 +510,10 @@ class SetupTests(unittest.TestCase):
                 steps.configure_tailscale(config)
             run.assert_not_called()
 
-    def join_config(self, **sources):
-        return SetupConfig("192.0.2.5", "agent", "agent_vm_lite", tailscale=True, tailscale_login_server=URL, **sources)
-
-    def test_join_requires_tailnet_in_restricted_sources_before_any_change(self):
-        lan = ["192.0.2.0/24"]
-        for phase in (None, "prepared"):
-            if phase:
-                client.save_binding(URL, phase)
-            else:
-                Path(client.NATIVE_STATE).unlink()
-            for field, flag in (("web_interface_sources", "--web-interface-source"),
-                                ("ssh_access_sources", "--ssh-access-source"), ("access_sources", "--access-source")):
-                with self.subTest(phase=phase, field=field), self.setup_context("NeedsLogin"), \
-                        patch.object(steps.shutil, "which", return_value=None), \
-                        patch.object(client, "native") as native, patch.object(steps, "run") as run:
-                    with self.assertRaisesRegex(client.ClientError, f"100.64.0.0/10 and fd7a:115c:a1e0::/48 to {flag};"):
-                        steps.configure_tailscale(self.join_config(**{field: lan}))
-                    native.assert_not_called()
-                    run.assert_not_called()
-
     def test_fresh_install_does_not_probe_missing_unit(self):
         Path(client.NATIVE_STATE).unlink()
-        config = self.join_config(web_interface_sources=["192.0.2.0/24", *TAILNET_SOURCES])
+        config = SetupConfig("192.0.2.5", "agent", "agent_vm_lite", tailscale=True, tailscale_login_server=URL,
+                             web_interface_sources=["192.0.2.0/24"])
         with self.setup_context("NeedsLogin"), patch.object(steps.shutil, "which", return_value=None), \
                 patch.object(steps, "install_client") as install, patch.object(steps, "run"), \
                 patch.object(client, "native") as native:

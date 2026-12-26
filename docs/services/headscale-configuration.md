@@ -5,10 +5,16 @@ independent setup selections. Hosting uses `--headscale`; joining uses either
 `--tailscale NAME` or `--tailscale-login-server https://vpn.example.com`.
 `--unbound` selects a resolver on a separate enrolled Debian node.
 
-For routine setup, add `--headscale-name NAME` to hosting to save the managed
-server and its verified SSH management connection. Join managed machines with
-`--tailscale NAME --tailscale-tag tag:service`; repeat `--tailscale-tag` when
-approving more than one service tag. Add `--unbound` to that same command for
+For routine setup, `--headscale-zone example.com` hosts Headscale at
+`vpn.example.com` with device instructions at `join.example.com` and enrolled
+systems below `mesh.example.com`. It saves the managed server and its verified SSH
+management connection as `mesh`. Explicit hosting options override each name; use
+`--headscale-name NAME` with them when the names do not share a zone.
+
+Join managed machines with `--tailscale NAME`. A machine's first selection of a
+network with a saved management connection enrolls it as `tag:agent` on agent
+profiles, `tag:dns` with `--unbound` and `tag:service` otherwise. Choose other tags
+with `--tailscale-tag`, repeated for more than one. Add `--unbound` to that same command for
 the DNS VM. Setup prepares the client, enrolls it privately, then installs the
 resolver. See the [short VM walkthrough](headscale-vms.md).
 
@@ -26,6 +32,13 @@ disabled state through saved configuration and remote setup. Disabling client
 management preserves its native identity and endpoint binding; leaving a network
 and purging data are separate operations. Changing a saved endpoint never
 silently moves an enrolled client. Registry renames retain the stable selection.
+
+`--headscale-dns-token-file PATH` keeps the public address records
+[current in Cloudflare](headscale-hosting.md#managed-public-dns).
+`--headscale-user NAME` creates a person and `--headscale-access personal|shared`
+applies an [access mode](headscale-management.md#people-devices-and-access) after
+hosting setup. The token path, user and access mode are not saved, so a rerun
+cannot undo later changes.
 
 `--headscale-resolver IP` records an overlay resolver candidate on the controller.
 It does not publish DNS settings and is omitted from target transport. Resolver
@@ -56,8 +69,8 @@ network selection does not authorize subnet routes or an exit node.
 
 Automatic enrollment requires the separate managed SSH binding established by
 hosting setup or an explicit management bind. A name or direct URL alone grants
-no enrollment authority. Without `--tailscale-tag`, setup prepares/resumes the
-client for separately administered enrollment. An uncertain enrollment stops
+no enrollment authority: setup then prepares or resumes the client for separately
+administered enrollment. An uncertain enrollment stops
 setup and preserves its private recovery journal.
 
 See [managed setup](headscale-setup.md) for installation and composition,

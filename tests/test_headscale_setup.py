@@ -44,6 +44,7 @@ class SetupTests(unittest.TestCase):
         self.enroll = self.stack.enter_context(patch("lib.headscale.setup.enroll_machine",
             side_effect=lambda *a, **k: self.events.append("enroll")))
         self.bind = self.stack.enter_context(patch("lib.headscale.setup.bind_management"))
+        self.reach = self.stack.enter_context(patch("lib.headscale.setup.check_reachability", return_value=[]))
 
     def prepare(self, config, **kwargs):
         self.assertEqual(kwargs, {"client_preparation": True})
@@ -310,6 +311,7 @@ class SetupTests(unittest.TestCase):
                 patch.object(management, "_journal", return_value=None), \
                 patch.object(management, "resource_lock", return_value=nullcontext()), \
                 patch.object(management, "exchange", side_effect=exchange), \
+                patch.object(management, "_record_machine"), \
                 patch.object(management, "write_private", side_effect=AssertionError("new attempt")):
             target = SSHBinding("worker.example.com", "/private/key", "/private/known_hosts")
             with self.assertRaisesRegex(ValueError, "tags differ"):
@@ -389,6 +391,65 @@ class SetupTests(unittest.TestCase):
             with self.subTest(field=field), self.assertRaisesRegex(ValueError, "authority changed"):
                 preflight_setup(replace(self.config, **{field: value}), workspace=self.workspace)
         self.assertEqual([], self.events)
+
+    def test_hosting_dry_run_names_each_automatic_change(self):
+        self.hosting()
+        self.config.dry_run = True
+        self.config.headscale_dns = True
+        self.config.headscale_user, self.config.headscale_access = "alice", "personal"
+        output = io.StringIO()
+        with redirect_stdout(output):
+            self.assertEqual(0, self.run_flow(final=lambda c: self.fail("dry run applied")))
+        for expected in ("records current for new-vpn.example.com, join.example.com",
+                         "Create alice", "personal access preset"):
+            self.assertIn(expected, output.getvalue())
+
+    def test_hosting_applies_people_and_access_once_after_binding(self):
+        self.hosting()
+        self.config.headscale_user, self.config.headscale_access = "alice", "personal"
+        users = [{"id": "1", "name": "bob"}]
+        with patch("lib.headscale.setup.administer", side_effect=lambda ident, action, values, **options: (
+                    self.events.append((action, values)) or {"users": users})) as administer, \
+                patch("lib.headscale.setup.manage_access", return_value={"mode": "personal", "changed": True}) as access:
+            self.assertEqual(0, self.run_flow(final=lambda c: self.bind.assert_not_called() or 0))
+            self.assertEqual([("users_list", {}), ("users_create", {"name": "alice"})], self.events)
+            self.assertEqual(self.config.headscale_registration_id, administer.call_args.args[0])
+            self.assertEqual("personal", access.call_args.args[1])
+            self.events.clear()
+            users.append({"id": "2", "name": "alice"})
+            self.assertEqual(0, self.run_flow(final=lambda c: 0))
+            self.assertEqual([("users_list", {})], self.events)
+            self.assertEqual("control.example.com", self.reach.call_args.args[2])
+            # Saved settings omit both, so a rerun changes neither.
+            administer.reset_mock()
+            access.reset_mock()
+            self.config = SetupConfig.from_dict(self.config.host, self.config.system_type, self.config.to_dict())
+            self.assertEqual(0, self.run_flow(final=lambda c: 0))
+        administer.assert_not_called()
+        access.assert_not_called()
+
+    def test_dns_token_is_checked_before_provisioning(self):
+        from lib.headscale.public_dns import PublicDNSError
+
+        self.hosting()
+        self.config.headscale_dns = True
+        token = Path(self.workspace) / "token"
+        self.config.headscale_dns_token_file = str(token)
+        token.write_text("t" * 40 + "\n")
+        with patch("lib.headscale.public_dns.check_access") as check:
+            token.chmod(0o644)
+            with self.assertRaisesRegex(ValueError, "chmod 600"):
+                preflight_setup(self.config, workspace=self.workspace)
+            check.assert_not_called()
+            token.chmod(0o600)
+            preflight_setup(self.config, workspace=self.workspace)
+            check.assert_called_once_with("t" * 40, ["new-vpn.example.com", "join.example.com"])
+            check.side_effect = PublicDNSError("vpn is a CNAME record")
+            with self.assertRaisesRegex(ValueError, "CNAME"):
+                preflight_setup(self.config, workspace=self.workspace)
+            check.reset_mock()
+            preflight_setup(replace(self.config, dry_run=True), workspace=self.workspace)
+            check.assert_not_called()
 
     def test_hosting_final_failure_does_not_register(self):
         self.hosting()

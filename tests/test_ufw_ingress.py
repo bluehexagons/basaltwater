@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import unittest
 
-from lib.ufw_ingress import TAILNET_SOURCES, omits_tailnet, verify_filter_ingress
+from lib.ufw_ingress import TAILNET_SOURCES, verify_filter_ingress
 
 TAILSCALE_V4 = """:ts-input - [0:0]
 -A INPUT -j ts-input
@@ -58,13 +58,6 @@ class TestUfwIngress(unittest.TestCase):
         self.verify(TAILSCALE_V4, sources=sources, peer=("100.64.0.1", "100.64.0.2"))
         with self.assertRaisesRegex(RuntimeError, "can block the current SSH peer"):
             self.verify(TAILSCALE_V4, sources=sources, peer=("100.64.0.1", "192.0.2.10"))
-
-    def test_omits_tailnet_ignores_unrestricted_lists(self):
-        self.assertFalse(omits_tailnet([]))
-        self.assertFalse(omits_tailnet(list(TAILNET_SOURCES)))
-        self.assertFalse(omits_tailnet(["0.0.0.0/0", "::/0"]))
-        self.assertTrue(omits_tailnet(["192.0.2.0/24"]))
-        self.assertTrue(omits_tailnet([TAILNET_SOURCES[0]]))
 
     def test_disallowed_subnet_matches_protocol_neutral_port_range_in_earlier_chain(self):
         with self.assertRaisesRegex(RuntimeError, "outside the requested policy.*20:30"):

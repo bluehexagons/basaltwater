@@ -6,8 +6,7 @@ Tailscale 1.104.7 with Headscale 0.29.7. Headscale's protocol minimum is 1.80;
 the enforced client security floor is 1.104.4. Security updates are not held.
 Other architectures and platforms need separate qualification.
 
-For routine managed machines, use `setup --tailscale NAME --tailscale-tag
-tag:service`. The controller prepares the client and completes private enrollment
+For routine managed machines, use `setup --tailscale NAME`. The controller prepares the client and completes private enrollment
 in the same operation. See the [three-VM walkthrough](headscale-vms.md).
 Preparation installs the required HTTPS and network tools from Debian's signed
 repositories before checking/installing the native client, including on minimal

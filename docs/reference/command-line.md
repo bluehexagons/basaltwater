@@ -117,7 +117,7 @@ basaltw headscale-admin <users-list|users-create|users-delete|nodes-list|approve
 basaltw headscale-client <status|enroll-personal|enroll-machine|reconcile|adopt|disable|leave|migrate|abandon> --url HTTPS_URL [options] [--dry-run]
 basaltw headscale-client reconcile --url HTTPS_URL [--confirm-logged-out] [--dry-run]
 basaltw headscale-client reconcile-selection HOST --expected-url HTTPS_URL [--expected-server-id ID] --server REFERENCE --new-url HTTPS_URL --node-id ID --target-host HOST --target-key PATH --target-known-hosts PATH [options] [--dry-run]
-basaltw headscale-manage <users-list|users-create|users-delete|nodes-list|approve|expire|revoke|access> REFERENCE [options] [--dry-run]
+basaltw headscale-manage <users-list|users-create|users-delete|nodes-list|approve|expire|revoke|access|check> REFERENCE [options] [--dry-run]
 basaltw headscale-manage <bind|show|remove|enroll|inspect|reconcile|dns-publish|dns-withdraw|dns-inspect|dns-reconcile> REFERENCE [options] [--dry-run]
 basaltw headscale-dns <publish|withdraw|inspect|reconcile> [--input PRIVATE_JSON] [--dry-run]
 basaltw headscale-maintenance <backup|validate|restore|upgrade|unbound-backup|unbound-validate|unbound-restore|unbound-recover-fresh|unbound-records-inspect|unbound-records-replace|adopt-inspect|adopt> [options] [--dry-run]
@@ -210,12 +210,12 @@ IDs across renames and reject removed/replaced records or changed endpoints.
 `--no-tailscale` preserves the endpoint binding without requiring the reference
 to remain registered. Omitted network flags retain saved settings on reruns.
 `--tailscale NAME` completion reads names from the selected workspace.
-For managed hosting, `setup --headscale --headscale-name NAME` installs
-Headscale and registers/binds that server. For a named client setup, repeat
-`--tailscale-tag tag:service` as needed to privately enroll the client before
-its final profile and Unbound configuration are applied. Without tags, setup
-with a named network or a direct `--tailscale-login-server URL` keeps enrollment
-manual. Routine configuration changes use setup reruns.
+For managed hosting, `setup --headscale-zone DOMAIN` (or `--headscale
+--headscale-name NAME`) installs Headscale and registers/binds that server. A
+named client setup privately enrolls the client before its final profile and
+Unbound configuration are applied, with a tag for its role or each
+`--tailscale-tag`. A network without a saved management connection, or a direct
+`--tailscale-login-server URL`, keeps enrollment manual. Routine configuration changes use setup reruns.
 
 `basaltw refresh` upgrades the installed source on its selected channel and
 repeats this machine's last successful setup using the updated code. It supports

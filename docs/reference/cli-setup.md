@@ -53,15 +53,20 @@ step. See [CachyOS package behavior](../workstations/cachyos-profile-reference.m
 | `--dns IP` | DNS server; repeatable and accepts IPv4 or IPv6 addresses |
 | `--network-interface NAME` | Interface to configure; defaults to the interface carrying the default route |
 | `--headscale` / `--no-headscale` | Manage native Headscale hosting on supported Debian profiles; disable preserves data |
+| `--headscale-zone DOMAIN` | Host at `vpn.DOMAIN` and `join.DOMAIN` with devices below `mesh.DOMAIN`, registered as `mesh`; explicit options override each name |
 | `--headscale-name NAME` | Register and bind the managed Headscale server during hosted setup |
 | `--headscale-domain HOSTNAME` | Hosted public control hostname |
 | `--headscale-base-domain HOSTNAME` | MagicDNS suffix, separate from public hostnames |
 | `--headscale-onboarding-domain HOSTNAME` | Separate static HTTPS device instruction hostname |
 | `--headscale-onboarding-control-url HTTPS_ORIGIN` | Non-secret external control endpoint for static onboarding; does not select a local client; requires an onboarding domain |
 | `--headscale-public-ipv4 IP`, `--headscale-public-ipv6 IP` | Optional fixed relay addresses; without them clients use the control hostname |
+| `--headscale-dns-token-file PATH` | Private file with a Cloudflare token; keeps the public address records current and enables `--headscale-dns` |
+| `--headscale-dns` / `--no-headscale-dns` | Saved state of managed public DNS; disable removes the stored token and keeps the records |
+| `--headscale-user NAME` | Create this person after hosting setup unless present; not saved |
+| `--headscale-access personal\|shared` | Apply an access mode after hosting setup; keeps a custom policy; not saved |
 | `--headscale-resolver IP` | Candidate overlay resolver metadata; repeatable, does not publish DNS |
-| `--tailscale NAME` | Select a saved Headscale reference for local native client setup |
-| `--tailscale-tag TAG` | Authorize private automatic enrollment; repeatable for named client setup |
+| `--tailscale NAME` | Join a saved Headscale network; enrolls automatically when it has a management connection |
+| `--tailscale-tag TAG` | Enroll with this tag instead of the role's default; repeatable |
 | `--tailscale-login-server HTTPS_ORIGIN` | Explicit local native client selection |
 | `--no-tailscale` | Disable managed client setup while retaining device identity |
 | `--unbound` / `--no-unbound` | Manage Unbound on a separate explicitly enrolled Debian DNS node |

@@ -103,12 +103,21 @@ class HeadscaleServerTests(unittest.TestCase):
             for path in retained:
                 path.write_text("retained-private-fixture")
             paths.config.write_text(server.render_config(configuration(), paths))
+            domain = configuration().headscale_domain
+            paths.nginx.write_text(server.render_nginx(domain, pending_log=False))
+            paths.nginx.chmod(0o644)
             before = {path: path.read_text() for path in retained}
             preflight.return_value = server.manifest_for(configuration())
             run.return_value = subprocess.CompletedProcess([], 0, "Status: active")
             with patch.object(steps, "ServerPaths", return_value=paths), \
                     patch.object(steps, "publish_config") as publish:
                 steps.configure_headscale(configuration(headscale_resolvers=["100.64.0.7"]))
+                # An unedited earlier site gains device codes; an edited one is kept.
+                self.assertEqual(server.render_nginx(domain), paths.nginx.read_text())
+                paths.nginx.write_text("# edited\n" + server.render_nginx(domain, pending_log=False))
+                steps.configure_headscale(configuration())
+                self.assertTrue(paths.nginx.read_text().startswith("# edited\n"))
+                self.assertNotIn("syslog", paths.nginx.read_text())
             install.assert_not_called()
             publish.assert_not_called()
             for path in retained:
@@ -149,6 +158,7 @@ class HeadscaleServerTests(unittest.TestCase):
     @patch.object(steps.pwd, "getpwnam")
     @patch.object(steps, "setup_certificate_renewal")
     @patch.object(steps, "obtain_letsencrypt_certificate", return_value=True)
+    @patch.object(steps, "verify_package")
     @patch.object(steps, "install_deb")
     @patch.object(steps, "require_capabilities")
     @patch.object(steps, "preflight", return_value=None)
@@ -158,7 +168,7 @@ class HeadscaleServerTests(unittest.TestCase):
     @patch.object(steps, "run")
     @patch.object(server, "run")
     def test_fresh_setup_publishes_private_manifest_after_health(self, native_run, run, health,
-            native_test, configtest, preflight, capabilities, install, certificate, renewal,
+            native_test, configtest, preflight, capabilities, install, verify, certificate, renewal,
             account, fchown, chown):
         from types import SimpleNamespace
         account.return_value = SimpleNamespace(pw_uid=-1, pw_gid=-1)
@@ -205,6 +215,40 @@ class HeadscaleServerTests(unittest.TestCase):
                     self.assertIn("proxy_set_header Upgrade", paths.nginx.read_text())
                     self.assertFalse((paths.private / "operation.json").exists())
 
+    @patch.object(steps, "verify_package")
+    @patch.object(steps, "install_deb")
+    @patch.object(steps, "require_capabilities")
+    @patch.object(server.shutil, "which", return_value=None)
+    def test_failed_first_certificate_leaves_nothing_that_blocks_a_rerun(self, which, capabilities, install, verify):
+        def execute(cmd, **kw):
+            output = {"ufw": "Status: active", "dpkg": "amd64"}.get(cmd[0], "")
+            return subprocess.CompletedProcess(cmd, 0, "not-found" if "--property=LoadState" in cmd else output)
+        with tempfile.TemporaryDirectory() as root:
+            paths = fixture_paths(root)
+            paths.nginx.parent.mkdir()
+            def refuse(*args, **kwargs):
+                self.assertNotIn("listen 443", paths.nginx.read_text())
+                return False
+            with patch.object(steps, "ServerPaths", return_value=paths), \
+                    patch.object(steps, "run", side_effect=execute), \
+                    patch.object(server, "run", side_effect=execute), \
+                    patch.object(steps, "obtain_letsencrypt_certificate", side_effect=refuse) as certificate:
+                for _attempt in range(2):
+                    with self.assertRaisesRegex(RuntimeError, "rerun the same setup command"):
+                        steps.configure_headscale(configuration())
+                self.assertEqual(2, certificate.call_count)
+                install.assert_not_called()
+                self.assertFalse(any(p.exists() for p in (paths.nginx, paths.etc, paths.data,
+                                                          paths.private / "operation.json")))
+
+                # Power loss during the wait keeps our plain HTTP site, and only that.
+                paths.nginx.write_text(server.render_nginx("vpn.example.com", tls=False))
+                paths.nginx.chmod(0o644)
+                self.assertIsNone(server.preflight(configuration(), paths))
+                paths.nginx.write_text(paths.nginx.read_text() + "# edited\n")
+                with self.assertRaisesRegex(ValueError, "Unmanaged"):
+                    server.preflight(configuration(), paths)
+
     def test_native_owned_only_render_and_candidate_resolvers(self):
         config = configuration(headscale_resolvers=["100.64.0.9"])
         rendered = json.loads(server.render_config(config))
@@ -231,7 +275,7 @@ class HeadscaleServerTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             configuration(tailscale=True, tailscale_login_server="https://vpn.example.com")
 
-    def test_nginx_control_upgrade_and_no_auth_id_logs(self):
+    def test_nginx_control_upgrade_and_no_general_logs(self):
         result = server.render_nginx("vpn.example.com")
         for content in ("proxy_http_version 1.1", "proxy_set_header Upgrade $http_upgrade",
                         "default upgrade", "proxy_set_header X-Forwarded-For $remote_addr",

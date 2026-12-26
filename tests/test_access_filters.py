@@ -169,6 +169,21 @@ class TestAccessSourceConfig(unittest.TestCase):
         self.assertEqual(config.effective_ssh_sources(),
                          ["192.168.1.0/24", "203.0.113.10", "2001:db8::5"])
 
+    def test_joined_machine_admits_its_tailnet_in_every_source_limit(self) -> None:
+        lan, tailnet = ["192.0.2.0/24"], ["100.64.0.0/10", "fd7a:115c:a1e0::/48"]
+        for field, effective in (
+            ("access_sources", "effective_access_sources"), ("ssh_access_sources", "effective_ssh_sources"),
+            ("rdp_allowed_sources", "effective_rdp_sources"), ("web_interface_sources", "effective_web_interface_sources"),
+            ("gogs_sources", "effective_gogs_sources"), ("samba_sources", "effective_samba_sources"),
+        ):
+            for joined in (True, False, None):
+                with self.subTest(field=field, joined=joined):
+                    config = SetupConfig("192.0.2.5", "agent", "agent_vm_lite", tailscale=joined, **{field: lan})
+                    self.assertEqual(lan + tailnet if joined else lan, getattr(config, effective)())
+                    self.assertEqual(lan, getattr(config, field))
+        # Without a limit there is nothing to extend.
+        self.assertEqual([], SetupConfig("192.0.2.5", "agent", "agent_vm_lite", tailscale=True).effective_access_sources())
+
     def test_lan_access_covers_common_private_ipv4_blocks(self) -> None:
         for host, expected in (
             ("10.20.30.40", "10.20.30.0/24"),

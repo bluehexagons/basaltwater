@@ -25,14 +25,15 @@ def add_headscale_management_parser(subparsers) -> argparse.ArgumentParser:
         ("dns-inspect", "Show DNS publication and retained transaction state"),
         ("dns-reconcile", "Complete an exactly reviewed uncertain DNS attempt"),
         ("access", "Show or choose which enrolled systems can start connections"),
-        *ACTIONS.items(),
+        ("check", "Check the public names, certificates and relay from this controller"),
+        *{**ACTIONS, "approve": "Approve a waiting personal device by the code on its sign-in page"}.items(),
     ):
         command = commands.add_parser(action, help=help_text, description=help_text)
         command.add_argument("reference", help="Saved server name or stable ID")
         command.add_argument("--workspace")
         command.add_argument("--dry-run", action="store_true", help="Validate local inputs without connecting or changing state")
         if action in ACTIONS:
-            add_action_arguments(command, action)
+            add_action_arguments(command, action, managed=True)
         if action == "access":
             command.add_argument("--mode", choices=("personal", "shared"),
                                  help="personal: only personal devices start connections; "
@@ -56,6 +57,58 @@ def add_headscale_management_parser(subparsers) -> argparse.ArgumentParser:
             command.add_argument("--expected-key-id", action="append", default=[])
             command.add_argument("--expected-node-id", action="append", default=[])
     return parser
+
+
+def _approve(args: argparse.Namespace) -> int:
+    """Match a device by the code its owner reads out; never guess one."""
+    from lib.headscale import management
+    from lib.headscale.pending import CODE_LENGTH
+
+    management.resolve_management(args.reference, workspace=args.workspace)
+    code = args.code
+    if code is None:
+        if not sys.stdin.isatty():
+            print("Supply --code, --auth-id-stdin or --auth-id-file", file=sys.stderr)
+            return 1
+        code = input(f"Last {CODE_LENGTH} characters of the Auth ID on the device: ")
+    try:
+        result = management.approve_device(args.reference, code, args.user, workspace=args.workspace, dry_run=args.dry_run)
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    reason = result.get("reason")
+    if reason is None:
+        print(json.dumps(result))
+        return 0
+    print({
+        "user": "Choose the device owner with --user: " + (", ".join(result.get("users", [])) or "create one with users-create"),
+        "missing": "No device waiting with that code. Codes expire after 15 minutes; reload the sign-in page on the device, "
+                   "then use the new code or paste the whole command",
+        "ambiguous": "Several waiting devices match. Enter more characters",
+        "refused": "Headscale did not confirm the approval. Check nodes-list; if the device is missing, start its sign-in again",
+    }[reason], file=sys.stderr)
+    return 1
+
+
+def _check(args: argparse.Namespace) -> int:
+    from lib.headscale import management
+    from lib.headscale.reachability import check_reachability
+    from lib.headscale.registry import resolve_server
+
+    server = resolve_server(args.reference, args.workspace)
+    binding = management.resolve_management(args.reference, workspace=args.workspace)
+    if args.dry_run:
+        print(json.dumps({"dry_run": True, "endpoint": binding.endpoint}))
+        return 0
+    results = check_reachability(server.url, server.onboarding_url, binding.ssh.host)
+    for result in results:
+        print(f"{'✓' if result.ok else '⚠'} {result.message}")
+    nodes = management.administer(args.reference, "nodes_list", {}, workspace=args.workspace)["nodes"]
+    print(f"✓ Control server managed over SSH; {sum(node['online'] for node in nodes)} of {len(nodes)} enrolled systems online")
+    if all(result.ok for result in results):
+        print("Test from outside too: turn off Wi-Fi on a phone and open a machine's address")
+        return 0
+    return 1
 
 
 def run_headscale_management_command(args: argparse.Namespace) -> int:
@@ -84,7 +137,13 @@ def run_headscale_management_command(args: argparse.Namespace) -> int:
             except DNSPublicationExists:
                 print("DNS publication refused: an existing publication will not be reactivated; use dns-inspect and explicit headscale-dns inspect/reconcile", file=sys.stderr)
                 return 1
+        elif action == "check":
+            return _check(args)
+        elif action == "approve" and not (args.auth_id_stdin or args.auth_id_file):
+            return _approve(args)
         elif action in ACTIONS:
+            if action == "approve" and args.user is None:
+                raise ValueError("Name the person who owns this device")
             # Check the saved authority before asking for a private Auth ID.
             management.resolve_management(args.reference, **keywords)
             result = management.administer(args.reference, *action_request(action, args),

@@ -56,10 +56,15 @@ def install_certbot(config: SetupConfig | None = None) -> None:
     print("  ✓ Certbot tools installed")
 
 
-def obtain_letsencrypt_certificate(domains: StrList, email: Optional[str] = None, cert_name: Optional[str] = None) -> bool:
+def obtain_letsencrypt_certificate(domains: StrList, email: Optional[str] = None, cert_name: Optional[str] = None,
+                                   *, dns_credentials: Optional[str] = None, replace: bool = False) -> bool:
     """
     Obtain a Let's Encrypt certificate for multiple domains using SANs.
     Let's Encrypt allows up to 100 Subject Alternative Names per certificate.
+
+    ``dns_credentials`` proves the names through Cloudflare DNS instead of an
+    HTTP request to this host. Certbot renews with the same method, so
+    ``replace`` requests a new certificate to change it.
     """
     if not domains:
         return False
@@ -73,10 +78,11 @@ def obtain_letsencrypt_certificate(domains: StrList, email: Optional[str] = None
 
     alias = LETSENCRYPT_LIVE / cert_name
     if not alias.is_symlink():
-        return _obtain_certbot_certificate(domains, email, cert_name)
+        return _obtain_certbot_certificate(domains, email, cert_name, dns_credentials, replace)
 
     cert_path, key_path = str(alias / "fullchain.pem"), str(alias / "privkey.pem")
-    if os.path.exists(cert_path) and os.path.exists(key_path) and _certificate_is_trusted(cert_path, key_path, domains):
+    if (not replace and os.path.exists(cert_path) and os.path.exists(key_path)
+            and _certificate_is_trusted(cert_path, key_path, domains)):
         print(f"  Certificate '{cert_name}' already exists and is valid, skipping...")
         return True
 
@@ -86,30 +92,37 @@ def obtain_letsencrypt_certificate(domains: StrList, email: Optional[str] = None
     lineage = LETSENCRYPT_LIVE / lineage_name
     if lineage.is_symlink():
         raise RuntimeError(f"Unexpected symlink for Let's Encrypt lineage {lineage_name}")
-    if not _obtain_certbot_certificate(domains, email, lineage_name):
+    if not _obtain_certbot_certificate(domains, email, lineage_name, dns_credentials, replace):
         return False
     _publish_certificate_alias(alias, lineage)
     return True
 
 
-def _obtain_certbot_certificate(domains: StrList, email: Optional[str], cert_name: str) -> bool:
+def _obtain_certbot_certificate(domains: StrList, email: Optional[str], cert_name: str,
+                                dns_credentials: Optional[str] = None, replace: bool = False) -> bool:
     directory = LETSENCRYPT_LIVE / cert_name
     cert_path, key_path = str(directory / "fullchain.pem"), str(directory / "privkey.pem")
     complete_existing_certificate = os.path.exists(cert_path) and os.path.exists(key_path)
-    if complete_existing_certificate and _certificate_is_trusted(cert_path, key_path, domains):
+    if not replace and complete_existing_certificate and _certificate_is_trusted(cert_path, key_path, domains):
         print(f"  Certificate '{cert_name}' already exists and is valid, skipping...")
         return True
-    if os.path.exists(cert_path) or os.path.exists(key_path):
+    if not replace and (os.path.exists(cert_path) or os.path.exists(key_path)):
         print(f"  ⚠ Certificate '{cert_name}' is incomplete or invalid; requesting replacement")
     
     print(f"  Obtaining Let's Encrypt certificate for {len(domains)} domain(s): {', '.join(domains)}")
     
-    run("mkdir -p /var/www/letsencrypt/.well-known/acme-challenge")
-    
+    if dns_credentials:
+        # Debian's python3-cloudflare always prints upstream's pip upgrade banner.
+        print("  Ignore any Cloudflare library upgrade banner below; Debian maintains that package")
+        challenge = ["--dns-cloudflare", f"--dns-cloudflare-credentials {shlex.quote(dns_credentials)}",
+                     "--dns-cloudflare-propagation-seconds 20"]
+    else:
+        run("mkdir -p /var/www/letsencrypt/.well-known/acme-challenge")
+        challenge = ["--webroot", "-w /var/www/letsencrypt"]
+
     cmd_parts = [
         "certbot certonly",
-        "--webroot",
-        "-w /var/www/letsencrypt",
+        *challenge,
         "--non-interactive",
         "--agree-tos",
     ]

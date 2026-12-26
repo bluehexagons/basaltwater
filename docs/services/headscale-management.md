@@ -6,10 +6,9 @@ that stable server ID and HTTPS endpoint. Renames preserve the binding; endpoint
 changes, replacement records and changed SSH identities require explicit review.
 External references need the same explicit authority as managed references.
 
-Routine managed networks use setup: `--headscale --headscale-name NAME` saves
-and binds a successfully installed server, and client setup with
-`--tailscale NAME --tailscale-tag tag:service` handles preparation and private
-enrollment. The [three-VM walkthrough](headscale-vms.md) is the usual entrypoint.
+Routine managed networks use setup: `--headscale-zone DOMAIN` (or `--headscale
+--headscale-name NAME`) saves and binds a successfully installed server, and
+client setup with `--tailscale NAME` handles preparation and private enrollment. The [three-VM walkthrough](headscale-vms.md) is the usual entrypoint.
 The explicit bind/enroll commands below remain available for separately managed
 servers and recovery.
 
@@ -33,16 +32,22 @@ Run these on the controller against a saved network:
 ```bash
 basaltw headscale-manage users-create office --name alice
 basaltw headscale-manage users-list office
-basaltw headscale-manage approve office --user alice
+basaltw headscale-manage approve office
 basaltw headscale-manage nodes-list office
 basaltw headscale-manage expire office --id 7
 basaltw headscale-manage revoke office --id 7
 basaltw headscale-manage users-delete office --id 2
 ```
 
-`approve` admits a personal device. It asks for the Auth ID shown on that device
-at a hidden prompt; `--auth-id-stdin` and `--auth-id-file` accept it privately.
-Check the person and device through a trusted channel first.
+`approve` admits a personal device. Type the last six characters of the Auth ID on
+its sign-in page, or paste the whole command. Read them from the device itself:
+anyone can open a sign-in page on a public server, so `approve` never offers the
+waiting devices to choose from. Codes expire after 15 minutes. Add `--user` when
+more than one person exists, `--code` to skip the prompt, or `--auth-id-stdin` or
+`--auth-id-file` to supply the full ID privately.
+
+`basaltw headscale-manage check office` tests the public names, certificates and
+relay from the controller, and names the router or DNS step that a failure needs.
 
 Show or choose who can start connections:
 
@@ -62,8 +67,8 @@ never replaced.
 
 This policy is the access boundary on Linux. Tailscale accepts enrolled devices
 ahead of UFW, so source options such as `--access-source` cannot narrow it. Setup
-requires any restricted source list on an enrolled machine to include
-`100.64.0.0/10` and `fd7a:115c:a1e0::/48`.
+therefore adds `100.64.0.0/10` and `fd7a:115c:a1e0::/48` to every restricted
+source list on a joined machine.
 
 ## SSH authority and machine enrollment
 
@@ -147,7 +152,12 @@ not authorize replaying a retained delivery or clearing its journal.
 attempt. `--dry-run` validates references and private schemas without acquiring
 locks, reading credentials, connecting, issuing keys or creating state. Local
 inspection also creates no state. Private controller files are
-`headscale-management.json` and `headscale-enrollment.json` in the workspace.
+`headscale-management.json`, `headscale-enrollment.json` and
+`headscale-machines.json` in the workspace. The last records the SSH address each
+machine was enrolled from. When a rebuilt machine enrolls with the same address and
+hostname, setup removes the earlier device first, so the new one keeps the plain
+MagicDNS name. A machine that changes either one keeps both devices; `revoke` the
+old one.
 Keep them and SSH inventories outside Git. Independent root SSH recovery remains
 available through the [native administration adapter](headscale-administration.md).
 

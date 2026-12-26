@@ -61,6 +61,9 @@ def extend_headscale_steps(config: SetupConfig, steps: list[tuple[str, StepFunc]
     from common.unbound_steps import configure_unbound
     from lib.headscale.config import validate_headscale_settings, validate_ingress
     from security.steps import configure_firewall, configure_firewall_web
+    from web.headscale_public_dns_steps import (
+        align_certificate_renewal, configure_public_dns, preflight_public_dns,
+    )
     from web.headscale_steps import configure_headscale
     from web.headscale_onboarding_steps import configure_headscale_onboarding, preflight_onboarding
     from web.ssl_steps import install_certbot
@@ -80,6 +83,9 @@ def extend_headscale_steps(config: SetupConfig, steps: list[tuple[str, StepFunc]
             steps.append(("Installing nginx for Headscale", install_nginx))
         if install_certbot not in functions:
             steps.append(("Installing certificate tools for Headscale", install_certbot))
+    if config.headscale_dns is not None:
+        steps.insert(1, ("Checking public DNS access", preflight_public_dns))
+        steps.append(("Reconciling public Headscale DNS", configure_public_dns))
     if config.headscale is not None:
         steps.append(("Reconciling native Headscale hosting", configure_headscale))
     if config.headscale:
@@ -94,3 +100,5 @@ def extend_headscale_steps(config: SetupConfig, steps: list[tuple[str, StepFunc]
         steps.append(("Reconciling managed Unbound", configure_unbound))
     if onboarding:
         steps.append(("Publishing static Headscale onboarding", configure_headscale_onboarding))
+    if config.headscale_dns is not None:
+        steps.append(("Checking certificate renewal", align_certificate_renewal))

@@ -71,6 +71,21 @@ class TestLetsEncryptCertificateFiles(unittest.TestCase):
         mock_run.assert_called_once_with(["openssl", "verify", "-purpose", "sslserver", "-untrusted",
                                           certificate, certificate], check=False, capture_output=True)
 
+    @patch("web.ssl_steps.certificate_is_usable", return_value=True)
+    @patch("web.ssl_steps.os.path.exists", return_value=True)
+    @patch("web.ssl_steps.run", return_value=SimpleNamespace(returncode=0))
+    def test_dns_validation_needs_no_web_root_and_can_replace_a_valid_certificate(self, command, _exists, _usable):
+        for replace in (False, True):
+            command.reset_mock()
+            self.assertTrue(obtain_letsencrypt_certificate(
+                ["example.com"], dns_credentials="/private/dns credentials.ini", replace=replace))
+            issued = [shlex.split(call.args[0]) for call in command.call_args_list if isinstance(call.args[0], str)]
+            self.assertEqual(int(replace), len(issued))
+        self.assertIn("--dns-cloudflare", issued[0])
+        self.assertIn("/private/dns credentials.ini", issued[0])
+        self.assertIn("--force-renewal", issued[0])
+        self.assertNotIn("--webroot", issued[0])
+
     @patch("web.ssl_steps.run")
     @patch("web.ssl_steps.os.path.exists", side_effect=[True, False, True])
     def test_incomplete_existing_certificate_attempts_replacement(self, _mock_exists, mock_run):

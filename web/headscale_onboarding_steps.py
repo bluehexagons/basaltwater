@@ -19,6 +19,7 @@ from lib.machine_state import can_manage_system_services
 from lib.operation_state import OperationStateStore
 from lib.remote_utils import get_os_id, is_dry_run, run
 from lib.validation import validate_filesystem_path, validate_network_ip_or_cidr
+from web.headscale_public_dns_steps import certificate_credentials
 from web.ssl_steps import CERTBOT_NGINX_DEPLOY_HOOK, obtain_letsencrypt_certificate, setup_certificate_renewal
 
 ROOT = Path("/var/www/basaltwater-headscale-onboarding")
@@ -208,7 +209,8 @@ def configure_headscale_onboarding(config: SetupConfig) -> None:
                 _sync_enabled()
             lock.transition(record.operation_id, "http-validation")
             _activate(active)
-            if not obtain_letsencrypt_certificate([domain], config.ssl_email):
+            if not obtain_letsencrypt_certificate([domain], config.ssl_email,
+                                                  dns_credentials=certificate_credentials(config)):
                 raise RuntimeError("Onboarding requires a valid trusted certificate")
             write_bytes_atomic(str(SITE), _vhost(domain, tls=True, sources=sources).encode(), mode=0o644)
             lock.transition(record.operation_id, "tls-validation")

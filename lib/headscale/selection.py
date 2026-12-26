@@ -32,6 +32,29 @@ def resolve_cli_selection(args: argparse.Namespace, cached: SetupConfig | None =
     args.tailscale_server = selected.name
     args.tailscale_server_id = selected.id
     args.tailscale_login_server = selected.url
+    if getattr(args, "tailscale_tags", None) is None and _first_managed_join(selected, args, cached):
+        profile = cached.system_type if cached else args.system_type
+        args.tailscale_tags = [default_service_tag(profile, unbound=bool(getattr(args, "unbound", None)))]
+        print(f"Enrolling in {selected.name} as {args.tailscale_tags[0]}; use --tailscale-tag to choose another tag")
+
+
+def default_service_tag(profile: str, *, unbound: bool = False) -> str:
+    if unbound:
+        return "tag:dns"
+    return "tag:agent" if profile.startswith("agent_") else "tag:service"
+
+
+def _first_managed_join(selected: HeadscaleServer, args: argparse.Namespace, cached: SetupConfig | None) -> bool:
+    """Whether naming this network can also authorize the enrollment.
+
+    A saved root management connection is that authority. A machine that already
+    selected a network keeps its own enrollment choice, including none.
+    """
+    from lib.headscale.management import has_management
+
+    if cached is not None and (cached.tailscale_tags is not None or cached.tailscale_login_server is not None):
+        return False
+    return has_management(selected, workspace=getattr(args, "workspace", None))
 
 
 def validate_final_selection(config: SetupConfig, *, workspace: str | None = None) -> None:

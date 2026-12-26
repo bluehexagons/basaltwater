@@ -50,6 +50,7 @@ class ControllerTests(unittest.TestCase):
         self.addCleanup(patch.stopall)
         self.calls = []
         self.failure = None
+        self.hostname = "worker"
         management.bind_management("office", self.ssh, workspace=self.workspace)
         self.calls.clear()
 
@@ -60,7 +61,7 @@ class ControllerTests(unittest.TestCase):
             raise TransportError("Unconfirmed")
         if service == "client":
             if action == "inspect":
-                return {"phase": "prepared", "identity": None}
+                return {"phase": "prepared", "identity": None, "hostname": self.hostname}
             self.assertEqual(request["key"], SECRET)
             return {"identity": dict(IDENTITY)}
         if action == "identity":
@@ -103,6 +104,44 @@ class ControllerTests(unittest.TestCase):
             self.assertEqual(path.stat().st_mode & 0o777, 0o600)
         self.assertNotIn(SECRET, json.dumps(result))
 
+    def test_rebuilt_machine_removes_only_its_own_earlier_device(self):
+        management.enroll_machine("office", self.target, TAGS, workspace=self.workspace)
+        elsewhere = replace(self.target, host="other.example.com")
+        left, deleted = {}, []
+
+        def exchange(ssh, service, request):
+            if request["action"] == "inspect" and service == "management":
+                return {"keys": [], "nodes": [{**NODE, **left}]}
+            if request["action"] == "admin":
+                deleted.append(request["parameters"])
+                return {"id": "7", "state": "deleted"}
+            return self.exchange(ssh, service, request)
+
+        self.transport.side_effect = exchange
+        for target, hostname, node, removed in (
+            (elsewhere, "worker", {}, False),
+            (self.target, "another", {}, False),
+            (self.target, "worker", {"hostname": "phone"}, False),
+            (self.target, "worker", {"tags": [], "user_id": "1"}, False),
+            (self.target, "Worker.example.com", {"online": True}, True),
+            (self.target, "worker", {"online": False}, True),
+        ):
+            with self.subTest(host=target.host, hostname=hostname, node=node):
+                self.hostname, left, _ = hostname, node, deleted.clear()
+                records = Path(self.workspace, "headscale-machines.json")
+                before = records.read_bytes()
+                management.enroll_machine("office", target, TAGS, workspace=self.workspace)
+                self.assertEqual([{"action": "node_delete", "parameters": {"id": "7"}}] if removed else [], deleted)
+                records.write_bytes(before)
+
+    def test_already_enrolled_machine_is_recorded_for_later_address_reuse(self):
+        self.transport.side_effect = lambda ssh, service, request: (
+            {"phase": "enrolled", "identity": dict(IDENTITY)} if service == "client"
+            else self.exchange(ssh, service, request))
+        self.assertTrue(management.enroll_machine("office", self.target, TAGS, workspace=self.workspace)["already_enrolled"])
+        self.assertEqual({"7": {"host": self.target.host, "hostname": "worker"}},
+                         management._machines(self.workspace)[self.record.id])
+
     def test_each_lost_ack_retains_guard_and_never_reissues(self):
         for failure, phase in [(("management", "issue"), "issuing"), (("management", "take"), "delivering"),
                                (("client", "enroll"), "delivering"), (("management", "complete"), "verifying")]:
@@ -137,7 +176,7 @@ class ControllerTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "identity differs"):
                 management.enroll_machine("office", self.target, TAGS, workspace=self.workspace)
             self.assertIsNone(management.inspect_enrollment(workspace=self.workspace))
-        self.transport.side_effect = [{"endpoint": URL, "version": "0.29.7"}, {"phase": "joining", "identity": None}]
+        self.transport.side_effect = [{"endpoint": URL, "version": "0.29.7"}, {"phase": "joining", "identity": None, "hostname": "worker"}]
         with self.assertRaisesRegex(ValueError, "not prepared"):
             management.enroll_machine("office", self.target, TAGS, workspace=self.workspace)
 

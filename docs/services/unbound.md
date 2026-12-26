@@ -1,7 +1,7 @@
 # Managed Unbound
 
 Unbound runs on a separate enrolled Debian node. Select
-`--tailscale NAME --tailscale-tag tag:dns --unbound` in its setup command.
+`--tailscale NAME --unbound` in its setup command.
 Basaltwater prepares the native client using bootstrap DNS, completes private
 enrollment, then installs Unbound in the same operation. Headscale hosting and
 Unbound cannot share a host in that network. This installation does not advertise

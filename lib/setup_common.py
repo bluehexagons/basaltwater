@@ -134,6 +134,7 @@ for path in sys.argv[2:]:
 AGENT_PAYLOAD_DIRNAME = "agent_payload"
 DEVICE_PAIRING_PAYLOAD_DIRNAME = "device_pairing_payload"
 WEB_PANEL_PAYLOAD_DIRNAME = "web_panel_payload"
+HEADSCALE_DNS_PAYLOAD_DIRNAME = "headscale_dns_payload"
 MAX_AGENT_CREDENTIAL_BYTES = 4 * 1024 * 1024
 MAX_DEVICE_PAIRING_AUTH_BYTES = 64 * 1024
 _GIT_IDENTITY_PAYLOAD_PATH = os.path.join("config", "git", "identity.json")
@@ -593,6 +594,7 @@ def _activate_local_runtime(build_dir: str, *, adopt_source: bool = False) -> No
         AGENT_PAYLOAD_DIRNAME,
         DEVICE_PAIRING_PAYLOAD_DIRNAME,
         WEB_PANEL_PAYLOAD_DIRNAME,
+        HEADSCALE_DNS_PAYLOAD_DIRNAME,
         RUNNER_PAYLOAD_NAME,
         REMOTE_ARGS_FILENAME,
     )
@@ -893,6 +895,19 @@ def prepare_device_pairing_payload(config: SetupConfig, payload_dir: str) -> Non
     destination = os.path.join(payload_dir, "htpasswd")
     _copy_existing_path_value(payload, destination)
     print("  Staged device-pairing Basic Auth credentials")
+
+
+def read_headscale_dns_token(path: str) -> str:
+    """Read one Cloudflare API token from a private controller file."""
+    from lib.headscale.public_dns import validate_token
+
+    source = _credential_source_path(path, "Headscale DNS token file")
+    if os.stat(source).st_mode & 0o077:
+        raise ValueError(f"Headscale DNS token file must be private to its owner: chmod 600 {path}")
+    if os.path.getsize(source) > 1024:
+        raise ValueError("The DNS token file must contain only one Cloudflare API token")
+    with open(source, encoding="utf-8") as file_obj:
+        return validate_token(file_obj.read().strip())
 
 
 def prepare_web_panel_payload(config: SetupConfig, payload_dir: str) -> None:
@@ -1796,6 +1811,16 @@ def _run_remote_setup_locked(config: SetupConfig, *, expected_releases: object =
             )
             prepare_web_panel_payload(config, web_panel_payload_dir)
             config.web_panel_payload = True
+
+        if config.headscale_dns_token_file is not None:
+            if config.dry_run:
+                print("  [DRY RUN] Would stage the Headscale DNS token")
+            else:
+                _copy_existing_path_value(
+                    read_headscale_dns_token(config.headscale_dns_token_file).encode(),
+                    os.path.join(build_dir, HEADSCALE_DNS_PAYLOAD_DIRNAME, "token"),
+                )
+                print("  Staged Headscale DNS token")
 
         try:
             config.ci_registration_payload = prepare_registration_payload(

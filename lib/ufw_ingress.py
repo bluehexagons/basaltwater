@@ -21,14 +21,6 @@ _TAILSCALE_INTERFACE = "tailscale0"
 TAILNET_SOURCES = ("100.64.0.0/10", "fd7a:115c:a1e0::/48")
 
 
-def omits_tailnet(sources: Sequence[str]) -> bool:
-    """Whether a restricted source list leaves out part of the tailnet ranges."""
-    outside: list[Network] = [ip_network(source) for source in TAILNET_SOURCES]
-    for source in sources:
-        outside = _minus(outside, ip_network(source, strict=False))
-    return bool(sources and outside)
-
-
 def _minus(networks: Sequence[Network], excluded: Network) -> list[Network]:
     result = []
     for network in networks:

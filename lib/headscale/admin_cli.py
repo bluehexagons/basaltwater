@@ -21,14 +21,17 @@ ACTIONS = {
 }
 
 
-def add_action_arguments(command: argparse.ArgumentParser, action: str) -> None:
+def add_action_arguments(command: argparse.ArgumentParser, action: str, *, managed: bool = False) -> None:
     if action == "users-create":
         command.add_argument("--name", required=True)
     if action in {"users-delete", "expire", "revoke"}:
         command.add_argument("--id", required=True, help="Exact reviewed native numeric ID")
     if action == "approve":
-        command.add_argument("--user", required=True, help="Exact verified person's user name")
+        command.add_argument("--user", required=not managed,
+                             help="Exact verified person's user name" + ("; optional when only one exists" if managed else ""))
         inputs = command.add_mutually_exclusive_group()
+        if managed:
+            inputs.add_argument("--code", help="Last 6 or more characters of the Auth ID on the device; prompts when omitted")
         inputs.add_argument("--auth-id-stdin", action="store_true")
         inputs.add_argument("--auth-id-file", help="Private owned Auth-ID file; never the ID itself")
 

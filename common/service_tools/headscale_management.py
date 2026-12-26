@@ -122,6 +122,10 @@ def execute_request(payload: bytes) -> dict:
         elif action == "admin" and set(parameters) == {"action", "parameters"}:
             result = admin.execute_admin_action(parameters["action"], parameters["parameters"],
                                                 expected_endpoint=adapter.endpoint)
+        elif action == "approve" and set(parameters) == {"code", "user"}:
+            from lib.headscale.pending import approve_pending
+
+            result = approve_pending(adapter, parameters["code"], parameters["user"])
         elif action == "access" and set(parameters) == {"mode"}:
             from lib.headscale.access import inspect_access, set_access
 

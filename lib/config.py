@@ -14,6 +14,7 @@ from typing import Optional, cast
 from lib.plugin_registry import get_system_type_definition, get_system_type_names
 from lib.software_options import SOFTWARE_OPTIONS, selected_software
 from lib.types import StrList, NestedStrList, JSONDict, MaybeStr
+from lib.ufw_ingress import TAILNET_SOURCES
 
 
 SYSTEM_TYPES = get_system_type_names()
@@ -430,6 +431,10 @@ class SetupConfig:
     network_dns: Optional[StrList] = None
     network_interface: MaybeStr = None
     headscale: bool | None = None
+    headscale_dns: bool | None = None  # Cloudflare address records for the public names
+    headscale_dns_token_file: MaybeStr = None  # One-time controller path
+    headscale_user: MaybeStr = None  # One-time person to create after hosting setup
+    headscale_access: MaybeStr = None  # One-time access preset
     headscale_name: MaybeStr = None
     headscale_registration_id: MaybeStr = None
     headscale_registration_binding: dict | None = None
@@ -1282,7 +1287,19 @@ class SetupConfig:
         """Return generic sources, including inferred target-adjacent LANs."""
 
         lan_sources = self.inferred_lan_access_sources() if self.lan_access else None
-        return _merge_network_sources(lan_sources, self.access_sources)
+        return self._limited_sources(lan_sources, self.access_sources)
+
+    def _limited_sources(self, *sources: StrList | None) -> StrList:
+        """Merge source limits; a joined machine always admits its tailnet.
+
+        Tailscale accepts enrolled devices ahead of UFW, so a list without the
+        tailnet would describe a limit that does not hold. The Headscale access
+        policy decides which devices can connect.
+        """
+        merged = _merge_network_sources(*sources)
+        if merged and self.tailscale:
+            return _merge_network_sources(merged, list(TAILNET_SOURCES))
+        return merged
 
     def inferred_lan_access_sources(self) -> StrList:
         """Infer trusted LANs from explicit target addressing and resolution."""
@@ -1299,14 +1316,14 @@ class SetupConfig:
 
     def effective_ssh_sources(self) -> StrList:
         """Return generic and SSH-only trusted ingress sources."""
-        return _merge_network_sources(
+        return self._limited_sources(
             self.effective_access_sources(), self.ssh_access_sources,
         )
 
     def effective_rdp_sources(self) -> StrList:
         """Return generic sources plus RDP-specific additions."""
 
-        return _merge_network_sources(
+        return self._limited_sources(
             self.effective_access_sources(),
             self.rdp_allowed_sources,
         )
@@ -1314,7 +1331,7 @@ class SetupConfig:
     def effective_web_interface_sources(self) -> StrList:
         """Return generic sources plus web-interface-specific additions."""
 
-        return _merge_network_sources(
+        return self._limited_sources(
             self.effective_access_sources(),
             self.web_interface_sources,
         )
@@ -1322,7 +1339,7 @@ class SetupConfig:
     def effective_gogs_sources(self) -> StrList:
         """Return generic sources plus direct-Gogs-specific additions."""
 
-        return _merge_network_sources(
+        return self._limited_sources(
             self.effective_access_sources(),
             self.gogs_sources,
         )
@@ -1330,7 +1347,7 @@ class SetupConfig:
     def effective_samba_sources(self) -> StrList:
         """Return generic sources plus Samba-specific additions."""
 
-        return _merge_network_sources(
+        return self._limited_sources(
             self.effective_access_sources(),
             self.samba_sources,
         )
@@ -1376,6 +1393,9 @@ class SetupConfig:
             'webhook_github_token',
             'ci_registration_token',
             'git_identity_payload',
+            'headscale_dns_token_file',
+            'headscale_user',
+            'headscale_access',
             'device_pairing_auth_file',
             'device_pairing_auth_username',
             'device_pairing_auth_password',

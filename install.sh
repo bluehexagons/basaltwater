@@ -1198,7 +1198,7 @@ if sys.argv[2] == '1':
 tree = subprocess.check_output(['git', '--no-replace-objects', '-C', str(source), 'ls-tree', '-rz', sys.argv[3]], env=environment)
 reserved = {
     b'state', b'deployments', b'worktrees', b'cachyos-t3', b'agent_payload',
-    b'github_runner_payload', b'device_pairing_payload', b'web_panel_payload',
+    b'github_runner_payload', b'device_pairing_payload', b'web_panel_payload', b'headscale_dns_payload',
     b'.remote_setup_args.json', b'.basaltwater-installation.json', b'.basaltwater-refresh.json',
 }
 for entry in filter(None, tree.split(b'\0')):
@@ -1286,7 +1286,7 @@ printf 'basaltwater-v1\n' > "$STAGED_DIR/.basaltwater/managed-install"
 if [ "$SYSTEM_INSTALL" -eq 1 ]; then
     printf 'basaltwater-system-v1\n' > "$STAGED_DIR/.basaltwater/system-install"
     chmod 644 "$STAGED_DIR/.basaltwater/channel.json"
-    printf '\n/deployments/\n/worktrees/\n/agent_payload\n/device_pairing_payload\n/web_panel_payload\n/github_runner_payload\n/.remote_setup_args.json\n' >> "$STAGED_DIR/.git/info/exclude"
+    printf '\n/deployments/\n/worktrees/\n/agent_payload\n/device_pairing_payload\n/web_panel_payload\n/github_runner_payload\n/headscale_dns_payload\n/.remote_setup_args.json\n' >> "$STAGED_DIR/.git/info/exclude"
     [ "$(validate_install_directory "$STAGED_DIR")" = managed ] || fail "staged source ownership is unsafe"
 fi
 

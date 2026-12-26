@@ -33,7 +33,12 @@ HOST_FIELDS = (
 )
 CLIENT_FIELDS = ("tailscale", "tailscale_server", "tailscale_server_id", "tailscale_login_server")
 CONTROLLER_FIELDS = ("headscale_name", "headscale_registration_id", "headscale_registration_binding", "tailscale_tags")
-FIELDS = ("headscale", "unbound", *HOST_FIELDS, *CLIENT_FIELDS, *CONTROLLER_FIELDS)
+TOGGLES = ("headscale", "headscale_dns", "unbound")
+FIELDS = (*TOGGLES, *HOST_FIELDS, *CLIENT_FIELDS, *CONTROLLER_FIELDS)
+# Used once by the controller; never saved, so a rerun cannot undo later changes.
+ONE_TIME_FIELDS = ("headscale_dns_token_file", "headscale_user", "headscale_access")
+# Names that --headscale-zone fills in below one DNS zone.
+ZONE_NAMES = {"headscale_domain": "vpn", "headscale_onboarding_domain": "join", "headscale_base_domain": "mesh"}
 # Local listeners reserved for the later service installer (TCP); STUN is UDP.
 HEADSCALE_TCP_PORTS = frozenset({8080, 9090, 50443})
 
@@ -89,13 +94,22 @@ def add_headscale_arguments(parser: argparse.ArgumentParser, *, for_remote: bool
     for name, help_text in (
         ("headscale", "Manage Headscale hosting; disable preserves server data"),
         ("unbound", "Manage Unbound on an enrolled Debian DNS node; does not publish DNS"),
+        ("headscale_dns", "Keep the public control and join addresses current in Cloudflare; disable removes the stored token"),
     ):
-        parser.add_argument(f"--{name}", action=argparse.BooleanOptionalAction, default=None, help=help_text)
+        parser.add_argument("--" + name.replace("_", "-"), action=argparse.BooleanOptionalAction, default=None, help=help_text)
     selection = parser.add_mutually_exclusive_group()
     if not for_remote:
         selection.add_argument("--tailscale", dest="tailscale_server", metavar="NAME", help="Join the saved Headscale server selected by name")
         parser.add_argument("--headscale-name", help="Register this managed control server by name")
-        parser.add_argument("--tailscale-tag", dest="tailscale_tags", action="append", help="Authorize automatic enrollment with this service tag; repeatable")
+        parser.add_argument("--headscale-zone", type=_domain, metavar="DOMAIN",
+                            help="Host Headscale at vpn.DOMAIN and join.DOMAIN with devices below mesh.DOMAIN; registers it as mesh. Explicit options override each name")
+        parser.add_argument("--headscale-dns-token-file", metavar="PATH",
+                            help="Private file with a Cloudflare API token that can edit DNS in this zone; enables --headscale-dns")
+        parser.add_argument("--headscale-user", metavar="NAME", help="Create this person after hosting setup unless present; not saved")
+        parser.add_argument("--headscale-access", choices=("personal", "shared"),
+                            help="Choose the access preset after hosting setup; custom policies are kept; not saved")
+        parser.add_argument("--tailscale-tag", dest="tailscale_tags", action="append",
+                            help="Enroll with this service tag; repeatable (default for a managed network: tag:agent on agent profiles, tag:dns with --unbound, otherwise tag:service)")
     selection.add_argument("--tailscale-login-server", metavar="HTTPS_URL", type=validate_headscale_url, help="Join this explicit HTTPS control endpoint")
     selection.add_argument("--no-tailscale", dest="tailscale", action="store_false", default=None, help="Disable managed client setup; preserve device identity (does not leave)")
     for name in HOST_FIELDS:
@@ -111,7 +125,19 @@ def add_headscale_arguments(parser: argparse.ArgumentParser, *, for_remote: bool
 def headscale_from_args(args: argparse.Namespace) -> dict[str, Any]:
     # Read declared namespace values only; omitted fields must remain inert
     # for callers supplying partial argument objects as well as argparse.
-    values = {name: vars(args).get(name) for name in FIELDS}
+    values = {name: vars(args).get(name) for name in (*FIELDS, *ONE_TIME_FIELDS)}
+    zone = vars(args).get("headscale_zone")
+    if zone is not None:
+        if values["headscale"] is False:
+            raise ValueError("Cannot name a Headscale zone and disable hosting together")
+        values["headscale"] = True
+        values["headscale_name"] = values["headscale_name"] or "mesh"
+        for name, label in ZONE_NAMES.items():
+            values[name] = values[name] or f"{label}.{zone}"
+    if values["headscale_dns_token_file"] is not None:
+        if values["headscale_dns"] is False:
+            raise ValueError("Cannot supply a DNS token and disable managed DNS together")
+        values["headscale_dns"] = True
     if values["tailscale_server"] is not None or values["tailscale_login_server"] is not None:
         if values["tailscale"] is False:
             raise ValueError("Cannot select and disable Tailscale together")
@@ -146,10 +172,22 @@ def validate_headscale_settings(config: SetupConfig, *, complete: bool = False) 
             raise ValueError(str(exc)) from exc
         if config.tailscale is not False and not config.tailscale_server:
             raise ValueError("Automatic enrollment requires a named saved network")
-    for name in ("headscale", "tailscale", "unbound"):
+    for name in (*TOGGLES, "tailscale"):
         value = getattr(config, name)
         if value is not None and type(value) is not bool:
             raise ValueError(f"{name} must be boolean or None")
+    # A patch names only what changes; the saved setup supplies the hosting.
+    if complete and (config.headscale_user or config.headscale_access) and not (config.headscale and config.headscale_name):
+        raise ValueError("--headscale-user and --headscale-access require named Headscale hosting")
+    if config.headscale_user is not None:
+        from lib.headscale.admin import AdminError, validate_action
+
+        try:
+            validate_action("users_create", {"name": config.headscale_user})
+        except AdminError as exc:
+            raise ValueError("Headscale user names need 1-32 lowercase letters, digits, - or _, starting with a letter") from exc
+    if complete and config.headscale_dns and config.headscale is None:
+        raise ValueError("Managed public DNS requires Headscale hosting")
     if not any(getattr(config, name) is not None for name in FIELDS):
         return
     if config.system_type not in SUPPORTED_PROFILES or config.container_base != "debian":
@@ -301,9 +339,9 @@ def headscale_args(config: SetupConfig, *, for_remote: bool = False) -> list[str
             result.append("--headscale-name " + shlex.quote(config.headscale_name))
         if config.tailscale is not False:
             result.extend("--tailscale-tag " + shlex.quote(tag) for tag in config.tailscale_tags or [])
-    for name in ("headscale", "unbound"):
+    for name in TOGGLES:
         if getattr(config, name) is not None:
-            result.append("--" + ("" if getattr(config, name) else "no-") + name)
+            result.append("--" + ("" if getattr(config, name) else "no-") + name.replace("_", "-"))
     if config.tailscale is False:
         result.append("--no-tailscale")
     elif config.tailscale_server and not for_remote:
@@ -331,7 +369,7 @@ def merge_headscale_settings(cached: SetupConfig, patch: SetupConfig, *, preserv
     """
     preserved = preserve_keys or set()
     values = {name: deepcopy(getattr(cached, name)) for name in FIELDS}
-    for name in ("headscale", "unbound", *HOST_FIELDS, "headscale_name"):
+    for name in (*TOGGLES, *HOST_FIELDS, "headscale_name"):
         if name not in preserved and getattr(patch, name) is not None:
             values[name] = deepcopy(getattr(patch, name))
     if patch.tailscale_tags is not None and "tailscale_tags" not in preserved:

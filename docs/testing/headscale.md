@@ -35,6 +35,24 @@ Debian 13 amd64 VMs with Headscale 0.29.9, client 1.106.6 and T3 0.1.18 ran the
 
 A stock Linux client stood in for personal devices.
 
+### One-command hosting and automatic enrollment
+
+The same versions ran the `--headscale-zone` flow on fresh Proxmox VMs. Local
+stand-ins replaced Cloudflare's API and address lookup, public DNS and Let's
+Encrypt (Pebble). The real Certbot Cloudflare plugin used them.
+
+- One command created the VM, both address records, DNS-validated certificates, the first user and `personal` access
+- A refused token, an unprotected token file and a conflicting CNAME stopped setup before a VM existed
+- A failed first certificate left Headscale uninstalled, and the same command then completed
+- The timer followed a changed public address and refused a private one
+- Short-code approval matched the opened sign-in page and refused wrong and used codes
+- `check` told apart missing DNS, missing forwarding or NAT loopback, and a working relay
+- The server returned after a reboot, and a server with the previous Nginx site gained short-code approval
+- `--no-headscale-dns` kept the token while HTTP validation failed and removed it once both certificates had switched
+- `patch --tailscale mesh` alone joined an existing agent VM as `tag:agent`, with panel and T3 access from the client and no access back
+- An agent VM rebuilt at its old address replaced its saved SSH host keys and earlier device, and kept its MagicDNS name
+- Setup refused a new guest at an address that another machine answered
+
 ## Offline and browser boundaries
 
 The integrated backend passed repository CI and the three-VM guide passed
@@ -45,7 +63,8 @@ execution have separate native evidence above. See
 
 ## Outstanding acceptance
 
-Qualify the complete fresh Proxmox walkthrough with public ACME, ARM64 runtime
-and actually supported native mobile and desktop clients. Native Firefox ESR,
+Qualify managed public DNS against Cloudflare, the complete fresh Proxmox
+walkthrough with public ACME, router forwarding with a changing address, ARM64
+runtime and actually supported native mobile and desktop clients. Native Firefox ESR,
 client identity portability, off-host disaster recovery, sequential-minor
 upgrades, lost enrollment/logout replies and power loss remain open.

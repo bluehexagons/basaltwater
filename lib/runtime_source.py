@@ -13,7 +13,7 @@ from lib.validation import validate_filesystem_path
 RUNTIME_DATA_NAMES = frozenset({
     "state", "deployments", "worktrees", "cachyos-t3",
     "agent_payload", "device_pairing_payload", "web_panel_payload",
-    "github_runner_payload", ".remote_setup_args.json",
+    "github_runner_payload", "headscale_dns_payload", ".remote_setup_args.json",
 })
 OFFICIAL_SOURCE_URL = "https://github.com/bluehexagons/basaltwater.git"
 SYSTEM_INSTALL_MARKER = ".basaltwater/system-install"

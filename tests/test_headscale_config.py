@@ -12,7 +12,7 @@ from unittest.mock import patch
 from lib.arg_parser import create_setup_argument_parser
 from lib.cache import load_setup_command, merge_setup_configs, save_setup_command
 from lib.config import SetupConfig
-from lib.headscale.config import SUPPORTED_PROFILES, validate_headscale_url
+from lib.headscale.config import ONE_TIME_FIELDS, SUPPORTED_PROFILES, validate_headscale_settings, validate_headscale_url
 
 
 class TestHeadscaleConfig(unittest.TestCase):
@@ -68,6 +68,47 @@ class TestHeadscaleConfig(unittest.TestCase):
         self.assertEqual(hosted.headscale_registration_id,
                          merge_setup_configs(hosted, self.config()).headscale_registration_id)
 
+    def test_zone_names_every_host_and_explicit_names_win(self):
+        config = self.parse("--headscale-zone Example.com")
+        self.assertEqual((True, "mesh", "vpn.example.com", "join.example.com", "mesh.example.com"), (
+            config.headscale, config.headscale_name, config.headscale_domain,
+            config.headscale_onboarding_domain, config.headscale_base_domain))
+        self.assertIsNone(config.headscale_dns)
+        self.assertNotIn("--headscale-zone", " ".join(config.to_setup_command()))
+        config = self.parse("--headscale-zone example.com --headscale-domain hs.example.com --headscale-name home")
+        self.assertEqual(("home", "hs.example.com", "mesh.example.com"),
+                         (config.headscale_name, config.headscale_domain, config.headscale_base_domain))
+        for flags in ("--headscale-zone example.com --no-headscale",
+                      "--headscale-zone example.com --headscale-user Alice",
+                      "--headscale-zone example.com --headscale-dns-token-file /private/token --no-headscale-dns"):
+            with self.subTest(flags=flags), self.assertRaises(ValueError):
+                self.parse(flags)
+
+    def test_patch_flags_rely_on_the_saved_hosting(self):
+        saved = self.parse("--headscale-zone example.com --headscale-dns")
+        for flags in ("--headscale-dns-token-file /private/token", "--headscale-dns", "--headscale-user alice",
+                      "--headscale-access shared"):
+            with self.subTest(flags=flags):
+                patch_only = self.parse(flags)
+                validate_headscale_settings(merge_setup_configs(saved, patch_only), complete=True)
+                with self.assertRaisesRegex(ValueError, "Headscale hosting"):
+                    validate_headscale_settings(patch_only, complete=True)
+
+    def test_one_time_choices_are_neither_saved_nor_sent(self):
+        config = self.parse("--headscale-zone example.com --headscale-dns-token-file /private/token "
+                            "--headscale-user alice --headscale-access personal")
+        self.assertTrue(config.headscale_dns)
+        for command in (config.to_setup_command(), config.to_remote_args()):
+            self.assertIn("--headscale-dns", command)
+            for value in ("/private/token", "alice", "personal"):
+                self.assertNotIn(value, " ".join(command))
+        self.assertEqual([], [name for name in ONE_TIME_FIELDS if name in config.to_dict()])
+        saved = SetupConfig.from_dict(config.host, config.system_type, config.to_dict())
+        self.assertEqual((True, None, None), (saved.headscale_dns, saved.headscale_dns_token_file, saved.headscale_user))
+        patched = merge_setup_configs(saved, self.config(headscale_access="shared", headscale=True, headscale_name="mesh"))
+        self.assertEqual("shared", patched.headscale_access)
+        self.assertFalse(merge_setup_configs(saved, self.config(headscale_dns=False)).headscale_dns)
+
     def test_static_external_endpoint_round_trips_without_native_intent(self):
         config = self.parse("--headscale-onboarding-domain join.example.com "
                             "--headscale-onboarding-control-url https://VPN.example.net:443/")
@@ -100,7 +141,6 @@ class TestHeadscaleConfig(unittest.TestCase):
                          ["preflight_onboarding", "install_nginx", "install_certbot", "configure_headscale_onboarding"])
 
     def test_onboarding_complete_validation_and_hosted_endpoint_binding(self):
-        from lib.headscale.config import validate_headscale_settings
 
         for changes in (
             {"headscale_onboarding_control_url": "https://vpn.example.net"},

@@ -13,7 +13,7 @@ from lib.headscale.admin import approved_tags, identifier, validate_action
 from lib.headscale.client import _identity
 from lib.headscale.config import validate_headscale_url
 from lib.headscale.private import read_private, write_private
-from lib.headscale.registry import resolve_server
+from lib.headscale.registry import HeadscaleServer, resolve_server
 from lib.headscale.server import REVIEWED_SHA256
 from lib.headscale.transport import SSHBinding, exchange, parse_ssh_binding
 from lib.workspace import normalize_workspace_dir
@@ -65,6 +65,11 @@ def resolve_management(reference: str, *, workspace: str | None = None) -> Manag
     if binding is None or binding.endpoint != selected.url:
         raise ValueError("Explicit SSH management binding is missing or its endpoint changed")
     return binding
+
+
+def has_management(server: HeadscaleServer, *, workspace: str | None = None) -> bool:
+    binding = _bindings(workspace).get(server.id)
+    return binding is not None and binding.endpoint == server.url
 
 
 def _control(binding: ManagementBinding, action: str, parameters: dict) -> dict:
@@ -123,6 +128,55 @@ def _journal(workspace: str | None) -> dict | None:
     return value
 
 
+def _machines(workspace: str | None) -> dict[str, dict[str, dict[str, str]]]:
+    """Machines enrolled from here, as {server ID: {node ID: {"host", "hostname"}}}."""
+    state = read_private(_path(workspace, "headscale-machines.json"))
+    if state is None:
+        return {}
+    if set(state) != {"schema", "servers"} or state["schema"] != 1 or type(state["servers"]) is not dict:
+        raise ValueError("Invalid private machine records; preserve for recovery")
+    for nodes in state["servers"].values():
+        if type(nodes) is not dict:
+            raise ValueError("Invalid private machine records; preserve for recovery")
+        for node_id, record in nodes.items():
+            identifier(node_id)
+            if (type(record) is not dict or set(record) != {"host", "hostname"}
+                    or not all(isinstance(value, str) for value in record.values())):
+                raise ValueError("Invalid private machine records; preserve for recovery")
+    return state["servers"]
+
+
+def _record_machine(workspace: str | None, server_id: str, target: SSHBinding, node: dict) -> None:
+    servers = _machines(workspace)
+    records = {node_id: record for node_id, record in servers.get(server_id, {}).items() if record["host"] != target.host}
+    records[node["id"]] = {"host": target.host, "hostname": _short_name(node["hostname"])}
+    if servers.get(server_id) != records:
+        write_private(_path(workspace, "headscale-machines.json"),
+                      {"schema": 1, "servers": {**servers, server_id: records}})
+
+
+def _short_name(hostname: str) -> str:
+    return hostname.partition(".")[0].casefold()
+
+
+def _remove_replaced_machine(binding: ManagementBinding, target: SSHBinding, hostname: str,
+                             workspace: str | None) -> None:
+    """Remove the device of an earlier machine with this SSH address and hostname.
+
+    It would keep the MagicDNS name, leaving its replacement with a suffixed one.
+    Its online state proves nothing: Headscale notices a killed machine late.
+    """
+    expected = {"host": target.host, "hostname": _short_name(hostname)}
+    replaced = {node_id for node_id, record in _machines(workspace).get(binding.server_id, {}).items() if record == expected}
+    if not replaced:
+        return
+    for node in _control(binding, "inspect", {}).get("nodes", []):
+        # A deleted device's ID can return for a person's device, which has no tags.
+        if node["id"] in replaced and node["tags"] and _short_name(node["hostname"]) == expected["hostname"]:
+            _control(binding, "admin", {"action": "node_delete", "parameters": {"id": node["id"]}})
+            print(f"  ✓ Removed the device that the earlier {node['hostname']} left at {target.host}")
+
+
 def inspect_enrollment(*, workspace: str | None = None) -> dict | None:
     """Read-only metadata; no locks, network calls, key values or native Auth IDs."""
     return _journal(workspace)
@@ -141,6 +195,20 @@ def administer(reference: str, action: str, parameters: dict, *, workspace: str 
         return {"dry_run": True, "endpoint": binding.endpoint, "action": action,
                 "parameters": {key: value for key, value in parameters.items() if key != "auth_id"}}
     return _control(binding, "admin", {"action": action, "parameters": parameters})
+
+
+def approve_device(reference: str, code: str, user: str | None = None, *, workspace: str | None = None,
+                   dry_run: bool = False) -> dict:
+    """Approve the waiting device whose sign-in page shows this code."""
+    from lib.headscale.pending import validate_code
+
+    code = validate_code(code)
+    if user is not None:
+        validate_action("users_create", {"name": user})
+    binding = resolve_management(reference, workspace=workspace)
+    if dry_run:
+        return {"dry_run": True, "endpoint": binding.endpoint, "action": "approve", "user": user}
+    return _control(binding, "approve", {"code": code, "user": user})
 
 
 def manage_access(reference: str, mode: str | None = None, *, workspace: str | None = None,
@@ -221,9 +289,13 @@ def enroll_machine(reference: str, target: SSHBinding, tags: list[str], *,
             matches = [node for node in nodes if node.get("node_id") == identity["node_id"]]
             if len(matches) != 1:
                 raise ValueError("Existing target is unavailable on managed server")
-            return {"node": _verify_node(matches[0], identity), "already_enrolled": True}
-        if observed != {"phase": "prepared", "identity": None}:
+            node = _verify_node(matches[0], identity)
+            _record_machine(workspace, binding.server_id, target, node)
+            return {"node": node, "already_enrolled": True}
+        if (set(observed) != {"phase", "identity", "hostname"} or observed["phase"] != "prepared"
+                or observed["identity"] is not None or not isinstance(observed["hostname"], str)):
             raise ValueError("Target is not prepared for explicit enrollment")
+        _remove_replaced_machine(binding, target, observed["hostname"], workspace)
         journal = {"schema": 1, "attempt": str(uuid.uuid4()), "server_id": binding.server_id,
                    "endpoint": binding.endpoint, "control": binding.ssh.to_dict(), "target": target.to_dict(),
                    "tags": tags, "phase": "issuing", "key_id": "", "node_id": ""}
@@ -260,6 +332,7 @@ def enroll_machine(reference: str, target: SSHBinding, tags: list[str], *,
         _verify_node(result["node"], identity)
         journal["phase"] = "complete"
         write_private(path, journal)
+        _record_machine(workspace, binding.server_id, target, result["node"])
         return result
 
 

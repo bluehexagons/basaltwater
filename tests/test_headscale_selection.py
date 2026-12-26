@@ -2,19 +2,23 @@
 
 from __future__ import annotations
 
+import argparse
 from dataclasses import replace
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager, nullcontext, redirect_stdout
+import io
 import json
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 from lib.headscale.registry import HeadscaleServer, mutate_servers
-from lib.headscale.selection import reconcile_saved_selection, resolve_client_server
+from lib.headscale.selection import reconcile_saved_selection, resolve_cli_selection, resolve_client_server
 from lib.headscale.transport import SSHBinding
 from lib.atomic_io import write_json_atomic
 from lib.cache import _cache_path_for_host
+from lib.config import SetupConfig
 
 
 class HeadscaleSelectionTests(unittest.TestCase):
@@ -37,6 +41,31 @@ class HeadscaleSelectionTests(unittest.TestCase):
         self.assertEqual(before, (Path(self.workspace) / "headscale-servers.json").read_bytes())
         with self.assertRaises(ValueError):
             resolve_client_server("off", workspace=self.workspace)
+
+    def test_managed_join_needs_only_the_network_name(self):
+        def resolve(cached=None, **values):
+            args = argparse.Namespace(**{"workspace": self.workspace, "tailscale_server": "office",
+                                         "tailscale_tags": None, "system_type": "agent_vm_lite", **values})
+            with redirect_stdout(io.StringIO()):
+                resolve_cli_selection(args, cached)
+            return args.tailscale_tags
+
+        saved = SetupConfig("192.0.2.5", "agent", "server_lite")
+        # A discovery record alone still grants no enrollment authority.
+        self.assertIsNone(resolve())
+        with patch("lib.headscale.management._bindings", return_value={self.server.id: SimpleNamespace(endpoint=self.server.url)}):
+            self.assertEqual(["tag:agent"], resolve())
+            self.assertEqual(["tag:service"], resolve(system_type="server_lite"))
+            self.assertEqual(["tag:dns"], resolve(system_type="server_lite", unbound=True))
+            self.assertEqual(["tag:build"], resolve(tailscale_tags=["tag:build"]))
+            self.assertEqual(["tag:service"], resolve(saved))
+            # A machine that already selected this network keeps its own choice.
+            for fields in ({"tailscale_tags": ["tag:dns"]}, {}):
+                joined = replace(saved, tailscale=True, tailscale_server="Office", tailscale_server_id=self.server.id,
+                                 tailscale_login_server=self.server.url, **fields)
+                self.assertIsNone(resolve(joined))
+        with patch("lib.headscale.management._bindings", return_value={self.server.id: SimpleNamespace(endpoint="https://old.example.com")}):
+            self.assertIsNone(resolve())
 
     def test_saved_identity_follows_a_rename(self):
         renamed = replace(self.server, name="Home")

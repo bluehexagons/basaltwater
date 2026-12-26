@@ -29,6 +29,7 @@ from lib.validation import validate_filesystem_path
 from lib.validators import validate_host
 
 INSTALL_VERSION = "0.29.9"
+PENDING_LOG_TAG = "basaltwater_headscale_pending"
 SUPPORTED_ARCHITECTURES = {"amd64", "arm64"}
 # Retain prior reviewed packages for reconciliation and recovery.
 REVIEWED_SHA256 = {
@@ -240,7 +241,11 @@ def relay_update(config: SetupConfig, paths: ServerPaths = ServerPaths()) -> str
     return json.dumps(native, indent=2) + "\n"
 
 
-def render_nginx(domain: str, *, tls: bool = True) -> str:
+def render_nginx(domain: str, *, tls: bool = True, pending_log: bool = True) -> str:
+    """Render the control site. Only opened sign-in pages are logged, by Auth ID.
+
+    ``pending_log=False`` renders the earlier form, to recognize unedited files.
+    """
     if not validate_host(domain) or not re.fullmatch(r"[a-z0-9.-]+", domain):
         raise ValueError("Invalid control hostname")
     http = f"""# Basaltwater Headscale
@@ -256,14 +261,22 @@ server {{
 """
     if not tls:
         return http
+    formats, access_log = "", "access_log off;"
+    if pending_log:
+        variable = "$" + PENDING_LOG_TAG
+        formats = f"""map $uri {variable} {{ "~^/register/(hskey-authreq-[A-Za-z0-9_-]{{24}})$" $1; default ''; }}
+log_format {PENDING_LOG_TAG} '{variable}';
+"""
+        access_log = (f"access_log syslog:server=unix:/dev/log,nohostname,tag={PENDING_LOG_TAG} "
+                      f"{PENDING_LOG_TAG} if={variable};")
     return http + f"""map $http_upgrade $basaltwater_headscale_connection {{ default upgrade; '' close; }}
-server {{
+{formats}server {{
     listen 443 ssl;
     listen [::]:443 ssl;
     server_name {domain};
     ssl_certificate /etc/letsencrypt/live/{domain}/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/{domain}/privkey.pem;
-    access_log off;
+    {access_log}
     error_log /dev/null;
     location / {{
         proxy_pass http://127.0.0.1:8080;
@@ -423,7 +436,11 @@ def preflight(config: SetupConfig, paths: ServerPaths) -> ServerManifest | None:
         if installed_version() != previous.version:
             raise ValueError("Installed Headscale version differs from managed manifest")
     else:
-        if any(p.exists() or p.is_symlink() for p in (paths.etc, paths.data, paths.nginx)) or shutil.which("headscale"):
+        # Power loss while waiting for the first certificate leaves only this site.
+        waiting = paths.nginx.is_file() and regular_bytes(paths.nginx) == render_nginx(
+            str(config.headscale_domain), tls=False).encode()
+        if any(p.exists() or p.is_symlink() for p in (paths.etc, paths.data) + (() if waiting else (paths.nginx,))) \
+                or shutil.which("headscale"):
             raise ValueError("Unmanaged Headscale installation: stop and back up; explicit adoption/migration required")
         state = run(["systemctl", "show", "headscale", "--property=LoadState", "--value"],
                     capture_output=True).stdout.strip()

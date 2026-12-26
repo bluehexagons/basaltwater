@@ -15,7 +15,7 @@ Before setup:
 
 - Point public DNS for `vpn.example.com` and `join.example.com` at the control
   server's ingress address. Forward TCP 80/443 and UDP 3478 to that VM. Keep
-  these names outside the MagicDNS suffix, `mesh.example.net`.
+  these names outside the MagicDNS suffix, `mesh.example.com`.
 - Have a registered Proxmox node with bridge `vmbr0` and storage `local-lvm`.
   Use an explicit private SSH key Basaltwater can use without an interactive
   passphrase prompt. Its matching public key is installed on new guests.
@@ -48,26 +48,24 @@ network_vm=(
 # 1. Install the control server and save its verified management connection.
 basaltw setup server_lite 192.0.2.10/24 agent "${network_vm[@]}" \
   --name mesh-control --hostname mesh-control --start-order 10 \
-  --headscale --headscale-name mesh \
-  --headscale-domain vpn.example.com --headscale-base-domain mesh.example.net \
-  --headscale-public-ipv4 198.51.100.10 \
-  --headscale-onboarding-domain join.example.com --ssl-email operator@example.com
+  --headscale-zone example.com --headscale-public-ipv4 198.51.100.10 \
+  --ssl-email operator@example.com
 
 # 2. Install and enroll an application VM, also used for independent DNS checks.
 basaltw setup server_lite 192.0.2.12/24 agent "${network_vm[@]}" \
   --name mesh-app --hostname mesh-app --start-order 30 \
-  --tailscale mesh --tailscale-tag tag:service --apt-install bind9-dnsutils
+  --tailscale mesh --apt-install bind9-dnsutils
 
 # 3. Install and enroll the DNS VM, then configure Unbound on it.
 basaltw setup server_lite 192.0.2.11/24 agent "${network_vm[@]}" \
   --name mesh-dns --hostname mesh-dns --start-order 20 \
-  --tailscale mesh --tailscale-tag tag:dns --unbound \
-  --headscale-base-domain mesh.example.net
+  --tailscale mesh --unbound --headscale-base-domain mesh.example.com
 ```
 
-Wait for each command to succeed before starting the next. `--headscale-name`
-saves the managed network and binds its verified root SSH connection.
-`--tailscale-tag` authorizes tagged-machine enrollment through that connection;
+Wait for each command to succeed before starting the next. `--headscale-zone`
+names the public hosts, saves the network as `mesh` and binds its verified root SSH
+connection. `--tailscale mesh` enrolls each machine through that connection with a
+[tag for its role](headscale-configuration.md);
 the enrollment key stays out of arguments and saved configuration. On the DNS VM,
 setup completes enrollment before installing Unbound. No separate enrollment or
 second configuration pass is needed.
@@ -91,7 +89,7 @@ Keep the peer online and allow the control VM to reach both guests on SSH port 2
 
 After success, enrolled clients use MagicDNS for device names and Unbound for
 other queries. More clients need only another setup command with
-`--tailscale mesh --tailscale-tag tag:service`; they receive the DNS settings.
+`--tailscale mesh`; they receive the DNS settings.
 Personal devices use the instructions at `https://join.example.com` and require
 their own [approval](headscale-management.md#people-devices-and-access). For T3
 Code on agent VMs, see [remote agent access](headscale-agent-access.md).

@@ -15,17 +15,18 @@ precedes the profile's package changes. A dry run validates the plan without
 reading native identities or modifying services, files or enrollment state.
 
 Hosting installs Nginx and Certbot as prerequisites, then configures the native
-control server. `--headscale --headscale-name NAME` also saves the managed server
-and its verified SSH management binding. Selecting hosting does not enroll that
+control server. `--headscale-zone DOMAIN` or `--headscale-name NAME` also saves the
+managed server and its verified SSH management binding, then applies any one-time
+`--headscale-user` and `--headscale-access` choice and checks the public names. Selecting hosting does not enroll that
 host as a client.
 
-`--tailscale NAME --tailscale-tag tag:service` prepares and explicitly enrolls a
-managed machine. Add `--unbound` to the same setup command for a DNS node: the
+`--tailscale NAME` prepares and enrolls a machine in a managed network, with a
+[tag for its profile](headscale-configuration.md) unless `--tailscale-tag` names one. Add `--unbound` to the same setup command for a DNS node: the
 controller prepares the native client, completes private enrollment, then applies
 the final profile with Unbound. Intermediate preparation does not save a partial
 profile or report setup complete. Existing enrolled clients are verified on rerun.
-Without `--tailscale-tag`, client setup retains its preparation/resume behavior
-for external or separately administered enrollment.
+Without a saved management connection, client setup only prepares or resumes the
+client for external or separately administered enrollment.
 
 Change routine configuration by rerunning setup with the desired options.
 Disabling both stops the unadvertised resolver before its client.

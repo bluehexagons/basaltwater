@@ -62,7 +62,7 @@ def inspect_client(url: str, tags: list[str], *, enrolled_only: bool = False) ->
         if (binding["phase"] not in {"prepared", "left"} or status["BackendState"] != "NeedsLogin"
                 or status.get("HaveNodeKey", False) or binding["node_id"]):
             raise ValueError("Reconcile previous native enrollment first")
-        return {"phase": "prepared", "identity": None}
+        return {"phase": "prepared", "identity": None, "hostname": str(status.get("Self", {}).get("HostName", ""))}
 
 
 def execute_request(payload: bytes) -> dict:
