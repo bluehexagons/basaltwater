@@ -212,10 +212,12 @@ def install_desktop(config: SetupConfig) -> None:
         command = aur.install_command(home, DESKTOP_PACKAGE)
         # Run as the desktop user with a terminal for sudo/build prompts. No
         # database refresh, full-system upgrade, or root AUR build is requested.
-        aur.install_package(command, home)
+        aur.install_package(command, home, config=config)
         version = aur.package_version(DESKTOP_PACKAGE)
         if version is None:
             raise RuntimeError("AUR installation finished without t3code-bin")
+    elif has_deferred_update(config, "system_packages"):
+        print(f"  Keeping {DESKTOP_PACKAGE} {version}. AUR update check deferred until the full system upgrade succeeds.")
     else:
         update_deferred = False
         try:
@@ -244,7 +246,7 @@ def install_desktop(config: SetupConfig) -> None:
                 raise
         if command is not None:
             print(f"  Updating {DESKTOP_PACKAGE} through your AUR helper; complete its review prompts", flush=True)
-            aur.install_package(command, home)
+            aur.install_package(command, home, config=config)
             updated = aur.package_version(DESKTOP_PACKAGE)
             if updated is None or updated == version:
                 raise RuntimeError("AUR update did not change t3code-bin; finish the helper's review/install "
@@ -262,7 +264,7 @@ def install_desktop(config: SetupConfig) -> None:
         _activation_state(prefix / ".activation")
         desktop.enable_autostart(home)
         _stage_completion(config, prefix, {"mode": "desktop"})
-    print(f"  T3 desktop: {DESKTOP_PACKAGE} {version}; checked through your AUR helper")
+    print(f"  T3 desktop: {DESKTOP_PACKAGE} {version}. Verified the packaged launcher and executable.")
     print("  Managed web service will be disabled after all setup steps finish; all T3 data retained")
     print("  Default ~/.t3 desktop state is private; existing credential contents retained")
     print("  T3 Code enabled at KDE login; normal quit stays stopped until the next login")

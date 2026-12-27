@@ -13,10 +13,11 @@
   `/etc/pacman.d/*`. If no healthy fallback mirror is available—or if
   `pacman -Syu` fails due to an upstream dependency conflict or pacman lock—setup
   logs recovery guidance, defers the system upgrade, and continues updating
-  independent components as long as all requested system packages are already
-  installed. If a requested system package is missing after a deferred upgrade,
-  setup stops rather than running an unsupported partial upgrade. The same
-  zero-edit mirror check and fallback upgrade can be run standalone with
+  independent components as long as all required repository and AUR packages
+  are already installed. The package check includes UFW for managed firewall
+  rules. AUR builds and T3 desktop updates wait for a successful full upgrade.
+  See [refresh and recovery](cachyos-refresh.md#upgrade-and-repeat-your-last-setup).
+  Run the same mirror check and fallback upgrade separately with
   `basaltw local cachyos-update` or `python3 scripts/cachyos_update.py` from a
   raw checkout. Pacman honors configured package exclusions. Setup checks the
   installed package inventory after installation and reports any requested

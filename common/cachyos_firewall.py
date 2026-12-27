@@ -130,14 +130,11 @@ def configure_firewall(config: SetupConfig) -> None:
 
 
 def _configure_firewall(config: SetupConfig) -> None:
+    # The workstation package step installed or verified UFW under the same
+    # upgrade policy as other dependencies. Recheck its defaults before use.
     preflight_firewall(config)
     run(["sudo", "-v"], interactive=True, timeout=120)
     sources = access_sources(config)
-    from common.cachyos_steps import install_missing_packages
-
-    install_missing_packages(["ufw"])
-    # Recheck installed defaults before any rule changes.
-    preflight_firewall(config)
 
     def ufw(*arguments: str):
         return _sudo_capture(["sudo", "-n", "env", "LC_ALL=C", "ufw", *arguments])

@@ -265,12 +265,17 @@ without modifying `/etc/pacman.conf` or `/etc/pacman.d/*` or weakening
 `SigLevel`. When no healthy fallback mirror is available—or when `pacman -Syu`
 fails from an upstream package conflict or active pacman lock—setup classifies
 the failure, prints recovery guidance, records a warning, and continues updating
-independent components (already-installed agents, skills, T3 Code, caches, and
-configuration). To avoid unsupported Arch partial upgrades, missing system
-packages are refused until `sudo pacman -Syu` succeeds, while already-installed
-packages let refresh complete with warnings. Local fatal errors (sudo privilege
-failure, insufficient disk space, or unreadable local pacman database) still
-stop setup immediately. Upstream update failures for already-installed
+independent components such as agents, skills and the T3 web runtime.
+
+During a deferred upgrade, setup stops if a required repository or AUR package
+is missing. This includes UFW when managing firewall rules. AUR builds can pull
+new repository dependencies, so setup also skips the T3 desktop update check.
+It still verifies the installed launcher and executable before staging desktop
+startup. Once the issue is resolved, run `sudo pacman -Syu` and repeat the
+same setup or refresh command to pick up skipped updates.
+
+Missing sudo privileges, insufficient disk space or an unreadable local
+pacman database still stop setup immediately. Upstream update failures for already-installed
 user-managed agents, existing T3 runtimes, or NVM npm also warn and defer
 rather than aborting unrelated steps. When setup completes with deferred
 upstream updates, configured notifications send a `warning` summary. You can

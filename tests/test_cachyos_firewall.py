@@ -115,6 +115,24 @@ class FirewallTests(unittest.TestCase):
         command.assert_not_called()
         opened.assert_not_called()
 
+    def test_ufw_uses_the_workstation_package_step_and_respects_upgrade_deferral(self):
+        from common import cachyos_steps as steps
+        from lib.package_update_errors import classify_pacman_failure, record_deferred_update
+
+        config = self.config("--lan-access")
+        record_deferred_update(config, scope="system_packages", step="upgrade",
+                               failure=classify_pacman_failure("unable to lock database", 1))
+        with patch.object(steps, "_home", return_value=Path("/home/human")), \
+                patch.object(steps.shutil, "which", return_value=None), \
+                patch.object(steps, "is_dry_run", return_value=False), patch.object(steps, "run") as run:
+            baseline = steps.cachyos_packages(self.config())
+            self.assertNotIn("ufw", baseline)
+            self.assertIn("ufw", steps.cachyos_packages(self.config("--no-lan-access")))
+            run.return_value = CompletedProcess([], 0, "\n".join(baseline), "")
+            with self.assertRaisesRegex(RuntimeError, "partial upgrade.*ufw"):
+                steps.install_cachyos_packages(config)
+            self.assertEqual([call.args[0] for call in run.call_args_list], [["pacman", "-Qq"]])
+
     def test_ssh_plan_restricts_sources_before_starting_daemon(self):
         from common.cachyos_ssh import configure
         from common.cachyos_steps import reconcile_cachyos_user_cache, save_cachyos_setup
@@ -195,7 +213,6 @@ class FirewallTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
             stack.enter_context(patch("common.cachyos_steps._home", return_value=Path(directory)))
-            stack.enter_context(patch("common.cachyos_steps.install_missing_packages"))
             stack.enter_context(patch.object(firewall, "preflight_firewall"))
             stack.enter_context(patch.object(firewall, "is_dry_run", return_value=False))
             stack.enter_context(patch.object(firewall, "run", side_effect=run))
@@ -242,7 +259,6 @@ class FirewallTests(unittest.TestCase):
 
     def test_command_failure_never_opens_new_sources(self):
         with patch.object(firewall, "preflight_firewall"), \
-                patch("common.cachyos_steps.install_missing_packages"), \
                 patch.object(firewall, "run", return_value=CompletedProcess([], 0, "")) as run, \
                 patch.object(firewall, "run_streamed", side_effect=RuntimeError("fixture")) as stream:
             with self.assertRaises(RuntimeError):

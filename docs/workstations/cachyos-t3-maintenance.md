@@ -34,10 +34,12 @@ intended client after applying direct-source rules. See the upstream
 
 ## T3 desktop updates
 
-The desktop's embedded server uses the installed `t3code-bin` version. Desktop
-`setup` and `refresh` check the selected AUR helper for a pending update and run
-it with the helper's normal review prompts. Current packages are not rebuilt;
-the helper's configured source and ignore policy determine available updates.
+The desktop's embedded server uses the installed `t3code-bin` version. After
+a successful system upgrade, `setup` and `refresh` check the selected AUR helper
+for a pending update and run it with the helper's normal review prompts. A
+[deferred system upgrade](cachyos-refresh.md#upgrade-and-repeat-your-last-setup)
+skips the AUR check and requires an installed, verified desktop package.
+The helper's configured source and ignore policy determine available updates.
 An update failure or unchanged package version stops setup before changing T3's
 startup configuration.
 

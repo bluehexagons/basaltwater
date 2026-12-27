@@ -153,6 +153,21 @@ class SoftwareTests(unittest.TestCase):
         self.assertNotIn("material-maker-bin", self.installed)
         self.assertEqual(list(self.home.iterdir()), [])
 
+    def test_deferred_upgrade_retains_installed_aur_tools_but_blocks_new_builds(self):
+        from lib.package_update_errors import classify_pacman_failure, record_deferred_update
+
+        config = self.config("--material-maker", "--butler")
+        record_deferred_update(config, scope="system_packages", step="upgrade",
+                               failure=classify_pacman_failure("unable to lock database", 1))
+        self.installed["material-maker"] = "1.6-1"
+        with self.assertRaisesRegex(RuntimeError, "butler.*pacman -Syu"):
+            software.install_software(config)
+        self.assertEqual(list(self.home.iterdir()), [])
+        self.installed["butler"] = "15.31.0-1"
+        software.install_software(config)
+        software.report_software_readiness(config)
+        self.assertTrue(all(command[0] == "pacman" for command, _ in self.events))
+
     def test_external_tool_is_not_replaced(self):
         self.which.side_effect = lambda name, **kw: "/personal/bin/butler" if name == "butler" else None
         with self.assertRaisesRegex(ValueError, "original manager"):
@@ -246,7 +261,8 @@ class SoftwareTests(unittest.TestCase):
             for operation in (
                 lambda: software.preflight_software(self.config("--butler")),
                 lambda: aur.update_command(self.home, "butler"),
-                lambda: aur.install_package(["/usr/bin/shelly", "install", "aur", "butler"], self.home),
+                lambda: aur.install_package(["/usr/bin/shelly", "install", "aur", "butler"], self.home,
+                                            config=self.config("--butler")),
             ):
                 with self.subTest(foreign=foreign, operation=operation), \
                         patch.object(Path, "stat", checkout_stat), \

@@ -40,11 +40,12 @@ Setup and refresh upgrade enabled repository packages with `sudo pacman -Syu`
 before installing missing tools. If `pacman -Syu` fails with a recognized mirror
 signature or network error, setup verifies other configured mirrors read-only
 and retries once via a temporary `pacman --config <tmp> -Syyu` without modifying
-`/etc/pacman.conf` or `/etc/pacman.d/*`. If no healthy fallback is available—or
-if a conflict or lock blocks the upgrade—while required packages are already
-installed, setup warns, defers the system upgrade, and continues independent
-updates (refusing `pacman -S` if packages are missing so partial upgrades never
-occur). Use `basaltw local cachyos-update` (or `python3 scripts/cachyos_update.py`
+`/etc/pacman.conf` or `/etc/pacman.d/*`. If no healthy fallback is available
+or a conflict or lock blocks the upgrade, setup warns and defers the upgrade.
+Independent updates can continue with installed packages. Missing repository
+or AUR packages stop setup. T3 desktop keeps its verified package and skips
+the AUR update check until a full upgrade succeeds.
+Use `basaltw local cachyos-update` (or `python3 scripts/cachyos_update.py`
 from a fresh checkout without installing Basaltwater) to run the same
 mirror-checked upgrade standalone. Update externally managed tools with their
 original package manager. Bounded cleanup runs during setup and refresh.

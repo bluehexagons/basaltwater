@@ -10,10 +10,12 @@ import shlex
 import shutil
 
 from common.cachyos_steps import _directory, _tool_path, installed_package_names
+from lib.config import SetupConfig
 from lib.diagnostic_redaction import redact_diagnostic_text
 from lib.package_update_errors import (
     PackageUpdateFailure,
     classify_upstream_tool_failure,
+    has_deferred_update,
     strip_pacman_sync_db_stderr,
 )
 from lib.remote_utils import CommandExecutionError, CommandTimeoutError, run
@@ -72,8 +74,8 @@ def install_command(home: Path, package: str) -> list[str]:
         if executable:
             return [_package_owned_helper(executable), "-S", "--aur", "--needed", "--", package]
     raise RuntimeError("Installing or checking AUR packages requires Shelly, paru, or yay. "
-                       "On an updated CachyOS system, install a helper with sudo pacman -S --needed paru "
-                       "or sudo pacman -S --needed shelly, then rerun setup.")
+                       "Install a helper with sudo pacman -Syu --needed paru "
+                       "or sudo pacman -Syu --needed shelly, then rerun setup.")
 
 
 def _package_owned_helper(executable: str) -> str:
@@ -205,7 +207,14 @@ def prepare_cache(home: Path, *, package: str | None = None, create: bool = Fals
             _directory(cache)
 
 
-def install_package(command: list[str], home: Path) -> None:
+def install_package(command: list[str], home: Path, *, config: SetupConfig) -> None:
+    # Even a targeted AUR build can pull repository dependencies from a
+    # refreshed sync database after the full upgrade failed.
+    if has_deferred_update(config, "system_packages"):
+        raise RuntimeError(
+            f"Cannot install {command[-1]} from the AUR while the CachyOS upgrade is deferred. "
+            "Resolve the pacman error, run sudo pacman -Syu, and rerun setup."
+        )
     shelly = Path(command[0]).name == "shelly"
     if shelly:
         prepare_cache(home, package=command[-1], create=True)

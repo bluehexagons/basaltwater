@@ -66,7 +66,7 @@ def install_software(config: SetupConfig) -> None:
     for command, packages in selected_software(config):
         package = installed_package(packages)
         if package is None:
-            aur.install_package(aur.install_command(home, packages[0]), home)
+            aur.install_package(aur.install_command(home, packages[0]), home, config=config)
             package = installed_package(packages)
             if package is None:
                 raise RuntimeError(f"AUR installation finished without {packages[0]}; cancellation is not success")

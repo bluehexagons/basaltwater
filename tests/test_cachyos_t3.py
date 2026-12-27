@@ -1008,6 +1008,32 @@ class T3InstallTests(unittest.TestCase):
         t3.install_desktop(self.desktop_config())
         self.assertFalse(any(cmd[1:3] == ["update", "aur"] for _, cmd in self.events))
 
+    def test_deferred_system_upgrade_allows_only_verified_installed_desktop(self):
+        from lib.package_update_errors import classify_pacman_failure, record_deferred_update
+
+        config = self.desktop_config()
+        record_deferred_update(config, scope="system_packages", step="upgrade",
+                               failure=classify_pacman_failure("unable to lock database", 1))
+        self.desktop_version = None
+        with self.assertRaisesRegex(RuntimeError, "t3code-bin.*pacman -Syu"):
+            self.stage_desktop(config)
+        self.assertFalse(self.prefix.exists())
+        self.assertFalse((self.home / ".cache").exists())
+
+        self.desktop_version = "0.0.42-1"
+        self.desktop_update = "0.1.2-1"
+        with patch.object(t3, "desktop_package_issue", return_value="broken launcher"), \
+                self.assertRaisesRegex(RuntimeError, "broken launcher"):
+            self.stage_desktop(config)
+        self.assertFalse(self.prefix.exists())
+        with patch("sys.stdout", new_callable=io.StringIO) as output:
+            self.stage_desktop(config)
+        self.assertIn("deferred", output.getvalue())
+        self.assertNotIn("checked through your AUR helper", output.getvalue())
+        self.assertTrue((self.prefix / "pending-completion.json").is_file())
+        self.assertFalse(any(cmd[0] in {"/usr/bin/shelly", "/usr/bin/paru", "/usr/bin/yay"}
+                             for _, cmd in self.events))
+
     def test_desktop_update_failure_or_cancellation_preserves_previous_mode(self):
         target, content = self.legacy()
         for failure, message in (("aur", "AUR fixture"), ("aur-cancel", "did not change"),
@@ -1307,7 +1333,7 @@ class T3InstallTests(unittest.TestCase):
     def test_installed_desktop_requires_helper_to_check_updates(self):
         self.which.side_effect = lambda name, **kw: "/usr/bin/" + name if name in {"t3code", "codex"} else None
         for operation in (t3.preflight, t3.install_desktop):
-            with self.assertRaisesRegex(RuntimeError, "sudo pacman -S --needed paru"):
+            with self.assertRaisesRegex(RuntimeError, "sudo pacman -Syu --needed paru"):
                 operation(self.desktop_config())
         self.assertFalse(self.prefix.exists())
         self.assertFalse((self.home / ".cache/Shelly").exists())
@@ -1316,7 +1342,7 @@ class T3InstallTests(unittest.TestCase):
         self.desktop_version = None
         self.which.return_value = None
         self.which.side_effect = None
-        with self.assertRaisesRegex(RuntimeError, "sudo pacman -S --needed paru"):
+        with self.assertRaisesRegex(RuntimeError, "sudo pacman -Syu --needed paru"):
             t3.preflight(self.desktop_config())
         self.assertFalse(self.prefix.exists())
         self.assertTrue(all(cmd[:2] == ["pacman", "-Q"] or cmd[:3] == ["systemctl", "--user", "show"]

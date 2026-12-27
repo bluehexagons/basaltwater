@@ -269,8 +269,12 @@ def install_missing_packages(
 
 
 def cachyos_packages(config: SetupConfig) -> list[str]:
+    from common.cachyos_firewall import firewall_requested
+
     home = _home(config)
     packages = ["ca-certificates", "curl", "git", "ripgrep", "base-devel", "pacman-contrib"]
+    if firewall_requested(config):
+        packages.append("ufw")
     commands = [("vim", "vim"), ("shellcheck", "shellcheck")]
     if config.install_gh:
         commands.append(("gh", "github-cli"))
@@ -345,7 +349,7 @@ def _defer_cachyos_upgrade(
         failure,
         continuing_detail=(
             "Continuing setup with existing system packages; "
-            "missing system packages will not be installed until the full upgrade succeeds."
+            "missing system packages and AUR changes must wait for a successful full upgrade."
         ),
     )
     print(warning, flush=True)
