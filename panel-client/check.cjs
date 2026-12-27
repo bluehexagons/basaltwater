@@ -43,7 +43,7 @@ try {
   if (!process.exitCode) {
     // Observe the real renderer imports in a fresh interpreter so adding an
     // entry point doesn't require maintaining a separate manifest here.
-    const {response, loaded, required} = JSON.parse(execFileSync('python3', ['-B', '-c', `
+    const {responses, loaded, required} = JSON.parse(execFileSync('python3', ['-B', '-c', `
 import json
 from unittest.mock import patch
 from common.service_tools import web_panel_assets
@@ -53,7 +53,7 @@ with patch.object(web_panel_assets, "script", wraps=web_panel_assets.script) as 
     from common.service_tools import web_panel_refresh, web_panel_ca_ui, web_panel_proxmox_views
 
 print(json.dumps({
-    "response": web_panel_refresh.SCRIPT,
+    "responses": web_panel_refresh.VERSIONED_SCRIPTS,
     "loaded": [name for call in loader.call_args_list for name in call.args],
     "required": REQUIRED_WHEEL_PATHS,
 }))
@@ -64,8 +64,8 @@ print(json.dumps({
       if (!loaded.includes(name)) throw Error(`No panel renderer loads ${name}`);
       if (!packaged.includes(name)) throw Error(`Wheel check does not require ${name}`);
     }
-    new Script(response, {filename: '/assets/panel-refresh.js'});
-    console.log(`Verified ${built.size} panel scripts and the combined response.`);
+    for (const [filename, source] of Object.entries(responses)) new Script(source, {filename});
+    console.log(`Verified ${built.size} panel scripts and their combined responses.`);
     execFileSync(process.execPath, ['--test', 'panel.test.cjs'], {cwd: __dirname, stdio: 'inherit'});
   }
 } catch (error) {

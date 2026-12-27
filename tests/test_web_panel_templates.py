@@ -23,7 +23,7 @@ from common.service_tools.web_panel_templates import (
 
 class WebPanelTemplateTest(unittest.TestCase):
     def test_view_opts_into_script_and_live_styles_independently_of_markup(self) -> None:
-        from common.service_tools.web_panel_refresh import SCRIPT_TAG, STYLE
+        from common.service_tools.web_panel_refresh import SCRIPT_TAG, SCRIPT_TAGS, STYLE
 
         def document(**options):
             return render_document(title="Sample", style="", navigation=[], header="", footer="", **options)
@@ -32,7 +32,9 @@ class WebPanelTemplateTest(unittest.TestCase):
         self.assertNotIn(SCRIPT_TAG, sample)
         self.assertNotIn(STYLE, sample)
         enhanced = document(content="", client="enhance")
-        self.assertEqual(enhanced.count(SCRIPT_TAG), 1)
+        self.assertEqual(enhanced.count(SCRIPT_TAGS["enhance"]), 1)
+        self.assertNotIn(SCRIPT_TAG, enhanced)
+        self.assertIn(SCRIPT_TAGS["publishing"], document(content="", client="publishing"))
         self.assertNotIn(STYLE, enhanced)
         live = document(content="", client="live")
         self.assertEqual(live.count(SCRIPT_TAG), 1)
@@ -123,7 +125,7 @@ class WebPanelTemplateTest(unittest.TestCase):
         handler.send_response = Mock()
         handler.end_headers = Mock()
         for path, cache in (
-            (panel.refresh_ui.SCRIPT_URL, "private, max-age=31536000, immutable"),
+            *((url, "private, max-age=31536000, immutable") for url in panel.refresh_ui.VERSIONED_SCRIPTS),
             ("/assets/panel-refresh.js", "no-store"),
             ("/healthz", "no-store"),
         ):
@@ -136,7 +138,8 @@ class WebPanelTemplateTest(unittest.TestCase):
                               if call.args[0] == "Cache-Control"]
                 self.assertEqual(directives, [cache])
                 if path != "/healthz":
-                    self.assertEqual(handler.wfile.getvalue(), panel.refresh_ui.SCRIPT.encode())
+                    source = panel.refresh_ui.VERSIONED_SCRIPTS.get(path, panel.refresh_ui.SCRIPT)
+                    self.assertEqual(handler.wfile.getvalue(), source.encode())
 
         handler.path = "/assets/panel-refresh.js?v=old"
         handler.do_GET()

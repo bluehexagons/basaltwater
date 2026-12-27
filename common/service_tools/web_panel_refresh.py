@@ -10,13 +10,24 @@ from typing import Any
 
 from common.service_tools.web_panel_assets import integrity, script
 
-SCRIPT = script("dashboard.js", "enhancements.js", "publishing.js", "github-picker.js")
-
-SCRIPT_HASH = integrity(SCRIPT)
-SCRIPT_CSP = "'" + SCRIPT_HASH + "'"
+# One deferred request per page. Bind each response, integrity attribute and
+# cache key to exactly the same bytes, including the statement boundaries.
 SCRIPT_PATH = "/assets/panel-refresh.js"
-SCRIPT_URL = f"{SCRIPT_PATH}?v={hashlib.sha256(SCRIPT.encode('utf-8')).hexdigest()}"
-SCRIPT_TAG = f'<script src="{SCRIPT_URL}" integrity="{SCRIPT_HASH}" defer></script>'
+SCRIPTS = {
+    "enhance": script("enhancements.js"),
+    "live": script("dashboard.js", "enhancements.js"),
+    "publishing": script("enhancements.js", "publishing.js", "github-picker.js"),
+}
+SCRIPT_URLS = {name: f"{SCRIPT_PATH}?v={hashlib.sha256(body.encode()).hexdigest()}" for name, body in SCRIPTS.items()}
+SCRIPT_TAGS = {name: f'<script src="{SCRIPT_URLS[name]}" integrity="{integrity(body)}" defer></script>'
+               for name, body in SCRIPTS.items()}
+SCRIPT_CSP = " ".join(f"'{integrity(body)}'" for body in SCRIPTS.values())
+VERSIONED_SCRIPTS = {SCRIPT_URLS[name]: body for name, body in SCRIPTS.items()}
+
+# Dashboard checks and the unversioned route use the live status client.
+SCRIPT = SCRIPTS["live"]
+SCRIPT_URL = SCRIPT_URLS["live"]
+SCRIPT_TAG = SCRIPT_TAGS["live"]
 
 
 def _utc_label(stamp: datetime) -> str:

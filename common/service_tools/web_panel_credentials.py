@@ -215,7 +215,7 @@ def render_credentials(state, page_style: str, query: dict[str, str], *, error: 
             login_controls = '<p>Open this panel over authenticated HTTPS to sign in from your browser.</p>'
             busy = ""
             if github_sign_in:
-                client = "live"
+                client = "publishing"
                 login_state = state.git_settings.github_login.snapshot()
                 busy = " disabled" if login_state[0] in ACTIVE_LOGIN else ""
                 login_controls = (f'<div data-github-login="{GITHUB_LOGIN_STATUS}">{render_github_login(state, snapshot, login=login_state)}'

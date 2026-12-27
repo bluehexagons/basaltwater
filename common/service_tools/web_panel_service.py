@@ -1167,8 +1167,8 @@ class WebPanelHandler(BaseHTTPRequestHandler):
         """Send a file or public page that needs no feature, and return whether the path was one."""
         # Static assets share the proxy's request budget with navigation and live reads.
         # Only the URL pinned to the current script bytes can be cached across upgrades.
-        if self.path == refresh_ui.SCRIPT_URL:
-            self._send(HTTPStatus.OK, refresh_ui.SCRIPT, "text/javascript",
+        if self.path in refresh_ui.VERSIONED_SCRIPTS:
+            self._send(HTTPStatus.OK, refresh_ui.VERSIONED_SCRIPTS[self.path], "text/javascript",
                        headers={"Cache-Control": "private, max-age=31536000, immutable"})
         elif path == refresh_ui.SCRIPT_PATH and not query:
             self._send(HTTPStatus.OK, refresh_ui.SCRIPT, "text/javascript")

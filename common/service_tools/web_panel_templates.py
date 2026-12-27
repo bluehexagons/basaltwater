@@ -6,7 +6,7 @@ import html
 from collections.abc import Iterable
 from typing import Literal
 
-PanelClient = Literal["static", "enhance", "live"]
+PanelClient = Literal["static", "enhance", "live", "publishing"]
 
 
 NavigationItem = tuple[str, str, str | None]
@@ -440,10 +440,10 @@ def render_document(
     enhancement = ""
     # The view owns its client contract. Time-only views need the script without live region styles.
     if client != "static":
-        from common.service_tools.web_panel_refresh import SCRIPT_TAG, STYLE
-        if client == "live":
+        from common.service_tools.web_panel_refresh import SCRIPT_TAGS, STYLE
+        if client in ("live", "publishing"):
             style += STYLE
-        enhancement = SCRIPT_TAG
+        enhancement = SCRIPT_TAGS[client]
     return f'''<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">

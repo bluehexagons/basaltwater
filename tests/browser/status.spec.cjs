@@ -2247,6 +2247,25 @@ test.describe('status agent review', () => {
     await expect(services.locator('.metric:visible')).toHaveCount(2);
   });
 
+  test('panel serves only the script for each active view', async ({page, development: dev}) => {
+    const seen = new Set();
+    for (const [path, budget] of [['/admin', 5000], ['/', 45000], ['/publishing', 45000]]) {
+      const asset = page.waitForResponse(r => r.url().startsWith(dev.url + '/assets/panel-refresh.js?v='));
+      const document = await page.goto(dev.url + path);
+      const response = await asset;
+      const bytes = await response.body();
+      const hash = createHash('sha256').update(bytes).digest();
+      expect(bytes.length).toBeLessThan(budget);
+      expect(response.url()).toBe(dev.url + '/assets/panel-refresh.js?v=' + hash.toString('hex'));
+      expect(response.headers()['cache-control']).toContain('immutable');
+      const integrity = 'sha256-' + hash.toString('base64');
+      await expect(page.locator('script[src^="/assets/panel-refresh.js"]')).toHaveAttribute('integrity', integrity);
+      expect(document.headers()['content-security-policy']).toContain("'" + integrity + "'");
+      seen.add(integrity);
+    }
+    expect(seen.size).toBe(3);
+  });
+
   test('on-demand logs localize absolute timestamps without starting status polling', async ({page, development: dev}) => {
     const reads = [];
     page.on('request', request => {
