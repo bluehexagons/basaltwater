@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 360" width="800" height="360">
+  <path fill="#c7e4ee" d="M0 0h800v360H0z"/>
+  <path fill="#107783" d="M350 220h450v140H350z"/>
+  <path fill="#e0b574" d="M0 49h74l76 93 262 77 257 141H0z"/>
+  <path fill="#315268" d="M0 211l164-11 272 160H0z"/>
+  <path fill="none" stroke="#f3f7fa" stroke-width="5" d="M470 247h75m23 0h160m-157 39h85m40 0h70m-116 36h80"/>
+  <g font-family="sans-serif" font-size="22" fill="#123349">
+    <text x="102" y="40">Bluff</text>
+    <text x="286" y="100">Upper beach</text>
+    <text x="567" y="165">Water line</text>
+  </g>
+  <path fill="none" stroke="#123349" stroke-width="2" d="M90 33l-27 23m282 56-66 74m275-29L420 218"/>
+</svg>

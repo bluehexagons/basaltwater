@@ -2,9 +2,32 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Ready static example</title>
+<title>Reading the shore · Lowwater field guide</title>
+<style>
+  body { background: #f3f7fa; color: #123349; font: 1.1rem/1.6 system-ui; }
+  main { max-width: 42rem; margin: 6vh auto; padding: 0 4vw; }
+  h1, h2 { line-height: 1.1; }
+  h1 { font-size: clamp(2.3rem, 7vw, 4rem); margin-bottom: 0; }
+  img { display: block; width: 100%; height: auto; }
+  a { color: #005e65; text-underline-offset: .2em; }
+  section { margin-block: 3rem; }
+  :focus-visible { outline: 3px solid #b54708; outline-offset: 4px; }
+</style>
 <main>
-  <h1>Ready static example</h1>
-  <p>These committed assets require no build command or target compiler.</p>
+  <h1>Reading the shore</h1>
+  <p>On the imaginary island of Lowwater, a line of seaweed marks the reach of the last high tide.</p>
+  <img src="shore-wide.svg" srcset="shore-small.svg 360w, shore-wide.svg 800w"
+       sizes="(max-width: 748px) 92vw, 672px" width="800" height="360"
+       alt="Cross section of a beach sloping down from a bluff to the sea.">
+  <p><a href="#pools">Find a tide pool</a></p>
+  <section>
+    <h2>The high strand</h2>
+    <p>Look for a loose band of broken shells, driftwood and kelp. Waves leave the lightest pieces high on the sand.</p>
+  </section>
+  <section id="pools" tabindex="-1">
+    <h2>Between the rocks</h2>
+    <p>As the water recedes, small hollows in the rock hold pools of seawater. A still surface can reveal a tiny world below.</p>
+    <img loading="lazy" src="pool.svg" width="640" height="240" alt="Seawater trapped in a hollow between two rock ledges.">
+  </section>
 </main>
 </html>

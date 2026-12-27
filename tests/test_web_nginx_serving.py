@@ -3,15 +3,10 @@
 from __future__ import annotations
 
 import http.client
-import os
-from pathlib import Path
 import re
-import shutil
 import socket
 import ssl
 import subprocess
-import tempfile
-import time
 import unittest
 from unittest.mock import patch
 
@@ -21,110 +16,13 @@ from common.web_panel_steps import render_web_panel_nginx
 from lib.config import WEB_PANEL_CA_HTTP_PORT
 from lib.headscale import server as headscale_server
 from lib.nginx_config import generate_merged_nginx_config
+from tests import nginx_fixture
 
 
-_NGINX = shutil.which("nginx", path=f"{os.environ.get('PATH', '')}:/usr/sbin")
-_OPENSSL = shutil.which("openssl")
 _IMMUTABLE = "public, max-age=31536000, immutable"
 
 
-def _free_ports(count: int) -> list[int]:
-    sockets = [socket.create_server(("127.0.0.1", 0)) for _ in range(count)]
-    try:
-        return [item.getsockname()[1] for item in sockets]
-    finally:
-        for item in sockets:
-            item.close()
-
-
-@unittest.skipUnless(
-    _NGINX and _OPENSSL and os.path.isfile("/etc/nginx/mime.types"), "requires local Nginx and OpenSSL",
-)
-class NginxServingCase(unittest.TestCase):
-    """Run one unprivileged loopback Nginx per class from generated configuration."""
-
-    root: Path
-
-    @classmethod
-    def site_config(cls) -> str:
-        raise NotImplementedError
-
-    @classmethod
-    def write(cls, files: dict[str, str]) -> None:
-        for name, content in files.items():
-            path = cls.root / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(content, encoding="utf-8")
-
-    @classmethod
-    def setUpClass(cls) -> None:
-        directory = tempfile.TemporaryDirectory()
-        cls.addClassCleanup(directory.cleanup)
-        # Nginx refuses symlinked ancestors, which some temporary roots contain.
-        cls.root = Path(directory.name).resolve()
-        cert, key = cls.root / "cert.pem", cls.root / "key.pem"
-        subprocess.run(
-            [_OPENSSL, "req", "-x509", "-nodes", "-days", "1", "-newkey", "ec",
-             "-pkeyopt", "ec_paramgen_curve:prime256v1", "-keyout", str(key), "-out", str(cert),
-             "-subj", "/CN=example.com"], check=True, capture_output=True, timeout=30,
-        )
-        cls.http_port, cls.https_port = _free_ports(2)
-        site = re.sub(r"\n    listen \[::\]:[^\n]*", "", cls.site_config())
-        site = re.sub(r"listen 80\b", f"listen 127.0.0.1:{cls.http_port}", site)
-        site = re.sub(r"listen (?:443|8443) ssl", f"listen 127.0.0.1:{cls.https_port} ssl", site)
-        # A test that names its own files below the root keeps them.
-        site = re.sub(rf"ssl_certificate (?!{re.escape(str(cls.root))})[^;]+;", f"ssl_certificate {cert};", site)
-        site = re.sub(rf"ssl_certificate_key (?!{re.escape(str(cls.root))})[^;]+;", f"ssl_certificate_key {key};", site)
-        temporary = "".join(
-            f"    {name}_temp_path {cls.root}/tmp;\n"
-            for name in ("client_body", "proxy", "fastcgi", "uwsgi", "scgi")
-        )
-        config = cls.root / "nginx.conf"
-        config.write_text(
-            f"daemon off;\nmaster_process off;\npid {cls.root}/nginx.pid;\nerror_log {cls.root}/error.log;\n"
-            "events {}\nhttp {\n    include /etc/nginx/mime.types;\n"
-            f"    default_type application/octet-stream;\n    access_log off;\n{temporary}{site}\n}}\n",
-            encoding="utf-8",
-        )
-        process = subprocess.Popen(
-            [_NGINX, "-c", str(config)], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
-        )
-        cls.addClassCleanup(cls._stop, process)
-        deadline = time.monotonic() + 10
-        while True:
-            try:
-                socket.create_connection(("127.0.0.1", cls.https_port), timeout=1).close()
-                return
-            except OSError:
-                if process.poll() is not None or time.monotonic() > deadline:
-                    raise AssertionError((cls.root / "error.log").read_text()) from None
-                time.sleep(0.02)
-
-    @staticmethod
-    def _stop(process: subprocess.Popen) -> None:
-        process.terminate()
-        process.communicate(timeout=10)
-
-    def get(self, path: str, *, https: bool = True) -> tuple[int, http.client.HTTPMessage, str]:
-        if https:
-            context = ssl._create_unverified_context()
-            connection = http.client.HTTPSConnection("127.0.0.1", self.https_port, timeout=5, context=context)
-        else:
-            connection = http.client.HTTPConnection("127.0.0.1", self.http_port, timeout=5)
-        try:
-            connection.request("GET", path, headers={"Host": "example.com"})
-            response = connection.getresponse()
-            return response.status, response.headers, response.read().decode("utf-8")
-        finally:
-            connection.close()
-
-    def assert_page(self, path: str, status: int, body: str) -> http.client.HTTPMessage:
-        actual, headers, content = self.get(path)
-        self.assertEqual((actual, body in content), (status, True), (path, content))
-        return headers
-
-
-class TestDeployedStaticSites(NginxServingCase):
+class TestDeployedStaticSites(nginx_fixture.NginxServingCase):
     @classmethod
     def site_config(cls) -> str:
         cls.write({
@@ -220,7 +118,7 @@ class TestDeployedStaticSites(NginxServingCase):
                 self.assertEqual(self.get(path)[0], 403)
 
 
-class TestPreviewGateway(NginxServingCase):
+class TestPreviewGateway(nginx_fixture.NginxServingCase):
     @classmethod
     def site_config(cls) -> str:
         cls.write({
@@ -252,7 +150,7 @@ class TestPreviewGateway(NginxServingCase):
                 self.assertEqual(self.get(path)[1]["Cross-Origin-Opener-Policy"], policy)
 
 
-class TestPublicName(NginxServingCase):
+class TestPublicName(nginx_fixture.NginxServingCase):
     """One trusted name beside the addresses that keep this machine's own certificate."""
 
     NAME = "vm.mesh.example.com"
@@ -262,11 +160,11 @@ class TestPublicName(NginxServingCase):
         cls.write({"index.html": "landing"})
         public = {"name": cls.NAME, "certificate": f"{cls.root}/public.pem", "certificate_key": f"{cls.root}/public.key"}
         subprocess.run(
-            [_OPENSSL, "req", "-x509", "-nodes", "-days", "1", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
+            [nginx_fixture.OPENSSL, "req", "-x509", "-nodes", "-days", "1", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
              "-keyout", public["certificate_key"], "-out", public["certificate"], "-subj", f"/CN={cls.NAME}",
              "-addext", f"subjectAltName=DNS:{cls.NAME}"], check=True, capture_output=True, timeout=30,
         )
-        cls.forward_port, cls.panel_port, ca_port = _free_ports(3)
+        cls.forward_port, cls.panel_port, ca_port = nginx_fixture.free_ports(3)
         route = {"listen": cls.forward_port, "name": "app", "owner": "agent", "profile": "general",
                  "target_host": "127.0.0.1", "target_port": 9}
         policy = {"access_sources": [], "certificate": "/cert", "certificate_key": "/key", "public_name": public}
@@ -299,14 +197,14 @@ class TestPublicName(NginxServingCase):
                 self.assertIn("landing", connection.getresponse().read().decode())
 
 
-class TestPublishedCertificates(NginxServingCase):
+class TestPublishedCertificates(nginx_fixture.NginxServingCase):
     @classmethod
     def site_config(cls) -> str:
         cls.write({"published/agent-1.mesh.example.com.pem": "chain", "published/agent-1.mesh.example.com.csr": "request",
                    "secret.pem": "secret"})
         with patch.object(headscale_server, "CERTIFICATES", f"{cls.root}/published"):
             site = headscale_server.render_nginx("vpn.example.com")
-        return site.replace("127.0.0.1:8080", f"127.0.0.1:{_free_ports(1)[0]}")
+        return site.replace("127.0.0.1:8080", f"127.0.0.1:{nginx_fixture.free_ports(1)[0]}")
 
     def test_the_control_site_publishes_certificates_only(self) -> None:
         self.assert_page("/basaltwater/certificates/agent-1.mesh.example.com.pem", 200, "chain")
@@ -315,10 +213,6 @@ class TestPublishedCertificates(NginxServingCase):
         for name in ("agent-1.mesh.example.com.csr", "", "%2e%2e/secret.pem", "..%2fsecret.pem", "%2e%2e%2fsecret.pem"):
             with self.subTest(name=name):
                 self.assert_page("/basaltwater/certificates/" + name, 502, "")
-
-
-# The shared base has no site of its own to serve.
-del NginxServingCase
 
 
 if __name__ == "__main__":

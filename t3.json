@@ -8,6 +8,10 @@
     {
       "name": "CI checks",
       "command": "env PATH=\"$PWD/.venv/bin:$PATH\" make check-ci"
+    },
+    {
+      "name": "Web release rehearsal",
+      "command": "env PATH=\"$PWD/.venv/bin:$PATH\" make web-rehearsal"
     }
   ]
 }

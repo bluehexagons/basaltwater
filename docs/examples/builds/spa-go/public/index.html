@@ -2,25 +2,28 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SPA and Go API example</title>
+<base href="/">
+<title>Field notes</title>
+<style>
+  body { margin: 0; background: #f4f8fa; color: #16374a; font: 1.1rem/1.55 system-ui; }
+  main { margin: 8vh auto; padding: 0 6vw; max-width: 34rem; overflow-wrap: anywhere; }
+  h1 { font-size: 2.2rem; margin-bottom: 0; }
+  textarea { display: block; width: 100%; box-sizing: border-box; font: inherit; padding: 1rem; margin: .4rem 0 1rem; }
+  button { border: 0; color: white; background: #006854; padding: .6rem 1rem; font: inherit; cursor: pointer; }
+  button[aria-disabled] { opacity: .7; cursor: progress; }
+  a { color: #005c98; }
+  blockquote { margin: 1.5rem 0; white-space: pre-wrap; }
+</style>
 <main>
-  <h1>SPA and Go API: v1</h1>
-  <p>Reload <a href="/example/deep-link">a deep link</a> to check the deployed SPA fallback.</p>
-  <p id="route"></p>
-  <button id="load" type="button">Call the API</button>
-  <pre id="result">The API response will appear here.</pre>
+  <h1>Field notes</h1>
+  <noscript>Enable JavaScript to edit and save notes.</noscript>
+  <form>
+    <p>Save checks the sample API and keeps your note on this device.</p>
+    <label>Observation<textarea rows="6" maxlength="4000"></textarea></label>
+    <button disabled>Save</button> &nbsp; <a href="details" data-route>Draft details</a>
+    <p role="status"></p>
+  </form>
+  <section id="details" hidden></section>
 </main>
-<script>
-  document.querySelector('#route').textContent = `Frontend path: ${location.pathname}`;
-  document.querySelector('#load').addEventListener('click', async () => {
-    const result = document.querySelector('#result');
-    try {
-      const response = await fetch('/api/echo?message=hello');
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      result.textContent = JSON.stringify(await response.json(), null, 2);
-    } catch (error) {
-      result.textContent = `API request failed: ${error.message}`;
-    }
-  });
-</script>
+<script type="module" src="_immutable/editor-9e4df703f9b2.js"></script>
 </html>

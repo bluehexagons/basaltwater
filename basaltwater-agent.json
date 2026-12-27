@@ -12,6 +12,11 @@
       "argv": ["python3", "run_tests.py", "--suite", "web"],
       "requires": ["python3"]
     },
+    "web-rehearsal": {
+      "description": "Check example releases and page measurements with local Nginx and managed Chromium",
+      "argv": ["make", "web-rehearsal"],
+      "requires": ["make", "python3", "go", "openssl"]
+    },
     "all-tests": {
       "description": "Run all repository tests after broader changes",
       "argv": ["python3", "run_tests.py"],

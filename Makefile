@@ -1,5 +1,5 @@
 # Makefile for Basaltwater development tasks
-.PHONY: suite-check check check-fast check-ci test test-verbose browser-test panel-dev panel-build panel-typecheck panel-watch panel-check coverage help clean compile dev-check docs-check brand-check package-check artifact-check
+.PHONY: suite-check check check-fast check-ci test test-verbose browser-test web-rehearsal panel-dev panel-build panel-typecheck panel-watch panel-check coverage help clean compile dev-check docs-check brand-check package-check artifact-check
 
 SUITE ?=
 TEST ?=
@@ -32,6 +32,7 @@ help:
 	@echo "  make package-check     Check package launcher metadata"
 	@echo "  make artifact-check    Build, install, and smoke-test the wheel"
 	@echo "  make browser-test      Local intensive Chromium/Firefox checks (never run by CI)"
+	@echo "  make web-rehearsal     Check example releases and page measurements on loopback"
 	@echo "  make panel-dev         Local panels with sample data, simulated actions and reload"
 	@echo "  make panel-build       Compile the panel TypeScript with the local compiler"
 	@echo "  make panel-watch       Recompile the panel client as you edit"
@@ -84,6 +85,9 @@ test: dev-check
 # installation, and deliberately not a dependency of check/check-ci/coverage.
 browser-test:
 	@python3 scripts/run_browser_tests.py $(BROWSER_ARGS)
+
+web-rehearsal:
+	@python3 -m tests.browser.web_release
 
 panel-dev:
 	@python3 scripts/panel_dev.py $(PANEL_ARGS)
