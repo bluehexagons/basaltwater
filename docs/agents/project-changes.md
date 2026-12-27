@@ -9,13 +9,16 @@ The [project tooling guide](project-tooling.md) links to the full workflows.
   [`_immutable/`](../services/deployments-manifests.md#addresses-caching-and-headers),
   for example with Vite's `build.assetsDir`. Keep files with fixed names outside it.
   Browsers then reuse them without asking. Redeploy with a current Basaltwater.
-- **Delivery checks.** Add
+- **Web builds.** Run `basaltw manifest check-output --component site` on
+  the production output before publishing. Use the [release rehearsal](web-development.md)
+  to see an open tab recover across two builds.
+- **Delivery checks.** Pass each mount to
   [`basaltw manifest check-site URL`](../reference/cli-project-workflows.md#prepare-and-check-a-manifest)
-  to the steps after a deployment. It finds missing files and headers that cause
-  stale pages or repeated requests.
+  after deployment. Add `--require-complete` to reject skipped files.
 - **Page loads.** Compare two builds with
   [`basaltw agent browser measure-page`](browser-automation.md#measure-a-page-load)
-  instead of one-off scripts.
+  using a visible `--ready` marker and an optional `--click` with `--outcome`.
+  Regenerate baselines for version 3 before setting transfer limits.
 
 ## 2026-12-26
 

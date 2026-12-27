@@ -20,5 +20,6 @@ commands before `basaltw manifest check` or [local CI](project-manifests.md#repo
   `basaltw node doctor --json` and `basaltw node exec -- npm test`.
 - [Python](project-runtimes.md#python-tooling-installation-checks) · [Native tools and limits](project-native-builds.md)
   · [Older baselines and container storage](project-container-builds.md)
-- [Browser checks](project-manifests.md#project-browser-tests) · [GitHub release assets](project-manifests.md#check-release-assets-locally)
+- [Web builds, release rehearsal and performance](web-development.md) · [Browser checks](project-manifests.md#project-browser-tests)
+- [GitHub release assets](project-manifests.md#check-release-assets-locally)
   · [Installed CLI provenance](project-manifests.md#installed-cli-and-source-context)

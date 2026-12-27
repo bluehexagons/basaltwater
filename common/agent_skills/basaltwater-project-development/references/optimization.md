@@ -23,3 +23,9 @@ result and discard unsuccessful variants. Do not silently expand the budget.
 A further bounded batch needs new bottleneck evidence or a materially different
 hypothesis with its own stated threshold and budget. Report the measured benefit,
 uncertainty and why work stopped.
+
+For [web builds](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/web-development.md)
+use `basaltw agent browser measure-page` with a visible `--ready` marker.
+Compare healthy first and repeat visits under matching conditions. Test a
+repeatable action on disposable data. Check sample counts and missing
+measurements before enforcing a project-selected transfer limit.

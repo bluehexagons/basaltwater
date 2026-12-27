@@ -35,6 +35,21 @@ generated `HOST`/`PORT`, has a canonical `/health` endpoint and retains the
 `/api` request prefix. Its deliberate `/api/error` endpoint returns JSON with
 HTTP 418 to distinguish API errors from the SPA fallback.
 
+## Rehearse the web examples
+
+From a Basaltwater checkout follow the [web development guide](../../agents/web-development.md)
+to run `make web-rehearsal`. It stages temporary copies on loopback. The
+field guide has two image sizes, a keyboard jump link and a custom 404.
+Field notes keeps drafts in tab storage and saves to local storage after an
+API check. The request sends a fixed sample message and leaves the note on
+the device. Use fictional notes on a trusted origin.
+
+For a subpath build, set the SPA's `<base href="/">` to the mount with a
+trailing slash, for example `/app/`. Keep the API at `/api`. After editing a
+script, use the first 12 hex digits of its `sha256sum` in its filename.
+Update the details import first, then the editor filename and HTML reference.
+The rehearsal checks both hashes and simulates a second release.
+
 ## Check a project locally
 
 Run from the copied project's root. For Node, select Node 24 using `.nvmrc`

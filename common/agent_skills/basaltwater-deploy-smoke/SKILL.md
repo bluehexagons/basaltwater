@@ -37,7 +37,10 @@ Check each layer independently.
 1. Unit startup and running revision.
 2. Loopback health and revision.
 3. Exact HTTPS path, trusted TLS and proxied revision. For a static site run
-   `basaltw manifest check-site URL` to check caching and missing files.
+   `basaltw manifest check-site URL...` with each intended mount and a deep
+   link. Check MIME types, caching and missing files. Report skipped assets.
+   Separate [local rehearsals](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/web-development.md)
+   from deployed results.
 4. User interaction under session browser rules. Name the browser host.
    A server tab and VM-local Playwright may share a network. Report client
    access separately and continue other checks if the browser is unavailable.
