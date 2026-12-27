@@ -23,9 +23,16 @@ _MAX_TEXT = 4 * 1024 * 1024
 _MAX_BODY = 64 * 1024 * 1024
 _LINKS = {"stylesheet", "preload", "modulepreload", "icon"}
 _TEXT = re.compile(r"text/|(?:application|image)/(?:\S+\+)?(?:javascript|json|xml)\b")
-# Match whole quoted values, so references inside an embedded SVG stay part of it.
-_CSS_URL = re.compile(r"""url\(\s*(?:"([^"]*)"|'([^']*)'|([^\s"')]+))\s*\)""", re.IGNORECASE)
-_FRAMEWORK_FILES = re.compile(r"/(?:_astro|_nuxt|_next/static|_app/immutable|_immutable)/.")
+# Consume comments and unrelated strings whole, including embedded SVGs.
+_CSS_FILES = re.compile(r"""/\*.*?\*/|(?<![\w-])url\(\s*(?:"([^"]*)"|'([^']*)'|([^\s"')]+))\s*\)
+    |@import\s+(?:"([^"]*)"|'([^']*)')|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'""",
+    re.IGNORECASE | re.DOTALL | re.VERBOSE)
+# A URL token can contain commas (including a data URI). A trailing comma or a
+# comma after the descriptor separates candidates.
+_SRCSET_URL = re.compile(r"([^\t\n\f\r ,][^\t\n\f\r ]*)(?:(?<=,)|[^,]*(?:,|$))")
+_FRAMEWORK_FILES = re.compile(r"/(?:_astro|_nuxt|_next/static|_app/immutable)/.")
+_IMMUTABLE_NAME = re.compile(r"/_immutable/[^?]+[.-][a-z0-9_-]{8,64}\.(?:js|mjs|css|wasm|woff2?|png|jpe?g|gif|webp|avif|svg)$",
+                             re.IGNORECASE | re.ASCII)
 _HEX_DIGEST = re.compile(r"[.-](?=[a-f]*\d)(?=\d*[a-f])[0-9a-f]{8,64}(?:\.chunk)?\.\w+$", re.IGNORECASE | re.ASCII)
 # esbuild writes eight capitals and digits. Vite's base64 mixes cases, unlike a
 # capitalized word or a date.
@@ -37,11 +44,12 @@ _MONTH = 30 * 24 * _HOUR
 _ISSUES = {
     "page_unavailable": ("error", "Page did not return HTML with status 200", "Check the address, the route and the active release."),
     "asset_unavailable": ("error", "Page refers to a file that did not return status 200", "Rebuild and redeploy the site, then check the file's path and case."),
+    "asset_served_as_html": ("error", "Page refers to an asset that returned HTML", "Check that the asset shipped and that its route does not fall back to a page."),
     "missing_file_served": ("error", "Missing script did not return 404", "Old browser tabs would receive this response as code. Redeploy to regenerate the routes."),
     "missing_file_kept": ("error", "Browsers keep the 404 for a missing script", "Remove the edge rule that caches it, or a later release may stay broken."),
     "page_kept": ("error", "Browsers may show an old page for over an hour after a release", "Send Cache-Control: no-cache for HTML. At Cloudflare set Browser Cache TTL to Respect Existing Headers."),
     "fixed_name_kept": ("warning", "Browsers keep a file whose name does not change with its contents", "Add a fingerprint to the name or send Cache-Control: no-cache."),
-    "fingerprint_rechecked": ("warning", "Fingerprinted file is checked again on every visit", "Emit it under _immutable/ and redeploy with a current Basaltwater."),
+    "fingerprint_rechecked": ("warning", "Fingerprinted file is checked again on every visit", "Use a fingerprinted name under _immutable/ and redeploy with a current Basaltwater."),
     "edge_not_cached": ("warning", "Cloudflare did not keep a long-lived file", "Make the fingerprinted directory eligible for cache in a cache rule."),
     "uncompressed": ("warning", "Text file is served without compression", "Compress this content type at the origin or the edge."),
 }
@@ -114,7 +122,7 @@ class _Origin:
             raise SiteCheckError("The server used a compression format that the request did not accept.")
         inflate = zlib.decompressobj(31) if encoding == "gzip" else None
         text, size = bytearray(), 0
-        while chunk := response.read(65536):
+        while chunk := response.read1(65536):
             size += len(chunk)
             if size > _MAX_BODY:
                 raise SiteCheckError("A file is larger than the 64 MiB this check reads.")
@@ -138,13 +146,17 @@ class _PageFiles(HTMLParser):
         values = {name: value for name, value in attrs if value}
         if tag == "base" and not self.base:
             self.base = values.get("href", "")
-        elif tag == "link" and _LINKS & set(values.get("rel", "").lower().split()):
-            self.links.append(values.get("href", ""))
+        elif tag == "link":
+            relations = set(values.get("rel", "").lower().split())
+            if _LINKS & relations and values.get("as", "").lower() not in ("fetch", "document"):
+                self.links.append(values.get("href", ""))
         elif tag in ("script", "img"):
             self.links.append(values.get("src", ""))
+        elif tag == "video":
+            self.links.append(values.get("poster", ""))
         if tag in ("img", "source", "link"):
-            candidates = values.get("srcset", values.get("imagesrcset", "")).split(",")
-            self.links.extend(candidate.split()[0] for candidate in candidates if candidate.split())
+            srcset = values.get("srcset", values.get("imagesrcset", ""))
+            self.links.extend(match[1].rstrip(",") for match in _SRCSET_URL.finditer(srcset))
 
 
 @dataclass
@@ -185,6 +197,9 @@ class _Site:
         if response.status != 200:
             self.note("asset_unavailable", target)
             return None
+        if response.content_type in ("text/html", "application/xhtml+xml"):
+            self.note("asset_served_as_html", target)
+            return None
         self.seen[target] = response
         fingerprinted = _fingerprinted(target)
         if fingerprinted and response.lifetime < _MONTH:
@@ -213,7 +228,7 @@ def _target(parsed) -> str:
 
 def _fingerprinted(target: str) -> bool:
     path = target.partition("?")[0]
-    return any(pattern.search(path) for pattern in (_FRAMEWORK_FILES, _HEX_DIGEST, _SHORT_DIGEST))
+    return any(pattern.search(path) for pattern in (_FRAMEWORK_FILES, _IMMUTABLE_NAME, _HEX_DIGEST, _SHORT_DIGEST))
 
 
 def _check_compression(site: _Site, target: str, response: _Response) -> None:
@@ -269,7 +284,7 @@ def check_site(urls: list[str], *, timeout: int = 60) -> dict[str, object]:
                 loaded = site.check_asset(asset)
                 if loaded and loaded.content_type == "text/css":
                     # Extending the list also checks nested imports and fonts.
-                    links = ["".join(match) for match in _CSS_URL.findall(loaded.text)]
+                    links = ["".join(match) for match in _CSS_FILES.findall(loaded.text)]
                     targets.extend(item for item in site.local(links, origin + asset)
                                    if item not in targets)
             checked = [site.seen[asset] for asset in targets if asset in site.seen]

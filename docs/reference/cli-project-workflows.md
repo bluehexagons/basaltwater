@@ -85,6 +85,7 @@ address so the check includes the CDN, or loopback HTTP for a local server.
 | --- | --- | --- |
 | `page_unavailable` | Error | The page did not return HTML with status 200. Redirects are shown, not followed. |
 | `asset_unavailable` | Error | A script, style, font, image or icon did not return status 200. |
+| `asset_served_as_html` | Error | An asset returned an HTML page, often because of a fallback route. |
 | `missing_file_served` | Error | A script that does not exist returned something other than 404. |
 | `missing_file_kept` | Error | Browsers may keep that 404 for more than an hour. |
 | `page_kept` | Error | Browsers may keep the page itself for more than an hour. |

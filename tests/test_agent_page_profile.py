@@ -13,6 +13,7 @@ import unittest
 from unittest.mock import patch
 
 from lib.agent.browser import add_browser_parser, run_browser_command
+from lib.agent.page_profile import _MEASUREMENT_VERSION
 
 
 def _visits(requests, largest):
@@ -62,8 +63,19 @@ class PageMeasurementTests(unittest.TestCase):
                                  ({"schema_version": 1, "visits": []}, "not a saved"),
                                  ({"schema_version": 1, "visits": {"phone": 1}, "latency_ms": 0}, "not a saved"),
                                  ({"schema_version": 1, "visits": {"phone": {"first": 1}}, "latency_ms": 0}, "not a saved"),
-                                 ({"schema_version": 1, "visits": {}, "latency_ms": 50}, "same --latency")):
+                                 ({"schema_version": 1, "visits": {}, "latency_ms": 0}, "Repeat the baseline"),
+                                 ({"schema_version": 1, "measurement_version": _MEASUREMENT_VERSION,
+                                   "visits": {}, "latency_ms": 50}, "same --latency")):
             self.assertIn(reason, self.measure("--baseline", self.save(baseline), code=2)["error"], baseline)
+        self.run.assert_not_called()
+
+    def test_reject_invalid_baseline_metrics_before_starting_a_browser(self):
+        for value in (True, -1, "4", float("nan"), float("inf"), 10**500):
+            baseline = {"schema_version": 1, "measurement_version": _MEASUREMENT_VERSION, "latency_ms": 0,
+                        "visits": {"phone": {"first": {"requests": value}}}}
+            report = self.measure("--baseline", self.save(baseline), code=2)
+            self.assertEqual(report["issue"], "invalid_input")
+            self.assertRegex(report["error"], "invalid metric|non-finite number")
         self.run.assert_not_called()
 
     def test_changes_cover_only_metrics_measured_both_times(self):

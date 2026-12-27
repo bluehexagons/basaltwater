@@ -10,6 +10,7 @@ from lib.tool_results import failure, write_result
 from lib.validation import validate_filesystem_path
 
 _METRICS = ("requests", "transfer_bytes", "first_paint_ms", "largest_paint_ms", "layout_shift")
+_MEASUREMENT_VERSION = 2
 
 _SCRIPT = r"""
 const {chromium} = require(process.argv[1]);
@@ -24,14 +25,28 @@ function error(kind) {
   const key = phase + '.' + kind;
   report.errors[key] = (report.errors[key] || 0) + 1;
 }
-const median = values => values.sort((a, b) => a - b)[values.length >> 1];
+function median(values) {
+  values.sort((a, b) => a - b);
+  const middle = Math.floor(values.length / 2);
+  return values.length % 2 ? values[middle] : (values[middle - 1] + values[middle]) / 2;
+}
 // Runs before the page, so a paint or shift during loading cannot be missed.
 function observe() {
   const seen = window.__basaltwaterPage = {largest: null, shift: 0};
+  let firstShift = -Infinity, lastShift = -Infinity, sessionScore = 0;
   new PerformanceObserver(list => { seen.largest = list.getEntries().at(-1).startTime; })
     .observe({type: 'largest-contentful-paint', buffered: true});
   new PerformanceObserver(list => {
-    for (const entry of list.getEntries()) if (!entry.hadRecentInput) seen.shift += entry.value;
+    for (const entry of list.getEntries()) {
+      if (entry.hadRecentInput) continue;
+      if (entry.startTime - lastShift >= 1000 || entry.startTime - firstShift >= 5000) {
+        firstShift = entry.startTime;
+        sessionScore = 0;
+      }
+      lastShift = entry.startTime;
+      sessionScore += entry.value;
+      seen.shift = Math.max(seen.shift, sessionScore);
+    }
   }).observe({type: 'layout-shift', buffered: true});
 }
 async function visit(context) {
@@ -46,14 +61,23 @@ async function visit(context) {
   const cdp = await context.newCDPSession(page);
   const kinds = new Map(), bytes = {};
   let requests = 0, total = 0;
-  cdp.on('Network.requestWillBeSent', event => kinds.set(event.requestId, (event.type || 'Other').toLowerCase()));
-  cdp.on('Network.loadingFinished', event => {
+  function recordTransfer(requestId, length) {
     // Files reused without asking the server transfer nothing.
-    if (!(event.encodedDataLength > 0)) return;
-    const kind = kinds.get(event.requestId) || 'other';
-    requests++; total += event.encodedDataLength;
-    bytes[kind] = (bytes[kind] || 0) + event.encodedDataLength;
+    if (!(length > 0)) return;
+    const kind = kinds.get(requestId) || 'other';
+    requests++; total += length;
+    bytes[kind] = (bytes[kind] || 0) + length;
+  }
+  cdp.on('Network.requestWillBeSent', event => {
+    // Chromium reuses the request ID across a redirect and only finishes the final response.
+    if (event.redirectResponse) recordTransfer(event.requestId, event.redirectResponse.encodedDataLength);
+    kinds.set(event.requestId, (event.type || 'Other').toLowerCase());
   });
+  cdp.on('Network.loadingFinished', event => {
+    recordTransfer(event.requestId, event.encodedDataLength);
+    kinds.delete(event.requestId);
+  });
+  cdp.on('Network.loadingFailed', event => kinds.delete(event.requestId));
   await cdp.send('Network.enable');
   if (options.latency) await cdp.send('Network.emulateNetworkConditions',
     {offline: false, latency: options.latency, downloadThroughput: -1, uploadThroughput: -1});
@@ -71,7 +95,8 @@ function summarize(samples) {
   const summary = {};
   for (const key of ['requests', 'transfer_bytes', 'first_paint_ms', 'largest_paint_ms', 'layout_shift']) {
     const values = samples.map(sample => sample[key]).filter(value => value !== null);
-    summary[key] = values.length ? key === 'layout_shift' ? Math.round(median(values) * 1000) / 1000 : Math.round(median(values)) : null;
+    const value = values.length ? median(values) : null;
+    summary[key] = value === null ? null : key === 'layout_shift' ? Math.round(value * 1000) / 1000 : value;
   }
   summary.bytes_by_type = {};
   for (const kind of new Set(samples.flatMap(sample => Object.keys(sample.bytes))))
@@ -85,13 +110,21 @@ function summarize(samples) {
     report.browser_version = browser.version();
     for (const name of options.screens) {
       const first = [], repeat = [];
-      for (let run = 0; run < options.runs; run++) {
-        const context = await browser.newContext(screens[name]);
-        phase = name + '.first'; first.push(await visit(context));
-        phase = name + '.repeat'; repeat.push(await visit(context));
-        await context.close();
+      try {
+        for (let run = 0; run < options.runs; run++) {
+          phase = name + '.first';
+          const context = await browser.newContext(screens[name]);
+          try {
+            first.push(await visit(context));
+            phase = name + '.repeat';
+            repeat.push(await visit(context));
+          } finally { await context.close(); }
+        }
+      } finally {
+        report.visits[name] = {};
+        if (first.length) report.visits[name].first = summarize(first);
+        if (repeat.length) report.visits[name].repeat = summarize(repeat);
       }
-      report.visits[name] = {first: summarize(first), repeat: summarize(repeat)};
     }
   } finally { await browser.close(); }
 })().catch(() => { report.failed_stage = phase; })
@@ -124,6 +157,14 @@ def _load_baseline(path: str) -> dict:
     if not isinstance(visits, dict) or not all(
             isinstance(screen, dict) and all(isinstance(visit, dict) for visit in screen.values()) for screen in visits.values()):
         raise ValueError("The baseline is not a saved measure-page report.")
+    if report.get("measurement_version") != _MEASUREMENT_VERSION:
+        raise ValueError("Repeat the baseline with this version of measure-page.")
+    for screen in visits.values():
+        for visit in screen.values():
+            for metric in _METRICS:
+                value = visit.get(metric)
+                if value is not None and (type(value) not in (int, float) or not 0 <= value <= 2**53 - 1):
+                    raise ValueError("The baseline contains an invalid metric.")
     return report
 
 
@@ -145,7 +186,7 @@ def run_page_measurement(args: argparse.Namespace) -> int:
     try:
         if args.baseline:
             baseline = _load_baseline(args.baseline)
-            if baseline.get("latency_ms") != args.latency:
+            if type(baseline.get("latency_ms")) is not int or baseline["latency_ms"] != args.latency:
                 raise ValueError("Use the same --latency as the baseline.")
     except (OSError, ValueError) as exc:
         return write_result(failure("invalid_input", str(exc)))
@@ -153,6 +194,8 @@ def run_page_measurement(args: argparse.Namespace) -> int:
         args, _SCRIPT, lambda: _options(args), timeout=60 + 160 * args.runs,
         invalid="Check the URL, context, project, number of runs and latency.",
         issue="page_check_failed", error="Check the reported stage and browser errors.")
+    if "visits" in report:
+        report["measurement_version"] = _MEASUREMENT_VERSION
     if baseline and isinstance(report.get("visits"), dict):
         report["changes"] = _changes(baseline["visits"], report["visits"])
         # Paint times are only comparable on the same browser and an equally busy host.

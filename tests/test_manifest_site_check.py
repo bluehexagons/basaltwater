@@ -102,6 +102,28 @@ class SiteCheckTests(unittest.TestCase):
         self.assertEqual(list(findings), ["fingerprint_rechecked"])
         self.assertTrue(report["ok"])
 
+    def test_checks_quoted_imports_and_srcset_urls_with_commas(self):
+        self.serve("/", '<link rel="stylesheet" href="/theme.css">'
+                   '<img srcset="data:image/gif;base64,AAAA 1x, /a,b.webp 2x, /other.webp">'
+                   '<video poster="/poster.webp"></video>')
+        self.serve("/theme.css", '/* url(/old.png) */ @import "/imported.css"; '
+                   "@import '/missing.css'; .title::before{content:'url(/text.png)'}", "text/css")
+        self.serve("/imported.css", 'body{background:url(/nested.webp)}', "text/css")
+        for path in ("/a,b.webp", "/other.webp", "/nested.webp", "/poster.webp"):
+            self.serve(path, "x", "image/webp")
+        report, findings = self.findings()
+        self.assertEqual(findings, {"asset_unavailable": ["/missing.css"]})
+        self.assertEqual(report["pages"][0]["assets"], 7)
+
+    def test_success_status_does_not_hide_html_served_in_place_of_an_asset(self):
+        self.serve("/", '<script src="/module"></script><link rel="preload" as="fetch" href="/partial.html">'
+                   '<link rel="stylesheet" href="/style.css">')
+        self.serve("/module", "<!doctype html><title>Home</title>")
+        self.serve("/style.css", "<!doctype html><title>Missing</title>")
+        report, findings = self.findings()
+        self.assertFalse(report["ok"])
+        self.assertEqual(findings, {"asset_served_as_html": ["/module", "/style.css"]})
+
     def test_missing_code_must_stay_missing(self):
         self.serve("/", "home")
         for answer, issue in (((200, "text/html", "no-cache", b"home", {}), "missing_file_served"),
@@ -158,6 +180,9 @@ class SiteCheckTests(unittest.TestCase):
         for name in ("my-photo-12.png", "trip-20260516.jpg", "my-Photo-12.png", "end-of-blackjack.html", "IMG-IMG_2023.jpg",
                      "fira-latin-400-normal.woff2", "app.js", "x.LrbcCwLDx.js"):
             self.assertFalse(manifest_site_check._fingerprinted(f"/assets/{name}"), name)
+        self.assertTrue(manifest_site_check._fingerprinted("/site/_immutable/chunk-NQUEKJBD.wasm"))
+        self.assertTrue(manifest_site_check._fingerprinted("/site/_next/static/app.js"))
+        self.assertFalse(manifest_site_check._fingerprinted("/site/_immutable/app.js"))
 
     def test_command_reports_input_time_and_server_failures(self):
         parser = argparse.ArgumentParser()

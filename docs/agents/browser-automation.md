@@ -77,14 +77,16 @@ basaltw agent browser measure-page http://127.0.0.1:4173/ --latency 75 \
 - `visits` has medians for `first` and `repeat` visits on a phone and a desktop
   screen. Use `--screen` for one size and `--runs` for 1–9 runs (default 3).
 - `requests` and `transfer_bytes` count what crossed the network, with
-  `bytes_by_type` for each kind of file. A file reused without asking the server
-  counts as nothing. An unchanged file that is checked still counts as a request.
-- `first_paint_ms`, `largest_paint_ms` and `layout_shift` cover loading without
-  scrolling or input. They are `null` if the browser reported none.
+  `bytes_by_type` for each kind of file. Redirects and revalidation responses
+  count as transfers. A file reused without asking the server transfers zero bytes.
+- `first_paint_ms` and `largest_paint_ms` measure the first and largest contentful
+  paints. An unreported paint is `null`. `layout_shift` reports the highest
+  cumulative layout shift over a window during loading, without scrolling or input.
 - `--latency` delays each request by 0–2000 ms, so a loopback server shows the
   cost of extra round trips. Bandwidth stays unlimited.
 - `--baseline` adds `changes` for each metric measured in both reports. Use the same
-  latency. Compare paint times on the same browser and an equally busy host, since
+  latency and regenerate the baseline if `measurement_version` changes. Compare
+  paint times on the same browser and an equally busy host, since
   a few milliseconds are noise. Request and byte counts are steadier.
 
 Serve builds with the headers they get in production, or repeat visits will not
