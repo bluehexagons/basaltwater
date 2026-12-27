@@ -186,8 +186,13 @@ requested, so start its links and assets with `/` (or the component's `path`).
   a copy but check it before use, so a release appears at once.
 - Content-addressed files are kept for a year without checking. These are files
   under `_astro/`, `_nuxt/`, `_next/static/` or `_app/immutable/`, and names
-  with a hexadecimal digest such as `main.3f2a9c1b.js`. Never reuse those names
-  for different content. Other hash styles are safe but revalidate.
+  with a hexadecimal digest such as `main.3f2a9c1b.js`. Other bundlers can
+  emit fingerprinted runtime assets under `_immutable/`, for example
+  `_immutable/entry-Q7PA27VF.js`. This works for static sites at the domain
+  root or mounted at a subpath. Put only public, fingerprinted assets there
+  and keep HTML, the service worker, and mutable manifests outside it. Missing
+  assets under `_immutable/` keep their 404 status, even on SPA routes. Never
+  reuse a fingerprinted URL for different content.
 - Responses include `X-Content-Type-Options: nosniff` and
   `Referrer-Policy: strict-origin-when-cross-origin`. HTTPS served by Nginx also
   sends HSTS. Behind Cloudflare Tunnel configure HSTS at Cloudflare. Framing is

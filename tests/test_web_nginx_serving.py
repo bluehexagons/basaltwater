@@ -136,6 +136,9 @@ class TestDeployedStaticSites(NginxServingCase):
             "site/main.3f2a9c1b.js": "js",
             "site/_astro/page.B7xQ.css": "css",
             "site/module.mjs": "module",
+            "site/sw.js": "worker",
+            "site/_immutable/entry-Q7PA27VF.js": "bundle",
+            "site/_immutable/index.html": "page",
             "site/app.webmanifest": "{}",
             "site/.well-known/security.txt": "contact",
             "site/.env": "private",
@@ -143,6 +146,8 @@ class TestDeployedStaticSites(NginxServingCase):
             "docs/404.html": "docs missing",
             "app/index.html": "app",
             "app/assets/app.js": "js",
+            "app/_immutable/style-UVWXYZ23.css": "css",
+            "app/_immutable/logo-SV23QB7Y.webp": "image",
             "plain/index.html": "plain",
         })
         deployments = [
@@ -173,14 +178,20 @@ class TestDeployedStaticSites(NginxServingCase):
         headers = self.assert_page("/app/account/settings", 200, "app")
         self.assertEqual(headers.get_all("Cache-Control"), ["no-cache"])
         self.assert_page("/app/report.pdf", 200, "app")
-        for path in ("/app/assets/old.js", "/app/assets/old.css", "/app/engine.wasm"):
+        for path in ("/app/assets/old.js", "/app/assets/old.css", "/app/engine.wasm",
+                     "/app/_immutable/logo-MISS1NG8.webp"):
             with self.subTest(path=path):
-                self.assert_page(path, 404, "404 Not Found")
+                headers = self.assert_page(path, 404, "404 Not Found")
+                self.assertEqual(headers.get_all("Cache-Control"), ["no-cache"])
 
     def test_only_content_addressed_names_are_cached(self) -> None:
         for path, policy in (
             ("/", "no-cache"), ("/style.css", "no-cache"), ("/photo-20240115.jpg", "no-cache"),
             ("/main.3f2a9c1b.js", _IMMUTABLE), ("/_astro/page.B7xQ.css", _IMMUTABLE),
+            ("/_immutable/entry-Q7PA27VF.js", _IMMUTABLE),
+            ("/app/_immutable/style-UVWXYZ23.css", _IMMUTABLE),
+            ("/app/_immutable/logo-SV23QB7Y.webp", _IMMUTABLE),
+            ("/_immutable/index.html", "no-cache"), ("/sw.js", "no-cache"),
         ):
             with self.subTest(path=path):
                 status, headers, _body = self.get(path)

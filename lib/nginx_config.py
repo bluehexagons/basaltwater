@@ -414,14 +414,15 @@ def _make_static_maps(domain_slug: str) -> tuple[str, _StaticVariables]:
 
     # Pages and fixed-name assets revalidate so a release is visible at once.
     # Only names that change with their content are kept without asking again:
-    # framework build directories, and hex digests of eight or more characters
-    # containing both letters and digits (which excludes dates and most words).
+    # framework build directories, the opt-in _immutable directory, and hex
+    # digests of at least eight characters with both letters and digits.
     # A missing script or style must stay a 404. Answering it with the SPA page
     # makes browsers report a MIME error after a release removes old chunks.
     maps = fr"""
 map $uri {names.cache_control} {{
     default "no-cache";
     "~/(?:_astro|_nuxt|_next/static|_app/immutable)/" "{_IMMUTABLE}";
+    "~*/_immutable/[^?]+[.-][a-z0-9_-]{{8,64}}\.(?:js|mjs|css|wasm|woff2?|png|jpe?g|gif|webp|avif|svg)$" "{_IMMUTABLE}";
     "~*[.-](?=[a-f]*[0-9])(?=[0-9]*[a-f])[0-9a-f]{{8,64}}(?:\.chunk)?\.(?:js|mjs|css|woff2?|png|jpe?g|gif|webp|avif|svg)$" "{_IMMUTABLE}";
 }}
 
@@ -432,6 +433,7 @@ map $scheme {names.hsts} {{
 
 map $uri {names.spa_entry} {{
     default index.html;
+    "~/_immutable/" .missing-asset;
     "~*\.(?:js|mjs|css|map|wasm|woff2?|ttf|otf)$" .missing-asset;
 }}
 """

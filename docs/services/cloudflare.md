@@ -286,6 +286,33 @@ subpath shared with another application. Use one known page or health path per
 route, including retained routes. Verify application behavior separately when
 the HTTP status alone cannot establish it.
 
+## Cache fingerprinted deployment assets
+
+Basaltwater's [static deployment cache policy](deployments-manifests.md#addresses-caching-and-headers)
+gives public, fingerprinted JavaScript, CSS, and images a long lifetime at the
+origin while HTML and fixed filenames revalidate. Cloudflare recognizes these
+common asset extensions by default. Keep **Browser Cache TTL** set to
+**Respect Existing Headers** and leave Edge TTL on the origin policy.
+
+If a zone already uses rules that override the default, scope the asset rule
+to the application's hostname and fingerprinted asset directory. For example,
+a deployment mounted at `/guide/` can use:
+
+```text
+http.host eq "www.example.com" and starts_with(http.request.uri.path, "/guide/_immutable/")
+```
+
+Set the matching assets to **Eligible for cache** and use the origin's cache
+headers. Preserve the existing policy for the rest of the zone, including HTML
+and service-worker updates. For a deployment at the domain root, use
+`/_immutable/` in the expression. See [Cloudflare cache rules](https://developers.cloudflare.com/cache/how-to/cache-rules/settings/)
+and [default cache behavior](https://developers.cloudflare.com/cache/concepts/default-cache-behavior/).
+
+After deployment, issue successful GETs for the same asset from one location
+and compare `Cache-Control`, `CF-Cache-Status`, and `Age`. Check the HTML and
+worker separately and verify a missing asset returns 404 with `no-cache`.
+Use the public URLs so the checks exercise the edge as well as the origin.
+
 ## Package updates
 
 Every setup, patch, or helper run that refreshes a saved tunnel also refreshes
