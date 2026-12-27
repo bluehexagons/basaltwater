@@ -8,6 +8,8 @@ import gzip
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import StringIO
 import json
+from pathlib import Path
+import tempfile
 import threading
 import unittest
 from unittest.mock import patch
@@ -15,6 +17,7 @@ from unittest.mock import patch
 from lib import manifest_site_check
 from lib.manifest_init import add_project_manifest_subparser, run_project_manifest_command
 from lib.manifest_site_check import check_site
+from lib.manifest_output import check_output
 
 YEAR = "public, max-age=31536000, immutable"
 
@@ -124,6 +127,28 @@ class SiteCheckTests(unittest.TestCase):
         self.assertFalse(report["ok"])
         self.assertEqual(findings, {"asset_served_as_html": ["/module", "/style.css"]})
 
+    def test_resource_types_survive_shared_fetches_and_css_imports(self):
+        self.serve("/", '<link rel="preload" as="script" href="/app"><link rel="stylesheet" href="/sheet">')
+        self.serve("/sheet", '@import url("theme");', "text/css")
+        self.serve("/other", '<script type="module" src="/app"></script>')
+        for broken in (True, False):
+            self.requests.clear()
+            self.serve("/app", "x", "text/plain" if broken else "application/javascript; charset=utf-8")
+            self.serve("/theme", "x", "text/plain" if broken else "text/css")
+            report, issues = self.findings("/", "/other")
+            self.assertEqual(issues, {"module_type": ["/app"], "stylesheet_type": ["/theme"]} if broken else {})
+            self.assertEqual(report["ok"], not broken)
+            self.assertEqual(self.requests.count("/app"), 1)
+
+    def test_check_missing_scripts_for_each_mount_in_either_order(self):
+        self.serve("/docs/", "docs")
+        self.serve("/app/", "app")
+        self.serve("/app/_immutable/check-1234.js", "fallback")
+        with patch.object(manifest_site_check.secrets, "token_hex", return_value="1234"):
+            for paths in (("/docs/", "/app/"), ("/app/", "/docs/")):
+                _, findings = self.findings(*paths)
+                self.assertEqual(findings, {"missing_file_served": ["/app/_immutable/check-1234.js"]})
+
     def test_missing_code_must_stay_missing(self):
         self.serve("/", "home")
         for answer, issue in (((200, "text/html", "no-cache", b"home", {}), "missing_file_served"),
@@ -171,6 +196,9 @@ class SiteCheckTests(unittest.TestCase):
             self.serve(f"/{number}.png", "x", "image/png")
         with patch.object(manifest_site_check, "MAX_ASSETS", 3):
             report, _ = self.findings()
+            self.assertTrue(report["ok"])
+            strict = check_site([self.url], require_complete=True)
+            self.assertEqual(strict["issue"], "incomplete_coverage")
         self.assertEqual((report["assets_skipped"], report["coverage_complete"]), (2, False))
         self.assertEqual(report["pages"][0]["assets"], 3)
 
@@ -210,3 +238,51 @@ class SiteCheckTests(unittest.TestCase):
         self.assertIn("Error: Page refers to a file that did not return status 200 (1)\n  " + self.url + "/gone.js", output)
         self.serve("/", "x")
         self.assertIn("No delivery problems found.", command(self.url)[1])
+
+
+class OutputTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.site = self.root / "dist"
+        self.site.mkdir()
+        self.page = self.site / "index.html"
+        self.page.write_text('<img src="photo.png">')
+        (self.site / "photo.png").touch()
+
+    def check(self, **options):
+        return check_output(str(self.root), output="dist", **options)
+
+    def test_offline_component_resolves_local_sources_and_reports_sibling_routes(self):
+        (self.root / "basaltwater.json").write_text(json.dumps({"version": 1, "components": [
+            {"name": "guide", "type": "static", "path": "/docs", "domain": "example.com", "output": "dist"}]}))
+        self.page.write_text('<base href="/docs/"><img srcset="photo.png 1x, Photo.png?v=1 2x">'
+                             '<link rel="stylesheet" href="main.css"><script src="/shared.js"></script>'
+                             '<img src="https://example.com/missing"><style>b{background:url(photo.png)}</style>')
+        (self.site / "main.css").write_text('@import "sub/theme.css";')
+        (self.site / "sub").mkdir()
+        (self.site / "sub/theme.css").write_text('@import "../main.css";a{background:url(../lost%20image.png)}')
+        with patch("socket.create_connection", side_effect=AssertionError):
+            result = check_output(str(self.root), component="guide")
+        self.assertEqual(result["mount"], "/docs/")
+        self.assertFalse(result["ok"])
+        self.assertEqual([(i["source"], i["issue"], i["path"]) for i in result["findings"]], [
+            ("index.html", "wrong_case", "Photo.png"), ("index.html", "outside_mount", "/shared.js"),
+            ("sub/theme.css", "missing_asset", "lost image.png")])
+        self.assertIn("photo.png", result["findings"][0]["remediation"])
+        self.page.write_text(self.page.read_text().replace("Photo.png", "photo.png").replace('/docs/', './'))
+        (self.site / "lost image.png").touch()
+        self.assertTrue(self.check(mount="/docs", require_complete=True)["ok"])
+
+    def test_output_bounds_and_symlinks(self):
+        self.assertTrue(self.check()["ok"])
+        with patch("lib.manifest_output._MAX_TEXT", 4):
+            self.assertEqual(self.check()["skipped"], ["index.html"])
+            self.assertEqual(self.check(require_complete=True)["issue"], "incomplete_coverage")
+        for output in ("../", str(self.site)):
+            with self.assertRaises(ValueError):
+                check_output(str(self.root), output=output)
+        (self.site / "link").symlink_to(self.root)
+        with self.assertRaises(ValueError):
+            self.check()
+        with self.assertRaises((ValueError, OSError)):
+            check_output(str(self.root), output="dist/link/dist")

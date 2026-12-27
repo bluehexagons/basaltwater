@@ -77,6 +77,18 @@ CI sends child output to stderr. JSON `step_results` records each attempted
 stage and step with status, elapsed milliseconds and any exit code. A failed child returns 1 with its status
 in `exit_code`, invalid input returns 2 and a timeout returns 124.
 
+After building, run `basaltw manifest check-output --component site` from the
+repository or pass `--output dist --mount /guide/` for a standalone build.
+This offline check reads HTML and CSS on Linux, including base URLs, responsive
+images, imports and fonts. It never runs a build. Missing and miscapitalized
+local files fail. References outside the mount warn because another component
+can own them. Remote URLs and files requested by JavaScript need browser checks.
+The output must stay under the repository with no links or special files.
+The scan stops after 10,000 entries or 32 directory levels and lists skipped
+documents over 4 MiB each or 32 MiB combined. JSON includes up to 50 examples
+of findings and skipped documents. Use `--require-complete` with either output
+or site checks to fail if size or asset limits cause incomplete coverage.
+
 `manifest check-site URL...` requests up to 20 deployed pages and the files they
 load from the same address. It changes nothing and needs no checkout. Use the public
 address so the check includes the CDN, or loopback HTTP for a local server.
@@ -86,6 +98,7 @@ address so the check includes the CDN, or loopback HTTP for a local server.
 | `page_unavailable` | Error | The page did not return HTML with status 200. Redirects are shown, not followed. |
 | `asset_unavailable` | Error | A script, style, font, image or icon did not return status 200. |
 | `asset_served_as_html` | Error | An asset returned an HTML page, often because of a fallback route. |
+| `module_type` / `stylesheet_type` | Error | A module or stylesheet returned an incompatible content type. |
 | `missing_file_served` | Error | A script that does not exist returned something other than 404. |
 | `missing_file_kept` | Error | Browsers may keep that 404 for more than an hour. |
 | `page_kept` | Error | Browsers may keep the page itself for more than an hour. |
@@ -97,7 +110,7 @@ address so the check includes the CDN, or loopback HTTP for a local server.
 Errors return 1. Warnings alone return 0, because names only suggest which files are
 fingerprinted. In `pages`, `rechecked` counts the files that a repeat visit asks the
 server about. The check reads page and stylesheet source without running scripts, so
-it misses files that code loads later. It covers up to 200 files per site and sets
+it misses files that code loads later. It probes a missing script in each requested directory and local base directory. It covers up to 200 files per site and sets
 `coverage_complete` to `false` if it skips any. `--timeout` limits the whole check to
 1–300 seconds (default 60). Measure loading in a browser with
 [`agent browser measure-page`](../agents/browser-automation.md#measure-a-page-load).

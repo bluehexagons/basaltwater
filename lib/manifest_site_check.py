@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass, field
-from html.parser import HTMLParser
 import http.client
 import re
 import secrets
@@ -16,20 +15,13 @@ import zlib
 from lib.tool_results import exception_issue, exit_status, failure, from_report, write_result
 from lib.validation import validate_network_port, validate_no_control_characters
 from lib.validators import validate_host
+from lib.web_resources import PageFiles, css_files
 
 MAX_PAGES = 20
 MAX_ASSETS = 200
 _MAX_TEXT = 4 * 1024 * 1024
 _MAX_BODY = 64 * 1024 * 1024
-_LINKS = {"stylesheet", "preload", "modulepreload", "icon"}
 _TEXT = re.compile(r"text/|(?:application|image)/(?:\S+\+)?(?:javascript|json|xml)\b")
-# Consume comments and unrelated strings whole, including embedded SVGs.
-_CSS_FILES = re.compile(r"""/\*.*?\*/|(?<![\w-])url\(\s*(?:"([^"]*)"|'([^']*)'|([^\s"')]+))\s*\)
-    |@import\s+(?:"([^"]*)"|'([^']*)')|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'""",
-    re.IGNORECASE | re.DOTALL | re.VERBOSE)
-# A URL token can contain commas (including a data URI). A trailing comma or a
-# comma after the descriptor separates candidates.
-_SRCSET_URL = re.compile(r"([^\t\n\f\r ,][^\t\n\f\r ]*)(?:(?<=,)|[^,]*(?:,|$))")
 _FRAMEWORK_FILES = re.compile(r"/(?:_astro|_nuxt|_next/static|_app/immutable)/.")
 _IMMUTABLE_NAME = re.compile(r"/_immutable/[^?]+[.-][a-z0-9_-]{8,64}\.(?:js|mjs|css|wasm|woff2?|png|jpe?g|gif|webp|avif|svg)$",
                              re.IGNORECASE | re.ASCII)
@@ -37,6 +29,7 @@ _HEX_DIGEST = re.compile(r"[.-](?=[a-f]*\d)(?=\d*[a-f])[0-9a-f]{8,64}(?:\.chunk)
 # esbuild writes eight capitals and digits. Vite's base64 mixes cases, unlike a
 # capitalized word or a date.
 _SHORT_DIGEST = re.compile(r"[.-](?:(?=[A-Z]*\d)(?=\d*[A-Z])[A-Z\d]{8}|(?=[\w-]*[a-z])[\w-](?=[\w-]*[A-Z])[\w-]{7})\.\w+$", re.ASCII)
+_JS = re.compile(r"(?:(?:text|application)/(?:x-)?(?:java|ecma)script|text/(?:javascript1\.[0-5]|jscript|livescript))")
 _HOUR = 3600
 _MONTH = 30 * 24 * _HOUR
 
@@ -44,6 +37,8 @@ _MONTH = 30 * 24 * _HOUR
 _ISSUES = {
     "page_unavailable": ("error", "Page did not return HTML with status 200", "Check the address, the route and the active release."),
     "asset_unavailable": ("error", "Page refers to a file that did not return status 200", "Rebuild and redeploy the site, then check the file's path and case."),
+    "module_type": ("error", "Module did not return JavaScript", "Serve module scripts with a JavaScript MIME type."),
+    "stylesheet_type": ("error", "Stylesheet did not return CSS", "Serve stylesheets with Content-Type text/css."),
     "asset_served_as_html": ("error", "Page refers to an asset that returned HTML", "Check that the asset shipped and that its route does not fall back to a page."),
     "missing_file_served": ("error", "Missing script did not return 404", "Old browser tabs would receive this response as code. Redeploy to regenerate the routes."),
     "missing_file_kept": ("error", "Browsers keep the 404 for a missing script", "Remove the edge rule that caches it, or a later release may stay broken."),
@@ -134,31 +129,6 @@ class _Origin:
         return _Response(response.status, response.headers, text.decode("utf-8", "replace"), size)
 
 
-class _PageFiles(HTMLParser):
-    """Collect the files that a page asks for, including every responsive image size."""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.base = ""
-        self.links: list[str] = []
-
-    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        values = {name: value for name, value in attrs if value}
-        if tag == "base" and not self.base:
-            self.base = values.get("href", "")
-        elif tag == "link":
-            relations = set(values.get("rel", "").lower().split())
-            if _LINKS & relations and values.get("as", "").lower() not in ("fetch", "document"):
-                self.links.append(values.get("href", ""))
-        elif tag in ("script", "img"):
-            self.links.append(values.get("src", ""))
-        elif tag == "video":
-            self.links.append(values.get("poster", ""))
-        if tag in ("img", "source", "link"):
-            srcset = values.get("srcset", values.get("imagesrcset", ""))
-            self.links.extend(match[1].rstrip(",") for match in _SRCSET_URL.finditer(srcset))
-
-
 @dataclass
 class _Site:
     origin: str
@@ -168,7 +138,7 @@ class _Site:
     skipped: set[str] = field(default_factory=set)
     # Files that Cloudflare had not kept yet when first requested.
     unproven: list[str] = field(default_factory=list)
-    probed: bool = False
+    probed: set[str] = field(default_factory=set)
 
     def note(self, issue: str, target: str) -> None:
         if target not in (found := self.findings.setdefault(issue, [])):
@@ -249,7 +219,7 @@ def _parse_url(value: str) -> tuple[str, str, str, int | None]:
     return _origin(parsed), _target(parsed), host, parsed.port
 
 
-def check_site(urls: list[str], *, timeout: int = 60) -> dict[str, object]:
+def check_site(urls: list[str], *, timeout: int = 60, require_complete: bool = False) -> dict[str, object]:
     """Fetch pages and their own files as a visitor would and report delivery problems."""
     if type(timeout) is not int or not 1 <= timeout <= 300:
         raise ValueError("Use a time limit of 1 to 300 seconds.")
@@ -276,23 +246,43 @@ def check_site(urls: list[str], *, timeout: int = 60) -> dict[str, object]:
             if response.lifetime > _HOUR:
                 site.note("page_kept", target)
             _check_compression(site, target, response)
-            files = _PageFiles()
-            files.feed(response.text)
-            base = urljoin(origin + target, files.base)
-            targets = site.local(files.links, base)
-            for asset in targets:
+            files = PageFiles(response.text)
+            base = urljoin(origin + target, files.base or "")
+            targets: dict[str, set[str]] = {}
+            queue = []
+
+            def discover(references, source):
+                for link, kind in references:
+                    for path in site.local([link], source):
+                        if path not in targets:
+                            targets[path] = set()
+                            queue.append(path)
+                        targets[path].add(kind)
+
+            discover(files.links, base)
+            for asset in queue:
                 loaded = site.check_asset(asset)
                 if loaded and loaded.content_type == "text/css":
-                    # Extending the list also checks nested imports and fonts.
-                    links = ["".join(match) for match in _CSS_FILES.findall(loaded.text)]
-                    targets.extend(item for item in site.local(links, origin + asset)
-                                   if item not in targets)
+                    discover(css_files(loaded.text), origin + asset)
+            # Check all uses, even when an earlier preload already fetched the URL.
+            for asset, kinds in targets.items():
+                loaded = site.seen.get(asset)
+                if not loaded:
+                    continue
+                if "module" in kinds and not _JS.fullmatch(loaded.content_type):
+                    site.note("module_type", asset)
+                if "stylesheet" in kinds and loaded.content_type != "text/css":
+                    site.note("stylesheet_type", asset)
             checked = [site.seen[asset] for asset in targets if asset in site.seen]
             report.update(assets=len(checked), rechecked=sum(item is not None and not item.lifetime for item in checked))
-            if not site.probed:
-                site.probed = True
+            # Applications sharing an origin can have different fallback rules.
+            directory = urljoin(origin + target, ".")
+            for prefix in dict.fromkeys(site.local([directory, urljoin(base, ".")], directory)):
+                if prefix in site.probed:
+                    continue
+                site.probed.add(prefix)
                 # A fresh name shows what an old tab gets for code that a release removed.
-                missing = _target(urlsplit(urljoin(origin + target, f"_immutable/check-{secrets.token_hex(8)}.js")))
+                missing = prefix + f"_immutable/check-{secrets.token_hex(8)}.js"
                 answer = site.connection.get(missing)
                 if answer.status != 404:
                     site.note("missing_file_served", missing)
@@ -315,18 +305,21 @@ def check_site(urls: list[str], *, timeout: int = 60) -> dict[str, object]:
     errors = [item for item in listed if item["severity"] == "error"]
     skipped = sum(len(site.skipped) for site in sites.values())
     return from_report({"pages": reports, "findings": listed, "assets_skipped": skipped, "coverage_complete": not skipped},
-                       ok=not errors, issue=errors[0]["issue"] if errors else "", error=errors[0]["summary"] + "." if errors else "")
+                       ok=not errors and not (require_complete and skipped),
+                       issue=errors[0]["issue"] if errors else "incomplete_coverage",
+                       error=errors[0]["summary"] + "." if errors else "Check fewer pages to cover skipped assets.")
 
 
 def add_site_check_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("urls", nargs="+", metavar="URL", help=f"Page to check over HTTPS or loopback HTTP (up to {MAX_PAGES})")
     parser.add_argument("--timeout", type=int, default=60, help="Total time in seconds (1–300, default 60)")
+    parser.add_argument("--require-complete", action="store_true", help="Fail if the asset limit skips files")
     parser.add_argument("--json", action="store_true", help="Write one JSON result instead of a text report")
 
 
 def run_site_check_command(args: argparse.Namespace) -> int:
     try:
-        result = check_site(args.urls, timeout=args.timeout)
+        result = check_site(args.urls, timeout=args.timeout, require_complete=args.require_complete)
     except (OSError, ValueError, SiteCheckError, http.client.HTTPException, zlib.error) as exc:
         result = failure(exception_issue(exc), str(exc) or type(exc).__name__)
     if args.json:
@@ -346,6 +339,6 @@ def run_site_check_command(args: argparse.Namespace) -> int:
         print(f"\n{result['assets_skipped']} files were not checked. Check fewer pages at a time.")
     if "pages" not in result:
         print(f"Error: {result['error']}")
-    elif not result["findings"]:
+    elif not result["findings"] and result["coverage_complete"]:
         print("\nNo delivery problems found.")
     return exit_status(result)

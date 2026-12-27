@@ -2,34 +2,14 @@
 
 from __future__ import annotations
 
-from html.parser import HTMLParser
 import posixpath
 import re
 from urllib.parse import unquote
 
+from lib.web_resources import PageFiles
+
 
 INDEX_LIMIT = 2 * 1024 * 1024
-
-
-class _Resources(HTMLParser):
-    def __init__(self):
-        super().__init__()
-        self.base = None
-        self.urls = []
-
-    def handle_starttag(self, tag, attrs):
-        values = dict(attrs)
-        if tag == "base" and self.base is None:
-            self.base = values.get("href")
-        if tag == "link" and set((values.get("rel") or "").lower().split()) & {
-                "stylesheet", "icon", "preload", "modulepreload", "manifest", "apple-touch-icon"}:
-            self.urls.append(values.get("href"))
-        if tag in {"script", "img", "audio", "video", "source", "track", "iframe", "embed", "input"}:
-            self.urls.append(values.get("src"))
-        if tag == "video":
-            self.urls.append(values.get("poster"))
-        if tag == "object":
-            self.urls.append(values.get("data"))
 
 
 def _local_path(url: str | None) -> str:
@@ -56,10 +36,8 @@ def size_issues(sizes: dict[str, int]) -> list[str]:
 
 def browser_issues(sizes: dict[str, int], index: bytes) -> list[str]:
     problems = size_issues(sizes)
-    page = _Resources()
     try:
-        page.feed(index.decode("utf-8-sig", errors="replace"))
-        page.close()
+        page = PageFiles(index.decode("utf-8-sig", errors="replace"), include_embeds=True)
     except (AssertionError, ValueError):
         return problems + ["cannot parse index.html"]
     base = _local_path(page.base)
@@ -69,7 +47,7 @@ def browser_issues(sizes: dict[str, int], index: bytes) -> list[str]:
         return problems + ["use a relative base href in index.html"]
     directory = posixpath.dirname(base)
     folded = {name.casefold(): name for name in sizes}
-    for url in dict.fromkeys(page.urls):
+    for url in dict.fromkeys(url for url, _ in page.links):
         path = _local_path(url)
         if not path:
             continue
