@@ -116,8 +116,11 @@ its duplicate session-restore launch. Setup and refresh migrate the old
 removes either managed filename.
 [Plasma's session-restore implementation](https://github.com/KDE/plasma-workspace/blob/v6.8.3/startkde/session-restore/restore.cpp)
 
-The entry and completion worker use the package-owned `/usr/bin/t3code`
-launcher so T3 receives its packaged runtime environment. Quitting T3 leaves
+The entry and completion worker use the [package's launcher](https://github.com/archlinux/aur/blob/t3code-bin/PKGBUILD)
+at `/usr/bin/t3code`. It sets `APPDIR` and calls `/opt/t3code-bin/AppRun`,
+which starts `/opt/t3code-bin/t3code`. Setup and the doctor check all three
+files for package ownership and execute permission. The completion worker
+repeats these checks before closing a running desktop. Quitting T3 leaves
 it stopped for that session. Setup and refresh queue a detached
 worker to gracefully close and relaunch a running app after all setup steps,
 saved state, and notifications finish. It starts a stopped app when KDE's

@@ -270,7 +270,7 @@ independent components such as agents, skills and the T3 web runtime.
 During a deferred upgrade, setup stops if a required repository or AUR package
 is missing. This includes UFW when managing firewall rules. AUR builds can pull
 new repository dependencies, so setup also skips the T3 desktop update check.
-It still verifies the installed launcher and executable before staging desktop
+It still verifies the launcher, `AppRun` and Electron executable before staging desktop
 startup. Once the issue is resolved, run `sudo pacman -Syu` and repeat the
 same setup or refresh command to pick up skipped updates.
 

@@ -975,7 +975,7 @@ class T3InstallTests(unittest.TestCase):
 
     def test_broken_desktop_package_cannot_stage_a_mode_switch(self):
         self.legacy()
-        for path in ("/usr/bin/t3code", "/opt/t3code-bin/t3code"):
+        for path in ("/usr/bin/t3code", "/opt/t3code-bin/AppRun", "/opt/t3code-bin/t3code"):
             for fault in ("missing", "wrong owner"):
                 with self.subTest(path=path, fault=fault):
                     def which(name, **kwargs):
@@ -1060,7 +1060,7 @@ class T3InstallTests(unittest.TestCase):
             with self.subTest(helper=helper):
                 self.desktop_version = "0.0.42-1"
                 self.which.side_effect = lambda name, **kw: (
-                    str(Path("/usr/bin") / name) if Path(name).name in {helper, "codex", "t3code"} else None
+                    str(Path("/usr/bin") / name) if Path(name).name in {helper, "codex", "t3code", "AppRun"} else None
                 )
                 self.desktop_update = "0.1.2-1"
                 self.events.clear()
@@ -1078,7 +1078,7 @@ class T3InstallTests(unittest.TestCase):
 
     def test_paru_ignored_update_keeps_installed_desktop(self):
         self.which.side_effect = lambda name, **kw: (
-            str(Path("/usr/bin") / name) if Path(name).name in {"paru", "codex", "t3code"} else None
+            str(Path("/usr/bin") / name) if Path(name).name in {"paru", "codex", "t3code", "AppRun"} else None
         )
         self.desktop_update = "0.1.2-1"
         self.failure = "aur-ignored"
@@ -1323,7 +1323,7 @@ class T3InstallTests(unittest.TestCase):
                 self.desktop_version = None
                 self.events.clear()
                 self.which.side_effect = lambda name, **kw: (
-                    str(Path("/usr/bin") / name) if Path(name).name in available | {"t3code", "codex"} else None
+                    str(Path("/usr/bin") / name) if Path(name).name in available | {"t3code", "AppRun", "codex"} else None
                 )
                 t3.install_desktop(self.desktop_config())
                 self.assertIn(("system", ["/usr/bin/" + expected, "-S", "--aur", "--needed", "--", "t3code-bin"]),

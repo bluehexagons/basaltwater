@@ -538,7 +538,7 @@ def collect_cachyos_doctor(*, config=None) -> dict[str, object]:
             record("startup.t3code-desktop", state, reason, selected=True)
             issue = desktop_package_issue(desktop_owner)
             record("tool.t3code", "failed" if issue else "available",
-                   issue or "Verified the packaged T3 desktop launcher and executable without launching the app.",
+                   issue or "Verified the T3 launcher, AppRun and Electron executable without launching the app.",
                    selected=True)
             for name, state, reason in collect_t3_storage_health(home, uid):
                 record(name, state, reason, selected=True)

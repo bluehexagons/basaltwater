@@ -224,8 +224,8 @@ inactive selected web service, or broken selected CLI is reported as failed.
 An invalid or unreadable saved selection produces a failed configuration
 observation; missing setup history remains normal absence. Inspect the local
 record and rerun an explicit setup selection to restore selection-aware checks.
-Desktop selections also check managed login startup and verify that both the
-T3 launcher and Electron binary are executable and owned by `t3code-bin`.
+Desktop selections also check managed login startup and verify that the T3
+launcher, `AppRun` and Electron binary are executable and owned by `t3code-bin`.
 `service.t3code` reports current web service activity. `startup.t3code-web`
 checks login enablement separately. Web mode needs persistent enablement.
 Desktop mode expects the managed web service to be stopped and disabled or

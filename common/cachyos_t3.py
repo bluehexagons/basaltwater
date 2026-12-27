@@ -181,10 +181,10 @@ def preflight(config: SetupConfig) -> None:
 
 
 def desktop_package_issue(package_owner: Callable[[str], str | None]) -> str | None:
-    """Check the two files used by the completion worker without launching T3."""
-    from common.service_tools.cachyos_t3_refresh import APP_EXECUTABLE, APP_LAUNCHER
+    """Check the packaged launch chain without launching T3."""
+    from common.service_tools.cachyos_t3_refresh import APP_LAUNCH_FILES
 
-    for path in (APP_LAUNCHER, APP_EXECUTABLE):
+    for path in APP_LAUNCH_FILES:
         if not shutil.which(path):
             return f"{path} is missing or not executable. Repair {DESKTOP_PACKAGE} with your AUR helper."
         if package_owner(path) != DESKTOP_PACKAGE:
@@ -264,7 +264,7 @@ def install_desktop(config: SetupConfig) -> None:
         _activation_state(prefix / ".activation")
         desktop.enable_autostart(home)
         _stage_completion(config, prefix, {"mode": "desktop"})
-    print(f"  T3 desktop: {DESKTOP_PACKAGE} {version}. Verified the packaged launcher and executable.")
+    print(f"  T3 desktop: {DESKTOP_PACKAGE} {version}. Verified the launcher, AppRun and Electron executable.")
     print("  Managed web service will be disabled after all setup steps finish; all T3 data retained")
     print("  Default ~/.t3 desktop state is private; existing credential contents retained")
     print("  T3 Code enabled at KDE login; normal quit stays stopped until the next login")

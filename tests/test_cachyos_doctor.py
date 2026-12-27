@@ -466,7 +466,7 @@ class DoctorTests(unittest.TestCase):
         if command == DPMS_PROBE:
             return "ok", "dpms mode for screen DP-1: on\n"
         if command[:2] == ["/usr/bin/pacman", "-Qqo"]:
-            if command[-1] in {"/usr/bin/t3code", "/opt/t3code-bin/t3code"}:
+            if command[-1] in {"/usr/bin/t3code", "/opt/t3code-bin/AppRun", "/opt/t3code-bin/t3code"}:
                 return "ok", "t3code-bin\n"
             return "ok", Path(command[-1]).name + "\n"
         if command[0] == "/usr/bin/pacman":
@@ -812,7 +812,7 @@ class DoctorTests(unittest.TestCase):
         )
         with tempfile.TemporaryDirectory() as home, \
                 patch.object(doctor.pwd, "getpwuid", return_value=SimpleNamespace(pw_name="alice", pw_dir=home)), \
-                patch.object(doctor.shutil, "which", side_effect=lambda cmd, **kw: cmd if Path(cmd).name == "t3code" else None), \
+                patch.object(doctor.shutil, "which", side_effect=lambda cmd, **kw: cmd if Path(cmd).name in {"t3code", "AppRun"} else None), \
                 patch("common.cachyos_t3_desktop.collect_autostart_health", return_value=("available", "Login startup configured.")) as startup:
             records = {item["name"]: item for item in doctor.collect_cachyos_doctor(config=config)["capabilities"]}
         startup.assert_called_once_with(Path(home))
@@ -820,7 +820,7 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual(records["startup.t3code-web"]["state"], "available")
         self.assertEqual(records["tool.t3code"]["state"], "available")
         self.assertEqual(records["service.t3code"]["state"], "deferred")
-        for path in ("/usr/bin/t3code", "/opt/t3code-bin/t3code"):
+        for path in ("/usr/bin/t3code", "/opt/t3code-bin/AppRun", "/opt/t3code-bin/t3code"):
             self.probe.assert_any_call(["/usr/bin/pacman", "-Qqo", "--", path], 1000)
             self.assertFalse(any(call.args[0][0] == path for call in self.probe.call_args_list))
 

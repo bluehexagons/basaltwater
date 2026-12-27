@@ -26,6 +26,9 @@ from lib.validation import validate_filesystem_path, validate_positive_integer
 
 APP_EXECUTABLE = "/opt/t3code-bin/t3code"
 APP_LAUNCHER = "/usr/bin/t3code"
+# The package's shell launcher sets APPDIR and delegates to AppRun, which
+# starts Electron. Check the whole chain before asking a working app to quit.
+APP_LAUNCH_FILES = (APP_LAUNCHER, "/opt/t3code-bin/AppRun", APP_EXECUTABLE)
 PROC = Path("/proc")
 MAX_PROCESS_DATA = 4 * 1024 * 1024
 
@@ -218,14 +221,14 @@ def _running_desktop(queued_before_ns: int) -> RunningDesktop | None:
 
 
 def _validate_executable() -> None:
-    for executable in (APP_LAUNCHER, APP_EXECUTABLE):
+    for executable in APP_LAUNCH_FILES:
         validate_filesystem_path(executable, must_exist=True)
         result = subprocess.run(
             ["/usr/bin/pacman", "-Qqo", "--", executable],
             check=True, capture_output=True, text=True, timeout=15,
         )
         if result.stdout.strip() != "t3code-bin" or not os.access(executable, os.X_OK):
-            raise RuntimeError("T3 desktop launcher and executable must belong to t3code-bin")
+            raise RuntimeError(f"{executable} must be executable and belong to t3code-bin")
 
 
 def _launch_environment(previous: dict[str, str] | None = None) -> dict[str, str]:

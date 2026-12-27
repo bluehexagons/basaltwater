@@ -437,6 +437,7 @@ class DesktopRefreshTests(unittest.TestCase):
         self.assertEqual(self.package.call_args_list[0].args[0][-1], "graphical-session.target")
         self.assertEqual([call.args[0] for call in self.package.call_args_list[1:]], [
             ["/usr/bin/pacman", "-Qqo", "--", refresh.APP_LAUNCHER],
+            ["/usr/bin/pacman", "-Qqo", "--", "/opt/t3code-bin/AppRun"],
             ["/usr/bin/pacman", "-Qqo", "--", refresh.APP_EXECUTABLE],
         ])
         self.assertEqual(self.execute.call_args.args[:2], (refresh.APP_LAUNCHER, [refresh.APP_LAUNCHER]))
@@ -496,6 +497,14 @@ class DesktopRefreshTests(unittest.TestCase):
         self.terminate.assert_not_called()
         self.execute.assert_not_called()
         self.close.assert_called_once_with(1100)
+
+    def test_nonexecutable_apprun_preserves_running_desktop(self):
+        self.runtime_mocks()
+        refresh.os.access.side_effect = lambda path, mode: path != "/opt/t3code-bin/AppRun"
+        with self.assertRaisesRegex(RuntimeError, "AppRun"):
+            refresh.restart_running_desktop(self.QUEUED_BEFORE_NS)
+        self.terminate.assert_not_called()
+        self.execute.assert_not_called()
 
     def test_package_probe_failure_is_propagated_without_shutdown(self):
         self.runtime_mocks()
