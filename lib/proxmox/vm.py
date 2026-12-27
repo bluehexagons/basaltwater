@@ -18,7 +18,8 @@ The flow is:
    storage, set boot order, attach a cloud-init drive.
 6. Cloud-init: user/SSH key/IP from basaltwater, then resize to the requested
    size and ``qm start``.
-7. Wait for SSH on the target IP.
+7. Verify the guest agent, SSH reachability and cloud-init. Enroll the
+   guest host key and detach the temporary user-data snippet.
 """
 
 from __future__ import annotations
@@ -31,6 +32,7 @@ import os
 import re
 import secrets
 import shlex
+import subprocess
 import time
 from dataclasses import dataclass
 from typing import Optional, cast
@@ -1376,6 +1378,7 @@ def _reconcile_existing_vm(
     desired_bridge: Optional[str] = None,
     lifecycle_config: Optional[SetupConfig] = None,
     require_existing: bool = False,
+    require_new: bool = False,
     require_existing_name: bool = False,
     saved_existing_name: str | None = None,
     start_existing: bool = False,
@@ -1413,6 +1416,8 @@ def _reconcile_existing_vm(
     )
     if vm is None:
         return None
+    if require_new:
+        raise ProvisionError(f"Refusing to reuse VM {vm.vmid} at {target_ip} for a new guest")
 
     managed_disks = _verify_existing_hardware(
         vm, desired, attachments, allow_managed_data_disks=allow_managed_data_disks,
@@ -1731,7 +1736,7 @@ def _download_image_to_host(
     remote_dir = remote_path.rsplit("/", 1)[0]
 
     if dry_run:
-        print(f"  [DRY-RUN] Would download {image.url} → {remote_path}")
+        print(f"  [DRY-RUN] Would verify or download cloud image at {remote_path}")
         return remote_path
 
     mkdir_result = _ssh_run(
@@ -1767,7 +1772,7 @@ def _download_image_to_host(
             fetch,
         ]
     )
-    print(f"  Downloading cloud image: {image.url}")
+    print(f"  Verifying or downloading cloud image at {remote_path}")
     result = _ssh_run(node_ip, user, ssh_opts, locked_fetch, timeout=1800)
     if result.returncode != 0:
         raise ProvisionError(
@@ -1893,6 +1898,9 @@ def _upload_user_data(
             f"Could not resolve snippet storage path for {snippet_ref}: "
             f"{command_error(path_result, 'pvesm path failed')}"
         )
+    validate_filesystem_path(remote_path)
+    if os.path.basename(remote_path) != filename or ".." in remote_path.split("/"):
+        raise ProvisionError(f"Unexpected snippet storage path for {snippet_ref}")
     snippets_dir = remote_path.rsplit("/", 1)[0]
     mkdir_result = _ssh_run(
         node_ip, user, ssh_opts, f"mkdir -p {shlex.quote(snippets_dir)}"
@@ -1906,7 +1914,7 @@ def _upload_user_data(
         node_ip,
         user,
         ssh_opts,
-        f"cat > {shlex.quote(remote_path)}",
+        f"umask 077 && set -C && cat > {shlex.quote(remote_path)}",
         dry_run=False,
         input_data=rendered,
     )
@@ -1916,6 +1924,22 @@ def _upload_user_data(
             f"{proc.stderr.strip() or 'unknown error'}"
         )
     return remote_path
+
+
+def _detach_user_data(
+    vmid: int, hostname: str, node_ip: str, user: str, ssh_opts: StrList,
+) -> bool:
+    """Verify the next boot configuration before removing the snippet."""
+    result = _ssh_run(node_ip, user, ssh_opts, f"qm set {vmid} --delete cicustom")
+    if result.returncode != 0:
+        return False
+    current = _ssh_run(node_ip, user, ssh_opts, f"qm config {vmid}")
+    config_text = current.stdout or ""
+    return (
+        current.returncode == 0
+        and f"name: {hostname}" in config_text.splitlines()
+        and not re.search(r"^cicustom:", config_text, re.MULTILINE)
+    )
 
 
 def _destroy_vm_best_effort(
@@ -1942,6 +1966,10 @@ def _destroy_vm_best_effort(
     else:
         print(f"  ✓ Removed partially provisioned VM {vmid}")
     return result.returncode == 0
+
+
+class _VMRemovedError(ProvisionError):
+    """Creation failed after a confirmed rollback. The snippet can be removed."""
 
 
 def _create_vm(
@@ -2013,7 +2041,8 @@ def _create_vm(
         "--scsihw virtio-scsi-single",
         "--serial0 socket",
         "--vga virtio" if graphical_console else "--vga serial0",
-        "--agent enabled=1,freeze-fs=1",
+        # Filesystem freezing defaults on. The option name varies across PVE 9.
+        "--agent enabled=1",
         "--rng0 source=/dev/urandom",
         (
             f"--net0 virtio,bridge={shlex.quote(bridge)}"
@@ -2034,7 +2063,11 @@ def _create_vm(
             f"qm create {vmid} failed: "
             f"{command_error(result)}"
         )
-    created = True
+
+    def creation_failure(message: str) -> ProvisionError:
+        if not dry_run and _destroy_vm_best_effort(vmid, node_ip, user, ssh_opts):
+            return _VMRemovedError(message)
+        return ProvisionError(message)
 
     # import-from accepts an absolute image path or a storage reference and
     # attaches the allocated volume itself. Let the backend choose its format
@@ -2061,9 +2094,7 @@ def _create_vm(
     )
     set_result = _ssh_run(node_ip, user, ssh_opts, set_cmd, dry_run=dry_run)
     if set_result.returncode != 0:
-        if not dry_run and created:
-            _destroy_vm_best_effort(vmid, node_ip, user, ssh_opts)
-        raise ProvisionError(
+        raise creation_failure(
             f"qm set for VM {vmid} failed: "
             f"{command_error(set_result)}"
         )
@@ -2083,13 +2114,11 @@ def _create_vm(
                 ),
             )
         except ProxmoxTaskError as exc:
-            if not exc.uncertain:
-                _destroy_vm_best_effort(vmid, node_ip, user, ssh_opts)
-            preserved = (
-                f" VM {vmid} and any referenced snippet were preserved for inspection."
-                if exc.uncertain else ""
-            )
-            raise ProvisionError(f"{exc}{preserved}") from exc
+            if exc.uncertain:
+                raise ProvisionError(
+                    f"{exc} VM {vmid} and any referenced snippet were preserved for inspection."
+                ) from exc
+            raise creation_failure(str(exc)) from exc
 
     for index, disk in enumerate(data_disk_specs, 1):
         data_size_gib = _parse_disk_size_gib(disk.size)
@@ -2115,9 +2144,7 @@ def _create_vm(
             dry_run=dry_run,
         )
         if attach_result.returncode != 0:
-            if not dry_run and created:
-                _destroy_vm_best_effort(vmid, node_ip, user, ssh_opts)
-            raise ProvisionError(
+            raise creation_failure(
                 f"Could not attach VM data disk '{disk.name}' at scsi{index}: "
                 f"{command_error(attach_result)}"
             )
@@ -2139,9 +2166,7 @@ def _create_vm(
             )
             for index, disk in enumerate(data_disk_specs, 1)
         ):
-            if created:
-                _destroy_vm_best_effort(vmid, node_ip, user, ssh_opts)
-            raise ProvisionError(
+            raise creation_failure(
                 f"Proxmox did not preserve the declared data-disk identities for VM {vmid}"
             )
 
@@ -2149,9 +2174,7 @@ def _create_vm(
         node_ip, user, ssh_opts, f"qm start {vmid}", dry_run=dry_run
     )
     if start_result.returncode != 0:
-        if not dry_run and created:
-            _destroy_vm_best_effort(vmid, node_ip, user, ssh_opts)
-        raise ProvisionError(
+        raise creation_failure(
             f"qm start {vmid} failed: "
             f"{command_error(start_result)}"
         )
@@ -2258,18 +2281,22 @@ def provision_vm(
     image: Optional[str] = None,
     allow_existing_data_disks: bool = False,
     require_existing_vm: bool = False,
+    require_new_vm: bool = False,
     require_existing_name: bool = False,
     saved_existing_name: str | None = None,
     start_existing_vm: bool = True,
     verify_existing_bridge: bool = False,
     verify_existing_storage: bool = False,
     attach_missing_data_disks: Optional[set[str]] = None,
-) -> None:
-    """Reserve this guest identity and run the VM provisioning workflow."""
+) -> int | None:
+    """Reserve this guest identity and return the newly created VMID, or None on dry run."""
+    if require_new_vm and require_existing_vm:
+        raise ValueError("A VM cannot be both new and existing")
     call_options = {
         "image": image,
         "allow_existing_data_disks": allow_existing_data_disks,
         "require_existing_vm": require_existing_vm,
+        "require_new_vm": require_new_vm,
         "require_existing_name": require_existing_name,
         "saved_existing_name": saved_existing_name,
         "start_existing_vm": start_existing_vm,
@@ -2305,13 +2332,14 @@ def _provision_vm_locked(
     image: Optional[str] = None,
     allow_existing_data_disks: bool = False,
     require_existing_vm: bool = False,
+    require_new_vm: bool = False,
     require_existing_name: bool = False,
     saved_existing_name: str | None = None,
     start_existing_vm: bool = True,
     verify_existing_bridge: bool = False,
     verify_existing_storage: bool = False,
     attach_missing_data_disks: Optional[set[str]] = None,
-) -> None:
+) -> int | None:
     """Orchestrate Proxmox VM provisioning.
 
     Args:
@@ -2321,6 +2349,7 @@ def _provision_vm_locked(
         allow_existing_data_disks: Permit reconciliation of named disks only
             when the caller has matched this guest to saved provisioning state.
         require_existing_vm: Refuse to create a replacement when rebind lookup fails.
+        require_new_vm: Refuse to change or start an existing VM at the requested address.
         require_existing_name: Require an existing VM to retain the saved name.
         saved_existing_name: Verify the saved or explicitly requested name before reconciling.
         start_existing_vm: Start or resume a verified existing VM and wait for SSH.
@@ -2408,7 +2437,9 @@ def _provision_vm_locked(
                 "  Existing VM verification: require the saved guest and "
                 "verify its declared provider layout"
             )
-        if start_existing_vm:
+        if require_new_vm:
+            print("  Existing VMs: refuse reuse")
+        elif start_existing_vm:
             print("  Existing VMs: start or resume if needed and wait for SSH")
         print(f"  Proxmox node: {node_ip}")
         print(f"  Target IP: {target_ip}")
@@ -2568,6 +2599,7 @@ def _provision_vm_locked(
             desired_bridge=bridge if verify_existing_bridge else None,
             lifecycle_config=config,
             require_existing=require_existing_vm,
+            require_new=require_new_vm,
             require_existing_name=require_existing_name,
             saved_existing_name=saved_existing_name,
             start_existing=start_existing_vm,
@@ -2766,6 +2798,9 @@ def _provision_vm_locked(
             new_guest=True,
         )
         provision_complete = True
+    except _VMRemovedError:
+        vm_removed = True
+        raise
     except Exception:
         if vm_started and not dry_run:
             vm_removed = _destroy_vm_best_effort(vmid, node_ip, user, ssh_opts)
@@ -2775,38 +2810,24 @@ def _provision_vm_locked(
         # cicustom reference to a removed file breaks later cloud-init updates,
         # migration, and some clone workflows.
         if user_data_path and not dry_run:
-            if provision_complete:
-                detach_result = _ssh_run(
-                    node_ip,
-                    user,
-                    ssh_opts,
-                    f"qm set {vmid} --delete cicustom",
-                    dry_run=False,
-                )
-                if detach_result.returncode != 0:
-                    print(
-                        "  ⚠ Could not detach the cloud-init snippet reference; "
-                        f"preserving {user_data_path}"
-                    )
+            try:
+                if vm_removed or (
+                    provision_complete and _detach_user_data(vmid, hostname, node_ip, user, ssh_opts)
+                ):
+                    removed = _ssh_run(node_ip, user, ssh_opts, f"rm -f {shlex.quote(user_data_path)}")
+                    if removed.returncode:
+                        print(f"  ⚠ Could not remove detached cloud-init snippet {user_data_path}")
                 else:
-                    _ssh_run(
-                        node_ip, user, ssh_opts,
-                        f"rm -f {shlex.quote(user_data_path)}",
-                        dry_run=False,
+                    print(
+                        "  ⚠ Could not confirm snippet detachment or VM removal. "
+                        f"Preserving potentially referenced cloud-init snippet {user_data_path}"
                     )
-            elif vm_removed:
-                _ssh_run(
-                    node_ip, user, ssh_opts,
-                    f"rm -f {shlex.quote(user_data_path)}",
-                    dry_run=False,
-                )
-            else:
-                print(
-                    "  ⚠ VM removal was not confirmed; preserving potentially "
-                    f"referenced cloud-init snippet {user_data_path}"
-                )
+            except (OSError, subprocess.SubprocessError):
+                # Do not hide the provisioning result or retry an uncertain mutation.
+                print(f"  ⚠ Cloud-init snippet cleanup uncertain. Inspect {user_data_path}")
 
     reconcile_guest_lifecycle(
         config, tool="qm", vmid=vmid, node_ip=node_ip,
         user=user, ssh_opts=ssh_opts, ssh_run=_ssh_run,
     )
+    return vmid

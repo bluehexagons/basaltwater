@@ -154,6 +154,7 @@ def _run_on_host(
     timeout: int = 120,
     bounded: bool = False,
     quiet: bool = False,
+    warn_on_failure: bool = True,
 ) -> subprocess.CompletedProcess[str]:
     """Execute ``cmd`` on ``host`` over SSH, returning the completed process."""
     opts = _ssh_opts(host.ssh_key)
@@ -166,7 +167,7 @@ def _run_on_host(
         return subprocess.run(ssh_cmd, capture_output=True, text=True, timeout=timeout)
     return _ssh_run(
         host.address, host.user, opts, cmd, dry_run=dry_run,
-        log_cmd=log_cmd, timeout=timeout, quiet=quiet,
+        log_cmd=log_cmd, timeout=timeout, quiet=quiet, warn_on_failure=warn_on_failure,
     )
 
 
@@ -233,7 +234,9 @@ def _run_guest_command(
         result = _run_on_host(host, pct_cmd, dry_run=True, log_cmd=display)
         return result, "unknown"
 
-    pct_result = _run_on_host(host, pct_cmd, log_cmd=log_cmd)
+    # A missing LXC config is expected for every VM. Let the caller report
+    # actual probe failures instead of warning before we know the guest type.
+    pct_result = _run_on_host(host, pct_cmd, log_cmd=log_cmd, warn_on_failure=False)
     if pct_result.returncode == 0:
         return pct_result, "lxc"
     if not _looks_like_missing_guest(pct_result, vmid):

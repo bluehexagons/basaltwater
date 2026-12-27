@@ -17,6 +17,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
 from lib.proxmox.vm import (
     _ResolvedImage,
+    _VMRemovedError,
     ProvisionError,
     _create_vm,
     _download_image_to_host,
@@ -391,7 +392,7 @@ class TestUserDataUpload(unittest.TestCase):
         mock_run.side_effect = [
             MagicMock(
                 returncode=0,
-                stdout="/var/lib/vz/snippets/basaltwater-vm.yaml\n",
+                stdout="/var/lib/vz/snippets/basaltwater-vm-01-run123.yaml\n",
                 stderr="",
             ),
             MagicMock(returncode=0, stdout="", stderr=""),
@@ -409,16 +410,24 @@ class TestUserDataUpload(unittest.TestCase):
                 dry_run=False,
             )
 
-        self.assertEqual(path, "/var/lib/vz/snippets/basaltwater-vm.yaml")
+        self.assertEqual(path, "/var/lib/vz/snippets/basaltwater-vm-01-run123.yaml")
         self.assertIn(
             "pvesm path local:snippets/basaltwater-vm-01-run123.yaml",
             mock_run.call_args_list[0].args[3],
         )
         upload_call = mock_run.call_args_list[2]
+        self.assertEqual(upload_call.args[3], f"umask 077 && set -C && cat > {path}")
         self.assertEqual(
             upload_call.kwargs["input_data"],
             "#cloud-config\nhostname: vm-01\n",
         )
+
+    @patch("lib.proxmox.vm._ssh_run")
+    def test_upload_refuses_unexpected_path_before_writing(self, run):
+        run.return_value = subprocess.CompletedProcess([], 0, "/var/lib/vz/snippets/other.yaml\n", "")
+        with self.assertRaisesRegex(ProvisionError, "Unexpected snippet"):
+            _upload_user_data("data", "vm-01", "local", "192.0.2.10", "root", [], dry_run=False)
+        run.assert_called_once()
 
 
 class TestVMHardwareProfile(unittest.TestCase):
@@ -506,7 +515,7 @@ class TestVMHardwareProfile(unittest.TestCase):
         commands = [call.args[3] for call in mock_run.call_args_list]
         self.assertIn("--serial0 socket", commands[0])
         self.assertIn("--vga virtio", commands[0])
-        self.assertIn("--agent enabled=1,freeze-fs=1", commands[0])
+        self.assertIn("--agent enabled=1 ", commands[0])
         self.assertIn("--rng0 source=/dev/urandom", commands[0])
         self.assertIn(
             "--cicustom user=nfs-store:snippets/basaltwater-agent-vm.yaml",
@@ -583,7 +592,7 @@ class TestVMHardwareProfile(unittest.TestCase):
             MagicMock(returncode=0, stdout="", stderr=""),
             MagicMock(returncode=0, stdout="", stderr=""),
         ]
-        with self.assertRaises(ProvisionError):
+        with self.assertRaises(_VMRemovedError):
             _create_vm(
                 vmid=101,
                 target_ip="10.0.0.50",
@@ -797,8 +806,10 @@ class TestCloudInitBootstrap(unittest.TestCase):
         ))
         self.enterContext(patch("lib.proxmox.vm._ssh_run", side_effect=self._run))
         self.failed_command = ""
+        self.readback = "name: fixture\n"
         self.config = SetupConfig(
             host="10.0.0.50", static_ipv4="10.0.0.50/24", username="agent",
+            system_hostname="fixture",
             system_type="server_lite", hosted_node="10.0.0.10",
             container_memory="1G", container_storage=[["root", "local", "12G"]],
             network_gateway4="10.0.0.1", network_dns=["1.1.1.1"],
@@ -812,7 +823,7 @@ class TestCloudInitBootstrap(unittest.TestCase):
         failed = self.failed_command and self.failed_command in command
         return MagicMock(
             returncode=1 if failed else 0,
-            stdout=json.dumps({"exited": 1, "exitcode": 0}),
+            stdout=self.readback if command == "qm config 101" else json.dumps({"exited": 1, "exitcode": 0}),
             stderr="injected failure" if failed else "",
         )
 
@@ -835,11 +846,25 @@ class TestCloudInitBootstrap(unittest.TestCase):
         self.assertEqual(self.events, [])
 
     def test_success_verifies_before_enrollment_detachment_and_unlink(self):
-        _provision_vm_locked(self.config)
+        self.assertEqual(_provision_vm_locked(self.config), 101)
         self.assertIn("qm guest exec 101", self.events[0])
         self.assertEqual(self.events[1:], [
-            "enroll qm 101", "qm set 101 --delete cicustom", "rm -f /var/lib/vz/snippets/test.yaml",
+            "enroll qm 101", "qm set 101 --delete cicustom", "qm config 101",
+            "rm -f /var/lib/vz/snippets/test.yaml",
         ])
+
+    def test_inconclusive_detachment_preserves_snippet(self):
+        for output in ("", "name: replacement\n", "name: fixture\ncicustom: user=local:snippets/test.yaml\n"):
+            with self.subTest(output=output):
+                self.readback = output
+                _provision_vm_locked(self.config)
+                self.assertFalse(any(command.startswith("rm ") for command in self.events))
+
+    def test_confirmed_preboot_rollback_unlinks_snippet(self):
+        with patch("lib.proxmox.vm._create_vm", side_effect=_VMRemovedError("import failed")):
+            with self.assertRaisesRegex(ProvisionError, "import failed"):
+                _provision_vm_locked(self.config)
+        self.assertEqual(self.events, ["rm -f /var/lib/vz/snippets/test.yaml"])
 
     def test_verification_failure_destroys_before_unlinking(self):
         self.failed_command = "qm guest exec"
@@ -853,6 +878,12 @@ class TestCloudInitBootstrap(unittest.TestCase):
     def test_detach_failure_preserves_snippet(self):
         self.failed_command = "--delete cicustom"
         _provision_vm_locked(self.config)
+        self.assertFalse(any(command.startswith("rm ") for command in self.events))
+
+    @patch("lib.proxmox.vm._detach_user_data", side_effect=subprocess.TimeoutExpired("qm config", 120))
+    def test_detach_timeout_preserves_snippet_and_created_id(self, detach):
+        self.assertEqual(_provision_vm_locked(self.config), 101)
+        detach.assert_called_once()
         self.assertFalse(any(command.startswith("rm ") for command in self.events))
 
     def test_failed_destruction_preserves_potentially_referenced_snippet(self):
@@ -1031,6 +1062,19 @@ class TestVMDataDisks(unittest.TestCase):
 
 
 class TestReuseExistingVM(unittest.TestCase):
+    @patch("lib.proxmox.vm._ssh_run")
+    def test_create_only_refuses_address_before_changing_or_starting_guest(self, run):
+        run.side_effect = [
+            subprocess.CompletedProcess([], 0, "./101.conf\n", ""),
+            subprocess.CompletedProcess([], 0, "name: retained\nipconfig0: ip=192.0.2.50/24\n", ""),
+        ]
+        with self.assertRaisesRegex(ProvisionError, "Refusing to reuse VM 101"):
+            _reconcile_existing_vm(
+                "192.0.2.10", "192.0.2.50", "fixture", "root", [],
+                require_new=True, start_existing=True, desired_cores=2,
+            )
+        self.assertEqual(run.call_count, 2)
+
     @patch("lib.proxmox.vm._ssh_run")
     def test_finds_match(self, mock_run):
         # The stored configurations of both mention the address; only 101 uses it.

@@ -216,6 +216,7 @@ def _ssh_run(
     quiet: bool = False,
     input_data: Optional[str] = None,
     timeout: int = 120,
+    warn_on_failure: bool = True,
 ) -> subprocess.CompletedProcess[str]:
     """Run a command on the Proxmox host via SSH."""
     display_cmd = log_cmd if log_cmd is not None else cmd
@@ -238,7 +239,7 @@ def _ssh_run(
         text=True,
         timeout=ssh_process_timeout(timeout, batch_mode=ssh_batch_mode()),
     )
-    if result.returncode != 0:
+    if result.returncode != 0 and warn_on_failure:
         stderr = result.stderr.strip()
         if stderr and not quiet:
             print(f"    Warning: {stderr[:200]}")
@@ -660,12 +661,10 @@ def _get_next_vmid(
     if dry_run:
         return 100
 
-    try:
-        vmid = int(result.stdout.strip())
-    except (ValueError, TypeError):
-        raise ProvisionError(
-            f"Could not determine next VMID: {result.stdout.strip()}"
-        )
+    raw = (result.stdout or "").strip()
+    if result.returncode or not re.fullmatch(r"[1-9][0-9]{2,8}", raw):
+        raise ProvisionError(f"Could not determine next VMID: {command_error(result, 'invalid ID')}")
+    vmid = int(raw)
 
     print(f"  ✓ Next VMID: {vmid}")
     return vmid
@@ -1140,17 +1139,20 @@ def ensure_guest_ipv4_route(
         print(f"  ✓ Guest IPv4 default route already uses {gateway_ip}")
 
 
-def _guest_ssh_reachable_from_controller(target_ip: str) -> bool:
+def _guest_ssh_reachable_from_controller(target_ip: str, *, count_refusal: bool = False) -> bool:
     """Probe TCP readiness when guest policy excludes node-originated SSH.
 
     This does not authenticate the guest; the subsequent SSH connection must
-    still verify its enrolled host key.
+    still verify its enrolled host key. A TCP refusal is evidence of an
+    occupied address for allocation checks, but never of SSH readiness.
     """
     if not validate_ip_address(target_ip):
         raise ProvisionError("Invalid guest IPv4 address")
     try:
         with socket.create_connection((target_ip, 22), timeout=3):
             return True
+    except ConnectionRefusedError:
+        return count_refusal
     except OSError:
         return False
 
@@ -1238,20 +1240,75 @@ def _guest_known_hosts_paths() -> StrList:
     return [get_workspace_known_hosts_path(), "~/.ssh/known_hosts"]
 
 
+# Run in one SSH request. Stopped guests cannot answer probes. Include pending
+# assignments of both guest types across the cluster, but skip old snapshots.
+_CHECK_GUEST_ADDRESS = r"""
+from __future__ import annotations
+
+import errno
+import re
+import socket
+import subprocess
+import sys
+from pathlib import Path
+
+nodes, address = sys.argv[1:]
+assigned = re.compile(r"(?:^|[,\s])ip=" + re.escape(address) + r"(?=/|,|\s|$)")
+members = list(Path(nodes).iterdir())
+if not members:
+    sys.exit(1)
+for node in members:
+    for kind in ("qemu-server", "lxc"):
+        for path in (node / kind).iterdir():
+            if path.suffix != ".conf":
+                continue
+            active = True
+            for line in path.read_text().splitlines():
+                if line.startswith("["):
+                    active = line.strip() == "[PENDING]"
+                elif active and re.match(r"(?:ipconfig|net)[0-9]+:", line) and assigned.search(line):
+                    print("ASSIGNED")
+                    sys.exit(0)
+
+ping = subprocess.run(["ping", "-c", "1", "-W", "2", address], stdout=subprocess.DEVNULL)
+if ping.returncode == 0:
+    print("IN_USE")
+elif ping.returncode == 1:
+    try:
+        with socket.create_connection((address, 22), timeout=3):
+            print("IN_USE")
+    except ConnectionRefusedError:
+        print("IN_USE")
+    except TimeoutError:
+        print("NO_REPLY")
+    except OSError as exc:
+        if exc.errno != errno.EHOSTUNREACH:
+            raise
+        print("NO_REPLY")
+else:
+    sys.exit(1)
+"""
+
+
 def require_unused_guest_address(target_ip: str, node_ip: str, user: str, ssh_opts: StrList) -> None:
-    """Refuse a new guest's address while another machine still answers at it.
+    """Require a successful inventory check and no response at a new guest's address.
 
     Together with creating the guest and reading its keys through Proxmox, this
     is what lets a new guest replace SSH host keys saved for a retired machine.
     """
     if not validate_ip_address(target_ip):
         raise ProvisionError("Invalid guest IPv4 address")
-    probe = (
-        f"{{ ping -c 1 -W 2 {target_ip} || timeout 3 bash -c '</dev/tcp/{target_ip}/22'; }} "
-        ">/dev/null 2>&1 && echo IN_USE"
+    result = _ssh_run(
+        node_ip, user, ssh_opts,
+        shlex.join(["python3", "-", "/etc/pve/nodes", target_ip]),
+        input_data=_CHECK_GUEST_ADDRESS, quiet=True,
     )
-    result = _ssh_run(node_ip, user, ssh_opts, probe, dry_run=False, quiet=True)
-    if "IN_USE" in (result.stdout or "") or _guest_ssh_reachable_from_controller(target_ip):
+    status = (result.stdout or "").strip()
+    if result.returncode or status not in {"ASSIGNED", "IN_USE", "NO_REPLY"}:
+        raise ProvisionError(f"Could not check whether guest address {target_ip} is unused")
+    if status == "ASSIGNED":
+        raise ProvisionError(f"Guest address {target_ip} is already assigned in Proxmox")
+    if status == "IN_USE" or _guest_ssh_reachable_from_controller(target_ip, count_refusal=True):
         raise ProvisionError(
             f"A machine already answers at {target_ip}, but no guest on {node_ip} is configured with "
             "that address. Choose a free address, or shut that machine down first"

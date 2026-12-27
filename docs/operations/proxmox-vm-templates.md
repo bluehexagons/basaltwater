@@ -31,7 +31,7 @@ qm create 9000 --name debian13-20261217 \
   --memory 1024 --cores 2 --cpu host --onboot 0 \
   --scsihw virtio-scsi-single --net0 virtio,bridge=vmbr0,firewall=1 \
   --serial0 socket --vga virtio \
-  --agent enabled=1,freeze-fs-on-backup=1 --rng0 source=/dev/urandom
+  --agent enabled=1 --rng0 source=/dev/urandom
 
 qm set 9000 \
   --scsi0 local-lvm:0,import-from=local:import/debian-13-genericcloud-amd64-20261217-2695.qcow2,discard=on,ssd=1,iothread=1 \

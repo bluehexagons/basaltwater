@@ -18,7 +18,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
 from lib.proxmox.guest import (
     _build_guest_hostname,
+    _CHECK_GUEST_ADDRESS,
     _create_with_vmid_retry,
+    _get_next_vmid,
     _get_guest_gateway,
     _get_host_nameservers,
     _guest_ssh_reachable_from_controller,
@@ -57,6 +59,16 @@ class TestBuildGuestHostname(unittest.TestCase):
 
 
 class TestProvisioningConcurrency(unittest.TestCase):
+    @patch("lib.proxmox.guest._ssh_run")
+    def test_next_vmid_requires_success_and_a_valid_id(self, run):
+        for rc, output in ((255, "101"), (0, "99"), (0, "1000000000"), (0, "1_01")):
+            with self.subTest(output=output):
+                run.return_value = subprocess.CompletedProcess([], rc, output, "")
+                with self.assertRaisesRegex(ProvisionError, "next VMID"):
+                    _get_next_vmid("pve1", "root", [])
+        run.return_value = subprocess.CompletedProcess([], 0, "101\n", "")
+        self.assertEqual(_get_next_vmid("pve1", "root", []), 101)
+
     def test_same_guest_identity_cannot_be_provisioned_twice(self) -> None:
         with guest_provisioning_locks("pve1", "10.0.0.50", "web-1"):
             with self.assertRaisesRegex(ProvisionError, "already provisioning"):
@@ -224,6 +236,11 @@ class TestWaitForGuestSsh(unittest.TestCase):
     def test_controller_probe_reports_unreachable(self, mock_connect) -> None:
         self.assertFalse(_guest_ssh_reachable_from_controller("192.0.2.40"))
 
+    @patch("lib.proxmox.guest.socket.create_connection", side_effect=ConnectionRefusedError)
+    def test_closed_port_counts_as_occupied_but_not_ready(self, mock_connect) -> None:
+        self.assertTrue(_guest_ssh_reachable_from_controller("192.0.2.40", count_refusal=True))
+        self.assertFalse(_guest_ssh_reachable_from_controller("192.0.2.40"))
+
     @patch("lib.proxmox.guest.socket.create_connection")
     def test_controller_probe_rejects_invalid_addresses(self, mock_connect) -> None:
         with self.assertRaisesRegex(ProvisionError, "Invalid guest IPv4"):
@@ -357,7 +374,7 @@ class TestProvisionedGuestHostKeyEnrollment(unittest.TestCase):
         def check():
             require_unused_guest_address("192.0.2.40", "192.0.2.10", "root", ["node-options"])
 
-        run.return_value = subprocess.CompletedProcess([], 1, "", "")
+        run.return_value = subprocess.CompletedProcess([], 0, "NO_REPLY\n", "")
         check()
         pins.assert_called_once()
         self.assertEqual("192.0.2.40", pins.call_args.args[0])
@@ -366,13 +383,42 @@ class TestProvisionedGuestHostKeyEnrollment(unittest.TestCase):
             check()
 
         pins.reset_mock()
-        for node_sees, controller_sees in (("IN_USE\n", False), ("", True)):
+        for node_sees, controller_sees in (("IN_USE\n", False), ("NO_REPLY\n", True)):
             with self.subTest(node=node_sees, controller=controller_sees):
                 run.return_value = subprocess.CompletedProcess([], 0, node_sees, "")
                 reachable.return_value = controller_sees
                 with self.assertRaisesRegex(ProvisionError, "already answers at 192.0.2.40"):
                     check()
+        reachable.return_value = False
+        for rc, status in ((0, "ASSIGNED"), (0, ""), (255, "NO_REPLY")):
+            with self.subTest(rc=rc, status=status):
+                run.return_value = subprocess.CompletedProcess([], rc, status, "")
+                with self.assertRaises(ProvisionError):
+                    check()
         pins.assert_not_called()
+
+    def test_address_inventory_includes_stopped_and_pending_guests_but_not_snapshots(self):
+        with tempfile.TemporaryDirectory() as nodes:
+            for kind in ("qemu-server", "lxc"):
+                os.makedirs(os.path.join(nodes, "node", kind))
+            for kind, data, expected in (
+                ("lxc", "net1: name=eth1,ip=192.0.2.4/24,type=veth", "ASSIGNED"),
+                ("qemu-server", "[PENDING]\nipconfig1: ip=192.0.2.4/24", "ASSIGNED"),
+                ("qemu-server", "ipconfig0: ip=192.0.2.40/24\n[old]\nipconfig0: ip=192.0.2.4/24", "NO_REPLY"),
+            ):
+                path = os.path.join(nodes, "node", kind, "123.conf")
+                with open(path, "w") as config:
+                    config.write(data)
+                with self.subTest(data=data), patch.object(sys, "argv", ["-", nodes, "192.0.2.4"]), \
+                     patch("subprocess.run", return_value=subprocess.CompletedProcess([], 1)), \
+                     patch("socket.create_connection", side_effect=TimeoutError()), \
+                     redirect_stdout(io.StringIO()) as output:
+                    try:
+                        exec(_CHECK_GUEST_ADDRESS, {})
+                    except SystemExit as exc:
+                        self.assertEqual(exc.code, 0)
+                    self.assertEqual(output.getvalue().strip(), expected)
+                os.unlink(path)
 
     @patch("lib.proxmox.guest._ssh_opts", return_value=["node-options"])
     @patch("lib.proxmox.guest._ssh_run")
