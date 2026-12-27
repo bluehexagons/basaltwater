@@ -18,8 +18,14 @@ To run it manually::
     PROXMOX_TEST_STORAGE=local-lvm \
     python3 -m unittest tests.test_proxmox_live
 
-    # Optional for VM runs: use a pre-uploaded qcow2 or explicit URL
+    # Optional for VM runs, select a catalog release (default debian)
+    PROXMOX_TEST_BASE=debian-12
+
+    # Override the catalog with a pre-uploaded qcow2
     PROXMOX_TEST_IMAGE=local:import/debian-13-genericcloud-amd64.qcow2
+
+    # Or use an HTTPS URL with a trusted SHA-512 digest
+    PROXMOX_TEST_IMAGE="$image_url" PROXMOX_TEST_IMAGE_SHA512="$expected_sha512"
 
     # LXC compatibility path
     BASALTWATER_RUN_LIVE_PROXMOX=1 \
@@ -49,6 +55,7 @@ import ipaddress
 import os
 import shlex
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -56,6 +63,7 @@ from uuid import uuid4
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
+from lib.cloud_images import DEFAULT_DEBIAN_BASE
 from lib.config import SetupConfig
 from lib.proxmox.guest import _ssh_opts, _wait_for_guest_ssh, resolve_guest_ssh_key
 from lib.proxmox.vm import provision_vm
@@ -71,6 +79,7 @@ from lib.proxmox.manage import (
     stop_container,
 )
 from lib.setup_rules.network import validate_network_setup_settings
+from lib.setup_rules.virtual_machines import validate_hosted_flags
 from lib.validation import (
     validate_network_interface_name,
     validate_proxmox_storage_name,
@@ -146,12 +155,12 @@ def _vm_config(host: ProxmoxHost, hostname: str, storage: str) -> SetupConfig:
         container_memory="2G",
         container_storage=[["root", storage, "10G"]],
         container_cores=1,
-        container_base="debian",
+        container_base=_env("PROXMOX_TEST_BASE") or DEFAULT_DEBIAN_BASE,
         vm_image=_env("PROXMOX_TEST_IMAGE"),
+        vm_image_sha512=_env("PROXMOX_TEST_IMAGE_SHA512"),
     )
     validate_network_setup_settings(config)
-    if not config.ssh_key:
-        raise ValueError("VM fixture requires a readable SSH private key and matching .pub file")
+    validate_hosted_flags(config)
     if config.host == host.address:
         raise ValueError("The VM fixture and Proxmox host must use different addresses")
     return config
@@ -182,20 +191,12 @@ def check_live_proxmox_prereqs() -> list[str]:
         else:
             if not 100 <= vmid <= 999999999:
                 errors.append("PROXMOX_TEST_VMID must be between 100 and 999999999")
-    else:
-        from lib.cloud_images import parse_image_argument
-
-        if _env("PROXMOX_TEST_IP"):
-            try:
-                _vm_config(_live_host_from_env(), "basaltwater-live-vm", "local-lvm")
-            except ValueError as exc:
-                errors.append(f"Invalid VM fixture configuration: {exc}")
-        vm_image = _env("PROXMOX_TEST_IMAGE")
-        if vm_image:
-            try:
-                parse_image_argument(vm_image)
-            except ValueError as exc:
-                errors.append(f"Invalid PROXMOX_TEST_IMAGE: {exc}")
+    elif _env("PROXMOX_TEST_IP"):
+        try:
+            _vm_config(_live_host_from_env(), "basaltwater-live-vm",
+                       _env("PROXMOX_TEST_STORAGE") or "local-lvm")
+        except ValueError as exc:
+            errors.append(f"Invalid VM fixture configuration: {exc}")
 
     if not errors:
         host = _live_host_from_env()
@@ -374,14 +375,50 @@ class TestLiveProxmoxSafety(unittest.TestCase):
                 self.fixture._destroy_owned_guest(9999)
         destroy.assert_not_called()
 
+    def _vm_environment(self) -> dict[str, str]:
+        key = Path(self.enterContext(tempfile.TemporaryDirectory())) / "fixture"
+        key.write_text("test private key")
+        key.with_suffix(".pub").write_text("test public key")
+        return {
+            "PROXMOX_TEST_HOST": self.fixture.host.address,
+            "PROXMOX_TEST_IP": "192.0.2.21/24",
+            "PROXMOX_TEST_SSH_KEY": str(key),
+        }
+
     def test_vm_fixture_passes_cidr_and_key_to_provisioning(self) -> None:
-        with patch.dict(os.environ, {"PROXMOX_TEST_IP": "192.0.2.21/24"}, clear=True), \
-             patch(f"{__name__}.resolve_guest_ssh_key", return_value="/keys/fixture"):
-            config = _vm_config(self.fixture.host, "owned-vm", "local-lvm")
+        env = self._vm_environment()
+        with patch.dict(os.environ, env, clear=True):
+            config = _vm_config(_live_host_from_env(), "owned-vm", "local-lvm")
         self.assertEqual(config.host, "192.0.2.21")
         self.assertEqual(config.static_ipv4, "192.0.2.21/24")
-        self.assertEqual(config.ssh_key, "/keys/fixture")
+        self.assertEqual(config.ssh_key, env["PROXMOX_TEST_SSH_KEY"])
+        self.assertEqual(config.container_base, "debian")
         self.assertFalse(config.guest_autostart)
+
+    def test_vm_fixture_selects_catalog_release_or_verified_image(self) -> None:
+        env = self._vm_environment()
+        with patch.dict(os.environ, env, clear=True):
+            os.environ["PROXMOX_TEST_BASE"] = "debian-12"
+            config = _vm_config(_live_host_from_env(), "owned-vm", "local-lvm")
+            self.assertEqual(config.container_base, "debian-12")
+            self.assertIsNone(config.vm_image)
+            os.environ["PROXMOX_TEST_IMAGE"] = "https://example.test/guest.qcow2"
+            os.environ["PROXMOX_TEST_IMAGE_SHA512"] = "a" * 128
+            config = _vm_config(_live_host_from_env(), "owned-vm", "local-lvm")
+            self.assertEqual(config.vm_image, "https://example.test/guest.qcow2")
+            self.assertEqual(config.vm_image_sha512, "a" * 128)
+
+    def test_vm_preflight_rejects_invalid_image_selection_before_ssh(self) -> None:
+        env = self._vm_environment()
+        for options, error in (
+            ({"PROXMOX_TEST_BASE": "unknown"}, "No cloud image"),
+            ({"PROXMOX_TEST_IMAGE": "https://example.test/guest.qcow2"}, "--image-sha512"),
+            ({"PROXMOX_TEST_IMAGE_SHA512": "a" * 128}, "--image-sha512 requires --image"),
+        ):
+            with self.subTest(options=options), patch.dict(os.environ, env | options, clear=True), \
+                 patch(f"{__name__}._run_on_host") as run:
+                self.assertIn(error, " ".join(check_live_proxmox_prereqs()))
+                run.assert_not_called()
 
     def test_vm_preflight_rejects_a_bare_address_before_ssh(self) -> None:
         env = {"PROXMOX_TEST_HOST": "192.0.2.10", "PROXMOX_TEST_IP": "192.0.2.21"}
