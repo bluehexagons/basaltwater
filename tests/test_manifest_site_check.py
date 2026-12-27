@@ -9,6 +9,7 @@ import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import StringIO
 import json
+import shutil
 from pathlib import Path
 import tempfile
 import threading
@@ -314,6 +315,70 @@ class OutputTests(unittest.TestCase):
         report = check_output(str(self.root), component="site")
         self.assertEqual(report["findings"][0]["issue"], "missing_page")
         self.assertTrue(self.check()["ok"])
+
+    def test_compare_immutable_bytes_using_the_deployment_rules(self):
+        for name in ("_immutable/editor-Q7PA27VF.js", "main.3f2a9c1b.js", "_next/static/icon.svg",
+                     "fixed.js", "photo-20240115.jpg", "app-Q7PA27VF.js"):
+            path = self.site / name
+            path.parent.mkdir(exist_ok=True, parents=True)
+            path.write_bytes(b"v1")
+        shutil.copytree(self.site, self.root / "old")
+        for name in ("fixed.js", "photo-20240115.jpg", "app-Q7PA27VF.js"):
+            (self.site / name).write_bytes(b"v2")
+        stable = self.check(previous="old")
+        self.assertTrue(stable["ok"])
+        self.assertEqual(stable["comparison"]["immutable_checked"], 3)
+        for name in ("_immutable/editor-Q7PA27VF.js", "main.3f2a9c1b.js", "_next/static/icon.svg"):
+            (self.site / name).write_bytes(b"v2")
+        broken = self.check(previous="old")
+        self.assertFalse(broken["ok"])
+        self.assertEqual(broken["comparison"]["immutable_changed"], 3)
+        self.assertEqual({f["issue"] for f in broken["findings"]}, {"immutable_changed"})
+        self.assertEqual(broken["comparison"]["change_bytes"], 0)
+        (self.site / "main.3f2a9c1b.js").rename(self.site / "main.67db12a0.js")
+        (self.site / "_immutable/editor-Q7PA27VF.js").unlink()
+        (self.site / "_next/static/icon.svg").write_bytes(b"v1")
+        fixed = self.check(previous="old")
+        self.assertTrue(fixed["ok"])
+        self.assertEqual(fixed["comparison"]["immutable_removed"], 2)
+        self.assertEqual(fixed["comparison"]["change_bytes"], -2)
+
+    def test_previous_uses_the_mounted_url_and_is_bounded(self):
+        (self.site / "file.js").write_bytes(b"v2")
+        old = self.root / "old"
+        shutil.copytree(self.site, old)
+        (old / "file.js").write_bytes(b"v1")
+        report = self.check(previous="old", mount="/_next/static")
+        self.assertEqual(report["findings"][0]["path"], "file.js")
+        self.assertTrue(self.check(previous="old", mount="/static")["ok"])
+        with patch("lib.manifest_output._MAX_HASH_BYTES", 1), self.assertRaisesRegex(ValueError, "comparison limit"):
+            self.check(previous="old", mount="/_next/static")
+        for value in ("dist", "./dist/", "dist/nested", ".", "../old", str(old)):
+            with self.assertRaises(ValueError):
+                self.check(previous=value)
+        (old / "unsafe").symlink_to(self.page)
+        with self.assertRaises(ValueError):
+            self.check(previous="old")
+
+    def test_limits_include_unreferenced_assets_and_allow_exact_sizes(self):
+        body = b"\xef\xbb\xbf<html>Example</html>"
+        self.page.write_bytes(body)
+        self.assertEqual(self.check()["entry_sha256"], hashlib.sha256(body).hexdigest())
+        (self.site / "extra.bin").write_bytes(b"x" * 100)
+        size = len(body) + 100
+        passing = self.check(max_total_bytes=size, max_file_bytes=100)
+        self.assertTrue(passing["ok"])
+        self.assertEqual(passing["total_bytes"], size)
+        failing = self.check(max_total_bytes=size - 1, max_file_bytes=99)
+        self.assertEqual([f["issue"] for f in failing["findings"]], ["output_too_large", "file_too_large"])
+        self.assertEqual(failing["findings"][1]["path"], "extra.bin")
+        for invalid in (-1, False, "1"):
+            with self.assertRaises(ValueError):
+                self.check(max_total_bytes=invalid)
+        with patch("lib.manifest_output._MAX_TEXT", 1):
+            report = self.check(max_total_bytes=size)
+            self.assertIsNone(report["entry_sha256"])
+            self.assertEqual(report["total_bytes"], size)
 
     def test_output_bounds_and_symlinks(self):
         self.assertTrue(self.check()["ok"])

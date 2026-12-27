@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
-import hashlib
+from dataclasses import replace
 import http.client
 import os
 from pathlib import Path
@@ -15,7 +15,7 @@ import tempfile
 import time
 import zlib
 
-from lib.manifest_output import check_output, print_output_report, select_output
+from lib.manifest_output import inspect_output, print_output_report, select_output, select_previous, validate_limits
 from lib.manifest_site_check import MAX_PAGES, SiteCheckError, check_site, print_site_report
 from lib.nginx_config import static_rehearsal_config
 from lib.nginx_validation import validate_nginx_path
@@ -66,12 +66,15 @@ def _serve(root: Path, mount: str, spa: bool):
 
 
 def rehearse(repository: str, *, component: str | None = None, output: str | None = None,
-             mount: str | None = None, spa: bool = False, pages: tuple[str, ...] = ()) -> dict:
+             mount: str | None = None, spa: bool = False, pages: tuple[str, ...] = (),
+             previous: str | None = None, max_total_bytes: int | None = None, max_file_bytes: int | None = None) -> dict:
     """Check one bounded snapshot, then verify its entry and additional routes over HTTP."""
     stage = "selection"
     report = {}
     try:
+        validate_limits(max_total_bytes, max_file_bytes)
         site = select_output(repository, component=component, output=output, mount=mount, spa=spa)
+        old = select_previous(site, previous)
         if len(pages) >= MAX_PAGES:
             raise ValueError(f"Add at most {MAX_PAGES - 1} pages besides the mount.")
         paths = [site.mount]
@@ -93,16 +96,16 @@ def rehearse(repository: str, *, component: str | None = None, output: str | Non
             staged.mkdir()
             snapshot_static_release(str(source), str(staged), ["."], limits=_LIMITS)
             stage = "output"
-            checked = check_output(directory, output="site", mount=site.mount, spa=site.spa, require_complete=True)
-            checked["output"] = site.directory
+            snapshot = replace(site, snapshot=staged)
+            checked = inspect_output(snapshot, previous=old, require_complete=True,
+                                     max_total_bytes=max_total_bytes, max_file_bytes=max_file_bytes)
             report["build"] = checked
             if not checked["ok"]:
                 return failure(checked["issue"], checked["error"], stage=stage, **report)
-            entry = next((staged / name for name in ("index.html", "index.htm") if (staged / name).is_file()), None)
-            if entry is None:
+            digest = checked["entry_sha256"]
+            if digest is None:
                 return failure("missing_page", "Include index.html or index.htm at the mount.", stage=stage, **report)
-            digest = hashlib.sha256(entry.read_bytes()).hexdigest()
-            report.update(entry=entry.name, entry_sha256=digest)
+            report.update(entry=checked["entry"], entry_sha256=digest)
             stage = "nginx"
             with _serve(root, site.mount, site.spa) as endpoint:
                 stage = "delivery"
@@ -124,13 +127,14 @@ def rehearse(repository: str, *, component: str | None = None, output: str | Non
 
 def run_rehearsal(args) -> int:
     result = rehearse(args.repository, component=args.component, output=args.output,
-                      mount=args.mount, spa=args.spa, pages=args.page)
+                      mount=args.mount, spa=args.spa, pages=args.page, previous=args.previous,
+                      max_total_bytes=args.max_total_bytes, max_file_bytes=args.max_file_bytes)
     if args.json:
         return write_result(result)
     if "build" in result:
         print_output_report(result["build"])
     if "delivery" in result:
-        print_site_report(result["delivery"])
+        print_site_report(result["delivery"], show_digests=False)
     elif not result["ok"] and result.get("build", {}).get("ok", True):
         print(f"{result['stage']}: {result['error']}")
     return exit_status(result)

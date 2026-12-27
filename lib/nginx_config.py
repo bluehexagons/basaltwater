@@ -7,6 +7,7 @@ from collections.abc import Callable
 import hashlib
 import ipaddress
 import os
+import re
 from pathlib import Path
 import select
 import shlex
@@ -407,6 +408,8 @@ class _StaticVariables(NamedTuple):
 
 def _make_static_maps(domain_slug: str) -> tuple[str, _StaticVariables]:
     """Define cache, HSTS and SPA fallback behavior for one site's static files."""
+    from lib.nginx_validation import IMMUTABLE_PATHS
+
     # Keep identifiers valid and short enough for Nginx's default hash buckets.
     # Hash the original slug so replacing punctuation cannot alias site names.
     token = hashlib.sha256(domain_slug.encode("utf-8")).hexdigest()[:16]
@@ -418,12 +421,14 @@ def _make_static_maps(domain_slug: str) -> tuple[str, _StaticVariables]:
     # digests of at least eight characters with both letters and digits.
     # A missing script or style must stay a 404. Answering it with the SPA page
     # makes browsers report a MIME error after a release removes old chunks.
+    rules = "\n".join(
+        f'    "~{"*" if pattern.flags & re.IGNORECASE else ""}{pattern.pattern}" "{_IMMUTABLE}";'
+        for pattern in IMMUTABLE_PATHS
+    )
     maps = fr"""
 map $uri {names.cache_control} {{
     default "no-cache";
-    "~/(?:_astro|_nuxt|_next/static|_app/immutable)/" "{_IMMUTABLE}";
-    "~*/_immutable/[^?]+[.-][a-z0-9_-]{{8,64}}\.(?:js|mjs|css|wasm|woff2?|png|jpe?g|gif|webp|avif|svg)$" "{_IMMUTABLE}";
-    "~*[.-](?=[a-f]*[0-9])(?=[0-9]*[a-f])[0-9a-f]{{8,64}}(?:\.chunk)?\.(?:js|mjs|css|woff2?|png|jpe?g|gif|webp|avif|svg)$" "{_IMMUTABLE}";
+{rules}
 }}
 
 map $scheme {names.hsts} {{

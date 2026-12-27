@@ -382,6 +382,9 @@ def add_project_manifest_subparser(subparsers: argparse._SubParsersAction) -> No
         select.add_argument("--output", help="Repository-relative directory containing the built site")
         output.add_argument("--mount", help="URL prefix (default component path or /)")
         output.add_argument("--spa", action="store_true", help="Use SPA fallback with --output (components declare their own)")
+        output.add_argument("--previous", metavar="DIRECTORY", help="Compare immutable files with a previous build in the repository")
+        output.add_argument("--max-total-bytes", type=int, metavar="N", help="Fail if the entire output exceeds this size")
+        output.add_argument("--max-file-bytes", type=int, metavar="N", help="Fail if any built file exceeds this size")
         if name == "rehearse":
             output.add_argument("--page", action="append", default=[], metavar="/PATH",
                                 help="Also check this path within the mount (repeatable)")

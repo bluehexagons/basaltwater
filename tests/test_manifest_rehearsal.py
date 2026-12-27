@@ -63,6 +63,7 @@ class RehearsalTests(unittest.TestCase):
             for path in ("../private", self.repository):
                 self.assertEqual(self.command("--output", path, code=2)["issue"], "invalid_input")
             self.command("--component", "site", "--spa", code=2)
+            self.command("--output", "my output", "--max-file-bytes", "-1", code=2)
             self.command("--output", "my output", *(["--page", "/"] * 20), code=2)
             snapshot.assert_not_called()
 
@@ -94,13 +95,27 @@ class RehearsalTests(unittest.TestCase):
             self.assertEqual(result["stage"], "snapshot")
             serve.assert_not_called()
 
+    def test_previous_and_size_limits_apply_before_starting_nginx(self):
+        asset = self.site / "app.a35ce812.js"
+        asset.write_text("before")
+        shutil.copytree(self.site, self.root / "old")
+        asset.write_text("after")
+        with patch.object(manifest_rehearsal, "_serve") as serve:
+            result = self.command("--output", "my output", "--previous", "old", "--max-total-bytes", "1",
+                                  "--max-file-bytes", "10", code=1)
+            self.assertEqual(result["stage"], "output")
+            self.assertEqual([item["issue"] for item in result["build"]["findings"]],
+                             ["immutable_changed", "output_too_large", "file_too_large"])
+            self.assertEqual(result["build"]["comparison"]["change_bytes"], -1)
+            serve.assert_not_called()
+
     def test_missing_nginx_keeps_build_evidence_and_removes_staging(self):
         with patch.object(manifest_rehearsal.shutil, "which", return_value=None), \
-                patch.object(manifest_rehearsal, "check_output", wraps=manifest_rehearsal.check_output) as check:
+                patch.object(manifest_rehearsal, "inspect_output", wraps=manifest_rehearsal.inspect_output) as check:
             result = self.command("--output", "my output", code=1)
         self.assertEqual((result["issue"], result["stage"]), ("unavailable", "nginx"))
         self.assertTrue(result["build"]["ok"])
-        self.assertFalse(Path(check.call_args.args[0]).exists())
+        self.assertFalse(check.call_args.args[0].snapshot.parent.exists())
 
     @unittest.skipUnless(_NGINX, "requires Nginx and its MIME table")
     def test_real_subpath_component_uses_a_frozen_snapshot_and_no_dns_or_tcp(self):

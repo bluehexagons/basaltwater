@@ -14,6 +14,7 @@ import time
 from urllib.parse import quote, urljoin, urlsplit
 import zlib
 
+from lib.nginx_validation import immutable_asset
 from lib.tool_results import exception_issue, exit_status, failure, from_report, write_result
 from lib.validation import validate_network_port, validate_no_control_characters
 from lib.validators import validate_host
@@ -24,9 +25,6 @@ MAX_ASSETS = 200
 _MAX_TEXT = 4 * 1024 * 1024
 _MAX_BODY = 64 * 1024 * 1024
 _TEXT = re.compile(r"text/|(?:application|image)/(?:\S+\+)?(?:javascript|json|xml)\b")
-_FRAMEWORK_FILES = re.compile(r"/(?:_astro|_nuxt|_next/static|_app/immutable)/.")
-_IMMUTABLE_NAME = re.compile(r"/_immutable/[^?]+[.-][a-z0-9_-]{8,64}\.(?:js|mjs|css|wasm|woff2?|png|jpe?g|gif|webp|avif|svg)$",
-                             re.IGNORECASE | re.ASCII)
 _HEX_DIGEST = re.compile(r"[.-](?=[a-f]*\d)(?=\d*[a-f])[0-9a-f]{8,64}(?:\.chunk)?\.\w+$", re.IGNORECASE | re.ASCII)
 # esbuild writes eight capitals and digits. Vite's base64 mixes cases, unlike a
 # capitalized word or a date.
@@ -224,7 +222,8 @@ def _target(parsed) -> str:
 
 def _fingerprinted(target: str) -> bool:
     path = target.partition("?")[0]
-    return any(pattern.search(path) for pattern in (_FRAMEWORK_FILES, _IMMUTABLE_NAME, _HEX_DIGEST, _SHORT_DIGEST))
+    # Advisory checks also recognize likely bundler names outside immutable routes.
+    return immutable_asset(path) or any(pattern.search(path) for pattern in (_HEX_DIGEST, _SHORT_DIGEST))
 
 
 def _check_compression(site: _Site, target: str, response: _Response) -> None:
@@ -364,12 +363,12 @@ def run_site_check_command(args: argparse.Namespace) -> int:
     return exit_status(result)
 
 
-def print_site_report(result: dict) -> None:
+def print_site_report(result: dict, *, show_digests: bool = True) -> None:
     for page in result.get("pages", []):
         details = (f"redirects to {page['redirect']}" if "redirect" in page else
                    f"{page['assets']} files, {page['rechecked']} checked again on each visit")
         print(f"{page['url']}: status {page['status']}, {details}")
-        if "sha256" in page:
+        if show_digests and "sha256" in page:
             print(f"  HTML SHA-256 {page['sha256']}")
     for item in result.get("findings", []):
         print(f"\n{item['severity'].capitalize()}: {item['summary']} ({item['count']})")

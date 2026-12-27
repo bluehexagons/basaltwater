@@ -96,7 +96,11 @@ class WebRelease(nginx_fixture.NginxServingCase):
     def test_upgrade(self):
         url = f"http://127.0.0.1:{self.http_port}"
         for directory, mount in (("app", "/app"), ("next", "/app"), ("guide", "/")):
-            result = check_output(str(self.root), output=directory, mount=mount, require_complete=True)
+            result = check_output(str(self.root), output=directory, mount=mount, require_complete=True,
+                                  previous="app" if directory == "next" else None)
+            if directory == "next":
+                self.assertEqual(result["comparison"]["immutable_checked"], 1)
+                self.assertEqual(result["comparison"]["immutable_removed"], 2)
             self.assertTrue(result["ok"], result)
         next_files = artifact_hashes(str(self.root / "next"))
         self.assert_page("/unknown", 404, "Page missing")

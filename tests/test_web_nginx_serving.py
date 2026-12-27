@@ -16,6 +16,7 @@ from common.web_panel_steps import render_web_panel_nginx
 from lib.config import WEB_PANEL_CA_HTTP_PORT
 from lib.headscale import server as headscale_server
 from lib.nginx_config import generate_merged_nginx_config
+from lib.nginx_validation import immutable_asset
 from tests import nginx_fixture
 
 
@@ -95,6 +96,7 @@ class TestDeployedStaticSites(nginx_fixture.NginxServingCase):
                 status, headers, _body = self.get(path)
                 self.assertEqual(status, 200)
                 self.assertEqual(headers.get_all("Cache-Control"), [policy])
+                self.assertEqual(immutable_asset(path), policy == _IMMUTABLE)
         self.assertEqual(self.get("/main.ffff1111.js")[1].get_all("Cache-Control"), ["no-cache"])
 
     def test_module_and_manifest_types(self) -> None:
