@@ -12,8 +12,8 @@ The flow is:
 2. Download or reuse the qcow2 on the Proxmox node and verify its SHA-512.
 3. Allocate the next VMID, detect the bridge / gateway / nameservers (reused
    helpers from :mod:`lib.proxmox.node`).
-4. ``qm create`` with a recovery console + virtio-scsi. Desktop/RDP guests
-   receive VirtIO-GPU for noVNC; server guests retain the serial console.
+4. ``qm create`` with a serial console and virtio-scsi. Desktop/RDP guests
+   and Debian 13 catalog images also receive a VirtIO display.
 5. Import the qcow2 with ``scsi0``'s ``import-from`` option into the root
    storage, set boot order, attach a cloud-init drive.
 6. Cloud-init: user/SSH key/IP from basaltwater, then resize to the requested
@@ -697,9 +697,11 @@ def _preflight_data_disk_capacity(
             )
 
 
-def _needs_graphical_console(config: SetupConfig) -> bool:
-    """Return whether a hosted VM needs a Proxmox graphical console."""
-    return config.include_desktop or config.enable_rdp
+def _needs_graphical_console(config: SetupConfig, image: CloudImage | None) -> bool:
+    """Keep a display for Trixie GRUB even on servers (Debian bug #1111240)."""
+    return config.include_desktop or config.enable_rdp or (
+        image is not None and image["codename"] == "trixie"
+    )
 
 
 def _parse_existing_vm(vmid: int, config_text: str) -> _ExistingVM:
@@ -2372,6 +2374,7 @@ def _provision_vm_locked(
     )
 
     resolved, catalog_entry = _resolve_image(config, image)
+    graphical_console = _needs_graphical_console(config, catalog_entry)
 
     needs_public_key = not dry_run and not require_existing_vm
     pub_path = _resolve_public_key_path(config.ssh_key) if needs_public_key else None
@@ -2439,7 +2442,7 @@ def _provision_vm_locked(
         )
         print(
             "  Console: "
-            + ("VirtIO-GPU + serial" if _needs_graphical_console(config) else "serial")
+            + ("VirtIO-GPU + serial" if graphical_console else "serial")
         )
         root_hardware = disk_hardware_settings["root"]
         print(
@@ -2714,7 +2717,7 @@ def _provision_vm_locked(
                 "hostname": hostname,
                 "user_data_path": user_data_path,
                 "user_data_ref": user_data_ref,
-                "graphical_console": _needs_graphical_console(config),
+                "graphical_console": graphical_console,
                 "node_ip": node_ip,
                 "user": user,
                 "ssh_opts": ssh_opts,

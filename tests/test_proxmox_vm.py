@@ -427,9 +427,22 @@ class TestVMHardwareProfile(unittest.TestCase):
         rdp = MagicMock(include_desktop=False, enable_rdp=True)
         server = MagicMock(include_desktop=False, enable_rdp=False)
 
-        self.assertTrue(_needs_graphical_console(desktop))
-        self.assertTrue(_needs_graphical_console(rdp))
-        self.assertFalse(_needs_graphical_console(server))
+        self.assertTrue(_needs_graphical_console(desktop, None))
+        self.assertTrue(_needs_graphical_console(rdp, None))
+        self.assertFalse(_needs_graphical_console(server, None))
+
+    def test_server_console_follows_resolved_image(self):
+        server = MagicMock(include_desktop=False, enable_rdp=False)
+        for base, override, graphical in (
+            ("debian", None, True),
+            ("debian-13", None, True),
+            ("debian-12", None, False),
+            ("debian", "local:import/other.qcow2", False),
+        ):
+            with self.subTest(base=base, override=override):
+                server.container_base = base
+                _, image = _resolve_image(server, override)
+                self.assertEqual(_needs_graphical_console(server, image), graphical)
 
     def test_per_device_settings_override_vm_defaults(self):
         config = SetupConfig(

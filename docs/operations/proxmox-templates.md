@@ -30,7 +30,7 @@ catalog checksum before running these commands on the Proxmox node.
 qm create 9000 --name debian13-20261217-template \
   --memory 768 --cores 1 --cpu host --onboot 0 --ostype l26 \
   --scsihw virtio-scsi-single --net0 virtio,bridge=vmbr0 \
-  --serial0 socket --vga serial0 --agent enabled=1
+  --serial0 socket --vga virtio --agent enabled=1
 qm disk import 9000 \
   /mnt/pve/image-store/import/debian-13-genericcloud-amd64-20261217-2695.qcow2 \
   local-lvm --format raw

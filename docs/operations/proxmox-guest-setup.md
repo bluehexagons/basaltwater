@@ -4,12 +4,15 @@
 
 ## Graphical VM hardware baseline
 
-Provisioned VMs that include a desktop or enable RDP are created with both a
-VirtIO-GPU display and a serial socket. The VirtIO device supplies a usable
-Proxmox noVNC recovery console; the serial socket remains available for boot
-diagnostics. Server-only VMs retain `vga: serial0` to avoid an unused emulated
-display. Existing desktop VMs created with a serial-only display can be shut
-down and changed with `qm set VMID --vga virtio` on the Proxmox node.
+New VMs always have a serial socket for boot diagnostics. Desktop and RDP
+profiles also get a VirtIO display for the Proxmox noVNC recovery console.
+Basaltwater includes that display on servers using the Debian 13 catalog
+image because GRUB can stall before loading Linux with only a serial console.
+See [Debian bug 1111240](https://bugs.debian.org/1111240).
+
+Debian 12 and custom `--image` servers still use `vga: serial0`. Setup leaves
+existing displays unchanged. If a serial-only guest stalls at GRUB, shut it
+down and run `qm set VMID --vga virtio` on the Proxmox node before restarting.
 
 The emulated display does **not** by itself accelerate an XRDP session.
 xorgxrdp creates its own resizable X.Org display with the `xrdpdev` driver.
@@ -22,7 +25,7 @@ The resulting Proxmox baseline is:
 
 | Setting | Basaltwater default | Rationale / alternative |
 | --- | --- | --- |
-| Display | VirtIO-GPU for desktop/RDP; serial-only for servers | VirtIO-GPU is a recovery console, not XRDP acceleration by itself. QXL/SPICE and `virtio-gl` do not replace the guest render-node probe. |
+| Display | VirtIO-GPU for desktop/RDP and Debian 13 catalog images | Provides a recovery console and avoids serial-only GRUB stalls. QXL/SPICE and `virtio-gl` do not replace the guest render-node probe. |
 | Serial | `serial0: socket` | Retains low-level diagnostics alongside the graphical console. |
 | CPU | `host` | Best performance on one node or a CPU-homogeneous cluster. Use `--cpu-type` with a compatible `x86-64-v*` model when cross-generation live migration matters. |
 | Machine/firmware | Proxmox defaults | Q35/OVMF are not required for an emulated display or XRDP; prefer them when PCIe GPU passthrough requires them. |
