@@ -596,6 +596,65 @@ def _make_godot_location(path: str, serve_path: str) -> str:
     }}"""
 
 
+_HIDDEN_FILES = """    location ~ "/\\.(?!well-known/)" {
+        deny all;
+        access_log off;
+        log_not_found off;
+    }"""
+
+
+def _static_route(path: str, directory: str, spa: bool, variables: _StaticVariables, index: int) -> str:
+    location = path.rstrip("/") or "/"
+    try_files = "$uri $uri.html $uri.htm $uri/ =404"
+    if spa:
+        # Client-side routes load the entry page. Missing code stays a 404.
+        prefix = path.rstrip("/") + "/"
+        try_files = f"$uri $uri.html $uri/ {prefix}{variables.spa_entry} =404"
+    return _make_static_location(location, directory, "index.html index.htm", try_files,
+                                 f"# Static site for {path}", variables, f"@not_found_{index}")
+
+
+def static_rehearsal_config(root: str, mount: str, spa: bool) -> str:
+    """Serve just the staged output using the deployment's static rules on a private socket."""
+    from lib.nginx_validation import validate_nginx_path
+
+    root = validate_nginx_path(root)
+    mount = validate_nginx_path(mount)
+    maps, variables = _make_static_maps("rehearsal")
+    route = _static_route(mount, f"{root}/site", spa, variables, 0)
+    # Reuse only compression directives from the packaged template. Its listeners,
+    # system paths and includes belong to the installed server.
+    template = Path(__file__).resolve().parents[1] / "web/config/nginx.conf.template"
+    gzip = "\n".join(line for line in template.read_text(encoding="utf-8").splitlines()
+                     if line.strip().startswith(("gzip ", "gzip_")))
+    return f"""daemon off;
+master_process off;
+pid {root}/nginx.pid;
+error_log stderr;
+events {{}}
+http {{
+    access_log off;
+    default_type application/octet-stream;
+    client_body_temp_path {root}/body;
+    proxy_temp_path {root}/proxy;
+    fastcgi_temp_path {root}/fastcgi;
+    uwsgi_temp_path {root}/uwsgi;
+    scgi_temp_path {root}/scgi;
+{gzip}
+{maps}
+server {{
+    listen unix:{root}/http.sock;
+    absolute_redirect off;
+    root {root}/empty;
+{_MIME_TYPES}
+    location ^~ /.well-known/acme-challenge/ {{ return 404; }}
+{route}
+{_HIDDEN_FILES}
+}}
+}}
+"""
+
+
 def generate_merged_nginx_config(
     domain: Optional[str],
     deployments: Deployments,
@@ -653,28 +712,11 @@ def generate_merged_nginx_config(
             if dep.get('project_type') == 'godot-web':
                 locations.append(_make_godot_location(location_path, serve_path))
                 continue
-            index_file = "index.html index.htm"
             project_type = dep.get('project_type', 'static')
-            
-            try_files = "$uri $uri.html $uri.htm $uri/ =404"
-            if project_type == 'node' or (
-                project_type == 'static' and dep.get('spa') is True
-            ):
-                # Client-side routes load the entry page; missing code stays a 404.
-                prefix = "/" if location_path == "/" else f"{location_path}/"
-                try_files = f"$uri $uri.html $uri/ {prefix}{static_variables.spa_entry} =404"
-            
-            locations.append(_make_static_location(
-                location_path, serve_path, index_file, try_files, f"# Static site for {path}",
-                static_variables, f"@not_found_{index}",
-            ))
+            spa = project_type == "node" or (project_type == "static" and dep.get("spa") is True)
+            locations.append(_static_route(path, serve_path, spa, static_variables, index))
 
-    # Hidden files stay private, except the public /.well-known/ namespace.
-    locations.append("""    location ~ "/\\.(?!well-known/)" {
-        deny all;
-        access_log off;
-        log_not_found off;
-    }""")
+    locations.append(_HIDDEN_FILES)
 
     acme_location = locations[0]
     http_content = f"""

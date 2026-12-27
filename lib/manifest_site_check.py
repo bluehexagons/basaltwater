@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass, field
+import hashlib
 import http.client
 import re
 import secrets
+import socket
 import ssl
 import time
 from urllib.parse import quote, urljoin, urlsplit
@@ -36,6 +38,7 @@ _MONTH = 30 * 24 * _HOUR
 # Severity, what was seen and what to do, in the order they are reported.
 _ISSUES = {
     "page_unavailable": ("error", "Page did not return HTML with status 200", "Check the address, the route and the active release."),
+    "page_mismatch": ("error", "The first page differs from the expected build", "Check the active release, cached HTML and edge transformations."),
     "asset_unavailable": ("error", "Page refers to a file that did not return status 200", "Rebuild and redeploy the site, then check the file's path and case."),
     "module_type": ("error", "Module did not return JavaScript", "Serve module scripts with a JavaScript MIME type."),
     "stylesheet_type": ("error", "Stylesheet did not return CSS", "Serve stylesheets with Content-Type text/css."),
@@ -60,6 +63,7 @@ class _Response:
     headers: http.client.HTTPMessage
     text: str
     size: int
+    sha256: str | None
 
     @property
     def content_type(self) -> str:
@@ -75,13 +79,30 @@ class _Response:
         return int(ages[0]) if ages and ages[0].isdecimal() else 0
 
 
+class _UnixConnection(http.client.HTTPConnection):
+    """Keep retries on the same private socket, with no DNS or TCP fallback."""
+
+    def __init__(self, path: str) -> None:
+        super().__init__("127.0.0.1")
+        self.path = path
+
+    def connect(self) -> None:
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.settimeout(self.timeout)
+        self.sock.connect(self.path)
+
+
 class _Origin:
     """Reuse one direct connection, without a proxy, redirects or a request past the deadline."""
 
-    def __init__(self, scheme: str, host: str, port: int | None, deadline: float) -> None:
+    def __init__(self, scheme: str, host: str, port: int | None, deadline: float, unix_socket: str | None) -> None:
         self.deadline = deadline
-        self.connection = (http.client.HTTPSConnection(host, port, context=ssl.create_default_context())
-                           if scheme == "https" else http.client.HTTPConnection(host, port))
+        if unix_socket is not None:
+            self.connection = _UnixConnection(unix_socket)
+        elif scheme == "https":
+            self.connection = http.client.HTTPSConnection(host, port, context=ssl.create_default_context())
+        else:
+            self.connection = http.client.HTTPConnection(host, port)
 
     def _remaining(self) -> float:
         remaining = self.deadline - time.monotonic()
@@ -126,7 +147,12 @@ class _Origin:
                 if len(text) > _MAX_TEXT:
                     raise SiteCheckError("A page or stylesheet is larger than the 4 MiB this check reads.")
             self._remaining()
-        return _Response(response.status, response.headers, text.decode("utf-8", "replace"), size)
+        if response.length:
+            raise SiteCheckError("The response ended before the advertised content length.")
+        if wanted and inflate and (not inflate.eof or inflate.unused_data):
+            raise SiteCheckError("Expected a complete, single gzip stream for the page or stylesheet.")
+        digest = hashlib.sha256(text).hexdigest() if content_type == "text/html" else None
+        return _Response(response.status, response.headers, text.decode("utf-8", "replace"), size, digest)
 
 
 @dataclass
@@ -219,21 +245,26 @@ def _parse_url(value: str) -> tuple[str, str, str, int | None]:
     return _origin(parsed), _target(parsed), host, parsed.port
 
 
-def check_site(urls: list[str], *, timeout: int = 60, require_complete: bool = False) -> dict[str, object]:
+def check_site(urls: list[str], *, timeout: int = 60, require_complete: bool = False,
+               expect_sha256: str | None = None, unix_socket: str | None = None) -> dict[str, object]:
     """Fetch pages and their own files as a visitor would and report delivery problems."""
     if type(timeout) is not int or not 1 <= timeout <= 300:
         raise ValueError("Use a time limit of 1 to 300 seconds.")
     if not 1 <= len(urls) <= MAX_PAGES:
         raise ValueError(f"Check 1 to {MAX_PAGES} pages at a time.")
+    if expect_sha256 is not None and not re.fullmatch("[0-9a-fA-F]{64}", expect_sha256):
+        raise ValueError("Use a 64-digit hexadecimal SHA-256 for the first page.")
     pages = [_parse_url(url) for url in urls]
+    if unix_socket is not None and any(origin != "http://127.0.0.1" for origin, *_ in pages):
+        raise ValueError("Rehearsal pages must use the local origin.")
     deadline = time.monotonic() + timeout
     sites: dict[str, _Site] = {}
     findings: dict[str, list[str]] = {}
     reports = []
     try:
-        for origin, target, host, port in pages:
+        for index, (origin, target, host, port) in enumerate(pages):
             if origin not in sites:
-                sites[origin] = _Site(origin, _Origin(urlsplit(origin).scheme, host, port, deadline), {})
+                sites[origin] = _Site(origin, _Origin(urlsplit(origin).scheme, host, port, deadline, unix_socket), {})
             site = sites[origin]
             response = site.connection.get(target)
             report = {"url": origin + target, "status": response.status, "assets": 0, "rechecked": 0}
@@ -243,6 +274,9 @@ def check_site(urls: list[str], *, timeout: int = 60, require_complete: bool = F
             if response.status != 200 or response.content_type != "text/html":
                 site.note("page_unavailable", target)
                 continue
+            report["sha256"] = response.sha256
+            if index == 0 and expect_sha256 is not None and response.sha256 != expect_sha256.lower():
+                site.note("page_mismatch", target)
             if response.lifetime > _HOUR:
                 site.note("page_kept", target)
             _check_compression(site, target, response)
@@ -313,21 +347,30 @@ def check_site(urls: list[str], *, timeout: int = 60, require_complete: bool = F
 def add_site_check_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("urls", nargs="+", metavar="URL", help=f"Page to check over HTTPS or loopback HTTP (up to {MAX_PAGES})")
     parser.add_argument("--timeout", type=int, default=60, help="Total time in seconds (1–300, default 60)")
+    parser.add_argument("--expect-sha256", metavar="HEX", help="Require this SHA-256 of the first page's uncompressed HTML")
     parser.add_argument("--require-complete", action="store_true", help="Fail if the asset limit skips files")
     parser.add_argument("--json", action="store_true", help="Write one JSON result instead of a text report")
 
 
 def run_site_check_command(args: argparse.Namespace) -> int:
     try:
-        result = check_site(args.urls, timeout=args.timeout, require_complete=args.require_complete)
+        result = check_site(args.urls, timeout=args.timeout, require_complete=args.require_complete,
+                            expect_sha256=args.expect_sha256)
     except (OSError, ValueError, SiteCheckError, http.client.HTTPException, zlib.error) as exc:
         result = failure(exception_issue(exc), str(exc) or type(exc).__name__)
     if args.json:
         return write_result(result)
+    print_site_report(result)
+    return exit_status(result)
+
+
+def print_site_report(result: dict) -> None:
     for page in result.get("pages", []):
         details = (f"redirects to {page['redirect']}" if "redirect" in page else
                    f"{page['assets']} files, {page['rechecked']} checked again on each visit")
         print(f"{page['url']}: status {page['status']}, {details}")
+        if "sha256" in page:
+            print(f"  HTML SHA-256 {page['sha256']}")
     for item in result.get("findings", []):
         print(f"\n{item['severity'].capitalize()}: {item['summary']} ({item['count']})")
         for url in item["urls"][:5]:
@@ -341,4 +384,3 @@ def run_site_check_command(args: argparse.Namespace) -> int:
         print(f"Error: {result['error']}")
     elif not result["findings"] and result["coverage_complete"]:
         print("\nNo delivery problems found.")
-    return exit_status(result)

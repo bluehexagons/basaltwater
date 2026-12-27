@@ -31,6 +31,23 @@ Exercise dynamic imports in a browser.
 
 ## Rehearse without publishing
 
+For your own project, check the exact built directory with Linux and
+Nginx. The first example uses a declared site. The second uses a standalone
+SPA built for `/app/`. Choose the one that matches your build.
+
+```bash
+basaltw manifest rehearse --component site --page /about
+basaltw manifest rehearse --output dist --mount /app/ --spa --page /app/details
+```
+
+The command snapshots the output, checks its references, then requests the
+mount, deep links and assets through the deployment's static Nginx rules on
+a private Unix socket. Inspect `stage` in the JSON report to distinguish
+invalid paths, snapshot failures, build errors, missing Nginx and delivery
+errors. Use a browser test for JavaScript, sibling APIs and user actions.
+
+### Exercise two releases with the examples
+
 Run `make web-rehearsal` from the Basaltwater checkout, or use its
 `web-rehearsal` recipe or **Web release rehearsal** T3 action. This optional
 check needs Linux, Nginx with its MIME table, OpenSSL, Go 1.23 or newer,
@@ -89,6 +106,17 @@ for example with fictional routes
 ```bash
 basaltw manifest check-site https://example.com/ https://example.com/app/ \
   https://example.com/app/details --require-complete
+```
+
+For byte-stable HTML, carry the rehearsal result from the build job into
+the deployment check. Stop if either command fails. The digest checks the
+first URL only. An unchanged entry page cannot prove that every asset or
+backend changed.
+
+```bash
+digest=$(basaltw manifest rehearse --component site --json | jq -er 'select(.ok) | .entry_sha256')
+# After deploying that exact build to the authorized route
+basaltw manifest check-site https://example.com/ --expect-sha256 "$digest" --require-complete
 ```
 
 Check for MIME errors, missing files, fallback to HTML, compression and

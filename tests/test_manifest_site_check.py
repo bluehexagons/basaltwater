@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from contextlib import redirect_stdout
 import gzip
+import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import StringIO
 import json
@@ -82,6 +83,28 @@ class SiteCheckTests(unittest.TestCase):
         probes = [path for path in self.requests if path.startswith("/_immutable/check-")]
         self.assertEqual(len(probes), 1)
         self.assertEqual(len(self.requests), len(set(self.requests)))
+
+    def test_page_identity_uses_original_bytes_including_non_utf8_and_gzip(self):
+        page = b"<h1>Build one</h1>" + b"\xff" * 2000
+        digest = hashlib.sha256(page).hexdigest()
+        self.serve("/", page)
+        self.serve("/other", b"second")
+        report = check_site([self.url, self.url + "/other"], expect_sha256=digest.upper())
+        self.assertTrue(report["ok"], report)
+        self.assertEqual(report["pages"][0]["sha256"], digest)
+        self.assertNotEqual(report["pages"][1]["sha256"], digest)
+        self.serve("/", page + b"changed")
+        report = check_site([self.url], expect_sha256=digest)
+        self.assertEqual(report["issue"], "page_mismatch")
+        self.assertNotEqual(report["pages"][0]["sha256"], digest)
+
+    def test_invalid_digest_and_incomplete_gzip_cannot_verify_an_entry(self):
+        with self.assertRaises(ValueError):
+            check_site([self.url], expect_sha256="short")
+        self.assertFalse(self.requests)
+        self.serve("/", gzip.compress(b"test")[:-4], Content_Encoding="gzip")
+        with self.assertRaisesRegex(manifest_site_check.SiteCheckError, "gzip"):
+            check_site([self.url], expect_sha256=hashlib.sha256(b"test").hexdigest())
 
     def test_policy_problems_name_the_affected_files(self):
         self.serve("/", """<link rel="stylesheet" href="/assets/index-LrbcCwLD.css"><link rel="icon" href="/icon.png">

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 import os
 from pathlib import Path
 import stat
@@ -28,7 +29,15 @@ def _copy_regular(descriptor: int, info: os.stat_result, destination: Path) -> N
         os.utime(target.fileno(), ns=(info.st_atime_ns, info.st_mtime_ns))
 
 
-def snapshot_static_release(workspace: str, staging_path: str, outputs: list[str]) -> None:
+@dataclass(frozen=True)
+class SnapshotLimits:
+    entries: int
+    depth: int
+    total_bytes: int
+
+
+def snapshot_static_release(workspace: str, staging_path: str, outputs: list[str], *,
+                            limits: SnapshotLimits | None = None) -> None:
     """Copy to fresh, private staging, preserving mixed-component release paths.
 
     Only the normalized Nginx output trees and their ancestors must be link-free.
@@ -45,9 +54,21 @@ def snapshot_static_release(workspace: str, staging_path: str, outputs: list[str
         public_roots.add(path)
         required_directories.update((path, *path.parents))
 
+    entries = total_bytes = 0
+
     def copy_directory(source: int, relative: Path, public: bool) -> None:
+        nonlocal entries, total_bytes
+        if limits and len(relative.parts) > limits.depth:
+            raise ValueError(f"Snapshot exceeds {limits.depth} directory levels.")
         before = os.fstat(source)
-        for name in os.listdir(source):
+        with os.scandir(source) as children:
+            names = []
+            for entry in children:
+                entries += 1
+                if limits and entries > limits.entries:
+                    raise ValueError(f"Snapshot exceeds {limits.entries} entries.")
+                names.append(entry.name)
+        for name in names:
             child = relative / name
             destination = destination_root / child
             descriptor = os.open(name, os.O_PATH | os.O_NOFOLLOW, dir_fd=source)
@@ -66,6 +87,9 @@ def snapshot_static_release(workspace: str, staging_path: str, outputs: list[str
                     # Non-public package caches may hard-link the builder's own files.
                     if info.st_nlink != 1 and (public or info.st_uid != build_uid):
                         raise ValueError(f"Unsafe hard link in release at {child}")
+                    total_bytes += info.st_size
+                    if limits and total_bytes > limits.total_bytes:
+                        raise ValueError(f"Snapshot exceeds {limits.total_bytes} bytes.")
                     _copy_regular(descriptor, info, destination)
                 elif stat.S_ISLNK(info.st_mode) and not public:
                     destination.symlink_to(os.readlink("", dir_fd=descriptor))

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 import os
 from pathlib import Path
 import posixpath
@@ -19,12 +20,17 @@ _MAX_TOTAL = 32 * 1024 * 1024
 _MAX_ENTRIES = 10000
 
 
+@dataclass(frozen=True)
+class StaticOutput:
+    root: Path
+    directory: str
+    mount: str
+    spa: bool
+
+
 def _inventory(root: Path, output: str):
     """Open only existing entries below a pinned directory, never a path from HTML."""
-    validate_filesystem_path(output)
     parts = Path(output).parts
-    if os.path.isabs(output) or ".." in parts or len(parts) > 32:
-        raise ValueError("Use a directory relative to the repository without '..'.")
     if not hasattr(os, "O_NOFOLLOW") or os.scandir not in os.supports_fd:
         raise ValueError("Static output inspection requires directory descriptor support.")
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY
@@ -83,14 +89,15 @@ def _inventory(root: Path, output: str):
     return files, documents, skipped
 
 
-def check_output(repository: str, *, component: str | None = None, output: str | None = None,
-                 mount: str | None = None, require_complete: bool = False) -> dict:
+def select_output(repository: str, *, component: str | None = None, output: str | None = None,
+                  mount: str | None = None, spa: bool = False) -> StaticOutput:
     validate_filesystem_path(repository, must_exist=True)
     root = Path(repository).resolve(strict=True)
     if (component is None) == (output is None):
         raise ValueError("Select a static component or an output directory.")
-    spa = False
     if component is not None:
+        if spa:
+            raise ValueError("Use --spa only with --output. Components declare their own fallback.")
         from lib.project_manifest import load_manifest
 
         manifest = load_manifest(str(root))
@@ -102,7 +109,18 @@ def check_output(repository: str, *, component: str | None = None, output: str |
         if mount is None:
             mount = site.path
     prefix = validate_nginx_path(mount if mount is not None else "/").rstrip("/") + "/"
-    files, documents, skipped = _inventory(root, output)
+    validate_filesystem_path(output)
+    parts = Path(output).parts
+    if os.path.isabs(output) or ".." in parts or len(parts) > 32:
+        raise ValueError("Use a directory relative to the repository without '..'.")
+    return StaticOutput(root, output, prefix, spa)
+
+
+def check_output(repository: str, *, component: str | None = None, output: str | None = None,
+                 mount: str | None = None, require_complete: bool = False, spa: bool = False) -> dict:
+    site = select_output(repository, component=component, output=output, mount=mount, spa=spa)
+    prefix, output = site.mount, site.directory
+    files, documents, skipped = _inventory(site.root, output)
     folded = {name.casefold(): name for name in sorted(files)}
     findings = []
     errors = warnings = checked = 0
@@ -117,7 +135,7 @@ def check_output(repository: str, *, component: str | None = None, output: str |
             findings.append({"issue": issue, "severity": "warning" if warning else "error",
                              "source": source, "path": path[:512], "remediation": hint[:512]})
 
-    if spa and "index.html" not in files:
+    if site.spa and "index.html" not in files:
         note("missing_page", output, "index.html", "Include index.html at the root for SPA fallback.")
     elif not any(name.lower().endswith((".html", ".htm")) for name in files):
         note("missing_page", output, "index.html", "Build the site or select the directory containing HTML.")
@@ -167,11 +185,16 @@ def check_output(repository: str, *, component: str | None = None, output: str |
 def run_output_command(args) -> int:
     try:
         result = check_output(args.repository, component=args.component, output=args.output, mount=args.mount,
-                              require_complete=args.require_complete)
+                              require_complete=args.require_complete, spa=args.spa)
     except (ValueError, OSError) as exc:
         result = failure(exception_issue(exc), str(exc))
     if args.json:
         return write_result(result)
+    print_output_report(result)
+    return exit_status(result)
+
+
+def print_output_report(result: dict) -> None:
     for finding in result.get("findings", []):
         print(f"{finding['severity']} in {finding['source']} ({finding['path']}) — {finding['remediation']}")
     if "files" in result:
@@ -181,4 +204,3 @@ def run_output_command(args) -> int:
             print(f"Skipped {name} due to the size limit.")
     if not result["ok"]:
         print(result["error"])
-    return exit_status(result)

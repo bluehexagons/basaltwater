@@ -373,14 +373,21 @@ def add_project_manifest_subparser(subparsers: argparse._SubParsersAction) -> No
             command.add_argument("--assets-dir", help="Check release archives in a repository-relative directory (requires --tag)")
             command.add_argument("--checksums", metavar="FILE", help="Verify mapped files against a SHA-256 list in --assets-dir")
             command.add_argument("--testing-only", action="store_true", help="Rehearse a tag without checking Default eligibility")
-    output = commands.add_parser("check-output", help="Check static build references offline", allow_abbrev=False)
-    output.add_argument("repository", nargs="?", default=".")
-    select = output.add_mutually_exclusive_group(required=True)
-    select.add_argument("--component", help="Static component in basaltwater.json")
-    select.add_argument("--output", help="Repository-relative directory containing the built site")
-    output.add_argument("--mount", help="URL prefix (default component path or /)")
-    output.add_argument("--require-complete", action="store_true", help="Fail on skipped documents")
-    output.add_argument("--json", action="store_true", help="Write one JSON result instead of a text report")
+    for name, help_text in (("check-output", "Check static build references offline"),
+                            ("rehearse", "Check a built site with local Nginx over a private Unix socket")):
+        output = commands.add_parser(name, help=help_text, description=help_text, allow_abbrev=False)
+        output.add_argument("repository", nargs="?", default=".")
+        select = output.add_mutually_exclusive_group(required=True)
+        select.add_argument("--component", help="Static component in basaltwater.json")
+        select.add_argument("--output", help="Repository-relative directory containing the built site")
+        output.add_argument("--mount", help="URL prefix (default component path or /)")
+        output.add_argument("--spa", action="store_true", help="Use SPA fallback with --output (components declare their own)")
+        if name == "rehearse":
+            output.add_argument("--page", action="append", default=[], metavar="/PATH",
+                                help="Also check this path within the mount (repeatable)")
+        else:
+            output.add_argument("--require-complete", action="store_true", help="Fail on skipped documents")
+        output.add_argument("--json", action="store_true", help="Write one JSON result instead of a text report")
     from lib.manifest_site_check import add_site_check_arguments
     help_text = "Check caching, compression and missing files on a deployed site"
     add_site_check_arguments(commands.add_parser("check-site", help=help_text, description=help_text, allow_abbrev=False))
@@ -406,6 +413,9 @@ def run_project_manifest_command(args: argparse.Namespace) -> int:
     if args.manifest_command == "check-output":
         from lib.manifest_output import run_output_command
         return run_output_command(args)
+    if args.manifest_command == "rehearse":
+        from lib.manifest_rehearsal import run_rehearsal
+        return run_rehearsal(args)
     if args.manifest_command == "check-site":
         from lib.manifest_site_check import run_site_check_command
         return run_site_check_command(args)

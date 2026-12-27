@@ -89,13 +89,34 @@ documents over 4 MiB each or 32 MiB combined. JSON includes up to 50 examples
 of findings and skipped documents. Use `--require-complete` with either output
 or site checks to fail if size or asset limits cause incomplete coverage.
 
+Use `manifest rehearse --component site` to check the built files against
+Basaltwater's Nginx rules. For a standalone SPA use
+`manifest rehearse --output dist --mount /app/ --spa --page /app/details`.
+Both `check-output` and `rehearse` accept `--spa` with `--output` only.
+A component supplies its own fallback setting. The mount is always checked.
+Add up to 19 normalized page paths inside it with `--page`. Use paths without
+queries or fragments. The static build must contain an index page.
+
+Rehearsal needs Linux, Nginx and `/etc/nginx/mime.types`. It copies up to
+512 MiB under a private temporary directory, requires complete offline and
+HTTP checks, and removes its copy after stopping Nginx. HTTP uses a private
+Unix socket. The command runs no build, browser or backend and opens no TCP
+port. It stages only the selected site. Assets supplied by sibling routes
+need a combined test. JSON includes the last `stage`, `build` and `delivery`
+reports when available, and the staged HTML's `entry_sha256`.
+
 `manifest check-site URL...` requests up to 20 deployed pages and the files they
 load from the same address. It changes nothing and needs no checkout. Use the public
 address so the check includes the CDN, or loopback HTTP for a local server.
+Each successful HTML response includes a `sha256` of its uncompressed bytes.
+Pass the rehearsal's `entry_sha256` to `--expect-sha256` to verify the **first**
+URL against that entry. This comparison assumes byte-stable HTML. Edge
+rewrites and dynamic content can legitimately change the result.
 
 | `issue` | Severity | Meaning |
 | --- | --- | --- |
 | `page_unavailable` | Error | The page did not return HTML with status 200. Redirects are shown, not followed. |
+| `page_mismatch` | Error | The first page differed from the expected HTML digest. |
 | `asset_unavailable` | Error | A script, style, font, image or icon did not return status 200. |
 | `asset_served_as_html` | Error | An asset returned an HTML page, often because of a fallback route. |
 | `module_type` / `stylesheet_type` | Error | A module or stylesheet returned an incompatible content type. |
