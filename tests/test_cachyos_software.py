@@ -303,8 +303,7 @@ class SoftwareTests(unittest.TestCase):
             if argv[:2] == ["/usr/bin/pacman", "-Qqo"]:
                 return "ok", Path(argv[-1]).name + "\n"
             if argv[:2] == ["/usr/bin/pacman", "-Q"]:
-                package = argv[-1]
-                return ("ok", f"{package} {versions[package]}\n") if package in versions else ("error", "")
+                return "ok", "".join(f"{name} {versions[name]}\n" for name in argv[3:] if name in versions)
             return "ok", "4.7.2\n"
         with ExitStack() as stack:
             stack.enter_context(patch.object(doctor, "is_cachyos", return_value=True))

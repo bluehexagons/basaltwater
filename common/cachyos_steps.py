@@ -268,35 +268,18 @@ def install_missing_packages(
         )
 
 
-def cachyos_packages(config: SetupConfig) -> list[str]:
+def required_cachyos_packages(config: SetupConfig) -> list[str]:
+    """Native packages required by setup even if an equivalent tool is on PATH."""
     from common.cachyos_firewall import firewall_requested
 
-    home = _home(config)
     packages = ["ca-certificates", "curl", "git", "ripgrep", "base-devel", "pacman-contrib"]
     if firewall_requested(config):
         packages.append("ufw")
-    commands = [("vim", "vim"), ("shellcheck", "shellcheck")]
-    if config.install_gh:
-        commands.append(("gh", "github-cli"))
-    if config.install_node:
-        commands += [("node", "nodejs"), ("pnpm", "pnpm")]
     if config.install_node or config.update_nvm_npm:
         # A user-local npm on PATH cannot satisfy the native package selection.
         packages.append("npm")
-    if config.install_python:
-        commands += [("python", "python"), ("uv", "uv")]
-    if config.install_go:
-        commands += [("go", "go")]
-    if config.install_git_lfs:
-        commands += [("git-lfs", "git-lfs")]
-    if config.install_godot:
-        commands += [("godot", "godot")]
-    if config.install_av_tools:
-        commands.extend(CACHYOS_AV_PACKAGES)
     if config.install_audio_tools:
         packages.extend(CACHYOS_AUDIO_PACKAGES)
-    if config.install_gl_tools:
-        commands += [("glxinfo", "mesa-utils"), ("vulkaninfo", "vulkan-tools"), ("apitrace", "apitrace")]
     if config.install_game_dev:
         from common.cachyos_development import GAME_DEV_PACKAGES
 
@@ -321,11 +304,33 @@ def cachyos_packages(config: SetupConfig) -> list[str]:
         packages.extend(("lib32-glibc", "lib32-gcc-libs"))
     if config.install_sysadmin_tools:
         packages.extend(package for _command, package in CACHYOS_SYSADMIN_PACKAGES)
-    for command, package in commands:
-        if not shutil.which(command, path=_tool_path(home)):
-            packages.append(package)
     if config.web_interfaces:
         packages.append("python")  # node-gyp builds
+    return list(dict.fromkeys(packages))
+
+
+def cachyos_packages(config: SetupConfig) -> list[str]:
+    """Add package fallbacks only for commands absent from the desktop user's PATH."""
+    packages = required_cachyos_packages(config)
+    tool_path = _tool_path(_home(config))
+    commands = [("vim", "vim"), ("shellcheck", "shellcheck")]
+    if config.install_gh:
+        commands.append(("gh", "github-cli"))
+    if config.install_node:
+        commands += [("node", "nodejs"), ("pnpm", "pnpm")]
+    if config.install_python:
+        commands += [("python", "python"), ("uv", "uv")]
+    if config.install_go:
+        commands += [("go", "go")]
+    if config.install_git_lfs:
+        commands += [("git-lfs", "git-lfs")]
+    if config.install_godot:
+        commands += [("godot", "godot")]
+    if config.install_av_tools:
+        commands.extend(CACHYOS_AV_PACKAGES)
+    if config.install_gl_tools:
+        commands += [("glxinfo", "mesa-utils"), ("vulkaninfo", "vulkan-tools"), ("apitrace", "apitrace")]
+    packages.extend(package for command, package in commands if not shutil.which(command, path=tool_path))
     return list(dict.fromkeys(packages))
 
 

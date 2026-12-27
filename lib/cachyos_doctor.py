@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Iterable
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 import json
@@ -31,7 +32,9 @@ OUTPUT_LIMIT = 16384
 DEVELOPMENT_VERSION_COMMANDS = frozenset((
     "cc", "clang", "clang-format", "clang-tidy", "llvm-symbolizer",
 ))
-BROWSER_PACKAGES = ("chromium", "firefox", "cachy-browser", "librewolf-bin", "brave-bin")
+BROWSER_PACKAGES = (
+    "chromium", "firefox", "cachy-browser", "librewolf", "librewolf-bin", "brave-bin", "brave-origin-bin",
+)
 PACKAGES = (
     "plasma-workspace", "kwin", "wayland", "pipewire", "wireplumber",
     "xdg-desktop-portal", "xdg-desktop-portal-kde", "at-spi2-core",
@@ -117,6 +120,22 @@ class _OutputLimitError(RuntimeError):
     pass
 
 
+def _valid_package_query(targets: list[str], code: int, output: str, diagnostics: str) -> bool:
+    """Account for each target, including absent packages in a mixed query."""
+    rows = output.splitlines()
+    if code == 0:
+        return not diagnostics and len(rows) == len(targets)
+    if code != 1 or not diagnostics:
+        return False
+    # A provider may appear once per alias. Count rows, but never accept a
+    # missing-package diagnostic for a name also reported as installed.
+    present = {line.partition(" ")[0] for line in rows}
+    allowed = {f"error: package '{name}' was not found" for name in targets if name not in present}
+    errors = diagnostics.splitlines()
+    return (len(rows) + len(errors) == len(targets)
+            and len(set(errors)) == len(errors) and set(errors) <= allowed)
+
+
 def _probe(command: list[str], uid: int) -> tuple[str, str]:
     """Bound elapsed time and memory; never include raw errors in reports."""
     output: list[str] = []
@@ -161,7 +180,8 @@ def _probe(command: list[str], uid: int) -> tuple[str, str]:
         "env": environment,
         "cwd": "/",
     }
-    if local_pacman_query:
+    update_query = command == ["/usr/bin/pacman", "-Qu"]
+    if local_pacman_query or update_query:
         stream_kwargs["on_error"] = collect_error
     try:
         code = run_streamed(command, **stream_kwargs)
@@ -172,13 +192,41 @@ def _probe(command: list[str], uid: int) -> tuple[str, str]:
     except (OSError, RuntimeError, subprocess.SubprocessError):
         return "error", ""
     text = "".join(output)
-    # pacman's query returns 1 when its filter finds no upgrades. Accept only
-    # this exact read-only query with no output; diagnostics still mean failure.
-    if command == ["/usr/bin/pacman", "-Qu"] and code == 1 and not text:
-        return "ok", ""
-    if code == 0 and local_pacman_query and strip_pacman_sync_db_stderr("".join(errors)):
-        return "error", ""
+    if update_query:
+        # Sync database errors invalidate the update count even on exit zero.
+        if errors:
+            return "error", ""
+        if code == 1 and not text:
+            return "ok", ""
+    if local_pacman_query:
+        diagnostics = strip_pacman_sync_db_stderr("".join(errors))
+        if command[1:3] == ["-Q", "--"] and len(command) > 4:
+            if not _valid_package_query(command[3:], code, text, diagnostics):
+                return "error", ""
+            return "ok", text
+        if diagnostics:
+            return "error", ""
     return ("ok" if code == 0 else "error"), text if code == 0 else ""
+
+
+def _package_versions(packages: Iterable[str], uid: int) -> dict[str, str]:
+    """Read only named packages, once per report. Discard ambiguous inventory."""
+    names = dict.fromkeys(validate_arch_package_name(name) for name in packages)
+    if not names:
+        return {}
+    status, output = _probe(["/usr/bin/pacman", "-Q", "--", *names], uid)
+    if status != "ok":
+        return {}
+    versions = {}
+    for line in output.splitlines():
+        name, _, version = line.partition(" ")
+        if not _VERSION.fullmatch(version) or (name in versions and versions[name] != version):
+            return {}
+        # Pacman resolves provides, so both Material Maker targets can name
+        # the same installed package. Credit only the actual package name.
+        if name in names:
+            versions[name] = version
+    return versions
 
 
 def _owned_socket(path: Path, uid: int) -> bool:
@@ -245,28 +293,33 @@ def collect_cachyos_doctor(*, config=None) -> dict[str, object]:
                 record("configuration.saved-setup", "failed",
                        "Saved setup record is unreadable or invalid; inspect it locally and rerun setup with your desired flags.")
         home = Path(pwd.getpwuid(uid).pw_dir)
-        selected_packages = {"t3code-bin": config.t3code_desktop} if config is not None else {}
-        selected_packages.update({package: False for package in BROWSER_PACKAGES})
+        selected_packages = dict.fromkeys(BROWSER_PACKAGES, False)
+        software = []
+        if config is not None:
+            from common.cachyos_software import selected_software
+            from common.cachyos_steps import CACHYOS_AUTOMATION_PACKAGES, required_cachyos_packages
+
+            selected_packages["t3code-bin"] = config.t3code_desktop
+            selected_packages.update(dict.fromkeys(CACHYOS_AUTOMATION_PACKAGES, False))
+            selected_packages.update(dict.fromkeys(required_cachyos_packages(config), True))
+            software = selected_software(config)
+        native_packages = dict.fromkeys((*PACKAGES, *selected_packages))
+        aur_packages = [package for _, alternatives in software for package in alternatives]
+        versions = _package_versions((*native_packages, *aur_packages), uid)
         if config is not None:
             from common.cachyos_steps import (
-                CACHYOS_AUTOMATION_PACKAGES, CACHYOS_DESKTOP_PACKAGES,
+                CACHYOS_DESKTOP_PACKAGES, _tool_path,
                 CACHYOS_SYSADMIN_PACKAGES, CACHYOS_AV_COMMANDS, CACHYOS_GL_COMMANDS,
-                CACHYOS_REMMINA_PACKAGES, _tool_path, desktop_automation_requested,
-                CACHYOS_AUDIO_PACKAGES, CACHYOS_AUDIO_COMMANDS, CACHYOS_BASELINE_COMMANDS,
+                CACHYOS_AUDIO_COMMANDS, CACHYOS_BASELINE_COMMANDS,
             )
-            from common.cachyos_software import selected_software
             from common.cachyos_development import (
-                GAME_DEV_COMMANDS, GAME_DEV_MODULES, GAME_DEV_PACKAGES, PROJECT_BUILT_MODULES,
+                GAME_DEV_COMMANDS, GAME_DEV_MODULES, PROJECT_BUILT_MODULES,
                 PROJECT_MODULE_SEARCH, nvm_script,
             )
 
-            selected_packages.update({
-                package: desktop_automation_requested(config) for package in CACHYOS_AUTOMATION_PACKAGES
-            })
             tool_path = _tool_path(home)
             observed_commands = set()
             if config.install_game_dev:
-                selected_packages.update({package: True for package in GAME_DEV_PACKAGES})
                 for command in GAME_DEV_COMMANDS:
                     if command == "python" and config.install_python:
                         continue  # The language selection performs its version probe below.
@@ -316,30 +369,15 @@ def collect_cachyos_doctor(*, config=None) -> dict[str, object]:
                        if version else "User-local NVM missing, unsafe, or unloadable; inspect ~/.nvm and rerun --node-versions.",
                        selected=True, version=version)
             aur_owners: dict[str, str | None] = {}
-            for command, packages in selected_software(config):
-                version = None
-                for package in packages:
-                    validate_arch_package_name(package)
-                    status, output = _probe(["/usr/bin/pacman", "-Q", "--", package], uid)
-                    parts = output.split()
-                    if status == "ok" and len(parts) == 2 and parts[0] == package and _VERSION.fullmatch(parts[1]):
-                        version = parts[1]
-                        break
-                aur_owners[command] = package if version else None
+            for command, packages in software:
+                owner_package = next((name for name in packages if name in versions), None)
+                aur_owners[command] = owner_package
+                version = versions[owner_package] if owner_package else None
                 record("software." + command, "available" if version else "failed",
                        "Selected package installed; application and publishing behavior not tested."
                        if version else "Selected package missing or query inconclusive; inspect its original package manager.",
                        selected=True, version=version)
 
-            for field, _command, package in CACHYOS_DESKTOP_PACKAGES:
-                if getattr(config, field):
-                    selected_packages[package] = True
-            if config.install_sysadmin_tools:
-                selected_packages.update({package: True for _, package in CACHYOS_SYSADMIN_PACKAGES})
-            if config.install_audio_tools:
-                selected_packages.update({package: True for package in CACHYOS_AUDIO_PACKAGES})
-            if config.install_remmina:
-                selected_packages.update({package: True for package in CACHYOS_REMMINA_PACKAGES})
             native_commands = [command for field, command, _ in CACHYOS_DESKTOP_PACKAGES
                                if getattr(config, field)]
             native_commands.extend(aur_owners)
@@ -372,15 +410,6 @@ def collect_cachyos_doctor(*, config=None) -> dict[str, object]:
                        "Selected native command found; application, media, graphics, and network behavior not tested."
                        if available else "Selected native command missing; inspect PATH and its original package manager.",
                        selected=True)
-            for enabled, packages in (
-                (config.install_sunshine, ("sunshine", "libva-utils", "libkscreen")),
-                (config.install_moonlight, ("moonlight-qt",)),
-                (config.install_gaming, ("cachyos-gaming-meta", "cachyos-gaming-applications")),
-                (config.install_blender, ("libdecor",)),
-                (config.install_steamcmd, ("lib32-glibc", "lib32-gcc-libs")),
-            ):
-                if enabled:
-                    selected_packages.update({package: True for package in packages})
             commands = [*config.selected_agent_tools(), *CACHYOS_BASELINE_COMMANDS]
             if config.install_node:
                 commands += ["node", "npm", "pnpm"]
@@ -449,12 +478,8 @@ def collect_cachyos_doctor(*, config=None) -> dict[str, object]:
             record("session.display-power", "deferred", "Display power unknown; run doctor from the existing KDE Wayland session.")
 
         installed_browsers = []
-        for package in dict.fromkeys((*PACKAGES, *selected_packages)):
-            validate_arch_package_name(package)
-            status, output = _probe(["/usr/bin/pacman", "-Q", "--", package], uid)
-            parts = output.split()
-            version = (parts[1] if status == "ok" and len(parts) == 2
-                       and parts[0] == package and _VERSION.fullmatch(parts[1]) else None)
+        for package in native_packages:
+            version = versions.get(package)
             selected = selected_packages.get(package)
             record(f"package.{package}", "available" if version else "failed" if selected else "deferred",
                    "Native package installed; this does not verify application behavior." if version else

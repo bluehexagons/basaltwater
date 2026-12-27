@@ -161,6 +161,13 @@ setup selection. Version/commit channels remain pinned, just as with
 The dry run displays the saved command and setup plan without fetching source,
 upgrading, installing, or changing the saved selection.
 
+If the preview reports that refresh requires a managed upgrade channel, run
+`type -a basaltw` in fish. A development virtual environment can put its own
+launcher first on PATH. For a standard workstation installation, preview with
+`~/.local/bin/basaltw refresh --dry-run`. To check changes in a source checkout
+without an upgrade channel, use `python3 basaltwater.py setup agent_cachyos
+localhost --codex --dry-run` with your intended flags.
+
 `refresh` may run in a local or remote T3 terminal that permits `sudo`. If
 preflight reports `NoNewPrivs=1` or `sudo` reports that the “no new privileges”
 flag is set, open Konsole from KDE outside T3 Code and rerun `basaltw refresh`

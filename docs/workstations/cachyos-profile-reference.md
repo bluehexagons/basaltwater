@@ -214,7 +214,10 @@ successful report proves only the observations it lists; it does not prove GPU
 rendering, desktop input, provider authentication, or an end-to-end thread.
 The command runs without the Debian maintenance confirmation, including with
 `--json` in a noninteractive session. Browser observations recognize Chromium,
-Firefox, LibreWolf, Cachy Browser, and Brave (`brave-bin`) native packages.
+Firefox, Cachy Browser, [LibreWolf](https://archlinux.org/packages/extra/x86_64/librewolf/)
+(`librewolf` or `librewolf-bin`), Brave (`brave-bin`) and
+[Brave Origin](https://packages.cachyos.org/package/cachyos/x86_64/brave-origin-bin)
+(`brave-origin-bin`).
 An absent optional browser
 package does not mean there is no usable browser; custom installations are not
 inventoried, and the doctor does not launch a browser to test it.
@@ -224,6 +227,15 @@ inactive selected web service, or broken selected CLI is reported as failed.
 An invalid or unreadable saved selection produces a failed configuration
 observation; missing setup history remains normal absence. Inspect the local
 record and rerun an explicit setup selection to restore selection-aware checks.
+The doctor queries the named packages together using
+[`pacman -Q`](https://man.archlinux.org/man/pacman.8.en). It checks the same
+required packages as setup, including `pacman-contrib`, UFW for managed firewall
+rules and native npm for `--node` or `--update-nvm-npm`. For example, a
+user-local npm can pass `tool.npm` while a missing native package fails
+`package.npm`. Tools that setup accepts from PATH, such as Vim, still use
+command checks. If many packages become inconclusive together, check
+`pacman -Q` locally for database errors.
+
 Desktop selections also check managed login startup and verify that the T3
 launcher, `AppRun` and Electron binary are executable and owned by `t3code-bin`.
 `service.t3code` reports current web service activity. `startup.t3code-web`
@@ -262,7 +274,8 @@ and points to its local journal and DNS/connectivity checks. It does not contact
 mirrors, retry the service, or verify mirror freshness. See
 [mirror recovery](cachyos-diagnostics.md#mirror-refresh-failures).
 Update observations use existing pacman metadata, which may be stale and does not
-cover AUR releases. Setup prints the same host observations before installing
+cover AUR releases. Sync database errors leave the update count unknown even
+when local package versions are readable. Setup prints the same host observations before installing
 packages.
 
 Check `health.restart` for the same best-effort restart advice printed after

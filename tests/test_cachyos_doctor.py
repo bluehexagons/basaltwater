@@ -133,6 +133,60 @@ class ProbeTests(unittest.TestCase):
             self.assertEqual(doctor._probe(["/usr/bin/pacman", "-Q", "--", "kwin"], 1000),
                              ("error", ""))
 
+    def test_mixed_package_query_credits_only_named_installed_providers(self):
+        packages = ("material-maker-bin", "material-maker", "firefox", "kwin", "example-tool")
+
+        def stream(command, **kwargs):
+            self.assertEqual(command, ["/usr/bin/pacman", "-Q", "--", *packages])
+            kwargs["on_output"]("material-maker-bin 1.8-1\nmaterial-maker-bin 1.8-1\n")
+            kwargs["on_error"]('error: example-repo: signature from "Example" is invalid\n')
+            kwargs["on_error"]("error: package 'firefox' was not found\n")
+            kwargs["on_output"]("kwin 6.8.4-1.1\nother-provider 1.0-1\n")
+            return 1
+
+        with patch.object(doctor, "run_streamed", side_effect=stream) as probe:
+            self.assertEqual(doctor._package_versions(packages, 1000), {
+                "material-maker-bin": "1.8-1", "kwin": "6.8.4-1.1",
+            })
+        probe.assert_called_once()
+
+    def test_inconsistent_package_queries_do_not_supply_versions(self):
+        missing = "error: package 'firefox' was not found\n"
+        for code, output, errors in (
+            (1, "kwin 6.8-1\n", ""),
+            (1, "kwin 6.8-1\n", "error: package 'kwin' was not found\n"),
+            (1, "kwin 6.8-1\n", "error: package 'other' was not found\n"),
+            (1, "kwin 6.8-1\n", missing + "error: private local database failure\n"),
+            (2, "kwin 6.8-1\n", missing),
+            (0, "kwin 6.8-1\n", ""),
+            (0, "kwin 6.8-1\nkwin 6.7-1\n", ""),
+            (0, "kwin 6.8-1\nfirefox invalid output\n", ""),
+            (0, "kwin 6.8-1\nfirefox " + "x" * doctor.OUTPUT_LIMIT, ""),
+        ):
+            def stream(command, **kwargs):
+                kwargs["on_output"](output)
+                kwargs["on_error"](errors)
+                return code
+
+            with self.subTest(code=code, errors=errors), patch.object(doctor, "run_streamed", side_effect=stream):
+                self.assertEqual(doctor._package_versions(("kwin", "firefox"), 1000), {})
+
+    def test_empty_or_invalid_package_lists_do_not_query_the_host(self):
+        with patch.object(doctor, "run_streamed") as probe:
+            self.assertEqual(doctor._package_versions([], 1000), {})
+            with self.assertRaises(ValueError):
+                doctor._package_versions(["kwin", "--help"], 1000)
+        probe.assert_not_called()
+
+    def test_sync_errors_invalidate_update_counts_even_when_local_versions_are_readable(self):
+        def stream(command, **kwargs):
+            kwargs["on_error"]('error: example-repo: signature from "Example" is invalid\n')
+            kwargs["on_output"]("kwin 6.8-1 -> 6.8-2\n")
+            return 0
+
+        with patch.object(doctor, "run_streamed", side_effect=stream):
+            self.assertEqual(doctor._probe(["/usr/bin/pacman", "-Qu"], 1000), ("error", ""))
+
     def test_socket_ownership_and_symlinks(self):
         for socket_mode, parent_mode, socket_uid, parent_uid, expected in (
             (stat.S_IFSOCK | 0o600, stat.S_IFDIR | 0o700, 1000, 1000, True),
@@ -462,15 +516,15 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual(report["capabilities"][0]["name"], "configuration.saved-setup")
 
     @staticmethod
-    def healthy_probe(command, _uid):
+    def healthy_probe(command, _uid, *, missing=()):
         if command == DPMS_PROBE:
             return "ok", "dpms mode for screen DP-1: on\n"
         if command[:2] == ["/usr/bin/pacman", "-Qqo"]:
             if command[-1] in {"/usr/bin/t3code", "/opt/t3code-bin/AppRun", "/opt/t3code-bin/t3code"}:
                 return "ok", "t3code-bin\n"
             return "ok", Path(command[-1]).name + "\n"
-        if command[0] == "/usr/bin/pacman":
-            return "ok", f"{command[-1]} 6.0.0-1\n"
+        if command[:3] == ["/usr/bin/pacman", "-Q", "--"]:
+            return "ok", "".join(f"{name} 6.0.0-1\n" for name in command[3:] if name not in missing)
         if command[0] == "/usr/bin/busctl":
             return "ok", "b true\n"
         if command[0] == "/usr/bin/systemctl" and "show" in command:
@@ -503,7 +557,7 @@ class DoctorTests(unittest.TestCase):
                 continue
             elif command[0] == "/usr/bin/pacman":
                 self.assertEqual(command[1:3], ["-Q", "--"])
-                self.assertIn(command[3], doctor.PACKAGES)
+                self.assertEqual(command[3:], list(doctor.PACKAGES))
             elif command[0] == "/usr/bin/busctl":
                 offset = 6 if "--json=short" in command else 4
                 self.assertEqual(command[offset:offset+4], ["org.freedesktop.DBus", "/org/freedesktop/DBus",
@@ -519,12 +573,8 @@ class DoctorTests(unittest.TestCase):
         from common.cachyos_steps import CACHYOS_AUTOMATION_PACKAGES
         from lib.config import SetupConfig
 
-        def probe(command, uid):
-            if command[0] == "/usr/bin/pacman" and command[-1] in CACHYOS_AUTOMATION_PACKAGES:
-                return "error", ""
-            return self.healthy_probe(command, uid)
-
-        self.probe.side_effect = probe
+        self.probe.side_effect = lambda command, uid: self.healthy_probe(
+            command, uid, missing=CACHYOS_AUTOMATION_PACKAGES)
         with patch.object(doctor.shutil, "which", return_value=None):
             for selected in (False, True):
                 config = SetupConfig(host="localhost", username="alice", system_type="agent_cachyos",
@@ -534,6 +584,31 @@ class DoctorTests(unittest.TestCase):
                     self.assertEqual(records["package." + package]["selected"], selected)
                     self.assertEqual(records["package." + package]["state"], "failed" if selected else "deferred")
 
+    def test_one_inventory_covers_required_packages_even_with_local_commands(self):
+        from lib.config import SetupConfig
+
+        config = SetupConfig(host="localhost", username="alice", system_type="agent_cachyos",
+                             install_node=True, install_game_dev=True, install_blender=True,
+                             install_material_maker=True, lan_access=True)
+        self.probe.side_effect = lambda command, uid: self.healthy_probe(
+            command, uid, missing={"npm", "ufw", "pacman-contrib"})
+        with patch.object(doctor.shutil, "which", side_effect=lambda name, **kw: "/fixture/" + name):
+            report = doctor.collect_cachyos_doctor(config=config)
+        records = {item["name"]: item for item in report["capabilities"]}
+        queries = [call.args[0][3:] for call in self.probe.call_args_list
+                   if call.args[0][:3] == ["/usr/bin/pacman", "-Q", "--"]]
+        self.assertEqual(len(queries), 1)
+        self.assertEqual(len(queries[0]), len(set(queries[0])))
+        self.assertIn("material-maker-bin", queries[0])
+        self.assertIn("material-maker", queries[0])
+        self.assertEqual(records["tool.npm"]["state"], "available")
+        for name in ("npm", "ufw", "pacman-contrib"):
+            self.assertTrue(records["package." + name]["selected"])
+            self.assertEqual(records["package." + name]["state"], "failed")
+        for name in ("nodejs", "pnpm", "vim"):
+            self.assertNotIn("package." + name, records)
+        self.assertEqual(records["package.blender"]["state"], "available")
+
     def test_selected_game_dependencies_and_modules_are_observed_without_launches(self):
         from common.cachyos_development import GAME_DEV_PACKAGES
         from lib.config import SetupConfig
@@ -541,9 +616,7 @@ class DoctorTests(unittest.TestCase):
         def probe(command, uid):
             if command[0] == "/usr/bin/pkg-config":
                 return ("error", "") if command[-1] in ("sdl3-image", "sdl3-mixer") else ("ok", "3.4.6\n")
-            if command[0] == "/usr/bin/pacman" and command[-1] == "sdl3_image":
-                return "error", ""
-            return self.healthy_probe(command, uid)
+            return self.healthy_probe(command, uid, missing={"sdl3_image"})
 
         self.probe.side_effect = probe
         config = SetupConfig(host="localhost", username="alice", system_type="agent_cachyos",
@@ -756,8 +829,8 @@ class DoctorTests(unittest.TestCase):
         from common.cachyos_steps import CACHYOS_REMMINA_PACKAGES
         from lib.config import SetupConfig
 
-        self.probe.side_effect = lambda command, uid: ("error", "") if (
-            command[-1] in CACHYOS_REMMINA_PACKAGES) else self.healthy_probe(command, uid)
+        self.probe.side_effect = lambda command, uid: self.healthy_probe(
+            command, uid, missing=CACHYOS_REMMINA_PACKAGES)
         for selected in (False, True):
             config = SetupConfig(host="localhost", username="alice", system_type="agent_cachyos",
                                  install_remmina=selected)
@@ -1033,12 +1106,15 @@ class DoctorTests(unittest.TestCase):
 
     def test_single_native_browser_is_detected_without_claiming_automation(self):
         def probe(command, uid):
-            if command[0] == "/usr/bin/pacman" and command[-1] in doctor.BROWSER_PACKAGES:
-                return ("ok", f"{package} {version}\n") if command[-1] == package else ("error", "")
+            if command[:3] == ["/usr/bin/pacman", "-Q", "--"]:
+                self.assertIn(package, command[3:])
+                return "ok", f"{package} {version}\n"
             return self.healthy_probe(command, uid)
 
         self.probe.side_effect = probe
-        for package, version in (("chromium", "123.0-1"), ("brave-bin", "1:1.2.3-1")):
+        for package, version in (("chromium", "123.0-1"), ("brave-bin", "1:1.2.3-1"),
+                                 ("brave-origin-bin", "1:1.2.3-1"), ("librewolf", "162.0.1_1-3.1"),
+                                 ("librewolf-bin", "161.0-1")):
             with self.subTest(package=package):
                 records = {item["name"]: item for item in doctor.collect_cachyos_doctor()["capabilities"]}
                 self.assertEqual(records["browser.native"]["state"], "available")

@@ -2,9 +2,9 @@
 
 The options in [issue #106](https://github.com/bluehexagons/basaltwater/issues/106)
 use the existing desktop account on the latest fully updated CachyOS KDE
-workstation. Package mappings and dependencies were reviewed against the enabled
-CachyOS/Arch repositories and AUR recipes on 2026-09-27. Package versions
-follow the enabled repositories and the selected AUR recipes.
+workstation. The native package names and AUR recipes below were checked
+against CachyOS and Arch package metadata on 2026-12-27. Installed versions
+follow the enabled repositories and selected recipes.
 
 Choose your software before the first setup. Add these flags after
 `--local-setup agent_cachyos` in the [fish installer](cachyos-install.md#quick-start),
@@ -80,6 +80,7 @@ Before installing a missing AUR package, setup confirms its absence in
 inspect pacman's local database before retrying. This also applies to T3 desktop.
 
 The reviewed recipes are [Material Maker binary](https://github.com/archlinux/aur/blob/material-maker-bin/PKGBUILD),
+[Material Maker source](https://github.com/archlinux/aur/blob/material-maker/PKGBUILD),
 [butler](https://github.com/archlinux/aur/blob/butler/PKGBUILD), and
 [SteamCMD](https://github.com/archlinux/aur/blob/steamcmd/PKGBUILD).
 Etcher is available directly from the [CachyOS repository](https://packages.cachyos.org/package/cachyos/x86_64/etcher-bin);
