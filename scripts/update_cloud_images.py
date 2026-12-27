@@ -69,6 +69,11 @@ def _http_get(url: str, *, timeout: int = 30) -> bytes:
         return resp.read()
 
 
+def _snapshot_key(snapshot: str) -> tuple[int, int]:
+    date, build = snapshot.split("-")
+    return int(date), int(build)
+
+
 def fetch_latest_snapshot(codename: str) -> str:
     """Return the most recent snapshot directory for ``codename``."""
     if not re.fullmatch(r"[a-z]+", codename):
@@ -84,7 +89,7 @@ def fetch_latest_snapshot(codename: str) -> str:
     snapshots = [snapshot for snapshot in snapshots if SNAPSHOT_PATTERN.fullmatch(snapshot)]
     if not snapshots:
         raise SystemExit(f"No snapshot directories found at {index_url}")
-    return max(snapshots, key=lambda snapshot: tuple(map(int, snapshot.split("-"))))
+    return max(snapshots, key=_snapshot_key)
 
 
 def fetch_sha512(codename: str, snapshot: str, filename: str) -> str:
@@ -142,13 +147,18 @@ def update_catalog(*, dry_run: bool) -> dict[str, dict[str, str]]:
         if codename not in snapshot_cache:
             snapshot_cache[codename] = fetch_latest_snapshot(codename)
         snapshot = snapshot_cache[codename]
+        pinned = entry["snapshot"]
+        if SNAPSHOT_PATTERN.fullmatch(pinned) and _snapshot_key(snapshot) < _snapshot_key(pinned):
+            raise ValueError(
+                f"Latest {codename} snapshot {snapshot} is older than the pinned {pinned}"
+            )
         filename, url = debian_image_location(codename, version, snapshot)
         if url not in digest_cache:
             digest_cache[url] = fetch_sha512(codename, snapshot, filename)
         sha512 = digest_cache[url]
         if not is_sha512_digest(sha512):
             raise ValueError(f"Invalid SHA-512 for {url}")
-        if (snapshot == entry["snapshot"] and is_sha512_digest(entry.get("sha512"))
+        if (snapshot == pinned and is_sha512_digest(entry.get("sha512"))
                 and sha512.lower() != entry["sha512"].lower()):
             raise ValueError(f"SHA-512 changed for existing snapshot {codename}/{snapshot}")
         entries[key] = dict(entry, snapshot=snapshot, filename=filename, url=url, sha512=sha512)

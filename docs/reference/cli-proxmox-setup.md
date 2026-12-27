@@ -27,7 +27,10 @@
 | `--disk-discard [NAME]` / `--no-disk-discard [NAME]` | Enable or disable discard/TRIM globally, or override only `root` or one named VM disk; enabled by default |
 | `--disk-ssd [NAME]` / `--no-disk-ssd [NAME]` | Advertise all declared VM disks, or only `root` or one named disk, as SSD-backed; disabled by default |
 | `--disk-backup [NAME]` / `--no-disk-backup [NAME]` | Include disks in Proxmox backups globally or per device; enabled for non-swap disks and forced off for swap disks |
-| `--base NAME` | Base image family |
+| `--base NAME` | LXC template family or [VM image](machine-types.md#provisioning-a-proxmox-vm). For VMs, `debian` defaults to Debian 13. Use `debian-13` or `debian-12` to select a release. |
+| `--image SOURCE` | Override the VM catalog with an HTTPS URL or a pre-uploaded Proxmox volume such as `local:import/guest.qcow2` |
+| `--image-sha512 DIGEST` | Required 128-character hexadecimal SHA-512 digest for a custom HTTPS image |
+| `--image-storage POOL` | Stage catalog or custom downloads on this Proxmox file storage |
 
 Notes:
 

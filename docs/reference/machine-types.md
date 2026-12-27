@@ -154,8 +154,11 @@ not automatically adopted as the new account's primary group.
 For raw Proxmox addresses, storage shorthand falls back to `auto`. For
 registered hosts, shorthand uses the saved/probed storage defaults first.
 
-By default, the curated Debian cloud-image catalog
-(`lib/cloud_images.py`) supplies the qcow2. Override with `--image`:
+New VMs use the amd64 `genericcloud` qcow2 from the
+[Debian image catalog](../../lib/cloud_images.py). The default `--base debian`
+selects Debian 13 (Trixie). Use `--base debian-13` or `--base debian-12`
+(Bookworm) to select a specific major release. Refreshing the catalog leaves
+existing guests and templates unchanged. Override the catalog with `--image`:
 
 ```bash
 # Direct URL and its expected 128-character SHA-512 digest
@@ -172,9 +175,12 @@ From the root of a Basaltwater checkout, preview a catalog refresh with
 `python3 scripts/update_cloud_images.py --dry-run`.
 Run it without `--dry-run` to update the catalog. The updater selects concrete
 Debian snapshots and reads their `SHA512SUMS` over HTTPS. Review the snapshot,
-filename, URL, and digest changes for every alias before committing. The
-unversioned `debian` alias must match its versioned release entry. A missing or
-ambiguous checksum or a changed digest for the same snapshot stops the refresh.
+filename, URL, and digest changes for every alias before committing. Keep the
+[disk import](../operations/proxmox-templates.md#build-a-vendor-image-template)
+and [direct import](../operations/proxmox-vm-templates.md#build-an-unbooted-template)
+examples in sync with the Debian 13 filename. The unversioned `debian` alias
+must match its versioned release entry. An older snapshot, a missing or
+ambiguous checksum, or a changed digest for the same snapshot stops the refresh.
 
 Provisioning verifies new downloads before publishing them to image storage
 and checks cached bytes again before import. For a deliberate custom image

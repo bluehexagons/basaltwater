@@ -117,6 +117,24 @@ class TestCatalogRefresh(unittest.TestCase):
                         update_cloud_images.update_catalog(dry_run=False)
                 self.assertEqual(self.path.read_text(), self.original)
 
+    def test_same_day_build_numbers_are_ordered_numerically(self):
+        previous = {key: dict(value, snapshot="20261005-999") for key, value in self.entries.items()}
+        with patch.object(update_cloud_images, "CLOUD_IMAGES", previous), \
+             patch.object(update_cloud_images, "_http_get", side_effect=self.response):
+            entries = update_cloud_images.update_catalog(dry_run=True)
+        self.assertEqual(entries["debian"]["snapshot"], self.snapshot)
+
+    def test_stale_index_for_one_release_prevents_refresh_of_all_aliases(self):
+        for pinned in ("20261006-999", "20261005-3001"):
+            with self.subTest(pinned=pinned):
+                previous = {key: dict(value) for key, value in self.entries.items()}
+                previous["debian-12"].update(snapshot=pinned, sha512="b" * 128)
+                with patch.object(update_cloud_images, "CLOUD_IMAGES", previous), \
+                     patch.object(update_cloud_images, "_http_get", side_effect=self.response):
+                    with self.assertRaisesRegex(ValueError, f"bookworm.*older than.*{pinned}"):
+                        update_cloud_images.update_catalog(dry_run=False)
+                self.assertEqual(self.path.read_text(), self.original)
+
     def test_refuses_changed_checksum_for_same_snapshot(self):
         previous = {key: dict(value) for key, value in self.entries.items()}
         previous["debian"].update(snapshot=self.snapshot, sha512="b" * 128)
