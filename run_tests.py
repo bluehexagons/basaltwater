@@ -18,7 +18,7 @@ Examples:
     ./run_tests.py --list-suites                    # show named suites
     ./run_tests.py --list-categories                # show known expensive categories
     ./run_tests.py --check-prereqs --expensive live_proxmox
-    PROXMOX_TEST_GUEST_TYPE=vm PROXMOX_TEST_IP=10.0.0.50 \
+    PROXMOX_TEST_HOST=192.0.2.10 PROXMOX_TEST_GUEST_TYPE=vm PROXMOX_TEST_IP=192.0.2.50/24 \
         ./run_tests.py --expensive live_proxmox tests.test_proxmox_live
     ./run_tests.py --expensive live_proxmox \
         tests.test_proxmox_live                     # run a real Proxmox guest round-trip

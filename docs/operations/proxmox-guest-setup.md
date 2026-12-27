@@ -42,9 +42,11 @@ These choices follow Proxmox's documented VirtIO network and VirtIO-SCSI
 performance guidance and its warning that `host` CPU trades migration
 portability for host feature exposure. Proxmox also documents that selecting a
 serial display disables VGA output. Cloud-init installs the guest agent and
-ensures Linux loads `virtio_balloon`. Keeping the balloon minimum equal to the
-maximum preserves fixed allocation while allowing Proxmox to collect detailed
-guest memory information. A lower minimum lets Proxmox reclaim memory under
+ensures Linux loads `virtio_balloon`. New VMs use `--agent enabled=1` and
+leave filesystem freezing for backups at the Proxmox default. Keeping the
+balloon minimum equal to the maximum preserves fixed allocation while
+allowing Proxmox to collect detailed guest memory information. A lower
+minimum lets Proxmox reclaim memory under
 host pressure, which can force guest swapping or out-of-memory handling; size
 it for the VM's working set rather than treating it as free overcommit. Shares
 default to 1000 and are relative: a higher value gives that VM more weight when
@@ -77,8 +79,9 @@ inspection. Check its task log and disk state before recovery; setup does not
 replay the resize or allocate a replacement VMID after a post-creation failure.
 Only an initial guest-creation collision may retry with another VMID. Resize and
 verification use the bounded deadlines described under `resize-disk` below.
-The cloud-init snippet is detached from the VM before its temporary file is
-removed, preventing a stale `cicustom` reference. Before detaching, Basaltwater
+Basaltwater creates the temporary cloud-init snippet with mode `0600`. It
+checks the VM name and verifies that `cicustom` is absent from the saved
+configuration before deleting the file. Before detaching, Basaltwater
 waits up to 180 seconds for successful cloud-init completion through the guest
 agent and verifies `/etc/cloud/cloud.cfg.d/99-basaltwater-instance.cfg` contains
 `manual_cache_clean: true`. This persistent setting trusts the existing instance
@@ -124,6 +127,37 @@ supported render node, the normal xorgxrdp probe can enable glamor; otherwise
 the software fallback remains safe. Passthrough still requires separate
 performance and compatibility testing and is not enabled by the default
 provisioning profile.
+
+## Test a Debian VM on a lab node
+
+Use an authorized disposable guest address and a node pinned in the active
+workspace. Reserve the address outside DHCP and check other devices on the
+network. Before creating a guest, Basaltwater checks current and pending
+static IPv4 assignments across the cluster, including stopped VMs and
+containers. It also probes the address from the node and controller. These
+checks cannot detect every offline device or reserve an address.
+
+Run one release at a time. Use a guest SSH key with a matching `.pub` file.
+The controller needs direct SSH access to the guest, and the guest needs
+network access to install the QEMU guest agent. In this example `local`
+supports image staging and snippets, and `local-lvm` holds guest disks.
+
+```bash
+export PROXMOX_TEST_HOST=192.0.2.10 PROXMOX_TEST_GUEST_TYPE=vm
+export PROXMOX_TEST_SSH_KEY="$HOME/.ssh/lab_node"
+export PROXMOX_TEST_GUEST_KEY="$HOME/.ssh/lab_guest"
+export PROXMOX_TEST_IP=192.0.2.50/24 PROXMOX_TEST_BASE=debian-13
+export PROXMOX_TEST_STORAGE=local-lvm PROXMOX_TEST_IMAGE_STORAGE=local
+./run_tests.py --check-prereqs --expensive live_proxmox &&
+  ./run_tests.py --expensive live_proxmox tests.test_proxmox_live
+```
+
+Repeat with `PROXMOX_TEST_BASE=debian-12` for Bookworm. The live test refuses
+to reuse an existing guest. It checks the release, root filesystem growth,
+console, cloud-init, guest agent, pinned SSH key and machine ID across a
+shutdown and restart.
+Cleanup checks the returned VMID, name and guest type before destruction.
+If creation or cleanup is uncertain, inspect the node before retrying.
 
 ## Provisioned web server VM
 

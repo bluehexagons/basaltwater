@@ -41,8 +41,10 @@ To run it manually::
     ./run_tests.py --expensive live_proxmox tests.test_proxmox_live
 
 The VM address must be reserved for the test and include its prefix length.
-VM provisioning uses an SSH keypair from ``PROXMOX_TEST_SSH_KEY`` or the
-controller's default identities. Pin the node in the active workspace first.
+Pin the node in the active workspace first. Set ``PROXMOX_TEST_GUEST_KEY``
+to a separate guest identity with a matching .pub file, or the test uses
+``PROXMOX_TEST_SSH_KEY`` or a default controller identity. Set
+``PROXMOX_TEST_IMAGE_STORAGE`` to choose the download staging pool.
 
 The test refuses pre-existing guest names and IDs. It cleans up a successfully
 created guest and reports cleanup failures. Inspect the lab after an uncertain
@@ -52,26 +54,30 @@ create or destroy result before retrying.
 from __future__ import annotations
 
 import ipaddress
+import io
 import os
 import shlex
+import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
-from lib.cloud_images import DEFAULT_DEBIAN_BASE
+from lib.cloud_images import DEFAULT_DEBIAN_BASE, resolve_cloud_image
 from lib.config import SetupConfig
-from lib.proxmox.guest import _ssh_opts, _wait_for_guest_ssh, resolve_guest_ssh_key
+from lib.proxmox.guest import _resolve_public_key_path, _ssh_opts, _wait_for_guest_ssh, resolve_guest_ssh_key
 from lib.proxmox.vm import provision_vm
 from lib.proxmox.hosts import ProxmoxHost
 from lib.proxmox.manage import (
     ContainerInfo,
     _run_on_host,
     destroy_container,
+    get_container_config,
     get_container_status,
     health_check,
     list_containers,
@@ -80,6 +86,7 @@ from lib.proxmox.manage import (
 )
 from lib.setup_rules.network import validate_network_setup_settings
 from lib.setup_rules.virtual_machines import validate_hosted_flags
+from lib.ssh_utils import build_ssh_command, workspace_pinned_ssh
 from lib.validation import (
     validate_network_interface_name,
     validate_proxmox_storage_name,
@@ -139,6 +146,9 @@ def _vm_config(host: ProxmoxHost, hostname: str, storage: str) -> SetupConfig:
     bridge = _env("PROXMOX_TEST_BRIDGE")
     if bridge is not None:
         validate_network_interface_name(bridge)
+    guest_key = _env("PROXMOX_TEST_GUEST_KEY") or resolve_guest_ssh_key(host.ssh_key)
+    if not guest_key or not _resolve_public_key_path(guest_key):
+        raise ValueError("PROXMOX_TEST_GUEST_KEY requires a readable private key and .pub file")
     config = SetupConfig(
         host=str(ipaddress.IPv4Interface(cidr).ip),
         static_ipv4=cidr,
@@ -150,7 +160,7 @@ def _vm_config(host: ProxmoxHost, hostname: str, storage: str) -> SetupConfig:
         hosted_user=host.user,
         hosted_key=host.ssh_key,
         hosted_bridge=bridge,
-        ssh_key=resolve_guest_ssh_key(host.ssh_key),
+        ssh_key=os.path.abspath(os.path.expanduser(guest_key)),
         guest_autostart=False,
         container_memory="2G",
         container_storage=[["root", storage, "10G"]],
@@ -158,6 +168,7 @@ def _vm_config(host: ProxmoxHost, hostname: str, storage: str) -> SetupConfig:
         container_base=_env("PROXMOX_TEST_BASE") or DEFAULT_DEBIAN_BASE,
         vm_image=_env("PROXMOX_TEST_IMAGE"),
         vm_image_sha512=_env("PROXMOX_TEST_IMAGE_SHA512"),
+        vm_image_storage=_env("PROXMOX_TEST_IMAGE_STORAGE"),
     )
     validate_network_setup_settings(config)
     validate_hosted_flags(config)
@@ -255,18 +266,6 @@ class TestProxmoxLiveLifecycle(unittest.TestCase):
             if guest.vmid == self.vmid or guest.name.lower() == self.hostname.lower():
                 self.fail(f"Live test fixture conflicts with existing guest {guest.vmid}; choose a new name or ID")
 
-    def _find_vm_vmid(self) -> int | None:
-        matches = [
-            guest.vmid
-            for guest in list_containers(self.host)
-            if guest.guest_type == "vm" and guest.name == self.hostname
-        ]
-        if len(matches) > 1:
-            self.fail(f"Multiple live VMs matched hostname {self.hostname!r}: {matches}")
-        if not matches:
-            return None
-        return matches[0]
-
     def _destroy_owned_guest(self, vmid: int) -> None:
         guest = next((row for row in list_containers(self.host) if row.vmid == vmid), None)
         if guest is None or guest.name != self.hostname or guest.guest_type != self.guest_type:
@@ -297,11 +296,40 @@ class TestProxmoxLiveLifecycle(unittest.TestCase):
 
     def _create_vm(self) -> int:
         config = self.vm_config
-        provision_vm(config, image=config.vm_image)
-        vmid = self._find_vm_vmid()
+        vmid = provision_vm(config, image=config.vm_image, require_new_vm=True)
         if vmid is None:
-            self.fail(f"Provisioned VM {self.hostname!r} was not found in qm list output")
+            self.fail("Provisioning did not return a new VMID")
         return vmid
+
+    def _check_vm_boot(self, vmid: int) -> str:
+        config = self.vm_config
+        hardware = get_container_config(self.host, vmid)
+        self.assertNotIn("cicustom", hardware)
+        self.assertEqual(hardware.get("serial0"), "socket")
+        with workspace_pinned_ssh(config.host):
+            command = build_ssh_command(
+                config.host, "root", config.ssh_key, batch_mode=True,
+                remote_command=(
+                    "set -eu; timeout 120 cloud-init status --wait >/dev/null; "
+                    "grep -qxF 'manual_cache_clean: true' /etc/cloud/cloud.cfg.d/99-basaltwater-instance.cfg; "
+                    "systemctl is-active --quiet qemu-guest-agent; "
+                    ". /etc/os-release; echo \"$ID $VERSION_ID\"; cat /etc/machine-id; "
+                    "df -B1 --output=size / | tail -1"
+                ),
+            )
+        result = subprocess.run(command, capture_output=True, text=True, timeout=165)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        release, identity, root_size = result.stdout.splitlines()
+        self.assertRegex(identity, r"^[0-9a-f]{32}$")
+        if not config.vm_image:
+            image = resolve_cloud_image(config.container_base)
+            self.assertEqual(release, f"debian {image['version']}")
+            # Allow room for boot partitions and filesystem metadata on the
+            # 10 GiB disk, but catch an unexpanded vendor filesystem.
+            self.assertGreater(int(root_size), 9 * 1024**3)
+            expected = "virtio" if image["codename"] == "trixie" else "serial0"
+            self.assertEqual(hardware.get("vga"), expected)
+        return identity
 
     def _create(self) -> int:
         if self.guest_type == "vm":
@@ -321,10 +349,12 @@ class TestProxmoxLiveLifecycle(unittest.TestCase):
             f"VMID {vmid} not in list: {sorted(guests)}",
         )
         self.assertEqual(guests[vmid].guest_type, self.guest_type)
+        self.assertEqual(guests[vmid].name, self.hostname)
 
         status = get_container_status(self.host, vmid)
         expected_initial_status = "running" if self.guest_type == "vm" else "stopped"
         self.assertEqual(status, expected_initial_status)
+        original_identity = self._check_vm_boot(vmid) if self.guest_type == "vm" else None
         if status == "running":
             stop_container(self.host, vmid)
             self.assertEqual(get_container_status(self.host, vmid), "stopped")
@@ -338,12 +368,17 @@ class TestProxmoxLiveLifecycle(unittest.TestCase):
                 self.vm_config.host, self.host.address, self.host.user,
                 _ssh_opts(self.host.ssh_key), timeout=120, label="VM",
             )
+            self.assertEqual(self._check_vm_boot(vmid), original_identity)
 
-        # Health check (best-effort - we don't require the guest to be
-        # pingable from the test runner since networking varies wildly).
-        report = health_check(self.host, vmid, probe_ssh=False)
+        # ICMP and node-originated SSH may be filtered. The VM's configured
+        # address must still match the one verified by pinned SSH above.
+        report = health_check(self.host, vmid, probe_ssh=self.guest_type == "vm")
         self.assertEqual(report.status, "running")
         self.assertEqual(report.guest_type, self.guest_type)
+        if self.guest_type == "vm":
+            self.assertEqual(report.ip, self.vm_config.host)
+            self.assertIsNotNone(report.pingable, report.notes)
+            self.assertIsNotNone(report.ssh_open, report.notes)
 
         # Stop it gracefully
         stop_container(self.host, vmid)
@@ -357,6 +392,18 @@ class TestLiveProxmoxSafety(unittest.TestCase):
         self.fixture.hostname = "owned-lxc"
         self.fixture.guest_type = "lxc"
         self.fixture.vmid = 9999
+
+    @patch("lib.proxmox.guest.subprocess.run")
+    def test_vm_lookup_logs_commands_without_a_spurious_container_warning(self, run) -> None:
+        run.side_effect = [
+            subprocess.CompletedProcess([], 2, "", "Configuration file 'nodes/lab/lxc/123.conf' does not exist"),
+            subprocess.CompletedProcess([], 0, "status: running\n", ""),
+        ]
+        with redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(get_container_status(self.fixture.host, 123), "running")
+        self.assertIn("pct status 123", output.getvalue())
+        self.assertIn("qm status 123", output.getvalue())
+        self.assertNotIn("Warning", output.getvalue())
 
     def test_existing_fixture_id_or_name_is_refused_before_create(self) -> None:
         for vmid, name in ((9999, "other"), (100, "OWNED-LXC")):
@@ -395,6 +442,40 @@ class TestLiveProxmoxSafety(unittest.TestCase):
         self.assertEqual(config.container_base, "debian")
         self.assertFalse(config.guest_autostart)
 
+    def test_vm_fixture_uses_separate_guest_identity_and_returned_id(self) -> None:
+        env = self._vm_environment()
+        env["PROXMOX_TEST_GUEST_KEY"] = self._vm_environment()["PROXMOX_TEST_SSH_KEY"]
+        env["PROXMOX_TEST_IMAGE_STORAGE"] = "staging"
+        with patch.dict(os.environ, env, clear=True):
+            config = _vm_config(_live_host_from_env(), "owned-vm", "local-lvm")
+        self.assertEqual(config.hosted_key, env["PROXMOX_TEST_SSH_KEY"])
+        self.assertEqual(config.ssh_key, env["PROXMOX_TEST_GUEST_KEY"])
+        self.assertEqual(config.vm_image_storage, "staging")
+        self.fixture.vm_config = config
+        with patch(f"{__name__}.provision_vm", return_value=123) as provision:
+            self.assertEqual(self.fixture._create_vm(), 123)
+        provision.assert_called_once_with(config, image=None, require_new_vm=True)
+
+    def test_vm_boot_checks_catalog_release_with_pinned_ssh(self) -> None:
+        env = self._vm_environment() | {"PROXMOX_TEST_BASE": "debian-12"}
+        with patch.dict(os.environ, env, clear=True):
+            self.fixture.vm_config = _vm_config(_live_host_from_env(), "owned-vm", "local-lvm")
+        hardware = {"serial0": "socket", "vga": "serial0"}
+        identity = "a" * 32
+        with patch(f"{__name__}.get_container_config", return_value=hardware), \
+             patch("subprocess.run") as run:
+            run.return_value = subprocess.CompletedProcess([], 0, f"debian 12\n{identity}\n10000000000\n", "")
+            self.assertEqual(self.fixture._check_vm_boot(123), identity)
+            command = run.call_args.args[0]
+            self.assertIn("StrictHostKeyChecking=yes", command)
+            self.assertIn("HostKeyAlgorithms=ssh-ed25519", command)
+            self.assertIn("BatchMode=yes", command)
+            self.assertIn("cloud-init status --wait", command[-1])
+            for release, size in (("13", 10000000000), ("12", 2000000000)):
+                run.return_value = subprocess.CompletedProcess([], 0, f"debian {release}\n{identity}\n{size}\n", "")
+                with self.subTest(release=release, size=size), self.assertRaises(AssertionError):
+                    self.fixture._check_vm_boot(123)
+
     def test_vm_fixture_selects_catalog_release_or_verified_image(self) -> None:
         env = self._vm_environment()
         with patch.dict(os.environ, env, clear=True):
@@ -411,6 +492,7 @@ class TestLiveProxmoxSafety(unittest.TestCase):
     def test_vm_preflight_rejects_invalid_image_selection_before_ssh(self) -> None:
         env = self._vm_environment()
         for options, error in (
+            ({"PROXMOX_TEST_GUEST_KEY": env["PROXMOX_TEST_SSH_KEY"] + ".missing"}, "PROXMOX_TEST_GUEST_KEY"),
             ({"PROXMOX_TEST_BASE": "unknown"}, "No cloud image"),
             ({"PROXMOX_TEST_IMAGE": "https://example.test/guest.qcow2"}, "--image-sha512"),
             ({"PROXMOX_TEST_IMAGE_SHA512": "a" * 128}, "--image-sha512 requires --image"),
