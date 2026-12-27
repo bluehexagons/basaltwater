@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
+import re
 
 from lib.agent.game_profile import run_in_chromium, trusted_url
 from lib.atomic_io import read_json_file
 from lib.tool_results import failure, write_result
-from lib.validation import validate_filesystem_path
+from lib.validation import validate_filesystem_path, validate_no_control_characters
 
-_METRICS = ("requests", "transfer_bytes", "first_paint_ms", "largest_paint_ms", "layout_shift")
-_MEASUREMENT_VERSION = 2
+_METRICS = ("requests", "transfer_bytes", "first_paint_ms", "largest_paint_ms", "layout_shift", "ready_ms", "interaction_ms")
+_MEASUREMENT_VERSION = 3
+_LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,95}")
 
 _SCRIPT = r"""
 const {chromium} = require(process.argv[1]);
@@ -32,7 +36,12 @@ function median(values) {
 }
 // Runs before the page, so a paint or shift during loading cannot be missed.
 function observe() {
-  const seen = window.__basaltwaterPage = {largest: null, shift: 0};
+  const seen = window.__basaltwaterPage = {largest: null, shift: 0, resourceErrors: 0};
+  // Module MIME failures can leave the HTTP requests successful.
+  addEventListener('error', event => {
+    if (event.target instanceof HTMLScriptElement || event.target instanceof HTMLLinkElement &&
+        event.target.relList.contains('stylesheet')) seen.resourceErrors++;
+  }, true);
   let firstShift = -Infinity, lastShift = -Infinity, sessionScore = 0;
   new PerformanceObserver(list => { seen.largest = list.getEntries().at(-1).startTime; })
     .observe({type: 'largest-contentful-paint', buffered: true});
@@ -81,21 +90,50 @@ async function visit(context) {
   await cdp.send('Network.enable');
   if (options.latency) await cdp.send('Network.emulateNetworkConditions',
     {offline: false, latency: options.latency, downloadThroughput: -1, uploadThroughput: -1});
-  await page.goto(options.url, {waitUntil: 'load', timeout: 30000});
+  const started = performance.now();
+  await page.goto(options.url, {waitUntil: 'commit', timeout: 30000});
+  let ready = null;
+  if (options.ready) {
+    try {
+      await page.locator(options.ready).waitFor({state: 'visible', timeout: options.timeout});
+      ready = Math.round(performance.now() - started);
+    } catch (e) {
+      error(e.name === 'TimeoutError' ? 'ready_timeout' : 'ready_failed');
+    }
+  }
+  await page.waitForLoadState('load');
   // A page that keeps connections open is measured after this wait.
   await page.waitForLoadState('networkidle', {timeout: 5000}).catch(() => {});
   const paint = await page.evaluate(() => new Promise(done => requestAnimationFrame(() => setTimeout(() => done({
     first: performance.getEntriesByName('first-contentful-paint')[0]?.startTime ?? null, ...window.__basaltwaterPage,
   }), 100))));
+  if (paint.resourceErrors) error('resource_error');
+  // Take the load snapshot before triggering any interaction or lazy imports.
+  const sample = {requests, transfer_bytes: total, first_paint_ms: paint.first, largest_paint_ms: paint.largest,
+    layout_shift: paint.shift, bytes: {...bytes}, ready_ms: ready, interaction_ms: null};
+  if (options.click && !Object.keys(report.errors).length) {
+    const outcome = page.locator(options.outcome);
+    try {
+      if (await outcome.isVisible()) error('outcome_already_visible');
+      else {
+        const actionStart = performance.now();
+        await page.locator(options.click).click({timeout: options.timeout});
+        await outcome.waitFor({state: 'visible', timeout: options.timeout});
+        sample.interaction_ms = Math.round(performance.now() - actionStart);
+      }
+    } catch (e) {
+      error(e.name === 'TimeoutError' ? 'interaction_timeout' : 'interaction_failed');
+    }
+  }
   await page.close();
-  return {requests, transfer_bytes: total, first_paint_ms: paint.first, largest_paint_ms: paint.largest,
-    layout_shift: paint.shift, bytes};
+  return sample;
 }
 function summarize(samples) {
-  const summary = {};
-  for (const key of ['requests', 'transfer_bytes', 'first_paint_ms', 'largest_paint_ms', 'layout_shift']) {
+  const summary = {samples: samples.length, ranges: {}};
+  for (const key of ['requests', 'transfer_bytes', 'first_paint_ms', 'largest_paint_ms', 'layout_shift', 'ready_ms', 'interaction_ms']) {
     const values = samples.map(sample => sample[key]).filter(value => value !== null);
     const value = values.length ? median(values) : null;
+    summary.ranges[key] = {count: values.length, min: values[0] ?? null, max: values.at(-1) ?? null};
     summary[key] = value === null ? null : key === 'layout_shift' ? Math.round(value * 1000) / 1000 : value;
   }
   summary.bytes_by_type = {};
@@ -116,8 +154,10 @@ function summarize(samples) {
           const context = await browser.newContext(screens[name]);
           try {
             first.push(await visit(context));
+            if (options.ready && first.at(-1).ready_ms === null) return;
             phase = name + '.repeat';
             repeat.push(await visit(context));
+            if (options.ready && repeat.at(-1).ready_ms === null) return;
           } finally { await context.close(); }
         }
       } finally {
@@ -139,6 +179,15 @@ def add_page_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--screen", choices=("phone", "desktop"), help="Measure one screen size (default both)")
     parser.add_argument("--runs", type=int, default=3, help="Runs per screen, reported as medians (1–9)")
     parser.add_argument("--latency", type=int, default=0, metavar="MS", help="Delay added to each request (0–2000)")
+    parser.add_argument("--ready", help="Wait for this visible element before taking the load sample")
+    parser.add_argument("--click", help="Click this repeatable control after each load sample")
+    parser.add_argument("--outcome", help="Require this element to become visible after --click")
+    parser.add_argument("--wait", type=int, default=10, metavar="SECONDS", help="Per selector timeout (1–30)")
+    parser.add_argument("--scenario", help="Public scenario label for comparisons across URLs")
+    parser.add_argument("--build", help="Public identifier for this build, e.g. a commit")
+    parser.add_argument("--max-extra-bytes", type=int, help="Warn on a larger increase per visit over baseline")
+    parser.add_argument("--max-extra-requests", type=int, help="Warn on a larger increase per visit over baseline")
+    parser.add_argument("--enforce", action="store_true", help="Fail on a missed or unmeasurable limit")
     parser.add_argument("--baseline", metavar="REPORT.json", help="Compare with a saved report from this command")
     parser.add_argument("--json", action="store_true", help="Emit the standard JSON report (default)")
 
@@ -146,8 +195,23 @@ def add_page_arguments(parser: argparse.ArgumentParser) -> None:
 def _options(args: argparse.Namespace) -> dict[str, object]:
     if not 1 <= args.runs <= 9 or not 0 <= args.latency <= 2000:
         raise ValueError("Use 1–9 runs and 0–2000 ms of latency.")
-    return {"url": trusted_url(args.url), "runs": args.runs, "latency": args.latency,
-            "screens": [args.screen] if args.screen else ["phone", "desktop"]}
+    if (args.click is None) != (args.outcome is None):
+        raise ValueError("Use --click and --outcome together.")
+    for text in (args.ready, args.click, args.outcome):
+        if text is not None:
+            validate_no_control_characters(text, "Selector")
+            if not text.strip() or len(text) > 512:
+                raise ValueError("Use nonempty selectors of at most 512 characters.")
+    for label in (args.scenario, args.build):
+        if label is not None and not _LABEL.fullmatch(label):
+            raise ValueError("Use a short public identifier for the scenario and build.")
+    if not 1 <= args.wait <= 30:
+        raise ValueError("Use --wait between 1 and 30 seconds.")
+    options = {"url": trusted_url(args.url), "runs": args.runs, "latency": args.latency,
+               "screens": [args.screen] if args.screen else ["phone", "desktop"]}
+    if args.ready or args.click:
+        options.update(ready=args.ready, click=args.click, outcome=args.outcome, timeout=args.wait * 1000)
+    return options
 
 
 def _load_baseline(path: str) -> dict:
@@ -161,43 +225,97 @@ def _load_baseline(path: str) -> dict:
         raise ValueError("Repeat the baseline with this version of measure-page.")
     for screen in visits.values():
         for visit in screen.values():
-            for metric in _METRICS:
-                value = visit.get(metric)
-                if value is not None and (type(value) not in (int, float) or not 0 <= value <= 2**53 - 1):
+            sizes = visit.get("bytes_by_type", {})
+            if not isinstance(sizes, dict) or any(not re.fullmatch("[a-z_]{1,48}", key) for key in sizes):
+                raise ValueError("Invalid baseline resource types.")
+            metrics = [visit[key] for key in _METRICS if visit.get(key) is not None]
+            for value in [*metrics, *sizes.values()]:
+                if type(value) not in (int, float) or not 0 <= value <= 2**53 - 1:
                     raise ValueError("The baseline contains an invalid metric.")
+            if "samples" in visit and type(visit["samples"]) is not int:
+                raise ValueError("Invalid baseline sample count.")
+    label = report.get("build")
+    if label is not None and (not isinstance(label, str) or not _LABEL.fullmatch(label)):
+        raise ValueError("Invalid baseline build label.")
     return report
 
 
-def _changes(before: dict, after: dict) -> dict[str, dict]:
-    """List metrics measured in both reports as before, after and difference."""
-    changes: dict[str, dict] = {}
-    for screen, visits in after.items():
-        for visit, metrics in visits.items():
-            earlier = before.get(screen, {}).get(visit, {})
-            changes.setdefault(screen, {})[visit] = {
-                name: {"before": earlier[name], "after": metrics[name], "change": round(metrics[name] - earlier[name], 3)}
-                for name in _METRICS if isinstance(earlier.get(name), (int, float)) and metrics.get(name) is not None
-            }
-    return changes
+def _delta(before, after):
+    return {"before": before, "after": after, "change": round(after - before, 3)}
+
+
+def _compare(report, baseline, limits, enforce):
+    """Apply budgets only to paired, healthy samples. Missing evidence is never zero."""
+    report["same_browser"] = baseline.get("browser_version") == report.get("browser_version")
+    report["baseline_build"] = baseline.get("build")
+    report["changes"] = {}
+    missing, over = [], []
+    compatible = (report["same_browser"] and bool(report.get("browser_version"))
+                  and baseline.get("playwright_version") == report.get("playwright_version")
+                  and type(baseline.get("runs")) is int and baseline["runs"] == report.get("runs"))
+    for screen, visits in report["visits"].items():
+        changes = report["changes"][screen] = {}
+        for name, after in visits.items():
+            before = baseline["visits"].get(screen, {}).get(name, {})
+            delta = changes[name] = {}
+            for key in _METRICS:
+                if before.get(key) is None or after.get(key) is None or not compatible:
+                    if (key not in {"ready_ms", "interaction_ms"} or before.get(key) is not None
+                            or after.get(key) is not None):
+                        missing.append(f"{screen}.{name}.{key}")
+                    continue
+                delta[key] = _delta(before[key], after[key])
+                if key in limits and delta[key]["change"] > limits[key]:
+                    over.append({"screen": screen, "visit": name, "metric": key, "limit": limits[key],
+                                 "increase": delta[key]["change"]})
+            if compatible and before and "bytes_by_type" in before and "bytes_by_type" in after:
+                old, new = before["bytes_by_type"], after["bytes_by_type"]
+                delta["bytes_by_type"] = {kind: _delta(old.get(kind, 0), new.get(kind, 0))
+                                          for kind in sorted(old.keys() | new.keys())}
+    report["comparable"] = compatible and any(delta for visits in report["changes"].values() for delta in visits.values())
+    report["unmeasured"] = missing
+    if limits:
+        incomplete = not compatible or any(
+            key not in report["changes"].get(screen, {}).get(visit, {})
+            or any(side["visits"][screen][visit].get("samples") != report["runs"] for side in (baseline, report))
+            for screen in report["screens"] for visit in ("first", "repeat") for key in limits)
+        report["budget"] = {"limits": limits, "exceeded": over, "complete": not incomplete, "enforced": enforce}
+        if enforce and (incomplete or over):
+            report.update(ok=False, issue="incomplete_comparison" if incomplete else "budget_exceeded",
+                          error="Repeat matching visits with the same browser and run count." if incomplete else
+                                "Inspect the per-visit request and transfer increases.")
 
 
 def run_page_measurement(args: argparse.Namespace) -> int:
     baseline = None
     try:
-        if args.baseline:
+        options = _options(args)
+        limits = {key: value for key, value in (("transfer_bytes", args.max_extra_bytes),
+                                                ("requests", args.max_extra_requests)) if value is not None}
+        if (args.enforce and not limits) or (limits and not args.baseline) or any(
+                not 0 <= value < 2**53 for value in limits.values()):
+            raise ValueError("Set nonnegative limits with --baseline before using --enforce.")
+        # Never retain private URLs or selector text in measurement reports.
+        identity = [args.scenario or options["url"], args.ready, args.click, args.outcome, args.wait]
+        fingerprint = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
+        if args.baseline is not None:
             baseline = _load_baseline(args.baseline)
             if type(baseline.get("latency_ms")) is not int or baseline["latency_ms"] != args.latency:
                 raise ValueError("Use the same --latency as the baseline.")
+            if baseline.get("ok") is not True or baseline.get("errors") != {} or baseline.get("failed_stage"):
+                raise ValueError("Use a successful baseline without browser errors.")
+            if baseline.get("scenario_id") != fingerprint:
+                raise ValueError("Use the same scenario, selectors and wait as the baseline.")
     except (OSError, ValueError) as exc:
         return write_result(failure("invalid_input", str(exc)))
     report = run_in_chromium(
-        args, _SCRIPT, lambda: _options(args), timeout=60 + 160 * args.runs,
+        args, _SCRIPT, lambda: options, timeout=60 + len(options["screens"]) * 2 * args.runs * (75 + 3 * args.wait),
         invalid="Check the URL, context, project, number of runs and latency.",
         issue="page_check_failed", error="Check the reported stage and browser errors.")
     if "visits" in report:
-        report["measurement_version"] = _MEASUREMENT_VERSION
-    if baseline and isinstance(report.get("visits"), dict):
-        report["changes"] = _changes(baseline["visits"], report["visits"])
-        # Paint times are only comparable on the same browser and an equally busy host.
-        report["same_browser"] = baseline.get("browser_version") == report.get("browser_version")
+        report.update(measurement_version=_MEASUREMENT_VERSION, scenario=args.scenario, scenario_id=fingerprint,
+                      build=args.build, screens=options["screens"], runs=args.runs, checks={
+                          "ready": bool(args.ready), "interaction": bool(args.click), "wait_seconds": args.wait})
+    if baseline and report["ok"]:
+        _compare(report, baseline, limits, args.enforce)
     return write_result(report)

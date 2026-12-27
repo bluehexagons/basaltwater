@@ -18,7 +18,7 @@ from lib.agent.page_profile import _MEASUREMENT_VERSION
 
 def _visits(requests, largest):
     metrics = {"requests": requests, "transfer_bytes": requests * 1000, "first_paint_ms": 100,
-               "largest_paint_ms": largest, "layout_shift": 0.0125, "bytes_by_type": {}}
+               "largest_paint_ms": largest, "layout_shift": 0.0125, "samples": 3, "bytes_by_type": {"script": requests * 1000}}
     return {"phone": {"first": metrics, "repeat": metrics}}
 
 
@@ -89,6 +89,41 @@ class PageMeasurementTests(unittest.TestCase):
         # A screen missing from the baseline has nothing to compare.
         del before["visits"]["phone"]
         self.assertEqual(self.measure("--baseline", self.save(before))["changes"]["phone"]["first"], {})
+
+    def test_unhealthy_or_mismatched_baseline_never_runs(self):
+        failed = self.measure(code=1, errors={"phone.first.exception": 1})
+        healthy = self.measure("--ready", "#loaded")
+        self.run.reset_mock()
+        for previous in (failed, healthy):
+            result = self.measure("--baseline", self.save(previous), code=2)
+            self.assertEqual(result["issue"], "invalid_input")
+        self.run.assert_not_called()
+
+    def test_limits_are_advisory_until_enforced_and_require_matching_visits(self):
+        baseline = self.measure("--build", "old", visits=_visits(2, 300))
+        flags = ("--baseline", self.save(baseline), "--screen", "phone", "--max-extra-bytes", "999")
+        result = self.measure(*flags, visits=_visits(3, 300))
+        self.assertEqual(result["baseline_build"], "old")
+        self.assertEqual(result["changes"]["phone"]["first"]["bytes_by_type"]["script"]["change"], 1000)
+        self.assertEqual(len(result["budget"]["exceeded"]), 2)
+        self.assertTrue(self.measure(*flags, "--enforce")["ok"])
+        self.assertEqual(self.measure(*flags, "--enforce", visits=_visits(3, 300), code=1)["issue"], "budget_exceeded")
+        for extra in (("--screen", "desktop"), ("--runs", "1")):
+            result = self.measure(*flags, "--enforce", *extra, code=1)
+            self.assertEqual(result["issue"], "incomplete_comparison")
+        baseline["browser_version"] = "other"
+        result = self.measure(*flags, "--enforce", "--baseline", self.save(baseline), code=1)
+        self.assertFalse(result["comparable"])
+        self.assertFalse(result["changes"]["phone"]["first"])
+
+    def test_actions_and_limits_are_explicit_and_bounded(self):
+        for invalid in (("--wait", "31"), ("--click", "button"), ("--outcome", "#result"),
+                        ("--scenario", "https://example.test"), ("--max-extra-requests", "0"), ("--enforce",)):
+            self.measure(*invalid, code=2)
+        self.run.assert_not_called()
+        result = self.measure("--ready", "#loaded", "--click", "#open", "--outcome", "#result", "--wait", "2")
+        self.assertNotIn("#result", json.dumps(result))
+        self.assertEqual(json.loads(self.run.call_args.kwargs["input_data"])["timeout"], 2000)
 
     def test_page_errors_keep_the_measurements(self):
         report = self.measure(code=1, errors={"phone.first.script.404": 1})

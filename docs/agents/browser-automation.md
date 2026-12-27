@@ -94,6 +94,42 @@ match. Failed requests, HTTP errors and page exceptions are counted in `errors`
 and return 1 with the measurements intact. To check the headers of a deployed site
 use [`basaltw manifest check-site`](../reference/cli-project-workflows.md#prepare-and-check-a-manifest).
 
+### Compare a working page
+
+Choose a stable, visible readiness marker that only appears after initialization.
+Use an action only on a trusted, disposable fixture. Each first and repeat
+visit performs it, once per run and screen. The outcome must start hidden.
+For a script-only startup failure, check `errors` for `resource_error` or
+`ready_timeout`. A readiness timeout stops the run after saving that sample.
+
+```bash
+# Save reports outside the checkout. Serve the second build at the same URL.
+reports=$(mktemp -d)
+basaltw agent browser measure-page http://127.0.0.1:4173/ --build v1 \
+  --ready '#editor' --click '#details' --outcome '#inspector' > "$reports/before.json"
+basaltw agent browser measure-page http://127.0.0.1:4173/ --build v2 \
+  --ready '#editor' --click '#details' --outcome '#inspector' \
+  --baseline "$reports/before.json" --max-extra-bytes 8192 --max-extra-requests 1
+```
+
+- `ready_ms` measures from navigation through the visibility check.
+  `interaction_ms` measures click through visible outcome after the load
+  snapshot. Action traffic is separate from load totals. `--wait` allows
+  1–30 seconds per selector (default 10). Each metric has a sample count
+  and min/max in `ranges`. Unobserved values stay null.
+- Use the same URL or supply the same public `--scenario` label on both
+  runs to compare different URLs. The report includes a digest of the
+  scenario or URL, selectors and wait. Give builds and scenarios public
+  labels of up to 96 letters, digits, dots, underscores or hyphens starting
+  with a letter or digit. Keep raw reports private.
+- Use healthy version 3 reports with matching settings. Changes include
+  bytes by resource type. Different Chromium or Playwright versions or run
+  counts suppress deltas. Missing pairs appear in `unmeasured`.
+- Select either or both limits on the increase in each visit's median.
+  The `budget` result is advisory unless you add `--enforce`, which exits
+  1 for an exceeded limit or incomplete comparison. Keep timings advisory.
+  Repeat an unchanged control before setting limits.
+
 ## Installed components and agent configuration
 
 [Managed Playwright](browser-provisioning.md#installed-components-and-agent-configuration)
