@@ -107,7 +107,7 @@ From bluehexagons/basaltwater main, read docs/operations/integration-monitoring.
 | Codex CLI, Claude Code, OpenCode | Daily and weekly. Installer channels, authentication, MCP configuration, and CLI interfaces. Check model retirements for provider routes in use. | [Codex](https://github.com/openai/codex/releases), [Claude Code](https://github.com/anthropics/claude-code/releases), [Bedrock model lifecycle](https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle.html), [OpenCode](https://github.com/anomalyco/opencode/releases), [OpenCode 1 npm metadata](https://registry.npmjs.org/opencode-ai/latest), [OpenCode 2 npm metadata](https://registry.npmjs.org/@opencode%2Fcli/latest) | [Agent authentication](../agents/agent-authentication.md), [Agent operations](../reference/cli-agent-operations.md) |
 | Playwright | Daily and weekly. Browser revisions and downloads, Node and OS requirements, and MCP integration. | [Playwright releases](https://github.com/microsoft/playwright/releases), [browser documentation](https://playwright.dev/docs/browsers), [Playwright MCP](https://github.com/microsoft/playwright-mcp), [test runner npm metadata](https://registry.npmjs.org/@playwright%2Ftest/latest), [MCP npm metadata](https://registry.npmjs.org/@playwright%2Fmcp/latest) | [Browser readiness](../agents/browser-readiness.md), [managed installer](../../common/browser_automation_steps.py) |
 | GitHub Actions runner and pinned actions | Daily and weekly for runner minimums, registration, runner assets, and platform retirements. Weekly for action pins, supported runtimes, and artifact service changes. | [Runner releases](https://github.com/actions/runner/releases), [Actions changelog](https://github.blog/changelog/label/actions/), official releases for actions referenced in the workflows | [Runner operations](../services/github-runner-operations.md), [workflow definitions](../../.github/workflows/) |
-| Headscale and Tailscale | Daily and weekly. Server/client compatibility, enrollment, DNS, relays, and config schema. | [Headscale advisories](https://github.com/juanfont/headscale/security/advisories), [Headscale releases](https://github.com/juanfont/headscale/releases), [Tailscale changelog](https://tailscale.com/changelog), [Tailscale security bulletins](https://tailscale.com/security-bulletins) | [Headscale hosting](../services/headscale-hosting.md) |
+| Headscale and Tailscale | Daily and weekly. Server/client compatibility, enrollment, DNS, relays, and config schema. | [Headscale advisories](https://github.com/juanfont/headscale/security/advisories), [Headscale releases](https://github.com/juanfont/headscale/releases), [Tailscale changelog](https://tailscale.com/changelog), [Tailscale security bulletins](https://tailscale.com/security-bulletins) | [Headscale hosting](../services/headscale-hosting.md), [native qualification](../testing/headscale.md#passing-native-checks) |
 | Godot | Daily and weekly. Editor and matching export templates, Web export requirements, and artifact availability. | [Godot advisories](https://github.com/godotengine/godot/security/advisories), [Godot release archive](https://godotengine.org/download/archive/), [Godot releases](https://github.com/godotengine/godot/releases) | [Godot setup](../workstations/godot.md), [maintenance policy](maintenance-timers.md) |
 | Blender | Weekly. Stable Linux archive and checksum availability, platform requirements, and changes affecting desktop or headless workflows. | [Blender releases](https://www.blender.org/releases/), [download index](https://download.blender.org/release/) | [Blender setup](../workstations/blender.md), [desktop workflows](../workstations/desktop-development.md#blender) |
 | Gogs and HomeBox | Daily and weekly. Published packages, configuration or database migrations, and rollback compatibility. | [Gogs releases](https://github.com/gogs/gogs/releases), [HomeBox releases](https://github.com/sysadminsmedia/homebox/releases) | [Gogs maintenance](../services/gogs-maintenance.md), [HomeBox maintenance](../services/homebox.md) |
@@ -134,16 +134,18 @@ can publish nightlies, multiple packages, or multiple supported release lines.
   selected browser build. Use Playwright's `browsers.json` and the T3 release's
   preview-browser pin to distinguish the engine revision and distribution.
   Keep a fix unverified if upstream evidence does not cover the bundled build.
-- For Godot and Headscale, use the repository advisories and stable release
-  notes in the inventory. Record an empty advisory feed as checked and use the
-  release notes as a separate source. Preserve the prior cursor for any
-  unreadable source. Treat these named sources as the advisory coverage for
-  both projects.
+- For Godot and Headscale, use the repository advisory feeds and stable release
+  notes named in the inventory for security coverage. Record a reachable,
+  empty advisory feed as checked and preserve the prior cursor if a named
+  source is unreadable.
 - For GitHub self-hosted runners, check the [runner lifecycle API](https://docs.github.com/en/rest/actions/self-hosted-runners#get-runner-version-end-of-life-schedule-for-a-repository)
   for the registered scope and installed version when available. Keep separate
-  dates for registration and job execution. Report an inaccessible scope as a
-  coverage gap and retain its previous successful cursor. Managed Debian runner
-  setup requires `2.339.1` or newer. Check the installed listener and complete
+  dates for registration and job execution. If the scope has no registered
+  runners, treat a cutoff there as a version-policy finding. Check it against
+  the managed minimum and report any change in status once. Report an
+  inaccessible scope as a coverage gap and retain its previous successful
+  cursor. Managed Debian runner setup requires `2.339.1` or newer. Check the
+  installed listener and complete
   the [managed update](../services/github-runner-operations.md#updates-deregistration-and-recovery)
   before resuming an older runner under the new policy.
 - For Debian runtime libraries, check the security tracker and published
@@ -166,10 +168,24 @@ if a rate limit or page cap prevents checking the remaining results. Check
 whether a fix named by an advisory is available in the channel Basaltwater uses
 before reporting it as installable.
 
+If an individual advisory is unavailable, use the official release notes and
+the relevant Debian tracker entry when available. Record what each source
+establishes. A release note can identify a fix even while the affected range
+remains unverified. Retain the missing advisory as a coverage gap and report it
+again when coverage or actionable status changes. Retry unchanged missing
+links during the weekly review or when the related release or tracker changes.
+
 ### Qualify unresolved findings
 
+- Check existing qualification for the exact release before carrying a finding
+  forward. For Headscale, read the [native qualification record](../testing/headscale.md#care-recovery-and-the-web-panel)
+  alongside the install baseline. It covers managed `0.29.8` to `0.29.9`
+  activation with a connected device that stayed enrolled. Keep any wider
+  deployment follow-up separate from completed qualification.
 - Check the installed `xrdp` version and its candidate on managed RDP hosts.
   XRDP `0.10.8` completes the fixes for CVE-2026-81171 and GHSA-q78h-v6gv-p36p.
+  Use the newer completion notice even when older advisory metadata still names
+  `0.10.7` as patched.
   For a lower Debian version, check its exact package changelog for both
   fixes. Qualify the corrected Trixie backport with the supported xorgxrdp
   package before reconciling deployments through [guarded XRDP setup](../workstations/xrdp-setup.md).
@@ -228,11 +244,11 @@ From a clean checkout at the current Basaltwater main revision, run `timeout 180
 
 1. Upstream releases. Find the highest stable numeric Guacamole 1.x version at https://downloads.apache.org/guacamole/. Compare its three version components with the Apache version of the highest supported published Basaltwater release, ignoring the bw revision. Report a newer Apache release with its official release notes or distribution directory and https://github.com/bluehexagons/basaltwater-guacamole/actions/workflows/build.yml for maintainer review.
 
-2. Security advisories. Compare the packaged Apache version against https://guacamole.apache.org/security/. Assess applicability to guacd, the native RDP and SSH clients, and browser client JavaScript. The Debian package excludes the Java web application. Check https://security-tracker.debian.org/tracker/ for the freerdp3, xrdp, xorgxrdp, openssh, and libssh2 source packages in Debian 13 Trixie. Verify the published Trixie backports separately for xrdp and xorgxrdp. If the installer falls back, distinguish advisories for the selectable build from those for the highest published build. Report advisory IDs, affected versions or packages, a fixed version when known, and official links. Distinguish package or component exposure from a confirmed affected deployment. Keep reports at the advisory and remediation level. If GitHub is unavailable, continue the Debian checks and identify the Apache applicability comparison as unverified.
+2. Security advisories. Compare the packaged Apache version against https://guacamole.apache.org/security/. Assess applicability to guacd, the native RDP and SSH clients, and browser client JavaScript. The Debian package excludes the Java web application. Check https://security-tracker.debian.org/tracker/ for the freerdp3, xrdp, xorgxrdp, openssh, and libssh2 source packages in Debian 13 Trixie. Verify the published Trixie backports separately for freerdp3, xrdp, and xorgxrdp. Record FreeRDP compatibility qualification separately from deployment of the fixed libraries. If the installer falls back, distinguish advisories for the selectable build from those for the highest published build. Report advisory IDs, affected versions or packages, a fixed version when known, and official links. Distinguish package or component exposure from a confirmed affected deployment. Keep reports at the advisory and remediation level. If GitHub is unavailable, continue the Debian checks and identify the Apache applicability comparison as unverified.
 
 3. Release downloads. Report the helper's package result, including any mismatch between `highest` and `selected`, or the failing `stage`. The helper compares the full published inventory against what the installer selects from its normal first page, checks both SHA-256 values, and validates Debian metadata. Use `download_verified` for the selected asset's verification and `ok` for the entire check. Store those observations in the existing download snapshot and keep the last successful verification when the current check is incomplete or fails.
 
-Check the official sources in the upstream inventory in docs/operations/integration-monitoring.md on bluehexagons/basaltwater main. Use the committed file or fetch https://raw.githubusercontent.com/bluehexagons/basaltwater/main/docs/operations/integration-monitoring.md over HTTPS. For the daily inventory rows, look for new relevant advisories and security fixes, release withdrawals, removals of interfaces or downloads Basaltwater uses, and announced minimum-version or end-of-support deadlines within 30 days. Use vendor security pages, repository advisories, and relevant release notes or notices. If a vendor has no usable advisory feed, identify the official sources actually checked and report the coverage gap. Compare the advisory or notice against a Basaltwater pin, supported range, or documented integration path. Label versions from repo evidence as compatibility baselines, without assuming a deployed version. Include advisory ID or notice, affected and fixed versions when known, relevant Basaltwater path, and official link. Keep ordinary releases for the weekly review.
+Check the official sources in the upstream inventory in docs/operations/integration-monitoring.md on bluehexagons/basaltwater main. Use the committed file or fetch https://raw.githubusercontent.com/bluehexagons/basaltwater/main/docs/operations/integration-monitoring.md over HTTPS. For the daily inventory rows, look for new relevant advisories and security fixes, release withdrawals, removals of interfaces or downloads Basaltwater uses, and announced minimum-version or end-of-support deadlines within 30 days. Use the named advisory sources and any relevant official release notes or notices that they point to. If a named source is unavailable, identify the official sources actually checked and apply the coverage rules above. Compare the advisory or notice against a Basaltwater pin, supported range, or documented integration path. Label versions from repo evidence as compatibility baselines, without assuming a deployed version. Include advisory ID or notice, affected and fixed versions when known, relevant Basaltwater path, and official link. Keep ordinary releases for the weekly review.
 
 Use the existing ~/.local/state/basaltwater/guacamole-monitor/ directory and its upstream.json, security.json, and download.json files for the Guacamole checks. Store per-source cursors, source health, and published finding identifiers for the other daily checks in integration-alerts.json in the same directory. Carry forward successful observations even when another source fails. On a first run inspect recent notices and any currently applicable urgent advisories, then check new or updated items since each source's last successful observation. Save announced future deadlines and report relevant ones when they enter the 30-day window, even if the original notice is older. When a source returns incomplete data, preserve its previous successful observation and report the gap. Report newly actionable findings, changed status, and recoveries. Include a concise baseline on the first successful run and a one-line status when unchanged. Keep reports at the advisory and remediation level.
 
