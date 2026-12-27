@@ -17,7 +17,8 @@ python3 basaltwater.py manifest check-output docs/examples/builds/ready-static -
 python3 basaltwater.py manifest check-output docs/examples/builds/spa-go --component site --require-complete
 ```
 
-In your own project run the native production build first. With a current
+In your own project, use `basaltw manifest check` to see the commands for
+each static component. Run the native production build first. With a current
 CLI, use `basaltw manifest check-output --component site` or select a
 standalone directory with `--output dist --mount /guide/`. Match the build's
 base URL to its mount. A declared SPA needs `index.html` for fallback.
@@ -28,6 +29,24 @@ The [offline check](../reference/cli-project-workflows.md#prepare-and-check-a-ma
 doesn't run project code or fetch remote URLs. Use `--json` for findings and
 coverage. Add `--require-complete` in CI to reject skipped documents.
 Exercise dynamic imports in a browser.
+
+## Catch cache conflicts between releases
+
+Keep a copy of the previous production output in an ignored directory
+beside the new build. Compare builds for the same mount. For example,
+a project with a 5 MiB build limit and a 1 MiB individual file limit can run
+
+```bash
+basaltw manifest check-output --output dist --previous dist-before \
+  --max-total-bytes 5242880 --max-file-bytes 1048576 --require-complete
+```
+
+Choose limits from the project's own baseline. The check counts all files,
+including lazy modules. A file that changed at an immutable URL can stay
+stale for a year. Regenerate its name and every referring file. Removed
+immutable paths are a signal to test a tab that started on the old release.
+Use `--previous` and the same limits with `manifest rehearse` to check the
+staged snapshot.
 
 ## Rehearse without publishing
 
@@ -111,10 +130,11 @@ basaltw manifest check-site https://example.com/ https://example.com/app/ \
 For byte-stable HTML, carry the rehearsal result from the build job into
 the deployment check. Stop if either command fails. The digest checks the
 first URL only. An unchanged entry page cannot prove that every asset or
-backend changed.
+backend changed. The example uses `jq`. The offline check also returns the
+digest if the index was read.
 
 ```bash
-digest=$(basaltw manifest rehearse --component site --json | jq -er 'select(.ok) | .entry_sha256')
+digest=$(basaltw manifest rehearse --component site --json | jq -er 'select(.ok) | .entry_sha256') || exit 1
 # After deploying that exact build to the authorized route
 basaltw manifest check-site https://example.com/ --expect-sha256 "$digest" --require-complete
 ```

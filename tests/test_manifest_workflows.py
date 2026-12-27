@@ -109,6 +109,28 @@ class WorkflowTests(unittest.TestCase):
             self.command("ci", code=2)
             run.assert_not_called()
 
+    def test_project_check_gives_runnable_commands_before_a_site_exists(self):
+        self.manifest.write_text(json.dumps({"version": 1, "components": [
+            {"name": "guide", "type": "static", "domain": "example.com", "path": "/help",
+             "output": "public", "spa": True},
+            {"name": "backend", "type": "service", "domain": "example.com", "path": "/api",
+             "binary": "server", "port": "auto"}]}))
+        report = self.command("check")
+        site, backend = report["components"]
+        self.assertEqual((site["output"], site["mount"], site["spa"]), ("public", "/help", True))
+        self.assertNotIn("check_output_argv", backend)
+        self.assertNotIn("rehearse_argv", backend)
+        selector = [str(self.root.resolve()), "--component", "guide"]
+        self.assertEqual(site["rehearse_argv"], ["basaltw", "manifest", "rehearse", *selector, "--json"])
+        self.assertEqual(site["check_output_argv"],
+                         ["basaltw", "manifest", "check-output", *selector, "--require-complete", "--json"])
+        (self.root / "public").mkdir()
+        (self.root / "public/index.html").write_text("<h1>Ready</h1>")
+        with redirect_stdout(StringIO()) as stdout:
+            code = run_project_manifest_command(self.parser.parse_args(site["check_output_argv"][1:]))
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(stdout.getvalue())["mount"], "/help/")
+
     def test_check_reports_listeners_that_limit_a_host_to_one_deployment(self):
         component = {"name": "server", "type": "service", "domain": "{{domain}}", "port": "auto",
                      "binary": "server", "build": "make server", "runtime_env": {"UDP_PORT": "3478"},

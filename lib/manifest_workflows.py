@@ -102,6 +102,11 @@ def review_build(root: Path, manifest: Manifest) -> tuple[dict, list[str]]:
             problems.append("No ci.test steps. Check that your build includes the intended tests.")
     for component in manifest.components:
         row = {"name": component.name, "type": component.type, "hooks": len(component.build)}
+        if component.type == "static":
+            selector = [str(root), "--component", component.name]
+            row.update(output=component.output, mount=component.path, spa=component.spa,
+                       check_output_argv=["basaltw", "manifest", "check-output", *selector, "--require-complete", "--json"],
+                       rehearse_argv=["basaltw", "manifest", "rehearse", *selector, "--json"])
         if component.public_udp:
             row["public_udp"] = [listener.port for listener in component.public_udp]
         components.append(row)
@@ -172,6 +177,10 @@ def _print_report(result: dict) -> None:
             paths = ", ".join(item.get("artifacts", [])) or "review artifact selection"
             listeners = "".join(f" · public UDP {port}" for port in item.get("public_udp", []))
             print(f"{item['name']} ({item['type']}) · {item['hooks']} build hooks · {paths}{listeners}")
+            if "check_output_argv" in item:
+                print(f"  After building {item['output']} for {item['mount']}")
+                print("   ", shlex.join(item["check_output_argv"]))
+                print("   ", shlex.join(item["rehearse_argv"]))
     for row in result.get("release_assets", []):
         mode = " (browser)" if row["browser"] else ""
         verified = " · SHA-256 verified" if row.get("checksum_verified") else ""

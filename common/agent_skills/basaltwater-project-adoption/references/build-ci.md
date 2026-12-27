@@ -48,7 +48,10 @@ alone, leave `components` empty.
 5. After a [static web build](https://github.com/bluehexagons/basaltwater/blob/main/docs/agents/web-development.md)
    run `basaltw manifest check-output --component site` with the actual
    component name, or `--output dist --mount /guide/` with the intended mount.
-   Add `--require-complete` when skipped documents must fail CI.
+   Add `--require-complete` when skipped documents must fail CI. Compare
+   immutable URLs with `--previous DIRECTORY` when the prior build is available.
+   `manifest check --json` supplies each static component's `check_output_argv`
+   and `rehearse_argv`. The latter checks a snapshot on a private Nginx socket.
 
 ## Before the first remote build
 

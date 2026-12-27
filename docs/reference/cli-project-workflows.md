@@ -63,6 +63,10 @@ mapped attachments from the checkout’s GitHub origin. For local builds use
 Add `--checksums SHA256SUMS` to verify each mapped file against that list
 in the assets directory. Use `--testing-only` with a tag to skip Default
 eligibility during rehearsal. Run the full check before promotion.
+Static components include their output, mount and SPA setting. Each has
+`check_output_argv` and `rehearse_argv` arrays for use after the native build.
+The suggestions appear even before an output directory exists. The check
+never runs them.
 `manifest init-publishing` requires `--itch` with repeated `--channel` mappings,
 `--steam-app` with repeated `--depot` mappings, or both. Set `--testing-branch`
 for Steam Testing and `--version-branch` for version branches. Preview with
@@ -88,6 +92,23 @@ The scan stops after 10,000 entries or 32 directory levels and lists skipped
 documents over 4 MiB each or 32 MiB combined. JSON includes up to 50 examples
 of findings and skipped documents. Use `--require-complete` with either output
 or site checks to fail if size or asset limits cause incomplete coverage.
+
+The offline report includes `total_bytes` and, when the root index was
+read, `entry_sha256`. Rehearsal includes this report under `build`. Set `--max-total-bytes N`
+or `--max-file-bytes N` to reject a larger directory or individual file.
+These are raw sizes of all regular files, including source maps and files
+loaded later. Use [page measurements](../agents/browser-automation.md#compare-a-working-page)
+for actual network transfer.
+
+Pass `--previous DIRECTORY` to compare against a separate, non-overlapping
+previous build under the same repository, assuming the same mount. The old
+build must contain HTML. It is inspected for file sizes and immutable assets
+only. Each inventory can hash up to 512 MiB of immutable files. A changed
+file at an unchanged immutable URL fails with `immutable_changed`. Give it a
+new fingerprint and update its references. The `comparison` object includes
+`change_bytes`, `immutable_checked`, `immutable_changed`, `immutable_removed`
+and up to ten removed paths. Removals alone pass. Test existing tabs when
+a previously available chunk disappears.
 
 Use `manifest rehearse --component site` to check the built files against
 Basaltwater's Nginx rules. For a standalone SPA use

@@ -10,11 +10,15 @@ The [project tooling guide](project-tooling.md) links to the full workflows.
   for example with Vite's `build.assetsDir`. Keep files with fixed names outside it.
   Browsers then reuse them without asking. Redeploy with a current Basaltwater.
 - **Web builds.** Run `basaltw manifest check-output --component site` on
-  the production output before publishing. Use the [release rehearsal](web-development.md)
-  to see an open tab recover across two builds.
+  the production output before publishing. Use `--previous dist-before`
+  to catch changes to immutable assets, and set project-specific file and
+  directory limits. [Rehearse a build](web-development.md) with
+  `basaltw manifest rehearse --component site` on a private Nginx socket.
 - **Delivery checks.** Pass each mount to
   [`basaltw manifest check-site URL`](../reference/cli-project-workflows.md#prepare-and-check-a-manifest)
-  after deployment. Add `--require-complete` to reject skipped files.
+  after deployment. Add `--require-complete` to reject skipped files. For
+  static HTML, verify the first page with `--expect-sha256` and the build's
+  `entry_sha256`.
 - **Page loads.** Compare two builds with
   [`basaltw agent browser measure-page`](browser-automation.md#measure-a-page-load)
   using a visible `--ready` marker and an optional `--click` with `--outcome`.

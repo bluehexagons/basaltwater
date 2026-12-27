@@ -84,6 +84,8 @@ REQUIRED_WHEEL_PATHS = (
     "lib/builds/coordinator.py",
     "lib/builds/commands.py",
     "lib/nginx_validation.py",
+    "lib/manifest_rehearsal.py",
+    "lib/manifest_output.py",
     "web/webhook_build_steps.py",
 )
 SOURCE_COPY_IGNORE = shutil.ignore_patterns(
@@ -223,6 +225,22 @@ def _smoke_manifest_cli(launcher: Path, work_dir: Path, environment: dict[str, s
             or {row["branch"] for row in rows if row["provider"] == "steam"} != {"canary", "default"}
             or not any(row.get("version_branch") == "v1.2.x" for row in rows)):
         raise RuntimeError("Installed manifest CLI lost CI steps or release mappings")
+    if sys.platform == "linux":
+        site = project / "dist"
+        site.mkdir()
+        entry = b'<base href="/guide/"><script type="module" src="main.mjs"></script>'
+        (site / "index.html").write_bytes(entry)
+        (site / "main.mjs").write_text("export const ready = true;")
+        commands = [["check-output", "--require-complete"]]
+        if shutil.which("nginx", path="/usr/sbin:/usr/bin:/sbin:/bin") and Path("/etc/nginx/mime.types").is_file():
+            commands.append(["rehearse", "--page", "/guide/intro"])
+        for arguments in commands:
+            result = subprocess.run(
+                [str(launcher), "manifest", *arguments, "--output", "dist", "--mount", "/guide", "--spa", "--json"],
+                cwd=project, env=environment, capture_output=True, text=True, timeout=20,
+            )
+            if result.returncode or json.loads(result.stdout).get("entry_sha256") != hashlib.sha256(entry).hexdigest():
+                raise RuntimeError(f"Installed web check failed: {result.stdout}\n{result.stderr}")
 
 
 def _smoke_desktop_cli(launcher: Path, work_dir: Path, environment: dict[str, str]) -> None:
