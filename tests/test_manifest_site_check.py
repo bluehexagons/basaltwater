@@ -273,6 +273,25 @@ class OutputTests(unittest.TestCase):
         (self.site / "lost image.png").touch()
         self.assertTrue(self.check(mount="/docs", require_complete=True)["ok"])
 
+    def test_frame_entries_are_resolved_without_treating_scripts_as_pages(self):
+        (self.site / "demo").mkdir()
+        (self.site / "demo/index.htm").touch()
+        (self.site / "about.html").touch()
+        self.page.write_text('<iframe src="/docs/"></iframe><iframe src="demo/"></iframe>'
+                             '<iframe src="about"></iframe><script src="demo/"></script>'
+                             '<style>body { background:url(photo.png) }</style><p>url(ignored)</p>')
+        report = self.check(mount="/docs")
+        self.assertEqual(report["references_checked"], 5)
+        self.assertEqual([i["path"] for i in report["findings"]], ["demo"])
+
+    def test_spa_fallback_needs_its_own_entry(self):
+        (self.root / "basaltwater.json").write_text(json.dumps({"version": 1, "components": [
+            {"name": "site", "type": "static", "path": "/", "domain": "example.com", "output": "dist", "spa": True}]}))
+        self.page.rename(self.site / "404.html")
+        report = check_output(str(self.root), component="site")
+        self.assertEqual(report["findings"][0]["issue"], "missing_page")
+        self.assertTrue(self.check()["ok"])
+
     def test_output_bounds_and_symlinks(self):
         self.assertTrue(self.check()["ok"])
         with patch("lib.manifest_output._MAX_TEXT", 4):

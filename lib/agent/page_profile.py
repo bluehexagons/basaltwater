@@ -234,6 +234,11 @@ def _load_baseline(path: str) -> dict:
                     raise ValueError("The baseline contains an invalid metric.")
             if "samples" in visit and type(visit["samples"]) is not int:
                 raise ValueError("Invalid baseline sample count.")
+            ranges = visit.get("ranges", {})
+            if not isinstance(ranges, dict) or any(
+                    not isinstance(item, dict) or type(item.get("count")) is not int
+                    or not 0 <= item["count"] <= 9 for item in ranges.values()):
+                raise ValueError("Invalid baseline measurement counts.")
     label = report.get("build")
     if label is not None and (not isinstance(label, str) or not _LABEL.fullmatch(label)):
         raise ValueError("Invalid baseline build label.")
@@ -253,14 +258,22 @@ def _compare(report, baseline, limits, enforce):
     compatible = (report["same_browser"] and bool(report.get("browser_version"))
                   and baseline.get("playwright_version") == report.get("playwright_version")
                   and type(baseline.get("runs")) is int and baseline["runs"] == report.get("runs"))
-    for screen, visits in report["visits"].items():
+    required = set(limits)
+    for condition, metric in (("ready", "ready_ms"), ("interaction", "interaction_ms")):
+        if report["checks"][condition]:
+            required.add(metric)
+    for screen in report["screens"]:
         changes = report["changes"][screen] = {}
-        for name, after in visits.items():
+        for name in ("first", "repeat"):
+            after = report["visits"].get(screen, {}).get(name, {})
             before = baseline["visits"].get(screen, {}).get(name, {})
             delta = changes[name] = {}
+            paired = compatible and all(side.get("samples") == report["runs"] for side in (before, after))
             for key in _METRICS:
-                if before.get(key) is None or after.get(key) is None or not compatible:
-                    if (key not in {"ready_ms", "interaction_ms"} or before.get(key) is not None
+                partial = any("ranges" in side and side["ranges"].get(key, {}).get("count") != report["runs"]
+                              for side in (before, after))
+                if before.get(key) is None or after.get(key) is None or not paired or partial:
+                    if (key in required or key not in {"ready_ms", "interaction_ms"} or before.get(key) is not None
                             or after.get(key) is not None):
                         missing.append(f"{screen}.{name}.{key}")
                     continue
@@ -268,17 +281,14 @@ def _compare(report, baseline, limits, enforce):
                 if key in limits and delta[key]["change"] > limits[key]:
                     over.append({"screen": screen, "visit": name, "metric": key, "limit": limits[key],
                                  "increase": delta[key]["change"]})
-            if compatible and before and "bytes_by_type" in before and "bytes_by_type" in after:
+            if paired and "bytes_by_type" in before and "bytes_by_type" in after:
                 old, new = before["bytes_by_type"], after["bytes_by_type"]
                 delta["bytes_by_type"] = {kind: _delta(old.get(kind, 0), new.get(kind, 0))
                                           for kind in sorted(old.keys() | new.keys())}
     report["comparable"] = compatible and any(delta for visits in report["changes"].values() for delta in visits.values())
     report["unmeasured"] = missing
     if limits:
-        incomplete = not compatible or any(
-            key not in report["changes"].get(screen, {}).get(visit, {})
-            or any(side["visits"][screen][visit].get("samples") != report["runs"] for side in (baseline, report))
-            for screen in report["screens"] for visit in ("first", "repeat") for key in limits)
+        incomplete = any(not required.issubset(delta) for visits in report["changes"].values() for delta in visits.values())
         report["budget"] = {"limits": limits, "exceeded": over, "complete": not incomplete, "enforced": enforce}
         if enforce and (incomplete or over):
             report.update(ok=False, issue="incomplete_comparison" if incomplete else "budget_exceeded",

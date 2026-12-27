@@ -31,12 +31,15 @@ class PageFiles(HTMLParser):
         self.base: str | None = None
         self.links: list[tuple[str, str]] = []
         self.include_embeds = include_embeds
+        self._in_style = False
         self.feed(text)
         self.close()
 
     def handle_starttag(self, tag, attrs):
         values = {key: value for key, value in attrs if value is not None}
-        if tag == "base" and self.base is None:
+        if tag == "style":
+            self._in_style = True
+        elif tag == "base" and self.base is None:
             self.base = values.get("href")
         elif tag == "link":
             rel = set(values.get("rel", "").lower().split())
@@ -54,13 +57,18 @@ class PageFiles(HTMLParser):
         if tag == "video":
             self.links.append((values.get("poster", ""), "asset"))
         if self.include_embeds and tag in {"audio", "video", "source", "track", "iframe", "embed", "input", "object"}:
-            self.links.append((values.get("data" if tag == "object" else "src", ""), "embed"))
+            kind = "page" if tag == "iframe" else "embed"
+            self.links.append((values.get("data" if tag == "object" else "src", ""), kind))
         if tag in ("img", "source", "link"):
             srcset = values.get("srcset", values.get("imagesrcset", ""))
             self.links.extend((match[1].rstrip(","), "asset") for match in _SRCSET_URL.finditer(srcset))
         if "style" in values:
             self.links.extend(css_files(values["style"]))
 
+    def handle_endtag(self, tag):
+        if tag == "style":
+            self._in_style = False
+
     def handle_data(self, data):
-        if self.lasttag == "style" and self.cdata_elem == "style":
+        if self._in_style:
             self.links.extend(css_files(data))

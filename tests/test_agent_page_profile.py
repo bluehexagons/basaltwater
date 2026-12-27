@@ -116,6 +116,19 @@ class PageMeasurementTests(unittest.TestCase):
         self.assertFalse(result["comparable"])
         self.assertFalse(result["changes"]["phone"]["first"])
 
+    def test_a_partial_readiness_sample_cannot_pass_a_transfer_limit(self):
+        visits = _visits(2, 300)
+        for sample in visits["phone"].values():
+            sample.update(ready_ms=150, ranges={"requests": {"count": 3}, "ready_ms": {"count": 3}})
+        options = ("--ready", "#loaded", "--screen", "phone")
+        baseline = self.measure(*options, visits=visits)
+        baseline["visits"]["phone"]["first"]["ranges"]["ready_ms"]["count"] = 2
+        report = self.measure(*options, "--baseline", self.save(baseline), "--max-extra-requests", "0",
+                              "--enforce", visits=visits, code=1)
+        self.assertEqual(report["issue"], "incomplete_comparison")
+        self.assertIn("phone.first.ready_ms", report["unmeasured"])
+        self.assertIn("ready_ms", report["changes"]["phone"]["repeat"])
+
     def test_actions_and_limits_are_explicit_and_bounded(self):
         for invalid in (("--wait", "31"), ("--click", "button"), ("--outcome", "#result"),
                         ("--scenario", "https://example.test"), ("--max-extra-requests", "0"), ("--enforce",)):

@@ -89,6 +89,7 @@ def check_output(repository: str, *, component: str | None = None, output: str |
     root = Path(repository).resolve(strict=True)
     if (component is None) == (output is None):
         raise ValueError("Select a static component or an output directory.")
+    spa = False
     if component is not None:
         from lib.project_manifest import load_manifest
 
@@ -97,6 +98,7 @@ def check_output(repository: str, *, component: str | None = None, output: str |
         if not site or not site.output:
             raise ValueError("Select a static component declared in basaltwater.json.")
         output = site.output
+        spa = site.spa
         if mount is None:
             mount = site.path
     prefix = validate_nginx_path(mount if mount is not None else "/").rstrip("/") + "/"
@@ -115,7 +117,9 @@ def check_output(repository: str, *, component: str | None = None, output: str |
             findings.append({"issue": issue, "severity": "warning" if warning else "error",
                              "source": source, "path": path[:512], "remediation": hint[:512]})
 
-    if not any(name.lower().endswith((".html", ".htm")) for name in files):
+    if spa and "index.html" not in files:
+        note("missing_page", output, "index.html", "Include index.html at the root for SPA fallback.")
+    elif not any(name.lower().endswith((".html", ".htm")) for name in files):
         note("missing_page", output, "index.html", "Build the site or select the directory containing HTML.")
     for source, content in sorted(documents.items()):
         base = prefix + quote(source)
@@ -125,7 +129,7 @@ def check_output(repository: str, *, component: str | None = None, output: str |
             page = PageFiles(content, include_embeds=True)
             base = urljoin(base, page.base or "")
             references = page.links
-        for href, _ in dict.fromkeys(references):
+        for href, kind in dict.fromkeys(references):
             link = href.strip().replace("\\", "/")
             if not link or link.startswith("#"):
                 continue
@@ -135,11 +139,17 @@ def check_output(repository: str, *, component: str | None = None, output: str |
             path = unquote(parts.path, errors="strict")
             validate_no_control_characters(path, "Asset path")
             normalized = posixpath.normpath(path)
-            if not normalized.startswith(prefix):
+            if normalized != prefix.rstrip("/") and not normalized.startswith(prefix):
                 note("outside_mount", source, path, "Check the build base or verify the sibling route separately.", warning=True)
                 continue
             checked += 1
             target = normalized[len(prefix):]
+            if kind == "page":
+                directory = target + "/" if target else ""
+                if any(directory + name in files for name in ("index.html", "index.htm")):
+                    continue
+                if not path.endswith("/") and any(target + suffix in files for suffix in (".html", ".htm")):
+                    continue
             if target not in files or path.endswith("/"):
                 match = folded.get(target.casefold())
                 if match and match != target:
