@@ -36,7 +36,8 @@ Check each layer independently.
 
 1. Unit startup and running revision.
 2. Loopback health and revision.
-3. Exact HTTPS path, trusted TLS and proxied revision.
+3. Exact HTTPS path, trusted TLS and proxied revision. For a static site run
+   `basaltw manifest check-site URL` to check caching and missing files.
 4. User interaction under session browser rules. Name the browser host.
    A server tab and VM-local Playwright may share a network. Report client
    access separately and continue other checks if the browser is unavailable.

@@ -308,10 +308,16 @@ and service-worker updates. For a deployment at the domain root, use
 `/_immutable/` in the expression. See [Cloudflare cache rules](https://developers.cloudflare.com/cache/how-to/cache-rules/settings/)
 and [default cache behavior](https://developers.cloudflare.com/cache/concepts/default-cache-behavior/).
 
-After deployment, issue successful GETs for the same asset from one location
-and compare `Cache-Control`, `CF-Cache-Status`, and `Age`. Check the HTML and
-worker separately and verify a missing asset returns 404 with `no-cache`.
-Use the public URLs so the checks exercise the edge as well as the origin.
+After deployment, [check the public pages](../reference/cli-project-workflows.md#prepare-and-check-a-manifest):
+
+```bash
+basaltw manifest check-site https://www.example.com/ https://www.example.com/guide/
+```
+
+It reports fingerprinted files that are still checked on every visit, pages or fixed
+names that browsers may keep, files missing from Cloudflare's cache after a second
+request, and missing files that do not return 404. Check a service worker separately,
+since pages register it from a script.
 
 ## Package updates
 

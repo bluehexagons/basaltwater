@@ -373,6 +373,9 @@ def add_project_manifest_subparser(subparsers: argparse._SubParsersAction) -> No
             command.add_argument("--assets-dir", help="Check release archives in a repository-relative directory (requires --tag)")
             command.add_argument("--checksums", metavar="FILE", help="Verify mapped files against a SHA-256 list in --assets-dir")
             command.add_argument("--testing-only", action="store_true", help="Rehearse a tag without checking Default eligibility")
+    from lib.manifest_site_check import add_site_check_arguments
+    help_text = "Check caching, compression and missing files on a deployed site"
+    add_site_check_arguments(commands.add_parser("check-site", help=help_text, description=help_text, allow_abbrev=False))
     from lib.project_tests.cli import add_commands, related
     add_commands(commands)
     worktree = commands.add_parser("check-t3-worktree", help="Check sparse checkout at a committed revision")
@@ -392,6 +395,9 @@ def run_project_manifest_command(args: argparse.Namespace) -> int:
     if args.manifest_command in ("ci", "check"):
         from lib.manifest_workflows import run_workflow_command
         return run_workflow_command(args)
+    if args.manifest_command == "check-site":
+        from lib.manifest_site_check import run_site_check_command
+        return run_site_check_command(args)
     if args.manifest_command == "survey":
         from lib.manifest_survey import run_survey_command
         return run_survey_command(args)

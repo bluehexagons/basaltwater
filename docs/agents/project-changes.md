@@ -3,6 +3,20 @@
 Check this list when updating a project's release guide, CI or T3 actions.
 The [project tooling guide](project-tooling.md) links to the full workflows.
 
+## 2026-12-27
+
+- **Static site caching.** Have the bundler write fingerprinted files to
+  [`_immutable/`](../services/deployments-manifests.md#addresses-caching-and-headers),
+  for example with Vite's `build.assetsDir`. Keep files with fixed names outside it.
+  Browsers then reuse them without asking. Redeploy with a current Basaltwater.
+- **Delivery checks.** Add
+  [`basaltw manifest check-site URL`](../reference/cli-project-workflows.md#prepare-and-check-a-manifest)
+  to the steps after a deployment. It finds missing files and headers that cause
+  stale pages or repeated requests.
+- **Page loads.** Compare two builds with
+  [`basaltw agent browser measure-page`](browser-automation.md#measure-a-page-load)
+  instead of one-off scripts.
+
 ## 2026-12-26
 
 - **Release checks.** For builds produced by GitHub Actions, run

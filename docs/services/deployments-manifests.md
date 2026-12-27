@@ -201,7 +201,9 @@ requested, so start its links and assets with `/` (or the component's `path`).
 Cloudflare can replace these cache rules. Set the zone's **Browser Cache TTL** to
 **Respect Existing Headers**, or browsers may hold replaced styles and scripts
 for that whole period. Responses cached under an older policy may still need a
-browser reload and a Cloudflare cache purge at cutover.
+browser reload and a Cloudflare cache purge at cutover. Run
+[`basaltw manifest check-site URL`](../reference/cli-project-workflows.md#prepare-and-check-a-manifest)
+after a deployment to see what visitors receive.
 
 ### Godot web application
 

@@ -61,6 +61,37 @@ unset play_url
   nonzero on errors or a failed stage. It omits page text, URLs and raw
   messages. Use the browser console to investigate.
 
+## Measure a page load
+
+`basaltw agent browser measure-page` loads a page in fresh headless Chromium profiles,
+then opens it again in the same profile as a returning visitor. It uses the same
+[runtime and URL rules](#measure-a-browser-game) as the game profiler.
+
+```bash
+basaltw agent browser measure-page http://127.0.0.1:4173/ --latency 75 > before.json
+# Switch the server to the other build.
+basaltw agent browser measure-page http://127.0.0.1:4173/ --latency 75 \
+  --baseline before.json
+```
+
+- `visits` has medians for `first` and `repeat` visits on a phone and a desktop
+  screen. Use `--screen` for one size and `--runs` for 1–9 runs (default 3).
+- `requests` and `transfer_bytes` count what crossed the network, with
+  `bytes_by_type` for each kind of file. A file reused without asking the server
+  counts as nothing. An unchanged file that is checked still counts as a request.
+- `first_paint_ms`, `largest_paint_ms` and `layout_shift` cover loading without
+  scrolling or input. They are `null` if the browser reported none.
+- `--latency` delays each request by 0–2000 ms, so a loopback server shows the
+  cost of extra round trips. Bandwidth stays unlimited.
+- `--baseline` adds `changes` for each metric measured in both reports. Use the same
+  latency. Compare paint times on the same browser and an equally busy host, since
+  a few milliseconds are noise. Request and byte counts are steadier.
+
+Serve builds with the headers they get in production, or repeat visits will not
+match. Failed requests, HTTP errors and page exceptions are counted in `errors`
+and return 1 with the measurements intact. To check the headers of a deployed site
+use [`basaltw manifest check-site`](../reference/cli-project-workflows.md#prepare-and-check-a-manifest).
+
 ## Installed components and agent configuration
 
 [Managed Playwright](browser-provisioning.md#installed-components-and-agent-configuration)

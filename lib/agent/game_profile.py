@@ -96,14 +96,10 @@ def add_profile_arguments(parser):
     parser.add_argument("--json", action="store_true", help="Emit the standard JSON report (default)")
 
 
-def _options(args):
-    url = sys.stdin.readline(4098).rstrip("\r\n") if args.url == "-" else args.url
-    validate_no_control_characters(url, "Game URL")
+def trusted_url(url):
+    """Accept HTTPS or loopback HTTP without credentials."""
+    validate_no_control_characters(url, "Browser URL")
     parsed = urlsplit(url)
-    if args.play_ready and not args.play_click:
-        raise ValueError("--play-ready requires --play-click.")
-    if not 1 <= args.seconds <= 60 or len(args.setup_click) > 5:
-        raise ValueError("Use 1–60 seconds and at most five setup clicks.")
     if (len(url) > 4096 or parsed.username is not None or "\\" in url
             or not (validate_host(parsed.hostname) or parsed.hostname == "::1")
             or not (parsed.scheme == "https" or parsed.scheme == "http" and
@@ -111,19 +107,36 @@ def _options(args):
         raise ValueError("Use a trusted HTTPS or loopback HTTP URL without credentials.")
     if parsed.port is not None:
         validate_network_port(parsed.port)
+    return url
+
+
+def _options(args):
+    if args.play_ready and not args.play_click:
+        raise ValueError("--play-ready requires --play-click.")
+    if not 1 <= args.seconds <= 60 or len(args.setup_click) > 5:
+        raise ValueError("Use 1–60 seconds and at most five setup clicks.")
+    url = trusted_url(sys.stdin.readline(4098).rstrip("\r\n") if args.url == "-" else args.url)
     return {"url": url, "seconds": args.seconds, "launch": args.launch_click, "frame": args.frame,
             "ready": args.ready, "setup": args.setup_click, "play": args.play_click,
             "playReady": args.play_ready, "key": args.hold_key}
 
 
 def run_profile(args):
+    return write_result(run_in_chromium(
+        args, _SCRIPT, lambda: _options(args), timeout=130 + 10 * len(args.setup_click) + 2 * args.seconds,
+        invalid="Check the URL, context, project, sample length and game controls.",
+        issue="game_check_failed", error="Check the reported stage, game controls and browser errors."))
+
+
+def run_in_chromium(args, script, read_options, *, timeout, invalid, issue, error):
+    """Run a bounded report script in the selected Playwright runtime and return its result."""
     from lib.agent.browser import _environment, _runtime, browser_node
 
     try:
-        options = _options(args)
+        options = read_options()
         runtime = _runtime(args.context, args.project)
         if not runtime:
-            return write_result(failure("runtime_missing", "Check the selected Playwright context with agent browser doctor."))
+            return failure("runtime_missing", "Check the selected Playwright context with agent browser doctor.")
         if args.context == "managed":
             from pathlib import Path
             from common.browser_automation_steps import verify_playwright_release
@@ -131,13 +144,13 @@ def run_profile(args):
             verify_playwright_release(Path(runtime["root"]), stable=True)
         node = browser_node(args.context, args.project)
     except ValueError:
-        return write_result(failure("invalid_input", "Check the URL, context, project, sample length and game controls."))
+        return failure("invalid_input", invalid)
     except (OSError, RuntimeError, subprocess.SubprocessError):
-        return write_result(failure("browser_check_failed", "Check the selected runtime with agent browser doctor."))
+        return failure("browser_check_failed", "Check the selected runtime with agent browser doctor.")
     try:
-        result = run_captured([node, "-e", _SCRIPT, runtime["module"]], cwd=runtime["root"],
+        result = run_captured([node, "-e", script, runtime["module"]], cwd=runtime["root"],
                               env=_environment(args.context), input_data=json.dumps(options).encode(),
-                              timeout=130 + 10 * len(args.setup_click) + 2 * args.seconds, max_bytes=65536)
+                              timeout=timeout, max_bytes=65536)
         if result.returncode:
             raise RuntimeError
         report = json.loads(result.stdout)
@@ -145,7 +158,6 @@ def run_profile(args):
             raise RuntimeError
         report.update(context=args.context, playwright_version=runtime["version"])
         ok = not report.get("failed_stage") and not report["errors"]
-        return write_result(from_report(report, ok=ok, issue="game_check_failed",
-                                        error="Check the reported stage, game controls and browser errors."))
+        return from_report(report, ok=ok, issue=issue, error=error)
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
-        return write_result(failure("browser_check_failed", "Check the selected Chromium runtime with agent browser doctor."))
+        return failure("browser_check_failed", "Check the selected Chromium runtime with agent browser doctor.")

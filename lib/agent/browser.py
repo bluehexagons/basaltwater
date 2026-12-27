@@ -289,6 +289,9 @@ def add_browser_parser(commands: argparse._SubParsersAction) -> None:
     from lib.agent.game_profile import add_profile_arguments
 
     add_profile_arguments(actions.add_parser("profile-game", help="Measure Chromium startup, errors and idle or play CPU"))
+    from lib.agent.page_profile import add_page_arguments
+
+    add_page_arguments(actions.add_parser("measure-page", help="Measure a page's transfer size and paint times on first and repeat visits"))
     preview = actions.add_parser("resolve-preview", help="Check a loopback service for native T3 preview")
     add_t3_preview_arguments(preview)
     for name in ("doctor", "install", "register"):
@@ -337,6 +340,10 @@ def run_browser_command(args: argparse.Namespace) -> int:
         from lib.agent.game_profile import run_profile
 
         return run_profile(args)
+    if args.browser_command == "measure-page":
+        from lib.agent.page_profile import run_page_measurement
+
+        return run_page_measurement(args)
     if args.browser_command == "resolve-preview":
         return run_t3_preview_command(args)
     result = None

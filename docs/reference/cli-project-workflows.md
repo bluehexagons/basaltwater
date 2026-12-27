@@ -77,6 +77,30 @@ CI sends child output to stderr. JSON `step_results` records each attempted
 stage and step with status, elapsed milliseconds and any exit code. A failed child returns 1 with its status
 in `exit_code`, invalid input returns 2 and a timeout returns 124.
 
+`manifest check-site URL...` requests up to 20 deployed pages and the files they
+load from the same address. It changes nothing and needs no checkout. Use the public
+address so the check includes the CDN, or loopback HTTP for a local server.
+
+| `issue` | Severity | Meaning |
+| --- | --- | --- |
+| `page_unavailable` | Error | The page did not return HTML with status 200. Redirects are shown, not followed. |
+| `asset_unavailable` | Error | A script, style, font, image or icon did not return status 200. |
+| `missing_file_served` | Error | A script that does not exist returned something other than 404. |
+| `missing_file_kept` | Error | Browsers may keep that 404 for more than an hour. |
+| `page_kept` | Error | Browsers may keep the page itself for more than an hour. |
+| `fixed_name_kept` | Warning | A file without a fingerprint in its name may be kept for more than an hour. |
+| `fingerprint_rechecked` | Warning | A fingerprinted file is checked again on every visit. |
+| `edge_not_cached` | Warning | Cloudflare still did not have a long-lived file on the second request. |
+| `uncompressed` | Warning | Text over 1400 bytes arrived without compression. |
+
+Errors return 1. Warnings alone return 0, because names only suggest which files are
+fingerprinted. In `pages`, `rechecked` counts the files that a repeat visit asks the
+server about. The check reads page and stylesheet source without running scripts, so
+it misses files that code loads later. It covers up to 200 files per site and sets
+`coverage_complete` to `false` if it skips any. `--timeout` limits the whole check to
+1–300 seconds (default 60). Measure loading in a browser with
+[`agent browser measure-page`](../agents/browser-automation.md#measure-a-page-load).
+
 `manifest check-t3-worktree` inspects the selected Git commit for T3 sparse
 checkout settings. Use `--ref REF` to select a revision and repeat
 `--require-file PATH` to check setup inputs. A committed `worktreeLayout` requires
