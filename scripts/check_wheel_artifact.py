@@ -50,6 +50,7 @@ REQUIRED_WHEEL_PATHS = (
     "common/service_tools/panel_assets/github-picker.js",
     "common/service_tools/panel_assets/proxmox.js",
     "common/service_tools/panel_assets/publishing.js",
+    "common/service_tools/panel_assets/web-reports.js",
     "common/wsl_steps.py",
     "plugins/wsl.py",
     "common/cachyos_steps.py",

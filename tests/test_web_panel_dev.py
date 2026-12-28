@@ -101,14 +101,14 @@ class PanelDevelopmentTests(unittest.TestCase):
     def test_every_full_panel_page_renders_without_host_commands(self) -> None:
         self.serve()
         for route in ("/", "/agents", "/agent-tools", "/agent-inbox", "/credentials", "/maintenance-agent",
-                      "/publishing", "/admin", "/shares-data", "/shares-data?view=routines", "/shares-data?view=scrubs",
+                      "/publishing", "/admin", "/web-reports", "/shares-data", "/shares-data?view=routines", "/shares-data?view=scrubs",
                       "/jobs?load=1", "/logs?load=1", "/services?load=1", "/github-runner?load=1"):
             with self.subTest(route=route):
                 status, headers, body = self.request(route)
                 self.assertEqual(status, 200)
                 self.assertIn('id="panel-development"', body)
                 self.assertIn("connect-src 'self'", headers["Content-Security-Policy"])
-                enhanced = {"/", "/admin", "/agents", "/maintenance-agent", "/publishing", "/logs?load=1",
+                enhanced = {"/", "/admin", "/web-reports", "/agents", "/maintenance-agent", "/publishing", "/logs?load=1",
                             "/services?load=1", "/github-runner?load=1", "/shares-data",
                             "/shares-data?view=routines", "/shares-data?view=scrubs"}
                 self.assertEqual(body.count("/assets/panel-refresh.js"), int(route in enhanced))
@@ -130,6 +130,15 @@ class PanelDevelopmentTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn("Debian 13.8 available", body)
         self.assertIn("/approvals/admin/update-packages", body)
+
+    def test_report_files_stay_in_the_browser(self) -> None:
+        self.serve()
+        self.assertIn('href="/web-reports"', self.request("/admin?view=activity")[2])
+        self.assertEqual(self.request("/web-reports?file=report.json")[0], 400)
+        self.assertEqual(self.request("/web-reports", authenticated=False)[0], 401)
+        body = self.request("/web-reports")[2]
+        self.assertIn('type="file"', body)
+        self.assertNotIn('enctype="multipart/form-data"', body)
 
     def test_browser_disconnect_during_request_read_is_quiet_without_hiding_handler_errors(self) -> None:
         self.serve()

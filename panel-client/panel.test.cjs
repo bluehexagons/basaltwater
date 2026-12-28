@@ -38,6 +38,54 @@ function run(name, document, globals = {}) {
   return timers;
 }
 
+test('local web reports reject invalid files and discard late reads after replacement or clear', async () => {
+  class ReportElement extends Element {
+    children = [];
+    textContent = '';
+    append(item) { this.children.push(item); }
+    prepend(item) { this.children.unshift(item); }
+    replaceChildren() { this.children = []; }
+    focus() { this.focused = true; }
+    get text() { return [this.textContent, ...this.children.map(child => child.text)].join(' '); }
+  }
+  const input = new ReportElement();
+  const clear = new ReportElement();
+  const status = new ReportElement();
+  const results = new ReportElement();
+  const document = new Element({'#report-files': input, '#report-clear': clear,
+    '#report-status': status, '#report-results': results});
+  document.createElement = () => new ReportElement();
+  run('web-reports.js', document, {HTMLInputElement: ReportElement});
+  async function open(...files) {
+    input.files = files;
+    input.dispatchEvent(new Event('change'));
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  const data = {schema_version: 1, ok: true, step_results: [
+    {stage: 'test', step: 1, status: 'passed', elapsed_ms: 32}], completed_steps: 1};
+  const ci = {name: 'ci.json', size: 128, text: async () => JSON.stringify(data)};
+  await open(...Array(9).fill(ci));
+  assert.match(status.text, /eight files/);
+  await open({...ci, size: 1048577}, {...ci, text: async () => '{'}, {...ci, text: async () => '{"ok":true}'});
+  assert.match(status.text, /3 to review/);
+  assert.match(results.text, /exceeds 1 MiB/);
+  const late = Promise.withResolvers();
+  await open({...ci, name: 'old.json', text: () => late.promise});
+  await open(ci);
+  late.resolve(JSON.stringify(data));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(results.text, /test 1 · passed · 32 ms/);
+  assert.doesNotMatch(results.text, /old.json/);
+  const pending = Promise.withResolvers();
+  await open({...ci, text: () => pending.promise});
+  clear.dispatchEvent(new Event('click'));
+  pending.resolve(JSON.stringify(data));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(results.children.length, 0);
+  assert.equal(input.focused, true);
+  assert.equal(status.text, 'No reports open');
+});
+
 function snapshot(resource, data) {
   return {schema: 1, resource, data, revision: 'a'.repeat(64), observed_at: null, freshness: 'unknown',
     interval_seconds: 30, stale_after_seconds: 90, warnings: []};

@@ -186,6 +186,13 @@ make panel-build
 make panel-check
 ```
 
+The package's `check:ci` runs oxfmt in check mode for the web report viewer
+and Chromium page checker, oxlint on the panel sources, tests and page checker,
+then a clean TypeScript build and Node tests. Use `npm --prefix panel-client test`
+to rerun the DOM tests on compiled files. `npm --prefix panel-client run format`
+edits only the two sources covered by the formatter. Add new entry points
+to both format scripts as you introduce them.
+
 Edit `panel-client/src/*.ts`. Run `make panel-watch` alongside `make panel-dev`
 for automatic compilation and reload. Use `make panel-typecheck` for diagnostics
 without changing outputs. The local compiler needs its platform-specific

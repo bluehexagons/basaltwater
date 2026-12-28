@@ -6,7 +6,7 @@ import html
 from collections.abc import Iterable
 from typing import Literal
 
-PanelClient = Literal["static", "enhance", "live", "publishing"]
+PanelClient = Literal["static", "enhance", "live", "publishing", "reports"]
 
 
 NavigationItem = tuple[str, str, str | None]

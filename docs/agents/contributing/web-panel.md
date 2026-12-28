@@ -41,7 +41,7 @@ for panel diagnostics. The CLI's explicit `doctor --fix` path calls
 `repair_t3code`.
 
 For shared pages, choose the [client mode](../../plans/web-panel-typescript.md#delivery-contract)
-explicitly in `render_document`. Keep the six compiled scripts in sync using
+explicitly in `render_document`. Keep the compiled scripts in sync using
 the [TypeScript workflow](checks.md#panel-typescript).
 
 ## Verify the change

@@ -121,6 +121,22 @@ readiness and interaction time. Start with advisory byte and request limits.
 Repeat the unchanged control before adding `--enforce`. Check `unmeasured`
 and `budget.complete` before drawing conclusions. Keep timing advisory.
 
+## Review reports in the panel
+
+Save the JSON output of `manifest ci`, `manifest check-output`, `manifest rehearse`,
+`manifest check-site`, `agent browser check-page` or `agent browser measure-page`
+with `--json`. Keep each file private. In the [web panel](../services/web-panel-setup.md#inspect-web-reports),
+open **Admin controls → Activity & diagnostics → Web reports**. The browser
+reads selected files locally. Opening another set replaces the results.
+
+Use `measure-page --baseline` when collecting the second build. The viewer
+displays the CLI's paired deltas and budget decision from that report.
+Two independent files have no paired comparison. A positive delta means the
+metric increased. **Review** includes advisory limits and incomplete coverage.
+**Failed** reflects a failing command. Check the original report for detailed
+asset paths and URLs. The viewer summarizes saved output and cannot verify
+which release is currently live.
+
 ## Verify the deployed release
 
 After an authorized deployment verify a changed file against the intended

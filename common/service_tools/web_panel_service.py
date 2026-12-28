@@ -81,6 +81,7 @@ from common.service_tools import web_panel_t3 as t3_panel
 from common.service_tools.device_pairing_service import PairingError
 from common.service_tools.web_panel_templates import NavigationItem, panel_navigation, render_favicon
 from common.service_tools.web_panel_admin import PanelAdmin, parse_admin_query, render_admin
+from common.service_tools.web_panel_reports import render_web_reports
 from common.service_tools.web_panel_agent_tools import parse_tools_query, render_tools
 from lib.agent.tasks import AgentTasks
 from lib.agent.task_api import worker_status
@@ -942,7 +943,7 @@ _FEATURE_PAGES: dict[str, str] = {
     PUBLISHING_BUILD_STATUS_PATH: "publishing",
     PUBLISHING_IMPORT_PATH: "publishing", publishing_import.ACTION: "publishing", publishing_releases.ACTION: "publishing",
     publishing_releases.ITCH_CHANNELS_ACTION: "publishing", "/actions/publishing/steam-catalog": "publishing",
-    "/admin": "admin", "/shares-data": "shares-data",
+    "/admin": "admin", "/web-reports": "admin", "/shares-data": "shares-data",
     "/actions/data/review": "shares-data", "/actions/data/submit": "shares-data",
     COMPARE_ACTION: "shares-data", VERIFY_ACTION: "shares-data", MEDIA_PATH: "shares-data",
     "/actions/samba/review": "shares-data", "/actions/samba/submit": "shares-data", "/actions/samba/cancel": "shares-data",
@@ -1247,6 +1248,10 @@ class WebPanelHandler(BaseHTTPRequestHandler):
             view = parse_tools_query(query)
         self._send_page(render_tools(self.state, _PAGE_STYLE, view))
 
+    def _get_web_reports(self, _path: str, query: str) -> None:
+        _refuse_query(query, "Web reports are opened locally")
+        self._send_page(render_web_reports(self.state, _PAGE_STYLE))
+
     def _get_admin(self, _path: str, query: str) -> None:
         with _refuse("Invalid administration view"):
             view = parse_admin_query(query)
@@ -1439,6 +1444,7 @@ class WebPanelHandler(BaseHTTPRequestHandler):
     _PAGES = {
         "/": _get_overview,
         "/admin": _get_admin,
+        "/web-reports": _get_web_reports,
         "/agent-inbox": _get_agent_inbox,
         "/agent-tools": _get_agent_tools,
         "/agents": _get_agents,

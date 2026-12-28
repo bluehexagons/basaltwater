@@ -1,7 +1,18 @@
 {
   "name": "basaltwater-panel-client",
   "private": true,
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "format": "cd .. && oxfmt --threads=1 --config panel-client/.oxfmtrc.json --write panel-client/src/web-reports.ts lib/agent/page_check.cjs",
+    "format:check": "cd .. && oxfmt --threads=1 --config panel-client/.oxfmtrc.json --check panel-client/src/web-reports.ts lib/agent/page_check.cjs",
+    "lint": "cd .. && oxlint --threads=1 --deny-warnings panel-client/src panel-client/check.cjs panel-client/panel.test.cjs lib/agent/page_check.cjs",
+    "test": "node --test panel.test.cjs",
+    "check:ci": "npm run format:check && npm run lint && node check.cjs"
+  },
   "devDependencies": {
+    "oxfmt": "0.84.0",
+    "oxlint": "1.99.0",
     "typescript": "7.1.2"
   }
 }

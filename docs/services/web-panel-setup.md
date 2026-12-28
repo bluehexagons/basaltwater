@@ -181,6 +181,14 @@ separate even when both surfaces are installed. `--no-approval-panel` removes
 only that listener and credential. Use [Privilege approvals](../agents/privilege-approvals.md) for the
 agent and user workflow.
 
+## Inspect web reports
+
+Open **Admin controls → Activity & diagnostics → Web reports**. With JavaScript
+enabled, select up to eight CLI JSON files of up to 1 MiB each. The page
+reads them in memory in the browser. Clear the results before sharing a screen.
+See [release verification](../agents/web-development.md#review-reports-in-the-panel)
+for the supported commands and how to interpret comparisons.
+
 ## Admin controls
 
 Open **Admin controls** for host updates and power actions. Host actions require

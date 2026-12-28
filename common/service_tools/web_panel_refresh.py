@@ -15,6 +15,7 @@ from common.service_tools.web_panel_assets import integrity, script
 SCRIPT_PATH = "/assets/panel-refresh.js"
 SCRIPTS = {
     "enhance": script("enhancements.js"),
+    "reports": script("web-reports.js"),
     "live": script("dashboard.js", "enhancements.js"),
     "publishing": script("enhancements.js", "publishing.js", "github-picker.js"),
 }

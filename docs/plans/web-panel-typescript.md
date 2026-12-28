@@ -14,6 +14,7 @@ for installation, builds, watch mode and verification.
 | [publishing.ts](../../panel-client/src/publishing.ts) | Live account, GitHub authorization, build and release updates, project search, setup choices and bookmarks. Keep open disclosures and preserve edits only on unchanged forms. |
 | [github-picker.ts](../../panel-client/src/github-picker.ts) | Share repository discovery across controls, validate results and support filtering, retry, keyboard selection and manual entry. |
 | [certificates.ts](../../panel-client/src/certificates.ts) | Choose and copy a certificate installation script from server-rendered templates. |
+| [web-reports.ts](../../panel-client/src/web-reports.ts) | Read local verification files, display failures and compare measured visits. |
 | [proxmox.ts](../../panel-client/src/proxmox.ts) | Copy an inventory address or select it for manual copying. |
 
 Python still renders the page, authorizes operations and validates submissions.
@@ -24,7 +25,8 @@ script, Playwright tests and third-party Guacamole client have separate lifecycl
 
 Each view declares its needs in [render_document](../../common/service_tools/web_panel_templates.py).
 The default `client="static"` leaves out the shared script. Use `"enhance"`
-for local timestamps and copying, `"live"` for status regions, and
+for local timestamps and copying, `"reports"` for browser-local files,
+`"live"` for status regions, and
 `"publishing"` for publication workflows and GitHub device sign-in. A sample data attribute in text never opts a page into scripting.
 The [development tests](../../tests/test_web_panel_dev.py) check the requests
 that should include the script.
@@ -47,7 +49,7 @@ Keep source, compiled output and Python integration together when changing
 or reverting behavior. The [private npm project](../../panel-client/package.json)
 sits outside the [setup copy roots](../../lib/setup_common.py).
 The [wheel check](../../scripts/check_wheel_artifact.py) skips installed npm
-dependencies and requires all six compiled assets.
+dependencies and requires every compiled asset.
 
 ## Verification
 

@@ -102,7 +102,7 @@ panel-watch:
 	@$(PANEL_TSC) --watch
 
 panel-check:
-	@node panel-client/check.cjs
+	@npm --prefix panel-client run check:ci
 
 # Run the default suite with reproducible branch coverage reporting. The
 # optional dev dependency is intentionally separate from the normal check.

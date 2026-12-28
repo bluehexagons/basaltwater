@@ -2247,9 +2247,54 @@ test.describe('status agent review', () => {
     await expect(services.locator('.metric:visible')).toHaveCount(2);
   });
 
+  test('web report viewer keeps files local and distinguishes budget warnings', async ({page, development: dev}) => {
+    await page.setViewportSize({width: 320, height: 800});
+    await page.goto(dev.url + '/admin?view=activity');
+    await page.getByRole('link', {name: 'Web reports'}).click();
+    const input = page.getByLabel('Choose files', {exact: true});
+    await expect(input).toBeEnabled();
+    const requests = [];
+    page.on('request', request => {
+      if (!request.url().startsWith(dev.url + '/__dev__/')) requests.push(request.url());
+    });
+    const upload = (name, data) => ({name, mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(data))});
+    const visit = {transfer_bytes: 12000, requests: 3, ready_ms: 36};
+    const check = {schema_version: 1, ok: false, kind: 'page_check', issue: 'page_check_failed',
+      runs: [{name: 'filter', width: 320, checks: 2, steps_completed: 1, ok: false, overflow_px: 40,
+        findings: [{issue: 'horizontal_overflow', step: 1, count: 1}]}]};
+    const performance = {schema_version: 1, measurement_version: 3, ok: true, comparable: true,
+      runs: 3, errors: {}, baseline_build: 'old', build: '<img src="/should-not-load">',
+      visits: {phone: {first: visit, repeat: visit}},
+      changes: {phone: {first: {transfer_bytes: {change: 1025}}, repeat: {requests: {change: -1}}}},
+      budget: {complete: true, enforced: false,
+        exceeded: [{screen: 'phone', visit: 'first', metric: 'transfer_bytes', increase: 1025, limit: 1024}]}};
+    const build = {schema_version: 1, files: 4, total_bytes: 12000, coverage_complete: true, ok: true, findings: []};
+    const delivery = {schema_version: 1, ok: true, pages: [{}], findings: [], coverage_complete: true};
+    await input.setInputFiles([upload('checks.json', check), upload('compare.json', performance),
+      upload('release.json', {schema_version: 1, ok: true, stage: 'delivery', build, delivery}),
+      upload('unsupported.json', {schema_version: 1, ok: true})]);
+    const results = page.getByRole('region', {name: 'Report results'});
+    await expect(page.locator('#report-status')).toHaveText('4 files · 3 to review');
+    await expect(results).toContainText('Step 1 · horizontal overflow (40 px)');
+    await expect(results).toContainText('Advisory limit exceeded');
+    await expect(results).toContainText('+1,025 B');
+    await expect(results).toContainText('Delivery checked on 1 page');
+    await expect(results).toContainText('Cannot open report');
+    await expect(results.locator('img')).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+    expect(requests).toEqual([]);
+    await page.getByRole('button', {name: 'Clear reports'}).click();
+    await expect(results).toBeEmpty();
+    await expect(input).toBeFocused();
+    await input.setInputFiles([upload('missing.json', {...performance, comparable: false,
+      budget: {complete: false, enforced: true, exceeded: []}, ok: false})]);
+    await expect(results).toContainText('Enforced budget incomplete');
+    await expect(results).not.toContainText('+1,025 B');
+  });
+
   test('panel serves only the script for each active view', async ({page, development: dev}) => {
     const seen = new Set();
-    for (const [path, budget] of [['/admin', 5000], ['/', 45000], ['/publishing', 45000]]) {
+    for (const [path, budget] of [['/admin', 5000], ['/', 45000], ['/publishing', 45000], ['/web-reports', 16000]]) {
       const asset = page.waitForResponse(r => r.url().startsWith(dev.url + '/assets/panel-refresh.js?v='));
       const document = await page.goto(dev.url + path);
       const response = await asset;
@@ -2263,7 +2308,7 @@ test.describe('status agent review', () => {
       expect(document.headers()['content-security-policy']).toContain("'" + integrity + "'");
       seen.add(integrity);
     }
-    expect(seen.size).toBe(3);
+    expect(seen.size).toBe(4);
   });
 
   test('on-demand logs localize absolute timestamps without starting status polling', async ({page, development: dev}) => {
