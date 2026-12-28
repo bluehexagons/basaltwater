@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import sqlite3
@@ -317,6 +318,37 @@ class TestReleaseRecovery(unittest.TestCase):
                 self.assertTrue((self.state / filename).exists())
                 store = OperationStateStore(str(self.state / filename))
                 store.complete(store.load().operation_id, outcome="rolled_back")
+
+    def test_full_disk_after_activation_restores_the_release_without_new_directories(self):
+        real_write, real_mkdtemp = OperationStateStore._write, tempfile.mkdtemp
+
+        def full():
+            # The new tree holds the last free space wherever it was moved.
+            return any((path / "index.html").read_text() == "new"
+                       for path in self.base.iterdir() if (path / "index.html").exists())
+
+        def write(store, record):
+            if full() and record.phase not in {"staging", "building", "activating"}:
+                raise OSError(errno.ENOSPC, "No space left on device")
+            return real_write(store, record)
+
+        def mkdtemp(*args, **kwargs):
+            if full():
+                raise OSError(errno.ENOSPC, "No space left on device")
+            return real_mkdtemp(*args, **kwargs)
+
+        for manifest in (False, True):
+            with self.subTest(manifest=manifest), patch.object(OperationStateStore, "_write", write), patch(
+                "tempfile.mkdtemp", mkdtemp,
+            ), patch.object(self.orchestrator, "_restore_app_units") as restore:
+                with self.assertRaisesRegex(OSError, "No space left"):
+                    self.deploy(manifest=manifest)
+                self.assertEqual(restore.called, manifest)
+                self.assertEqual((self.dest / "index.html").read_text(), "old")
+                self.assertEqual(list(self.state.glob("*-operation.json")), [])
+                self.assertEqual(list(self.base.glob(".example_com.*")), [])
+        self.deploy()
+        self.assertEqual((self.dest / "index.html").read_text(), "new")
 
     def test_static_interruption_retains_staging_and_blocks_both_entrypoints(self):
         with patch.object(self.orchestrator, "_copy_deployment_source", side_effect=KeyboardInterrupt):

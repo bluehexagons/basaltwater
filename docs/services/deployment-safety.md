@@ -94,6 +94,8 @@ know.
   service interruption. A clean deployment or verified rollback removes it;
   interrupted and incomplete-recovery markers block another deployment.
   Static and manifest deployments share the lock and check each other's markers.
+  A release that runs out of space or inodes gives back what its unused tree
+  occupied before the outcome is recorded, so a corrected release can follow.
   Rollback restores previous manifest port assignments along with release files.
 - Deployment-owned Nginx sites, enabled links and selected generated TLS files
   have private durable snapshots and an operation lock/marker. Failed validation,

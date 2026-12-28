@@ -8,6 +8,7 @@ import os
 import shlex
 import shutil
 import re
+import secrets
 import socket
 import sqlite3
 import stat
@@ -213,6 +214,39 @@ class DeploymentOrchestrator:
             handle.close()
             raise
     
+    @staticmethod
+    def _unused_sibling(dest_path: str, purpose: str) -> str:
+        """Name a private tree beside the release without creating it.
+
+        Rollback must work on a full filesystem, where even an empty temporary
+        directory can fail. The deployment lock excludes other owners.
+        """
+        while True:
+            path = os.path.join(os.path.dirname(dest_path),
+                                f".{os.path.basename(dest_path)}.{purpose}-{secrets.token_hex(8)}")
+            if not os.path.lexists(path):
+                return path
+
+    @staticmethod
+    def _storage_exhausted(*errors: Optional[BaseException]) -> bool:
+        """Report whether a full filesystem or quota caused any of the errors."""
+        for error in errors:
+            while error is not None:
+                if getattr(error, "errno", None) in {errno.ENOSPC, errno.EDQUOT}:
+                    return True
+                error = error.__cause__ or error.__context__
+        return False
+
+    @staticmethod
+    def _discard_candidates(*directories: str) -> None:
+        """Remove this operation's private trees that never became the release."""
+        for directory in directories:
+            if directory and os.path.exists(directory):
+                try:
+                    shutil.rmtree(directory)
+                except OSError as exc:
+                    print(f"  ⚠ Staging cleanup failed at {directory}: {exc}")
+
     @guarded_deployment
     def deploy_from_archive(self, source_path: str, domain: Optional[str], path: str,
                            git_url: str, commit_hash: Optional[str],
@@ -318,11 +352,7 @@ class DeploymentOrchestrator:
                 raise RuntimeError(f"Could not set release permissions for {dest_path}")
 
             if os.path.exists(dest_path):
-                backup_path = tempfile.mkdtemp(
-                    prefix=f".{os.path.basename(dest_path)}.previous-",
-                    dir=parent_dir,
-                )
-                os.rmdir(backup_path)
+                backup_path = self._unused_sibling(dest_path, "previous")
             operation = store.transition(operation.operation_id, "activating", context={
                 **operation.context, "backup_path": backup_path or "",
             })
@@ -364,22 +394,23 @@ class DeploymentOrchestrator:
                 release_displaced = True
             if staging_path and not os.path.exists(staging_path) and os.path.exists(dest_path):
                 activated = True
+            if not activated and not release_displaced:
+                # A candidate that filled the disk would also prevent recording
+                # this outcome, leaving a marker and no space for any release.
+                self._discard_candidates(staging_path)
             recovery_errors: list[str] = []
+            journal_error: Optional[Exception] = None
             try:
                 if activated:
                     # Retain the rejected tree at a known recovery path until
                     # the old release has been restored successfully.
-                    staging_path = tempfile.mkdtemp(
-                        prefix=f".{os.path.basename(dest_path)}.failed-", dir=parent_dir,
-                    )
-                    os.rmdir(staging_path)
-                    assert operation is not None
+                    staging_path = self._unused_sibling(dest_path, "failed")
                     try:
                         operation = store.transition(operation.operation_id, "rolling-back", context={
                             **operation.context, "failed_path": staging_path,
                         })
                     except Exception as exc:
-                        recovery_errors.append(type(exc).__name__)
+                        journal_error = exc
                     rename_path_durable(dest_path, staging_path)
             except Exception as exc:
                 recovery_errors.append(type(exc).__name__)
@@ -389,6 +420,18 @@ class DeploymentOrchestrator:
                     backup_path = None
             except Exception as exc:
                 recovery_errors.append(type(exc).__name__)
+            if not recovery_errors and self._storage_exhausted(error, journal_error):
+                # The previous release is back. Give up the rejected copy so
+                # its space can record the outcome.
+                self._discard_candidates(staging_path)
+                if journal_error is not None:
+                    try:
+                        operation = store.transition(operation.operation_id, "rolling-back")
+                        journal_error = None
+                    except Exception as exc:
+                        journal_error = exc
+            if journal_error is not None:
+                recovery_errors.append(type(journal_error).__name__)
             if recovery_errors:
                 retain = True
                 if operation is not None:
@@ -409,11 +452,8 @@ class DeploymentOrchestrator:
         finally:
             store.close()
             # An interruption retains staging and the marker for inspection.
-            if not retain and operation is None and staging_path and os.path.exists(staging_path):
-                try:
-                    shutil.rmtree(staging_path)
-                except OSError as exc:
-                    print(f"  ⚠ Staging cleanup failed at {staging_path}: {exc}")
+            if not retain and operation is None:
+                self._discard_candidates(staging_path)
     
     # ------------------------------------------------------------------
     # basaltwater.json manifest deploys
@@ -1137,6 +1177,10 @@ class DeploymentOrchestrator:
             if workspace_path:
                 snapshot_static_release(workspace_path, staging_path, static_outputs)
             self._validate_manifest_artifacts(manifest, staging_path)
+            if workspace_path:
+                # Only the selected outputs are activated. Free sources and
+                # build dependencies before services need the space.
+                self._discard_candidates(workspace_path)
             # Finish permissions on the candidate before publishing its Nginx
             # paths. Services write their persistent state outside this tree.
             result = run(
@@ -1157,16 +1201,12 @@ class DeploymentOrchestrator:
             self._validate_release_destination(dest_path)
 
             if os.path.exists(dest_path):
-                backup_path = tempfile.mkdtemp(
-                    prefix=f".{os.path.basename(dest_path)}.previous-",
-                    dir=parent_dir or None,
-                )
-                os.rmdir(backup_path)
+                backup_path = self._unused_sibling(dest_path, "previous")
             operation = operation_store.transition(
                 operation.operation_id,
                 "activating",
                 context={
-                    **operation.context,
+                    **{key: value for key, value in operation.context.items() if key != "workspace_path"},
                     "commit": commit_hash or "unknown",
                     "staging_path": staging_path,
                     "backup_path": backup_path or "",
@@ -1264,34 +1304,39 @@ class DeploymentOrchestrator:
                     release_displaced = True
                 if staging_path and not os.path.lexists(staging_path) and os.path.lexists(dest_path):
                     activated = True
+            if not activated and not release_displaced:
+                # Free the unused candidate before journaling. Otherwise a build
+                # that filled the disk also blocks recovery and later releases.
+                self._discard_candidates(staging_path, workspace_path)
             rollback_errors: list[str] = []
             if isinstance(deployment_error, UnitRecoveryError):
                 rollback_errors.append(str(deployment_error))
             failed_path = ""
-            if operation is not None:
-                try:
-                    operation = operation_store.transition(operation.operation_id, "rolling-back")
-                except Exception as exc:
-                    rollback_errors.append(str(exc))
+            journal_error: Optional[Exception] = None
+            try:
+                operation = operation_store.transition(operation.operation_id, "rolling-back")
+            except Exception as exc:
+                journal_error = exc
             if activated or release_displaced:
                 for unit_name in sorted(desired_units if activated else set()):
                     try:
                         self._stop_app_unit(unit_name)
                     except Exception as exc:
                         rollback_errors.append(str(exc))
+                failed_path = self._unused_sibling(dest_path, "failed")
+
+                def record_failed_path() -> Optional[Exception]:
+                    nonlocal operation
+                    try:
+                        operation = operation_store.transition(operation.operation_id, "rolling-back", context={
+                            **operation.context, "failed_path": failed_path,
+                        })
+                    except Exception as exc:
+                        return exc
+                    return None
+
+                journal_error = record_failed_path()
                 try:
-                    failed_path = tempfile.mkdtemp(
-                        prefix=f".{os.path.basename(dest_path)}.failed-",
-                        dir=parent_dir or None,
-                    )
-                    os.rmdir(failed_path)
-                    if operation is not None:
-                        try:
-                            operation = operation_store.transition(operation.operation_id, "rolling-back", context={
-                                **operation.context, "failed_path": failed_path,
-                            })
-                        except Exception as exc:
-                            rollback_errors.append(str(exc))
                     if os.path.exists(dest_path):
                         rename_path_durable(dest_path, failed_path)
                 except Exception as exc:
@@ -1302,6 +1347,12 @@ class DeploymentOrchestrator:
                         backup_path = None
                 except Exception as exc:
                     rollback_errors.append(str(exc))
+                if not rollback_errors and self._storage_exhausted(deployment_error, journal_error):
+                    # The previous tree is back and new units are stopped. Give
+                    # up the rejected copy so units, ports and the outcome fit.
+                    self._discard_candidates(failed_path, staging_path)
+                    if journal_error is not None:
+                        journal_error = record_failed_path()
                 # A sync failure can follow a successful tree restoration.
                 # Recover services against that tree even if its sync failed,
                 # but never restart old units against an unrestored new tree.
@@ -1329,6 +1380,8 @@ class DeploymentOrchestrator:
                         write_json_atomic(self._port_state_path(dest_path), previous_ports, mode=0o600, sort_keys=True)
                 except Exception as exc:
                     rollback_errors.append(str(exc))
+            if journal_error is not None:
+                rollback_errors.append(str(journal_error))
             if rollback_errors:
                 if operation is not None:
                     try:
@@ -1361,12 +1414,7 @@ class DeploymentOrchestrator:
         finally:
             try:
                 if operation is None:
-                    for directory in (staging_path, workspace_path):
-                        if directory and os.path.exists(directory):
-                            try:
-                                shutil.rmtree(directory)
-                            except OSError as exc:
-                                print(f"  ⚠ Staging cleanup failed at {directory}: {exc}")
+                    self._discard_candidates(staging_path, workspace_path)
             finally:
                 operation_store.close()
                 fcntl.flock(lock_handle.fileno(), fcntl.LOCK_UN)
