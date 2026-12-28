@@ -959,11 +959,14 @@ class TestManagedPreviewCommands(unittest.TestCase):
     def test_preview_commands_report_the_same_loopback_only_listener(self) -> None:
         policy = {**_policy(), "route_access_sources": {"demo": []}}
         url = "https://localhost:8444/"
+        site_root = Path(self.account.pw_dir) / "sites"
+        (site_root / self.account.pw_name).mkdir(parents=True)
         with patch.object(basaltwater_web, "_load_policy", return_value=policy):
             status, result = self.preview_status()
             self.assertEqual((status, result["url"]), (0, url))
             with (
                 patch.object(basaltwater_web, "_site_account", return_value=self.account),
+                patch.object(basaltwater_web.static_web_publish, "SITES_ROOT", str(site_root)),
                 redirect_stdout(StringIO()) as stdout,
             ):
                 self.assertEqual(basaltwater_web.main(["routes", "--project", self.record["project"], "--json"]), 0)
