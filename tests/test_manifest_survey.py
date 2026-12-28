@@ -161,6 +161,17 @@ class SurveyTests(unittest.TestCase):
         self.init_publishing()
         self.assertIn("a private record", self.findings("publishing"))
 
+    def test_node_checks_are_discoverable_without_installing_or_running_tools(self):
+        self.write("package.json", {"devDependencies": {"typescript": "*", "oxlint": "*", "oxfmt": "*"},
+                                    "scripts": {"fmt:check": "oxfmt --check .", "typecheck": "tsc --noEmit",
+                                                "test": "touch sentinel", "lint": "oxlint --fix"}})
+        self.survey()
+        node = self.items["node"]
+        self.assertEqual(node["suggested_checks"], ["fmt:check", "typecheck", "test"])
+        self.assertEqual(node["skipped_write_or_watch"], ["lint"])
+        self.assertEqual(node["declared_tools"], ["typescript", "oxlint", "oxfmt"])
+        self.assertFalse((self.root / "sentinel").exists())
+
     def test_node_pin_must_fit_the_runtime_policy_and_engines(self):
         self.write("package.json", {"engines": {"node": "^26.12.1"}})
         for pin, expected in (("26", []), ("lts/*", []), ("v26.12.1", []), ("24", []), ("24.22.1", ["engines.node"]),

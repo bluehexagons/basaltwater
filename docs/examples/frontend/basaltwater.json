@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "build_runtimes": ["node"],
+  "components": [
+    {
+      "name": "site",
+      "type": "static",
+      "domain": "{{domain}}",
+      "path": "/",
+      "build": ["npm ci --ignore-scripts", "npm run build"],
+      "output": "dist",
+      "artifacts": ["dist"]
+    }
+  ],
+  "ci": {
+    "install": [{"argv": ["npm", "ci", "--ignore-scripts"]}],
+    "build": [{"argv": ["npm", "run", "build"]}],
+    "test": [{"argv": ["npm", "run", "check:ci"]}]
+  }
+}

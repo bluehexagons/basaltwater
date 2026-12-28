@@ -175,13 +175,21 @@ invoke a reviewed shell script explicitly when shell behavior is needed.
 An empty `components` array requires a CI workflow or publishing metadata and cannot be
 deployed as a website. The initializer honors npm/pnpm/yarn declarations and
 lockfiles and uses `build` or `compile`. An explicit `check:ci` is the complete
-test gate; otherwise the proposal includes both `check` and `test` when present,
-since `check` can mean linting and type checks alone. Review the proposal before
-use: if `check` already runs the suite, remove the duplicate test step or define
-an aggregate `check:ci`. Use that explicit gate to exclude browser-heavy or
-interactive checks from CI. Remove a redundant build stage when the selected
-check produces all required output, and add any other required validation gates.
-Existing manifests stay unchanged.
+test gate. Otherwise the initializer selects `check`, or one existing script
+per row in the first three groups below. It then adds one test script.
+
+| Group | Script names in priority order |
+| --- | --- |
+| Format | `format:check`, `fmt:check`, `check:format` |
+| Lint | `lint:ci`, `lint`, `check:lint` |
+| Types | `typecheck`, `type-check`, `check:types`, `types:check` |
+| Tests | `test:ci`, `test`, `test:unit`, `test:node` |
+
+`manifest survey` lists declared tools and suggested checks for the root package.
+Both commands skip obvious write and watch flags and oxfmt without `--check`.
+Review scripts, wrappers and lifecycle hooks before running them. Use `check:ci`
+to avoid duplicate suites or interactive tests. Existing manifests stay unchanged.
+The [Node starter](../examples/frontend/README.md) shows one complete gate.
 
 Run these commands from the project root after saving the manifest.
 

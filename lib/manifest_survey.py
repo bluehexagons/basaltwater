@@ -332,6 +332,7 @@ def _output_directories(root: Path, named: list[str]) -> list[str]:
 
 
 def _node(root: Path) -> dict | None:
+    from lib.node_project import node_checks
     from lib.node_toolchain import SUPPORTED_NODE_RANGE, is_supported_node, project_requirements, satisfies
 
     if not (root / "package.json").is_file():
@@ -346,7 +347,17 @@ def _node(root: Path) -> dict | None:
         # Another release of a partial pin might fit, so only an exact pin can contradict engines.
         if engines and all(release.groups()) and not satisfies(latest, engines):
             findings.append(f"The pin {pin} does not satisfy engines.node {engines!r}.")
-    return {"pin": pin, "engines": engines,
+    package = read_json_file(str(root / "package.json"))
+    if not isinstance(package, dict):
+        raise ValueError("package.json must be an object")
+    selected, omitted = node_checks(package)
+    tools = ("typescript", "oxlint", "oxfmt", "vitest", "jest", "mocha", "@playwright/test")
+    dependencies = set()
+    for key in ("devDependencies", "dependencies"):
+        if isinstance(package.get(key), dict):
+            dependencies.update(package[key])
+    return {"pin": pin, "engines": engines, "declared_tools": [tool for tool in tools if tool in dependencies],
+            "suggested_checks": selected, "skipped_write_or_watch": omitted,
             "path": os.path.relpath(source, root) if source else ".node-version",
             "findings": findings,
             "next_argv": ["basaltw", "node", "status", "--project", str(root), "--json"]}

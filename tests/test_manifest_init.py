@@ -45,12 +45,19 @@ class ManifestInitTests(unittest.TestCase):
     def test_node_package_is_ci_only(self):
         for scripts, selected in (
             ({"compile": "tsc", "test": "test-tool"}, ['test']),
+            ({"format": "oxfmt", "format:check": "oxfmt --check", "lint": "oxlint",
+              "typecheck": "tsc --noEmit", "test": "vitest", "test:ci": "vitest run",
+              "test:e2e": "playwright test"}, ["format:check", "lint", "typecheck", "test:ci"]),
+            ({"check": " npm run lint", "lint": "oxlint", "test:unit": "node --test"}, ["check", "test:unit"]),
+            ({"fmt:check": "oxfmt .", "lint": "oxlint --fix", "type-check": "tsc --noEmit",
+              "test": "vitest --watch", "test:node": "node --test"}, ["type-check", "test:node"]),
+            ({"test": "jest --watchAll=false"}, ["test"]),
             ({"compile": "tsc", "check": "lint && tsc", "test": "test-tool"}, ['check', 'test']),
             ({"compile": "tsc", "check:ci": "lint && test", "check": "lint && browser-test",
               "test": "interactive-test-tool"}, ['check:ci']),
         ):
             with self.subTest(selected=selected):
-                self.package(scripts=scripts)
+                self.package(scripts={"compile": "tsc", **scripts})
                 with patch('subprocess.run', side_effect=AssertionError('Inference executed code')):
                     result = propose_manifest(str(self.root))
                 self.assertEqual(result['kind'], 'node-package')

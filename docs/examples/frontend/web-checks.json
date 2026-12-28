@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "widths": [320, 768, 1280],
+  "cases": [
+    {
+      "name": "keyboard-filter",
+      "ready": "button:enabled",
+      "steps": [
+        {"press": "Tab", "focused": "button"},
+        {"press": "Enter", "visible": "button[aria-pressed=true]"},
+        {"press": "Space", "visible": "button[aria-pressed=false]"}
+      ]
+    },
+    {
+      "name": "click-filter",
+      "ready": "li:nth-child(3)",
+      "steps": [
+        {"click": "button", "hidden": "li:nth-child(3)"},
+        {"click": "button", "visible": "li:nth-child(3)"}
+      ]
+    }
+  ]
+}

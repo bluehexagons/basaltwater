@@ -154,7 +154,9 @@ fingerprinted. In `pages`, `rechecked` counts the files that a repeat visit asks
 server about. The check reads page and stylesheet source without running scripts, so
 it misses files that code loads later. It probes a missing script in each requested directory and local base directory. It covers up to 200 files per site and sets
 `coverage_complete` to `false` if it skips any. `--timeout` limits the whole check to
-1–300 seconds (default 60). Measure loading in a browser with
+1–300 seconds (default 60). Verify layout and actions with
+[`agent browser check-page`](../agents/browser-automation.md#check-page-behavior).
+Measure loading in a browser with
 [`agent browser measure-page`](../agents/browser-automation.md#measure-a-page-load).
 
 `manifest check-t3-worktree` inspects the selected Git commit for T3 sparse

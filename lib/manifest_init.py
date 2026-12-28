@@ -150,12 +150,17 @@ def _godot_web_proposal(root: Path) -> dict:
         "For an itch.io browser build, ZIP the contents of exports/web with index.html at the archive root."]}
 
 
-def _node_workflows(directory: Path, relative: str, package: dict) -> dict:
+def _node_workflows(directory: Path, relative: str, package: dict, guidance: list[str]) -> dict:
+    from lib.node_project import node_checks
+
     manager = _lazy("select_package_manager")(directory, package)
     scripts = package.get("scripts", {})
     result = {"install": [_step(manager.install_command(), relative)]}
     build = next((name for name in ("build", "compile") if name in scripts), None)
-    tests = ["check:ci"] if "check:ci" in scripts else [name for name in ("check", "test") if name in scripts]
+    tests, omitted = node_checks(package)
+    if omitted:
+        guidance.append(f"{relative}: skipped possible write or watch scripts {', '.join(omitted)}. "
+                        "Provide a noninteractive check:ci script and review its commands.")
     if build:
         result["build"] = [_step(manager.script_command(package, build), relative)]
     if tests:
@@ -224,7 +229,7 @@ def propose_manifest(repository: str = ".", *, kind: str = "auto") -> dict:
     if package or selected == "full-stack":
         guidance.append("Declare .node-version or .nvmrc for a reproducible Node runtime. Use basaltw node status to inspect it.")
     if package:
-        ci = _node_workflows(root, ".", package)
+        ci = _node_workflows(root, ".", package, guidance)
     if selected == "go-service" or selected == "full-stack" and go:
         if not go:
             raise ValueError("A Go service needs go.mod and one package main at the root or under cmd/")
@@ -244,7 +249,7 @@ def propose_manifest(repository: str = ".", *, kind: str = "auto") -> dict:
             components.append(_node_component(root, ".", package, "node-service", "app"))
         directory, metadata = frontend
         relative = directory.relative_to(root).as_posix()
-        for stage, steps in _node_workflows(directory, relative, metadata).items():
+        for stage, steps in _node_workflows(directory, relative, metadata, guidance).items():
             ci.setdefault(stage, []).extend(steps)
         components[0]["domain"] = "api.{{domain}}"
         components.append(_node_component(directory, relative, metadata, "node-site"))

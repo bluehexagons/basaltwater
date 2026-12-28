@@ -5,6 +5,11 @@ The [project tooling guide](project-tooling.md) links to the full workflows.
 
 ## 2026-12-27
 
+- **Frontend checks.** Review the [Node script selection](project-manifests.md#repository-owned-ci-workflows)
+  when initializing a project. The [TypeScript starter](../examples/frontend/README.md)
+  includes a [browser plan](browser-automation.md#check-page-behavior) for
+  keyboard, pointer and layout checks at three widths.
+
 - **Static site caching.** Have the bundler write fingerprinted files to
   [`_immutable/`](../services/deployments-manifests.md#addresses-caching-and-headers),
   for example with Vite's `build.assetsDir`. Keep files with fixed names outside it.

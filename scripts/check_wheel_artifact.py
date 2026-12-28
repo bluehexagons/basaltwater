@@ -21,6 +21,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 REQUIRED_WHEEL_PATHS = (
     "basaltwater.py",
+    "lib/agent/page_check.cjs",
     "remote_setup.py",
     "lib/config.py",
     "lib/agent/skill_bundles.py",

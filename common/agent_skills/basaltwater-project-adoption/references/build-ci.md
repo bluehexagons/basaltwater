@@ -15,6 +15,12 @@ alone, leave `components` empty.
 }
 ```
 
+For Node projects, inspect the root package's `suggested_checks` and
+`skipped_write_or_watch` in `manifest survey --json`. Prefer a single
+`check:ci` that checks formatting, lints, type-checks and runs native tests
+once. Otherwise review the proposed `check` or individual scripts and the
+separate test command. Keep write fixes and browser setup explicit.
+
 ## Rehearse a build
 
 1. Preview with `basaltw manifest init --dry-run --json`. In a mixed

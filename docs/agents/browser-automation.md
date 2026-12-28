@@ -61,6 +61,54 @@ unset play_url
   nonzero on errors or a failed stage. It omits page text, URLs and raw
   messages. Use the browser console to investigate.
 
+## Check page behavior
+
+Run `basaltw agent browser check-page URL --ready 'main'` for a read-only
+inspection in fresh Chromium contexts at 320 and 1280 CSS pixels. Use a trusted
+HTTPS or loopback HTTP page. Choose a marker that appears after startup.
+Use `--context project --project .` for an existing project Playwright install.
+
+For repeatable interactions, commit a small [JSON plan](../examples/frontend/web-checks.json).
+Review every action first. Clicks and keys can submit real data even in a
+fresh browser. Use a disposable fixture and keep reports outside Git.
+
+```bash
+basaltw agent browser check-page http://127.0.0.1:4173/ \
+  --plan web-checks.json --case keyboard-filter --build v2 > "$HOME/page-v2.json"
+```
+
+```json
+{
+  "version": 1,
+  "widths": [320, 768, 1280],
+  "cases": [{
+    "name": "keyboard-filter",
+    "ready": "button:enabled",
+    "steps": [
+      {"press": "Tab", "focused": "button"},
+      {"press": "Enter", "visible": "button[aria-pressed=true]"}
+    ]
+  }]
+}
+```
+
+Each step pairs one CSS `click` or key `press` with a CSS `visible`, `hidden` or
+`focused` outcome. Use unique targets. The outcome must change. Keys include
+Tab, Shift+Tab, Enter, Escape, Space, Home, End and the four Arrow keys.
+Use up to eight cases with eight steps each, one to four distinct widths
+(280–2560 px), and at most twelve runs per invocation. The viewport is
+800 px tall. Plans are limited to 32 KiB. `--wait` sets a 1–15 second action
+or assertion timeout (default 5). The full run has a four-minute limit.
+
+The command checks for missing document language and title, duplicate IDs,
+horizontal overflow, visible images missing text alternatives, unnamed common
+controls in the accessibility tree and browser failures. It inspects readiness
+(step zero) and each successful transition. A finding fails the command.
+The report includes public case and build names, the width, maximum overflow
+and the first step with each issue. It omits selector strings, page text and
+URLs. Keep manual keyboard, zoom and assistive technology testing in the
+release process. These checks cover only part of accessibility and layout.
+
 ## Measure a page load
 
 `basaltw agent browser measure-page` loads a page in fresh headless Chromium profiles,

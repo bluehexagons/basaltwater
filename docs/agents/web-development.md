@@ -5,6 +5,11 @@ Use the same commands in [CI](project-manifests.md#repository-owned-ci-workflows
 agent recipes and T3 actions. Record the revision and the exact output
 directory. Keep private URLs, reports and captures outside Git.
 
+For new sites, the [Node 24 and TypeScript starter](../examples/frontend/README.md)
+combines oxfmt, oxlint, strict types, Node tests and a static build. Adapt its
+[acceptance plan](browser-automation.md#check-page-behavior) to cover the first
+useful interaction with both keyboard and pointer before comparing performance.
+
 ## Check a build before serving it
 
 From a fresh Basaltwater checkout, prepare the [development environment](contributing/README.md#standard-checks).

@@ -110,6 +110,16 @@ jobs:
           npm ci --prefix panel-client --ignore-scripts --no-audit --no-fund
           make panel-check
 
+      - name: Exercise the Node frontend starter
+        if: matrix.check-mode == '--coverage'
+        run: |
+          directory=$(mktemp -d)
+          cp -R docs/examples/frontend/. "$directory"
+          cd "$directory"
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run check:ci
+          npm run build
+
       - name: Run Debian checks
         id: debian
         env:

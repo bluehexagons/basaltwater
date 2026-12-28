@@ -53,6 +53,38 @@ class NodePackageManager:
         return [*self._command(corepack), "run", script, *separator, *arguments]
 
 
+def node_checks(package: dict) -> tuple[list[str], list[str]]:
+    """Select native CI scripts without inventing commands from installed dependencies."""
+    scripts = package.get("scripts", {})
+    if not isinstance(scripts, dict):
+        raise ValueError("package.json scripts must be an object")
+    if "check:ci" in scripts:
+        groups = [("check:ci",)]
+    else:
+        groups = [("check",)] if "check" in scripts else [
+            ("format:check", "fmt:check", "check:format"),
+            ("lint:ci", "lint", "check:lint"),
+            ("typecheck", "type-check", "check:types", "types:check"),
+        ]
+        groups.append(("test:ci", "test", "test:unit", "test:node"))
+    selected, omitted = [], []
+    for names in groups:
+        for name in names:
+            if name not in scripts:
+                continue
+            command = scripts[name]
+            if not isinstance(command, str) or not command.strip():
+                raise ValueError(f"package.json has no runnable {name!r} script")
+            # This is guidance for a reviewed proposal, not a shell parser.
+            if (re.search(r"(?<!\S)--(?:fix(?:-\w+)?|write|watch(?:All)?)(?=\s|$|=true\b)", command)
+                    or re.search(r"\boxfmt\b", command) and "--check" not in command):
+                omitted.append(name)
+                continue
+            selected.append(name)
+            break
+    return selected, omitted
+
+
 def select_package_manager(directory: str | Path, package: dict) -> NodePackageManager:
     """Refuse conflicting managers and unsafe locks instead of guessing."""
     validate_filesystem_path(str(directory), must_exist=True)

@@ -41,6 +41,43 @@ class MeasurementTests(unittest.TestCase):
                 if mime == "text/javascript":
                     self.assertIn("desktop.first.script.404", report["errors"])
 
+    def check(self, steps, code=0):
+        plan = {"version": 1, "cases": [{"name": "start", "ready": "button", "steps": steps}]}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "check.json"
+            path.write_text(json.dumps(plan))
+            result = subprocess.run([sys.executable, "basaltwater.py", "agent", "browser", "check-page",
+                                     self.http.url, "--plan", str(path), "--wait", "2"],
+                                    capture_output=True, timeout=45, text=True)
+        self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+        self.assertNotIn(self.http.url, result.stdout)
+        self.assertNotIn("private", result.stdout)
+        return json.loads(result.stdout)
+
+    def test_page_check_keyboard_and_click(self):
+        self.http.serve("/", '<!doctype html><html lang="en"><title>Example</title>'
+                        '<button id="private" onclick="document.querySelector(\'p\').hidden = false">Show</button>'
+                        '<p hidden>Done</p>')
+        for steps in ([{"press": "Tab", "focused": "#private"}, {"press": "Enter", "visible": "p"}],
+                      [{"click": "#private", "visible": "p"}]):
+            report = self.check(steps)
+            self.assertEqual([row["width"] for row in report["runs"]], [320, 1280])
+            self.assertTrue(all(row["checks"] == len(steps) + 1 for row in report["runs"]))
+
+    def test_page_findings_show_width_and_first_failing_step(self):
+        self.http.serve("/", '<!doctype html><button onclick="document.querySelector(\'div\').hidden=false"></button>'
+                        '<div hidden style="width:500px"><img width="8" height="8"><i id="private"></i>'
+                        '<i id="private"></i></div>')
+        report = self.check([{"click": "button", "visible": "div"},
+                             {"click": "button", "visible": "div"}], code=1)
+        self.assertEqual(report["errors"], {"missing_title": 2, "missing_language": 2, "unnamed_control": 2,
+                                             "horizontal_overflow": 1, "duplicate_id": 2, "missing_image_text": 2,
+                                             "outcome_already_met": 2})
+        first = report["runs"][0]
+        self.assertIn({"step": 1, "count": 1, "issue": "horizontal_overflow"}, first["findings"])
+        self.assertGreater(first["overflow_px"], 0)
+        self.assertEqual(first["steps_completed"], 1)
+
     def test_action_and_transfer_budget(self):
         self.http.serve("/app.js", self.module, "text/javascript")
         action = ("--click", "button", "--outcome", "p")

@@ -47,6 +47,42 @@ class PageMeasurementTests(unittest.TestCase):
             json.dump(report, stream)
         return path
 
+    def check_page(self, *options, code=2):
+        args = self.parser.parse_args(["browser", "check-page", "https://example.test/", "--context", "project",
+                                       "--project", "/project", *options])
+        with redirect_stdout(StringIO()) as output:
+            self.assertEqual(run_browser_command(args), code)
+        return json.loads(output.getvalue())
+
+    def test_page_checks_use_validated_case_selection_and_stdin(self):
+        chosen = {"name": "choose", "ready": "#private", "steps": [{"press": "Tab", "focused": "#item"}]}
+        plan = {"version": 1, "cases": [chosen, {"name": "cancel", "ready": "body"}]}
+        self.run.return_value = subprocess.CompletedProcess([], 0, '{"runs":[],"errors":{}}')
+        report = self.check_page("--build", "abc", "--plan", self.save(plan), "--case", "choose", code=0)
+        self.assertEqual(report["kind"], "page_check")
+        self.assertEqual(report["build"], "abc")
+        sent = json.loads(self.run.call_args.kwargs["input_data"])
+        self.assertEqual(sent["cases"], [chosen])
+        self.assertEqual(sent["widths"], [320, 1280])
+        self.assertNotIn("#private", str(self.run.call_args.args) + str(report))
+        self.check_page("--ready", "main", code=0)
+        self.assertEqual(json.loads(self.run.call_args.kwargs["input_data"])["cases"][0]["ready"], "main")
+
+    def test_bad_plans_never_launch_a_browser(self):
+        case = {"name": "page", "ready": "body"}
+        valid = {"version": 1, "cases": [case]}
+        for plan in ([], {}, valid | {"version": True}, valid | {"script": "evil"},
+                     valid | {"widths": [320, 320]}, valid | {"widths": [True]},
+                     valid | {"cases": [case, case]}, valid | {"cases": [case | {"ready": ""}]},
+                     valid | {"cases": [case | {"steps": [{"click": "a"}]}]},
+                     valid | {"cases": [case | {"steps": [{"press": "KeyA", "visible": "a"}]}]},
+                     valid | {"cases": [case | {"name": str(i)} for i in range(7)]}):
+            self.assertEqual(self.check_page("--plan", self.save(plan))["issue"], "invalid_input")
+        for flags in (("--ready", " "), ("--case", "x"), ("--wait", "16"), ("--build", "/path"),
+                      ("--plan", self.save(valid), "--case", "absent")):
+            self.assertEqual(self.check_page(*flags)["issue"], "invalid_input")
+        self.runtime.assert_not_called()
+
     def test_options_reach_the_browser_through_stdin(self):
         report = self.measure("--screen", "phone", "--runs", "5", "--latency", "75")
         self.assertTrue(report["ok"])
