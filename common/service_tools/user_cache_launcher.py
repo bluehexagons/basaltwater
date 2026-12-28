@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import pwd
+import re
 import select
 import shutil
 import socket
@@ -29,6 +30,7 @@ SCAN_SECONDS = 10
 MAX_FDS = 4096
 PODMAN_WORKER_TIMEOUT = 360
 _CACHE_NAMES = ("electron", "pip", "uv", "basaltwater-artifacts", "ms-playwright")
+_JOURNAL_STREAM = re.compile(r"^[0-9]{1,20}:[0-9]{1,20}$")
 _Observation = TypeVar("_Observation")
 
 
@@ -262,6 +264,11 @@ def launch(account, root: Path, *, dry_run: bool, agent_storage_only: bool) -> i
         "HOME": account.pw_dir, "USER": account.pw_name, "LOGNAME": account.pw_name,
         "PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8",
     }
+    journal_stream = os.environ.get("JOURNAL_STREAM")
+    if journal_stream and _JOURNAL_STREAM.fullmatch(journal_stream):
+        # Preserve systemd's journal stream marker so the unprivileged worker
+        # logs once to stdout instead of duplicating across stderr and syslog.
+        environment["JOURNAL_STREAM"] = journal_stream
     observed = [*demote, "--bounding-set=-all", "--no-new-privs", "--", *command]
     if agent_storage_only:
         return _launch_observed(account, [*observed, "--agent-storage-only"], environment)

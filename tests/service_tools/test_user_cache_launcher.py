@@ -25,7 +25,8 @@ class LauncherTests(unittest.TestCase):
         worker = Mock()
         worker.wait.return_value = 7
         worker.poll.return_value = 7
-        with patch.object(launcher.subprocess, "Popen", return_value=worker) as spawn, \
+        with patch.dict(launcher.os.environ, {"ROOT_SECRET": "hidden"}, clear=True), \
+                patch.object(launcher.subprocess, "Popen", return_value=worker) as spawn, \
                 patch.object(launcher, "_serve") as serve, \
                 patch.object(launcher.subprocess, "run") as podman:
             code = launcher.launch(account, Path("/opt/basaltwater"), dry_run=True, agent_storage_only=True)
@@ -46,6 +47,23 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(serve.call_args.args[3], account.pw_dir)
         self.assertEqual(code, 7)
         podman.assert_not_called()
+
+    def test_worker_forwards_only_valid_journal_stream(self):
+        account = SimpleNamespace(pw_uid=1000, pw_gid=1001, pw_name="agent", pw_dir="/home/agent")
+        root = Path("/opt/basaltwater")
+        for value, expected in (
+            ("9:123456", "9:123456"),
+            ("bad-value", None),
+            ("9:123\nEXTRA=1", None),
+            ("", None),
+        ):
+            with self.subTest(value=value), \
+                    patch.dict(launcher.os.environ, {"JOURNAL_STREAM": value, "SECRET": "no"}, clear=True), \
+                    patch.object(launcher, "_launch_observed", return_value=0) as observed:
+                self.assertEqual(launcher.launch(account, root, dry_run=True, agent_storage_only=True), 0)
+                env = observed.call_args.args[2]
+                self.assertNotIn("SECRET", env)
+                self.assertEqual(env.get("JOURNAL_STREAM"), expected)
 
     def test_full_run_uses_a_fixed_rootless_cleanup_command_and_reports_failures(self):
         account = SimpleNamespace(pw_uid=1000, pw_gid=1001, pw_name="agent", pw_dir="/home/agent")

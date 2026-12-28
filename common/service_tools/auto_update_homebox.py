@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import argparse
 import os
 import sys
 from datetime import datetime, timezone
@@ -77,8 +78,18 @@ def _run_update() -> tuple[int, str | None, bool]:
     return 0, version, True
 
 
-def main() -> int:
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Parse CLI arguments so --help and unexpected flags never update HomeBox."""
+    parser = argparse.ArgumentParser(
+        description="Update a managed HomeBox service through its recovery-aware transaction.",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
     """Run and record one recurring HomeBox update check."""
+    if argv is not None:
+        parse_args(argv)
     exit_code = 1
     version: str | None = None
     changed = False
@@ -90,4 +101,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main(sys.argv[1:]))

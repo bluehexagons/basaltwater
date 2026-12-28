@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import argparse
 import sys
 import time
 
@@ -12,7 +13,17 @@ if __name__ == "__main__" and not __package__:
 from lib.headscale.machine_certificate import collect
 
 
-def main() -> int:
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Parse CLI arguments so --help and unexpected flags never collect certificates."""
+    parser = argparse.ArgumentParser(
+        description="Collect this machine's renewed certificate from its control server.",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    if argv is not None:
+        parse_args(argv)
     try:
         print(collect(now=time.time()))
     except (OSError, RuntimeError, ValueError) as exc:
@@ -22,4 +33,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main(sys.argv[1:]))

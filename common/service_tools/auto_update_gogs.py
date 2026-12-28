@@ -5,6 +5,7 @@ Auto-update Gogs.
 
 from __future__ import annotations
 
+import argparse
 import configparser
 import os
 import subprocess
@@ -272,8 +273,16 @@ def _record_update_result(exit_code: int) -> None:
     )
 
 
-def main() -> int:
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Parse CLI arguments so --help and unexpected flags never update Gogs."""
+    parser = argparse.ArgumentParser(description="Auto-update Gogs.")
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
     """Run and record one Gogs update check."""
+    if argv is not None:
+        parse_args(argv)
 
     result = 1
     try:
@@ -284,4 +293,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

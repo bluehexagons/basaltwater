@@ -10,6 +10,7 @@ Logs to: /var/log/basaltwater/security/auto_update_apt.log
 
 from __future__ import annotations
 
+import argparse
 import os
 import subprocess
 import sys
@@ -150,8 +151,18 @@ def upgrade_debian_security_packages() -> tuple[bool, str]:
     return True, ""
 
 
-def main() -> int:
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Parse CLI arguments so --help and unexpected flags never run APT updates."""
+    parser = argparse.ArgumentParser(
+        description="Refresh package lists and apply guarded APT upgrades.",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
     """Main function to update APT packages."""
+    if argv is not None:
+        parse_args(argv)
     log_event(logger, "Starting APT package update")
     notification_configs = load_notification_configs_from_state(logger)
     try:
@@ -233,4 +244,4 @@ def _update_packages(notification_configs) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

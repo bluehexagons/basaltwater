@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import re
@@ -707,8 +708,18 @@ def notify_if_storage_still_low(notification_configs) -> None:
         _save_state(state)
 
 
-def main() -> int:
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Parse CLI arguments so --help and unexpected flags never execute cleanup."""
+    parser = argparse.ArgumentParser(
+        description="Run bounded system cleanup and post-cleanup capacity checks.",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
     """Run system cleanup tasks and notify on failures."""
+    if argv is not None:
+        parse_args(argv)
     log_event(logger, "Starting cleanup maintenance")
     notification_configs = load_notification_configs_from_state(logger)
 
@@ -766,4 +777,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

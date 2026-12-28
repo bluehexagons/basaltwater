@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import argparse
 import os
 import sys
 from logging import ERROR
@@ -17,8 +18,18 @@ from lib.notifications import load_notification_configs_from_state, send_notific
 logger = get_service_logger("auto_update_blender", "common", use_syslog=True)
 
 
-def main() -> int:
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Parse CLI arguments so --help and unexpected flags never update Blender."""
+    parser = argparse.ArgumentParser(
+        description="Keep the official Blender release current.",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
     """Update an installed Blender. Leave a host without one alone."""
+    if argv is not None:
+        parse_args(argv)
     notification_configs = load_notification_configs_from_state(logger)
     try:
         if active_blender_release() is None:
@@ -56,4 +67,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

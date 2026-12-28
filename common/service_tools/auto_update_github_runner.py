@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import argparse
 import sys
 from pathlib import Path
 
@@ -12,7 +13,17 @@ from lib.maintenance_lock import maintenance_lock
 from web.github_runner_steps import update_github_runners
 
 
-def main() -> int:
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Parse CLI arguments so --help and unexpected flags never update runners."""
+    parser = argparse.ArgumentParser(
+        description="Update the protected GitHub Actions runner application outside workflow jobs.",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    if argv is not None:
+        parse_args(argv)
     with maintenance_lock() as acquired:
         if acquired:
             update_github_runners()
@@ -22,4 +33,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main(sys.argv[1:]))

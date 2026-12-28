@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import argparse
 import sys
 import time
 
@@ -30,7 +31,17 @@ def enrolled_names() -> set[str] | None:
     return names
 
 
-def main() -> int:
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Parse CLI arguments so --help and unexpected flags never renew certificates."""
+    parser = argparse.ArgumentParser(
+        description="Renew the certificates of enrolled machines and forget machines that left.",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    if argv is not None:
+        parse_args(argv)
     outcomes = issuer.renew(enrolled_names(), now=time.time())
     for name, outcome in outcomes.items():
         print(f"{name}: {outcome}")
@@ -38,4 +49,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main(sys.argv[1:]))

@@ -5,6 +5,7 @@ Auto-update uv package manager.
 
 from __future__ import annotations
 
+import argparse
 import os
 import pwd
 import subprocess
@@ -33,8 +34,16 @@ def run_uv_command(command: list[str]) -> subprocess.CompletedProcess[str]:
         return subprocess.CompletedProcess(command, 1, stdout="", stderr=str(exc))
 
 
-def main() -> int:
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Parse CLI arguments so --help and unexpected flags never update uv."""
+    parser = argparse.ArgumentParser(description="Auto-update uv package manager.")
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
     """Update uv to the latest available version for the current user."""
+    if argv is not None:
+        parse_args(argv)
     pw_entry = pwd.getpwuid(os.getuid())
     home_dir = pw_entry.pw_dir
     uv_path = os.path.join(home_dir, ".local", "bin", "uv")
@@ -90,4 +99,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

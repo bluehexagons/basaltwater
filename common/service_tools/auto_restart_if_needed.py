@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import argparse
 import math
 import os
 import pwd
@@ -395,8 +396,25 @@ def _check_restart(notification_configs) -> int:
     return perform_restart(notification_configs, int(policy["grace"]), forced=forced)
 
 
-def main() -> int:
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Parse CLI arguments so --help and unknown flags never trigger restarts."""
+    parser = argparse.ArgumentParser(
+        description="Restart the system when updates require it and policy allows it.",
+    )
+    parser.add_argument(
+        "--cancel",
+        action="store_true",
+        help="Cancel a scheduled automatic restart and release its reboot drain",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
     """Check and perform restart, reporting invalid policy or retained state."""
+    if argv is not None:
+        args = parse_args(argv)
+        if args.cancel:
+            return cancel_scheduled_restart()
     log_event(logger, "Starting restart check")
     notification_configs = load_notification_configs_from_state(logger)
     try:
@@ -415,4 +433,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(cancel_scheduled_restart() if sys.argv[1:] == ["--cancel"] else main())
+    sys.exit(main(sys.argv[1:]))

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import argparse
 import os
 import sys
 from logging import ERROR
@@ -23,9 +24,19 @@ from common.publishing_steps import PUBLISHING_TOOL_STATE, update_registered_pub
 logger = get_service_logger("auto_update_godot", "common", use_syslog=True)
 
 
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Parse CLI arguments so --help and unexpected flags never update game tools."""
+    parser = argparse.ArgumentParser(
+        description="Maintain Godot and independently selected game publishing tools.",
+    )
+    return parser.parse_args(argv)
+
+
 @setup_release_pages({})
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     """Maintain installed game tools without requiring the Godot engine."""
+    if argv is not None:
+        parse_args(argv)
     notification_configs = load_notification_configs_from_state(logger)
     if not os.path.exists(GODOT_BINARY_LINK) and not os.path.exists(PUBLISHING_TOOL_STATE):
         log_event(logger, "Game tooling not registered, skipping update")
@@ -69,4 +80,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))
