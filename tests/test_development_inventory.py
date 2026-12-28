@@ -126,6 +126,9 @@ class DevelopmentInventoryTests(unittest.TestCase):
             result = evidence.finalize(str(record.path), tasks=[earlier], renderer=None)
             self.assertEqual([row["task"] for row in result["tasks"]], [earlier, task])
             self.assertTrue(result["task_inventory_truncated"])
+            self.assertFalse(result["task_inventory_scan_truncated"])
+            self.assertFalse(result["task_inventory_matches_truncated"])
+            self.assertFalse(result["task_inventory_selection_truncated"])
             self.assertEqual(result["task_inventory_records_skipped"], 1)
             self.assertEqual(json.loads(record.path.read_text())["task_inventory_records_skipped"], 1)
             # A refresh preserves explicit attachments outside the recording interval.
@@ -135,6 +138,32 @@ class DevelopmentInventoryTests(unittest.TestCase):
             self.assertFalse(result["task_inventory_truncated"])
             self.assertEqual(result["task_inventory_records_skipped"], 0)
         self.assertFalse(json.loads(record.path.read_text())["task_inventory_scan_truncated"])
+
+    def test_finalize_explains_incomplete_inventory_separately_from_capture_history(self) -> None:
+        with patch.object(evidence, "revision", return_value={"commit": None, "dirty": None}), \
+                patch.object(development, "task_status", side_effect=lambda task:
+                    {"task": task, "project": str(self.project), "state": "completed"}):
+            for cause in ("scan", "matches", "selection"):
+                with self.subTest(cause=cause):
+                    record = evidence.Recorder(str(self.project), "g")
+                    record.finish({})
+                    # Even a complete list of 50 matches may overflow when an earlier task is pinned.
+                    listing = {"tasks": [{"task": f"{i:032x}"} for i in range(50)] if cause != "scan" else [],
+                               "truncated": cause != "selection", "scan_truncated": cause == "scan",
+                               "matches_truncated": cause == "matches", "records_skipped": 0}
+                    with patch.object(development, "list_tasks", return_value=listing):
+                        result = evidence.finalize(str(record.path), tasks=["f" * 32] if cause == "selection" else [],
+                                                   renderer=None)
+                    self.assertTrue(result["task_inventory_truncated"])
+                    self.assertFalse(result["events_truncated"])
+                    saved = json.loads(record.path.read_text())
+                    for label in ("scan", "matches", "selection"):
+                        key = f"task_inventory_{label}_truncated"
+                        self.assertIs(result[key], label == cause)
+                        self.assertEqual(saved[key], result[key])
+                    if cause == "selection":
+                        self.assertEqual(len(result["tasks"]), 50)
+                        self.assertEqual(result["tasks"][0]["task"], "f" * 32)
 
     def test_cli_applies_time_bounds_without_desktop_access(self) -> None:
         self.task(1, "2026-01-15T09:00:00Z")

@@ -58,7 +58,14 @@ cp "$SAVE" "$RUN/state-before.json"
 basaltw desktop --native screenshot --compact --preview-width 1000 --json > "$RUN/frame-before.json"
 ```
 
-Inspect the starting image. Map **Buy relic (3)** using the paired receipt
+Inspect the starting image. If the test requires an observable focus check,
+first click the center of the large colored square on the left of the
+unobscured fixture, clear of **Buy relic (3)**. Verify one press and one
+release, five coins, no relics and no purchase in the view and save.
+The fixture gives no hover feedback. A delivered pointer move alone
+cannot establish focus. Keep the same focus check in both timing cohorts.
+
+Map **Buy relic (3)** using the latest inspected capture receipt
 and verified image dimensions. Send the single mapped click with
 `--observe --preview-width 1000` and save its complete JSON response as
 `"$RUN/action.json"`. Use the [capture-to-input workflow](desktop-observations.md#capture-and-bind-one-action).
@@ -79,6 +86,19 @@ basaltw desktop --native develop wait "$TASK" --timeout 15 --json > "$RUN/exit.j
 basaltw desktop --native evidence finish --task "$TASK" --json > "$RUN/finish.json"
 basaltw desktop --native evidence verify "$(jq -er '.artifact' "$RUN/finish.json")" --json
 ```
+
+Check that the named task completed and appears in the finish reply.
+If `task_inventory_truncated` is true, inspect the following fields.
+
+- `task_inventory_scan_truncated` means the scan reached its directory limit.
+- `task_inventory_matches_truncated` means discovery found more than 50 matches.
+- `task_inventory_selection_truncated` means combining discovered and explicitly
+  attached or previously recorded tasks exceeded the 50 snapshots available.
+- `task_inventory_records_skipped` counts unreadable or invalid task records.
+
+Any of these limits leaves the inventory incomplete. Check named task IDs
+directly. Use `events_truncated` and the separate capture verification for
+recording coverage.
 
 A second test uses a new run directory and a fresh task. Compare its starting
 state to the first baseline and verify that the two task profiles have different
@@ -102,8 +122,9 @@ the invoked CLI and fixture checkout separately from the resident helper's
    crop origin when using preview coordinates. Never reuse another trial's
    target without inspecting the current layout. Keep interruptions and
    refusals separate from successful pairs.
-3. Check one press, one release and one purchase, then quit and verify as
-   above. Repeat three times in a fresh context and three times after extended
+3. Check one additional press, one additional release and one purchase
+   relative to the pre-purchase counts, then quit and verify as above.
+   Repeat three times in a fresh context and three times after extended
    work. Record intervening tasks, elapsed time and history size if available.
    Label a compacted context as recovery. A fresh controller later in the
    session helps check for elapsed-time effects.
