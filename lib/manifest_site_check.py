@@ -29,6 +29,8 @@ _HEX_DIGEST = re.compile(r"[.-](?=[a-f]*\d)(?=\d*[a-f])[0-9a-f]{8,64}(?:\.chunk)
 # esbuild writes eight capitals and digits. Vite's base64 mixes cases, unlike a
 # capitalized word or a date.
 _SHORT_DIGEST = re.compile(r"[.-](?:(?=[A-Z]*\d)(?=\d*[A-Z])[A-Z\d]{8}|(?=[\w-]*[a-z])[\w-](?=[\w-]*[A-Z])[\w-]{7})\.\w+$", re.ASCII)
+# A content hash as a query value, such as style.css?v=3f2a9c1b, also gives changed files a new address.
+_QUERY_DIGEST = re.compile(r"(?:^|[&=])(?=[a-f]*\d)(?=\d*[a-f])[0-9a-f]{8,64}(?:&|$)", re.IGNORECASE | re.ASCII)
 _JS = re.compile(r"(?:(?:text|application)/(?:x-)?(?:java|ecma)script|text/(?:javascript1\.[0-5]|jscript|livescript))")
 _HOUR = 3600
 _MONTH = 30 * 24 * _HOUR
@@ -198,7 +200,7 @@ class _Site:
         fingerprinted = _fingerprinted(target)
         if fingerprinted and response.lifetime < _MONTH:
             self.note("fingerprint_rechecked", target)
-        elif not fingerprinted and response.lifetime > _HOUR:
+        elif not fingerprinted and response.lifetime > _HOUR and not _QUERY_DIGEST.search(target.partition("?")[2]):
             self.note("fixed_name_kept", target)
         elif fingerprinted and response.headers.get("CF-Cache-Status", "HIT").upper() != "HIT":
             self.unproven.append(target)

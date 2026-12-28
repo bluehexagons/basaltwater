@@ -144,7 +144,7 @@ rewrites and dynamic content can legitimately change the result.
 | `missing_file_served` | Error | A script that does not exist returned something other than 404. |
 | `missing_file_kept` | Error | Browsers may keep that 404 for more than an hour. |
 | `page_kept` | Error | Browsers may keep the page itself for more than an hour. |
-| `fixed_name_kept` | Warning | A file without a fingerprint in its name may be kept for more than an hour. |
+| `fixed_name_kept` | Warning | A file without a fingerprint in its name or query may be kept for more than an hour. |
 | `fingerprint_rechecked` | Warning | A fingerprinted file is checked again on every visit. |
 | `edge_not_cached` | Warning | Cloudflare still did not have a long-lived file on the second request. |
 | `uncompressed` | Warning | Text over 1400 bytes arrived without compression. |

@@ -122,6 +122,15 @@ class SiteCheckTests(unittest.TestCase):
         self.assertEqual(report["issue"], "asset_unavailable")
         self.assertEqual(report["pages"][0]["rechecked"], 2)
 
+    def test_a_content_hash_in_the_query_may_be_kept(self):
+        self.serve("/", """<link rel="stylesheet" href="/style.css?v=935aa2b04c"><script src="/app.js?v=12&h=0A1B2C3D"></script>
+            <img src="/a.png?v=20261228"><img src="/b.png?size=large"><img src="/c.png">""")
+        for name, kind in (("style.css?v=935aa2b04c", "text/css"), ("app.js?v=12&h=0A1B2C3D", "text/javascript"),
+                           ("a.png?v=20261228", "image/png"), ("b.png?size=large", "image/png"), ("c.png", "image/png")):
+            self.serve("/" + name, "x", kind, "max-age=2678400")
+        _, findings = self.findings()
+        self.assertEqual(findings, {"fixed_name_kept": ["/a.png?v=20261228", "/b.png?size=large", "/c.png"]})
+
     def test_warnings_alone_pass(self):
         self.serve("/", '<script src="/assets/index-LrbcCwLD.js"></script>')
         self.serve("/assets/index-LrbcCwLD.js", "x", "text/javascript")
