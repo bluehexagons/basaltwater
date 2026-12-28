@@ -353,9 +353,20 @@ further. The directory requires local storage with user extended attributes.
 
 - `basaltw agent storage list-artifacts --json` returns up to 256 registrations
   in `items` and flags additional registrations with `truncated`.
+- `basaltw agent storage remove-artifact ID --json` removes one registered
+  disposable directory immediately after verifying ownership, registration
+  metadata and active open files, without waiting for daily maintenance or
+  using shell `rm`. If an active process still uses the directory, it returns
+  `artifact_in_use` with `effect: "none"`.
 - `basaltw agent storage keep-artifact ID --json` cancels cleanup in place.
   Save the returned directory somewhere durable if you need it long term.
   Cancellation cannot recover removed files.
+
+Point `TMPDIR` at the registered directory (or a session scratchpad) for test
+suites that write temporary evidence to `os.tmpdir()`. If removing temporary
+directories directly with `rm`, supply explicit literal paths rather than
+command substitution (`$(...)`) or dynamic variables, which agent removal
+safety checks reject.
 
 See [maintenance safeguards](../operations/maintenance-state.md#disposable-agent-output).
 

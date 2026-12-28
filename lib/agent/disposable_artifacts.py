@@ -144,30 +144,62 @@ def list_artifacts(home: str) -> dict:
     return {"items": items, "truncated": False}
 
 
-def _eligible(path: str, item: dict, now: float) -> bool:
+def _safe_to_remove(path: str, item: dict, *, check_age: bool, now: float = 0.0) -> bool:
     mounts = _mounts()
     if any(m == path or m.startswith(path + "/") for m in mounts):
         return False
     report = _scan(path, mounts, {"entries": 250000, "deadline": time.monotonic() + 10},
-                   entry_limit=250000, now=now)
+                   entry_limit=250000, now=now or time.time())
     # rmtree unlinks interior symlinks without following them.
     if (report["status"] != "measured" or set(report["issues"]) - {"symlinks_skipped"}
-            or report["other_owner_entries"] or report["owner_uid"] != os.geteuid()
-            or (report["newest_file_mtime"] or 0) > now - item["keep_days"] * _DAY):
+            or report["other_owner_entries"] or report["owner_uid"] != os.geteuid()):
+        return False
+    if check_age and (report["newest_file_mtime"] or 0) > now - item["keep_days"] * _DAY:
         return False
     with directory_fd(path) as fd:
         registration = _registration(fd, item["id"])
     return registration is not None and {**registration, "path": item["path"]} == item
 
 
-def _verify_isolated(path: str, item: dict, now: float) -> None:
+def _eligible(path: str, item: dict, now: float) -> bool:
+    return _safe_to_remove(path, item, check_age=True, now=now)
+
+
+def _verify_isolated(path: str, item: dict, now: float, *, check_age: bool = True) -> None:
     """Catch nested writes, mounts or lost consent during the process scan."""
     try:
-        if _eligible(path, item, now):
+        if _safe_to_remove(path, item, check_age=check_age, now=now):
             return
     except (ValueError, IndexError) as exc:
         raise OSError("Could not recheck isolated artifact") from exc
     raise OSError("Artifact changed during cleanup")
+
+
+def remove_artifact(home: str, name: str, *, busy: Callable[[str], bool]) -> dict:
+    """Remove one explicitly registered disposable directory immediately after safety checks."""
+    if not _ID.fullmatch(name):
+        raise ValueError("Invalid artifact ID")
+    with _pool(home) as pool:
+        if pool is None:
+            raise ValueError("No matching artifact registration")
+        path = os.path.join(pool[0], name)
+        if path in _mounts():
+            raise ValueError("No matching artifact registration")
+        try:
+            with directory_fd(path) as fd:
+                registration = _registration(fd, name)
+                info = os.fstat(fd)
+        except OSError as exc:
+            raise ValueError("No matching artifact registration") from exc
+        if registration is None:
+            raise ValueError("No matching artifact registration")
+        item = {**registration, "path": path}
+        removed = remove_checked_path(
+            path, info, uid=os.geteuid(), dry_run=False,
+            in_use=lambda: not _safe_to_remove(path, item, check_age=False) or busy(path),
+            on_isolated=lambda isolated: _verify_isolated(isolated, item, 0.0, check_age=False),
+        )
+        return {"id": name, "path": path, "removed": removed, "deferred": not removed}
 
 
 def clean_artifacts(home: str, *, dry_run: bool, busy: Callable[[str], bool]) -> dict:

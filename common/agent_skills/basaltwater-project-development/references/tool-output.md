@@ -11,11 +11,22 @@ requests, results, job status and evidence handoffs. [Agent tool interface contr
 ## Disposable scratch output
 
 On managed Linux accounts, `basaltw agent storage register-artifact --keep-days 7 --json`
-creates a private directory for throwaway downloads, extractions or build
-intermediates. Use the returned `path` for output that can safely expire.
-Keep evidence, recovery copies, source and handoffs elsewhere. To cancel
-automatic cleanup, run `basaltw agent storage keep-artifact ID --json` with
-the returned `id`. [Retention and inspection](https://github.com/bluehexagons/basaltwater/blob/main/docs/reference/cli-agent-diagnostics.md#disposable-output)
+creates a private directory for throwaway downloads, test screenshots,
+extractions or build intermediates. Point `TMPDIR` to the returned `path` (or
+the session scratchpad) when running test suites that write temporary evidence
+under `os.tmpdir()` so outputs stay isolated and can safely expire.
+Keep retained evidence, recovery copies, source and handoffs elsewhere.
+
+- Remove a finished registered directory immediately with
+  `basaltw agent storage remove-artifact ID --json` (it checks ownership,
+  registration metadata and active open files without needing `rm`).
+- Cancel automatic cleanup with `basaltw agent storage keep-artifact ID --json`.
+- If you delete your own temporary directories directly with `rm`, always pass
+  **explicit literal paths** — never command substitution (`$(...)`), unquoted
+  variables or wildcards — because agent shell removal safety checks (such as
+  Claude Code's static removal check) refuse `rm` on unresolvable targets.
+
+[Retention and inspection](https://github.com/bluehexagons/basaltwater/blob/main/docs/reference/cli-agent-diagnostics.md#disposable-output)
 
 ## Give finished work a lifespan
 

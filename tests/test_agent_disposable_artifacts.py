@@ -60,12 +60,52 @@ class DisposableArtifactTests(unittest.TestCase):
 
     def test_reject_invalid_retention_and_path_inputs_before_creating_storage(self):
         for args in (("register-artifact", "--keep-days", "0"), ("register-artifact", "--keep-days", "91"),
-                     ("keep-artifact", "../other")):
+                     ("keep-artifact", "../other"), ("remove-artifact", "../other")):
             result = self.command(*args, status=2)
             self.assertEqual(result["issue"], "invalid_input")
             self.assertEqual(result["effect"], "none")
             self.assertFalse(result["read_only"])
         self.assertFalse(self.root.exists())
+
+    def test_remove_artifact_deletes_registered_directory_and_defers_when_busy(self):
+        item = self.command("register-artifact", "--keep-days", "7")
+        path = Path(item["path"])
+        nested = path / "screenshots"
+        nested.mkdir()
+        (nested / "page.png").write_bytes(b"png")
+        outside = Path(self.home) / "keep-outside"
+        outside.mkdir()
+        (outside / "file.txt").write_text("preserved")
+        (path / "link").symlink_to(outside)
+
+        with patch("lib.cleanup_paths.process_uses_path", return_value=True):
+            busy = self.command("remove-artifact", item["id"], status=1)
+        self.assertFalse(busy["ok"])
+        self.assertEqual(busy["issue"], "artifact_in_use")
+        self.assertEqual(busy["effect"], "none")
+        self.assertTrue(busy["deferred"])
+        self.assertTrue(path.exists())
+
+        with patch("lib.cleanup_paths.process_uses_path", return_value=False):
+            removed = self.command("remove-artifact", item["id"])
+        self.assertTrue(removed["ok"])
+        self.assertTrue(removed["removed"])
+        self.assertFalse(removed["deferred"])
+        self.assertFalse(path.exists())
+        self.assertEqual((outside / "file.txt").read_text(), "preserved")
+        self.assertEqual(self.command("list-artifacts")["items"], [])
+
+        # Unregistered or already-removed IDs are rejected without mutating anything.
+        missing = self.command("remove-artifact", item["id"], status=2)
+        self.assertEqual(missing["issue"], "invalid_input")
+        self.assertEqual(missing["effect"], "none")
+
+        # Kept (cancelled) directories cannot be removed by remove-artifact.
+        kept = self.command("register-artifact", "--keep-days", "7")
+        self.command("keep-artifact", kept["id"])
+        refused = self.command("remove-artifact", kept["id"], status=2)
+        self.assertEqual(refused["issue"], "invalid_input")
+        self.assertTrue(Path(kept["path"]).exists())
 
     def test_dry_run_then_only_expired_registered_contents_removed(self):
         path = Path(self.command("register-artifact", "--keep-days", "2")["path"])

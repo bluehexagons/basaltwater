@@ -266,7 +266,11 @@ The worker defers removal for recent files, nested mounts, other owners,
 special files, incomplete inventory or active use. Interior symbolic links
 are unlinked without following their targets. A protected process using any
 child of the pool can defer the whole pool. Dry runs report selections and
-deferrals without creating or removing directories.
+deferrals without creating or removing directories. Callers can also delete a
+finished registration immediately with
+`basaltw agent storage remove-artifact ID --json`, which applies the same
+ownership, registration-marker, mount, and active-use checks before isolated
+removal.
 
 ### Directory lifespans
 

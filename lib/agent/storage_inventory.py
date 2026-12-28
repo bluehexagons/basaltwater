@@ -559,6 +559,8 @@ def add_storage_parser(commands: argparse._SubParsersAction) -> None:
     actions.add_parser("list-artifacts", help="List disposable directories and earliest cleanup times")
     keep = actions.add_parser("keep-artifact", help="Cancel one registration without deleting files")
     keep.add_argument("id", metavar="ID", help="Artifact ID returned by register-artifact")
+    remove = actions.add_parser("remove-artifact", help="Remove one registered disposable directory immediately")
+    remove.add_argument("id", metavar="ID", help="Artifact ID returned by register-artifact")
     lifespan = actions.add_parser("lifespan", help="Set when an existing directory can be removed: after a date or a written condition")
     rules = lifespan.add_subparsers(dest="lifespan_command", required=True)
     put = rules.add_parser("set", help="Save or replace the lifespan of one directory in your home")
@@ -634,16 +636,35 @@ def run_storage_command(args: argparse.Namespace) -> int:
     try:
         if args.agent_storage_command == "lifespan":
             return _run_lifespan(args)
-        if args.agent_storage_command in ("register-artifact", "list-artifacts", "keep-artifact"):
-            from lib.agent.disposable_artifacts import keep_artifact, list_artifacts, register_artifact
+        if args.agent_storage_command in ("register-artifact", "list-artifacts", "keep-artifact", "remove-artifact"):
+            from lib.agent.disposable_artifacts import keep_artifact, list_artifacts, register_artifact, remove_artifact
 
             home = pwd.getpwuid(os.geteuid()).pw_dir
             if args.agent_storage_command == "register-artifact":
                 result = register_artifact(home, args.keep_days)
-            elif args.agent_storage_command == "keep-artifact":
+                return write_result(success(**result))
+            if args.agent_storage_command == "keep-artifact":
                 result = keep_artifact(home, args.id)
-            else:
-                result = list_artifacts(home)
+                return write_result(success(**result))
+            if args.agent_storage_command == "remove-artifact":
+                from lib.cleanup_paths import process_uses_path
+
+                unseen: list[bool] = []
+                result = remove_artifact(
+                    home, args.id,
+                    busy=lambda path: process_uses_path(
+                        path, include_open_files=True, on_incomplete=lambda: unseen.append(True),
+                    ),
+                )
+                result["process_coverage"] = "partial" if unseen else "complete"
+                if not result["removed"]:
+                    return write_result(failure(
+                        "artifact_in_use",
+                        "Disposable directory is currently busy or unsafe to remove; retry after processes exit.",
+                        read_only=False, stage="remove_artifact", effect="none", **result,
+                    ))
+                return write_result(success(**result))
+            result = list_artifacts(home)
             return write_result(success(**result))
         if args.agent_storage_command == "downloads":
             from lib.download_cache import download_caches
@@ -685,8 +706,11 @@ def run_storage_command(args: argparse.Namespace) -> int:
                                         issue="storage_inspection_incomplete", error="Inspect storage issues and candidate status"))
     except (OSError, ValueError) as exc:
         issue = exception_issue(exc)
-        applying = (bool(getattr(args, "apply", False)) or args.agent_storage_command in ("register-artifact", "keep-artifact")
-                    or getattr(args, "lifespan_command", None) in ("set", "met", "clear"))
+        applying = (
+            bool(getattr(args, "apply", False))
+            or args.agent_storage_command in ("register-artifact", "keep-artifact", "remove-artifact")
+            or getattr(args, "lifespan_command", None) in ("set", "met", "clear")
+        )
         details = {"stage": args.agent_storage_command.replace("-", "_"),
                    "effect": "none" if issue == "invalid_input" else "unknown"} if applying else {}
         return write_result(failure(issue, str(exc), read_only=not applying, **details))
