@@ -17,10 +17,12 @@ import time
 from collections import Counter
 from dataclasses import dataclass
 from logging import INFO, WARNING
+from pathlib import Path
 from typing import Literal
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../.."))
 
+from lib.agent.browser_test_runs import clean_browser_test_runs
 from lib.agent.disposable_artifacts import CACHE as ARTIFACT_CACHE, clean_artifacts
 from lib.agent.lifespans import clean_lifespans
 from lib.agent.storage import (
@@ -1330,6 +1332,13 @@ def run_user_cache_maintenance(context: UserContext, *, dry_run: bool, include_p
     log_event(logger, "Disposable artifact cleanup", dry_run=dry_run,
               selected=artifacts["selected"], deferred=artifacts["deferred"])
     failures.extend(artifacts["failures"])
+    browser_runs = clean_browser_test_runs(
+        Path(context.home), dry_run=dry_run,
+        busy=lambda path: defer_active_cache(path, (), observed_cache="browser-test-runs"),
+    )
+    log_event(logger, "Browser-test run retention", dry_run=dry_run,
+              selected=browser_runs["selected"], deferred=browser_runs["deferred"])
+    failures.extend(browser_runs["failures"])
     failures.extend(cleanup_lifespans(context, dry_run=dry_run))
     if include_podman:
         failures.extend(cleanup_podman_images(context, dry_run=dry_run))

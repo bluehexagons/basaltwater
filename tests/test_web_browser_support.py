@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 from contextlib import redirect_stderr, redirect_stdout
+import fcntl
 import http.client
 from io import StringIO
 import json
@@ -17,7 +18,9 @@ from http.server import ThreadingHTTPServer
 
 from common.service_tools.device_pairing_service import PairingRequestHandler, PairingState
 from common.service_tools.privilege_approval import ApprovalServer
+from lib.agent import browser_test_runs
 from lib.privilege_auth import password_record
+from lib.setup_directories import directory_fd
 from scripts import check_panel_vm, run_browser_tests
 from tests.browser import fixtures
 
@@ -123,29 +126,106 @@ class BrowserHarnessSafeguards(unittest.TestCase):
         process.assert_called_once()
         self.assertIn("fixture launch stopped by test", errors.getvalue())
 
-    def test_old_runs_are_removed_but_recent_newest_and_renamed_ones_stay(self) -> None:
-        evidence = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        outside = evidence / "outside"
-        outside.mkdir()
-        now, day = 2_000_000_000, 86400
+    def test_completion_marker_is_published_after_fixture_teardown(self) -> None:
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (root / "package.json").write_text('{"name":"playwright"}')
+        runtime = {"version": PLAYWRIGHT_VERSION, "module": str(root), "cli": "/tools/playwright"}
+        events = []
 
-        def saved(name: str, age: float) -> None:
-            (evidence / name).mkdir()
-            (evidence / name / "summary.json").touch()
-            os.utime(evidence / name, (now - age * day,) * 2)
+        def launch(command, **_kwargs):
+            (Path(command[-1]) / "fixture.json").touch()
+            return Mock(wait=Mock(side_effect=lambda *_: events.append("stopped")))
 
-        saved("release-check", 90)
-        for index in range(12):
-            saved(f"run-old-{index:02}", 20 + index)
-        (evidence / "run-link").symlink_to(outside)
-        self.assertEqual(run_browser_tests.prune_runs(evidence, now=now), 2)
-        self.assertEqual({path.name for path in evidence.iterdir()},
-                         {"outside", "release-check", "run-link", *(f"run-old-{index:02}" for index in range(10))})
+        def complete(output):
+            self.assertTrue((output / "summary.json").is_file())
+            events.append("completed")
+            browser_test_runs.mark_complete(output)
 
-        for index in range(12):
-            saved(f"run-new-{index:02}", 13)
-        self.assertEqual(run_browser_tests.prune_runs(evidence, now=now), 10)
-        self.assertEqual(sum(path.name.startswith("run-new-") for path in evidence.iterdir()), 12)
+        with (
+            patch.dict(os.environ, {"CI": "", "TMPDIR": str(root)}),
+            patch.object(Path, "home", return_value=root),
+            patch.object(run_browser_tests.os, "umask"),
+            patch.object(run_browser_tests, "RELEASE", str(root)),
+            patch.object(run_browser_tests, "_runtime", return_value=runtime),
+            patch.object(run_browser_tests, "_environment", return_value={}),
+            patch.object(run_browser_tests, "browser_node", return_value="/tools/node"),
+            patch.object(run_browser_tests.shutil, "which", return_value="/tools/existing"),
+            patch.object(run_browser_tests.subprocess, "Popen", side_effect=launch),
+            patch.object(run_browser_tests, "run", return_value=Mock(returncode=1)),
+            patch.object(run_browser_tests, "mark_complete", side_effect=complete),
+            redirect_stderr(StringIO()), redirect_stdout(StringIO()),
+        ):
+            self.assertEqual(run_browser_tests.main(["--context", "project"]), 1)
+        self.assertEqual(events, ["stopped", "completed"])
+
+
+class BrowserRunRetentionTests(unittest.TestCase):
+    now = 2_000_000_000
+
+    def setUp(self):
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.evidence = self.home / browser_test_runs.BROWSER_TEST_RUNS
+        self.evidence.mkdir(mode=0o700, parents=True)
+
+    def saved(self, name, age, *, complete=True):
+        path = self.evidence / name
+        path.mkdir(mode=0o700)
+        (path / "summary.json").touch()
+        if complete:
+            browser_test_runs.mark_complete(path)
+        for entry in [*path.iterdir(), path]:
+            os.utime(entry, (self.now - age * 86400,) * 2)
+        return path
+
+    def clean(self, *, dry_run=False, busy=lambda _path: False):
+        return browser_test_runs.clean_browser_test_runs(self.home, dry_run=dry_run, now=self.now, busy=busy)
+
+    def test_keeps_newest_ten_even_if_all_completed_runs_are_old(self):
+        runs = [self.saved(f"run-{index:08d}", 20 + index) for index in range(12)]
+        self.assertEqual(self.clean(dry_run=True)["selected"], 2)
+        self.assertTrue(all(path.is_dir() for path in runs))
+        self.assertEqual(self.clean(), {"selected": 2, "deferred": 0, "failures": []})
+        self.assertTrue(all(path.is_dir() for path in runs[:10]))
+        self.assertFalse(any(path.exists() for path in runs[10:]))
+
+    def test_preserves_recent_busy_incomplete_linked_and_renamed_runs(self):
+        recent = [self.saved(f"run-{index:08d}", 13) for index in range(12)]
+        expired = self.saved("run-expired0", 30)
+        active = self.saved("run-active00", 31)
+        modified = self.saved("run-modified", 32)
+        (modified / "new-trace").touch()
+        os.utime(modified / "new-trace", (self.now, self.now))
+        legacy = self.saved("run-legacy00", 90, complete=False)
+        renamed = self.saved("run-original", 91)
+        kept = renamed.with_name("run-renamed0")
+        renamed.rename(kept)
+        linked = self.evidence / "run-symlink0"
+        linked.symlink_to(active, target_is_directory=True)
+
+        report = self.clean(busy=lambda path: path == str(active))
+        self.assertEqual(report, {"selected": 1, "deferred": 2, "failures": []})
+        self.assertFalse(expired.exists())
+        self.assertTrue(all(path.is_dir() for path in [*recent, active, modified, legacy, kept, linked]))
+
+    def test_cleaners_serialize_and_recheck_entry_identity(self):
+        for index in range(10):
+            self.saved(f"run-{index:08d}", 13)
+        candidate = self.saved("run-expired0", 30)
+        with directory_fd(str(self.evidence)) as fd:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.assertEqual(self.clean(), {"selected": 0, "deferred": 1, "failures": []})
+        self.assertTrue(candidate.is_dir())
+
+        def replace(path):
+            candidate.rename(candidate.with_name("retained-original"))
+            Path(path).mkdir(mode=0o700)
+            return False
+
+        report = self.clean(busy=replace)
+        self.assertEqual(report["selected"], 0)
+        self.assertEqual(len(report["failures"]), 1)
+        self.assertTrue(candidate.is_dir())
+        self.assertTrue(candidate.with_name("retained-original").joinpath("summary.json").is_file())
 
 
 class BrowserQualificationReports(unittest.TestCase):

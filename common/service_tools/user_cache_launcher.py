@@ -162,6 +162,7 @@ def _active_caches(uid: int, home: str, *, worker_pid: int | None = None) -> lis
     """Return only fixed cache labels with known open files or process paths."""
     roots = {name: os.path.join(home, ".cache", name) for name in _CACHE_NAMES}
     roots["nvm-downloads"] = os.path.join(home, ".nvm", ".cache", "bin")
+    roots["browser-test-runs"] = os.path.join(home, ".local", "state", "basaltwater", "browser-tests")
 
     def read(descriptor: int, deadline: float) -> set[str]:
         active: set[str] = set()

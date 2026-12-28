@@ -10,7 +10,6 @@ import json
 import os
 from pathlib import Path
 import shutil
-import stat
 import subprocess
 import sys
 import tempfile
@@ -21,6 +20,7 @@ sys.path.insert(0, str(ROOT))
 
 from common.browser_automation_steps import STABLE_PLAYWRIGHT_VERSION, verify_playwright_release
 from lib.agent.browser import _environment, _runtime, browser_node
+from lib.agent.browser_test_runs import BROWSER_TEST_RUNS, RUN_RETENTION_DAYS, clean_browser_test_runs, mark_complete
 from lib.atomic_io import read_json_file, write_json_atomic
 from lib.guacamole_config import RELEASE
 from lib.maintenance_defaults import DEFAULT_SETUP_TMPDIR
@@ -30,29 +30,6 @@ from lib.validation import validate_filesystem_path
 
 # all.js extracted from the checksum-verified 1.6.0-bw2 release archive.
 GUACAMOLE_JS_SHA256 = "3a6126a9487ea2e37a1684613b54335c2d32e35d2e33286e719700154701f562"
-
-RUN_RETENTION_DAYS = 14
-RUNS_ALWAYS_KEPT = 10
-
-
-def prune_runs(evidence: Path, *, now: float | None = None) -> int:
-    """Delete old run directories, sparing the newest ones and any that were renamed."""
-    cutoff = (time.time() if now is None else now) - RUN_RETENTION_DAYS * 86400
-    runs = []
-    for path in evidence.glob("run-*"):
-        try:
-            info = path.lstat()
-        except FileNotFoundError:
-            continue
-        if stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid():
-            runs.append((info.st_mtime, path))
-    removed = 0
-    for modified, path in sorted(runs, reverse=True)[RUNS_ALWAYS_KEPT:]:
-        if modified < cutoff:
-            shutil.rmtree(path, ignore_errors=True)
-            removed += not path.exists()
-    return removed
-
 
 def summarize_results(output: Path, *, engines: list[str], playwright_version: str, context: str,
                       returncode: int, guacamole_available: bool, selection: str | None = None) -> dict:
@@ -175,16 +152,19 @@ def main(argv: list[str] | None = None) -> int:
         elif hashlib.sha256(asset.read_bytes()).hexdigest() != GUACAMOLE_JS_SHA256:
             raise ValueError("Guacamole all.js does not match the reviewed pinned client")
         os.umask(0o077)
-        evidence = Path.home() / ".local/state/basaltwater/browser-tests"
+        home = Path.home()
+        evidence = home / BROWSER_TEST_RUNS
         validate_filesystem_path(str(evidence), must_exist=False)
         for component in (evidence, *list(evidence.parents)[:-1]):
             if component.is_symlink():
                 raise ValueError("Browser evidence directory must not traverse symlinks")
         evidence.mkdir(mode=0o700, parents=True, exist_ok=True)
         evidence.chmod(0o700)
-        removed = prune_runs(evidence)
-        if removed:
-            print(f"Removed {removed} browser test runs older than {RUN_RETENTION_DAYS} days", file=sys.stderr)
+        retention = clean_browser_test_runs(home, dry_run=False)
+        if retention["selected"]:
+            print(f"Removed {retention['selected']} browser test runs older than {RUN_RETENTION_DAYS} days", file=sys.stderr)
+        for failure in retention["failures"]:
+            print(f"Browser-test retention: {failure}", file=sys.stderr)
         output = Path(tempfile.mkdtemp(prefix="run-", dir=evidence))
         stage = "start_fixtures"
         print(f"Private evidence: {output}", file=sys.stderr if args.json else sys.stdout, flush=True)
@@ -240,6 +220,7 @@ def main(argv: list[str] | None = None) -> int:
                     except subprocess.TimeoutExpired:
                         server.kill()
                         server.wait()
+        mark_complete(output)
         if args.json:
             ok = summary["exit_code"] == 0
             fields = {**summary, "child_exit_code": result.returncode, "artifacts": artifacts}
