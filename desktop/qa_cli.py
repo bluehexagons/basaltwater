@@ -109,7 +109,12 @@ def add_qa_parser(commands: argparse._SubParsersAction, evidence: argparse._SubP
             "Use --artifact PATH for each checkpoint or input receipt. Use --worker-failure only to record a reported interruption."
             if name == "context" else None))
         operation.add_argument("artifact", help="Private run.json returned by start; continue the same attempt")
-        if name != "show":
+        if name == "show":
+            operation.add_argument("--check-recovery", action="store_true",
+                                   help="Recheck private files pinned at the latest interruption in a trusted ledger")
+            operation.add_argument("--pending-input-id",
+                                   help="Compare this intended input ID with the verified last receipt (requires --check-recovery)")
+        else:
             operation.add_argument("--phase")
             operation.add_argument("--note", help="Policy changes require the authorization/instruction source" if name == "policy" else None)
             operation.add_argument("--context")
@@ -290,7 +295,8 @@ def run_qa_command(args: argparse.Namespace, *, backend=None) -> dict:
                                         selection_sha256=args.selection_sha256,
                                         review_seconds=args.review_seconds, hard_seconds=args.hard_seconds)
         fields = ("phase", "note", "context", "review_seconds", "hard_seconds", "clear_hard_limit",
-                  "artifacts", "game_clock", "expect_events", "worker_failure", "worker_checkpoint", "last_action")
+                  "artifacts", "game_clock", "expect_events", "worker_failure", "worker_checkpoint", "last_action",
+                  "check_recovery", "pending_input_id")
         return run_checkpoint.update(args.artifact, args.run_command,
                                      **{key: getattr(args, key) for key in fields if hasattr(args, key)})
     if args.desktop_command == "evidence" and args.evidence_command == "timing":

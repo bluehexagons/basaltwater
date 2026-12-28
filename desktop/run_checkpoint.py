@@ -75,6 +75,48 @@ def _recovery_record(filename: str, *, action: bool = False) -> dict:
     return reference
 
 
+def _check_recovery(recovery: dict | None, pending_input_id: str | None) -> dict:
+    """Check only the last failure's pinned private records. Never infer current authority."""
+    from desktop.decision_audit import _input
+    from desktop.record_bundles import _read
+
+    failure = recovery["worker_failure"] if recovery else {}
+    result = {"recorded": recovery is not None, "reported_worker_state": failure.get("worker_state", "unknown"),
+              "reported_delivery": failure.get("input_delivery", "unknown"),
+              "last_receipt_delivery": "unknown", "pending_input_match": "unverified",
+              "application_effect": "unknown", "current_control": "unverified",
+              "fresh_observation_required": True, "input_authority": False}
+    for key in ("checkpoint", "last_action"):
+        pin = failure.get(key)
+        if pin is None:
+            result[key] = "not_pinned"
+            continue
+        try:
+            path = Path(pin["path"])
+            if any((parent / ".git").exists() for parent in path.parents):
+                raise ValueError("Recovery records must remain outside Git")
+            raw = _read(path, MAX_BYTES, private=True)
+            if hashlib.sha256(raw).hexdigest() != pin["sha256"]:
+                result[key] = "mismatched"
+                continue
+            data = parse_json(raw)
+            if not isinstance(data, dict):
+                raise ValueError("Expected a private JSON object")
+            if key == "last_action":
+                action = _input(data)
+                if action.get("input_delivery") != pin["input_delivery"]:
+                    result[key] = "mismatched"
+                    continue
+                result["last_receipt_delivery"] = pin["input_delivery"]
+                identity = action.get("input_id")
+                if pending_input_id is not None and isinstance(identity, str) and identity.strip():
+                    result["pending_input_match"] = "matched" if identity == pending_input_id else "different"
+            result[key] = "verified"
+        except (OSError, ValueError, RuntimeError):
+            result[key] = "unavailable"
+    return result
+
+
 def _read_brief(filename: str, expected: str | None) -> bytes:
     from desktop.record_bundles import _read
 
@@ -344,8 +386,15 @@ def update(artifact: str, event: str = "show", *, phase: str | None = None, note
            context: str | None = None, review_seconds: int | None = None, hard_seconds: int | None = None,
            artifacts: list[str] | None = None, game_clock: str | None = None, clear_hard_limit: bool = False,
            expect_events: int | None = None, worker_failure: list[str] | None = None,
-           worker_checkpoint: str | None = None, last_action: str | None = None) -> dict:
+           worker_checkpoint: str | None = None, last_action: str | None = None,
+           check_recovery: bool = False, pending_input_id: str | None = None) -> dict:
     path = _path(artifact)
+    if (check_recovery and event != "show") or (pending_input_id is not None and not check_recovery):
+        raise ValueError("Use --pending-input-id only with run show --check-recovery")
+    if pending_input_id is not None:
+        _label(pending_input_id, "Pending input identity")
+        if not pending_input_id.strip():
+            raise ValueError("Expected a nonempty pending input identity")
     if event not in ("show", *EVENTS):
         raise ValueError("Unknown run event")
     for value, label, maximum in ((phase, "Phase", 128), (note, "Note", 1024),
@@ -393,7 +442,14 @@ def update(artifact: str, event: str = "show", *, phase: str | None = None, note
         observed = stamp()
         previous = _summary(data, observed, path)
         if event == "show":
-            return {"artifact": str(path), **previous, "latest": data["events"][-1]}
+            shown = {"artifact": str(path), **previous, "latest": data["events"][-1]}
+            if check_recovery:
+                checked = _check_recovery(previous["last_recovery"], pending_input_id)
+                shown["recovery_check"] = checked
+                if any(checked[key] in ("mismatched", "unavailable") for key in ("checkpoint", "last_action")):
+                    shown.update(issue="invalid_input", stage="verify_recovery", effect="none",
+                                 error="A pinned recovery record is unavailable or changed. Preserve the original run.")
+            return shown
         if previous["timing"] != "comparable-boot":
             raise ValueError("No comparable boot clock; cannot continue or reset this run")
         if previous["finished"] or len(data["events"]) >= EVENT_LIMIT:

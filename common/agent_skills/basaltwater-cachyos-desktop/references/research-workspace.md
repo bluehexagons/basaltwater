@@ -139,6 +139,58 @@ process identity and current controller separately.
 For delays between successive actions, [time linked inputs](action-timing.md)
 from their saved native receipts or a local controller's records.
 
+## Recover an interrupted attempt
+
+Keep one controller. Hold input while reconciling worker state, ownership,
+the latest intent and its effect. A provider error alone cannot establish
+that a worker stopped. Compare the orchestration result, current lease if
+used, application or job identity, recording and private ledger. Preserve
+the attempt, original clock and limits. If needed, [locate the ledger by
+ID](research-map.md#start-or-find-a-specific-attempt).
+
+Use `desktop evidence run show RUN.json --json` to inspect the current
+event count, latest checkpoint and context. For an ordinary context change
+use `run context RUN.json --context ID --expect-events COUNT` and link any
+saved records with repeated `--artifact PATH`. On a lost reply or conflict,
+reread the ledger before attempting another update.
+
+For a reported interruption, keep the worker's checkpoint and last durable
+input receipt as immutable private JSON files outside Git. Record the
+newest unresolved intent separately. Substitute the actual event count,
+state and filenames below. Omit references you do not have.
+
+```fish
+basaltw desktop evidence run context /absolute/private/review/run.json \
+  --context recovery --expect-events 3 --worker-failure interrupted unknown unknown \
+  --worker-checkpoint /absolute/private/checkpoint.json \
+  --last-action /absolute/private/action.json --artifact /absolute/private/intent.json --json
+basaltw desktop evidence run show /absolute/private/review/run.json \
+  --check-recovery --pending-input-id INPUT_ID --json
+```
+
+The three failure values are category, worker state (`stopped`, `running`,
+`unknown`) and delivery (`not-sent`, `completed`, `partial`, `unknown`).
+Use `stopped` only with independent confirmation. A returned earlier click
+can coexist with an unknown later dispatch. Keep delivery unknown for an
+action whose reply is missing.
+
+Use `--check-recovery` only on a trusted ledger. It rereads the two
+pinned files from the latest reported interruption and verifies their
+SHA-256. Ordinary artifact links are outside this check. Missing or
+changed pins give exit 2 with the original clock and history still
+readable. `not_pinned` means the record was never attached. Omit
+`--pending-input-id` when the intended ID is unknown. Otherwise compare
+the exact intended input ID to the last verified receipt. Inspect
+`recovery_check.pending_input_match` even on success. A different ID leaves
+the later action unresolved. A match identifies the receipt only. Inspect
+its delivery, the reported failure and application effect separately.
+
+Before acting, confirm the previous controller has released the desktop,
+check [current control](native-control.md) and inspect a fresh observation.
+Honor disabled control and human override. Resolve any pending effect before
+retrying. Keep elapsed time across interruptions. Resume cleanup at the
+first unverified step if the task already ended.
+
 ## Close the review
 
 Use the actual run artifact returned by start. After inspecting the image,

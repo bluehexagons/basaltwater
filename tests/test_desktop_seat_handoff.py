@@ -24,7 +24,7 @@ class SeatHandoffTest(unittest.TestCase):
         backend = "desktop.native_session" if native else "desktop.client.runtime"
         with redirect_stdout(stdout := StringIO()), patch(f"{backend}.request") as request:
             prefix = ["desktop", "--native"] if native else ["desktop"]
-            status = run_desktop_command(parser.parse_args([*prefix, "evidence", "run", *args]))
+            status = run_desktop_command(parser.parse_args([*prefix, "evidence", "run", *map(str, args)]))
         request.assert_not_called()
         self.assertEqual(status, expected_status, stdout.getvalue())
         return json.loads(stdout.getvalue())
@@ -107,3 +107,42 @@ class SeatHandoffTest(unittest.TestCase):
                 run_checkpoint.update(ledger, "context", context="recovery", last_action=str(receipt),
                                       worker_failure=["opaque", "stopped", "completed"])
             self.assertEqual(run_checkpoint.update(ledger)["events"], 1)
+
+    def test_recheck_last_failure_preserves_unresolved_intent_and_clock(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            ledger = Path(run_checkpoint.start("run-a", "attempt-a", "review", output=str(root / "run"),
+                                               hard_seconds=300)["artifact"])
+            no_pin = self.run_cli("show", ledger, "--check-recovery")["recovery_check"]
+            self.assertFalse(no_pin["recorded"])
+            self.assertEqual(no_pin["checkpoint"], "not_pinned")
+            self.run_cli("show", ledger, "--pending-input-id", "later", expected_status=2)
+            action, checkpoint = root / "action.json", root / "checkpoint.json"
+            write_json_atomic(str(action), {"result": {"input_id": "earlier", "input_delivery": "completed"}})
+            write_json_atomic(str(checkpoint), {"phase": "review", "next": "Inspect"})
+            self.run_cli("context", ledger, "--context", "recovery", "--expect-events", "1",
+                         "--worker-failure", "interrupted", "unknown", "unknown",
+                         "--last-action", action, "--worker-checkpoint", checkpoint)
+            self.run_cli("checkpoint", ledger, "--note", "Later checkpoint")
+            before = ledger.read_bytes()
+            self.assertNotIn("recovery_check", self.run_cli("show", ledger))
+            for intended, match in (("earlier", "matched"), ("later", "different")):
+                checked = self.run_cli("show", ledger, "--check-recovery", "--pending-input-id", intended,
+                                       native=True)["recovery_check"]
+                self.assertEqual(checked["checkpoint"], "verified")
+                self.assertEqual(checked["last_action"], "verified")
+                self.assertEqual(checked["pending_input_match"], match)
+                self.assertEqual(checked["last_receipt_delivery"], "completed")
+                self.assertEqual(checked["reported_delivery"], "unknown")
+                self.assertEqual(checked["application_effect"], "unknown")
+                self.assertFalse(checked["input_authority"])
+            checkpoint.unlink()
+            action.write_text('{"input_delivery":"completed","input_id":"later"}')
+            changed = self.run_cli("show", ledger, "--check-recovery", "--pending-input-id", "later", expected_status=2)
+            self.assertEqual(changed["events"], 3)
+            self.assertEqual(changed["hard_limit_seconds"], 300)
+            self.assertEqual(changed["recovery_check"]["checkpoint"], "unavailable")
+            self.assertEqual(changed["recovery_check"]["last_action"], "mismatched")
+            self.assertEqual(changed["recovery_check"]["pending_input_match"], "unverified")
+            self.assertEqual(changed["recovery_check"]["last_receipt_delivery"], "unknown")
+            self.assertEqual(ledger.read_bytes(), before)
