@@ -112,6 +112,18 @@ def add_qa_parser(commands: argparse._SubParsersAction, evidence: argparse._SubP
             limits.add_argument("--clear-hard-limit", action="store_true",
                                 help="Explicitly remove the hard limit with a source note; grants no permission. Omission keeps the current limit")
     start.add_argument("--json", action="store_true")
+    window = evidence.add_parser("window", help="Check input and timing between two saved native captures offline")
+    window.add_argument("recording", metavar="RECORDING.json", help="Original finished native recording")
+    window.add_argument("before", metavar="BEFORE.json", help="First capture receipt")
+    window.add_argument("after", metavar="AFTER.json", help="Last capture receipt")
+    origin = window.add_mutually_exclusive_group()
+    origin.add_argument("--from-input", metavar="INPUT.json", help="Time frames from the preceding completed input")
+    origin.add_argument("--from-input-event", type=int, metavar="EVENT",
+                        help="Use a zero-based journal event if the input reply is unavailable. Process outcome stays unknown")
+    window.add_argument("--expect-no-input", action="store_true", help="Exit 1 for intervening helper input")
+    window.add_argument("--retained", nargs=2, action="append", metavar=("EVENT", "PNG"),
+                        help="Check a private copy only if the original is missing. Repeat for zero-based events")
+    window.add_argument("--json", action="store_true", help="Emit one JSON result object (the default)")
     closeout = evidence.add_parser("closeout", help="Save a new read-only inventory/verification receipt; never stop apps or delete media")
     closeout.add_argument("artifact", help="Recording JSON artifact returned by evidence start/finish; not a directory or closeout receipt")
     closeout.add_argument("--retention", nargs=2, action="append", default=[], metavar=("RECEIPT", "SHA256"),
@@ -241,6 +253,10 @@ def run_qa_command(args: argparse.Namespace, *, backend=None) -> dict:
                   "artifacts", "game_clock", "expect_events", "worker_failure", "worker_checkpoint", "last_action")
         return run_checkpoint.update(args.artifact, args.run_command,
                                      **{key: getattr(args, key) for key in fields if hasattr(args, key)})
+    if args.desktop_command == "evidence" and args.evidence_command == "window":
+        from desktop.recording_window import window
+        return window(args.recording, args.before, args.after, from_input=args.from_input,
+                      from_input_event=args.from_input_event, expect_no_input=args.expect_no_input, retained=args.retained)
     if args.desktop_command == "evidence" and args.evidence_command == "closeout":
         from desktop.evidence import closeout
         return closeout(args.artifact, extras=args.extra, derivatives=args.derived, output=args.output,

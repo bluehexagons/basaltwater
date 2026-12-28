@@ -102,6 +102,13 @@ index. Hard-linked retained copies are immutable: crops and annotations must
 be new files. Age alone is not disposal authority, and referenced media stays
 retained while an unresolved finding needs it.
 
+### Check input between captures
+
+Use [the offline recording window check](../../common/agent_skills/basaltwater-cachyos-desktop/references/research-workspace.md#check-input-between-two-screenshots)
+to separate a passive observation interval from a window containing helper
+input. It covers receipt timing, missing input replies and explicitly selected
+retained images. It leaves the journal untouched.
+
 ## Close out and report limits
 
 Inspect the result screen or other declared terminal state independently of

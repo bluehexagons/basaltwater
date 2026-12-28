@@ -87,6 +87,51 @@ image check gives exit 2 with the other rows preserved. Use the returned
 record digests to bind local ID, caption and link checks to the same bytes.
 Verify the scene, claim, privacy and sharing permission separately.
 
+## Check input between two screenshots
+
+To investigate an apparent automatic change, keep the successful capture
+receipts and original PNGs from one native recording. Finish and finalize
+the segment. Verify the whole recording separately. Then check the interval
+from the first frame receipt to the last in the original journal.
+
+```fish
+basaltw desktop evidence window /absolute/private/RECORDING.json \
+  /absolute/private/before/capture.json /absolute/private/after/capture.json \
+  --expect-no-input --json
+```
+
+- Exit 0 with `no_recorded_input: true` means the helper recorded no input
+  between the selected frames. Physical input and the cause of the change
+  remain open questions.
+- Exit 1 with `issue: intervening_input` preserves the measured interval
+  and lists the input kinds and times. Omit `--expect-no-input` to measure
+  either case with exit 0.
+- Exit 2 means the evidence cannot establish the interval. Resolve missing
+  or inconsistent records before drawing conclusions.
+
+Use a finished version 1 Linux boot recording of up to 8 MiB and 500
+serial screenshot and input events. Each receipt may be up to 1 MiB.
+Use canonical paths without symlinks. Relative arguments start in the
+current directory. The check requires the private original recording at
+its recorded path, ordered completed events throughout the segment, a
+stable control revision and matching saved image hashes within the window.
+`receipt_sha256` identifies the exact JSON inputs without including paths.
+
+If an original PNG is missing, add `--retained 12 /absolute/private/copy.png`
+for zero-based screenshot event 12. Repeat for other selected events.
+Originals take precedence. A changed or unsafe file fails the check.
+`retained_events` lists copies actually used. This does not repair the
+recording or change whole-recording verification.
+
+To time every frame from the last completed input before the window, add
+`--from-input /absolute/private/input.json`. A process wait that timed out
+after delivery is marked separately. If the reply is lost, use
+`--from-input-event 11` with that input's journal index instead. The event
+must be in this segment and match the first frame's input history. A
+journal alone leaves the process wait outcome unknown. Neither option
+changes the window or authorizes replay. Check the application effect,
+process identity and current controller separately.
+
 ## Close the review
 
 Use the actual run artifact returned by start. After inspecting the image,
