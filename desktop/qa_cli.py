@@ -70,6 +70,14 @@ def add_qa_parser(commands: argparse._SubParsersAction, evidence: argparse._SubP
     view.add_argument("--preview-width", type=int, help="Render a view of the same saved capture at this maximum width (1–2048)")
     for operation in (create, validate, audit, view):
         operation.add_argument("--json", action="store_true")
+    report = evidence.add_parser("report", help="Prepare a private local draft from reviewed findings and verified crops")
+    report.add_argument("source", metavar="SELECTION.json")
+    report.add_argument("--reviewed-sha256", required=True, help="SHA-256 of the reviewed selection bytes")
+    report.add_argument("--since-forwarded", nargs=2, metavar=("MANIFEST", "SHA256"),
+                        help="Compare with a caller-identified prior report manifest or forwarded index")
+    report.add_argument("--forwarded-document", help="Exact previous document for a legacy forwarded index")
+    report.add_argument("--output", help=_OPTIONAL_BUNDLE_OUTPUT_HELP)
+    report.add_argument("--json", action="store_true")
     workspace = evidence.add_parser("workspace", help="Inspect selected research files and an optional local binding")
     workspace.add_argument("source", metavar="RESEARCH.json")
     workspace.add_argument("--subject", required=True, help="Choose one game, application or task ID")
@@ -265,6 +273,10 @@ def run_qa_command(args: argparse.Namespace, *, backend=None) -> dict:
         except (OSError, ValueError, RuntimeError) as exc:
             return getattr(exc, "receipt", {"error": str(exc), "validation": "invalid",
                                             "partial": False, "input_authority": False})
+    if args.desktop_command == "evidence" and args.evidence_command == "report":
+        from desktop import research_report
+        return research_report.prepare(args.source, args.reviewed_sha256, output=args.output,
+                                       since_forwarded=args.since_forwarded, forwarded_document=args.forwarded_document)
     if args.desktop_command == "evidence" and args.evidence_command == "workspace":
         from desktop import research_workspace
         return research_workspace.inspect(args.source, args.subject, store=args.store, bind_store=args.bind_store,

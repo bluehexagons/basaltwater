@@ -495,7 +495,7 @@ def run_desktop_command(args: argparse.Namespace) -> int:
             from desktop.preflight import instruction_page
             result = instruction_page(args.path, start=args.start, characters=args.characters, sha256=args.sha256)
         elif command == "evidence" and args.evidence_command in (
-                "workspace", "run", "process", "closeout", "window", "timing", "records", "corpus",
+                "workspace", "report", "run", "process", "closeout", "window", "timing", "records", "corpus",
                 "perception", "conditional"):
             from desktop.qa_cli import run_qa_command
             result = run_qa_command(args, backend=backend)

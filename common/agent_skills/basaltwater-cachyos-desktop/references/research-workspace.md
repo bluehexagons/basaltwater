@@ -154,3 +154,7 @@ basaltw desktop evidence run show /absolute/private/review/run.json --json
 Check `finished` and the saved brief status. Checkpoints link files by path.
 Recheck retained evidence before citing it. A finished ledger alone cannot
 establish an outcome, recorder finalization or application exit.
+
+For a handoff, [prepare a private report](research-report.md) from reviewed
+claims and literal crops. Check differences against the actual previous
+handoff before deciding what merits another report.

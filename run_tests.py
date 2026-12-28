@@ -160,6 +160,7 @@ TEST_SUITE_PATTERNS: dict[str, tuple[str, ...]] = {
         "tests/test_desktop_recording_window.py",
         "tests/test_desktop_action_timing.py",
         "tests/test_desktop_research_workspace.py",
+        "tests/test_desktop_research_report.py",
         "tests/test_desktop_seat_handoff.py",
         "tests/test_local_playtest_view.py",
         "tests/test_desktop_learning_records.py",

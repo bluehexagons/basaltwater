@@ -114,6 +114,13 @@ retained images. It leaves the journal untouched.
 from native receipts or a local controller's step directory. Recheck retained
 images and reproduce missing working JPEGs without modifying the archive.
 
+## Prepare a local report
+
+Use the [review and comparison procedure](../../common/agent_skills/basaltwater-cachyos-desktop/references/research-report.md)
+to prepare a self-contained draft with verified figures and compare its
+findings to the last forwarded selection or an indexed older document.
+Keep delivery and response records with the project.
+
 ## Close out and report limits
 
 Inspect the result screen or other declared terminal state independently of
