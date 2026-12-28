@@ -58,9 +58,7 @@ T3_ROTATED_LOG_MAX_BYTES = BYTES_PER_GB // 4
 T3_ROTATED_LOG_MAX_AGE_DAYS = 14
 
 # Remove basaltwater-owned temp artifacts after a week. These are normally
-# cleaned up by finally blocks, but interrupted setup/deploy/provision runs can
-# leave them behind.
-#
+# cleaned up on exit, but interrupted operations can leave them behind.
 STALE_BASALTWATER_TMP_MAX_AGE_DAYS = 7
 BASALTWATER_TMP_PATTERNS = (
     r"basaltwater_setup_build_[A-Za-z0-9_-]+",
@@ -72,6 +70,7 @@ BASALTWATER_TMP_PATTERNS = (
     r"basaltwater-(?:apt-security|cache-config)-[a-z0-9_]{8}",
     r"basaltwater-(?:go|godot|gogs|butler)-release-[a-z0-9_]{8}",
     r"basaltwater-(?:browser-fixtures|browser-npm|node-selection|project-node)-[a-z0-9_]{8}",
+    r"basaltwater-panel-dev-[a-z0-9_]{8}",
     r"basaltwater-(?:browser|headscale|status)-profile-[A-Za-z0-9]{6}",
     r"antistatic-(?:server|db)-linux-(?:amd64|arm64)\.v[A-Za-z0-9._-]+",
 )

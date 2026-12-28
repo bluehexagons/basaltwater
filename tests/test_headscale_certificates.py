@@ -181,8 +181,11 @@ class MachineTests(CertificateCase):
         with self.response(chain) as opened:
             self.assertIn("current", machine.collect(now=self.now))
         opened.assert_called_once_with(f"{URL}/basaltwater/certificates/{NAME}.pem", timeout=30)
+        certificate = machine.read_certificate(machine.ROOT / NAME / "fullchain.pem")
+        self.assertIsNotNone(certificate)
+        # OpenSSL signs at whole-second precision after the test clock is captured.
         with self.response(OSError("offline")):
-            self.assertIn("lasts 88 days", machine.collect(now=self.now + DAY))
+            self.assertIn("lasts 88 days", machine.collect(now=certificate.ends - 88.5 * DAY))
         with self.response(OSError("offline")), self.assertRaisesRegex(RuntimeError, "offline"):
             machine.collect(now=self.now + 61 * DAY)
         self.days = 180

@@ -491,6 +491,25 @@ class TestCleanupHelpers(unittest.TestCase):
             self.assertTrue(os.path.exists(fresh_file))
             self.assertTrue(os.path.exists(unrelated_file))
 
+    def test_cleanup_abandoned_panel_dev_directories(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            old = tempfile.mkdtemp(prefix="basaltwater-panel-dev-", dir=tmp_dir)
+            active = tempfile.mkdtemp(prefix="basaltwater-panel-dev-", dir=tmp_dir)
+            fresh = tempfile.mkdtemp(prefix="basaltwater-panel-dev-", dir=tmp_dir)
+            unrelated = os.path.join(tmp_dir, "basaltwater-panel-dev-workspace")
+            os.mkdir(unrelated)
+            old_time = time.time() - 8 * 86400
+            for path in (old, active, unrelated):
+                os.utime(path, (old_time, old_time))
+
+            with patch("lib.temporary_storage.process_uses_path", side_effect=lambda path, **_: path == active):
+                failures = cleanup_maintenance.cleanup_stale_basaltwater_tmp_artifacts(tmp_dir=tmp_dir)
+
+            self.assertEqual(failures, [])
+            self.assertFalse(os.path.exists(old))
+            for path in (active, fresh, unrelated):
+                self.assertTrue(os.path.isdir(path), path)
+
     @patch("lib.temporary_storage.process_uses_path", return_value=False)
     def test_cleanup_stale_basaltwater_tmp_artifacts_reports_remove_failure(self, _active):
         with tempfile.TemporaryDirectory() as tmp_dir:

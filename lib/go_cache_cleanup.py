@@ -154,8 +154,16 @@ def go_build_activity(*, proc_root: str = "/proc") -> dict:
                     if entry.stat(follow_symlinks=False).st_uid != uid:
                         continue
                     name = _read(os.path.join(entry.path, "comm"), 64).decode("utf-8").strip()
-                    if not _GO_NAMES.fullmatch(name):
+                except FileNotFoundError:
+                    # Short-lived processes can exit before they can be classified.
+                    try:
+                        os.stat(entry.path, follow_symlinks=False)
+                    except FileNotFoundError:
                         continue
+                    raise _Unknown("remaining_process_could_not_be_identified")
+                if not _GO_NAMES.fullmatch(name):
+                    continue
+                try:
                     if _process(entry.path)[2] in ("Z", "X"):
                         continue
                     if name == "go" and _waiting_run(entry.path, uid, deadline, proc_root):

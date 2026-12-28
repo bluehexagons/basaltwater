@@ -150,6 +150,25 @@ class TestGoActivity(unittest.TestCase):
         with patch.object(go, "_read", side_effect=read):
             self.assertEqual(self.activity()["state"], "eligible")
 
+    def test_process_exit_before_classification_does_not_block_cleanup(self):
+        process = self.process(30, "transient", "/unused", ["transient"])
+        read_file = go._read
+
+        def read(path, *args):
+            if path == str(process / "comm"):
+                process.rename(self.root / "exited")
+            return read_file(path, *args)
+
+        with patch.object(go, "_read", side_effect=read):
+            self.assertEqual(self.activity()["state"], "eligible")
+
+    def test_missing_metadata_for_remaining_or_known_go_process_defers(self):
+        process = self.process(30, "go", self.tool, [str(self.tool), "build"])
+        (process / "stat").unlink()
+        self.assertEqual(self.activity()["state"], "deferred_unknown")
+        (process / "comm").unlink()
+        self.assertEqual(self.activity()["state"], "deferred_unknown")
+
     def test_metadata_failures_and_truncation_defer(self):
         for content in (b"", b"go\0run\0." , b"x" * 65537):
             (self.proc / "10/cmdline").write_bytes(content)

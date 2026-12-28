@@ -141,10 +141,10 @@ reclamation. This applies the installed system administrator's age and exclusion
 rules; it does not shorten retention or use `--remove`, `--purge` or `--boot`.
 Absent directories are skipped. Paths without an age-based cleanup rule may
 reclaim nothing. If either temporary filesystem still needs headroom, pressure
-cleanup also checks for recognized Basaltwater setup and installer artifacts
-older than seven days, including abandoned isolated APT security-update
-workspaces and temporary npm cleanup configurations. It also checks private
-setup upload directories named `/opt/.basaltwater-stage.XXXXXX` when that
+cleanup also checks for recognized Basaltwater temporary artifacts older than
+seven days, including abandoned panel development fixtures, isolated APT
+security-update workspaces and temporary npm cleanup configurations. It also
+checks private setup upload directories named `/opt/.basaltwater-stage.XXXXXX` when that
 filesystem is under pressure. Live runtimes, rollback copies, active paths,
 symbolic links and trees containing mounts stay protected. Preview lists native
 operations and reports eligible and deferred Basaltwater artifacts.
