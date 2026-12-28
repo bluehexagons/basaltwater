@@ -132,6 +132,9 @@ journal alone leaves the process wait outcome unknown. Neither option
 changes the window or authorizes replay. Check the application effect,
 process identity and current controller separately.
 
+For delays between successive actions, [time linked inputs](action-timing.md)
+from their saved native receipts or a local controller's records.
+
 ## Close the review
 
 Use the actual run artifact returned by start. After inspecting the image,

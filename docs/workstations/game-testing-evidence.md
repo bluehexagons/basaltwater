@@ -108,6 +108,9 @@ Use [the offline recording window check](../../common/agent_skills/basaltwater-c
 to separate a passive observation interval from a window containing helper
 input. It covers receipt timing, missing input replies and explicitly selected
 retained images. It leaves the journal untouched.
+[Time linked actions](../../common/agent_skills/basaltwater-cachyos-desktop/references/action-timing.md)
+from native receipts or a local controller's step directory. Recheck retained
+images and reproduce missing working JPEGs without modifying the archive.
 
 ## Close out and report limits
 

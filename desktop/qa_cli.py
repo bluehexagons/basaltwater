@@ -112,6 +112,15 @@ def add_qa_parser(commands: argparse._SubParsersAction, evidence: argparse._SubP
             limits.add_argument("--clear-hard-limit", action="store_true",
                                 help="Explicitly remove the hard limit with a source note; grants no permission. Omission keeps the current limit")
     start.add_argument("--json", action="store_true")
+    timing = evidence.add_parser("timing", help="Time linked native actions offline from a saved index or session")
+    timing.add_argument("source", metavar="INDEX_OR_DIRECTORY", help="Private JSON index or closed step directory")
+    timing.add_argument("--same-boot", action="store_true", required=True,
+                        help="Confirm that the selected records share a Linux boot and monotonic clock")
+    timing.add_argument("--session", action="store_true", help="Discover adjacent pointer pairs in a step directory")
+    timing.add_argument("--use-retained", action="store_true", help="Check retained PNGs when originals are missing")
+    timing.add_argument("--recheck-pruned", action="store_true", help="Reproduce missing relay JPEGs in memory")
+    timing.add_argument("--json", action="store_true", help="Emit one JSON result object (the default)")
+
     window = evidence.add_parser("window", help="Check input and timing between two saved native captures offline")
     window.add_argument("recording", metavar="RECORDING.json", help="Original finished native recording")
     window.add_argument("before", metavar="BEFORE.json", help="First capture receipt")
@@ -253,6 +262,10 @@ def run_qa_command(args: argparse.Namespace, *, backend=None) -> dict:
                   "artifacts", "game_clock", "expect_events", "worker_failure", "worker_checkpoint", "last_action")
         return run_checkpoint.update(args.artifact, args.run_command,
                                      **{key: getattr(args, key) for key in fields if hasattr(args, key)})
+    if args.desktop_command == "evidence" and args.evidence_command == "timing":
+        from desktop.action_timing import timing
+        return timing(args.source, session=args.session, use_retained=args.use_retained,
+                      recheck_pruned=args.recheck_pruned)
     if args.desktop_command == "evidence" and args.evidence_command == "window":
         from desktop.recording_window import window
         return window(args.recording, args.before, args.after, from_input=args.from_input,
