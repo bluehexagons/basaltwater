@@ -48,11 +48,14 @@ still needs attention.
 
 ## Keep development previews current
 
-For web apps, sites and browser games, find this checkout's authorized
-preview. Trace any forward to its origin. Check hot reload, rebuild and
-restart or republish the same snapshot as needed. Preserve access, verify
-a changed resource at the actual route and leave it running. Report failures
-or missing access.
+For web apps, sites and browser games, check `basaltwater-web routes --project . --json`
+for managed LAN sites, previews and linked forwards on this host (and
+`basaltwater-web routes --json` plus `basaltw agent memory list --project . --json`
+when working in a worktree, checking older unlinked routes or looking for an
+external LAN host). Trace any forward to its origin. Check hot reload, rebuild
+and restart or run `basaltwater-web site refresh NAME --json` as needed.
+Preserve access, verify a changed resource at the actual route and leave it
+running. Report failures, missing access or hosts outside this VM clearly.
 
 Use `basaltwater-web-gateway` for managed routes. Share the verified managed
 HTTPS URL and review path for another device. Loopback works locally or

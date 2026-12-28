@@ -25,6 +25,7 @@ TOOL_GROUPS = {
     "assets": tuple(dict.fromkeys((*DESKTOP_APPLICATIONS, *MUSESCORE_EXECUTABLES,
                                   "ffmpeg", "ffprobe", "magick", "convert", "exiftool"))),
     "browser": ("basaltwater-playwright-mcp", *BROWSERS),
+    "web": ("basaltwater-web",),
 }
 
 
@@ -79,12 +80,15 @@ def inspect_context(*, detailed: bool = True) -> dict[str, object]:
             "guidance": "Prefer serial tests and builds (JOBS=1) until host resources are verified.",
             "summary_line": "unavailable — prefer serial tests/builds (JOBS=1)",
         }
+    tools_on_path = {group: [name for name in names if shutil.which(name)]
+                     for group, names in TOOL_GROUPS.items()}
+    if tools_on_path["web"]:
+        routes["managed LAN HTTPS sites, previews and forwards"] = "basaltwater-web --help"
     result = {
         "schema_version": 1,
         "host_profile": host,
         "compute_resources": compute,
-        "tools_on_path": {group: [name for name in names if shutil.which(name)]
-                          for group, names in TOOL_GROUPS.items()},
+        "tools_on_path": tools_on_path,
         "help_routes": routes,
         "readiness": "unverified",
         "instructions": "Use relevant features under the active task and session policy. Check compute_resources before running parallel tests or builds; stay serial (JOBS=1) on constrained hosts. PATH presence and installed guidance do not verify authentication, services, loaded skills, browser tools, or desktop consent. CLI routes describe commands, not provisioned services. In T3, use its live tools for delegation, schedules and browser work as session policy directs.",
@@ -131,5 +135,7 @@ def run_context_command(args: argparse.Namespace) -> int:
     for purpose in ("host and selected T3 diagnostics", "host and managed T3 diagnostics"):
         if purpose in routes:
             print(f"Host diagnostics: {routes[purpose]}")
+    if result["tools_on_path"].get("web"):
+        print("Web gateway: basaltwater-web routes --project . --json | basaltwater-web --help")
     print("Skill paths, bundle status, and all help routes: basaltw agent context --json")
     return 0

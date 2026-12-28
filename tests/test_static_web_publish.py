@@ -854,6 +854,160 @@ class TestStaticWebPublish(unittest.TestCase):
                 self.assertEqual(outside.read_text(encoding="utf-8"), "preserve")
                 self.assertEqual(outside.stat().st_mode & 0o777, 0o644)
 
+    def test_receipt_records_private_provenance_for_site_status_and_refresh(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            project = root / "project"
+            output = project / "dist" / "site"
+            output.mkdir(parents=True)
+            (project / "package.json").write_text(json.dumps({
+                "name": "demo", "scripts": {"build:web": "vite build"},
+            }), encoding="utf-8")
+            (output / "index.html").write_text("v1", encoding="utf-8")
+            sites = root / "sites"
+            (sites / "agent").mkdir(parents=True)
+            destination = sites / "agent" / "demo"
+            url = "https://vm.test:8443/sites/agent/demo/"
+            account = SimpleNamespace(pw_name="agent", pw_uid=os.getuid())
+            built_scripts: list[str] = []
+
+            def fake_build(project_dir, _package, *, install, json_output, timeout, script):
+                self.assertEqual(project_dir, str(project.resolve()))
+                self.assertFalse(install)
+                built_scripts.append(script)
+                (output / "index.html").write_text(f"built-{len(built_scripts)}", encoding="utf-8")
+
+            def served_hash(artifact_url, _size, _deadline, *, opener):
+                self.assertTrue(artifact_url.startswith(url))
+                return static_publication._hash_file(str(destination / artifact_url.removeprefix(url)))
+
+            def run_cli(*argv: str) -> tuple[int, dict[str, object]]:
+                with contextlib.redirect_stdout(stream := io.StringIO()):
+                    code = basaltwater_web.main([*argv, "--json"])
+                return code, json.loads(stream.getvalue())
+
+            with (
+                patch.object(static_web_publish, "SITES_ROOT", str(sites)),
+                patch.object(static_web_publish, "_current_account", return_value=account),
+                patch.object(static_web_publish, "_base_url", return_value="https://vm.test:8443"),
+                patch.object(static_web_publish, "_run_project_build", side_effect=fake_build),
+                patch.object(static_publication, "_served_hash", side_effect=served_hash),
+                patch.object(basaltwater_web, "_load_policy", return_value={"access_sources": ["192.0.2.0/24"]}),
+            ):
+                code, published = run_cli(
+                    "publish", "site", "demo", "--project", str(project),
+                    "--build-script", "build:web", "--output", "dist/site", "--no-install",
+                )
+                self.assertEqual(code, 0)
+                self.assertTrue(published["ok"])
+                self.assertNotIn("project", published["metadata"])
+                public_meta = json.loads((destination / static_web_publish.METADATA_FILE).read_text(encoding="utf-8"))
+                self.assertNotIn("project", public_meta)
+                receipt = static_publication.read_receipt(str(destination))
+                self.assertEqual(receipt["project"], str(project.resolve()))
+                self.assertEqual(receipt["publish"], {
+                    "profile": "static",
+                    "no_build": False,
+                    "output": "dist/site",
+                    "build_script": "build:web",
+                    "no_install": True,
+                })
+
+                code, status_current = run_cli("site", "status", "demo")
+                self.assertEqual(code, 0)
+                self.assertFalse(status_current["stale"])
+                self.assertTrue(status_current["refresh_ready"])
+                self.assertEqual(status_current["client_url"], url)
+                self.assertEqual(status_current["refresh_argv"], ["basaltwater-web", "site", "refresh", "demo", "--json"])
+
+                with patch.object(static_web_publish, "source_state", return_value={"commit": "b" * 40, "dirty": False}):
+                    code, status_stale = run_cli("site", "status", "demo")
+                self.assertEqual(code, 0)
+                self.assertTrue(status_stale["stale"])
+                self.assertFalse(status_stale["commit_matches"])
+                self.assertIn("site refresh demo", status_stale["remediation"])
+
+                with (
+                    patch.object(static_web_publish, "source_state", return_value={"commit": "b" * 40, "dirty": False}),
+                    patch.object(static_publication, "source_state", return_value={"commit": "b" * 40, "dirty": False}),
+                ):
+                    code, refreshed = run_cli("site", "refresh", "demo")
+                self.assertEqual(code, 0)
+                self.assertTrue(refreshed["ok"])
+                self.assertTrue(refreshed["refreshed"])
+                self.assertTrue(refreshed["verification"]["ok"])
+                self.assertEqual(refreshed["verification"]["source"]["commit"], "b" * 40)
+                self.assertEqual(built_scripts, ["build:web", "build:web"])
+                self.assertEqual((destination / "index.html").read_text(encoding="utf-8"), "built-2")
+
+    def test_site_refresh_preflight_failures_report_no_effect(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            sites = root / "sites"
+            user_root = sites / "agent"
+            user_root.mkdir(parents=True)
+            account = SimpleNamespace(pw_name="agent", pw_uid=os.getuid())
+
+            # 1. Missing receipt
+            no_receipt = user_root / "no-receipt"
+            no_receipt.mkdir()
+            (no_receipt / "index.html").write_text("old", encoding="utf-8")
+
+            # 2. Legacy receipt without project/publish metadata
+            legacy = user_root / "legacy"
+            legacy.mkdir()
+            (legacy / "index.html").write_text("legacy", encoding="utf-8")
+            static_publication.write_receipt(str(legacy), None, output="dist", published_at="now", built=False)
+
+            # 3. Recorded project no longer exists
+            gone_site = user_root / "gone"
+            gone_site.mkdir()
+            (gone_site / "index.html").write_text("gone", encoding="utf-8")
+            missing_project = root / "deleted-project"
+            static_publication.write_receipt(
+                str(gone_site), str(missing_project), output="dist", published_at="now", built=False,
+                publish={"profile": "static", "no_build": True, "output": "dist", "build_script": None, "no_install": False},
+            )
+
+            with (
+                patch.object(static_web_publish, "SITES_ROOT", str(sites)),
+                patch.object(static_web_publish, "_current_account", return_value=account),
+                patch.object(static_web_publish, "publish") as publish_mock,
+            ):
+                for name, expected_issue in (
+                    ("missing", "site_not_found"),
+                    ("no-receipt", "receipt_missing"),
+                    ("legacy", "refresh_metadata_missing"),
+                    ("gone", "project_unavailable"),
+                ):
+                    with self.subTest(name=name), contextlib.redirect_stdout(stream := io.StringIO()):
+                        code = basaltwater_web.main(["site", "refresh", name, "--json"])
+                    self.assertEqual(code, 1)
+                    payload = json.loads(stream.getvalue())
+                    self.assertFalse(payload["ok"])
+                    self.assertEqual(payload["issue"], expected_issue)
+                    self.assertEqual(payload["stage"], "preflight")
+                    self.assertEqual(payload["effect"], "none")
+                publish_mock.assert_not_called()
+
+    def test_receipt_rejects_unsafe_project_and_publish_settings(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / "index.html").write_text("site", encoding="utf-8")
+            static_publication.write_receipt(directory, directory, output="dist", published_at="now", built=False)
+            path = Path(directory) / static_publication.RECEIPT_FILE
+            base = json.loads(path.read_text(encoding="utf-8"))
+            for bad in (
+                {"project": "relative/path"},
+                {"project": "/tmp/../escape"},
+                {"publish": {"profile": "unknown", "no_build": False, "output": "dist"}},
+                {"publish": {"profile": "static", "no_build": True, "output": "dist", "build_script": "build", "no_install": False}},
+                {"publish": {"profile": "godot", "no_build": True, "output": "web", "preset": "Web", "debug": False, "no_precompress": False}},
+                {"publish": {"profile": "static", "no_build": False, "output": "../out", "build_script": None, "no_install": False}},
+            ):
+                path.write_text(json.dumps({**base, **bad}), encoding="utf-8")
+                with self.subTest(bad=bad), self.assertRaises(ValueError):
+                    static_publication.read_receipt(directory)
+
 
 if __name__ == "__main__":
     unittest.main()

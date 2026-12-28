@@ -1110,6 +1110,32 @@ class TestManagedRouteInventory(unittest.TestCase):
             self.assertEqual(basaltwater_web.main(["routes"]), 0)
         self.assertIn("preview\tdemo\tURL unavailable", output.getvalue())
 
+    def test_project_filter_matches_recorded_sites_and_linked_forwards_without_guessing(self) -> None:
+        from lib import static_publication
+
+        site_dir = Path(basaltwater_web.static_web_publish.SITES_ROOT) / "agent" / "demo"
+        (site_dir / "index.html").write_text("demo", encoding="utf-8")
+        static_publication.write_receipt(
+            str(site_dir), str(self.project), output="dist", published_at="2026-01-01T00:00:00Z", built=True,
+            publish={"profile": "static", "no_build": False, "output": "dist", "build_script": "build", "no_install": False},
+        )
+        linked_forward = {
+            **self.route, "name": "api", "listen": 8445, "target_port": 4174,
+            "project": str(self.project), "user_unit": "api-dev.service",
+        }
+        unlinked_same_name = {**self.route, "name": "project", "listen": 8448, "target_port": 4179}
+        self.routes.return_value = [self.route, linked_forward, unlinked_same_name]
+        project_routes = self.inventory("--project", str(self.project))
+        self.assertEqual([(route["kind"], route["name"]) for route in project_routes], [
+            ("forward", "api"), ("preview", "demo"), ("site", "demo"),
+        ])
+        self.assertEqual(project_routes[0]["user_unit"], "api-dev.service")
+        self.assertEqual(project_routes[0]["project"], str(self.project))
+        self.assertEqual(project_routes[2]["project"], str(self.project))
+        self.assertTrue(project_routes[2]["refresh_ready"])
+        other_routes = self.inventory("--project", str(self.other_project))
+        self.assertEqual([(route["kind"], route["name"]) for route in other_routes], [("preview", "missing")])
+
 
 class TestPreviewResolution(unittest.TestCase):
     def setUp(self) -> None:
@@ -1430,6 +1456,92 @@ class TestInfraWebControl(unittest.TestCase):
         ):
             self.assertEqual(basaltwater_web.main(argv), 0)
         request.assert_called_once_with(argv, as_json=False)
+
+    def test_unprivileged_forward_link_delegates_absolute_project(self) -> None:
+        with (
+            patch.object(basaltwater_web.os, "geteuid", return_value=1000),
+            patch.object(basaltwater_web_control, "request", return_value=0) as request,
+        ):
+            self.assertEqual(
+                basaltwater_web.main(["forward", "link", "demo", "--project", ".", "--user-unit", "demo.service", "--json"]),
+                0,
+            )
+        delegated = basaltwater_web_control._validate_argv(request.call_args.args[0])
+        self.assertEqual(delegated[-2:], ["--project", os.getcwd()])
+        self.assertEqual(request.call_args.kwargs, {"as_json": True})
+
+    def test_forward_add_and_link_persist_and_clear_project_and_user_unit(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_dir:
+            project = Path(temporary_dir) / "app"
+            project.mkdir()
+            account = SimpleNamespace(pw_uid=os.getuid(), pw_gid=os.getgid(), pw_name="agent", pw_dir=temporary_dir)
+            stored: list[dict[str, object]] = []
+
+            def save_forwards(routes, _policy):
+                stored[:] = routes
+
+            def save_state(routes):
+                stored[:] = routes
+
+            with (
+                patch.object(basaltwater_web.os, "geteuid", return_value=0),
+                patch.object(basaltwater_web, "_gateway_lock"),
+                patch.object(basaltwater_web, "_load_policy", return_value=_policy()),
+                patch.object(basaltwater_web, "_requesting_username", return_value="agent"),
+                patch.object(basaltwater_web, "_select_listen_port", return_value=8444),
+                patch.object(basaltwater_web, "_load_forwards", side_effect=lambda _p: list(stored)),
+                patch.object(basaltwater_web, "_load_previews", return_value=[]),
+                patch.object(basaltwater_web, "_apply_forwards", side_effect=save_forwards) as apply_forwards,
+                patch.object(basaltwater_web, "_write_forward_state", side_effect=save_state) as write_state,
+                patch.object(basaltwater_web.pwd, "getpwnam", return_value=account),
+                patch.object(basaltwater_web.pwd, "getpwuid", return_value=account),
+                patch.object(basaltwater_web, "_tcp_ready", return_value=True),
+            ):
+                with redirect_stdout(out := StringIO()):
+                    code = basaltwater_web.main([
+                        "forward", "add", "app-dev", "--to", "127.0.0.1:3000",
+                        "--project", str(project), "--user-unit", "app-dev.service", "--json",
+                    ])
+                self.assertEqual(code, 0)
+                added = json.loads(out.getvalue())
+                self.assertEqual(added["project"], str(project.resolve()))
+                self.assertEqual(added["user_unit"], "app-dev.service")
+
+                # Re-running forward add preserves recorded project and user_unit.
+                with redirect_stdout(StringIO()):
+                    self.assertEqual(
+                        basaltwater_web.main(["forward", "add", "app-dev", "--to", "127.0.0.1:3001", "--json"]),
+                        0,
+                    )
+                self.assertEqual(stored[0]["project"], str(project.resolve()))
+                self.assertEqual(stored[0]["user_unit"], "app-dev.service")
+
+                # forward list exposes safe project_name and unit for the web panel.
+                with redirect_stdout(out := StringIO()):
+                    self.assertEqual(basaltwater_web.main(["forward", "list", "--json"]), 0)
+                listed = json.loads(out.getvalue())["forwards"][0]
+                self.assertEqual(listed["project_name"], "app")
+                self.assertEqual(listed["unit"], "app-dev.service")
+
+                # forward link updates state without reloading Nginx or UFW.
+                apply_forwards.reset_mock()
+                with redirect_stdout(out := StringIO()):
+                    self.assertEqual(
+                        basaltwater_web.main(["forward", "link", "app-dev", "--clear-user-unit", "--json"]),
+                        0,
+                    )
+                apply_forwards.assert_not_called()
+                write_state.assert_called_once()
+                self.assertNotIn("user_unit", stored[0])
+                self.assertEqual(stored[0]["project"], str(project.resolve()))
+
+                # Invalid user unit is rejected cleanly.
+                with redirect_stdout(out := StringIO()):
+                    self.assertEqual(
+                        basaltwater_web.main(["forward", "link", "app-dev", "--user-unit", "../bad.service", "--json"]),
+                        2,
+                    )
+                self.assertEqual(json.loads(out.getvalue())["issue"], "invalid_input")
 
     def test_unprivileged_preview_restart_delegates_without_sudo(self) -> None:
         argv = ["preview", "restart", "demo", "--wait", "45", "--json"]

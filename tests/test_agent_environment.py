@@ -482,6 +482,11 @@ class TestAgentEnvironment(unittest.TestCase):
             full = agent_environment.inspect_environment(self.directory)
             scoped = agent_environment.scoped_environment(full, ["web"])
         self.assertIn("browser", scoped)
+        self.assertIn("web_gateway", scoped)
+        self.assertEqual(
+            scoped["web_gateway"]["routes_argv"],
+            ["basaltwater-web", "routes", "--project", self.directory, "--json"],
+        )
         self.assertIn("workspace", scoped)
         self.assertIn("project-tool", scoped["tools"])
         self.assertIn("recipe-tool", scoped["tools"])

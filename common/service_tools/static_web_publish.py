@@ -409,9 +409,37 @@ def _publication_time() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
 
+def _publish_settings(args: argparse.Namespace, *, output: str | None) -> dict[str, object]:
+    """Capture non-secret build/export inputs for private receipt provenance and refresh."""
+    if args.profile == "godot":
+        return {
+            "profile": "godot",
+            "no_build": bool(args.no_build),
+            "output": output if args.no_build else None,
+            "preset": None if args.no_build else args.preset,
+            "debug": False if args.no_build else bool(args.debug),
+            "no_precompress": bool(args.no_precompress),
+        }
+    return {
+        "profile": "static",
+        "no_build": bool(args.no_build),
+        "output": output,
+        "build_script": None if args.no_build else args.build_script,
+        "no_install": bool(args.no_install),
+    }
+
+
+def read_site_receipt(site_dir: str) -> dict[str, object] | None:
+    """Return a validated private receipt, or None when absent or unreadable."""
+    try:
+        return read_receipt(site_dir)
+    except (FileNotFoundError, OSError, ValueError):
+        return None
+
+
 def _unchanged_publication(
     destination: str, output_dir: str, project: str, metadata: dict[str, object],
-    *, godot: bool, precompress: bool,
+    publish_settings: dict[str, object], *, godot: bool, precompress: bool,
 ) -> tuple[dict[str, object], dict[str, object], dict[str, object]] | None:
     """Reuse an owned snapshot only when its recorded inputs and bytes agree."""
     try:
@@ -421,6 +449,8 @@ def _unchanged_publication(
         receipt = read_receipt(destination)
         if (receipt["output"] != metadata["output"] or receipt["build_performed"] is not False
                 or receipt["published_at"] != existing.get("published_at")
+                or receipt.get("project") != project
+                or receipt.get("publish") != publish_settings
                 or receipt["source"] != source_state(project)):
             return None
         _validate_output_tree(destination, published=True)
@@ -517,6 +547,7 @@ def publish(args: argparse.Namespace) -> dict[str, object]:
             if godot:
                 validate_godot_export(output_dir, output_dir)
         output = os.path.relpath(output_dir, project_dir) if output_dir is not None else None
+        publish_settings = _publish_settings(args, output=output)
         url = published_url(account.pw_name, site)
         metadata: dict[str, object] = {
             "output": output,
@@ -528,7 +559,7 @@ def publish(args: argparse.Namespace) -> dict[str, object]:
         unchanged = None
         if replaced and args.no_build and output_dir is not None:
             unchanged = _unchanged_publication(
-                destination_dir, output_dir, project_dir, metadata,
+                destination_dir, output_dir, project_dir, metadata, publish_settings,
                 godot=godot, precompress=not args.no_precompress,
             )
         if unchanged is not None:
@@ -558,6 +589,7 @@ def publish(args: argparse.Namespace) -> dict[str, object]:
                 receipt = write_receipt(
                     staging_dir, project_dir, output=output, published_at=published_at,
                     built=not args.no_build, source_before_build=source_before_build,
+                    publish=publish_settings,
                 )
                 _make_tree_readable(staging_dir)
                 _replace_site(staging_dir, destination_dir)
@@ -737,6 +769,209 @@ def verify_site(args: argparse.Namespace) -> dict[str, object]:
     return {**result, "site": args.name, "url": url}
 
 
+def _owned_project_dir(path: str, account: pwd.struct_passwd) -> bool:
+    if os.path.islink(path) or not os.path.isdir(path):
+        return False
+    try:
+        return os.path.realpath(path) == path and os.stat(path).st_uid == account.pw_uid
+    except OSError:
+        return False
+
+
+def site_status(args: argparse.Namespace) -> dict[str, object]:
+    """Inspect a published site's provenance, staleness and refresh readiness without probing or mutating."""
+    if not _SITE_NAME_PATTERN.fullmatch(args.name):
+        raise ValueError("Invalid site name")
+    account = _current_account()
+    user_root = _owned_user_root(SITES_ROOT, account)
+    site = os.path.join(user_root, args.name)
+    explicit_project = None
+    if getattr(args, "project", None):
+        unresolved = os.path.abspath(os.path.expanduser(args.project))
+        if os.path.islink(unresolved):
+            raise ValueError("--project may not be a symlink")
+        explicit_project = os.path.realpath(unresolved)
+        validate_filesystem_path(explicit_project, must_exist=True)
+        if not os.path.isdir(explicit_project):
+            raise ValueError("--project must be an existing directory")
+    with _site_lock(user_root, args.name):
+        if os.path.islink(site) or not os.path.isdir(site):
+            raise RuntimeError(f"Published site does not exist: {args.name}")
+        if os.stat(site).st_uid != account.pw_uid:
+            raise RuntimeError(f"Published site is not owned by {account.pw_name}: {args.name}")
+        metadata = _metadata(site)
+        profile = site_profile(site, metadata)
+        url = published_url(account.pw_name, args.name)
+        receipt = None
+        receipt_present = False
+        try:
+            receipt = read_receipt(site)
+            receipt_present = True
+        except FileNotFoundError:
+            if os.path.lexists(os.path.join(site, RECEIPT_FILE)):
+                raise
+    recorded_project = receipt.get("project") if receipt else None
+    publish_spec = receipt.get("publish") if receipt else None
+    project_exists = _owned_project_dir(recorded_project, account) if isinstance(recorded_project, str) else None
+    target_project = explicit_project or (recorded_project if project_exists else None)
+    source = receipt["source"] if receipt else None
+    current_source = source_state(target_project) if target_project else None
+    commit_matches = None
+    working_tree_dirty = current_source["dirty"] if current_source else None
+    if source and current_source and source["commit"] is not None and current_source["commit"] is not None:
+        commit_matches = source["commit"] == current_source["commit"]
+    stale: bool | None = None
+    if commit_matches is False or working_tree_dirty is True:
+        stale = True
+    elif commit_matches is True and working_tree_dirty is False and source is not None and source["dirty"] is False:
+        stale = False
+    refresh_ready = bool(receipt_present and project_exists is True and isinstance(publish_spec, dict))
+    refresh_argv = ["basaltwater-web", "site", "refresh", args.name, "--json"] if refresh_ready else None
+    remediation = None
+    if not receipt_present:
+        remediation = (
+            f"Publish once with basaltwater-web publish site {args.name} --project PATH "
+            "to record its checkout, build settings and verification receipt."
+        )
+    elif not isinstance(recorded_project, str) or not isinstance(publish_spec, dict):
+        remediation = (
+            f"Republish once with basaltwater-web publish site {args.name} --project PATH "
+            "to record checkout and build settings for one-command refresh."
+        )
+    elif project_exists is False:
+        remediation = (
+            f"Recorded checkout {recorded_project} is unavailable. Republish from the current checkout "
+            f"with basaltwater-web publish site {args.name} --project PATH."
+        )
+    elif stale is True:
+        if publish_spec["no_build"]:
+            remediation = (
+                f"Checkout differs from the published snapshot. Rebuild {publish_spec['output'] or 'output'} "
+                f"in {recorded_project}, then run basaltwater-web site refresh {args.name} --json."
+            )
+        else:
+            remediation = f"Run basaltwater-web site refresh {args.name} --json to rebuild, publish and verify."
+    return {
+        "ok": True,
+        "site": args.name,
+        "profile": profile,
+        "url": url,
+        "published_at": metadata.get("published_at") or (receipt.get("published_at") if receipt else None),
+        "output": receipt.get("output") if receipt else metadata.get("output"),
+        "build_performed": receipt.get("build_performed") if receipt else None,
+        "receipt_present": receipt_present,
+        "project": recorded_project,
+        "project_exists": project_exists,
+        "inspected_project": target_project,
+        "publish": publish_spec,
+        "source": source,
+        "current_source": current_source,
+        "commit_matches": commit_matches,
+        "working_tree_dirty": working_tree_dirty,
+        "stale": stale,
+        "refresh_ready": refresh_ready,
+        "refresh_argv": refresh_argv,
+        "remediation": remediation,
+    }
+
+
+def refresh_site(args: argparse.Namespace) -> dict[str, object]:
+    """Rebuild and republish an existing site using its recorded checkout and publish settings."""
+    if not _SITE_NAME_PATTERN.fullmatch(args.name):
+        raise ValueError("Invalid site name")
+    verify = not getattr(args, "no_verify", False)
+    verify_timeout = getattr(args, "verify_timeout", 60)
+    if verify and not 1 <= verify_timeout <= 300:
+        raise ValueError("Verification timeout must be from 1 through 300 seconds")
+    account = _current_account()
+    user_root = _owned_user_root(SITES_ROOT, account)
+    site = os.path.join(user_root, args.name)
+    if os.path.islink(site) or not os.path.isdir(site):
+        return {
+            "ok": False,
+            "site": args.name,
+            "issue": "site_not_found",
+            "error": f"Published site does not exist: {args.name}",
+            "stage": "preflight",
+            "effect": "none",
+            "remediation": "Inspect available sites with basaltwater-web routes --json.",
+        }
+    if os.stat(site).st_uid != account.pw_uid:
+        return {
+            "ok": False,
+            "site": args.name,
+            "issue": "permission_denied",
+            "error": f"Published site is not owned by {account.pw_name}: {args.name}",
+            "stage": "preflight",
+            "effect": "none",
+        }
+    try:
+        receipt = read_receipt(site)
+    except FileNotFoundError:
+        if os.path.lexists(os.path.join(site, RECEIPT_FILE)):
+            raise
+        return {
+            "ok": False,
+            "site": args.name,
+            "issue": "receipt_missing",
+            "error": f"Site {args.name} has no private publication receipt.",
+            "stage": "preflight",
+            "effect": "none",
+            "remediation": (
+                f"Publish once with basaltwater-web publish site {args.name} --project PATH "
+                "to record its checkout, build settings and verification receipt."
+            ),
+        }
+    recorded_project = receipt.get("project")
+    publish_spec = receipt.get("publish")
+    if not isinstance(recorded_project, str) or not isinstance(publish_spec, dict):
+        return {
+            "ok": False,
+            "site": args.name,
+            "issue": "refresh_metadata_missing",
+            "error": f"Site {args.name} has no recorded checkout or build settings.",
+            "stage": "preflight",
+            "effect": "none",
+            "remediation": (
+                f"Publish once with basaltwater-web publish site {args.name} --project PATH "
+                "to record its checkout and build settings."
+            ),
+        }
+    if not _owned_project_dir(recorded_project, account):
+        return {
+            "ok": False,
+            "site": args.name,
+            "project": recorded_project,
+            "issue": "project_unavailable",
+            "error": f"Recorded checkout is unavailable or not owned by {account.pw_name}: {recorded_project}",
+            "stage": "preflight",
+            "effect": "none",
+            "remediation": (
+                f"Republish from the current checkout with basaltwater-web publish site {args.name} --project PATH."
+            ),
+        }
+    publish_args = argparse.Namespace(
+        site=args.name,
+        project_positional=None,
+        project_option=recorded_project,
+        output=publish_spec["output"],
+        no_build=bool(publish_spec["no_build"]),
+        profile=str(publish_spec["profile"]),
+        build_script=publish_spec.get("build_script"),
+        no_install=bool(publish_spec.get("no_install", False)),
+        preset=publish_spec.get("preset"),
+        debug=bool(publish_spec.get("debug", False)),
+        no_precompress=bool(publish_spec.get("no_precompress", False)),
+        json=bool(args.json),
+        open=bool(getattr(args, "open", False)),
+        build_timeout=args.build_timeout,
+        verify=verify,
+        verify_timeout=verify_timeout,
+    )
+    result = publish(publish_args)
+    return {**result, "project": recorded_project, "refreshed": True}
+
+
 def list_sites(account: pwd.struct_passwd) -> list[dict[str, object]]:
     user_root = _owned_user_root(SITES_ROOT, account)
     records: list[dict[str, object]] = []
@@ -746,14 +981,21 @@ def list_sites(account: pwd.struct_passwd) -> list[dict[str, object]]:
             continue
         if os.path.isdir(path):
             metadata = _metadata(path)
-            records.append(
-                {
-                    **metadata,
-                    "profile": site_profile(path, metadata),
-                    "site": name,
-                    "url": published_url(account.pw_name, name),
-                }
-            )
+            receipt = read_site_receipt(path)
+            record: dict[str, object] = {
+                **metadata,
+                "profile": site_profile(path, metadata),
+                "site": name,
+                "url": published_url(account.pw_name, name),
+            }
+            if receipt is not None:
+                if isinstance(receipt.get("project"), str):
+                    record["project"] = receipt["project"]
+                record["source"] = receipt["source"]
+                record["refresh_ready"] = bool(
+                    isinstance(receipt.get("project"), str) and isinstance(receipt.get("publish"), dict)
+                )
+            records.append(record)
     return records
 
 

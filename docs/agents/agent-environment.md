@@ -35,7 +35,7 @@ project runtime and installation context probes are opt-in.
 | `workspace` | Branch, commit, worktree, dirty state, ignored artifacts and deployment |
 | `development` | Tools, missing prerequisites, recipes, commands and `project_build`. Add `--project-runtime` for project Node/npm. |
 | `browser` | [Engines and contexts](browser-readiness.md#engine-and-context-coverage). Confirm exposed tools, policy and tab origin before loopback access. |
-| `web` | Workspace, browser and development |
+| `web` | Workspace, browser, development and managed web-gateway route discovery commands when `basaltwater-web` is installed |
 | `desktop` | Installed apps, literal `launch_argv` and local skills. Repeat `--application NAME` to select only those apps. |
 | `workstation` | Linux hardware, rendering prerequisites, bounded versions, recipes and container commands |
 | `publishing` | Butler, SteamCMD, `publishing.plan` and host role |

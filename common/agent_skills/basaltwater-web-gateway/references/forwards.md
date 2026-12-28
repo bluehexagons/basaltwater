@@ -36,11 +36,15 @@ For manual creation wait for the private listener. Never forward databases,
 SSH, metadata endpoints or another user's service.
 
 ```bash
-basaltwater-web forward add NAME --listen auto --to 127.0.0.1:PORT
+basaltwater-web forward add NAME --listen auto --to 127.0.0.1:PORT --project . --user-unit app.service
+basaltwater-web forward link NAME --project . --user-unit app.service --json
 ```
 
 The gateway selects an HTTPS port, validates Nginx and applies saved source
 policy to that listener. Use its printed URL. Keep the upstream private.
+Pass `--project` and `--user-unit` (or attach them later with `forward link`,
+which updates metadata without touching Nginx or UFW) so `routes --project .`
+can find the forwarded service and its backing user systemd unit.
 For Godot use `--profile godot`. For documented uploads above 1 MiB set a
 bounded `--max-body-size` allowing multipart overhead.
 

@@ -20,10 +20,12 @@ once with its matching listener. A same-named site has its own entry. If the
 listener is missing or no longer matches the preview, the preview's `url` is
 `null`. Inspect the preview with `preview status NAME --json`.
 
-`--project PATH` matches the exact checkout recorded by `preview start`.
-Unmanaged forwards and published snapshots lack that checkout binding. For
-them, run the unfiltered inventory, then identify the entry using the project's
-configuration and, for snapshots, `site verify NAME --project PATH`.
+`--project PATH` matches the exact checkout recorded by `preview start`,
+`publish site` (stored in the private mode-`0600` receipt), or `forward add` /
+`forward link`. Older unlinked forwards and snapshots published before checkout
+provenance was recorded lack that checkout binding. For them, run the unfiltered
+inventory, check private project notes (`basaltw agent memory list --project . --json`),
+and identify snapshots with `site verify NAME --project PATH`.
 
 Use `client_url` to identify a candidate URL for a user's device. It is `null`
 for VM-only routes and when the URL is unavailable. A populated link still
@@ -177,11 +179,13 @@ the command's process group and preserves the existing publication; dependency
 changes in the project are not rolled back. Copying and activation follow a
 successful build and are outside this deadline.
 
-Inspect and remove publications as the owning user:
+Inspect, refresh, and remove publications as the owning user:
 
 ```bash
 basaltwater-web site list
 basaltwater-web site url docs
+basaltwater-web site status docs --json
+basaltwater-web site refresh docs --json
 basaltwater-web site doctor docs
 basaltwater-web site verify docs --project ~/repos/product --output dist --json
 basaltwater-web site remove docs --yes
@@ -190,6 +194,17 @@ basaltwater-web site remove docs --yes
 Publishing and removal of the same site share a lock, so removal waits for an
 active publication before checking and deleting the result. Lock files must be
 regular files with no symbolic or additional hard links.
+
+`site status` reads the site's metadata and private receipt without probing
+HTTPS. It reports the recorded checkout path, whether the checkout still exists,
+the published vs current Git commit (`stale`), and whether `site refresh` can
+replay the recorded profile and build/export options (`refresh_ready`).
+`site refresh` rebuilds (unless originally published with `--no-build`),
+atomically activates the snapshot with its original options, and verifies the
+served HTTPS artifacts (pass `--no-verify` to skip HTTPS verification). For
+older publications without recorded checkout/publish metadata, `site refresh`
+reports `refresh_metadata_missing` with `effect: "none"`; publish once with
+`publish site` to record them.
 
 `site doctor` verifies directory and root HTTP readiness. `site verify` checks
 all artifact hashes against a private receipt activated with the snapshot,
@@ -204,7 +219,8 @@ completed checks and identifies the first unfinished artifact. Verification
 never builds or republishes.
 
 The mode-`0600` `.basaltwater-receipt.json` records the observed source commit,
-dirty state, output directory, publication time, build mode, and SHA-256/size
+dirty state, checkout path (`project`), non-secret publish/export options
+(`publish`), output directory, publication time, build mode, and SHA-256/size
 inventory of at most 10,000 artifacts. It is excluded from public metadata and
 Nginx denies dotfile requests. Failed activation retains the previous receipt
 with its snapshot. Receipts are limited to 4 MiB; exceeding the size or artifact
@@ -484,15 +500,23 @@ the upstream process:
 ```bash
 basaltwater-web forward add api-preview \
   --to 127.0.0.1:3000 \
+  --project ~/repos/api \
+  --user-unit api-preview.service \
   --wait 30 \
   --health /health
 
+basaltwater-web forward link api-preview --project ~/repos/api --user-unit api-preview.service --json
 basaltwater-web forward list
 basaltwater-web forward url api-preview
 basaltwater-web forward doctor api-preview
 basaltwater-web forward remove api-preview
 ```
 
+Passing `--project` and `--user-unit` on `forward add` (or attaching/clearing
+them later with `forward link`, which updates metadata without reloading Nginx
+or UFW) lets `basaltwater-web routes --project PATH` and the web panel identify
+the checkout and user systemd unit backing the forward. Re-running `forward add`
+without those flags preserves previously recorded values.
 The forward list checks upstream TCP readiness. `forward doctor` checks the
 named HTTPS listener, including listeners created by `preview start`.
 `site doctor` checks the published snapshot when both use the same name. Use

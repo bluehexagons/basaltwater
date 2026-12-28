@@ -251,7 +251,9 @@ def _build_basaltwater_epilog() -> str:
     channel [CHANNEL]           Show or switch the installed source channel
     upgrade                     Upgrade the installed source on its selected channel
     refresh                     Upgrade basaltwater and repeat this machine's last successful setup
+    agent context|manifest|doctor  Discover host tools/limits, run diagnostics or manage tasks
     agent doctor|update|auth   Check, update, or rotate agent credentials
+    basaltwater-web routes     Inspect or refresh LAN HTTPS sites, previews and forwards (on gateway VMs)
     maintenance github ...      Audit/prune GitHub releases, artifacts, and caches
     network [subcommand]        Manage generic network inventory profiles
     local [subcommand]          Maintain this local Debian system

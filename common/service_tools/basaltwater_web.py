@@ -76,6 +76,7 @@ _FORWARD_RULE_PREFIX = "basaltwater HTTPS forward"
 _PREVIEW_UNIT_PREFIX = "basaltwater-web-preview"
 _NAME_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_-]{0,62}$")
 _USERNAME_PATTERN = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
+_USER_UNIT_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9@._:-]{0,199}\.service$")
 _SAFE_PATH_PATTERN = re.compile(r"^/[A-Za-z0-9_./-]+$")
 _UFW_NUMBERED_RULE_RE = re.compile(r"^\[\s*(\d+)\]\s+(.*)$")
 _BODY_SIZE_PATTERN = re.compile(r"^([1-9][0-9]{0,9})([kKmMgG]?)$")
@@ -158,7 +159,11 @@ def _cached_parser(prog: str) -> argparse.ArgumentParser:
     static_web_publish.add_publish_arguments(site_publish)
 
     routes = commands.add_parser("routes", help="List owned published sites, live previews and HTTPS forwards")
-    routes.add_argument("--project", metavar="PATH", help="Show live previews configured for this exact checkout")
+    routes.add_argument(
+        "--project",
+        metavar="PATH",
+        help="Show owned sites, live previews and forwards recorded for this exact checkout",
+    )
     add_json_option(routes)
 
     site = commands.add_parser("site", help="Manage published sites and Godot web exports")
@@ -167,6 +172,27 @@ def _cached_parser(prog: str) -> argparse.ArgumentParser:
     site_list.add_argument("--json", action="store_true")
     site_url = site_commands.add_parser("url", help="Print a published site URL")
     site_url.add_argument("name")
+    site_status = site_commands.add_parser(
+        "status", help="Inspect a published site's recorded checkout, source freshness and refresh readiness",
+    )
+    site_status.add_argument("name")
+    site_status.add_argument("--project", metavar="PATH", help="Compare against this checkout instead of the recorded one")
+    site_status.add_argument("--json", action="store_true")
+    site_refresh = site_commands.add_parser(
+        "refresh", help="Rebuild, republish and verify a published site from its recorded checkout and settings",
+    )
+    site_refresh.add_argument("name")
+    site_refresh.add_argument("--no-verify", action="store_true", help="Skip served HTTPS artifact verification")
+    site_refresh.add_argument(
+        "--verify-timeout", type=validate_positive_integer, default=60,
+        help="HTTPS verification deadline in seconds (1–300, default: 60)",
+    )
+    site_refresh.add_argument(
+        "--build-timeout", type=validate_positive_integer, default=3600,
+        help="Total install/build deadline in seconds (default: 3600)",
+    )
+    site_refresh.add_argument("--open", action="store_true")
+    site_refresh.add_argument("--json", action="store_true")
     site_doctor = site_commands.add_parser("doctor", help="Verify a published site")
     site_doctor.add_argument("name")
     site_doctor.add_argument("--json", action="store_true")
@@ -248,12 +274,38 @@ def _cached_parser(prog: str) -> argparse.ArgumentParser:
         metavar="SIZE",
         help="Maximum proxied request body, such as 50m (default: Nginx 1m)",
     )
+    forward_add.add_argument(
+        "--project",
+        metavar="PATH",
+        help="Record the owned checkout served by this forward for routes --project discovery",
+    )
+    forward_add.add_argument(
+        "--user-unit",
+        metavar="UNIT",
+        help="Record the backing user systemd service unit (such as app-dev.service)",
+    )
     forward_add.add_argument("--open", action="store_true")
     forward_add.add_argument("--json", action="store_true")
     forward_add.add_argument(
         "--lock-timeout", type=_validate_lock_timeout, default=0, metavar="SECONDS",
         help="Wait up to 300 seconds for another gateway mutation (default: 0)",
     )
+    forward_link = forward_commands.add_parser(
+        "link",
+        help="Record or clear the checkout and user systemd unit for an existing owned forward",
+    )
+    forward_link.add_argument("name")
+    project_group = forward_link.add_mutually_exclusive_group()
+    project_group.add_argument("--project", metavar="PATH", help="Owned checkout served by this forward")
+    project_group.add_argument("--clear-project", action="store_true", help="Remove the recorded checkout")
+    unit_group = forward_link.add_mutually_exclusive_group()
+    unit_group.add_argument("--user-unit", metavar="UNIT", help="Backing user systemd service unit")
+    unit_group.add_argument("--clear-user-unit", action="store_true", help="Remove the recorded user service unit")
+    forward_link.add_argument(
+        "--lock-timeout", type=_validate_lock_timeout, default=0, metavar="SECONDS",
+        help="Wait up to 300 seconds for another gateway mutation (default: 0)",
+    )
+    forward_link.add_argument("--json", action="store_true")
     forward_remove = forward_commands.add_parser("remove", help="Remove a forward")
     forward_remove.add_argument("name")
     forward_remove.add_argument("--json", action="store_true")
@@ -354,6 +406,27 @@ def _validate_name(value: str, label: str = "name") -> str:
 def _validate_username(value: object) -> str:
     if not isinstance(value, str) or not _USERNAME_PATTERN.fullmatch(value):
         raise RuntimeError("Invalid internal-web username")
+    return value
+
+
+def _validate_user_unit(value: object, label: str = "--user-unit") -> str:
+    if not isinstance(value, str) or ".." in value or not _USER_UNIT_PATTERN.fullmatch(value):
+        raise ValueError(f"{label} must be a systemd service name ending in .service")
+    return value
+
+
+def _validate_recorded_project(value: object, label: str) -> str:
+    if (
+        not isinstance(value, str)
+        or not os.path.isabs(value)
+        or os.path.normpath(value) != value
+        or any(ord(character) < 32 or ord(character) == 127 for character in value)
+    ):
+        raise RuntimeError(f"Invalid project path in {label}")
+    try:
+        validate_filesystem_path(value)
+    except ValueError as exc:
+        raise RuntimeError(f"Invalid project path in {label}") from exc
     return value
 
 
@@ -622,6 +695,15 @@ def _validate_route(value: object, policy: dict[str, object]) -> dict[str, objec
         )
     except ValueError as exc:
         raise RuntimeError("Invalid maximum body size in HTTPS forward state") from exc
+    project = value.get("project")
+    if project is not None:
+        project = _validate_recorded_project(project, "HTTPS forward state")
+    user_unit = value.get("user_unit")
+    if user_unit is not None:
+        try:
+            user_unit = _validate_user_unit(user_unit, "HTTPS forward user unit")
+        except ValueError as exc:
+            raise RuntimeError("Invalid user unit in HTTPS forward state") from exc
     return {
         "listen": listen,
         "name": name,
@@ -630,6 +712,8 @@ def _validate_route(value: object, policy: dict[str, object]) -> dict[str, objec
         "target_host": str(address),
         "target_port": target_port,
         **({"max_body_size": max_body_size} if max_body_size is not None else {}),
+        **({"project": project} if project is not None else {}),
+        **({"user_unit": user_unit} if user_unit is not None else {}),
     }
 
 
@@ -1181,11 +1265,16 @@ def _print_routes(project_path: str | None, as_json: bool) -> int:
     def live_record(
         kind: str, record: dict[str, object], url: str | None, client_url: str | None,
     ) -> dict[str, object]:
-        return {
+        item: dict[str, object] = {
             "kind": kind, "name": record["name"], "profile": record["profile"],
             "project": record.get("project"), "target_host": record["target_host"],
             "target_port": record["target_port"], "url": url, "client_url": client_url,
         }
+        if kind == "preview" and record.get("unit"):
+            item["unit"] = record["unit"]
+        elif kind == "forward" and record.get("user_unit"):
+            item["user_unit"] = record["user_unit"]
+        return item
 
     for preview in _load_previews(policy):
         if preview["owner"] != owner or (project is not None and preview["project"] != project):
@@ -1197,19 +1286,30 @@ def _print_routes(project_path: str | None, as_json: bool) -> int:
         else:
             managed_previews.add(preview["name"])
         records.append(live_record("preview", preview, url, client_url))
-    if project is None:
-        records.extend(
-            live_record("forward", route, *urls.for_forward(route))
-            for route in forwards if route["owner"] == owner and route["name"] not in managed_previews
-        )
-        for site in static_web_publish.list_sites(account):
-            name = str(site["site"])
-            if _NAME_PATTERN.fullmatch(name):
-                url = site["url"]
-                records.append({
-                    "kind": "site", "name": name, "profile": site["profile"], "project": None,
-                    "url": url, "client_url": _client_route_url(url, policy["access_sources"] or None),
-                })
+    for route in forwards:
+        if route["owner"] != owner or route["name"] in managed_previews:
+            continue
+        if project is not None and route.get("project") != project:
+            continue
+        records.append(live_record("forward", route, *urls.for_forward(route)))
+    for site in static_web_publish.list_sites(account):
+        name = str(site["site"])
+        if not _NAME_PATTERN.fullmatch(name):
+            continue
+        site_project = site.get("project") if isinstance(site.get("project"), str) else None
+        if project is not None and site_project != project:
+            continue
+        url = site["url"]
+        site_record: dict[str, object] = {
+            "kind": "site", "name": name, "profile": site["profile"], "project": site_project,
+            "url": url, "client_url": _client_route_url(url, policy["access_sources"] or None),
+            "refresh_ready": bool(site.get("refresh_ready", False)),
+        }
+        if site.get("published_at"):
+            site_record["published_at"] = site["published_at"]
+        if isinstance(site.get("source"), dict):
+            site_record["source"] = site["source"]
+        records.append(site_record)
 
     records.sort(key=lambda record: (record["kind"], record["name"]))
     if as_json:
@@ -1219,7 +1319,9 @@ def _print_routes(project_path: str | None, as_json: bool) -> int:
     for record in records:
         address = record["client_url"] or (f"{record['url']} (VM only)" if record["url"] else "URL unavailable")
         checkout = f"\t{record['project']}" if record["project"] else ""
-        print(f"{record['kind']}\t{record['name']}\t{address}{checkout}")
+        unit = record.get("unit") or record.get("user_unit")
+        unit_text = f"\t{unit}" if unit else ""
+        print(f"{record['kind']}\t{record['name']}\t{address}{checkout}{unit_text}")
     return 0
 
 
@@ -1566,6 +1668,16 @@ def _forward_add(args: argparse.Namespace) -> int:
         raise ValueError("--wait must be from 0 through 300 seconds")
     _validate_health_path(args.health)
     max_body_size = _validate_body_size(args.max_body_size, "--max-body-size")
+    project = (
+        _preview_project(args.project, pwd.getpwnam(owner))
+        if getattr(args, "project", None) is not None
+        else (existing.get("project") if existing is not None else None)
+    )
+    user_unit = (
+        _validate_user_unit(args.user_unit)
+        if getattr(args, "user_unit", None) is not None
+        else (existing.get("user_unit") if existing is not None else None)
+    )
     listen = _select_listen_port(args.listen, routes, policy, existing)
     route = {
         "listen": listen,
@@ -1575,6 +1687,8 @@ def _forward_add(args: argparse.Namespace) -> int:
         "target_host": target_host,
         "target_port": target_port,
         **({"max_body_size": max_body_size} if max_body_size is not None else {}),
+        **({"project": project} if project is not None else {}),
+        **({"user_unit": user_unit} if user_unit is not None else {}),
     }
     updated = [item for item in routes if item["name"] != name]
     updated.append(route)
@@ -1598,6 +1712,44 @@ def _forward_add(args: argparse.Namespace) -> int:
         )
     if args.open:
         _open_url(str(result["url"]), owner)
+    return 0
+
+
+@_serialized_mutation
+def _forward_link(args: argparse.Namespace) -> int:
+    if os.geteuid() != 0:
+        raise RuntimeError("HTTPS forward mutations require the control service")
+    if not any((args.project is not None, args.clear_project, args.user_unit is not None, args.clear_user_unit)):
+        raise ValueError("Specify at least one of --project, --clear-project, --user-unit or --clear-user-unit")
+    name = _validate_name(args.name, "forward name")
+    policy = _load_policy()
+    owner = _requesting_username(policy)
+    routes = _load_forwards(policy)
+    existing = next((route for route in routes if route["name"] == name), None)
+    if existing is None:
+        raise RuntimeError(f"HTTPS forward does not exist: {name}")
+    if existing["owner"] != owner:
+        raise RuntimeError(f"HTTPS forward is owned by another user: {name}")
+    if any(preview["name"] == name and preview["owner"] == owner for preview in _load_previews(policy)):
+        raise RuntimeError(f"Managed live preview {name} already tracks its checkout and service unit")
+    route = dict(existing)
+    if args.clear_project:
+        route.pop("project", None)
+    elif args.project is not None:
+        route["project"] = _preview_project(args.project, pwd.getpwnam(owner))
+    if args.clear_user_unit:
+        route.pop("user_unit", None)
+    elif args.user_unit is not None:
+        route["user_unit"] = _validate_user_unit(args.user_unit)
+    updated = [route if item["name"] == name else item for item in routes]
+    _write_forward_state(updated)
+    url, client_url = _ForwardURLs(policy, updated).for_forward(route)
+    result = {**route, "url": url, "client_url": client_url}
+    if args.json:
+        return write_result(success(**result))
+    details = [part for part in (route.get("project"), route.get("user_unit")) if part]
+    suffix = f" ({', '.join(str(part) for part in details)})" if details else " (unlinked)"
+    print(f"{name}: {url}{suffix}")
     return 0
 
 
@@ -1649,6 +1801,11 @@ def _forward_list(as_json: bool) -> int:
         preview = previews.get(str(route["name"]))
         if preview and _preview_matches_route(preview, route):
             record.update(project_name=os.path.basename(str(preview["project"])), unit=preview["unit"])
+        else:
+            if isinstance(route.get("project"), str):
+                record["project_name"] = os.path.basename(str(route["project"]))
+            if isinstance(route.get("user_unit"), str):
+                record["unit"] = route["user_unit"]
         routes.append(record)
     if as_json:
         return write_result(success(forwards=routes))
@@ -2755,10 +2912,63 @@ def _preview_prune(confirmed: bool, as_json: bool) -> int:
     return 0
 
 
+def _print_site_status(result: dict[str, object], *, as_json: bool) -> int:
+    try:
+        access_sources = _load_policy()["access_sources"] or None
+    except (OSError, RuntimeError, ValueError):
+        access_sources = None
+    url = result.get("url")
+    result = {
+        **result,
+        "client_url": _client_route_url(url if isinstance(url, str) else None, access_sources),
+    }
+    if as_json:
+        return write_result(success(**result))
+    address = result["client_url"] or (f"{result['url']} (VM only)" if result["url"] else "-")
+    print(f"{result['site']}\t{address}")
+    print(f"Profile: {result['profile']}")
+    if result.get("published_at"):
+        print(f"Published: {result['published_at']}")
+    if result.get("project"):
+        state = "present" if result.get("project_exists") else "missing"
+        print(f"Project: {result['project']} ({state})")
+    source = result.get("source")
+    if isinstance(source, dict) and source.get("commit"):
+        dirty = " (dirty)" if source.get("dirty") else ""
+        print(f"Published commit: {source['commit']}{dirty}")
+    current = result.get("current_source")
+    if isinstance(current, dict) and current.get("commit"):
+        dirty = " (dirty)" if current.get("dirty") else ""
+        print(f"Checkout commit: {current['commit']}{dirty}")
+    stale = result.get("stale")
+    freshness = "stale" if stale is True else "current" if stale is False else "unknown"
+    print(f"Freshness: {freshness}")
+    print(f"Refresh ready: {'yes' if result.get('refresh_ready') else 'no'}")
+    if result.get("remediation"):
+        print(result["remediation"])
+    return 0
+
+
 def _publish_site(args: argparse.Namespace) -> int:
     result = static_web_publish.publish(args)
     static_web_publish.print_publish_result(result, as_json=args.json)
     if args.open:
+        _open_url(str(result["url"]))
+    return 0 if result["ok"] else 1
+
+
+def _refresh_site(args: argparse.Namespace) -> int:
+    result = static_web_publish.refresh_site(args)
+    if not result["ok"] and result.get("stage") == "preflight":
+        if args.json:
+            return write_result(from_report(result, ok=False, issue=str(result.get("issue") or "refresh_failed"),
+                                            error=str(result.get("error") or "Site refresh could not start.")))
+        print(f"Error: {result.get('error') or 'Site refresh could not start.'}", file=sys.stderr)
+        if result.get("remediation"):
+            print(result["remediation"], file=sys.stderr)
+        return 1
+    static_web_publish.print_publish_result(result, as_json=args.json)
+    if args.open and result.get("url"):
         _open_url(str(result["url"]))
     return 0 if result["ok"] else 1
 
@@ -2789,6 +2999,13 @@ def main(argv: list[str] | None = None) -> int:
                     delegated_args.extend(["--project", project])
                     if preview_argv:
                         delegated_args.extend(["--", *preview_argv])
+                elif (
+                    args.command == "forward"
+                    and args.forward_command in ("add", "link")
+                    and getattr(args, "project", None) is not None
+                    and not args.project.startswith("~")
+                ):
+                    delegated_args.extend(["--project", os.path.abspath(args.project)])
                 return basaltwater_web_control.request(delegated_args, as_json=args.json)
         if args.command == "publish":
             if args.publish_kind == "godot":
@@ -2802,6 +3019,10 @@ def main(argv: list[str] | None = None) -> int:
                 return _print_sites(args.json)
             if args.site_command == "url":
                 return _print_site_url(args.name)
+            if args.site_command == "status":
+                return _print_site_status(static_web_publish.site_status(args), as_json=args.json)
+            if args.site_command == "refresh":
+                return _refresh_site(args)
             if args.site_command == "doctor":
                 return _site_doctor(args.name, args.json)
             if args.site_command == "verify":
@@ -2840,6 +3061,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "forward":
             if args.forward_command == "add":
                 return _forward_add(args)
+            if args.forward_command == "link":
+                return _forward_link(args)
             if args.forward_command == "remove":
                 return _forward_remove(args)
             if args.forward_command in ("list", "ls"):
@@ -2880,7 +3103,7 @@ def main(argv: list[str] | None = None) -> int:
             fields = {}
             if operation == "resolve":
                 fields["navigation"] = None
-            if operation in {"add", "migrate-legacy", "prune", "publish", "reconcile", "remove", "restart", "start", "stop"}:
+            if operation in {"add", "link", "migrate-legacy", "prune", "publish", "reconcile", "refresh", "remove", "restart", "start", "stop"}:
                 fields.update(stage=operation.replace("-", "_"), effect="none" if issue == "invalid_input" else "unknown")
             return write_result(failure(issue, str(exc), **fields))
         print(f"Error: {exc}", file=sys.stderr)

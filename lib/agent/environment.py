@@ -580,6 +580,20 @@ def inspect_environment(repository: str, *, project_runtime: bool = False,
         from lib.node_toolchain import inspect_project_node_context
 
         runtime = inspect_project_node_context(root)
+    web_gateway = None
+    if (not scopes or "web" in scopes) and tools.get("basaltwater-web"):
+        web_gateway = {
+            "command": tools["basaltwater-web"],
+            "routes_argv": ["basaltwater-web", "routes", "--project", root, "--json"],
+            "all_routes_argv": ["basaltwater-web", "routes", "--json"],
+            "memory_argv": ["basaltw", "agent", "memory", "list", "--project", root, "--json"],
+            "instructions": (
+                "Inspect basaltwater-web routes --project . --json for managed LAN sites, previews and linked forwards "
+                "recorded for this checkout, or basaltwater-web routes --json for all owned routes on this host. "
+                "Check basaltw agent memory list --project . --json for private hosting notes; absence on this host "
+                "does not rule out a separate LAN host."
+            ),
+        }
     result = {
         "schema_version": 1,
         "basaltwater": installation,
@@ -599,6 +613,7 @@ def inspect_environment(repository: str, *, project_runtime: bool = False,
             },
             "contexts": browser_context_inventory(root),
         } if not scopes or "browser" in scopes else None,
+        "web_gateway": web_gateway,
         "publishing": {
             "plan": publishing_plan,
             "tools": {name: tools[name] for name in ("butler", "steamcmd")},
@@ -646,6 +661,8 @@ def scoped_environment(result: dict[str, object], capabilities: list[str]) -> di
         fields.add("workstation")
     if "browser" in scopes:
         fields.add("browser")
+    if "web" in scopes:
+        fields.add("web_gateway")
     if "desktop" in scopes:
         fields.update(("desktop_applications", "desktop_skills"))
     if "development" in scopes:
@@ -787,6 +804,8 @@ def run_manifest_command(args: argparse.Namespace) -> int:
     browser = result["browser"]
     print(f"Browser: {browser['instructions']}")
     print(f"Managed Playwright: {browser['managed_playwright']['readiness']}")
+    if gateway := result.get("web_gateway"):
+        print(f"Web gateway: {shlex.join(gateway['routes_argv'])} | {shlex.join(gateway['all_routes_argv'])}")
     print(f"Legacy browser artifacts: {workspace['legacy_browser_artifacts']} (directory convention; not a browser capability)")
     for artifact in workspace["artifact_directories"]:
         print(f"Artifact directory: {artifact['path']} ({'ignored' if artifact['ignored'] else 'not ignored'})")

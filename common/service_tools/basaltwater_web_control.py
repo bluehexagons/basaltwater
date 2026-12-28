@@ -30,6 +30,7 @@ MAX_OUTPUT_BYTES = 1048576
 COMMAND_TIMEOUT_SECONDS = 3600
 ALLOWED_MUTATIONS = {
     ("forward", "add"),
+    ("forward", "link"),
     ("forward", "remove"),
     ("forward", "prune"),
     ("preview", "start"),

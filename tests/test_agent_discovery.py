@@ -121,6 +121,30 @@ class AgentDiscoveryTests(unittest.TestCase):
         self.assertIn("summary_line", compute)
         self.assertGreaterEqual(compute["recommended_parallel_jobs"], 1)
 
+    def test_context_surfaces_basaltwater_web_when_installed(self):
+        from argparse import Namespace
+        from lib.agent.discovery import run_context_command
+
+        installed = {"basaltwater-web", "git"}
+        with (patch("lib.agent.discovery.platform.system", return_value="Linux"),
+              patch("lib.agent.discovery.platform.release", return_value="6.12.0"),
+              patch("lib.agent.discovery.platform.freedesktop_os_release", return_value={"ID": "debian"}),
+              patch("lib.agent.discovery.is_cachyos", return_value=False),
+              patch("lib.agent.discovery.inspect_skill_catalogs", return_value={"catalogs": []}),
+              patch("lib.agent.discovery.installed_skill_names", return_value=[]),
+              patch("lib.user_paths.effective_home", return_value="/home/example"),
+              patch("lib.agent.discovery.shutil.which", side_effect=lambda name: "/usr/local/bin/" + name if name in installed else None),
+              patch("subprocess.Popen", side_effect=AssertionError("Discovery must not execute tools"))):
+            result = inspect_context()
+            with patch("sys.stdout", new_callable=io.StringIO) as output:
+                self.assertEqual(run_context_command(Namespace(json=False)), 0)
+        self.assertEqual(result["tools_on_path"]["web"], ["basaltwater-web"])
+        self.assertEqual(
+            result["help_routes"]["managed LAN HTTPS sites, previews and forwards"],
+            "basaltwater-web --help",
+        )
+        self.assertIn("Web gateway: basaltwater-web routes --project . --json", output.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

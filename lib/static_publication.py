@@ -88,12 +88,92 @@ def artifact_hashes(root: str) -> dict[str, object]:
     return dict(sorted(result.items()))
 
 
+def _validate_relative_path(value: object, label: str) -> str:
+    if (
+        not isinstance(value, str) or os.path.isabs(value)
+        or os.path.normpath(value) != value or value == ".." or value.startswith("../")
+    ):
+        raise ValueError(f"Unsafe {label} path")
+    validate_filesystem_path(value)
+    return value
+
+
+def _validate_project_path(value: object) -> str:
+    if (
+        not isinstance(value, str) or not os.path.isabs(value)
+        or os.path.normpath(value) != value
+        or any(ord(character) < 32 or ord(character) == 127 for character in value)
+    ):
+        raise ValueError("Unsafe publication project path")
+    validate_filesystem_path(value)
+    return value
+
+
+def _validate_optional_label(value: object, label: str) -> str | None:
+    if value is None:
+        return None
+    if (
+        not isinstance(value, str) or not 1 <= len(value) <= 256
+        or value.strip() != value or not value.isprintable()
+        or any(ord(character) < 32 or ord(character) == 127 for character in value)
+    ):
+        raise ValueError(f"Invalid publication {label}")
+    return value
+
+
+def validate_publish_settings(value: object) -> dict[str, object]:
+    """Validate non-secret build/publish options retained in a private receipt."""
+    if not isinstance(value, dict):
+        raise ValueError("Invalid publication publish settings")
+    profile = value.get("profile")
+    no_build = value.get("no_build")
+    output = value.get("output")
+    if profile not in ("static", "godot") or type(no_build) is not bool:
+        raise ValueError("Invalid publication publish settings")
+    if output is not None:
+        _validate_relative_path(output, "publication publish output")
+    if profile == "static":
+        expected_keys = {"profile", "no_build", "output", "build_script", "no_install"}
+        if set(value) != expected_keys or type(value.get("no_install")) is not bool:
+            raise ValueError("Invalid static publication publish settings")
+        build_script = _validate_optional_label(value.get("build_script"), "build script")
+        if no_build and build_script is not None:
+            raise ValueError("Static --no-build publication cannot record a build script")
+        return {
+            "profile": "static",
+            "no_build": no_build,
+            "output": output,
+            "build_script": build_script,
+            "no_install": value["no_install"],
+        }
+    expected_keys = {"profile", "no_build", "output", "preset", "debug", "no_precompress"}
+    if (
+        set(value) != expected_keys
+        or type(value.get("debug")) is not bool
+        or type(value.get("no_precompress")) is not bool
+    ):
+        raise ValueError("Invalid Godot publication publish settings")
+    preset = _validate_optional_label(value.get("preset"), "export preset")
+    if no_build and (preset is not None or value["debug"]):
+        raise ValueError("Godot --no-build publication cannot record export build flags")
+    return {
+        "profile": "godot",
+        "no_build": no_build,
+        "output": output,
+        "preset": preset,
+        "debug": value["debug"],
+        "no_precompress": value["no_precompress"],
+    }
+
+
 def write_receipt(
     root: str, project: str | None, *, output: str | None, published_at: str, built: bool,
     source_before_build: dict[str, object] | None = None,
+    publish: dict[str, object] | None = None,
 ) -> dict[str, object]:
     """Stage the receipt with its snapshot so both activate or roll back together."""
-    source = source_state(project) if project is not None else {"commit": None, "dirty": None}
+    normalized_project = _validate_project_path(os.path.realpath(project)) if project is not None else None
+    source = source_state(normalized_project) if normalized_project is not None else {"commit": None, "dirty": None}
     if source_before_build is not None:
         if source_before_build["commit"] != source["commit"]:
             source = {"commit": None, "dirty": None}
@@ -101,13 +181,17 @@ def write_receipt(
             source = {**source, "dirty": True}
         elif source_before_build["dirty"] is None and source["dirty"] is False:
             source = {**source, "dirty": None}
-    receipt = {
+    receipt: dict[str, object] = {
         "version": 1,
         "source": source,
         "output": output,
         "published_at": published_at, "build_performed": built,
         "artifacts": artifact_hashes(root),
     }
+    if normalized_project is not None:
+        receipt["project"] = normalized_project
+    if publish is not None:
+        receipt["publish"] = validate_publish_settings(publish)
     if len((json.dumps(receipt, indent=2, sort_keys=True, allow_nan=False) + "\n").encode("utf-8")) > MAX_RECEIPT_BYTES:
         raise ReceiptLimitError("Publication receipt exceeds its size limit")
     write_json_atomic(os.path.join(root, RECEIPT_FILE), receipt, mode=0o600, sort_keys=True)
@@ -124,12 +208,11 @@ def read_receipt(root: str) -> dict[str, object]:
         raise ValueError("Unsupported publication receipt")
     output = value.get("output")
     if output is not None:
-        if (
-            not isinstance(output, str) or os.path.isabs(output)
-            or os.path.normpath(output) != output or output == ".." or output.startswith("../")
-        ):
-            raise ValueError("Unsafe publication output path")
-        validate_filesystem_path(output)
+        _validate_relative_path(output, "publication output")
+    if value.get("project") is not None:
+        _validate_project_path(value["project"])
+    if value.get("publish") is not None:
+        validate_publish_settings(value["publish"])
     artifacts, source = value.get("artifacts"), value.get("source")
     if not isinstance(artifacts, dict) or not 1 <= len(artifacts) <= MAX_ARTIFACTS or "index.html" not in artifacts:
         raise ValueError("Invalid publication artifact inventory")

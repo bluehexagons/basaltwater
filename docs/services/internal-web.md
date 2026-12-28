@@ -21,7 +21,8 @@ is missing, provision a gateway-capable feature before continuing; the
 Run `basaltwater-web routes` for one list of your published sites, supervised
 previews, and HTTPS forwards. The list distinguishes a saved snapshot from a
 live server even when they share a name. `basaltwater-web routes --project .`
-finds supervised previews for the current checkout. Add `--json` to use the
+finds published sites, supervised previews, and linked forwards recorded for
+the current checkout. Add `--json` to use the
 inventory in a script. Use `client_url` as the candidate link and verify the
 page before sharing it. Rows marked **VM only** are for on-host checks.
 See the [route inventory and verification workflow](internal-web-publishing.md#inspect-managed-routes).
