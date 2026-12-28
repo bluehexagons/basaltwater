@@ -72,7 +72,9 @@ different size for the same request ID fails. `BuildJobStore.submit()` supplies
 the queue's own durable replay protection, so losing its response does not
 create a second job.
 
-An interrupted or invalid stream leaves its intent and fixed `.part` file in
+An upload that runs out of space or quota before publication is withdrawn with
+its intent, so the same request can upload again when there is room. Any other
+interrupted or invalid stream leaves its intent and fixed `.part` file in
 place. A later call refuses that incomplete intent and does not overwrite or
 resume the partial data. A fully published source left before queue submission
 is recoverable by verifying its type, owner, link count, mode, size, stable

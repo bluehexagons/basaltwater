@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import math
 import os
@@ -142,6 +143,53 @@ def write_json_atomic(
         if len(content) > max_bytes:
             raise ValueError(f"JSON file exceeds {max_bytes} bytes: {path}")
     write_bytes_atomic(path, content, mode=mode, uid=uid, gid=gid)
+
+
+def create_file_durable(name: str, content: bytes, *, dir_fd: int, mode: int = 0o600) -> None:
+    """Publish a complete new file in an open directory without replacing a name.
+
+    Content is written and synced before the file has a name, so a full disk or
+    crash cannot leave a partial record that a later scan rejects. Filesystems
+    without unnamed files get a named one that is removed again on failure. A
+    directory sync failure is ambiguous and leaves the complete file in place.
+    """
+    flags = os.O_WRONLY | os.O_CLOEXEC
+    try:
+        descriptor = os.open(".", flags | os.O_TMPFILE, mode, dir_fd=dir_fd)
+        named = False
+    except OSError as exc:
+        if exc.errno not in {errno.EOPNOTSUPP, errno.EISDIR}:
+            raise
+        descriptor = os.open(name, flags | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode, dir_fd=dir_fd)
+        named = True
+    try:
+        try:
+            os.fchmod(descriptor, mode)
+            view = memoryview(content)
+            while view:
+                view = view[os.write(descriptor, view):]
+            os.fsync(descriptor)
+            if not named:
+                os.link(f"/proc/self/fd/{descriptor}", name, dst_dir_fd=dir_fd, follow_symlinks=True)
+        except BaseException:
+            if named:
+                os.unlink(name, dir_fd=dir_fd)
+            raise
+        if not os.path.samestat(os.fstat(descriptor), os.stat(name, dir_fd=dir_fd, follow_symlinks=False)):
+            raise ValueError(f"New file changed while persisting: {name}")
+        os.fsync(dir_fd)
+    finally:
+        os.close(descriptor)
+
+
+def storage_exhausted(*errors: BaseException | None) -> bool:
+    """Report whether a full filesystem or quota caused any of the errors."""
+    for error in errors:
+        while error is not None:
+            if isinstance(error, OSError) and error.errno in {errno.ENOSPC, errno.EDQUOT}:
+                return True
+            error = error.__cause__ or error.__context__
+    return False
 
 
 def ensure_directory_durable(path: str) -> None:

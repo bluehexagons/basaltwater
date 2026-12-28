@@ -88,7 +88,11 @@ each directive. Mock host observations such as disk usage and assert exact
 values and threshold boundaries. Coverage overlap helps locate candidates;
 it does not establish that their assertions or failure inputs are redundant.
 For storage limits, lower the fixture's limit instead of generating large
-volumes of data. For timeout logic, advance fixture timestamps and control the
+volumes of data. For recovery on a full disk, use the small real tmpfs in
+[`tests/limited_storage.py`](../../../tests/limited_storage.py) and sweep sizes
+across its byte and inode limits. An injected error does not show what still
+occupies the space. These tests skip where private namespaces are refused, so
+keep one case with injected errors beside them. For timeout logic, advance fixture timestamps and control the
 owning module's timer; retain real transport tests for connection lifecycle.
 Synchronize concurrent tests on events instead of fixed sleeps, and keep mocks
 local so they do not change the event loop's clock or unrelated tasks.

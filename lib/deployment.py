@@ -22,7 +22,10 @@ from lib.remote_utils import USER_SHELL_ENV_OPTIONS, run
 from lib.setup_directories import check_directory_path
 from lib.local_http import open_loopback
 from lib.operation_state import OperationRecord, OperationStateError, OperationStateStore
-from lib.atomic_io import ensure_directory_durable, fsync_tree, remove_file_durable, rename_path_durable, write_json_atomic, write_text_atomic
+from lib.atomic_io import (
+    ensure_directory_durable, fsync_tree, remove_file_durable, rename_path_durable, storage_exhausted,
+    write_json_atomic, write_text_atomic,
+)
 from lib.state_read import StateReadError, read_state_object
 from lib.static_release import snapshot_static_release
 from lib.unit_transaction import UnitRecoveryError, inspect_unit_state, snapshot_unit_file
@@ -228,16 +231,6 @@ class DeploymentOrchestrator:
                 return path
 
     @staticmethod
-    def _storage_exhausted(*errors: Optional[BaseException]) -> bool:
-        """Report whether a full filesystem or quota caused any of the errors."""
-        for error in errors:
-            while error is not None:
-                if getattr(error, "errno", None) in {errno.ENOSPC, errno.EDQUOT}:
-                    return True
-                error = error.__cause__ or error.__context__
-        return False
-
-    @staticmethod
     def _discard_candidates(*directories: str) -> None:
         """Remove this operation's private trees that never became the release."""
         for directory in directories:
@@ -420,7 +413,7 @@ class DeploymentOrchestrator:
                     backup_path = None
             except Exception as exc:
                 recovery_errors.append(type(exc).__name__)
-            if not recovery_errors and self._storage_exhausted(error, journal_error):
+            if not recovery_errors and storage_exhausted(error, journal_error):
                 # The previous release is back. Give up the rejected copy so
                 # its space can record the outcome.
                 self._discard_candidates(staging_path)
@@ -1347,7 +1340,7 @@ class DeploymentOrchestrator:
                         backup_path = None
                 except Exception as exc:
                     rollback_errors.append(str(exc))
-                if not rollback_errors and self._storage_exhausted(deployment_error, journal_error):
+                if not rollback_errors and storage_exhausted(deployment_error, journal_error):
                     # The previous tree is back and new units are stopped. Give
                     # up the rejected copy so units, ports and the outcome fit.
                     self._discard_candidates(failed_path, staging_path)

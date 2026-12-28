@@ -17,6 +17,12 @@ retry until the recorded recovery path is inspected.
 | Application deployment | Static and manifest deployment orchestration | Stage a sibling release, retain the previous tree through activation and health checks, and preserve recovery state after interruption. |
 | Generated Nginx configuration | Nginx reconciliation | Use its own lock, durable snapshots, `nginx -t`, reload verification, and recovery marker. This is separate from application release activation. |
 
+A full filesystem must not prevent recovery or block unrelated work. Free data
+the operation owns and never published before recording its outcome. Choose
+names for rollback without creating files. Publish records in a shared store
+with `create_file_durable()`, since one partial record can block every user of
+that store.
+
 Grouped unit rollback restores services before their timers or paths. Native
 mount pairs require the automount to start before its matching mount: systemd
 rejects starting an automount over an already mounted path. Keep this ordering

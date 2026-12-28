@@ -382,6 +382,8 @@ snapshots or distinguish logical quota, physical storage and record exhaustion.
 Staging failures report the target operation ID when a typed request started.
 `artifact_byte_limit` and `artifact_record_limit` identify target logical
 limits. `storage_exhausted` identifies a filesystem capacity or quota error.
+The target removes that attempt's partial files. Free enough space, then rerun
+with `--retry-build-setup`.
 
 For a bounded offline view of an unfinished controller build setup, use the
 release or source revision that started it from the controller checkout or

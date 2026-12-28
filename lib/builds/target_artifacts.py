@@ -8,7 +8,7 @@ reservation to one verified immutable bundle without executing its contents.
 from __future__ import annotations
 
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 import ctypes
 import errno
 import fcntl
@@ -18,6 +18,7 @@ import shutil
 import stat
 from typing import Any, BinaryIO
 
+from lib.atomic_io import create_file_durable, storage_exhausted
 from lib.builds.admission import DeploymentAdmissionStore
 from lib.builds.artifacts import MAGIC, unpack_artifact
 from lib.builds.protocol import (
@@ -269,19 +270,7 @@ class BuildTargetArtifactStore:
             if os.pwrite(lock_fd, _WITNESS, 0) != len(_WITNESS):
                 raise OSError("Target artifact stable lock witness write was incomplete")
             os.fsync(lock_fd)
-        marker_fd = os.open(
-            _INITIALIZED_NAME,
-            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0),
-            0o600,
-            dir_fd=root_fd,
-        )
-        try:
-            os.fchmod(marker_fd, 0o600)
-            _write_all(marker_fd, _WITNESS)
-            os.fsync(marker_fd)
-        finally:
-            os.close(marker_fd)
-        os.fsync(root_fd)
+        create_file_durable(_INITIALIZED_NAME, _WITNESS, dir_fd=root_fd)
 
     @staticmethod
     def _reservation(artifact_size: int, expanded_limit: int) -> int:
@@ -442,7 +431,7 @@ class BuildTargetArtifactStore:
                              or ".retired" in suffix_set and ".bundle" in suffix_set):
                 raise ValueError("Target artifact retirement has conflicting evidence")
             if ".ready" in suffix_set and (".bundle" not in suffix_set and not retiring
-                                             or ".part" in suffix_set or ".verify" in suffix_set):
+                                             or ".part" in suffix_set):
                 raise ValueError("Target artifact ready marker has ambiguous bundle evidence")
             for suffix in suffix_set - {".intent.json", ".verify"}:
                 name = self._entry_name(operation_id, suffix)
@@ -535,7 +524,7 @@ class BuildTargetArtifactStore:
             revision = hashlib.sha256(encode_document(record)).hexdigest()
             retired = ".retired" in suffixes
             pending = ".retiring" in suffixes
-            if not retired and not pending and suffixes != {".intent.json", ".ready", ".bundle"}:
+            if not retired and not pending and suffixes - {".verify"} != {".intent.json", ".ready", ".bundle"}:
                 raise ValueError("Only complete published bundles can be retired")
             report = dict(operation_id=operation_id, revision=revision,
                           status="retired" if retired else "pending" if pending else "eligible",
@@ -552,6 +541,7 @@ class BuildTargetArtifactStore:
                 raise ValueError("Target retirement revision changed")
             if not retired:
                 if not pending:
+                    self._remove_verification(root_fd, operation_id)
                     self._create_file(root_fd, operation_id + ".retiring", self._readiness(record), "retirement intent")
                 if ".bundle" in suffixes:
                     named = os.stat(operation_id + ".bundle", dir_fd=root_fd, follow_symlinks=False)
@@ -564,24 +554,9 @@ class BuildTargetArtifactStore:
             return report | {"status": "retired"}
 
     def _create_file(self, root_fd: int, name: str, content: bytes, label: str) -> None:
-        descriptor = os.open(
-            name,
-            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0),
-            0o600,
-            dir_fd=root_fd,
-        )
-        try:
-            os.fchmod(descriptor, 0o600)
-            _write_all(descriptor, content)
-            os.fsync(descriptor)
-            named = os.stat(name, dir_fd=root_fd, follow_symlinks=False)
-            opened = os.fstat(descriptor)
-            _check_regular(opened, label, modes=frozenset({0o600}), exact_size=len(content))
-            if _identity(named) != _identity(opened):
-                raise ValueError(f"Target artifact {label} changed while persisting")
-            os.fsync(root_fd)
-        finally:
-            os.close(descriptor)
+        create_file_durable(name, content, dir_fd=root_fd)
+        _check_regular(os.stat(name, dir_fd=root_fd, follow_symlinks=False), label,
+                       modes=frozenset({0o600}), exact_size=len(content))
 
     def _create_intent(self, root_fd: int, record: dict[str, Any]) -> None:
         encoded = encode_document(record, maximum=MAX_INTENT_BYTES)
@@ -711,6 +686,11 @@ class BuildTargetArtifactStore:
     ) -> None:
         operation_id = record["operation_id"]
         verification_name = self._entry_name(operation_id, ".verify")
+        replay = suffix == ".bundle"
+        if replay:
+            # The retained bundle is the evidence. Its unpacked copy is only
+            # scratch, and an interrupted replay can leave one behind.
+            self._remove_verification(root_fd, operation_id)
         os.mkdir(verification_name, mode=0o700, dir_fd=root_fd)
         verification_fd = os.open(verification_name, _DIRECTORY, dir_fd=root_fd)
         try:
@@ -723,14 +703,39 @@ class BuildTargetArtifactStore:
             os.close(verification_fd)
         bundle_path = os.path.join(self.root, self._entry_name(operation_id, suffix))
         destination = os.path.join(self.root, verification_name, "verified")
-        unpack_artifact(
-            bundle_path,
-            request,
-            destination,
-            expected_sha256=record["artifact_sha256"],
-        )
-        shutil.rmtree(verification_name, dir_fd=root_fd)
-        os.fsync(root_fd)
+        try:
+            unpack_artifact(
+                bundle_path,
+                request,
+                destination,
+                expected_sha256=record["artifact_sha256"],
+            )
+        except BaseException:
+            if replay:
+                with suppress(OSError):
+                    self._remove_verification(root_fd, operation_id)
+            raise
+        self._remove_verification(root_fd, operation_id)
+
+    def _remove_verification(self, root_fd: int, operation_id: str) -> None:
+        """Remove an unpacked copy while holding the store lock."""
+        with suppress(FileNotFoundError):
+            shutil.rmtree(self._entry_name(operation_id, ".verify"), dir_fd=root_fd)
+            os.fsync(root_fd)
+
+    def _withdraw(self, root_fd: int, operation_id: str) -> None:
+        """Undo an unacknowledged stage that ran out of space.
+
+        Its payload may hold the last free space, and the same operation must
+        be able to stage again once there is room. The intent goes last, so an
+        interruption leaves incomplete evidence for this operation only.
+        """
+        with suppress(OSError):
+            self._remove_verification(root_fd, operation_id)
+            for suffix in (".ready", ".uncertain", ".part", ".bundle", ".intent.json"):
+                with suppress(FileNotFoundError):
+                    os.unlink(self._entry_name(operation_id, suffix), dir_fd=root_fd)
+            os.fsync(root_fd)
 
     def _verify_request(
         self,
@@ -930,9 +935,14 @@ class BuildTargetArtifactStore:
                     raise TargetArtifactCapacityError(
                         "artifact_record_limit", "Target artifact store lacks retained metadata capacity",
                     )
-                self._create_intent(root_fd, expected)
-                self._write_part(root_fd, expected, source)
-                self._verify_request(root_fd, expected, job, ".part")
+                try:
+                    self._create_intent(root_fd, expected)
+                    self._write_part(root_fd, expected, source)
+                    self._verify_request(root_fd, expected, job, ".part")
+                except Exception as error:
+                    if storage_exhausted(error):
+                        self._withdraw(root_fd, operation_id)
+                    raise
                 created = True
 
         # Recheck the reservation after consuming and verifying the complete body.
@@ -957,15 +967,20 @@ class BuildTargetArtifactStore:
                 if suffixes != {".intent.json", ".part"}:
                     raise ValueError("Target artifact evidence changed before publication")
                 self._verify_file(root_fd, record, ".part")
-                _rename_noreplace(
-                    root_fd, self._entry_name(operation_id, ".part"),
-                    self._entry_name(operation_id, ".bundle"),
-                )
-                # Failure here is uncertain: keep the published evidence but do
-                # not create the ready marker that permits replay acknowledgement.
-                self._sync_after_rename(root_fd)
-                self._verify_file(root_fd, record, ".bundle")
-                self._create_ready(root_fd, record)
+                try:
+                    _rename_noreplace(
+                        root_fd, self._entry_name(operation_id, ".part"),
+                        self._entry_name(operation_id, ".bundle"),
+                    )
+                    # Failure here is uncertain: keep the published evidence but do
+                    # not create the ready marker that permits replay acknowledgement.
+                    self._sync_after_rename(root_fd)
+                    self._verify_file(root_fd, record, ".bundle")
+                    self._create_ready(root_fd, record)
+                except Exception as error:
+                    if storage_exhausted(error):
+                        self._withdraw(root_fd, operation_id)
+                    raise
 
         # Final status check occurs outside the staging lock, including replays.
         self._admission(

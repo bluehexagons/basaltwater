@@ -128,6 +128,13 @@ A ready-marker write or sync failure adds a retained uncertainty marker when
 the filesystem still accepts writes; that operation also requires
 reconciliation.
 
+A stage that runs out of space or quota before acknowledgement is withdrawn:
+its partial bytes, verification tree and intent are removed. The same operation
+can stage again when there is room. Intents and markers are published whole
+through `create_file_durable()`, so a full disk or crash cannot leave a partial
+record that blocks other applications. Replay unpacks a scratch copy beside the
+retained bundle. A leftover copy is removed by the next replay or retirement.
+
 The lock witness and directory scan also reject retained bytes whose intent or
 initialization evidence has been lost. Preserve all evidence for operator
 reconciliation; this store has no reset or repair API.

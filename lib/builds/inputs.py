@@ -9,7 +9,7 @@ It does not own authentication, project policy, or stream deadlines.
 from __future__ import annotations
 
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 import ctypes
 import errno
 import fcntl
@@ -19,6 +19,7 @@ import re
 import stat
 from typing import Any, BinaryIO
 
+from lib.atomic_io import create_file_durable, storage_exhausted
 from lib.builds.jobs import BuildJobStore
 from lib.builds.protocol import (
     MAX_ARTIFACT_BYTES,
@@ -336,19 +337,7 @@ class BuildInputStore:
             if os.pwrite(lock_fd, _WITNESS, 0) != len(_WITNESS):
                 raise OSError("Build input stable lock witness write was incomplete")
             os.fsync(lock_fd)
-        marker_fd = os.open(
-            _INITIALIZED_NAME,
-            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0),
-            0o600,
-            dir_fd=root_fd,
-        )
-        try:
-            os.fchmod(marker_fd, 0o600)
-            _write_all(marker_fd, _WITNESS)
-            os.fsync(marker_fd)
-        finally:
-            os.close(marker_fd)
-        os.fsync(root_fd)
+        create_file_durable(_INITIALIZED_NAME, _WITNESS, dir_fd=root_fd)
 
     @staticmethod
     def _validate_intent(value: object, *, request_id: str) -> dict[str, Any]:
@@ -573,24 +562,24 @@ class BuildInputStore:
         if len(encoded) > MAX_INTENT_BYTES:
             raise ValueError("Build input intent exceeds its encoded-size limit")
         name = record["request_id"] + ".upload.json"
-        descriptor = os.open(
-            name,
-            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0),
-            0o600,
-            dir_fd=root_fd,
-        )
-        try:
-            os.fchmod(descriptor, 0o600)
-            _write_all(descriptor, encoded)
-            os.fsync(descriptor)
-            named = _stat_named(root_fd, name, "new intent")
-            opened = os.fstat(descriptor)
-            _check_regular(opened, "new intent", modes=frozenset({0o600}), exact_size=len(encoded))
-            if not _same_file(named, opened):
-                raise ValueError("Build input intent changed while persisting")
+        create_file_durable(name, encoded, dir_fd=root_fd)
+        _check_regular(_stat_named(root_fd, name, "new intent"), "new intent",
+                       modes=frozenset({0o600}), exact_size=len(encoded))
+
+    @staticmethod
+    def _withdraw(root_fd: int, request_id: str) -> None:
+        """Undo an unpublished upload that ran out of space.
+
+        Its bytes may hold the last free space, and the same request must be
+        able to upload again. A published source stays for exact replay.
+        """
+        with suppress(OSError):
+            if request_id + ".source" in os.listdir(root_fd):
+                return
+            for suffix in (".part", ".upload.json"):
+                with suppress(FileNotFoundError):
+                    os.unlink(request_id + suffix, dir_fd=root_fd)
             os.fsync(root_fd)
-        finally:
-            os.close(descriptor)
 
     def _sync_part(self, descriptor: int) -> None:
         """Persist completed bytes and make a staged input read-only."""
@@ -853,9 +842,14 @@ class BuildInputStore:
 
                 # The exclusive, synced intent is durable before the source
                 # stream is read or the fixed partial-file name is created.
-                self._create_intent(root_fd, expected_intent)
-                self._write_part(
-                    root_fd, request_id, source, source_size, expected_source_sha256,
-                )
+                try:
+                    self._create_intent(root_fd, expected_intent)
+                    self._write_part(
+                        root_fd, request_id, source, source_size, expected_source_sha256,
+                    )
+                except Exception as error:
+                    if storage_exhausted(error):
+                        self._withdraw(root_fd, request_id)
+                    raise
                 self._verify_published(root_fd, request_id, source_size, expected_source_sha256)
                 return jobs.submit(job, owner=principal)

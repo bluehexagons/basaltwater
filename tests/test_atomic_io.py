@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import subprocess
@@ -10,7 +11,65 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from lib.atomic_io import fsync_tree, read_json_file, remove_file_durable, rename_path_durable, write_bytes_atomic, write_json_atomic, write_text_atomic
+from lib.atomic_io import (
+    create_file_durable, fsync_tree, read_json_file, remove_file_durable, rename_path_durable, storage_exhausted,
+    write_bytes_atomic, write_json_atomic, write_text_atomic,
+)
+
+
+class TestCreateFileDurable(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.directory = temporary.name
+        self.descriptor = os.open(self.directory, os.O_RDONLY | os.O_DIRECTORY)
+        self.addCleanup(os.close, self.descriptor)
+        self.path = os.path.join(self.directory, "record")
+
+    def modes(self):
+        """Run with and without filesystem support for unnamed files."""
+        yield "unnamed"
+        real_open = os.open
+
+        def unsupported(path, flags, *args, **kwargs):
+            if flags & os.O_TMPFILE == os.O_TMPFILE:
+                raise OSError(errno.EOPNOTSUPP, "Operation not supported")
+            return real_open(path, flags, *args, **kwargs)
+
+        with patch("lib.atomic_io.os.open", side_effect=unsupported):
+            yield "named"
+
+    def test_publishes_complete_private_content_and_never_replaces(self):
+        for mode in self.modes():
+            with self.subTest(mode=mode):
+                create_file_durable("record", b"complete", dir_fd=self.descriptor)
+                info = os.stat(self.path)
+                self.assertEqual((info.st_mode & 0o7777, info.st_nlink), (0o600, 1))
+                with self.assertRaises(FileExistsError):
+                    create_file_durable("record", b"other", dir_fd=self.descriptor)
+                with open(self.path, "rb") as stream:
+                    self.assertEqual(stream.read(), b"complete")
+                self.assertEqual(os.listdir(self.directory), ["record"])
+                os.unlink(self.path)
+
+    def test_failed_write_or_sync_leaves_no_name_behind(self):
+        for mode in self.modes():
+            for call in ("write", "fsync"):
+                with self.subTest(mode=mode, call=call), patch(
+                    f"lib.atomic_io.os.{call}", side_effect=OSError(errno.ENOSPC, "No space left on device"),
+                ), self.assertRaises(OSError):
+                    create_file_durable("record", b"complete", dir_fd=self.descriptor)
+                self.assertEqual(os.listdir(self.directory), [])
+
+    def test_storage_exhaustion_is_found_through_wrapped_errors(self):
+        try:
+            try:
+                raise OSError(errno.EDQUOT, "Disk quota exceeded")
+            except OSError as error:
+                raise RuntimeError("activation failed") from error
+        except RuntimeError as error:
+            self.assertTrue(storage_exhausted(None, error))
+        self.assertFalse(storage_exhausted(None, OSError(errno.EIO, "Input/output error"), ValueError()))
 
 
 class TestAtomicIO(unittest.TestCase):
