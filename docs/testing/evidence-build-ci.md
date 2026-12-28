@@ -20,6 +20,22 @@ was preserved. A bounded 256 MiB scratch exhaustion failed the owned job without
 an artifact, removed scratch and released capacity. A fresh nested build then
 completed.
 
+On an isolated Debian 13 QEMU builder at `5db00a72`, killing the managed worker
+left its build service active and its ext4 scratch mounted. Settlement refused
+while the build service was active. After it stopped, settlement unmounted and
+removed scratch, kept the log and recorded the job as `uncertain`. A second
+case rebooted before settlement. The restarted worker had to be stopped while
+the builder was still drained. In both cases the builder setup step cleared the
+armed lease after reboot and the preserved queued build produced an artifact.
+Requests entered through the guest-local builder input store.
+
+In a separate run on that builder, exhausting writable blocks on the ext4 job
+ledger filesystem blocked its terminal write after artifact publication and
+scratch cleanup. The previous ledger stayed byte-for-byte intact. Settlement
+continued to refuse while the ledger filesystem was full. After space was freed,
+settlement recorded the job as `uncertain` and retained the bundle as evidence.
+The follow-up build succeeded after the armed reboot and builder setup.
+
 ### Fresh provider bootstrap and shared host
 
 Normal pinned cloud-image provisioning passed on a fresh QEMU guest. A previous

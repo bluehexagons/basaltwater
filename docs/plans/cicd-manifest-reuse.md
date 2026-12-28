@@ -12,16 +12,17 @@ controller retains its own credentials and relays verified artifacts to the
 target. Ordinary deployments without builder selection build on the destination.
 Selected native setup, conversion, mixed work, nested cancellation, drain,
 saved rerun and reboot are covered in the [coverage map](testing-coverage.md).
+[Native recovery checks](../testing/evidence-build-ci.md#process-loss-and-scratch-recovery)
+cover worker loss with mounted scratch, settlement after a reboot and a failed
+terminal write on a full ext4 ledger filesystem.
 
 ## Remaining qualification
 
-- Exercise worker crashes, lost responses and interrupted transfer across
-  controller, builder and target. Include
-  [settling a lost build](../services/build-operations.md#recover-an-interrupted-build-lease)
-  with mounted scratch, before and after a reboot. Repeat the component storage checks on
-  native hosts, including the job ledger, scratch and logs. Preserve exact
-  operation identities and keep the last working release available. Use
-  the [conversion and retention plan](build-conversion-storage.md) for
+- Exercise more crash timings, lost responses and interrupted transfers across
+  controller, builder and target. Qualify inode exhaustion at the job ledger
+  and physical storage exhaustion during scratch allocation and log writes.
+  Preserve exact operation identities and keep the last working release
+  available. Use the [conversion and retention plan](build-conversion-storage.md) for
   application-preserving transitions and record retirement.
 - Extend provider bootstrap and [GitHub event and registration checks](github-runner-support.md).
   Recheck authorization after waiting, verify denied jobs execute no steps,

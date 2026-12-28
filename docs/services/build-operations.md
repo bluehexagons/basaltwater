@@ -333,17 +333,24 @@ setup finishes. The command preserves queued requests, terminal job records,
 and their artifacts.
 
 If the worker died during a build, the command refuses and names the build that
-still has a running claim. Read that build's log if you need it, then run the
-same command with `--settle-interrupted-build REQUEST_ID` in place of
-`--arm-interrupted-lease`. This gives up that one build. It confirms that the
-worker and the build's service have no processes left, deletes the build's
-verified scratch and records the job as `uncertain`. The build is not retried
-and its log is kept. Then arm the lease recovery as above.
+still has a running claim. Inspect that build's log and services. A reboot can
+start `basaltwater-build-host.service` again while the builder is still drained.
+On the drained builder, stop that worker service if it is active. If the
+interrupted build's `basaltwater-build-REQUEST_ID.service` is still active, stop
+that unit too after confirming its request ID.
 
-If settlement refuses, it changes nothing that it could not verify. For a full
-disk, free space and repeat it. Stop a service that it reports as still
-running. Investigate unexpected scratch contents or a changed identity before
-removing anything by hand.
+Run the same command with `--settle-interrupted-build REQUEST_ID` in place of
+`--arm-interrupted-lease`. Settlement confirms both services have no processes
+left, deletes the build's verified scratch and records the job as `uncertain`.
+This gives up that build and preserves its log. Then arm lease recovery as above.
+
+If the filesystem holding the job ledger is full, free space there and retry
+settlement. The build can still have a running claim after its scratch is gone,
+because recording the terminal result requires a ledger write. Investigate
+unexpected scratch contents or a changed identity before removing anything by
+hand. If arming reports ambiguous accounting evidence, inspect the job ledger
+directory. Place a dedicated filesystem mount above that directory so entries
+such as `lost+found` stay outside the ledger directory.
 
 ### Install an additional Node version
 
