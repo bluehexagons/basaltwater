@@ -153,6 +153,14 @@ def _settled(fields: dict[str, str], unit: str) -> bool:
     return terminal and _empty_cgroup(unit)
 
 
+def require_stopped(unit: str) -> None:
+    """Refuse recovery until a service and all of its descendants have ended."""
+    fields = _observation(unit)
+    stopped = _empty_cgroup(unit) if fields["LoadState"] == "not-found" else _settled(fields, unit)
+    if not stopped:
+        raise RuntimeError(f"{unit} is still running; stop it before recovery")
+
+
 def _stop(unit: str) -> None:
     result = run_command(["/usr/bin/systemctl", "--no-block", "stop", unit],
                          timeout=15, capture_output=True, env=_ENVIRONMENT)

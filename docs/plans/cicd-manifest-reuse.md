@@ -16,7 +16,9 @@ saved rerun and reboot are covered in the [coverage map](testing-coverage.md).
 ## Remaining qualification
 
 - Exercise worker crashes, lost responses and interrupted transfer across
-  controller, builder and target. Repeat the component storage checks on
+  controller, builder and target. Include
+  [settling a lost build](../services/build-operations.md#recover-an-interrupted-build-lease)
+  with mounted scratch, before and after a reboot. Repeat the component storage checks on
   native hosts, including the job ledger, scratch and logs. Preserve exact
   operation identities and keep the last working release available. Use
   the [conversion and retention plan](build-conversion-storage.md) for

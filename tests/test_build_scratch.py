@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from itertools import count
 import json
 import os
 from pathlib import Path
@@ -13,6 +14,7 @@ import unittest
 from unittest.mock import patch
 
 from lib.builds import scratch
+from tests.interruption import Interruption, Killed
 
 
 REQUEST_ID = "a" * 32
@@ -439,6 +441,101 @@ class BuildScratchTests(unittest.TestCase):
         self.assertTrue(Path(handle.mount_path).parent.exists())
         self.assertTrue(self.native.mounted)
         self.assertFalse(any(command[0] == "/usr/bin/umount" for command in self.native.calls))
+
+    def reclaim(self, *, work_stopped: bool = True) -> bool:
+        return scratch.reclaim_scratch(str(self.root), REQUEST_ID, size_bytes=SIZE, work_stopped=work_stopped)
+
+    def interrupted(self, allowed: int, call) -> bool:
+        """Stop before one change, native command or write. Report whether it was reached."""
+        interruption = Interruption(allowed)
+        with interruption.active((os, "open"), (os, "write"), (os, "ftruncate"), (scratch.subprocess, "run")):
+            try:
+                call()
+            except Killed:
+                pass
+        return interruption.reached
+
+    def test_reclaim_finishes_after_an_interruption_at_any_step(self) -> None:
+        phases = set()
+        for allowed in count():
+            if not self.interrupted(allowed, lambda: self.create().release(work_stopped=True)):
+                break
+            request_dir, image, marker = self._paths()
+            with self.subTest(allowed=allowed):
+                if marker.exists() and marker.read_text():
+                    phases.add((json.loads(marker.read_text())["phase"], image.exists(), self.native.mounted))
+                # Recovery can be interrupted as well, and a repeated call continues.
+                for step in count():
+                    if not self.interrupted(step, self.reclaim):
+                        break
+                self.assertFalse(request_dir.exists())
+                self.assertFalse(self.native.mounted)
+                self.assertFalse(self.reclaim())
+        self.assertEqual(phases, {
+            ("preparing", False, False), ("preparing", True, False),
+            ("prepared", True, False), ("prepared", True, True), ("prepared", False, False),
+        })
+
+    def test_reclaim_accepts_device_numbers_changed_by_a_reboot(self) -> None:
+        self.create()
+        _request_dir, _image, marker = self._paths()
+        self.native.mounted = False
+        saved = json.loads(marker.read_text())
+        devices = [name for name in saved if name.endswith("_dev")]
+        self.assertEqual(len(devices), 4)
+        marker.write_text(json.dumps({**saved, "image_dev": saved["image_dev"] + 1}))
+        with self.assertRaisesRegex(ValueError, "spans filesystems"):
+            self.reclaim()
+        self._assert_evidence()
+        marker.write_text(json.dumps({**saved, **{name: saved[name] + 1 for name in devices}}))
+        self.assertTrue(self.reclaim())
+
+    def test_reclaim_retains_everything_it_cannot_identify(self) -> None:
+        self.create()
+        request_dir, image, marker = self._paths()
+        saved, live = marker.read_text(), dict(json.loads(marker.read_text()))
+        mount = {"id": 9, "source": "/dev/loop7", "fstype": "ext4", "target": live["mount_path"],
+                 "options": "rw,nodev,nosuid", "maj:min": "7:7"}
+
+        def refuse(message: str, **options) -> None:
+            before = sorted(path.name for path in request_dir.iterdir())
+            self.native.calls.clear()
+            with self.subTest(message), self.assertRaisesRegex((RuntimeError, ValueError), message):
+                self.reclaim(**options)
+            self.assertEqual(sorted(path.name for path in request_dir.iterdir()), before)
+            self.assertFalse(any(call[0] == "/usr/bin/umount" for call in self.native.calls))
+
+        refuse("stopped work", work_stopped=False)
+        self.native.mount_record = {**mount, "options": "rw"}
+        refuse("identity or safety options")
+        self.native.mount_record = {**mount, "target": "/elsewhere"}
+        refuse("identity or safety options")
+        self.native.mount_record = mount
+        self.native.fail_findmnt_call = self.native.findmnt_calls + 1
+        refuse("findmnt failed")
+        self.native.fail_findmnt_call = None
+        (request_dir / "notes").write_text("evidence")
+        refuse("unexpected entries")
+        (request_dir / "notes").unlink()
+        for change in ({"request_id": "b" * 32}, {"image_ino": 1}, {"phase": "unknown"}, {"schema": 1}):
+            marker.write_text(json.dumps({**live, **change}))
+            refuse("marker|image identity")
+        marker.write_text("{")
+        refuse("malformed")
+        marker.write_text(saved)
+        image.chmod(0o644)
+        refuse("regular 0600")
+        image.chmod(0o600)
+        self.native.fail_umount = True
+        with self.assertRaisesRegex(RuntimeError, "busy or unconfirmed"):
+            self.reclaim()
+        self._assert_evidence()
+        self.native.fail_umount = False
+        self.native.mounted = False
+        (request_dir / "fs" / "file").touch()
+        refuse("not empty")
+        (request_dir / "fs" / "file").unlink()
+        self.assertTrue(self.reclaim())
 
 
 if __name__ == "__main__":

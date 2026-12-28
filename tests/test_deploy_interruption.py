@@ -10,7 +10,6 @@ import contextlib
 import io
 from itertools import count, product
 import json
-import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -21,40 +20,11 @@ import lib.atomic_io as atomic_io
 import lib.deployment as deployment
 from lib.operation_state import OperationStateError, OperationStateStore
 from lib.project_manifest import parse_manifest
+from tests.interruption import Interruption, Killed
 
-MUTATIONS = ("fsync", "link", "mkdir", "rename", "replace", "rmdir", "unlink")
 MANIFEST = parse_manifest({"version": 1, "components": [
     {"name": "site", "type": "static", "domain": "example.test", "output": "."},
 ]})
-
-
-class Killed(BaseException):
-    """Not an Exception, so no recovery handler can treat it as a failure."""
-
-
-class Interruption:
-    """Let ``allowed`` filesystem changes through and refuse every later one."""
-
-    def __init__(self, allowed: int):
-        self.allowed = allowed
-        self.reached = False
-
-    def guard(self, function):
-        def call(*args, **kwargs):
-            if self.allowed == 0:
-                self.reached = True
-                raise Killed
-            self.allowed -= 1
-            return function(*args, **kwargs)
-        return call
-
-    @contextlib.contextmanager
-    def active(self):
-        with contextlib.ExitStack() as stack:
-            for name in MUTATIONS:
-                stack.enter_context(patch.object(os, name, self.guard(getattr(os, name))))
-            stack.enter_context(patch.object(atomic_io, "_renameat2", self.guard(atomic_io._renameat2)))
-            yield
 
 
 class TestInterruptedRelease(unittest.TestCase):
@@ -93,7 +63,7 @@ class TestInterruptedRelease(unittest.TestCase):
             self.deploy(kind, base, "old")
             interruption = Interruption(allowed)
             failure = patch.object(deployment, "save_deployment_metadata", side_effect=OSError("rejected"))
-            with failure if reject else contextlib.nullcontext(), interruption.active():
+            with failure if reject else contextlib.nullcontext(), interruption.active((atomic_io, "_renameat2")):
                 with contextlib.suppress(Killed, OSError):
                     self.deploy(kind, base, "new")
             if not interruption.reached:

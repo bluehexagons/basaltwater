@@ -108,7 +108,9 @@ retention rule. A failed final state write is not retried.
 
 A later worker cannot claim around a retained `running` record. Recovery must
 be an explicit trusted `WorkerLease.recover_interrupted()` call whose cleanup
-callback verifies that all work has stopped. This compositor never recovers,
+callback verifies that all work has stopped. The operator command
+`build_capacity_recovery.py --settle-interrupted-build` makes that call through
+`coordinator.settle_interrupted_build()`. This compositor never recovers,
 replays, prunes artifacts, resets caches, or repairs host state automatically.
 
 ## Enablement boundary

@@ -329,9 +329,21 @@ If the command reports that recovery is armed, reboot the builder in a
 maintenance window and rerun the original setup from the updated controller
 checkout. Setup checks the new boot ID and rechecks the builder state before
 clearing the marker on the existing inode. The builder stays drained until
-setup finishes. A running claim, leftover scratch, or unverified state
-requires investigation before recovery can proceed. The command preserves
-queued requests, terminal job records, and their artifacts.
+setup finishes. The command preserves queued requests, terminal job records,
+and their artifacts.
+
+If the worker died during a build, the command refuses and names the build that
+still has a running claim. Read that build's log if you need it, then run the
+same command with `--settle-interrupted-build REQUEST_ID` in place of
+`--arm-interrupted-lease`. This gives up that one build. It confirms that the
+worker and the build's service have no processes left, deletes the build's
+verified scratch and records the job as `uncertain`. The build is not retried
+and its log is kept. Then arm the lease recovery as above.
+
+If settlement refuses, it changes nothing that it could not verify. For a full
+disk, free space and repeat it. Stop a service that it reports as still
+running. Investigate unexpected scratch contents or a changed identity before
+removing anything by hand.
 
 ### Install an additional Node version
 

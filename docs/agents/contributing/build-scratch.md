@@ -64,6 +64,14 @@ There is no automatic cleanup, retry, or loop-device detach. Keep capacity
 blocked until an operator reconciles retained state. Do not release while any
 build process may still be running.
 
+`reclaim_scratch(root, request_id, size_bytes=..., work_stopped=True)` is that
+reconciliation. Only the operator's
+[interrupted build settlement](../../services/build-operations.md#recover-an-interrupted-build-lease)
+calls it. It accepts every state that creation or release can leave, completes
+its identity checks before deleting anything, and can be repeated. Recorded
+device numbers may change after a reboot, so it requires matching inodes on one
+filesystem instead.
+
 Tests mock native commands and capacity observations and use temporary
 directories. Selected native Debian worker checks cover mounted scratch and
 cleanup; see the [coverage map](../../plans/testing-coverage.md) for precise

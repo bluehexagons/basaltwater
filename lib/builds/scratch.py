@@ -566,6 +566,13 @@ def _empty_directory(parent_fd: int, name: str) -> os.stat_result:
         os.close(descriptor)
 
 
+def _unmount(mount_path: str) -> None:
+    _run_native(["/usr/bin/umount", "--", mount_path], timeout=60,
+                failure="Scratch unmount is busy or unconfirmed")
+    if _find_mount(mount_path) is not None:
+        raise RuntimeError("Scratch mount remains after unmount; retain evidence")
+
+
 def _release(handle: ScratchHandle) -> None:
     _require_root()
     if (not isinstance(handle.request_id, str)
@@ -604,10 +611,7 @@ def _release(handle: ScratchHandle) -> None:
             if mountpoint_id != handle._mount_id or capacity != handle.capacity_bytes:
                 raise RuntimeError("Scratch mount changed before release; retain evidence")
 
-            _run_native(["/usr/bin/umount", "--", mount_path], timeout=60,
-                        failure="Scratch unmount is busy or unconfirmed")
-            if _find_mount(mount_path) is not None:
-                raise RuntimeError("Scratch mount remains after unmount; retain evidence")
+            _unmount(mount_path)
             if _read_marker(request_fd) != marker:
                 raise ValueError("Scratch identity marker changed; retain evidence")
             _verify_image(request_fd, marker)
@@ -632,4 +636,94 @@ def _release(handle: ScratchHandle) -> None:
         os.fsync(root_fd)
 
 
-__all__ = ["ScratchHandle", "create_scratch", "MIN_SIZE_BYTES", "MAX_SIZE_BYTES", "MIB"]
+def _retained_marker(
+    request_fd: int, *, root_path: str, request_id: str,
+    root_info: os.stat_result, request_info: os.stat_result, size_bytes: int,
+) -> dict[str, Any]:
+    """Validate either identity phase of scratch left by an interrupted worker."""
+    marker = _read_marker(request_fd)
+    # Block devices can be renumbered by a reboot. Inodes and the single
+    # filesystem holding every entry still identify what the worker created.
+    devices = {name: info.st_dev for name, info in (
+        ("root_dev", root_info), ("request_dev", request_info),
+        ("image_dev", request_info), ("mountpoint_dev", request_info)) if name in marker}
+    if root_info.st_dev != request_info.st_dev or len({marker[name] for name in devices}) != 1:
+        raise ValueError("Scratch identity marker spans filesystems; retain evidence")
+    marker.update(devices)
+    if marker.get("phase") == "prepared":
+        _validate_marker(marker, root_path=root_path, request_id=request_id, root_info=root_info,
+                         request_info=request_info, size_bytes=size_bytes)
+    elif marker != {
+        "schema": 2, "phase": "preparing", "request_id": request_id, "root_path": root_path,
+        "root_dev": root_info.st_dev, "root_ino": root_info.st_ino,
+        "request_dev": request_info.st_dev, "request_ino": request_info.st_ino,
+    }:
+        raise ValueError("Scratch preparation marker does not match its directory")
+    return marker
+
+
+def reclaim_scratch(
+    root: str | os.PathLike[str], request_id: str, *, size_bytes: int, work_stopped: bool = False,
+) -> bool:
+    """Delete the scratch of one interrupted request, whatever step it reached.
+
+    The caller must have proved that the worker and all build processes ended.
+    Returns False when nothing remains. Nothing is deleted before every
+    identity check has passed, and an interrupted call can be repeated.
+    """
+    _require_root()
+    if work_stopped is not True:
+        raise ValueError("Scratch recovery requires confirmed stopped work")
+    if not isinstance(request_id, str) or ID_PATTERN.fullmatch(request_id) is None:
+        raise ValueError("Build request ID must be 32 lowercase hexadecimal digits")
+    root_path = _canonical_root(root)
+    _require_trusted_ancestors(root_path)
+    image_path = f"{root_path}/{request_id}/{_IMAGE_NAME}"
+    mount_path = f"{root_path}/{request_id}/{_MOUNT_NAME}"
+    with directory_fd(root_path) as root_fd:
+        root_info = os.fstat(root_fd)
+        _directory_mode(root_info, "Scratch root", allow_traverse=True)
+        try:
+            request_fd = os.open(request_id, _ROOT_FLAGS, dir_fd=root_fd)
+        except FileNotFoundError:
+            return False
+        try:
+            request_info = os.fstat(request_fd)
+            _directory_mode(request_info, "Scratch request directory", allow_traverse=True)
+            names = set(os.listdir(request_fd))
+            if names - {_MARKER_NAME, _MARKER_NEXT_NAME, _IMAGE_NAME, _MOUNT_NAME}:
+                raise RuntimeError("Scratch request directory has unexpected entries; retain evidence")
+            for name in names & {_MARKER_NAME, _MARKER_NEXT_NAME, _IMAGE_NAME}:
+                _regular_file(os.stat(name, dir_fd=request_fd, follow_symlinks=False), name)
+            mounted = _find_mount(mount_path) is not None
+            # A marker is complete before the first image or mountpoint exists.
+            # Without either, even a partly written marker describes no data.
+            if mounted or names & {_IMAGE_NAME, _MOUNT_NAME}:
+                marker = _retained_marker(request_fd, root_path=root_path, request_id=request_id,
+                                          root_info=root_info, request_info=request_info, size_bytes=size_bytes)
+                prepared = marker["phase"] == "prepared"
+                if prepared and _IMAGE_NAME in names:
+                    _verify_image(request_fd, marker)
+                if mounted:
+                    if not prepared or _IMAGE_NAME not in names:
+                        raise RuntimeError("Scratch mount has no verified image; retain evidence")
+                    _observe_owned_mount(mount_path, image_path, size_bytes)
+                    _unmount(mount_path)
+                if _MOUNT_NAME in names:
+                    info = _empty_directory(request_fd, _MOUNT_NAME)
+                    if prepared and (info.st_dev, info.st_ino) != (
+                            marker["mountpoint_dev"], marker["mountpoint_ino"]):
+                        raise RuntimeError("Scratch mountpoint identity changed; retain evidence")
+            # Keep the marker until the data it identifies is gone.
+            for name in (_IMAGE_NAME, _MOUNT_NAME, _MARKER_NEXT_NAME, _MARKER_NAME):
+                if name in names:
+                    (os.rmdir if name == _MOUNT_NAME else os.unlink)(name, dir_fd=request_fd)
+                    os.fsync(request_fd)
+        finally:
+            os.close(request_fd)
+        os.rmdir(request_id, dir_fd=root_fd)
+        os.fsync(root_fd)
+    return True
+
+
+__all__ = ["ScratchHandle", "create_scratch", "reclaim_scratch", "MIN_SIZE_BYTES", "MAX_SIZE_BYTES", "MIB"]

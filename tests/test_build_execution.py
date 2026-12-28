@@ -53,6 +53,28 @@ class FakeSelector:
         return [self.registered] if next(self.readable) else []
 
 
+class RequireStoppedTests(unittest.TestCase):
+    def test_only_an_ended_service_with_an_empty_cgroup_is_stopped(self):
+        for load, active, sub, empty, stopped in (
+            ("not-found", "inactive", "dead", True, True),
+            ("not-found", "inactive", "dead", False, False),
+            ("loaded", "failed", "failed", True, True),
+            ("loaded", "active", "exited", True, True),
+            ("loaded", "active", "exited", False, False),
+            ("loaded", "active", "running", True, False),
+            ("loaded", "deactivating", "stop-sigterm", True, False),
+        ):
+            fields = {"LoadState": load, "ActiveState": active, "SubState": sub}
+            with self.subTest(**fields, empty=empty), \
+                    patch.object(execution, "_observation", return_value=fields), \
+                    patch.object(execution, "_empty_cgroup", return_value=empty):
+                if stopped:
+                    execution.require_stopped("example.service")
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "example.service is still running"):
+                        execution.require_stopped("example.service")
+
+
 class BuildExecutionTests(unittest.TestCase):
     def arguments(self):
         return {"uid": 1234, "gid": 1234, "scratch_path": "/var/lib/build-scratch/owned/fs",

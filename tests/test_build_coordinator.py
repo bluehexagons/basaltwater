@@ -15,7 +15,9 @@ import unittest
 from unittest.mock import patch
 
 from lib.builds import coordinator
+from lib.builds.jobs import BuildJobStore
 from lib.setup_directories import directory_fd
+from tests.test_build_inputs import build_request
 
 
 class CoordinatorTests(unittest.TestCase):
@@ -168,7 +170,7 @@ class CoordinatorTests(unittest.TestCase):
             store = jobs.return_value
             store.worker.side_effect = nullcontext
             private.side_effect = lambda _path: nullcontext((str(scratch), descriptor))
-            ledger = {"jobs": {"request": {"state": "running"}}}
+            ledger = {"jobs": {"request": {"request_id": "a" * 32, "state": "running"}}}
             store.capacity_snapshot.return_value = (ledger, 123)
             with self.assertRaisesRegex(ValueError, "running claim"):
                 coordinator._assert_builder_work_settled()
@@ -565,3 +567,84 @@ class LegacyWorkerGuardTests(unittest.TestCase):
             self.assertIsNotNone(lease.claim())
         with self.assertRaisesRegex(RuntimeError, "retained running build claim"):
             coordinator.reject_active_legacy_worker(self.root, stop_idle=True)
+
+
+class InterruptedBuildTests(unittest.TestCase):
+    """Settle a real ledger claim whose worker is gone."""
+
+    class RootOs:
+        """Only the coordinator believes that it runs as root."""
+
+        def __getattr__(self, name):
+            return getattr(os, name)
+
+        def geteuid(self):
+            return 0
+
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.slot = self.root / "slot.lock"
+        self.slot.write_bytes(coordinator.INTERRUPTED_LEASE)
+        state = self.root / "state"
+        state.mkdir(mode=0o700)
+        self.store = BuildJobStore(str(state / "jobs.json"))
+        self.request = build_request("a" * 32, b"source")
+        self.store.submit(self.request, owner="controller")
+        self.store.submit(build_request("b" * 32, b"source"), owner="controller")
+        with self.store.worker() as lease:
+            lease.claim()
+        for name, replacement in {
+            "lib.builds.coordinator.os": self.RootOs(),
+            "lib.builds.coordinator.open_slot": lambda: os.open(self.slot, os.O_RDWR),
+            "common.service_tools.build_host.load_config": lambda: {
+                "roots": {"state": str(state), "scratch": str(self.root / "scratch")}},
+        }.items():
+            self.enterContext(patch(name, replacement))
+        self.stopped = self.enterContext(patch("lib.builds.execution.require_stopped"))
+        self.reclaim = self.enterContext(patch("lib.builds.scratch.reclaim_scratch"))
+
+    def state(self, digit="a"):
+        return self.store.status(digit * 32, owner="controller")["state"]
+
+    def test_settled_build_is_uncertain_and_queued_work_remains(self):
+        result = coordinator.settle_interrupted_build("a" * 32)
+        self.assertEqual((result["state"], result["reason"]), ("uncertain", "worker_interrupted"))
+        self.assertEqual([call.args[0] for call in self.stopped.call_args_list],
+                         ["basaltwater-build-host.service", f"basaltwater-build-{'a' * 32}.service"])
+        self.reclaim.assert_called_once_with(
+            str(self.root / "scratch"), "a" * 32,
+            size_bytes=self.request["limits"]["scratch_bytes"], work_stopped=True)
+        self.assertEqual(self.state("b"), "queued")
+        # Capacity needs its own recovery and a confirmed reboot.
+        self.assertEqual(self.slot.read_bytes(), coordinator.INTERRUPTED_LEASE)
+        with self.assertRaisesRegex(ValueError, "no interrupted running claim"):
+            coordinator.settle_interrupted_build("a" * 32)
+
+    def test_unconfirmed_work_or_scratch_keeps_the_claim(self):
+        for failing in (self.stopped, self.reclaim):
+            failing.side_effect = RuntimeError("still running")
+            with self.assertRaisesRegex(RuntimeError, "still running"):
+                coordinator.settle_interrupted_build("a" * 32)
+            self.assertEqual(self.state(), "running")
+            failing.side_effect = None
+        with patch.object(BuildJobStore, "_save", side_effect=OSError("disk full")):
+            with self.assertRaisesRegex(OSError, "disk full"):
+                coordinator.settle_interrupted_build("a" * 32)
+        self.assertEqual(self.state(), "running")
+        self.assertEqual(coordinator.settle_interrupted_build("a" * 32)["state"], "uncertain")
+
+    def test_active_capacity_worker_or_unknown_input_is_refused(self):
+        with open(self.slot, "rb") as holder:
+            fcntl.flock(holder, fcntl.LOCK_EX)
+            with self.assertRaises(coordinator.CoordinatorBusy):
+                coordinator.settle_interrupted_build("a" * 32)
+        with self.store.worker(), self.assertRaisesRegex(RuntimeError, "already leased"):
+            coordinator.settle_interrupted_build("a" * 32)
+        for request_id, message in (("b" * 32, "no interrupted running claim"), ("../state", "Invalid build request")):
+            with self.assertRaisesRegex(ValueError, message):
+                coordinator.settle_interrupted_build(request_id)
+        self.slot.write_bytes(b"unknown")
+        with self.assertRaisesRegex(ValueError, "recognized interrupted"):
+            coordinator.settle_interrupted_build("a" * 32)
+        self.reclaim.assert_not_called()
+        self.assertEqual(self.state(), "running")

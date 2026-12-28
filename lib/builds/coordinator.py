@@ -580,13 +580,57 @@ def _assert_builder_work_settled() -> None:
         store = BuildJobStore(os.path.join(roots["state"], "jobs.json"))
         with store.worker(), _private_root(roots["scratch"]) as (_path, descriptor):
             ledger, _size = store.capacity_snapshot()
-            if any(job["state"] == "running" for job in ledger["jobs"].values()):
-                raise ValueError("A managed build still has a running claim; inspect the builder job ledger")
+            running = [job["request_id"] for job in ledger["jobs"].values() if job["state"] == "running"]
+            if running:
+                raise ValueError(f"Build {running[0]} still has a running claim; settle it with "
+                                 f"--settle-interrupted-build {running[0]}; {_LEGACY_GUIDE}")
             with os.scandir(descriptor) as entries:
                 if next(entries, None) is not None:
                     raise ValueError("Managed build scratch is not empty; inspect the interrupted build")
     except _KnownFailure:
         raise ValueError("The managed builder's protected roots could not be verified") from None
+
+
+def settle_interrupted_build(request_id: str) -> dict:
+    """Give up one build whose worker died, after proving that its work ended.
+
+    The job becomes uncertain and is never replayed. Host capacity stays
+    blocked, because lease recovery has its own checks and a confirmed reboot.
+    """
+    from common.service_tools.build_host import load_config
+    from lib.builds.execution import require_stopped, unit_name
+    from lib.builds.jobs import BuildJobStore
+    from lib.builds.scratch import reclaim_scratch
+    from lib.builds.worker import _KnownFailure
+
+    if os.geteuid() != 0:
+        raise PermissionError("Interrupted build recovery requires root")
+    unit = unit_name(request_id)
+    slot = open_slot()
+    try:
+        try:
+            fcntl.flock(slot, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise CoordinatorBusy("Build host capacity is still held") from None
+        # Builders from before shared capacity can hold a claim without a marker.
+        if os.pread(slot, len(INTERRUPTED_LEASE) + 1, 0) not in {b"", INTERRUPTED_LEASE}:
+            raise ValueError("Expected a recognized interrupted build lease")
+        roots = load_config()["roots"]
+
+        def cleanup(identifier: str, request: dict) -> bool:
+            # The worker formats and mounts scratch itself, outside the build's own service.
+            for service in (_BUILD_HOST_SERVICE, unit):
+                require_stopped(service)
+            reclaim_scratch(roots["scratch"], identifier, size_bytes=request["limits"]["scratch_bytes"],
+                            work_stopped=True)
+            return True
+
+        with BuildJobStore(os.path.join(roots["state"], "jobs.json")).worker() as lease:
+            return lease.recover_interrupted(request_id, cleanup=cleanup)
+    except _KnownFailure:
+        raise ValueError("The managed builder's protected roots could not be verified") from None
+    finally:
+        os.close(slot)
 
 
 def arm_interrupted_lease_recovery() -> None:
