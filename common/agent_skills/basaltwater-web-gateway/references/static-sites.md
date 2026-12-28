@@ -4,6 +4,7 @@
 
 ```bash
 basaltwater-web site status NAME --json
+basaltwater-web site link NAME --project . --json
 basaltwater-web site doctor NAME --json
 basaltwater-web site verify NAME --project . --output dist --json
 basaltwater-web site refresh NAME --json
@@ -15,10 +16,13 @@ For machine-readable addresses use `basaltwater-web routes --json`.
 `site status` reads the private mode-`0600` receipt without probing HTTPS,
 reporting the recorded checkout, source freshness (`stale`), build mode and
 whether `site refresh NAME` can replay the original settings (`refresh_ready`).
-`site refresh` rebuilds (unless originally `--no-build`), republishes with the
-recorded profile/options and verifies served HTTPS bytes (pass `--no-verify`
-only when skipping HTTPS checks). Sites published before checkout provenance
-was recorded need one explicit `publish site` run first.
+`site link` attaches checkout and build/export settings to an existing
+receipted site without republishing or modifying served files (pass `--output`,
+`--build-script`, `--no-build`, `--no-install`, `--preset`, `--debug`, or
+`--no-precompress` as needed). `site refresh` rebuilds (unless originally
+`--no-build`), republishes with the recorded profile/options and verifies
+served HTTPS bytes (pass `--no-verify` only when skipping HTTPS checks). Sites
+without a receipt need one explicit `publish site` run first.
 
 Doctor checks readiness. Verify compares the private receipt, snapshot,
 build tree and served HTTPS bytes. Substitute the actual project-relative

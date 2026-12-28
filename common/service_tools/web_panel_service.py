@@ -315,10 +315,15 @@ def discover_basaltwater_web_services(*, forwards_only: bool = False) -> list[di
                         authority = f"[{address}]" if address.version == 6 else str(address)
                         service["upstream"] = f"http://{authority}:{port}"
                         project, unit = record.get("project_name"), record.get("unit")
-                        if isinstance(project, str) and project and isinstance(unit, str) and unit:
-                            service.update(project=project, unit=unit)
+                        if isinstance(project, str) and project:
+                            service["project"] = project
+                        if isinstance(unit, str) and unit:
+                            service["unit"] = unit
                 else:
                     service["published_site"] = name
+                    project = record.get("project_name")
+                    if isinstance(project, str) and project:
+                        service["project"] = project
                 services.append(service)
     return services
 
@@ -676,6 +681,8 @@ def _deduplicate_services(
                 })
             if record.get("published_site"):
                 existing["published_site"] = record["published_site"]
+                if record.get("project"):
+                    existing["project"] = record["project"]
             continue
         description = record.get("description")
         service: dict[str, Any] = {

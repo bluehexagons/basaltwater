@@ -178,6 +178,19 @@ def _cached_parser(prog: str) -> argparse.ArgumentParser:
     site_status.add_argument("name")
     site_status.add_argument("--project", metavar="PATH", help="Compare against this checkout instead of the recorded one")
     site_status.add_argument("--json", action="store_true")
+    site_link = site_commands.add_parser(
+        "link", help="Record checkout and build settings on an existing receipted site without republishing",
+    )
+    site_link.add_argument("name")
+    site_link.add_argument("--project", required=True, metavar="PATH", help="Owned checkout that produces this site")
+    site_link.add_argument("--output", help="Build output relative to the project (defaults to recorded output)")
+    site_link.add_argument("--no-build", action="store_true", help="Record prebuilt output publication without running a build")
+    site_link.add_argument("--build-script", help="Package script to build a static site (default: build)")
+    site_link.add_argument("--no-install", action="store_true", help="Skip automatic dependency installation on refresh")
+    site_link.add_argument("--preset", help="Godot export preset (default: Web)")
+    site_link.add_argument("--debug", action="store_true", help="Record a Godot debug export")
+    site_link.add_argument("--no-precompress", action="store_true", help="Skip gzip copies of Godot WASM and PCK files")
+    site_link.add_argument("--json", action="store_true")
     site_refresh = site_commands.add_parser(
         "refresh", help="Rebuild, republish and verify a published site from its recorded checkout and settings",
     )
@@ -1727,11 +1740,23 @@ def _forward_link(args: argparse.Namespace) -> int:
     routes = _load_forwards(policy)
     existing = next((route for route in routes if route["name"] == name), None)
     if existing is None:
-        raise RuntimeError(f"HTTPS forward does not exist: {name}")
+        error = f"HTTPS forward does not exist: {name}"
+        if args.json:
+            return write_result(failure(
+                "forward_not_found", error, stage="preflight", effect="none", name=name,
+                remediation="Inspect owned forwards with basaltwater-web routes --json.",
+            ))
+        raise RuntimeError(error)
     if existing["owner"] != owner:
-        raise RuntimeError(f"HTTPS forward is owned by another user: {name}")
+        error = f"HTTPS forward is owned by another user: {name}"
+        if args.json:
+            return write_result(failure("permission_denied", error, stage="preflight", effect="none", name=name))
+        raise RuntimeError(error)
     if any(preview["name"] == name and preview["owner"] == owner for preview in _load_previews(policy)):
-        raise RuntimeError(f"Managed live preview {name} already tracks its checkout and service unit")
+        error = f"Managed live preview {name} already tracks its checkout and service unit"
+        if args.json:
+            return write_result(failure("preview_managed_route", error, stage="preflight", effect="none", name=name))
+        raise RuntimeError(error)
     route = dict(existing)
     if args.clear_project:
         route.pop("project", None)
@@ -2957,6 +2982,22 @@ def _publish_site(args: argparse.Namespace) -> int:
     return 0 if result["ok"] else 1
 
 
+def _link_site(args: argparse.Namespace) -> int:
+    result = static_web_publish.link_site(args)
+    if not result["ok"]:
+        if args.json:
+            return write_result(from_report(result, ok=False, issue=str(result.get("issue") or "link_failed"),
+                                            error=str(result.get("error") or "Site could not be linked.")))
+        print(f"Error: {result.get('error') or 'Site could not be linked.'}", file=sys.stderr)
+        if result.get("remediation"):
+            print(result["remediation"], file=sys.stderr)
+        return 1
+    if args.json:
+        return write_result(success(**result))
+    print(f"Linked {result['site']} -> {result['project']} ({result['profile']})")
+    return 0
+
+
 def _refresh_site(args: argparse.Namespace) -> int:
     result = static_web_publish.refresh_site(args)
     if not result["ok"] and result.get("stage") == "preflight":
@@ -3021,6 +3062,8 @@ def main(argv: list[str] | None = None) -> int:
                 return _print_site_url(args.name)
             if args.site_command == "status":
                 return _print_site_status(static_web_publish.site_status(args), as_json=args.json)
+            if args.site_command == "link":
+                return _link_site(args)
             if args.site_command == "refresh":
                 return _refresh_site(args)
             if args.site_command == "doctor":

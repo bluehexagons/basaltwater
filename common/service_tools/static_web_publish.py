@@ -35,6 +35,7 @@ from lib.static_publication import (
     artifact_hashes,
     read_receipt,
     source_state,
+    update_receipt_provenance,
     verify_receipt,
     write_receipt,
 )
@@ -835,8 +836,8 @@ def site_status(args: argparse.Namespace) -> dict[str, object]:
         )
     elif not isinstance(recorded_project, str) or not isinstance(publish_spec, dict):
         remediation = (
-            f"Republish once with basaltwater-web publish site {args.name} --project PATH "
-            "to record checkout and build settings for one-command refresh."
+            f"Run basaltwater-web site link {args.name} --project PATH (or republish once with "
+            f"basaltwater-web publish site {args.name} --project PATH) to record checkout and build settings."
         )
     elif project_exists is False:
         remediation = (
@@ -933,8 +934,8 @@ def refresh_site(args: argparse.Namespace) -> dict[str, object]:
             "stage": "preflight",
             "effect": "none",
             "remediation": (
-                f"Publish once with basaltwater-web publish site {args.name} --project PATH "
-                "to record its checkout and build settings."
+                f"Run basaltwater-web site link {args.name} --project PATH (or publish once with "
+                f"basaltwater-web publish site {args.name} --project PATH) to record checkout and build settings."
             ),
         }
     if not _owned_project_dir(recorded_project, account):
@@ -972,6 +973,136 @@ def refresh_site(args: argparse.Namespace) -> dict[str, object]:
     return {**result, "project": recorded_project, "refreshed": True}
 
 
+def _normalized_relative_output(project_dir: str, value: str) -> str:
+    if os.path.isabs(value):
+        raise ValueError("--output must be relative to the project")
+    unresolved = os.path.abspath(os.path.join(project_dir, value))
+    if os.path.islink(unresolved):
+        raise ValueError("Static output may not be a symlink")
+    candidate = os.path.realpath(unresolved)
+    if os.path.commonpath((project_dir, candidate)) != project_dir:
+        raise ValueError("--output must remain inside the project")
+    relative = os.path.relpath(candidate, project_dir)
+    if relative in (".", "..") or relative.startswith("../"):
+        raise ValueError("--output must select a subdirectory inside the project")
+    validate_filesystem_path(relative)
+    return relative
+
+
+def link_site(args: argparse.Namespace) -> dict[str, object]:
+    """Attach checkout and publish settings to an existing receipted site without modifying served files."""
+    if not _SITE_NAME_PATTERN.fullmatch(args.name):
+        raise ValueError("Invalid site name")
+    account = _current_account()
+    user_root = _owned_user_root(SITES_ROOT, account)
+    site = os.path.join(user_root, args.name)
+    unresolved_project = os.path.abspath(os.path.expanduser(args.project))
+    if os.path.islink(unresolved_project):
+        raise ValueError("--project may not be a symlink")
+    project_dir = os.path.realpath(unresolved_project)
+    validate_filesystem_path(project_dir, must_exist=True)
+    if os.path.islink(project_dir) or not os.path.isdir(project_dir):
+        raise ValueError("--project must be a real directory")
+    if os.stat(project_dir).st_uid != account.pw_uid:
+        raise ValueError(f"--project must be owned by {account.pw_name}")
+
+    with _site_lock(user_root, args.name):
+        if os.path.islink(site) or not os.path.isdir(site):
+            return {
+                "ok": False,
+                "site": args.name,
+                "issue": "site_not_found",
+                "error": f"Published site does not exist: {args.name}",
+                "stage": "preflight",
+                "effect": "none",
+                "remediation": "Inspect available sites with basaltwater-web routes --json.",
+            }
+        if os.stat(site).st_uid != account.pw_uid:
+            return {
+                "ok": False,
+                "site": args.name,
+                "issue": "permission_denied",
+                "error": f"Published site is not owned by {account.pw_name}: {args.name}",
+                "stage": "preflight",
+                "effect": "none",
+            }
+        try:
+            receipt = read_receipt(site)
+        except FileNotFoundError:
+            if os.path.lexists(os.path.join(site, RECEIPT_FILE)):
+                raise
+            return {
+                "ok": False,
+                "site": args.name,
+                "issue": "receipt_missing",
+                "error": f"Site {args.name} has no private publication receipt.",
+                "stage": "preflight",
+                "effect": "none",
+                "remediation": (
+                    f"Publish once with basaltwater-web publish site {args.name} --project {project_dir} "
+                    "to create its private receipt and record checkout provenance."
+                ),
+            }
+        metadata = _metadata(site)
+        profile = site_profile(site, metadata)
+        godot = profile == "godot"
+        if godot:
+            if args.build_script or args.no_install:
+                raise ValueError("--build-script and --no-install apply to static sites")
+            if args.output and not args.no_build:
+                raise ValueError("--output requires --no-build for the Godot profile")
+            if args.no_build and (args.preset is not None or args.debug):
+                raise ValueError("--preset and --debug require a Godot build")
+            output = None
+            if args.no_build:
+                selected_output = args.output or receipt.get("output")
+                if not isinstance(selected_output, str) or not selected_output:
+                    raise ValueError("Godot --no-build requires --output when no output directory was recorded")
+                output = _normalized_relative_output(project_dir, selected_output)
+        else:
+            if args.preset is not None or args.debug or args.no_precompress:
+                raise ValueError("--preset, --debug and --no-precompress require a Godot site")
+            if args.no_build and args.build_script:
+                raise ValueError("--build-script cannot be combined with --no-build")
+            if not args.no_build:
+                package = _read_package(project_dir)
+                if package is None:
+                    raise ValueError("No package.json found; use --no-build with an existing output")
+                manager = select_package_manager(project_dir, package)
+                manager.script_command(package, args.build_script or "build", corepack=True)
+            selected_output = args.output or receipt.get("output")
+            if isinstance(selected_output, str) and selected_output:
+                output = _normalized_relative_output(project_dir, selected_output)
+            elif args.no_build:
+                output = os.path.relpath(_resolve_output(project_dir, None), project_dir)
+            else:
+                output = None
+        publish_settings = _publish_settings(
+            argparse.Namespace(
+                profile=profile,
+                no_build=bool(args.no_build),
+                build_script=args.build_script,
+                no_install=bool(args.no_install),
+                preset=args.preset,
+                debug=bool(args.debug),
+                no_precompress=bool(args.no_precompress),
+            ),
+            output=output,
+        )
+        updated = update_receipt_provenance(site, project_dir, publish=publish_settings)
+    url = published_url(account.pw_name, args.name)
+    return {
+        "ok": True,
+        "site": args.name,
+        "profile": profile,
+        "url": url,
+        "project": updated["project"],
+        "publish": updated["publish"],
+        "refresh_ready": True,
+        "refresh_argv": ["basaltwater-web", "site", "refresh", args.name, "--json"],
+    }
+
+
 def list_sites(account: pwd.struct_passwd) -> list[dict[str, object]]:
     user_root = _owned_user_root(SITES_ROOT, account)
     records: list[dict[str, object]] = []
@@ -991,6 +1122,9 @@ def list_sites(account: pwd.struct_passwd) -> list[dict[str, object]]:
             if receipt is not None:
                 if isinstance(receipt.get("project"), str):
                     record["project"] = receipt["project"]
+                    project_name = os.path.basename(receipt["project"].rstrip(os.sep))
+                    if project_name:
+                        record["project_name"] = project_name
                 record["source"] = receipt["source"]
                 record["refresh_ready"] = bool(
                     isinstance(receipt.get("project"), str) and isinstance(receipt.get("publish"), dict)

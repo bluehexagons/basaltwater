@@ -730,6 +730,7 @@ class T3CodeWebTest(unittest.TestCase):
         command = run_command.call_args.args[0]
         self.assertIn("forward add t3code", command)
         self.assertIn("--max-body-size 50m", command)
+        self.assertIn("--user-unit t3code.service", command)
 
     def test_https_gateway_uses_literal_loopback_for_both_routes(self) -> None:
         for host, target in (
@@ -757,6 +758,10 @@ class T3CodeWebTest(unittest.TestCase):
                     self.assertIn(name, arguments)
                     self.assertEqual(arguments[arguments.index("--to") + 1], f"{target}:{port}")
                     self.assertIn(f"--to {shlex.quote(f'{target}:{port}')} ", call.args[0])
+                    if name == "t3code":
+                        self.assertEqual(arguments[arguments.index("--user-unit") + 1], "t3code.service")
+                    else:
+                        self.assertNotIn("--user-unit", arguments)
                 self.assertEqual(commands.call_count, 2)
                 probe.assert_not_called()
 

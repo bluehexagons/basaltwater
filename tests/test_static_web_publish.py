@@ -1008,6 +1008,86 @@ class TestStaticWebPublish(unittest.TestCase):
                 with self.subTest(bad=bad), self.assertRaises(ValueError):
                     static_publication.read_receipt(directory)
 
+    def test_site_link_records_provenance_without_touching_served_files_and_enables_refresh(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            project = root / "app"
+            output = project / "dist" / "site"
+            output.mkdir(parents=True)
+            (project / "package.json").write_text(json.dumps({
+                "name": "app", "scripts": {"build:web": "vite build"},
+            }), encoding="utf-8")
+            (output / "index.html").write_text("fresh", encoding="utf-8")
+            sites = root / "sites"
+            user_root = sites / "agent"
+            legacy = user_root / "app-site"
+            legacy.mkdir(parents=True)
+            (legacy / "index.html").write_text("existing-served", encoding="utf-8")
+            static_publication.write_receipt(
+                str(legacy), None, output="dist/site", published_at="2026-01-01T00:00:00Z", built=True,
+            )
+            no_receipt = user_root / "bare"
+            no_receipt.mkdir()
+            (no_receipt / "index.html").write_text("bare", encoding="utf-8")
+            account = SimpleNamespace(pw_name="agent", pw_uid=os.getuid())
+
+            def run_cli(*argv: str) -> tuple[int, dict[str, object]]:
+                with contextlib.redirect_stdout(stream := io.StringIO()):
+                    code = basaltwater_web.main([*argv, "--json"])
+                return code, json.loads(stream.getvalue())
+
+            with (
+                patch.object(static_web_publish, "SITES_ROOT", str(sites)),
+                patch.object(static_web_publish, "_current_account", return_value=account),
+                patch.object(static_web_publish, "_base_url", return_value="https://vm.test:8443"),
+                patch.object(basaltwater_web, "_load_policy", return_value={"access_sources": ["192.0.2.0/24"]}),
+            ):
+                # Preflight refuses missing site and missing receipt with effect=none.
+                for name, expected_issue in (("missing", "site_not_found"), ("bare", "receipt_missing")):
+                    code, err = run_cli("site", "link", name, "--project", str(project))
+                    self.assertEqual(code, 1)
+                    self.assertEqual(err["issue"], expected_issue)
+                    self.assertEqual(err["stage"], "preflight")
+                    self.assertEqual(err["effect"], "none")
+
+                # Missing script in package.json is rejected before touching receipt.
+                code, bad_script = run_cli(
+                    "site", "link", "app-site", "--project", str(project), "--build-script", "missing",
+                )
+                self.assertEqual(code, 2)
+                self.assertEqual(bad_script["issue"], "invalid_input")
+                self.assertNotIn("project", static_publication.read_receipt(str(legacy)))
+
+                # Valid link updates only receipt provenance, preserving served bytes and original receipt fields.
+                code, linked = run_cli(
+                    "site", "link", "app-site", "--project", str(project), "--build-script", "build:web",
+                )
+                self.assertEqual(code, 0)
+                self.assertTrue(linked["ok"])
+                self.assertTrue(linked["refresh_ready"])
+                self.assertEqual(linked["project"], str(project.resolve()))
+                self.assertEqual(linked["publish"], {
+                    "profile": "static",
+                    "no_build": False,
+                    "output": "dist/site",
+                    "build_script": "build:web",
+                    "no_install": False,
+                })
+                self.assertEqual((legacy / "index.html").read_text(encoding="utf-8"), "existing-served")
+                receipt = static_publication.read_receipt(str(legacy))
+                self.assertEqual(receipt["published_at"], "2026-01-01T00:00:00Z")
+                self.assertEqual(receipt["artifacts"]["index.html"]["size"], len("existing-served"))
+
+                listed = static_web_publish.list_sites(account)
+                app_row = next(row for row in listed if row["site"] == "app-site")
+                self.assertEqual(app_row["project_name"], "app")
+                self.assertTrue(app_row["refresh_ready"])
+
+                code, status = run_cli("site", "status", "app-site")
+                self.assertEqual(code, 0)
+                self.assertTrue(status["refresh_ready"])
+                self.assertEqual(status["project"], str(project.resolve()))
+
 
 if __name__ == "__main__":
     unittest.main()

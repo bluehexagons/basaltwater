@@ -2182,9 +2182,9 @@ def _configure_t3_https(
 
     from common.godot_web_steps import configure_internal_web_host, identities_for_config
 
-    routes = [("t3code", port, "50m")]
+    routes = [("t3code", port, "50m", f"{T3_SERVICE_NAME}.service")]
     if pairing_port is not None:
-        routes.append(("t3code-pairing", pairing_port, None))
+        routes.append(("t3code-pairing", pairing_port, None, None))
     sources = config.effective_web_interface_sources()
     configure_internal_web_host(
         identities_for_config(config.host, config.system_hostname),
@@ -2193,11 +2193,11 @@ def _configure_t3_https(
         configure_static_site=True,
         install_utility=True,
         route_access_sources=dict.fromkeys(("t3code", "t3code-pairing"), sources),
-        upstream_access_sources={target_port: sources for _, target_port, _ in routes},
+        upstream_access_sources={target_port: sources for _, target_port, _, _ in routes},
     )
     utility = "/usr/local/bin/basaltwater-web"
     endpoints: dict[str, tuple[str, int]] = {}
-    for name, target_port, max_body_size in routes:
+    for name, target_port, max_body_size, user_unit in routes:
         candidates = _t3_loopback_candidates(config.web_interface_host or "127.0.0.1")
         target_host = candidates[0]
         if len(candidates) > 1:
@@ -2212,6 +2212,11 @@ def _configure_t3_https(
             if max_body_size is not None
             else ""
         )
+        unit_argument = (
+            " --user-unit " + shlex.quote(user_unit)
+            if user_unit is not None
+            else ""
+        )
         result = run(
             "SUDO_USER="
             + shlex.quote(config.username)
@@ -2222,6 +2227,7 @@ def _configure_t3_https(
             + " --listen auto --to "
             + shlex.quote(f"{_url_host(target_host)}:{target_port}")
             + body_size_argument
+            + unit_argument
             + " --lock-timeout 300 --json",
             check=False,
             capture_output=True,

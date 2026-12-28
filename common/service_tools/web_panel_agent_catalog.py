@@ -73,9 +73,9 @@ PROMPT_TEMPLATES = {
     },
     "web-hosting": {
         "requires": "web_hosting", "scope": "host", "title": "Review web hosting",
-        "description": "Check gateway registrations, Nginx state, and local upstream evidence.",
+        "description": "Check gateway registrations, published sites, Nginx state, and local upstream evidence.",
         **HOST_REVIEW_SETTINGS, "interval": "once", "timeout_minutes": 15,
-        "prompt": HOST_REVIEW_PROMPT + "Inspect basaltwater-web forward list --json and preview list --json, readable Nginx metadata, service state and bounded error evidence. Cover ordinary forwards as well as managed previews; old preview names may be ordinary forwards. Identify missing roots, failed upstreams and certificate/route gaps. Check ownership and active use before proposing exact repairs or retirement; age or one failed probe does not prove abandonment. Use the appropriate preview stop or forward remove command in an approved follow-up, with readiness rechecks and verification. Route removal alone frees no project storage; handle retained project files separately. Distinguish saved configuration, TCP readiness and verified HTTP/public health. Report denied evidence. Do not publish, modify routes/configuration, reload services, renew certificates or expose private data in this review.",
+        "prompt": HOST_REVIEW_PROMPT + "Inspect basaltwater-web routes --json, forward list --json, preview list --json and site list --json (plus site status NAME --json), readable Nginx metadata, service state and bounded error evidence. Cover published sites, ordinary forwards and managed previews; older routes may lack checkout links. Identify missing roots, stale snapshots, failed upstreams and certificate/route gaps. Recheck ownership and active use before proposing site refresh, preview stop or forward remove in an approved follow-up; age or one failed probe does not prove abandonment. Route removal frees no project files. Distinguish saved config, TCP readiness and verified HTTP/public health. Report denied evidence. Do not publish, modify routes/config, reload services, renew certs or expose private data.",
     },
     "shared-storage": {
         "requires": "shared_storage", "scope": "host", "title": "Check shared storage",

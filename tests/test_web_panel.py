@@ -1800,12 +1800,17 @@ class WebPanelEventTest(unittest.TestCase):
         site_url = "https://vm.example.test/sites/agent/godot-export/"
         host_url = "https://vm.example.test:8450/"
         host_route = {**route, "name": "local-demo", "listen": 8450, "url": host_url, "host_only": True}
+        unit_only_route = {
+            "name": "t3code", "owner": "agent", "target_host": "127.0.0.1", "target_port": 3773,
+            "listen": 8444, "profile": "general", "url": "https://vm.example.test:8444/",
+            "ready": True, "unit": "t3code.service",
+        }
 
         def run_json(command: list[str]) -> dict:
             return {
-                "forward": {"forwards": [route, host_route]},
+                "forward": {"forwards": [route, host_route, unit_only_route]},
                 "site": {"sites": [
-                    {"site": "godot-export", "url": site_url},
+                    {"site": "godot-export", "url": site_url, "project": "/home/agent/repos/godot-app", "project_name": "godot-app"},
                     {"site": "other-export", "url": "https://vm.example.test/sites/agent/other-export/"},
                 ]},
             }[command[1]]
@@ -1822,6 +1827,9 @@ class WebPanelEventTest(unittest.TestCase):
             with patch.object(state, "certificate_trust", return_value={"status": "unknown"}):
                 local = render_page(state)
         self.assertIn("Demo &amp; Game", rendered)
+        self.assertIn("Project <strong>godot-app</strong>", rendered)
+        self.assertIn("<strong>Game export</strong><span class=\"service-kind\">Published site</span>", rendered)
+        self.assertIn("Forwards to <code>http://127.0.0.1:3773 · t3code.service</code>", rendered)
         self.assertNotIn("/home/agent/", rendered)
         self.assertIn("http://[::1]:4173 · basaltwater-preview-demo.service", rendered)
         self.assertIn('<span>LAN URL</span> <a data-route-url href="https://vm.example.test:8449/"', rendered)

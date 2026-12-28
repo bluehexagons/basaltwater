@@ -185,6 +185,7 @@ Inspect, refresh, and remove publications as the owning user:
 basaltwater-web site list
 basaltwater-web site url docs
 basaltwater-web site status docs --json
+basaltwater-web site link docs --project ~/repos/product --output dist --json
 basaltwater-web site refresh docs --json
 basaltwater-web site doctor docs
 basaltwater-web site verify docs --project ~/repos/product --output dist --json
@@ -199,12 +200,16 @@ regular files with no symbolic or additional hard links.
 HTTPS. It reports the recorded checkout path, whether the checkout still exists,
 the published vs current Git commit (`stale`), and whether `site refresh` can
 replay the recorded profile and build/export options (`refresh_ready`).
+`site link` attaches checkout and publish settings to an existing receipted
+site without touching served files or triggering a rebuild, so older snapshots
+can join `routes --project PATH` and one-command refresh immediately (sites
+without a receipt still need one `publish site` run).
 `site refresh` rebuilds (unless originally published with `--no-build`),
 atomically activates the snapshot with its original options, and verifies the
 served HTTPS artifacts (pass `--no-verify` to skip HTTPS verification). For
 older publications without recorded checkout/publish metadata, `site refresh`
-reports `refresh_metadata_missing` with `effect: "none"`; publish once with
-`publish site` to record them.
+reports `refresh_metadata_missing` with `effect: "none"`; link it with
+`site link` or publish once with `publish site`.
 
 `site doctor` verifies directory and root HTTP readiness. `site verify` checks
 all artifact hashes against a private receipt activated with the snapshot,

@@ -198,6 +198,25 @@ def write_receipt(
     return receipt
 
 
+def update_receipt_provenance(
+    root: str,
+    project: str,
+    *,
+    publish: dict[str, object],
+) -> dict[str, object]:
+    """Attach validated checkout and publish settings to an existing private receipt without touching artifacts."""
+    receipt = read_receipt(root)
+    updated = {
+        **receipt,
+        "project": _validate_project_path(os.path.realpath(project)),
+        "publish": validate_publish_settings(publish),
+    }
+    if len((json.dumps(updated, indent=2, sort_keys=True, allow_nan=False) + "\n").encode("utf-8")) > MAX_RECEIPT_BYTES:
+        raise ReceiptLimitError("Publication receipt exceeds its size limit")
+    write_json_atomic(os.path.join(root, RECEIPT_FILE), updated, mode=0o600, sort_keys=True)
+    return updated
+
+
 def read_receipt(root: str) -> dict[str, object]:
     path = os.path.join(root, RECEIPT_FILE)
     info = os.lstat(path)

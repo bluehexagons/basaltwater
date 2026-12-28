@@ -1543,6 +1543,30 @@ class TestInfraWebControl(unittest.TestCase):
                     )
                 self.assertEqual(json.loads(out.getvalue())["issue"], "invalid_input")
 
+                # Preflight failures report effect=none and structured issues.
+                with redirect_stdout(out := StringIO()):
+                    self.assertEqual(
+                        basaltwater_web.main(["forward", "link", "missing-route", "--project", str(project), "--json"]),
+                        1,
+                    )
+                missing = json.loads(out.getvalue())
+                self.assertEqual(missing["issue"], "forward_not_found")
+                self.assertEqual(missing["stage"], "preflight")
+                self.assertEqual(missing["effect"], "none")
+
+                with (
+                    patch.object(basaltwater_web, "_load_previews", return_value=[{"name": "app-dev", "owner": "agent"}]),
+                    redirect_stdout(out := StringIO()),
+                ):
+                    self.assertEqual(
+                        basaltwater_web.main(["forward", "link", "app-dev", "--clear-project", "--json"]),
+                        1,
+                    )
+                managed = json.loads(out.getvalue())
+                self.assertEqual(managed["issue"], "preview_managed_route")
+                self.assertEqual(managed["stage"], "preflight")
+                self.assertEqual(managed["effect"], "none")
+
     def test_unprivileged_preview_restart_delegates_without_sudo(self) -> None:
         argv = ["preview", "restart", "demo", "--wait", "45", "--json"]
         with (

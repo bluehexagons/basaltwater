@@ -828,7 +828,7 @@ def render_page(state: WebPanelState, *, proxmox_query: ProxmoxQuery | None = No
         upstream = record.get("upstream")
         if record.get("published_site"):
             kind = "Published site"
-        if record.get("project"):
+        elif record.get("project"):
             kind = "Project preview"
         if description in {"live", "not responding"}:
             description = ""
