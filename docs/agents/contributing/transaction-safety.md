@@ -23,6 +23,11 @@ names for rollback without creating files. Publish records in a shared store
 with `create_file_durable()`, since one partial record can block every user of
 that store.
 
+Record a private path before creating it, so process loss cannot leave an
+unknown tree. Replace a live directory with `exchange_paths()` and handle its
+`False` result with two renames. After a swap the old release briefly has the
+staging name, so recovery must identify trees by inode, not by path.
+
 Grouped unit rollback restores services before their timers or paths. Native
 mount pairs require the automount to start before its matching mount: systemd
 rejects starting an automount over an already mounted path. Keep this ordering

@@ -75,10 +75,10 @@ builders and retained artifact refresh, use [the flow above](deployments-selecte
   writes through a build-time file handle cannot change the served copy. A
   service or health-check failure restores the previous release, including
   its static files.
-- Automatic static deployments stage in a temporary sibling directory and
-  replace the active tree atomically. A staging failure leaves the active
-  release untouched; failure to clean up the previous release retains it for
-  later cleanup without reporting a failed deployment.
+- Static and manifest deployments stage in a private sibling directory and
+  [swap it with the active tree](deployment-safety.md) in one step. A staging
+  failure leaves the active release untouched. If the previous release cannot
+  be cleaned up, the deployment still succeeds and the next one retries.
 - Every requested repository must be staged successfully before remote setup
   begins; one failed fetch aborts the complete setup instead of silently
   dropping that route from the desired deployment set.

@@ -8,7 +8,6 @@ This module never checks out or executes Git metadata while unpacking.
 
 from __future__ import annotations
 
-import ctypes
 from dataclasses import dataclass
 import hashlib
 import os
@@ -24,6 +23,7 @@ import unicodedata
 from contextlib import contextmanager
 from typing import Any, BinaryIO, Callable, Iterator, Mapping, Sequence
 
+from lib.atomic_io import rename_noreplace
 from lib.builds.commands import command_timeout
 from lib.builds.values import REVISION_PATTERN
 from lib.project_manifest import MANIFEST_FILENAME
@@ -1030,19 +1030,6 @@ def _read_blob_batches(
         yield read(batch, batch_bytes)
 
 
-def _publish_directory(parent: int, source: str, destination: str) -> None:
-    """Atomically publish without replacing an existing destination."""
-    library = ctypes.CDLL(None, use_errno=True)
-    rename = getattr(library, "renameat2", None)
-    if rename is None:
-        raise NotImplementedError("Source publication requires no-replace rename support")
-    rename.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
-    rename.restype = ctypes.c_int
-    if rename(parent, os.fsencode(source), parent, os.fsencode(destination), 1) != 0:
-        error = ctypes.get_errno()
-        raise OSError(error, os.strerror(error), destination)
-
-
 def create_source_snapshot(
     repository: str, destination: str, *,
     limits: SourceLimits = DEFAULT_SOURCE_LIMITS,
@@ -1540,7 +1527,7 @@ def unpack_source_snapshot(
                     raise ValueError("Source snapshot changed during extraction")
                 _sync_directories(checkout, directory_order)
                 os.fsync(stage)
-                _publish_directory(parent, temporary, name)
+                rename_noreplace(parent, temporary, name)
                 os.fsync(parent)
             finally:
                 os.close(checkout)

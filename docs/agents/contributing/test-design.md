@@ -92,7 +92,11 @@ volumes of data. For recovery on a full disk, use the small real tmpfs in
 [`tests/limited_storage.py`](../../../tests/limited_storage.py) and sweep sizes
 across its byte and inode limits. An injected error does not show what still
 occupies the space. These tests skip where private namespaces are refused, so
-keep one case with injected errors beside them. For timeout logic, advance fixture timestamps and control the
-owning module's timer; retain real transport tests for connection lifecycle.
+keep one case with injected errors beside them. For process loss, stop before
+each filesystem change in turn, as
+[`tests/test_deploy_interruption.py`](../../../tests/test_deploy_interruption.py)
+does, and check what the next operation finds. For timeout logic, advance
+fixture timestamps and control the owning module's timer; retain real transport
+tests for connection lifecycle.
 Synchronize concurrent tests on events instead of fixed sleeps, and keep mocks
 local so they do not change the event loop's clock or unrelated tasks.

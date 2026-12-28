@@ -129,7 +129,8 @@ basaltwater-web publish site docs --verify --json
 automatic dependency installation but still runs the build. Static output must
 contain `index.html`, remain inside the project, and contain no symbolic links
 or special files. An unreadable output directory or other scan error stops
-publication before activation and leaves the previous site intact.
+publication before activation and leaves the previous site intact. A
+replacement swaps both directories in one step where the filesystem supports it.
 Repeating a `--no-build` publication reuses the active snapshot when its
 receipt, source revision, options, and artifact hashes match the existing
 output. This also applies to prebuilt Godot exports. The command skips staging

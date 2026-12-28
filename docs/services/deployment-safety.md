@@ -13,9 +13,13 @@ know.
   Ruby applications are outside Basaltwater's deployment workflows.
 - Automatic Node builds are discontinued; repositories with `package.json`
   require a manifest and are rejected before target setup when it is missing.
-  Ready-to-serve static deployments stage beside the active release and switch
-  directories atomically. A staging failure leaves the previous release active.
+  Ready-to-serve static deployments stage beside the active release and swap
+  both directories in one step, so the site stays available during the switch.
+  Two renames are used on a filesystem without swap support and when a failed
+  deployment restores the previous release. They leave a gap of milliseconds,
+  or longer on a busy disk. A staging failure leaves the previous release active.
   Old-release cleanup failures retain the backup without rejecting activation.
+  The next deployment of that application retries the cleanup.
   Static releases also record interruption state and restore the old tree when
   activation or metadata persistence fails.
   A plain static deployment refuses to overwrite a release with managed

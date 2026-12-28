@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ctypes
 import errno
 import json
 import math
@@ -14,6 +15,9 @@ from lib.validation import validate_filesystem_path
 
 
 DEFAULT_JSON_MAX_BYTES = 1024 * 1024
+_AT_FDCWD = -100
+_RENAME_NOREPLACE = 1
+_RENAME_EXCHANGE = 2
 
 
 def _json_object(pairs: list[tuple[str, JSON]]) -> dict:
@@ -236,6 +240,39 @@ def rename_path_durable(source: str, destination: str) -> None:
         os.path.dirname(os.path.abspath(destination)),
     )):
         _fsync_directory(parent)
+
+
+def _renameat2(source_fd: int, source: str, destination_fd: int, destination: str, flags: int) -> None:
+    rename = getattr(ctypes.CDLL(None, use_errno=True), "renameat2", None)
+    if rename is None:
+        raise OSError(errno.ENOSYS, os.strerror(errno.ENOSYS), destination)
+    rename.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+    rename.restype = ctypes.c_int
+    if rename(source_fd, os.fsencode(source), destination_fd, os.fsencode(destination), flags) != 0:
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error), destination)
+
+
+def rename_noreplace(parent_fd: int, source: str, destination: str) -> None:
+    """Publish an entry of an open directory without replacing an existing name."""
+    _renameat2(parent_fd, source, parent_fd, destination, _RENAME_NOREPLACE)
+
+
+def exchange_paths(first: str, second: str) -> bool:
+    """Swap two existing paths in one step, so that neither name is ever missing.
+
+    Returns False without a change when the filesystem cannot swap. The caller
+    syncs the parent directories.
+    """
+    validate_filesystem_path(first)
+    validate_filesystem_path(second)
+    try:
+        _renameat2(_AT_FDCWD, first, _AT_FDCWD, second, _RENAME_EXCHANGE)
+    except OSError as exc:
+        if exc.errno in {errno.EINVAL, errno.ENOSYS, errno.EOPNOTSUPP}:
+            return False
+        raise
+    return True
 
 
 def fsync_tree(path: str) -> None:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import errno
+from itertools import product
 import json
 import os
 import sqlite3
@@ -12,12 +13,21 @@ import unittest
 from unittest.mock import ANY, patch
 from subprocess import CompletedProcess
 
+from lib.atomic_io import exchange_paths
 from lib.deployment import DeploymentOrchestrator
 from lib.unit_transaction import UnitRecoveryError
 from lib.operation_state import OperationStateError, OperationStateStore
 from lib.project_manifest import parse_manifest
 from lib.remote_utils import CommandTimeoutError
 from lib.systemd_service import generate_managed_service
+
+
+def two_renames(first, second):
+    """Stand in for a filesystem that cannot swap two directories."""
+    return False
+
+
+SWAPS = (exchange_paths, two_renames)
 
 
 class TestDeploymentUnitOwnership(unittest.TestCase):
@@ -247,32 +257,60 @@ class TestReleaseRecovery(unittest.TestCase):
         self.assertFalse(self.dest.exists())
         self.assertFalse((self.state / "static-operation.json").exists())
 
-    def test_static_rename_failure_recovers_displaced_release(self):
+    def test_activation_rename_failure_recovers_displaced_release(self):
+        # After a swap, the failed rename would have named the old release's backup.
+        rename = os.rename
+        for manifest, swap in product((False, True), SWAPS):
+            with self.subTest(manifest=manifest, swap=swap.__name__):
+                failures = ["activation failed"]
+
+                def fail(source, target):
+                    if ".build-" in str(source) and failures:
+                        raise OSError(failures.pop())
+                    return rename(source, target)
+
+                with patch("lib.deployment.exchange_paths", swap), patch("lib.deployment.os.rename", side_effect=fail):
+                    with self.assertRaisesRegex(OSError, "activation failed"):
+                        self.deploy(manifest=manifest)
+                self.assertEqual((self.dest / "index.html").read_text(), "old")
+                self.assertEqual(list(self.dest.parent.glob(".example_com.*")), [])
+                self.assertEqual(list(self.state.glob("*-operation.json")), [])
+
+    def test_unnamed_backup_is_recorded_when_a_swapped_release_cannot_be_restored(self):
         rename = os.rename
 
         def fail(source, target):
             if ".build-" in str(source):
-                raise OSError("activation failed")
+                raise OSError("backup unavailable")
             return rename(source, target)
 
-        with patch("lib.deployment.os.rename", side_effect=fail):
-            with self.assertRaisesRegex(OSError, "activation failed"):
-                self.deploy()
-        self.assertEqual((self.dest / "index.html").read_text(), "old")
-        self.assertFalse((self.state / "static-operation.json").exists())
+        for manifest in (False, True):
+            with self.subTest(manifest=manifest):
+                with patch("lib.deployment.os.rename", side_effect=fail):
+                    with self.assertRaisesRegex(RuntimeError, "recovery was incomplete"):
+                        self.deploy(manifest=manifest)
+                store = OperationStateStore(str(self.state / f"{'manifest' if manifest else 'static'}-operation.json"))
+                record = store.load()
+                self.assertEqual(record.status, "recovery_required")
+                previous = Path(record.context["backup_path"])
+                self.assertEqual((previous / "index.html").read_text(), "old")
+                self.assertNotEqual(previous.stat().st_ino, record.context["release_inode"])
+                self.assertEqual(Path(record.context["failed_path"]).stat().st_ino, record.context["release_inode"])
+                previous.rename(self.dest)  # Reconcile as an operator would before the next case.
+                os.unlink(store.path)
 
     def test_activation_sync_failure_after_rename_restores_previous_tree(self):
         from lib.atomic_io import rename_path_durable
-        for manifest in (False, True):
-            with self.subTest(manifest=manifest):
+        for manifest, swap in product((False, True), SWAPS):
+            with self.subTest(manifest=manifest, swap=swap.__name__):
                 def rename(source, destination):
                     rename_path_durable(source, destination)
                     if ".build-" in source:
                         raise OSError("activation fsync failed")
 
-                with patch("lib.deployment.rename_path_durable", side_effect=rename), patch.object(
-                    self.orchestrator, "_restore_app_units",
-                ):
+                with patch("lib.deployment.rename_path_durable", side_effect=rename), patch(
+                    "lib.deployment.exchange_paths", swap,
+                ), patch.object(self.orchestrator, "_restore_app_units"):
                     with self.assertRaisesRegex(OSError, "activation fsync failed"):
                         self.deploy(manifest=manifest)
                 self.assertEqual((self.dest / "index.html").read_text(), "old")
@@ -773,11 +811,17 @@ class TestManifestQuiescence(unittest.TestCase):
             events.append('rename')
             rename_path_durable(source, destination)
 
+        def swap(first, second):
+            self.assertEqual(self.unit_state['ActiveState'], 'inactive')
+            events.append('swap')
+            return exchange_paths(first, second)
+
         with patch('lib.deployment.sqlite3.connect', side_effect=open_database), patch(
             'lib.deployment.rename_path_durable', side_effect=rename,
-        ):
+        ), patch('lib.deployment.exchange_paths', side_effect=swap):
             self.deploy()
         self.assertEqual(events[:2], ['database', 'database'])
+        self.assertIn('swap', events)
         backups = list((self.state_dir / 'api' / 'backups').glob('*.sqlite3'))
         self.assertEqual(len(backups), 1)
         with sqlite3.connect(backups[0]) as database:

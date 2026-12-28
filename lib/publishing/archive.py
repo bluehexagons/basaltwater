@@ -174,7 +174,7 @@ def load_archive(directory: str) -> tuple[str, dict]:
 
 
 def _copy_archive(source_fd: int, target_fd: int, record: dict, *, gid: int, mode: int) -> None:
-    from lib.builds.inputs import _rename_noreplace
+    from lib.atomic_io import rename_noreplace
 
     flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW
     try:
@@ -185,7 +185,7 @@ def _copy_archive(source_fd: int, target_fd: int, record: dict, *, gid: int, mod
                 os.fchown(copy.fileno(), -1, gid)
             os.fchmod(copy.fileno(), mode)
             os.fsync(copy.fileno())
-        _rename_noreplace(target_fd, _TRANSFER_PART, record["archive"])
+        rename_noreplace(target_fd, _TRANSFER_PART, record["archive"])
     finally:
         with suppress(FileNotFoundError):
             os.unlink(_TRANSFER_PART, dir_fd=target_fd)

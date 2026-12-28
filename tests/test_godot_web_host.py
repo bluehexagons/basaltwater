@@ -671,6 +671,18 @@ class TestGodotWebPublisher(unittest.TestCase):
                 self.assertEqual(json.loads(output.getvalue())["ok"], returncode == 0)
                 self.assertEqual(errors.getvalue(), "export diagnostic\n")
 
+    def test_replacing_a_site_never_removes_its_path(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_dir:
+            destination = Path(temporary_dir, "demo")
+            staging = Path(temporary_dir, ".demo-staging")
+            for directory, text in ((destination, "previous"), (staging, "next")):
+                directory.mkdir()
+                (directory / "index.html").write_text(text, encoding="utf-8")
+            with patch.object(static_web_publish.os, "replace", side_effect=AssertionError("two-step activation")):
+                static_web_publish._replace_site(str(staging), str(destination))
+            self.assertEqual((destination / "index.html").read_text(encoding="utf-8"), "next")
+            self.assertEqual([entry.name for entry in Path(temporary_dir).iterdir()], ["demo"])
+
     def test_failed_activation_restores_previous_export(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_dir:
             destination_dir = os.path.join(temporary_dir, "demo")
@@ -688,7 +700,7 @@ class TestGodotWebPublisher(unittest.TestCase):
                     raise OSError("activation failed")
                 real_replace(source, destination)
 
-            with patch.object(
+            with patch.object(static_web_publish, "exchange_paths", return_value=False), patch.object(
                 static_web_publish.os,
                 "replace",
                 side_effect=fail_activation,

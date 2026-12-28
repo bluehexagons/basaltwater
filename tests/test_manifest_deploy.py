@@ -20,11 +20,13 @@ import unittest
 import urllib.error
 import urllib.request
 import urllib.response
+from itertools import product
 from pathlib import Path
 from unittest.mock import MagicMock, mock_open, patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
+from lib.atomic_io import exchange_paths
 from lib.deployment import DeploymentOrchestrator
 from lib.builds.artifacts import create_artifact, unpack_artifact
 from lib.builds.protocol import DEFAULT_LIMITS, request_digest
@@ -1716,8 +1718,9 @@ class TestDeployManifest(unittest.TestCase):
         manifest = Manifest(version=1, components=[self.manifest.components[0]])
         real_rename = os.rename
         with tempfile.TemporaryDirectory() as unit_dir:
-            for fail_restore in (False, True):
-                with self.subTest(fail_restore=fail_restore), tempfile.TemporaryDirectory() as base:
+            for fail_restore, swap in product((False, True), (exchange_paths, lambda first, second: False)):
+                with self.subTest(fail_restore=fail_restore, swap=swap), tempfile.TemporaryDirectory() as base:
+                    failures: list[str] = []
                     orchestrator = DeploymentOrchestrator(base_dir=base)
                     active = os.path.join(base, 'example_com')
                     os.makedirs(active)
@@ -1725,14 +1728,17 @@ class TestDeployManifest(unittest.TestCase):
                         handle.write('previous')
 
                     def rename(source, target):
-                        name = os.path.basename(source)
-                        if '.build-' in name or (fail_restore and '.previous-' in name):
+                        # Without a swap this publishes the candidate. After one it names the backup.
+                        if '.build-' in source and (fail_restore or not failures) or (
+                            fail_restore and '.previous-' in source
+                        ):
+                            failures.append(source)
                             raise OSError('release move failed')
                         return real_rename(source, target)
 
                     with patch('lib.deployment.SYSTEMD_UNIT_DIR', unit_dir), patch(
-                        'lib.deployment.os.rename', side_effect=rename,
-                    ):
+                        'lib.deployment.exchange_paths', side_effect=swap,
+                    ), patch('lib.deployment.os.rename', side_effect=rename):
                         with self.assertRaisesRegex(
                             RuntimeError if fail_restore else OSError,
                             'recovery was incomplete' if fail_restore else 'release move failed',

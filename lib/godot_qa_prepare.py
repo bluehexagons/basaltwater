@@ -154,7 +154,7 @@ def _reject_special_entries(directory: str, names: list[str]) -> list[str]:
 
 
 def _stage_directory(source: Path, destination: Path) -> None:
-    from lib.builds.inputs import _rename_noreplace
+    from lib.atomic_io import rename_noreplace
 
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".godot-assets-", dir=destination.parent) as temporary:
@@ -164,7 +164,7 @@ def _stage_directory(source: Path, destination: Path) -> None:
             _reject_special_entries(directory, children + files)
         descriptor = os.open(destination.parent, os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW)
         try:
-            _rename_noreplace(descriptor, str(staged.relative_to(destination.parent)), destination.name)
+            rename_noreplace(descriptor, str(staged.relative_to(destination.parent)), destination.name)
         finally:
             os.close(descriptor)
 

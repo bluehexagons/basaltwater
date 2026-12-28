@@ -9,7 +9,6 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
-import ctypes
 import errno
 import fcntl
 import hashlib
@@ -18,7 +17,7 @@ import shutil
 import stat
 from typing import Any, BinaryIO
 
-from lib.atomic_io import create_file_durable, storage_exhausted
+from lib.atomic_io import create_file_durable, rename_noreplace, storage_exhausted
 from lib.builds.admission import DeploymentAdmissionStore
 from lib.builds.artifacts import MAGIC, unpack_artifact
 from lib.builds.protocol import (
@@ -48,7 +47,6 @@ MAX_INTENT_BYTES = 2048
 MAX_RETAINED_METADATA_BYTES = MAX_RECORDS * MAX_INTENT_BYTES
 RETIRED_ARTIFACT_CHARGE = 4 * 4096
 READ_CHUNK_BYTES = 64 * 1024
-RENAME_NOREPLACE = 1
 _LOCK_NAME = ".build-target-artifacts.lock"
 _INITIALIZED_NAME = ".build-target-artifacts.initialized"
 _WITNESS = b"basaltwater-build-target-artifacts-v1\n"
@@ -158,22 +156,6 @@ def _write_all(descriptor: int, data: bytes) -> None:
         if written <= 0:
             raise OSError("Target artifact write made no progress")
         view = view[written:]
-
-
-def _rename_noreplace(parent_fd: int, source: str, destination: str) -> None:
-    """Atomically publish one file without replacing any existing name."""
-    library = ctypes.CDLL(None, use_errno=True)
-    rename = getattr(library, "renameat2", None)
-    if rename is None:
-        raise NotImplementedError("Target artifact publication requires no-replace rename support")
-    rename.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
-    rename.restype = ctypes.c_int
-    result = rename(
-        parent_fd, os.fsencode(source), parent_fd, os.fsencode(destination), RENAME_NOREPLACE,
-    )
-    if result != 0:
-        error = ctypes.get_errno()
-        raise OSError(error, os.strerror(error), destination)
 
 
 class BuildTargetArtifactStore:
@@ -968,7 +950,7 @@ class BuildTargetArtifactStore:
                     raise ValueError("Target artifact evidence changed before publication")
                 self._verify_file(root_fd, record, ".part")
                 try:
-                    _rename_noreplace(
+                    rename_noreplace(
                         root_fd, self._entry_name(operation_id, ".part"),
                         self._entry_name(operation_id, ".bundle"),
                     )

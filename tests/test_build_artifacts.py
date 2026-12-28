@@ -193,14 +193,14 @@ class BuildArtifactsTest(unittest.TestCase):
 
     def test_racing_destination_directory_is_not_replaced(self):
         info = self.package()
-        original = build_artifacts._publish_tree
+        original = build_artifacts.rename_noreplace
         created_inode = None
         def create_destination(parent, source, destination):
             nonlocal created_inode
             os.mkdir(destination, mode=0o700, dir_fd=parent)
             created_inode = os.stat(destination, dir_fd=parent).st_ino
             original(parent, source, destination)
-        with patch.object(build_artifacts, "_publish_tree", side_effect=create_destination):
+        with patch.object(build_artifacts, "rename_noreplace", side_effect=create_destination):
             with self.assertRaises(FileExistsError):
                 self.unpack(info["sha256"])
         self.assertEqual(self.destination.stat().st_ino, created_inode)

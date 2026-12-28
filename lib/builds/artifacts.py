@@ -10,7 +10,6 @@ Authentication and platform/runtime authorization belong to the caller.
 from __future__ import annotations
 
 import hashlib
-import ctypes
 import os
 import secrets
 import shutil
@@ -18,6 +17,7 @@ import stat
 from contextlib import contextmanager
 from typing import Any, BinaryIO, Iterator
 
+from lib.atomic_io import rename_noreplace
 from lib.builds.protocol import (
     CONTROL_NAMES,
     MAX_DESCRIPTOR_BYTES,
@@ -216,23 +216,6 @@ def _snapshot(source: int, destination: int, exports: list[str], limits: dict) -
     return [entries[path] for path in sorted(entries)]
 
 
-def _publish_tree(parent: int, source: str, destination: str) -> None:
-    """Atomically refuse any existing destination, including a racing creator.
-
-    This is the Debian adapter. Platforms without renameat2 must provide their
-    own no-replace primitive; an unsafe replace fallback is never used.
-    """
-    library = ctypes.CDLL(None, use_errno=True)
-    rename = getattr(library, "renameat2", None)
-    if rename is None:
-        raise NotImplementedError("Artifact publication requires no-replace rename support")
-    rename.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
-    rename.restype = ctypes.c_int
-    if rename(parent, os.fsencode(source), parent, os.fsencode(destination), 1) != 0:
-        error = ctypes.get_errno()
-        raise OSError(error, os.strerror(error), destination)
-
-
 def create_artifact(workspace: str, request: object, destination: str, *,
                     toolchains: dict[str, str] | None = None) -> dict[str, Any]:
     """Publish a new bundle from stopped build output, without replacing a file.
@@ -349,6 +332,6 @@ def unpack_artifact(bundle: str, request: object, destination: str, *,
                     finally:
                         os.close(child)
         os.fsync(root)
-        _publish_tree(parent, temporary, name)
+        rename_noreplace(parent, temporary, name)
         os.fsync(parent)
         return descriptor

@@ -15,10 +15,12 @@ from subprocess import CompletedProcess
 from unittest.mock import patch
 
 import lib.deployment as deployment
+from lib.atomic_io import exchange_paths
 from lib.project_manifest import parse_manifest
 from tests.limited_storage import limited_filesystem, outcomes
 
 LIMITS = {"bytes": "size=256k,nr_inodes=4000", "inodes": "size=8m,nr_inodes=60"}
+ACTIVATIONS = ("one swap", "two renames")
 SOURCE = (None, "/site", "https://example.test/site.git", "new")
 
 
@@ -33,10 +35,12 @@ class TestReleaseStorageLimits(unittest.TestCase):
                 self.assertEqual(row["live"], "new" if row["error"] is None else "old")
 
     def test_static_release_of_any_size_activates_or_leaves_the_old_one_ready(self):
-        self.assert_recoverable(outcomes(self, __name__, "static"))
+        for activation in ACTIVATIONS:
+            self.assert_recoverable(outcomes(self, __name__, "static", activation))
 
     def test_manifest_release_of_any_size_activates_or_leaves_the_old_one_ready(self):
-        self.assert_recoverable(outcomes(self, __name__, "manifest"))
+        for activation in ACTIVATIONS:
+            self.assert_recoverable(outcomes(self, __name__, "manifest", activation))
 
     def test_service_that_fills_the_disk_gives_its_space_back_to_the_old_service(self):
         for row in outcomes(self, __name__, "service"):
@@ -47,7 +51,7 @@ class TestReleaseStorageLimits(unittest.TestCase):
                 self.assertEqual((row["markers"], row["leftovers"]), ([], []))
 
 
-def _deploy(mount: Path, scenario: str, resource: str, amount: int) -> dict:
+def _deploy(mount: Path, scenario: str, activation: str, resource: str, amount: int) -> dict:
     """Replace a small release with one that adds pages or files."""
     component = {"name": "site", "type": "static", "domain": "example.test", "output": "."}
     if scenario == "service":
@@ -77,12 +81,16 @@ def _deploy(mount: Path, scenario: str, resource: str, amount: int) -> dict:
                     (base / ".basaltwater_shared" / "site" / f"data-{index}").write_bytes(b"x" * 4096)
             raise RuntimeError("service did not become ready")
 
+        def exchange(first, second):
+            return activation == ACTIVATIONS[0] and exchange_paths(first, second)
+
         def restore_units(*_args):
             restored.write_text("old unit")
 
         with patch.object(deployment, "run", side_effect=lambda command, **_options:
                           CompletedProcess(command, 0, "", "")), \
                 patch.object(deployment, "SYSTEMD_UNIT_DIR", str(units)), \
+                patch.object(deployment, "exchange_paths", side_effect=exchange), \
                 patch.object(orchestrator, "_ensure_build_user"), \
                 patch.object(orchestrator, "_prepare_build_toolchain"), \
                 patch.object(orchestrator, "_stop_app_unit", return_value=True), \
@@ -102,7 +110,7 @@ def _deploy(mount: Path, scenario: str, resource: str, amount: int) -> dict:
         served = (live / "index.html").read_text()
         names = {entry.name for entry in live.iterdir()}
         return {
-            "resource": resource, "amount": amount, "error": error, "live": served,
+            "activation": activation, "resource": resource, "amount": amount, "error": error, "live": served,
             "complete": names >= expected if served == "new" else names == {"index.html"},
             "markers": [entry.name for entry in (base / ".basaltwater_shared").rglob("*-operation.json")],
             "leftovers": [entry.name for entry in base.iterdir() if entry.name.startswith(".site.")],
@@ -110,10 +118,10 @@ def _deploy(mount: Path, scenario: str, resource: str, amount: int) -> dict:
         }
 
 
-def limited_storage_rows(scenario: str) -> list[dict]:
+def limited_storage_rows(scenario: str, activation: str = ACTIVATIONS[0]) -> list[dict]:
     rows = []
     for resource, options in LIMITS.items():
         for amount in ([8, 20] if scenario == "service" else range(0, 66)):
             with limited_filesystem(options) as mount:
-                rows.append(_deploy(mount, scenario, resource, amount))
+                rows.append(_deploy(mount, scenario, activation, resource, amount))
     return rows

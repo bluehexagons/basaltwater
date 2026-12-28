@@ -22,7 +22,7 @@ import time
 import webbrowser
 
 from common.service_tools import godot_web_publish
-from lib.atomic_io import read_json_file, write_json_atomic, write_text_atomic
+from lib.atomic_io import exchange_paths, read_json_file, write_json_atomic, write_text_atomic
 from lib.godot_deploy import validate_godot_export, validate_godot_web_entrypoint
 from lib.node_toolchain import select_node
 from lib.node_project import select_package_manager
@@ -257,6 +257,8 @@ def _replace_site(staging_dir: str, destination_dir: str) -> None:
     activated = False
     try:
         if os.path.isdir(destination_dir):
+            if exchange_paths(staging_dir, destination_dir):
+                return  # The previous site now has the staging name.
             os.replace(destination_dir, backup_dir)
             previous_moved = True
         os.replace(staging_dir, destination_dir)

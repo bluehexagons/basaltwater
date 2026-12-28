@@ -771,7 +771,7 @@ class BuildHostClientTests(unittest.TestCase):
             os.chmod(target, 0o600)
             raise FileExistsError(leaf)
 
-        with patch.object(build_client, "_rename_noreplace", side_effect=concurrent_create):
+        with patch.object(build_client, "rename_noreplace", side_effect=concurrent_create):
             with self.assertRaises(FileExistsError):
                 self.invoke(
                     success_handler,

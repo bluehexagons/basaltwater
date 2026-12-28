@@ -12,8 +12,8 @@ import unittest
 from unittest.mock import patch
 
 from lib.atomic_io import (
-    create_file_durable, fsync_tree, read_json_file, remove_file_durable, rename_path_durable, storage_exhausted,
-    write_bytes_atomic, write_json_atomic, write_text_atomic,
+    create_file_durable, exchange_paths, fsync_tree, read_json_file, remove_file_durable, rename_noreplace,
+    rename_path_durable, storage_exhausted, write_bytes_atomic, write_json_atomic, write_text_atomic,
 )
 
 
@@ -70,6 +70,54 @@ class TestCreateFileDurable(unittest.TestCase):
         except RuntimeError as error:
             self.assertTrue(storage_exhausted(None, error))
         self.assertFalse(storage_exhausted(None, OSError(errno.EIO, "Input/output error"), ValueError()))
+
+
+class TestRenameFlags(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.paths = []
+        for name in ("first", "second"):
+            path = os.path.join(temporary.name, name)
+            os.mkdir(path)
+            write_text_atomic(os.path.join(path, "name"), name)
+            self.paths.append(path)
+
+    def names(self):
+        contents = []
+        for path in self.paths:
+            with open(os.path.join(path, "name"), encoding="utf-8") as handle:
+                contents.append(handle.read())
+        return contents
+
+    def test_exchange_swaps_two_directories(self):
+        self.assertTrue(exchange_paths(*self.paths))
+        self.assertEqual(self.names(), ["second", "first"])
+
+    def test_exchange_reports_missing_support_without_a_change(self):
+        for error in (errno.EINVAL, errno.ENOSYS, errno.EOPNOTSUPP):
+            with self.subTest(error=error), patch("lib.atomic_io._renameat2", side_effect=OSError(error, "no swap")):
+                self.assertFalse(exchange_paths(*self.paths))
+        with patch("lib.atomic_io.ctypes.CDLL", return_value=object()):
+            self.assertFalse(exchange_paths(*self.paths))
+        self.assertEqual(self.names(), ["first", "second"])
+
+    def test_exchange_does_not_hide_other_errors(self):
+        with self.assertRaises(FileNotFoundError):
+            exchange_paths(self.paths[0], self.paths[1] + "-missing")
+        with patch("lib.atomic_io._renameat2", side_effect=OSError(errno.EIO, "failed")):
+            with self.assertRaisesRegex(OSError, "failed"):
+                exchange_paths(*self.paths)
+        self.assertEqual(self.names(), ["first", "second"])
+
+    def test_noreplace_publishes_only_a_free_name(self):
+        descriptor = os.open(os.path.dirname(self.paths[0]), os.O_RDONLY | os.O_DIRECTORY)
+        self.addCleanup(os.close, descriptor)
+        with self.assertRaises(FileExistsError):
+            rename_noreplace(descriptor, "first", "second")
+        self.assertEqual(self.names(), ["first", "second"])
+        rename_noreplace(descriptor, "first", "third")
+        self.assertEqual(sorted(os.listdir(descriptor)), ["second", "third"])
 
 
 class TestAtomicIO(unittest.TestCase):

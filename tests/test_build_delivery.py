@@ -60,7 +60,7 @@ class BuildDeliveryFixture:
         # Exercise actual descriptor/checksum verification; replace only Linux
         # native no-replace publication with a temporary-filesystem test adapter.
         for patcher in (
-            patch("lib.builds.artifacts._publish_tree", side_effect=self.publish_tree),
+            patch("lib.builds.artifacts.rename_noreplace", side_effect=self.publish_tree),
             patch("subprocess.Popen", side_effect=AssertionError("Native process forbidden")),
         ):
             patcher.start()

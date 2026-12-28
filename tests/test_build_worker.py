@@ -224,7 +224,7 @@ class BuildWorkerTests(unittest.TestCase):
              patch.object(build_worker, "run_systemd_build", side_effect=execute or execute_default), \
              patch.object(build_worker, "create_artifact", side_effect=package), \
              patch.object(BuildJobStore, "_finish", new=finish), \
-             patch.object(build_source, "_publish_directory",
+             patch.object(build_source, "rename_noreplace",
                           side_effect=lambda parent, source, destination: os.rename(
                               source, destination, src_dir_fd=parent, dst_dir_fd=parent)):
             result = build_worker.run_next(
@@ -484,7 +484,7 @@ class BuildWorkerTests(unittest.TestCase):
                  or BuildExecutionResult("succeeded", 0, "completed"))), \
              patch.object(build_jobs.WorkerLease, "finish", new=lambda lease, request_id, **kwargs:
                           race_cancel(lease._store, lease, request_id, **kwargs)), \
-             patch.object(build_source, "_publish_directory",
+             patch.object(build_source, "rename_noreplace",
                           side_effect=lambda parent, source, destination: os.rename(
                               source, destination, src_dir_fd=parent, dst_dir_fd=parent)):
             status = build_worker.run_next(

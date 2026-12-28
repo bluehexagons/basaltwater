@@ -19,12 +19,12 @@ import subprocess
 import time
 from typing import Any, Callable
 
+from lib.atomic_io import rename_noreplace
 from lib.builds.host_service import (
     MAX_HEADER_LINE_BYTES,
     MAX_LOG_CHUNK_BYTES,
     MAX_RESPONSE_LINE_BYTES,
 )
-from lib.builds.inputs import _rename_noreplace
 from lib.builds.jobs import MAX_SEQUENCE
 from lib.builds.protocol import (
     DEFAULT_LIMITS,
@@ -798,7 +798,7 @@ class BuildHostClient:
                                               transport_started=True)
             os.close(temporary_fd)
             temporary_fd = -1
-            _rename_noreplace(parent_fd, temporary_name, leaf)
+            rename_noreplace(parent_fd, temporary_name, leaf)
             temporary_name = None
             try:
                 os.fsync(parent_fd)

@@ -23,7 +23,7 @@ from lib.setup_directories import check_directory_path
 from lib.local_http import open_loopback
 from lib.operation_state import OperationRecord, OperationStateError, OperationStateStore
 from lib.atomic_io import (
-    ensure_directory_durable, fsync_tree, remove_file_durable, rename_path_durable, storage_exhausted,
+    ensure_directory_durable, exchange_paths, fsync_tree, remove_file_durable, rename_path_durable, storage_exhausted,
     write_json_atomic, write_text_atomic,
 )
 from lib.state_read import StateReadError, read_state_object
@@ -212,10 +212,39 @@ class DeploymentOrchestrator:
                         f"is recorded in {marker} at phase {record.phase}; "
                         "reconcile the release and services using docs/operations/transaction-recovery.md before retrying"
                     )
+            self._finish_interrupted_cleanup(dest_path, app_root)
             return handle
         except BaseException:
             handle.close()
             raise
+
+    def _finish_interrupted_cleanup(self, dest_path: str, app_root: str) -> None:
+        """Remove trees that a completed operation no longer needed.
+
+        The caller holds the deployment lock and has ruled out an unfinished
+        operation. Only sibling names recorded by the last result qualify, and
+        only while the live tree still matches that result. An operator may
+        since have chosen another release and kept these trees as evidence.
+        """
+        prefix = os.path.join(os.path.dirname(dest_path), f".{os.path.basename(dest_path)}.")
+        for filename in ("manifest-operation.json", "static-operation.json"):
+            try:
+                last = read_state_object(os.path.join(app_root, filename + ".last.json")) or {}
+                context = last["operation"]["context"]
+                live = self._tree_identity(dest_path)
+                succeeded = last["outcome"] == "succeeded"
+                if succeeded != (live is not None and live[1] == context.get("release_inode")):
+                    continue
+                unused = (("backup_path", "workspace_path") if succeeded
+                          else ("staging_path", "workspace_path", "failed_path"))
+                paths = [context[key] for key in unused if isinstance(context.get(key), str)]
+            except (StateReadError, KeyError, TypeError, AttributeError):
+                continue  # This record is evidence only and must not block a release.
+            self._discard_candidates(*(
+                path for path in paths
+                if path.startswith(prefix) and os.path.dirname(path) == os.path.dirname(prefix)
+                and os.path.isdir(path) and not os.path.islink(path)
+            ))
     
     @staticmethod
     def _unused_sibling(dest_path: str, purpose: str) -> str:
@@ -229,6 +258,44 @@ class DeploymentOrchestrator:
                                 f".{os.path.basename(dest_path)}.{purpose}-{secrets.token_hex(8)}")
             if not os.path.lexists(path):
                 return path
+
+    @staticmethod
+    def _tree_identity(path: str) -> Optional[tuple[int, int]]:
+        """Identify a release tree wherever a rename has put it."""
+        try:
+            info = os.lstat(path)
+        except FileNotFoundError:
+            return None
+        return info.st_dev, info.st_ino
+
+    def _observe_activation(
+        self, candidate: tuple[int, int], staging_path: str, dest_path: str, backup_path: Optional[str],
+    ) -> tuple[bool, bool, str, Optional[str]]:
+        """Find both trees after an activation step failed, possibly after its effect.
+
+        Returns whether the candidate is live, whether the previous release was
+        moved, and the paths that now hold an unused candidate and that release.
+        """
+        activated = self._tree_identity(dest_path) == candidate
+        if activated:
+            if backup_path and os.path.lexists(staging_path):
+                backup_path = staging_path  # The swap finished before the backup got its name.
+            staging_path = ""
+        return activated, bool(backup_path) and os.path.exists(backup_path), staging_path, backup_path
+
+    @staticmethod
+    def _activate_tree(staging_path: str, dest_path: str, backup_path: Optional[str]) -> None:
+        """Make the staged tree live and keep the previous one at its backup path.
+
+        Swapping both trees in one step keeps every static file available.
+        Filesystems without that support get two renames with a short gap.
+        """
+        if backup_path and exchange_paths(staging_path, dest_path):
+            rename_path_durable(staging_path, backup_path)
+            return
+        if backup_path:
+            rename_path_durable(dest_path, backup_path)
+        rename_path_durable(staging_path, dest_path)
 
     @staticmethod
     def _discard_candidates(*directories: str) -> None:
@@ -309,6 +376,7 @@ class DeploymentOrchestrator:
         os.makedirs(parent_dir, exist_ok=True)
         staging_path = ""
         backup_path: Optional[str] = None
+        candidate: Optional[tuple[int, int]] = None
         activated = False
         release_displaced = False
         store = OperationStateStore(os.path.join(
@@ -318,12 +386,11 @@ class DeploymentOrchestrator:
         retain = False
         try:
             operation = store.begin("static_deploy", dest_path, "preparing")
-            staging_path = tempfile.mkdtemp(
-                prefix=f".{os.path.basename(dest_path)}.build-", dir=parent_dir,
-            )
+            staging_path = self._unused_sibling(dest_path, "build")
             operation = store.transition(operation.operation_id, "staging", context={
                 "staging_path": staging_path, "commit": commit_hash or "unknown",
             })
+            os.mkdir(staging_path, mode=0o700)
             self._copy_deployment_source(source_path, staging_path)
             project_type = detect_project_type(staging_path)
             print(f"Deploying {project_type} project to {dest_path}...")
@@ -346,15 +413,16 @@ class DeploymentOrchestrator:
 
             if os.path.exists(dest_path):
                 backup_path = self._unused_sibling(dest_path, "previous")
+            identity = self._tree_identity(staging_path)
+            assert identity is not None
             operation = store.transition(operation.operation_id, "activating", context={
-                **operation.context, "backup_path": backup_path or "",
+                **operation.context, "backup_path": backup_path or "", "release_inode": identity[1],
             })
-            if backup_path:
-                rename_path_durable(dest_path, backup_path)
-                release_displaced = True
-            rename_path_durable(staging_path, dest_path)
+            candidate = identity
+            self._activate_tree(staging_path, dest_path, backup_path)
             staging_path = ""
             activated = True
+            release_displaced = bool(backup_path)
 
             operation = store.transition(operation.operation_id, "finalizing")
             fsync_tree(dest_path)
@@ -382,11 +450,9 @@ class DeploymentOrchestrator:
                 # Completion is the commit boundary. Output or cleanup errors
                 # afterwards must not attempt to undo an already committed tree.
                 raise
-            # A directory sync can fail after a rename already took effect.
-            if backup_path and os.path.exists(backup_path):
-                release_displaced = True
-            if staging_path and not os.path.exists(staging_path) and os.path.exists(dest_path):
-                activated = True
+            if candidate is not None and not activated:
+                activated, release_displaced, staging_path, backup_path = self._observe_activation(
+                    candidate, staging_path, dest_path, backup_path)
             if not activated and not release_displaced:
                 # A candidate that filled the disk would also prevent recording
                 # this outcome, leaving a marker and no space for any release.
@@ -400,7 +466,7 @@ class DeploymentOrchestrator:
                     staging_path = self._unused_sibling(dest_path, "failed")
                     try:
                         operation = store.transition(operation.operation_id, "rolling-back", context={
-                            **operation.context, "failed_path": staging_path,
+                            **operation.context, "failed_path": staging_path, "backup_path": backup_path or "",
                         })
                     except Exception as exc:
                         journal_error = exc
@@ -432,6 +498,7 @@ class DeploymentOrchestrator:
                         store.transition(operation.operation_id, "recovery", status="recovery_required", context={
                             **operation.context, "error_type": type(error).__name__,
                             "errors": recovery_errors, "failed_path": staging_path,
+                            "backup_path": backup_path or operation.context.get("backup_path", ""),
                         })
                     except Exception:
                         # The original marker still guards this operation even
@@ -1074,7 +1141,7 @@ class DeploymentOrchestrator:
         staging_path = ""
         workspace_path = ""
         backup_path: Optional[str] = None
-        swap_started = False
+        candidate: Optional[tuple[int, int]] = None
         activated = False
         release_displaced = False
         stopped_units: list[str] = []
@@ -1115,14 +1182,9 @@ class DeploymentOrchestrator:
 
             # Build beside the active release. A failed build therefore leaves
             # the currently served release in place and does not interrupt it.
-            staging_path = tempfile.mkdtemp(
-                prefix=f".{os.path.basename(dest_path)}.build-",
-                dir=parent_dir or None,
-            )
+            staging_path = self._unused_sibling(dest_path, "build")
             if static_outputs:
-                workspace_path = tempfile.mkdtemp(
-                    prefix=f".{os.path.basename(dest_path)}.work-", dir=parent_dir or None,
-                )
+                workspace_path = self._unused_sibling(dest_path, "work")
             build_path = workspace_path or staging_path
             operation = operation_store.transition(
                 operation.operation_id,
@@ -1136,6 +1198,8 @@ class DeploymentOrchestrator:
                     "previous_ports": previous_ports,
                 },
             )
+            for directory in filter(None, (staging_path, workspace_path)):
+                os.mkdir(directory, mode=0o700)
             if build_on_target:
                 self._copy_deployment_source(source_path, build_path)
                 print(f"  ✓ Copied source to {build_path}")
@@ -1195,6 +1259,8 @@ class DeploymentOrchestrator:
 
             if os.path.exists(dest_path):
                 backup_path = self._unused_sibling(dest_path, "previous")
+            identity = self._tree_identity(staging_path)
+            assert identity is not None
             operation = operation_store.transition(
                 operation.operation_id,
                 "activating",
@@ -1203,6 +1269,7 @@ class DeploymentOrchestrator:
                     "commit": commit_hash or "unknown",
                     "staging_path": staging_path,
                     "backup_path": backup_path or "",
+                    "release_inode": identity[1],
                     "units": sorted(unit_snapshots),
                     "desired_units": sorted(desired_units),
                 },
@@ -1224,14 +1291,11 @@ class DeploymentOrchestrator:
                 if component.is_service:
                     self._backup_component_sqlite(component, dest_path, domain)
 
-            swap_started = True
-            if os.path.exists(dest_path):
-                assert backup_path is not None
-                rename_path_durable(dest_path, backup_path)
-                release_displaced = True
-            rename_path_durable(staging_path, dest_path)
+            candidate = identity
+            self._activate_tree(staging_path, dest_path, backup_path)
             staging_path = ""
             activated = True
+            release_displaced = bool(backup_path)
             operation = operation_store.transition(
                 operation.operation_id,
                 "verifying",
@@ -1290,13 +1354,11 @@ class DeploymentOrchestrator:
         except Exception as deployment_error:
             if operation is None:
                 raise
-            # A durable rename can fail after moving the tree. Only infer its
-            # effect during the swap, never from a staging or reservation error.
-            if swap_started:
-                if backup_path and os.path.exists(backup_path):
-                    release_displaced = True
-                if staging_path and not os.path.lexists(staging_path) and os.path.lexists(dest_path):
-                    activated = True
+            # Only infer an effect after the swap began, never from a staging
+            # or reservation error.
+            if candidate is not None and not activated:
+                activated, release_displaced, staging_path, backup_path = self._observe_activation(
+                    candidate, staging_path, dest_path, backup_path)
             if not activated and not release_displaced:
                 # Free the unused candidate before journaling. Otherwise a build
                 # that filled the disk also blocks recovery and later releases.
@@ -1322,7 +1384,7 @@ class DeploymentOrchestrator:
                     nonlocal operation
                     try:
                         operation = operation_store.transition(operation.operation_id, "rolling-back", context={
-                            **operation.context, "failed_path": failed_path,
+                            **operation.context, "failed_path": failed_path, "backup_path": backup_path or "",
                         })
                     except Exception as exc:
                         return exc

@@ -10,7 +10,6 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
-import ctypes
 import errno
 import fcntl
 import hashlib
@@ -19,7 +18,7 @@ import re
 import stat
 from typing import Any, BinaryIO
 
-from lib.atomic_io import create_file_durable, storage_exhausted
+from lib.atomic_io import create_file_durable, rename_noreplace, storage_exhausted
 from lib.builds.jobs import BuildJobStore
 from lib.builds.protocol import (
     MAX_ARTIFACT_BYTES,
@@ -41,7 +40,6 @@ MAX_RETAINED_METADATA_BYTES = MAX_RECORDS * 1024
 MAX_INTENT_BYTES = 1024
 MAX_PRUNING_INTENT_BYTES = 4096
 READ_CHUNK_BYTES = 64 * 1024
-RENAME_NOREPLACE = 1
 _LOCK_NAME = ".build-inputs.lock"
 _INITIALIZED_NAME = ".build-inputs.initialized"
 _AUTOMATIC_SETTLEMENT_TEMP = ".build-inputs.settlement.tmp"
@@ -232,22 +230,6 @@ def _write_all(descriptor: int, data: bytes) -> None:
         if written <= 0:
             raise OSError("Build input file write made no progress")
         view = view[written:]
-
-
-def _rename_noreplace(parent_fd: int, source: str, destination: str) -> None:
-    """Publish a source file atomically without replacing any existing name."""
-    library = ctypes.CDLL(None, use_errno=True)
-    rename = getattr(library, "renameat2", None)
-    if rename is None:
-        raise NotImplementedError("Build input publication requires no-replace rename support")
-    rename.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
-    rename.restype = ctypes.c_int
-    result = rename(
-        parent_fd, os.fsencode(source), parent_fd, os.fsencode(destination), RENAME_NOREPLACE,
-    )
-    if result != 0:
-        error = ctypes.get_errno()
-        raise OSError(error, os.strerror(error), destination)
 
 
 class BuildInputStore:
@@ -701,7 +683,7 @@ class BuildInputStore:
             named = _stat_named(root_fd, part_name, "partial source")
             if not _same_file(named, os.fstat(descriptor)):
                 raise ValueError("Build input partial source changed before publication")
-            _rename_noreplace(root_fd, part_name, source_name)
+            rename_noreplace(root_fd, part_name, source_name)
             self._sync_after_rename(root_fd)
         finally:
             os.close(descriptor)
