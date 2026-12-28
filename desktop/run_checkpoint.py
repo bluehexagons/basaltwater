@@ -139,6 +139,9 @@ def _load(path: Path) -> dict:
                 or not isinstance(pin["sha256"], str) or len(pin["sha256"]) != 64
                 or any(char not in "0123456789abcdef" for char in pin["sha256"])):
             raise ValueError("Invalid run brief reference")
+    if "workspace" in data:
+        from desktop.research_workspace import validate
+        validate(data["workspace"], data.get("brief"))
     previous, suspended, finished = -1, False, False
     review_due, review_interval = None, None
     for index, row in enumerate(data["events"]):
@@ -244,7 +247,11 @@ def _summary(data: dict, observed: dict, path: Path) -> dict:
                       "fresh_observation_required": True, "input_authority": False}
                      for index, row in reversed(list(enumerate(rows))) if "worker_failure" in row), None)
     identity = {"run_id": data["run_id"], "match_id": data["match_id"], "attempt_id": data["match_id"]}
-    if "brief" in data:
+    if "workspace" in data:
+        from desktop.research_workspace import status
+        identity["workspace"] = status(path.parent, data["workspace"])
+        identity["brief"] = {**data["brief"], "state": identity["workspace"]["files"][0]["state"]}
+    elif "brief" in data:
         identity["brief"] = _brief_status(path, data["brief"])
     comparable = bool(data["clock"].get("boot_id")) and data["clock"] == clock()
     if not comparable:
@@ -298,11 +305,19 @@ def _summary(data: dict, observed: dict, path: Path) -> dict:
 
 def start(run_id: str, match_id: str, phase: str, *, output: str | None = None,
           review_seconds: int | None = None, hard_seconds: int | None = None,
-          brief: str | None = None, brief_sha256: str | None = None) -> dict:
+          brief: str | None = None, brief_sha256: str | None = None,
+          workspace: str | None = None, subject: str | None = None,
+          selection_sha256: str | None = None, store: str | None = None) -> dict:
     for value, label in ((run_id, "Run ID"), (match_id, "Match ID"), (phase, "Phase")):
         _label(value, label)
     _seconds(review_seconds)
     _seconds(hard_seconds)
+    selection = (workspace, subject, selection_sha256, store)
+    if any(item is not None for item in selection):
+        if not all(selection) or any(item is not None for item in (brief, brief_sha256, output)):
+            raise ValueError("Use --research-map, --subject, --selection-sha256 and --store together, without --brief or --output")
+        from desktop import research_workspace
+        output, pin, contents = research_workspace.prepare(*selection, run_id, match_id)
     if brief is None and brief_sha256 is not None:
         raise ValueError("--brief-sha256 requires --brief")
     content = _read_brief(brief, brief_sha256) if brief is not None else None
@@ -314,7 +329,11 @@ def start(run_id: str, match_id: str, phase: str, *, output: str | None = None,
             "events": [{"event": "start", "phase": phase, **observed,
                         "review_seconds": review_seconds, "hard_seconds": hard_seconds}]}
     with OperationStateStore(str(path)).ownership():
-        if content is not None:
+        if workspace is not None:
+            research_workspace.save(path.parent, pin, contents)
+            data["workspace"] = pin
+            data["brief"] = {key: pin["files"][0][key] for key in ("artifact", "sha256", "bytes")}
+        elif content is not None:
             write_bytes_atomic(str(path.with_name("brief.md")), content, mode=0o600)
             data["brief"] = {"artifact": "brief.md", "sha256": hashlib.sha256(content).hexdigest(), "bytes": len(content)}
         _save(path, data)

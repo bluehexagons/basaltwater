@@ -9,7 +9,9 @@ For a saved screenshot, menu check or software task, use the
 It includes an editable Markdown brief, private run snapshots, offline
 `desktop evidence verify-crop` checks and a checkpoint example. Use a
 plain directory or your own repository. Keep IDs, interpretations and
-report conventions with that research.
+report conventions with that research. An optional
+[research map](../../common/agent_skills/basaltwater-cachyos-desktop/references/research-map.md)
+binds a selection of local instructions to an attempt in a private store.
 
 ## Give observers immutable packets
 

@@ -5,6 +5,10 @@ application. Keep local instructions, findings, case IDs and report style
 there. An installed application needs no source checkout. Keep private run
 records and images in a separate location outside Git.
 
+For several subjects or multiple instruction files, use a
+[research map and private store](research-map.md) to pin a selection and
+find an existing attempt by ID.
+
 ## Write the brief
 
 A single Markdown file such as `PLAN.md` is enough. Adapt this example.

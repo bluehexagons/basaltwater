@@ -70,6 +70,15 @@ def add_qa_parser(commands: argparse._SubParsersAction, evidence: argparse._SubP
     view.add_argument("--preview-width", type=int, help="Render a view of the same saved capture at this maximum width (1–2048)")
     for operation in (create, validate, audit, view):
         operation.add_argument("--json", action="store_true")
+    workspace = evidence.add_parser("workspace", help="Inspect selected research files and an optional local binding")
+    workspace.add_argument("source", metavar="RESEARCH.json")
+    workspace.add_argument("--subject", required=True, help="Choose one game, application or task ID")
+    storage = workspace.add_mutually_exclusive_group()
+    storage.add_argument("--bind-store", help="Create a new private evidence directory for this workspace")
+    storage.add_argument("--store", help="Check an existing local binding without changing it")
+    workspace.add_argument("--run-id", help="Look up an attempt in the selected store")
+    workspace.add_argument("--attempt-id", help="Attempt to locate with --run-id")
+    workspace.add_argument("--json", action="store_true")
     run = evidence.add_parser("run", help="Offline controller-written run clocks/checkpoints; no watcher or input")
     operations = run.add_subparsers(dest="run_command", required=True)
     start = operations.add_parser("start")
@@ -80,6 +89,10 @@ def add_qa_parser(commands: argparse._SubParsersAction, evidence: argparse._SubP
     identity.add_argument("--match-id", help="Game match identifier")
     start.add_argument("--brief", help="Save a private snapshot of this UTF-8 task brief (up to 1 MiB)")
     start.add_argument("--brief-sha256", help="Require the --brief digest returned by desktop instructions")
+    start.add_argument("--research-map", help="Research map instead of a standalone brief")
+    start.add_argument("--subject", help="Subject ID selected from the workspace")
+    start.add_argument("--selection-sha256", help="Reviewed workspace selection digest")
+    start.add_argument("--store", help="Explicitly bound host-local evidence directory")
     start.add_argument("--phase", required=True)
     start.add_argument("--output", help=_OPTIONAL_BUNDLE_OUTPUT_HELP)
     for name in ("show", "checkpoint", "suspend", "resume", "context", "policy", "finish"):
@@ -252,11 +265,17 @@ def run_qa_command(args: argparse.Namespace, *, backend=None) -> dict:
         except (OSError, ValueError, RuntimeError) as exc:
             return getattr(exc, "receipt", {"error": str(exc), "validation": "invalid",
                                             "partial": False, "input_authority": False})
+    if args.desktop_command == "evidence" and args.evidence_command == "workspace":
+        from desktop import research_workspace
+        return research_workspace.inspect(args.source, args.subject, store=args.store, bind_store=args.bind_store,
+                                          run_id=args.run_id, attempt_id=args.attempt_id)
     if args.desktop_command == "evidence" and args.evidence_command == "run":
         from desktop import run_checkpoint
         if args.run_command == "start":
             return run_checkpoint.start(args.run_id, args.match_id, args.phase, output=args.output,
                                         brief=args.brief, brief_sha256=args.brief_sha256,
+                                        workspace=args.research_map, subject=args.subject, store=args.store,
+                                        selection_sha256=args.selection_sha256,
                                         review_seconds=args.review_seconds, hard_seconds=args.hard_seconds)
         fields = ("phase", "note", "context", "review_seconds", "hard_seconds", "clear_hard_limit",
                   "artifacts", "game_clock", "expect_events", "worker_failure", "worker_checkpoint", "last_action")
