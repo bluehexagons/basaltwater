@@ -41,6 +41,8 @@ _XRDP_FRONTEND_DROPIN = Path("/etc/systemd/system/xrdp.service.d/90-basaltwater-
 _XRDP_FRONTEND_DROPIN_MARKER = "# Managed by Basaltwater\n"
 _XRDP_APPARMOR_LOCAL = "/etc/apparmor.d/local/Xorg"
 _XRDP_BACKPORTS_MINIMUM = (("xrdp", "0.10.7"), ("xorgxrdp", "1:0.10.5"))
+# Upstream completes the December 2026 advisory fixes in 0.10.8.
+_XRDP_ADVISORY_FIX_VERSION = "0.10.8"
 _XRDP_FORBIDDEN_UPGRADES = (
     "libc6",
     "systemd",
@@ -430,6 +432,22 @@ def _require_peer_authenticated_sesrun() -> str:
     return value
 
 
+def _warn_unrestricted_xrdp(config: SetupConfig, version: str) -> None:
+    """Flag direct ingress while the installed upstream version predates the fixes."""
+    if not config.enable_rdp or _xrdp_bind_address(config).is_loopback:
+        return
+    sources = config.effective_rdp_sources()
+    if sources and all(source not in {"0.0.0.0/0", "::/0"} for source in sources):
+        return
+    comparison = run(["dpkg", "--compare-versions", version, "lt", _XRDP_ADVISORY_FIX_VERSION], check=False)
+    if comparison.returncode == 0:
+        print(
+            f"  ⚠ Direct RDP has no source restriction. Installed XRDP {version} predates the upstream "
+            f"{_XRDP_ADVISORY_FIX_VERSION} security fixes. Check Debian's patch status and restrict "
+            "RDP to trusted networks with --rdp-source or --access-source."
+        )
+
+
 def _configure_xrdp_frontend_identity(version: str) -> None:
     """Run the frontend without a privileged listener process."""
     # Since 0.10.7, a root-started frontend in fork mode keeps its startup
@@ -612,6 +630,7 @@ def install_xrdp(config: SetupConfig) -> None:
         raise RuntimeError("XRDP and xorgxrdp must meet the Debian 13 backports baseline; check APT policy")
     print("  ✓ xRDP packages installed (Xorg+xorgxrdp backend for dynamic resolution)")
     xrdp_version = _require_peer_authenticated_sesrun()
+    _warn_unrestricted_xrdp(config, xrdp_version)
 
     # Debian's Xorg AppArmor profile denies XRDP's traditional
     # ~/.xorgxrdp.<display>.log path. Create the profile-approved log directory

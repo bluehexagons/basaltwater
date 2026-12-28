@@ -21,6 +21,7 @@ from desktop.xrdp_steps import (
     _remove_legacy_xrdp_socket_environment,
     _validate_xrdp_tls_certificate,
     _verify_xrdp_listener,
+    _warn_unrestricted_xrdp,
     harden_xrdp,
     install_xrdp,
     stop_unneeded_xrdp,
@@ -237,6 +238,41 @@ class TestXrdpListenerPolicy(unittest.TestCase):
             (Path(directory) / "sesman.ini").write_text("[Xorg]\nparam=/usr/local/libexec/basaltwater-xrdp-Xorg\n")
             stop_unneeded_xrdp(config)
             run.assert_called_once_with("systemctl disable --now xrdp")
+
+
+class TestXrdpAdvisoryWarning(unittest.TestCase):
+    def config(self, **settings):
+        return SetupConfig(host="workstation.example", username="agent", system_type="workstation_dev", **settings)
+
+    @patch("desktop.xrdp_steps.run", return_value=SimpleNamespace(returncode=0))
+    @patch("builtins.print")
+    def test_warns_for_older_versions_with_default_or_wildcard_access(self, output, command):
+        for settings in ({}, {"rdp_allowed_sources": ["0.0.0.0/0"]}):
+            with self.subTest(settings=settings):
+                _warn_unrestricted_xrdp(self.config(enable_rdp=True, **settings), "0.10.7-1~bpo13+1")
+                command.assert_called_once_with(
+                    ["dpkg", "--compare-versions", "0.10.7-1~bpo13+1", "lt", "0.10.8"], check=False,
+                )
+                self.assertIn("Direct RDP has no source restriction", output.call_args.args[0])
+                self.assertIn("--rdp-source", output.call_args.args[0])
+                command.reset_mock()
+                output.reset_mock()
+
+    @patch("desktop.xrdp_steps.run", return_value=SimpleNamespace(returncode=1))
+    @patch("builtins.print")
+    def test_fixed_version_and_restricted_listeners_stay_quiet(self, output, command):
+        for settings in (
+            {"enable_rdp": False},
+            {"enable_rdp": True, "rdp_bind_address": "127.0.0.1"},
+            {"enable_rdp": True, "rdp_allowed_sources": ["198.51.100.9"]},
+        ):
+            with self.subTest(settings=settings):
+                _warn_unrestricted_xrdp(self.config(**settings), "0.10.7-1")
+                command.assert_not_called()
+
+        _warn_unrestricted_xrdp(self.config(enable_rdp=True), "0.10.8-1~bpo13+1")
+        command.assert_called_once()
+        output.assert_not_called()
 
 
 class TestEnsureUserInGroup(unittest.TestCase):
