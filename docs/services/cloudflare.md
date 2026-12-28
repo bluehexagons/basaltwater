@@ -286,6 +286,32 @@ subpath shared with another application. Use one known page or health path per
 route, including retained routes. Verify application behavior separately when
 the HTTP status alone cannot establish it.
 
+## Finish the public hostnames
+
+Basaltwater does not change these zone settings. Check them once for each
+domain, including one that moves from another host:
+
+- Turn on **Always Use HTTPS** under **SSL/TLS > Edge Certificates**. The tunnel
+  origin serves HTTP without redirecting it, so pages otherwise also load
+  unencrypted at `http://` addresses.
+- Keep a proxied `www` record and add a **Redirect Rule** from `https://www.*` to
+  `https://${1}` with status 301 and the query string preserved. `www` then needs
+  no `--deploy` entry. A `522` there means that the record points to an unreachable
+  origin and no rule matched. For a new record use the placeholder address
+  `192.0.2.1`. [Cloudflare's example](https://developers.cloudflare.com/rules/url-forwarding/examples/redirect-www-to-root/)
+- Set **Browser Cache TTL** to **Respect Existing Headers** under **Caching >
+  Configuration**. Another value also applies to pages and missing files.
+
+Each of these addresses should answer with a redirect to HTTPS, and `www` should
+end at the main domain:
+
+```bash
+for url in http://example.com/ http://www.example.com/ https://www.example.com/; do
+  curl --silent --location --max-time 15 --output /dev/null \
+    --write-out "%{http_code} %{num_redirects} %{url_effective}\n" "$url"
+done
+```
+
 ## Cache fingerprinted deployment assets
 
 Basaltwater's [static deployment cache policy](deployments-manifests.md#addresses-caching-and-headers)
