@@ -14,10 +14,12 @@ ledger slots or remove replay identities.
 
 ## Next work
 
-1. **Conversion recovery and physical limits.** Qualify the affected phases on
-   a populated disposable target, separate builder and controller. Test a
-   small filesystem, separate small tmpfs, byte and inode shortages, and faults
-   before and after staging, activation and final setup. Recheck free space at
+1. **Conversion recovery and physical limits.** Small tmpfs sweeps cover byte
+   and inode shortages during [release activation](../../tests/test_deploy_storage_limits.py)
+   and in the [target and builder stores](../../tests/test_build_storage_limits.py).
+   Next, qualify a populated disposable target, separate builder and controller
+   on small ext4 filesystems with reserved blocks. Include shortages during
+   conversion, target registry publication and final setup. Recheck free space at
    allocation boundaries. Include all overlapping copies and protected data in
    reported peaks.
 2. **Verification before completion.** Extend pre-mutation comparison of

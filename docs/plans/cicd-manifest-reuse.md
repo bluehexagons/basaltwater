@@ -15,8 +15,9 @@ saved rerun and reboot are covered in the [coverage map](testing-coverage.md).
 
 ## Remaining qualification
 
-- Exercise worker crashes, lost responses, interrupted transfer and
-  storage exhaustion across controller, builder and target. Preserve exact
+- Exercise worker crashes, lost responses and interrupted transfer across
+  controller, builder and target. Repeat the component storage checks on
+  native hosts, including the job ledger, scratch and logs. Preserve exact
   operation identities and keep the last working release available. Use
   the [conversion and retention plan](build-conversion-storage.md) for
   application-preserving transitions and record retirement.

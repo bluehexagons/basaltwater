@@ -10,8 +10,10 @@ recovery path. The [plan index](README.md) links scoped work, and the
 | Work | Next outcome |
 | --- | --- |
 | Stable v2.0.0 | Qualify the exact candidate on the required profiles, upgrade paths, recovery boundaries and published artifacts. |
-| Shared Debian build and CI host | On-demand builds, signed webhooks and Actions runners share capacity and draining. Extend the [shared-host qualification](cicd-manifest-reuse.md) to broader GitHub scopes and events, public ingress, process loss and storage exhaustion. Webhook-triggered deployment and publishing are later work. |
-| Build and target recovery | Qualify retained artifact and record rotation, remaining interruption boundaries and off-host restore. [Lifecycle plan](build-conversion-storage.md) |
+| Shared Debian build and CI host | On-demand builds, signed webhooks and Actions runners share capacity and draining. Extend the [shared-host qualification](cicd-manifest-reuse.md) to broader GitHub scopes and events, public ingress and process loss. Webhook-triggered deployment and publishing are later work. |
+| Build and target recovery | Qualify conversion on small disposable hosts, retained artifact and record rotation, interruption beyond release activation and off-host restore. [Lifecycle plan](build-conversion-storage.md) |
+| Remote access with Headscale | Qualify public certificates, a changing public address, real phone and desktop clients and off-host restore. [Headscale plan](headscale.md#remaining-qualification) |
+| Web build and delivery | Compare a rehearsed release with the same project behind its deployed proxy. Use output limits and page measurements in project CI. [Web workflow](../agents/web-development.md) |
 | Read-only planning and drift | Define an observation contract for services, managed files, packages and deployments. Represent unavailable facts and recheck observations before applying changes. |
 | Agent tools and compatibility | Apply the [shared tool contracts](agent-tool-interface-switch.md) and define the upgrade baseline for the [v2 compatibility cut](v2-compatibility-cut.md). |
 | Network and security | Qualify supported-platform security changes and reviewable Proxmox firewall updates with connectivity confirmation and timed rollback. [Security checks](security-configuration.md#verification-and-release-qualification) |
