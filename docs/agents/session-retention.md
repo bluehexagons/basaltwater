@@ -108,6 +108,12 @@ rollout headers only. The private journal records attempts and outcomes, and
 the next application reconciles interrupted calls. An incompatible deletion
 command or state schema defers native cleanup and leaves evidence cleanup available.
 
+For an approved longer window, create a private plan with
+`python3 -I scripts/cleanup_codex_sessions.py --retention-days 30 --plan PLAN`.
+Applying `PLAN` uses the inactivity window saved in that plan and rechecks the
+same session groups. The seven-day default continues to apply to plans that
+omit the window.
+
 ### Other owner apps
 
 Claude Code keeps transcripts, subagent logs and spilled tool output under

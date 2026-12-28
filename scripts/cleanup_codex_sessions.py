@@ -25,7 +25,7 @@ if __package__ in {None, ""}:
 from lib.validation import validate_filesystem_path
 
 
-RETENTION = timedelta(days=7)
+DEFAULT_RETENTION_DAYS = 7
 ROLLOUT = re.compile(r"rollout-.*-([0-9a-f-]{36})\.jsonl(\.zst)?$")
 TERMINAL_RUNS = {"completed", "interrupted", "failed", "cancelled", "rolled_back"}
 
@@ -437,21 +437,40 @@ def main() -> None:
     action.add_argument("--plan", type=Path, help="write a new private preview plan")
     action.add_argument("--apply", type=Path, help="revalidate and apply a private preview plan")
     parser.add_argument("--review", type=Path, help="restrict preview to the exact IDs of a reviewed group file")
+    parser.add_argument("--retention-days", type=int,
+                        help=f"full days of inactivity required for a new plan (default: {DEFAULT_RETENTION_DAYS})")
     args = parser.parse_args()
+    if args.review and not args.plan:
+        parser.error("--review is only used when making a plan")
+    if args.retention_days is not None and not args.plan:
+        parser.error("--retention-days is only used when making a plan")
+    plan = private_json(args.apply) if args.apply else None
+    if args.apply and (not isinstance(plan, dict) or not isinstance(plan.get("groups"), list)):
+        parser.error("expected a private session cleanup plan with groups")
+    retention_days = DEFAULT_RETENTION_DAYS
+    if plan is not None:
+        retention_days = plan.get("retention_days", DEFAULT_RETENTION_DAYS)
+    elif args.retention_days is not None:
+        retention_days = args.retention_days
+    if type(retention_days) is not int or retention_days < DEFAULT_RETENTION_DAYS:
+        parser.error(f"retention days must be an integer of at least {DEFAULT_RETENTION_DAYS}")
+    try:
+        cutoff = datetime.now(UTC) - timedelta(days=retention_days)
+    except OverflowError:
+        parser.error("retention days exceed the supported date range")
+
     home = Path.home() / ".codex"
     t3_root = Path.home() / ".t3/userdata"
     help_text = subprocess.check_output(["codex", "delete", "--help"], text=True, timeout=15)
     if not re.search(r"--force\s+[^\n]*UUID", help_text):
         parser.exit(1, "Codex does not advertise forced deletion by UUID.\n")
-    if args.review and not args.plan:
-        parser.error("--review is only used when making a plan")
-    cutoff = datetime.now(UTC) - RETENTION
     before = shutil.disk_usage(home).free
     with closing(connection(native_state(home))) as db, closing(connection(t3_root / "statev2.sqlite")) as t3:
-        if args.apply:
-            result = apply(db, t3, home, cutoff, private_json(args.apply),
+        if plan is not None:
+            result = apply(db, t3, home, cutoff, plan,
                            Path.home() / ".local/state/basaltwater/codex-retention")
             result["free_delta_bytes"] = shutil.disk_usage(home).free - before
+            result["retention_days"] = retention_days
             print(json.dumps(result))
             return
         allowed = None
@@ -477,8 +496,8 @@ def main() -> None:
         selected.sort(key=lambda group: -sum(member["bytes"] for member in group))
         fd = os.open(args.plan, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
         with os.fdopen(fd, "w") as stream:
-            json.dump({"groups": selected}, stream, indent=2)
-        print(json.dumps({"eligible": sum(map(len, selected)), "groups": len(selected),
+            json.dump({"retention_days": retention_days, "groups": selected}, stream, indent=2)
+        print(json.dumps({"retention_days": retention_days, "eligible": sum(map(len, selected)), "groups": len(selected),
                           "bytes": sum(member["bytes"] for group in selected for member in group),
                           "deferrals": deferred}))
 
