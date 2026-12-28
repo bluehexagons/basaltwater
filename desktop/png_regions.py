@@ -1,16 +1,17 @@
-"""Bounded standard-library PNG decoding for opaque scene-region prototypes."""
+"""Bounded standard-library PNG decoding for scene regions and literal evidence."""
 
 from __future__ import annotations
 
+from io import BytesIO
 import struct
 import zlib
 
 MAX_PIXELS = 4 * 1024 * 1024
 
 
-def decode(content):
-    """Read noninterlaced 8-bit RGB/RGBA PNGs; reject unsupported media."""
-    if not isinstance(content, bytes) or not 33 <= len(content) <= 16 * 1024 * 1024 or content[:8] != b"\x89PNG\r\n\x1a\n":
+def decode_samples(content, *, max_pixels, max_bytes, accelerate=False):
+    """Decode noninterlaced 8-bit RGB/RGBA, preserving all channels including alpha."""
+    if not isinstance(content, bytes) or not 33 <= len(content) <= max_bytes or content[:8] != b"\x89PNG\r\n\x1a\n":
         raise ValueError("Expected bounded PNG bytes")
     position, compressed, header, ended, idat_ended = 8, bytearray(), None, False, False
     while position < len(content):
@@ -28,8 +29,8 @@ def decode(content):
             if kind != b"IHDR" or length != 13:
                 raise ValueError("PNG must begin with IHDR")
             width, height, bits, color, compression, filtering, interlace = struct.unpack(">IIBBBBB", data)
-            if not 0 < width <= 16384 or not 0 < height <= 16384 or width * height > MAX_PIXELS:
-                raise ValueError("PNG exceeds 4 megapixels")
+            if not 0 < width <= 16384 or not 0 < height <= 16384 or width * height > max_pixels:
+                raise ValueError(f"PNG exceeds {max_pixels // (1024 * 1024)} megapixels")
             if bits != 8 or color not in (2, 6) or compression or filtering or interlace:
                 raise ValueError("Only noninterlaced 8-bit RGB/RGBA PNG is supported")
             header = width, height, 3 if color == 2 else 4
@@ -44,8 +45,12 @@ def decode(content):
             break
         elif kind == b"IHDR" or kind == b"acTL" or kind == b"tRNS" or not kind[0] & 32:
             raise ValueError("Unsupported PNG critical/animation/transparency chunk")
-        elif compressed:
-            idat_ended = True
+        else:
+            # Do not send arbitrary ancillary metadata to the optional accelerator.
+            if kind != b"pHYs" or length != 9:
+                accelerate = False
+            if compressed:
+                idat_ended = True
         position = end
     if not ended:
         raise ValueError("PNG has no IEND")
@@ -59,13 +64,29 @@ def decode(content):
         raise ValueError("Invalid compressed PNG") from exc
     if len(raw) != expected or not decoder.eof or decoder.unused_data or decoder.unconsumed_tail:
         raise ValueError("PNG decompression size/stream mismatch")
+    # Validate the same stream and filters before either implementation reverses them.
+    filters = raw[::stride + 1]
+    if max(filters) > 4:
+        raise ValueError("Unsupported PNG filter")
+    if accelerate and any(filters):
+        try:
+            from PIL import Image
+        except ImportError:
+            pass
+        else:
+            with Image.open(BytesIO(content), formats=["PNG"]) as image:
+                if image.mode != ("RGBA" if channels == 4 else "RGB") or image.size != (width, height):
+                    raise ValueError("Unexpected PNG sample format")
+                return width, height, channels, image.tobytes()
+    return width, height, channels, _unfilter(raw, stride, height, channels)
+
+
+def _unfilter(raw, stride, height, channels):
     pixels, prior = bytearray(), bytearray(stride)
     for y in range(height):
         start = y * (stride + 1)
         method = raw[start]
         row = bytearray(raw[start + 1:start + 1 + stride])
-        if method > 4:
-            raise ValueError("Unsupported PNG filter")
         if method:
             for x in range(stride):
                 left = row[x - channels] if x >= channels else 0
@@ -82,23 +103,29 @@ def decode(content):
                     distances = abs(p - left), abs(p - above), abs(p - diagonal)
                     prediction = (left, above, diagonal)[distances.index(min(distances))]
                 row[x] = (row[x] + prediction) & 255
-        if channels == 4:
-            if any(alpha != 255 for alpha in row[3::4]):
-                raise ValueError("Transparent PNGs are unsupported by the scene prototype")
-            for x in range(0, stride, 4):
-                pixels.extend(row[x:x + 3])
-        else:
-            pixels.extend(row)
+        pixels.extend(row)
         prior = row
-    return width, height, bytes(pixels)
+    return bytes(pixels)
 
 
-def region(image, rectangle):
+def decode(content):
+    """Read an opaque scene as RGB within the prototype's original limits."""
+    width, height, channels, pixels = decode_samples(content, max_pixels=MAX_PIXELS, max_bytes=16 * 1024 * 1024)
+    if channels == 4:
+        if pixels[3::4].count(255) != width * height:
+            raise ValueError("Transparent PNGs are unsupported by the scene prototype")
+        rgb = bytearray(pixels)
+        del rgb[3::4]
+        pixels = bytes(rgb)
+    return width, height, pixels
+
+
+def region(image, rectangle, *, channels=3):
     width, height, pixels = image
     x, y, w, h = rectangle
     if x < 0 or y < 0 or w <= 0 or h <= 0 or x + w > width or y + h > height:
         raise ValueError("Region outside decoded PNG")
-    return b"".join(pixels[((y + row) * width + x) * 3:((y + row) * width + x + w) * 3] for row in range(h))
+    return b"".join(pixels[((y + row) * width + x) * channels:((y + row) * width + x + w) * channels] for row in range(h))
 
 
 def encode(width, height, pixels):

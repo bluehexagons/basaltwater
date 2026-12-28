@@ -11,10 +11,11 @@ import stat
 from statistics import median
 
 from desktop.qa_artifacts import clock, new_bundle, stamp
-from lib.atomic_io import parse_json, read_json_file, write_json_atomic
+from lib.atomic_io import parse_json, read_json_file, write_bytes_atomic, write_json_atomic
 from lib.operation_state import OperationStateStore
 from lib.validation import validate_filesystem_path, validate_no_control_characters
 
+MAX_BRIEF_BYTES = 1024 * 1024
 EVENT_LIMIT = 1000
 MAX_BYTES = 4 * 1024 * 1024
 EVENTS = ("checkpoint", "suspend", "resume", "context", "policy", "finish")
@@ -74,6 +75,31 @@ def _recovery_record(filename: str, *, action: bool = False) -> dict:
     return reference
 
 
+def _read_brief(filename: str, expected: str | None) -> bytes:
+    from desktop.record_bundles import _read
+
+    content = _read(filename, MAX_BRIEF_BYTES)
+    if expected is not None and hashlib.sha256(content).hexdigest() != expected:
+        raise ValueError("Brief changed or digest incorrect. Review the selected instructions before starting")
+    if b"\x00" in content or not content.decode("utf-8").strip():
+        raise ValueError("Expected a nonempty UTF-8 brief")
+    return content
+
+
+def _brief_status(path: Path, pin: dict) -> dict:
+    from desktop.record_bundles import _read
+
+    # Never open a path supplied by the ledger or re-read the working directory.
+    try:
+        content = _read(path.with_name("brief.md"), MAX_BRIEF_BYTES, private=True)
+    except (OSError, ValueError):
+        state = "unavailable"
+    else:
+        matches = len(content) == pin["bytes"] and hashlib.sha256(content).hexdigest() == pin["sha256"]
+        state = "verified" if matches else "mismatched"
+    return {**pin, "state": state}
+
+
 def _path(artifact: str) -> Path:
     validate_filesystem_path(artifact, must_exist=True)
     path = Path(artifact).absolute()
@@ -106,6 +132,13 @@ def _load(path: Path) -> dict:
         raise ValueError("Invalid/unsupported run record; preserve it for inspection")
     _label(data.get("run_id"), "Run ID")
     _label(data.get("match_id"), "Match ID")
+    if "brief" in data:
+        pin = data["brief"]
+        if (not isinstance(pin, dict) or set(pin) != {"artifact", "sha256", "bytes"} or pin["artifact"] != "brief.md"
+                or type(pin["bytes"]) is not int or not 0 < pin["bytes"] <= MAX_BRIEF_BYTES
+                or not isinstance(pin["sha256"], str) or len(pin["sha256"]) != 64
+                or any(char not in "0123456789abcdef" for char in pin["sha256"])):
+            raise ValueError("Invalid run brief reference")
     previous, suspended, finished = -1, False, False
     review_due, review_interval = None, None
     for index, row in enumerate(data["events"]):
@@ -204,15 +237,18 @@ def _interval_summary(rows: list[dict], end: int) -> dict:
             "context_changes": sum(row["event"] == "context" for row in rows)}
 
 
-def _summary(data: dict, observed: dict) -> dict:
+def _summary(data: dict, observed: dict, path: Path) -> dict:
     rows = data["events"]
     recovery = next(({"event_index": index, "phase": row["phase"],
                       "worker_failure": row["worker_failure"], "artifacts": row.get("artifacts", []),
                       "fresh_observation_required": True, "input_authority": False}
                      for index, row in reversed(list(enumerate(rows))) if "worker_failure" in row), None)
+    identity = {"run_id": data["run_id"], "match_id": data["match_id"], "attempt_id": data["match_id"]}
+    if "brief" in data:
+        identity["brief"] = _brief_status(path, data["brief"])
     comparable = bool(data["clock"].get("boot_id")) and data["clock"] == clock()
     if not comparable:
-        return {"run_id": data["run_id"], "match_id": data["match_id"], "timing": "unsupported-clock",
+        return {**identity, "timing": "unsupported-clock",
                 "last_recovery": recovery,
                 "detail": "No comparable boot clock; original history preserved, no alignment or clock reset"}
     end = rows[-1]["monotonic_ns"] if rows[-1]["event"] == "finish" else observed["monotonic_ns"]
@@ -237,7 +273,7 @@ def _summary(data: dict, observed: dict) -> dict:
     if suspended_at is not None:
         suspension += end - suspended_at
     wall = (end - rows[0]["monotonic_ns"]) / 10**9
-    return {"run_id": data["run_id"], "match_id": data["match_id"], "phase": rows[-1]["phase"],
+    return {**identity, "phase": rows[-1]["phase"],
             "started": {key: rows[0][key] for key in ("at", "monotonic_ns")}, "observed": observed,
             "events": len(rows), "remaining_events": EVENT_LIMIT - len(rows), "timing": "comparable-boot",
             "last_context": next((row for row in reversed(rows) if row["event"] == "context"), None),
@@ -261,11 +297,15 @@ def _summary(data: dict, observed: dict) -> dict:
 
 
 def start(run_id: str, match_id: str, phase: str, *, output: str | None = None,
-          review_seconds: int | None = None, hard_seconds: int | None = None) -> dict:
+          review_seconds: int | None = None, hard_seconds: int | None = None,
+          brief: str | None = None, brief_sha256: str | None = None) -> dict:
     for value, label in ((run_id, "Run ID"), (match_id, "Match ID"), (phase, "Phase")):
         _label(value, label)
     _seconds(review_seconds)
     _seconds(hard_seconds)
+    if brief is None and brief_sha256 is not None:
+        raise ValueError("--brief-sha256 requires --brief")
+    content = _read_brief(brief, brief_sha256) if brief is not None else None
     domain, observed = clock(), stamp()
     if domain.get("boot_id") is None:
         raise ValueError("No comparable boot clock; run timing is unsupported on this platform")
@@ -274,8 +314,11 @@ def start(run_id: str, match_id: str, phase: str, *, output: str | None = None,
             "events": [{"event": "start", "phase": phase, **observed,
                         "review_seconds": review_seconds, "hard_seconds": hard_seconds}]}
     with OperationStateStore(str(path)).ownership():
+        if content is not None:
+            write_bytes_atomic(str(path.with_name("brief.md")), content, mode=0o600)
+            data["brief"] = {"artifact": "brief.md", "sha256": hashlib.sha256(content).hexdigest(), "bytes": len(content)}
         _save(path, data)
-    return {"artifact": str(path), **_summary(data, observed)}
+    return {"artifact": str(path), **_summary(data, observed, path)}
 
 
 def update(artifact: str, event: str = "show", *, phase: str | None = None, note: str | None = None,
@@ -329,7 +372,7 @@ def update(artifact: str, event: str = "show", *, phase: str | None = None, note
         if expect_events is not None and len(data["events"]) != expect_events:
             raise ValueError("Run changed before handoff; inspect the current context and evidence")
         observed = stamp()
-        previous = _summary(data, observed)
+        previous = _summary(data, observed, path)
         if event == "show":
             return {"artifact": str(path), **previous, "latest": data["events"][-1]}
         if previous["timing"] != "comparable-boot":
@@ -351,4 +394,4 @@ def update(artifact: str, event: str = "show", *, phase: str | None = None, note
             # Old readers must refuse rather than silently retain the old cap.
             data["schema_version"] = 2
         _save(path, data)
-        return {"artifact": str(path), **_summary(data, observed), "latest": row}
+        return {"artifact": str(path), **_summary(data, observed, path), "latest": row}

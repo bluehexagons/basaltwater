@@ -191,6 +191,13 @@ Compact output retains path, generation, geometry, timestamps, pixel hash and
 `changed` (null for the first comparison); full screenshot/status/doctor output
 remains available. Pixel equality is not an application liveness assertion.
 
+## Review a saved screenshot or test brief
+
+Use the [local research folder workflow](research-workspace.md) for a plain
+directory or Git worktree, a private snapshot of a selected brief, and
+`desktop evidence verify-crop` to check literal pixels offline. Project
+notes own the interpretation and any sharing decision.
+
 ## Verify recordings
 
 For manual playtest reports, `evidence start --project PATH --json` records

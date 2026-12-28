@@ -500,7 +500,7 @@ def run_desktop_command(args: argparse.Namespace) -> int:
         elif command == "accessibility-record":
             from desktop.accessibility_recording import run_recording_command
             result = run_recording_command(args)
-        elif command == "audio" or (command == "evidence" and args.evidence_command in ("crop", "point-preview", "excerpt", "export", "timeline")):
+        elif command == "audio" or (command == "evidence" and args.evidence_command in ("crop", "verify-crop", "point-preview", "excerpt", "export", "timeline")):
             if backend is runtime_mod and command == "audio" and args.audio_command != "analyze":
                 raise ValueError("Native QA tools require --native")
             from desktop.qa_cli import run_qa_command

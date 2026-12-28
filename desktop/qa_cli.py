@@ -70,11 +70,16 @@ def add_qa_parser(commands: argparse._SubParsersAction, evidence: argparse._SubP
     view.add_argument("--preview-width", type=int, help="Render a view of the same saved capture at this maximum width (1–2048)")
     for operation in (create, validate, audit, view):
         operation.add_argument("--json", action="store_true")
-    run = evidence.add_parser("run", help="Offline controller-written match clocks/checkpoints; no watcher or input")
+    run = evidence.add_parser("run", help="Offline controller-written run clocks/checkpoints; no watcher or input")
     operations = run.add_subparsers(dest="run_command", required=True)
     start = operations.add_parser("start")
     start.add_argument("--run-id", required=True)
-    start.add_argument("--match-id", required=True)
+    identity = start.add_mutually_exclusive_group(required=True)
+    identity.add_argument("--attempt-id", dest="match_id", metavar="ID",
+                          help="Task or test attempt, stored in the existing match_id field")
+    identity.add_argument("--match-id", help="Game match identifier")
+    start.add_argument("--brief", help="Save a private snapshot of this UTF-8 task brief (up to 1 MiB)")
+    start.add_argument("--brief-sha256", help="Require the --brief digest returned by desktop instructions")
     start.add_argument("--phase", required=True)
     start.add_argument("--output", help=_OPTIONAL_BUNDLE_OUTPUT_HELP)
     for name in ("show", "checkpoint", "suspend", "resume", "context", "policy", "finish"):
@@ -82,7 +87,7 @@ def add_qa_parser(commands: argparse._SubParsersAction, evidence: argparse._SubP
             "Record a routine context change with --context ID --expect-events COUNT. "
             "Use --artifact PATH for each checkpoint or input receipt. Use --worker-failure only to record a reported interruption."
             if name == "context" else None))
-        operation.add_argument("artifact", help="Private run.json returned by start; continue the same match")
+        operation.add_argument("artifact", help="Private run.json returned by start; continue the same attempt")
         if name != "show":
             operation.add_argument("--phase")
             operation.add_argument("--note", help="Policy changes require the authorization/instruction source" if name == "policy" else None)
@@ -133,6 +138,10 @@ def add_qa_parser(commands: argparse._SubParsersAction, evidence: argparse._SubP
     crop.add_argument("path")
     crop.add_argument("--rectangle", nargs=4, type=int, required=True, metavar=("X", "Y", "WIDTH", "HEIGHT"))
     crop.add_argument("--caption", required=True)
+    verify_crop = evidence.add_parser("verify-crop", help="Check saved literal crop hashes, pixels and any source receipt offline")
+    verify_crop.add_argument("manifests", nargs="+", metavar="MANIFEST", help="One to 32 literal-crop manifest.json files, in order")
+    verify_crop.add_argument("--require-source-receipt", action="store_true",
+                             help="Fail if the optional sibling source-receipt.json is absent")
     point_preview = evidence.add_parser("point-preview", help="Offline annotated source-pixel target preview; no capture, input or freshness renewal")
     point_preview.add_argument("path", help="Exact source PNG; points and rectangle are local to this PNG")
     point_preview.add_argument("--rectangle", nargs=4, type=int, required=True, metavar=("X", "Y", "WIDTH", "HEIGHT"))
@@ -151,7 +160,7 @@ def add_qa_parser(commands: argparse._SubParsersAction, evidence: argparse._SubP
     timeline.add_argument("--artifact", action="append", required=True)
     for operation in (capture, analysis, crop, point_preview, excerpt, timeline):
         operation.add_argument("--output", help=_OPTIONAL_BUNDLE_OUTPUT_HELP)
-    for operation in (sources, capture, analysis, crop, point_preview, excerpt, export, timeline):
+    for operation in (sources, capture, analysis, crop, verify_crop, point_preview, excerpt, export, timeline):
         operation.add_argument("--json", action="store_true")
 
 
@@ -226,6 +235,7 @@ def run_qa_command(args: argparse.Namespace, *, backend=None) -> dict:
         from desktop import run_checkpoint
         if args.run_command == "start":
             return run_checkpoint.start(args.run_id, args.match_id, args.phase, output=args.output,
+                                        brief=args.brief, brief_sha256=args.brief_sha256,
                                         review_seconds=args.review_seconds, hard_seconds=args.hard_seconds)
         fields = ("phase", "note", "context", "review_seconds", "hard_seconds", "clear_hard_limit",
                   "artifacts", "game_clock", "expect_events", "worker_failure", "worker_checkpoint", "last_action")
@@ -243,6 +253,9 @@ def run_qa_command(args: argparse.Namespace, *, backend=None) -> dict:
             return audio_capture.capture(args.pid, args.node_serial, args.seconds, args.output)
         return audio_analysis.analyze(args.path, args.output, capture_manifest=args.capture_manifest)
     from desktop import evidence_media, qa_timeline
+    if args.evidence_command == "verify-crop":
+        from desktop.crop_verification import verify_crops
+        return verify_crops(args.manifests, require_source_receipt=args.require_source_receipt)
     if args.evidence_command == "crop":
         return evidence_media.crop(args.path, args.rectangle, args.caption, args.output)
     if args.evidence_command == "point-preview":

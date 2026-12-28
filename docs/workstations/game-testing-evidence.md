@@ -2,6 +2,15 @@
 
 [Topic index](game-testing.md)
 
+## Start with a local brief
+
+For a saved screenshot, menu check or software task, use the
+[research folder walkthrough](../../common/agent_skills/basaltwater-cachyos-desktop/references/research-workspace.md).
+It includes an editable Markdown brief, private run snapshots, offline
+`desktop evidence verify-crop` checks and a checkpoint example. Use a
+plain directory or your own repository. Keep IDs, interpretations and
+report conventions with that research.
+
 ## Give observers immutable packets
 
 Use a sole controller plus a bounded observer/advisor when useful. The controller
