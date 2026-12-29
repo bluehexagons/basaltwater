@@ -22,6 +22,14 @@ If another setup is running, wait for it to exit before retrying. `-Plan` remain
 read-only and can run while that lock is held. An updated source is saved as
 `staged` before execution; it becomes `complete` only after setup succeeds.
 
+Successful native and WSL setups then remove old staged revisions. Setup keeps
+the newest three, anything staged in the last seven days, and every revision
+that saved setup, a scheduled task, a running process or the development
+shortcuts still name. If it cannot check those references, it removes nothing
+and prints a warning. A revision with open files stays until a later setup.
+To keep an older revision, copy it outside `source`; `-Version COMMIT` can also
+download it again.
+
 For interruption, a package requiring restart, or later reconciliation, rerun
 the download command or use `basaltw refresh`. To retry the saved Basaltwater
 revision without fetching newer source, run:

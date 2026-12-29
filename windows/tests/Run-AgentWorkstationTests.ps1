@@ -345,6 +345,7 @@ try {
     $global:AgentInstallerTestRequests = @()
     $global:AgentInstallerTestFailure = $true
     $global:AgentInstallerTestCompletions = @()
+    $global:AgentInstallerTestRetentions = @()
     $global:AgentInstallerTestEntryRoots = @()
     $global:AgentInstallerTestRebootRequired = $false
     $global:AgentInstallerTestRestartCalls = @()
@@ -408,6 +409,16 @@ function Invoke-NativeWindowsRestart {
     return (-not $NoReboot)
 }
 '@
+            Set-Content -LiteralPath (Join-Path $pinned 'windows\SourceRetention.Common.ps1') -Value @'
+function Invoke-NativeSourceRetention($StateDirectory) {
+    $held = $false
+    try { [IO.File]::Open((Join-Path $StateDirectory 'setup.lock'), 'Open', 'ReadWrite', 'None').Dispose() }
+    catch [IO.IOException] { $held = $true }
+    $receipt = Get-Content -LiteralPath (Join-Path $StateDirectory 'windows-setup.json') -Raw | ConvertFrom-Json
+    $global:AgentInstallerTestRetentions += [pscustomobject]@{ Locked = $held; Phase = $receipt.Phase
+        Completions = $global:AgentInstallerTestCompletions.Count }
+}
+'@
             Copy-Item -LiteralPath (Join-Path $repo 'windows\DevelopmentStorage.Common.ps1') -Destination (Join-Path $pinned 'windows\DevelopmentStorage.Common.ps1')
             Set-Content -LiteralPath (Join-Path $pinned 'windows\AgentWorkstation.Common.ps1') -Value @'
 function Invoke-NativeAgentSetup {
@@ -464,12 +475,16 @@ function Invoke-NativeAgentSetup {
         Assert-True $global:AgentInstallerTestCalls[-1].Sunshine 'Resume plan lost Sunshine selection'
         Assert-True ((Get-FileHash -LiteralPath $nativeStatePath -Algorithm SHA256).Hash -eq $beforePlan) 'Resume plan rewrote setup state'
         Assert-True ($global:AgentInstallerTestCompletions.Count -eq 0) 'Plan queued desktop completion'
+        Assert-True ($global:AgentInstallerTestRetentions.Count -eq 0) 'Failed setup or a plan pruned staged source'
         Assert-True ($global:AgentInstallerTestRequests.Count -eq $beforePlanRequests) 'Default rerun preview downloaded source'
         $beforeRerunEntries = $global:AgentInstallerTestEntryRoots.Count
         & (Join-Path $repo 'install.ps1') -Profile agent_windows
         $nativeState = Get-Content -LiteralPath $nativeStatePath -Raw | ConvertFrom-Json
         Assert-True ($nativeState.Phase -eq 'complete') 'Native resume did not complete'
         Assert-True ($global:AgentInstallerTestCompletions.Count -eq 1 -and $global:AgentInstallerTestCompletions[-1].Desktop) 'Successful setup did not queue selected desktop completion'
+        $retention = @($global:AgentInstallerTestRetentions)
+        Assert-True ($retention.Count -eq 1 -and $retention[0].Locked -and $retention[0].Phase -eq 'complete' -and
+            $retention[0].Completions -eq 0) 'Source pruning ran without the setup lock, before success or after completion was queued'
         Assert-True ($global:AgentInstallerTestRequests.Count -eq $beforePlanRequests + 1) 'Default rerun skipped source resolution or resolved it recursively'
         Assert-True ($global:AgentInstallerTestEntryRoots.Count -eq $beforeRerunEntries + 1 -and
             $global:AgentInstallerTestEntryRoots[-1] -eq $nativeState.Source) 'Unchanged-source rerun did not enter the pinned installer with its companion helpers'
@@ -741,7 +756,7 @@ function Send-NativeSetupWebhook($State, $Outcome) {
         foreach ($name in @('Get-CimInstance', 'Get-PSDrive', 'Get-Volume', 'Join-Path', 'Invoke-RestMethod', 'Invoke-WebRequest', 'wsl.exe', 'Read-Host')) {
             Remove-Item "Function:\$name"
         }
-        Remove-Variable AgentInstallerTestRevision, AgentInstallerTestArchives, AgentInstallerTestCalls, AgentInstallerTestFailure, AgentInstallerTestRequests, AgentInstallerTestCompletions, AgentInstallerTestEntryRoots, AgentInstallerTestRebootRequired, AgentInstallerTestRestartCalls, AgentInstallerTestNeedsShell, AgentInstallerTestShellOptions -Scope Global
+        Remove-Variable AgentInstallerTestRevision, AgentInstallerTestArchives, AgentInstallerTestCalls, AgentInstallerTestFailure, AgentInstallerTestRequests, AgentInstallerTestCompletions, AgentInstallerTestRetentions, AgentInstallerTestEntryRoots, AgentInstallerTestRebootRequired, AgentInstallerTestRestartCalls, AgentInstallerTestNeedsShell, AgentInstallerTestShellOptions -Scope Global
     }
 
     # Real bundle copies only touch a private fake home; supporting files are preserved.

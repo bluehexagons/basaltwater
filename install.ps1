@@ -958,6 +958,9 @@ try {
         $state.Phase = 'complete'
         Save-State $state
         Write-Host "`nFinalizing Windows setup..."
+        # Completion can restart T3 or Windows, so finish housekeeping first.
+        . (Join-Path $state.Source 'windows\SourceRetention.Common.ps1')
+        Invoke-NativeSourceRetention $stateDirectory
         Invoke-NativeSetupCompletion -Source $state.Source -T3CodeDesktop:$state.T3CodeDesktop `
             -SetupState $state -NoReboot:$NoReboot @completionOptions
         if ($reportNativeSetup) { Complete-InstallerWebhookDelivery $state complete }
@@ -1048,6 +1051,8 @@ try {
     Write-Host "`nFinalizing Windows setup..."
     . (Join-Path $state.Source 'windows\AgentWorkstation.Common.ps1')
     . (Join-Path $state.Source 'windows\T3Completion.Common.ps1')
+    . (Join-Path $state.Source 'windows\SourceRetention.Common.ps1')
+    Invoke-NativeSourceRetention $stateDirectory
     Invoke-NativeSetupCompletion -Source $state.Source -T3CodeDesktop:$state.T3CodeDesktop -NoRestartT3:$NoRestartT3
     Write-Host ''
     Write-WindowsSetupBanner '[OK] Basaltwater Ubuntu WSL setup complete.'
