@@ -451,6 +451,7 @@ class RetryAndStandaloneTests(unittest.TestCase):
         self.assertEqual(cmd[4:], ["-Syyu", "--noconfirm"])
         self.assertTrue(kwargs["interactive"])
         self.assertTrue(kwargs["tee_output"])
+        self.assertEqual(kwargs["env"]["LC_ALL"], "C")
 
     def test_standalone_check_only_and_dry_run_never_run_pacman_or_sudo(self):
         with tempfile.TemporaryDirectory() as tmp:

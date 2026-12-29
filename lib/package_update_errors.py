@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import os
 import re
 from typing import Any, Literal
 
@@ -229,6 +230,15 @@ def extract_invalid_pacman_sync_repos(stderr: str) -> tuple[str, ...]:
                     repos.append(repo)
                 break
     return tuple(repos)
+
+
+def untranslated_environment() -> dict[str, str]:
+    """Return an environment for package commands whose output is classified.
+
+    The patterns here match untranslated messages. Sudo's default env_check
+    list keeps LC_ALL, so this also reaches a package manager run through sudo.
+    """
+    return {**os.environ, "LC_ALL": "C"}
 
 
 def strip_pacman_sync_db_stderr(stderr: str) -> str:

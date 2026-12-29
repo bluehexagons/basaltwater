@@ -328,6 +328,7 @@ class CachyOSSetupTests(unittest.TestCase):
         self.assertEqual(run.call_args_list[0].args[0], ["sudo", "pacman", "-Syu", "--noconfirm"])
         self.assertTrue(run.call_args_list[0].kwargs["interactive"])
         self.assertTrue(run.call_args_list[0].kwargs["tee_output"])
+        self.assertEqual(run.call_args_list[0].kwargs["env"]["LC_ALL"], "C")
 
     def test_failed_upgrade_skips_python_check_and_defers_recoverable_errors(self):
         from lib.package_update_errors import deferred_updates

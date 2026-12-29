@@ -17,6 +17,7 @@ from lib.package_update_errors import (
     classify_upstream_tool_failure,
     has_deferred_update,
     strip_pacman_sync_db_stderr,
+    untranslated_environment,
 )
 from lib.remote_utils import CommandExecutionError, CommandTimeoutError, run
 from lib.validation import validate_arch_package_name, validate_filesystem_path
@@ -40,7 +41,7 @@ def package_version(package: str) -> str | None:
     """Query package metadata without launching applications or self-updaters."""
     package = validate_arch_package_name(package)
     query = ["pacman", "-Q", "--", package]
-    result = run(query, capture_output=True, check=False, timeout=15, env={**os.environ, "LC_ALL": "C"})
+    result = run(query, capture_output=True, check=False, timeout=15, env=untranslated_environment())
     parts = (result.stdout or "").split()
     unexpected_stderr = strip_pacman_sync_db_stderr(result.stderr or "")
     if (result.returncode == 1 and not parts
@@ -109,8 +110,7 @@ def update_command(home: Path, package: str) -> list[str] | None:
         query = [helper, "-Qua", "--quiet", "--color", "never", "--", package]
     failure: PackageUpdateFailure | None = None
     try:
-        result = run(query, capture_output=True, check=False, timeout=120,
-                     env={**os.environ, "LC_ALL": "C"} if name == "paru" else None)
+        result = run(query, capture_output=True, check=False, timeout=120, env=untranslated_environment())
         output = (result.stdout or "").strip()
         unexpected_stderr = strip_pacman_sync_db_stderr(result.stderr or "")
         # Pacman-compatible query commands return 1 for an empty result.

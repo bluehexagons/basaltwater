@@ -22,7 +22,7 @@ import urllib.parse
 import urllib.request
 
 from lib.atomic_io import write_text_atomic
-from lib.package_update_errors import PackageUpdateFailure
+from lib.package_update_errors import PackageUpdateFailure, untranslated_environment
 from lib.remote_utils import CommandTimeoutError, is_dry_run, run
 from lib.validation import validate_filesystem_path
 
@@ -954,7 +954,7 @@ def retry_pacman_upgrade_with_fallback(
         if noconfirm:
             command.append("--noconfirm")
         try:
-            result = run(command, interactive=True, tee_output=True, check=False)
+            result = run(command, interactive=True, tee_output=True, check=False, env=untranslated_environment())
         except CommandTimeoutError:
             return subprocess.CompletedProcess(command, 124, "", "Operation timed out\n"), selection
     return result, selection
@@ -1048,18 +1048,20 @@ def run_standalone_cachyos_update(
         return 1
 
     base_cmd = ["pacman"] if os.geteuid() == 0 else ["sudo", "pacman"]
+    # Only unattended output is classified; prompts keep the user's language.
+    env = untranslated_environment() if noconfirm else None
     try:
         if use_fallback and selection is not None:
             with temporary_fallback_pacman_config(pacman_config, selection) as temp_config:
                 cmd = [*base_cmd, "--config", temp_config.config_path, "-Syyu"]
                 if noconfirm:
                     cmd.append("--noconfirm")
-                result = run(cmd, interactive=True, tee_output=noconfirm, check=False)
+                result = run(cmd, interactive=True, tee_output=noconfirm, check=False, env=env)
         else:
             cmd = [*base_cmd, "-Syu"]
             if noconfirm:
                 cmd.append("--noconfirm")
-            result = run(cmd, interactive=True, tee_output=noconfirm, check=False)
+            result = run(cmd, interactive=True, tee_output=noconfirm, check=False, env=env)
     except CommandTimeoutError:
         print("Error: pacman upgrade timed out waiting for mirrors or network.")
         return 124

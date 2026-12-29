@@ -1070,6 +1070,8 @@ class T3InstallTests(unittest.TestCase):
                     query.append("--quiet")
                 query.extend(["--color", "never", "--", "t3code-bin"])
                 self.assertIn(("system", query), self.events)
+                checked = next(call for call in reversed(self.system_run.call_args_list) if call.args[0] == query)
+                self.assertEqual(checked.kwargs["env"]["LC_ALL"], "C")
                 self.assertIn(("system", ["/usr/bin/" + helper, "-S", "--aur", "--needed", "--", "t3code-bin"]),
                               self.events)
                 self.events.clear()

@@ -35,6 +35,7 @@ from lib.package_update_errors import (
     has_deferred_update,
     record_deferred_update,
     strip_pacman_sync_db_stderr,
+    untranslated_environment,
 )
 from lib.remote_utils import CommandTimeoutError, is_dry_run, run
 from lib.validation import validate_arch_package_name, validate_filesystem_path
@@ -372,6 +373,7 @@ def upgrade_cachyos_packages(config: SetupConfig) -> None:
             interactive=True,
             tee_output=True,
             check=False,
+            env=untranslated_environment(),
         )
     except CommandTimeoutError:
         failure = PackageUpdateFailure(
