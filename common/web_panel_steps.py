@@ -38,6 +38,7 @@ from lib.config import SetupConfig, WEB_PANEL_CA_HTTP_PORT
 from lib.data_actions import DATA_CONTROL, DATA_SOCKET, DATA_STATE
 from lib.github_runner_config import PROFILE as GITHUB_RUNNER_PROFILE
 from lib.machine_state import can_manage_auditd
+from lib.maintenance_results import recorder_lines
 from lib.nginx_public_name import with_public_name
 from lib.privilege_setup import integrated_approvals
 from lib.remote_utils import install_package, is_dry_run, is_service_active, run
@@ -1091,7 +1092,7 @@ User=root
 Group={service_gid}
 UMask=0027
 {audit_env}ExecStart=/usr/bin/python3 {WEB_PANEL_AUDIT_SCRIPT} --output {WEB_PANEL_AUDIT_SNAPSHOT}
-NoNewPrivileges=true
+{recorder_lines("basaltwater-web-panel-audit")}NoNewPrivileges=true
 PrivateDevices=true
 PrivateTmp=true
 ProtectHome=true

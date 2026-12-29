@@ -17,6 +17,35 @@ from unittest.mock import patch
 from lib import managed_storage as storage
 
 
+class SavedResultTests(unittest.TestCase):
+    def test_applied_pass_reports_freed_space_and_deferrals(self):
+        measured = {"candidates": [{"allocated_bytes": 100}]}
+        result = {
+            "accounts": [{"candidates": [
+                {"category": "npm-cache", "status": "cleaned", "allocated_bytes": 1000, "measurement_after": measured},
+                {"category": "go-build-cache", "status": "deferred", "reason": "account has active processes"},
+                {"category": "pip-cache", "status": "below_limits", "allocated_bytes": 5},
+            ]}, {"candidates": [], "status": "absent_home"}],
+            "pressure": [
+                {"category": "apt-downloads", "status": "cleaned", "command": ["apt-get"], "net_freed_bytes": 50},
+                {"category": "stale-basaltwater-temp", "status": "cleaned", "net_freed_bytes": 7},
+            ],
+            "roles": [
+                {"role": "target", "before": {"free_bytes": 10}, "after": {"free_bytes": 30}, "candidates": [{"status": "retired"}]},
+                {"role": "builder", "candidates": [{"status": "maintained", "payloads": [{"allocated_bytes": 3}, {"allocated_bytes": 4}]},
+                                                   {"status": "skipped", "reason": "below_limits"}]},
+            ],
+        }
+        with patch.object(storage, "note_reclaimed") as reclaimed, patch.object(storage, "note_deferred") as deferred:
+            storage._note_result(result)
+            storage._note_result({"accounts": [], "roles": [
+                {"role": "builder", "status": "deferred_or_failed", "reason": "busy_unfinished_or_unsafe_evidence"}]})
+        self.assertEqual(sum(call.args[0] for call in reclaimed.call_args_list), 900 + 50 + 20 + 7)
+        self.assertEqual([call.args for call in deferred.call_args_list], [
+            ("go-build-cache", "account has active processes"),
+            ("builder-payloads", "busy_unfinished_or_unsafe_evidence")])
+
+
 class StorageManagementTests(unittest.TestCase):
     def test_setup_pressure_cleans_once_under_exclusive_ownership_before_operation(self):
         from contextlib import contextmanager

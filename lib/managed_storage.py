@@ -27,6 +27,7 @@ from lib.maintenance_defaults import (
     DEFAULT_SETUP_TMPDIR, SETUP_STORAGE_MIN_INODES, SETUP_STORAGE_PEAK_MIB, SETUP_STORAGE_RESERVE_MIB,
     SETUP_STORAGE_TMP_PEAK_MIB, SETUP_STORAGE_TMP_RESERVE_MIB,
 )
+from lib.maintenance_results import maintenance_report, note_deferred, note_reclaimed, reporting
 from lib.validation import validate_filesystem_path
 from lib.validators import validate_username
 from lib.streamed_process import run_streamed
@@ -732,6 +733,27 @@ def _print_report(report: dict, *, summary: bool) -> None:
             print(f"  Managed {role['role']} is low on retained record slots")
 
 
+def _note_result(result: dict) -> None:
+    """Save what one applied pass freed and what it left for later."""
+    for row in (*(row for account in result["accounts"] for row in account["candidates"]),
+                *result.get("pressure", [])):
+        if row["status"] == "deferred":
+            note_deferred(row["category"], row["reason"])
+        elif row["status"] == "cleaned" and "measurement_after" in row:
+            note_reclaimed(row["allocated_bytes"] - row["measurement_after"]["candidates"][0]["allocated_bytes"])
+        elif row["status"] == "cleaned" and "command" in row:
+            # Removals without a command were measured as they happened.
+            note_reclaimed(row.get("net_freed_bytes", 0))
+    for role in result.get("roles", []):
+        if role.get("status") == "deferred_or_failed":
+            note_deferred(f"{role['role']}-payloads", role["reason"])
+        elif role["role"] == "target" and any(row["status"] != "skipped" for row in role["candidates"]):
+            note_reclaimed(role["after"]["free_bytes"] - role["before"]["free_bytes"])
+        else:
+            note_reclaimed(sum(payload["allocated_bytes"] for row in role["candidates"]
+                               if row["status"] == "maintained" for payload in row["payloads"]))
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apply", action="store_true", help="Clean eligible caches; default is preview")
@@ -755,6 +777,11 @@ def main() -> int:
         parser.error("Storage thresholds cannot be negative")
     if args.release_builder_bundles and not args.payloads:
         parser.error("Bundle release requires --payloads")
+    with maintenance_report("basaltwater-storage", reclaims=True):
+        return _run(args)
+
+
+def _run(args: argparse.Namespace) -> int:
     try:
         with storage_lock(cleanup=True):
             paths = ["/", BUILD_HOMES]
@@ -797,6 +824,8 @@ def main() -> int:
                     row["free_delta_bytes"] = row["free_bytes"] - before["free_bytes"]
                     if row["inodes_supported"] and before["inodes_supported"]:
                         row["free_delta_inodes"] = row["free_inodes"] - before["free_inodes"]
+            if reporting():
+                _note_result(result)
         result.update(filesystems=capacity["filesystems"], shortfalls=capacity["shortfalls"])
         if args.web_usage:
             result["web_usage"] = _web_storage_usage()
@@ -809,6 +838,8 @@ def main() -> int:
             record.get("error") or any(row["status"].startswith("failed") for row in record["candidates"])
             for record in result["accounts"])))
     except (OSError, ValueError) as exc:
+        if isinstance(exc, BlockingIOError):
+            note_deferred("host-storage", "maintenance_running")
         _print_report({"status": "deferred_or_failed", "reason": str(exc)}, summary=args.summary)
         return 1
 

@@ -36,6 +36,7 @@ from lib.developer_cache import developer_caches, npx_cache
 from lib.download_cache import download_caches
 from lib.go_cache_cleanup import clean_go_build_cache
 from lib.logging_utils import get_service_logger, log_event
+from lib.maintenance_results import maintenance_report, note_deferred, note_reclaimed
 from lib.t3code_runtime import (
     is_known_t3_service_protocol,
     is_t3_stable_service_version,
@@ -259,6 +260,7 @@ def run_cleanup_command(
     if before is not None and cache_path is not None:
         try:
             after = cache_usage(cache_path)
+            note_reclaimed(before.size_bytes - after.size_bytes)
             log_event(
                 logger, "User cache cleanup result", action=action,
                 removed_mb=round(max(0, before.size_bytes - after.size_bytes) / BYTES_PER_MB, 1),
@@ -483,20 +485,34 @@ def defer_active_cache(
     process_names: tuple[str, ...],
     *,
     observed_cache: CacheName | None = None,
+    label: str | None = None,
 ) -> bool:
-    """Preserve referenced caches and defer when open-file coverage is incomplete."""
+    """Preserve referenced caches and defer when open-file coverage is incomplete.
+
+    ``label`` names the cache in the saved maintenance result.
+    """
+    reason = _deferral(path, process_names, observed_cache)
+    if reason is not None and label is not None:
+        note_deferred(label, reason)
+    return reason is not None
+
+
+def _deferral(path: str, process_names: tuple[str, ...], observed_cache: CacheName | None) -> str | None:
     activity = _cache_activity(path, process_names)
-    if activity == "active" or observed_cache is None:
-        return activity != "idle"
+    if activity == "active":
+        return "active"
+    unobserved = "process_coverage" if activity == "incomplete" else None
+    if observed_cache is None:
+        return unobserved
     try:
         in_use = observed_cache_in_use(observed_cache)
     except OSError:
         log_event(logger, "Cache cleanup deferred because the maintenance observer is unavailable", cache=observed_cache)
-        return True
+        return "observer_unavailable"
     if in_use is None:
-        return activity != "idle"
+        return unobserved
     log_event(logger, "Checked cache references with the maintenance observer", cache=observed_cache, in_use=in_use)
-    return in_use
+    return "active" if in_use else None
 
 
 def cleanup_managed_directory(
@@ -532,7 +548,7 @@ def cleanup_managed_directory(
         reasons.append("stale")
     if not reasons:
         return []
-    if defer_active_cache(path, process_names):
+    if defer_active_cache(path, process_names, label=label):
         log_event(
             logger,
             "User cache cleanup deferred while tool is active",
@@ -588,6 +604,7 @@ def cleanup_stale_children(
     if not is_safe_managed_path(context, path, label) or not os.path.exists(path):
         return []
     if tool_is_active(process_names):
+        note_deferred(label, "active")
         log_event(
             logger,
             "User temp cleanup deferred while tool is active",
@@ -650,10 +667,14 @@ def cleanup_stale_children(
 
 
 def _report_retention(result: JSONDict) -> list[str]:
-    """Log one cache's retention result and return a failed removal."""
+    """Log and note one cache's retention result, and return a failed removal."""
     counts: Counter[str] = Counter()
     for item in result["items"]:
         counts[item["reason"]] += item.get("count", 1)
+        if item["reason"] in ("active", "process_coverage", "changed"):
+            note_deferred(result["cache"], item["reason"])
+    if result["status"] == "deferred":
+        note_deferred(result["cache"], result["issue"])
     log_event(logger, "Tool download retention", counts=dict(counts),
               **{key: value for key, value in result.items() if key != "items"})
     return [f"{result['cache']} cleanup: {result['issue']}"] if result["status"] == "failed" else []
@@ -694,10 +715,13 @@ def cleanup_npm_cache(context: UserContext, *, dry_run: bool) -> list[str]:
             free_bytes_before=result["free_bytes_before"], free_bytes_after=result["free_bytes_after"],
             recovery_path=result.get("recovery_path"), issues=result["issues"],
         )
+        if result["status"] == "deferred_active":
+            note_deferred("npm", "active")
         if result["status"] in ("failed", "uncertain"):
             return [*failures, f"Default npm download cache cleanup: {result['status']}"]
         return failures
     if activity != "idle":
+        note_deferred("npm", "active" if activity == "active" else "process_coverage")
         return failures
 
     usage, inventory_failure = inventory_cache(context, "npm", path)
@@ -715,7 +739,9 @@ def cleanup_npm_cache(context: UserContext, *, dry_run: bool) -> list[str]:
     if verify_failure:
         failures.append(verify_failure)
     elif not dry_run:
+        before = usage.size_bytes
         usage, post_verify_failure = inventory_cache(context, "npm", path)
+        note_reclaimed(before - usage.size_bytes if usage else 0)
         if post_verify_failure:
             failures.append(post_verify_failure)
     if (
@@ -842,6 +868,8 @@ def cleanup_codex_standalone_releases(
             "Pruned standalone Codex releases",
             removed=", ".join(result.removed),
         )
+    if result.deferred:
+        note_deferred("codex-releases", "process_coverage")
     return [] if result.deferred else list(result.errors)
 
 
@@ -866,6 +894,9 @@ def cleanup_codex_update_backups(context: UserContext, *, dry_run: bool) -> list
         log_event(logger, "Would prune Codex update backups", selected_count=len(result.selected))
     if result.removed:
         log_event(logger, "Pruned Codex update backups", removed_count=len(result.removed))
+    if result.deferred:
+        # A busy update lock stops the inventory before it finds anything.
+        note_deferred("codex-backups", "process_coverage" if result.found else "update_running")
     return [] if result.deferred else list(result.errors)
 
 
@@ -882,7 +913,7 @@ def cleanup_pip_cache(context: UserContext, *, dry_run: bool) -> list[str]:
         return []
     if defer_active_cache(
         path, ("pip", "pip3"),
-        observed_cache="pip" if path == os.path.join(context.home, ".cache", "pip") else None,
+        observed_cache="pip" if path == os.path.join(context.home, ".cache", "pip") else None, label="pip",
     ):
         return []
 
@@ -914,7 +945,7 @@ def cleanup_uv_cache(context: UserContext, *, dry_run: bool) -> list[str]:
         return []
     if defer_active_cache(
         path, ("uv",),
-        observed_cache="uv" if path == os.path.join(context.home, ".cache", "uv") else None,
+        observed_cache="uv" if path == os.path.join(context.home, ".cache", "uv") else None, label="uv",
     ):
         return []
 
@@ -927,6 +958,7 @@ def cleanup_uv_cache(context: UserContext, *, dry_run: bool) -> list[str]:
         [executable, "cache", "prune"],
         "uv cache prune",
         dry_run=dry_run,
+        cache_path=path,
     )
     if cleanup_failure:
         failures.append(cleanup_failure)
@@ -953,6 +985,10 @@ def cleanup_go_cache(
         log_event(logger, "Go build cache reconciliation", status=result["status"],
                   path=result["path"], activity=result["activity"],
                   before=result["before"], after=result["after"])
+        if result["status"].startswith("deferred_"):
+            note_deferred(cache_name, "active" if result["status"] == "deferred_active" else "process_coverage")
+        elif result["before"] and result["after"]:
+            note_reclaimed(result["before"]["allocated_bytes"] - result["after"]["allocated_bytes"])
         return list(result["errors"])
     path, executable, failure = query_cache_path(
         context,
@@ -963,7 +999,7 @@ def cleanup_go_cache(
         return [failure]
     if path is None or executable is None:
         return []
-    if defer_active_cache(path, ("go", "compile", "link", "gopls")):
+    if defer_active_cache(path, ("go", "compile", "link", "gopls"), label=cache_name):
         return []
 
     usage, inventory_failure = inventory_cache(context, cache_name, path)
@@ -1027,7 +1063,7 @@ def cleanup_electron_downloads(context: UserContext, *, dry_run: bool) -> list[s
     if not is_safe_managed_path(context, root, "Electron downloads") or not os.path.isdir(root):
         return []
     process_names = ("npm", "npx", "pnpm", "yarn", "electron")
-    if defer_active_cache(root, process_names, observed_cache="electron"):
+    if defer_active_cache(root, process_names, observed_cache="electron", label="electron"):
         return []
     pattern = re.compile(r"electron-v[0-9]+\.[0-9]+\.[0-9]+-linux-(?:x64|arm64|armv7l)\.zip")
     failures: list[str] = []
@@ -1187,6 +1223,7 @@ def cleanup_t3_runtimes(context: UserContext, *, dry_run: bool) -> list[str]:
         state = _t3_state(context, state_path)
         update = state.get("update", {})
         if update.get("status") == "pending" or tool_is_active(("npm", "npx", "pnpm", "yarn")):
+            note_deferred("t3-runtimes", "update_running" if update.get("status") == "pending" else "active")
             log_event(logger, "T3 runtime cleanup deferred during update")
             return []
         active = state["activeVersion"]
@@ -1225,6 +1262,7 @@ def cleanup_t3_runtimes(context: UserContext, *, dry_run: bool) -> list[str]:
             if not remove_checked_path(
                 path, candidates[name], uid=context.uid, in_use=in_use, dry_run=dry_run,
             ):
+                note_deferred("t3-runtimes", "active")
                 log_event(logger, "T3 runtime retained while in use", version=name)
                 continue
             log_event(
@@ -1259,6 +1297,8 @@ def cleanup_lifespans(context: UserContext, *, dry_run: bool) -> list[str]:
     for item in report["items"]:
         log_event(logger, "Directory lifespan ended", dry_run=dry_run, path=item["path"],
                   outcome=item["status"], reason=item.get("reason", ""))
+        if item["status"] == "blocked":
+            note_deferred("directory-lifespans", item["reason"])
     return [f"{item.get('recovery_path', item['path'])}: {item['reason']}"
             for item in report["items"] if item["status"] == "failed"]
 
@@ -1289,6 +1329,7 @@ def cleanup_podman_images(context: UserContext, *, dry_run: bool) -> list[str]:
     if restricted:
         log_event(logger, "Podman cleanup was skipped: namespace helper blocked by worker restrictions",
                   level=INFO, **fields, cleanup_attempted=False, cleanup_executed=False)
+        note_deferred("podman-images", issue)
         return []
     for key in (
         "candidate_count",
@@ -1305,6 +1346,11 @@ def cleanup_podman_images(context: UserContext, *, dry_run: bool) -> list[str]:
     if isinstance(builder_retention, dict) and type(builder_retention.get("protected")) is int:
         fields["builders_protected"] = builder_retention["protected"]
     log_event(logger, "Podman image cleanup", **fields)
+    if status.startswith("deferred_"):
+        note_deferred("podman-images", issue or "active")
+    elif status == "cleaned" and "free_bytes_before" in fields and "free_bytes_after" in fields:
+        # Image layers are shared, so Podman's effect is only visible as free space.
+        note_reclaimed(fields["free_bytes_after"] - fields["free_bytes_before"])
 
     detail = f" ({issue})" if issue is not None else ""
     if status in ("preview", "cleaned", "absent", "deferred_active"):
@@ -1327,6 +1373,8 @@ def run_user_cache_maintenance(context: UserContext, *, dry_run: bool, include_p
     )
     log_event(logger, "Disposable artifact cleanup", dry_run=dry_run,
               selected=artifacts["selected"], deferred=artifacts["deferred"])
+    if artifacts["deferred"]:
+        note_deferred("disposable-artifacts", "active")
     failures.extend(artifacts["failures"])
     browser_runs = clean_browser_test_runs(
         Path(context.home), dry_run=dry_run,
@@ -1334,6 +1382,8 @@ def run_user_cache_maintenance(context: UserContext, *, dry_run: bool, include_p
     )
     log_event(logger, "Browser-test run retention", dry_run=dry_run,
               selected=browser_runs["selected"], deferred=browser_runs["deferred"])
+    if browser_runs["deferred"]:
+        note_deferred("browser-test-runs", "active")
     failures.extend(browser_runs["failures"])
     failures.extend(cleanup_lifespans(context, dry_run=dry_run))
     if include_podman:
@@ -1374,7 +1424,10 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     try:
         with use_process_observer(args.process_observer_fd):
-            return _run_maintenance(args)
+            if args.dry_run or args.agent_storage_only:
+                return _run_maintenance(args)
+            with maintenance_report("user-cache-maintenance", reclaims=True):
+                return _run_maintenance(args)
     except OSError as exc:
         log_event(logger, "Could not connect to maintenance process observer", level=WARNING, error=str(exc))
         return 1

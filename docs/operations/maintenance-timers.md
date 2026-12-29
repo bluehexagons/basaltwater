@@ -38,6 +38,14 @@ sudo systemctl list-timers --all \
 sudo journalctl -u auto-update-apt.service -n 100 --no-pager
 ```
 
+systemd forgets how a service ended when the machine restarts. Each managed
+maintenance service therefore runs a recorder after it stops, which saves the
+completion time and outcome. Cleanup jobs add the space they freed and the
+work they left for a later run, with a fixed reason. `basaltw agent doctor
+--capability host` shows these results; see the
+[host check fields](../reference/cli-agent-diagnostics.md). A failed save
+never fails the job.
+
 Scheduled services use systemd's journal as their console sink. When systemd
 provides a journal stream, Basaltwater suppresses the additional syslog sink so
 each event appears once in `journalctl`.

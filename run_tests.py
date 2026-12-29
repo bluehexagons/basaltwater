@@ -244,6 +244,7 @@ TEST_SUITE_PATTERNS: dict[str, tuple[str, ...]] = {
         "tests/test_codex_auth_maintenance.py",
         "tests/test_github_maintenance.py",
         "tests/test_local_cli.py",
+        "tests/test_maintenance_results.py",
         "tests/test_maintenance_systemd.py",
         "tests/test_kernel_restart.py",
         "tests/test_setup_maintenance.py",

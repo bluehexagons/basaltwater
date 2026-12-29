@@ -12,6 +12,8 @@ import shutil
 import subprocess
 import sys
 import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from logging import ERROR, INFO, WARNING, DEBUG
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '../..'))
@@ -37,6 +39,7 @@ from lib.maintenance_defaults import (
 )
 from lib.machine_state import is_container
 from lib.maintenance_lock import maintenance_lock
+from lib.maintenance_results import maintenance_report, note_deferred, note_reclaimed, reporting
 from lib.security_activity import managed_maintenance_activity
 from lib.proxmox.preflight import (
     check_proxmox_installation,
@@ -130,6 +133,41 @@ def run_cleanup_command(
 
     log_event(logger, f"{action} completed", level=INFO)
     return None
+
+
+@contextmanager
+def _measured(size: Callable[[], int | None]) -> Iterator[None]:
+    """Note how much a cleanup command freed, going by ``size`` before and after it."""
+    before = size() if reporting() else None
+    yield
+    after = size() if before is not None else None
+    if before is not None and after is not None:
+        note_reclaimed(before - after)
+
+
+def _files_size(*directories: str) -> int:
+    """Return the space used by files below the directories that exist."""
+    total = 0
+    for directory in directories:
+        for root, _folders, files in os.walk(directory):
+            for name in files:
+                try:
+                    total += os.lstat(os.path.join(root, name)).st_blocks * 512
+                except OSError:
+                    continue
+    return total
+
+
+def _installed_packages_size() -> int | None:
+    """Return dpkg's own estimate of the space that installed packages use."""
+    try:
+        result = run_command(["dpkg-query", "--show", "--showformat=${db:Status-Status} ${Installed-Size}\\n"], timeout=60)
+    except (OSError, subprocess.SubprocessError, CommandOutputLimitError):
+        return None
+    if result.returncode != 0:
+        return None
+    rows = (line.split() for line in result.stdout.splitlines())
+    return sum(int(row[1]) * 1024 for row in rows if len(row) == 2 and row[0] == "installed" and row[1].isdigit())
 
 
 def cleanup_apt_cache() -> list[str]:
@@ -307,14 +345,17 @@ def cleanup_package_tasks() -> list[str]:
     try:
         with maintenance_lock() as acquired:
             if not acquired:
+                note_deferred("packages", "maintenance_running")
                 log_event(logger, "Package cleanup deferred while setup or maintenance is running")
                 return []
             audit_failure = audit_package_database()
             if audit_failure:
                 return [audit_failure]
             with managed_maintenance_activity("apt_cleanup"):
-                failures = cleanup_apt_cache()
-                failures.extend(cleanup_unused_packages())
+                with _measured(lambda: _files_size("/var/cache/apt/archives")):
+                    failures = cleanup_apt_cache()
+                with _measured(_installed_packages_size):
+                    failures.extend(cleanup_unused_packages())
                 return failures
     except (OSError, ValueError) as exc:
         log_event(logger, "Package cleanup stopped", level=ERROR, error=str(exc))
@@ -445,6 +486,8 @@ def cleanup_stale_basaltwater_tmp_artifacts(
             removed_count=report["selected"],
             deferred_count=report["deferred"],
         )
+    if report["deferred"]:
+        note_deferred("temporary-artifacts", "active")
     for failure in report["failures"]:
         log_event(logger, "Basaltwater temporary cleanup failed", level=WARNING, error=failure)
     return report["failures"]
@@ -723,14 +766,19 @@ def main(argv: list[str] | None = None) -> int:
     """Run system cleanup tasks and notify on failures."""
     if argv is not None:
         parse_args(argv)
+    with maintenance_report("cleanup-maintenance", reclaims=True):
+        return _run_cleanup()
+
+
+def _run_cleanup() -> int:
     log_event(logger, "Starting cleanup maintenance")
     notification_configs = load_notification_configs_from_state(logger)
 
     failures = cleanup_package_tasks()
 
-    for failure in (
-        run_optional_cleanup(["systemd-tmpfiles"], ["--clean"], "systemd tmpfiles cleanup"),
-        run_optional_cleanup(
+    tmpfiles_failure = run_optional_cleanup(["systemd-tmpfiles"], ["--clean"], "systemd tmpfiles cleanup")
+    with _measured(lambda: _files_size("/var/log/journal", "/run/log/journal")):
+        journal_failure = run_optional_cleanup(
             ["journalctl"],
             [
                 "--rotate",
@@ -738,7 +786,10 @@ def main(argv: list[str] | None = None) -> int:
                 f"--vacuum-time={JOURNAL_MAX_AGE}",
             ],
             "journal rotation and vacuum",
-        ),
+        )
+    for failure in (
+        tmpfiles_failure,
+        journal_failure,
         run_optional_cleanup(["logrotate"], ["/etc/logrotate.conf"], "log rotation"),
     ):
         if failure:

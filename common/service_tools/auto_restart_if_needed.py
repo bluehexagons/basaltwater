@@ -25,6 +25,7 @@ from lib.config import validate_current_setup_fields
 from lib.kernel_restart import newer_installed_kernel
 from lib.machine_state import can_restart_system, load_setup_config
 from lib.maintenance_lock import maintenance_lock, recover_reboot_drain, retain_reboot_drain
+from lib.maintenance_results import maintenance_report, note_deferred
 from lib.notifications import load_notification_configs_from_state, send_notification_safe
 from lib.plugin_registry import get_system_type_definition
 from lib.proxmox.preflight import check_proxmox_update_safety, is_proxmox_host
@@ -224,9 +225,12 @@ def should_notify(state: dict[str, Any], now: float) -> bool:
 
 def record_deferral(
     reason: str, notification_configs, details: str | None = None,
-    *, advisory: bool = False,
+    *, advisory: bool = False, saved_reason: str | None = None,
 ) -> None:
-    """Record a deferred restart and notify at most once per day."""
+    """Record a deferred restart and notify at most once per day.
+
+    ``saved_reason`` replaces text that could name private systems in doctor output.
+    """
     now = time.time()
     state = load_restart_state()
     if advisory:
@@ -234,6 +238,8 @@ def record_deferral(
     else:
         first_required = _timestamp(state.get("first_required"), now)
         state["first_required"] = now if first_required > now else first_required
+    if not advisory:
+        note_deferred("restart", saved_reason or reason)
     log_event(logger, "Restart deferred", reason=reason, advisory=advisory)
     eligible = [
         config for config in notification_configs
@@ -391,7 +397,7 @@ def _check_restart(notification_configs) -> int:
         try:
             check_proxmox_update_safety(require_evacuated=True)
         except (OSError, TimeoutError, RuntimeError, ValueError) as exc:
-            record_deferral(str(exc), notification_configs)
+            record_deferral(str(exc), notification_configs, saved_reason="Proxmox safety check did not pass")
             return 0
     return perform_restart(notification_configs, int(policy["grace"]), forced=forced)
 
@@ -418,8 +424,9 @@ def main(argv: list[str] | None = None) -> int:
     log_event(logger, "Starting restart check")
     notification_configs = load_notification_configs_from_state(logger)
     try:
-        with maintenance_lock() as acquired:
+        with maintenance_report("auto-restart-if-needed"), maintenance_lock() as acquired:
             if not acquired:
+                note_deferred("restart-check", "maintenance_running")
                 log_event(logger, "Restart check deferred while setup or maintenance is running")
                 return 0
             return _check_restart(notification_configs)

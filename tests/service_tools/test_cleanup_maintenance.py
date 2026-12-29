@@ -127,14 +127,44 @@ class TestCleanupHelpers(unittest.TestCase):
         command.assert_not_called()
         kernel_cleanup.assert_called_once()
 
+    def test_freed_space_is_measured_only_for_a_saved_result(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = os.path.join(root, "nested", "archive.deb")
+            os.mkdir(os.path.dirname(path))
+
+            def clean():
+                with open(path, "wb") as stream:
+                    stream.write(b"x" * 65536)
+                with cleanup_maintenance._measured(lambda: cleanup_maintenance._files_size(root, "/missing-fixture")):
+                    os.unlink(path)
+
+            for reporting in (True, False):
+                with patch.object(cleanup_maintenance, "reporting", return_value=reporting), \
+                        patch.object(cleanup_maintenance, "note_reclaimed") as reclaimed:
+                    clean()
+                self.assertEqual([call.args[0] >= 65536 for call in reclaimed.call_args_list], [True] if reporting else [])
+
+    def test_package_size_that_cannot_be_read_twice_is_not_reported(self):
+        listing = subprocess.CompletedProcess([], 0, "installed 100\nconfig-files 50\ninstalled 20\ninstalled\n", "")
+        smaller = subprocess.CompletedProcess([], 0, "installed 100\n", "")
+        for after, expected in ((smaller, [20 * 1024]), (subprocess.CompletedProcess([], 1, "", ""), []), (OSError(), [])):
+            with self.subTest(after=after), patch.object(cleanup_maintenance, "reporting", return_value=True), \
+                    patch.object(cleanup_maintenance, "run_command", side_effect=[listing, after]), \
+                    patch.object(cleanup_maintenance, "note_reclaimed") as reclaimed:
+                with cleanup_maintenance._measured(cleanup_maintenance._installed_packages_size):
+                    pass
+            self.assertEqual([call.args[0] for call in reclaimed.call_args_list], expected)
+
     def test_busy_setup_defers_apt_and_dpkg_checks(self):
         with (
+            patch.object(cleanup_maintenance, "note_deferred") as deferred,
             patch.object(cleanup_maintenance, "maintenance_lock", side_effect=lambda: nullcontext(False)),
             patch.object(cleanup_maintenance, "cleanup_apt_cache") as cache,
             patch.object(cleanup_maintenance, "cleanup_unused_packages") as packages,
             patch.object(cleanup_maintenance, "audit_package_database") as audit,
         ):
             self.assertEqual(cleanup_maintenance.cleanup_package_tasks(), [])
+        deferred.assert_called_once_with("packages", "maintenance_running")
         cache.assert_not_called()
         packages.assert_not_called()
         audit.assert_not_called()

@@ -226,7 +226,9 @@ class TestProxmoxUpdateGates(unittest.TestCase):
 
     def test_busy_setup_defers_all_package_commands(self) -> None:
         with patch.object(auto_update_apt, "maintenance_lock", side_effect=lambda: nullcontext(False)):
-            self.assertEqual(auto_update_apt.main(), 0)
+            with patch.object(auto_update_apt, "note_deferred") as deferred:
+                self.assertEqual(auto_update_apt.main(), 0)
+        deferred.assert_called_once_with("packages", "maintenance_running")
         self.installation.assert_not_called()
         self.refresh.assert_not_called()
         self.upgrade.assert_not_called()

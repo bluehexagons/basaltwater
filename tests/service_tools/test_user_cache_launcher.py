@@ -65,6 +65,19 @@ class LauncherTests(unittest.TestCase):
                 self.assertNotIn("SECRET", env)
                 self.assertEqual(env.get("JOURNAL_STREAM"), expected)
 
+    def test_worker_learns_only_its_own_units_run(self):
+        account = SimpleNamespace(pw_uid=1000, pw_gid=1001, pw_name="agent", pw_dir="/home/agent")
+        run = "0123456789abcdef" * 2
+        for unit, invocation, forwarded in (("user-cache-maintenance", run, True), ("other-unit", run, False),
+                                            ("user-cache-maintenance", "../run", False), ("", run, False)):
+            with self.subTest(unit=unit, invocation=invocation), patch.dict(
+                    launcher.os.environ, {"BASALTWATER_MAINTENANCE_UNIT": unit, "INVOCATION_ID": invocation}, clear=True), \
+                    patch.object(launcher, "_launch_observed", return_value=0) as observed:
+                launcher.launch(account, Path("/opt/basaltwater"), dry_run=False, agent_storage_only=True)
+            env = observed.call_args.args[2]
+            self.assertEqual((env.get("BASALTWATER_MAINTENANCE_UNIT"), env.get("INVOCATION_ID")),
+                             (unit, invocation) if forwarded else (None, None))
+
     def test_full_run_uses_a_fixed_rootless_cleanup_command_and_reports_failures(self):
         account = SimpleNamespace(pw_uid=1000, pw_gid=1001, pw_name="agent", pw_dir="/home/agent")
         root = Path("/opt/basaltwater")

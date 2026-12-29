@@ -1763,8 +1763,11 @@ def _optional_systemd_integer(value: Optional[str]) -> Optional[int]:
         return None
 
 
-def _maintenance_status() -> JSONDict:
+def _maintenance_status(home: Optional[str] = None) -> JSONDict:
+    from lib.maintenance_results import saved_result
+
     _ensure_imports("format_timer_next_trigger")
+    home = home or pwd.getpwuid(os.getuid()).pw_dir
     units: JSONDict = {}
     warnings: list[str] = []
     errors: list[str] = []
@@ -1775,7 +1778,8 @@ def _maintenance_status() -> JSONDict:
     observations = _systemd_properties(
         tuple(f"{name}.{kind}" for name in service_names for kind in ("timer", "service")),
         ("LoadState", "ActiveState", "UnitFileState", "Unit", "NextElapseUSecRealtime",
-         "NextElapseUSecMonotonic", "Result", "ExecMainStatus", "ExecMainExitTimestampMonotonic"),
+         "NextElapseUSecMonotonic", "Result", "ExecMainStatus", "ExecMainExitTimestampMonotonic",
+         "InvocationID"),
     )
     for service_name in service_names:
         timer_name = f"{service_name}.timer"
@@ -1794,12 +1798,25 @@ def _maintenance_status() -> JSONDict:
         result = service.get("Result") or None
         # systemd reports success and status 0 before the service has run.
         main_exited = (_optional_systemd_integer(service.get("ExecMainExitTimestampMonotonic")) or 0) > 0
+        exit_status = _optional_systemd_integer(service.get("ExecMainStatus")) if main_exited else None
+        if result == "success" and not main_exited:
+            result = None
+        saved = saved_result(service_name, home) if service.get("LoadState") != "not-found" else None
+        source = "systemd" if result is not None else None
+        if source is not None and saved is not None and saved["run_id"] != service.get("InvocationID"):
+            saved = None  # An older run. Its details do not describe this result.
+        elif source is None and saved is not None:
+            source, result, exit_status = "saved", saved["result"], saved["exit_status"]
         units[service_name] = {
             "loaded": loaded,
             "enabled": enabled,
             "active": active,
-            "last_result": None if result == "success" and not main_exited else result,
-            "last_exit_status": _optional_systemd_integer(service.get("ExecMainStatus")) if main_exited else None,
+            "last_result": result,
+            "last_exit_status": exit_status,
+            "last_result_source": source,
+            "last_completed": saved["completed_at"] if saved else None,
+            "reclaimed_bytes": saved["reclaimed_bytes"] if saved else None,
+            "deferred": saved["deferred"] if saved else [],
             "next_run": format_timer_next_trigger(timer) if loaded else None,
         }
         if None in (loaded, enabled, active) or not service.get("LoadState"):
@@ -1808,7 +1825,10 @@ def _maintenance_status() -> JSONDict:
             warnings.append(f"{timer_name} does not report {service_unit} as its target")
         if service.get("LoadState") not in (None, "loaded"):
             warnings.append(f"{service_unit} is not loaded")
-        if service.get("ActiveState") == "failed" or result not in (None, "success", "exec-condition"):
+        if source == "saved" and result == "signal" and saved["signal"] == "TERM":
+            # Usually the reboot itself. The next scheduled run finishes the work.
+            warnings.append(f"{service_name} maintenance was stopped before it finished")
+        elif service.get("ActiveState") == "failed" or result not in (None, "success", "exec-condition"):
             errors.append(f"{service_name} maintenance last failed")
         if False in (loaded, enabled, active):
             warnings.append(f"{timer_name} is not enabled and active")
@@ -1992,7 +2012,7 @@ def inspect_host_readiness(
     ):
         warnings.append("T3 Code's historical memory peak exceeded currently observed guest capacity; peak-time capacity is unknown")
 
-    maintenance = _maintenance_status()
+    maintenance = _maintenance_status(user_home)
     warnings.extend(str(item) for item in maintenance["warnings"])
     errors.extend(str(item) for item in maintenance["errors"])
     maintenance_hold = inspect_agent_maintenance(user_home)
@@ -3003,6 +3023,23 @@ def _print_host_check(result: JSONDict) -> None:
         print(f"      warning: {warning}")
     for error in result["errors"]:
         print(f"      error: {error}")
+    _print_maintenance_results(result["maintenance"])
+
+
+def _print_maintenance_results(units: JSONDict) -> None:
+    """List each job's last result, and what it freed or left for a later run."""
+    finished = {name: unit for name, unit in units.items() if unit["last_result"] is not None}
+    if not finished:
+        return
+    print("      last maintenance results:")
+    for name, unit in finished.items():
+        completed = (unit["last_completed"] or "").replace("T", " ").replace("Z", " UTC")
+        details = [completed or "time not recorded", unit["last_result"]]
+        if unit["reclaimed_bytes"] is not None:
+            details.append(f"freed {unit['reclaimed_bytes'] / BYTES_PER_MB:,.0f} MiB")
+        print(f"        {name}  {', '.join(details)}")
+        for row in unit["deferred"]:
+            print(f"          deferred {row['item']}: {row['reason']}")
 
 
 def _print_browser_check(result: JSONDict) -> None:

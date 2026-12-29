@@ -57,6 +57,11 @@ class TestAutoRestartIfNeeded(unittest.TestCase):
     @patch("common.service_tools.auto_restart_if_needed.load_restart_state", return_value={})
     @patch("common.service_tools.auto_restart_if_needed.send_notification_safe", return_value=False)
     def test_failed_delivery_does_not_start_cooldown(self, send, _load, save):
+        with patch.object(auto_restart_if_needed, "note_deferred") as deferred:
+            auto_restart_if_needed.record_deferral("disabled", ["cfg"])
+            auto_restart_if_needed.record_deferral("guest fixture is running", ["cfg"], saved_reason="not ready")
+            auto_restart_if_needed.record_deferral("newer kernel", ["cfg"], advisory=True)
+        self.assertEqual([call.args for call in deferred.call_args_list], [("restart", "disabled"), ("restart", "not ready")])
         auto_restart_if_needed.record_deferral("disabled", ["cfg"])
         self.assertNotIn("last_notified", save.call_args.args[0])
         self.assertIn("first_required", save.call_args.args[0])
@@ -358,7 +363,8 @@ class TestRestartPolicy(unittest.TestCase):
         ):
             self.assertEqual(auto_restart_if_needed._check_restart([]), 0)
             safety.assert_called_once_with(require_evacuated=True)
-            defer.assert_called_once_with("running guests: 100", [])
+            defer.assert_called_once_with(
+                "running guests: 100", [], saved_reason="Proxmox safety check did not pass")
             restart.assert_not_called()
 
     def test_missing_or_incomplete_policy_cannot_authorize_restart(self):

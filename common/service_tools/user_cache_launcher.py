@@ -31,6 +31,8 @@ MAX_FDS = 4096
 PODMAN_WORKER_TIMEOUT = 360
 _CACHE_NAMES = ("electron", "pip", "uv", "basaltwater-artifacts", "ms-playwright")
 _JOURNAL_STREAM = re.compile(r"^[0-9]{1,20}:[0-9]{1,20}$")
+_INVOCATION = re.compile(r"[0-9a-f]{32}")
+_UNIT_VARIABLE, _UNIT = "BASALTWATER_MAINTENANCE_UNIT", "user-cache-maintenance"
 _Observation = TypeVar("_Observation")
 
 
@@ -272,6 +274,10 @@ def launch(account, root: Path, *, dry_run: bool, agent_storage_only: bool) -> i
         # Preserve systemd's journal stream marker so the unprivileged worker
         # logs once to stdout instead of duplicating across stderr and syslog.
         environment["JOURNAL_STREAM"] = journal_stream
+    invocation = os.environ.get("INVOCATION_ID", "")
+    if os.environ.get(_UNIT_VARIABLE) == _UNIT and _INVOCATION.fullmatch(invocation):
+        # Both workers save what they reclaimed and deferred under this run.
+        environment.update({_UNIT_VARIABLE: _UNIT, "INVOCATION_ID": invocation})
     observed = [*demote, "--bounding-set=-all", "--no-new-privs", "--", *command]
     if agent_storage_only:
         return _launch_observed(account, [*observed, "--agent-storage-only"], environment)

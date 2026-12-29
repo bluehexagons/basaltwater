@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from contextlib import redirect_stdout
+from io import StringIO
 import os
 from pathlib import Path
 import subprocess
@@ -11,6 +13,7 @@ from unittest.mock import patch
 
 from lib.agent.cli import (
     _maintenance_status,
+    _print_host_check,
     _read_memory_capacity_bytes,
     _read_meminfo,
     _sample_swap_activity,
@@ -36,6 +39,7 @@ class TestAgentHostReadiness(unittest.TestCase):
         sampler = patch("lib.agent.cli._sample_swap_activity", return_value={"status": "idle"})
         self.swap_sample = sampler.start()
         self.addCleanup(sampler.stop)
+        self.saved_result = self.enterContext(patch("lib.maintenance_results.saved_result", return_value=None))
 
     def test_missing_github_login_is_an_optional_readiness_warning(self):
         self.github.return_value = ("missing", "No GitHub credential found")
@@ -292,6 +296,74 @@ LoadState=not-found
                 self.assertEqual(observed["last_exit_status"], expected_status)
                 self.assertEqual(bool(result["errors"]), state == "failed")
                 self.assertEqual(result["warnings"], [])
+
+    def maintenance(self, service: dict[str, str], saved: dict | None) -> dict:
+        def properties(unit, requested):
+            if not unit.startswith("cleanup-maintenance."):
+                available = {"LoadState": "not-found"}
+            elif unit.endswith(".timer"):
+                available = {"LoadState": "loaded", "UnitFileState": "enabled", "ActiveState": "active"}
+            else:
+                available = {"LoadState": "loaded", "ActiveState": "inactive", "Result": "success",
+                             "ExecMainExitTimestampMonotonic": "0", "ExecMainStatus": "0", **service}
+            return {name: available[name] for name in requested if name in available}
+
+        self.saved_result.side_effect = lambda unit, home: saved if unit == "cleanup-maintenance" else None
+        with self.systemd_query(properties):
+            result = _maintenance_status()
+        return {"unit": result["units"]["cleanup-maintenance"],
+                "warnings": [row for row in result["warnings"] if row.startswith("cleanup-maintenance ")],
+                "errors": [row for row in result["errors"] if row.startswith("cleanup-maintenance ")]}
+
+    SAVED = {"run_id": "a" * 32, "completed_at": "2026-10-11T03:31:00Z", "result": "success", "exit_status": 0,
+             "signal": None, "reclaimed_bytes": 5 * BYTES_PER_MB,
+             "deferred": [{"item": "packages", "reason": "maintenance_running"}]}
+
+    def test_saved_maintenance_result_is_used_after_a_reboot(self) -> None:
+        unit = self.maintenance({}, self.SAVED)["unit"]
+        self.assertEqual({key: unit[key] for key in ("last_result", "last_exit_status", "last_result_source",
+                                                     "last_completed", "reclaimed_bytes", "deferred")},
+                         {"last_result": "success", "last_exit_status": 0, "last_result_source": "saved",
+                          "last_completed": "2026-10-11T03:31:00Z", "reclaimed_bytes": 5 * BYTES_PER_MB,
+                          "deferred": self.SAVED["deferred"]})
+        failed = self.maintenance({}, {**self.SAVED, "result": "exit-code", "exit_status": 1})
+        self.assertEqual(failed["errors"], ["cleanup-maintenance maintenance last failed"])
+        self.assertEqual(failed["unit"]["last_exit_status"], 1)
+        # A reboot during the job is worth a look, but it is not a failure of the job.
+        stopped = self.maintenance({}, {**self.SAVED, "result": "signal", "exit_status": None, "signal": "TERM"})
+        self.assertEqual((stopped["errors"], stopped["warnings"]),
+                         ([], ["cleanup-maintenance maintenance was stopped before it finished"]))
+        killed = self.maintenance({}, {**self.SAVED, "result": "signal", "exit_status": None, "signal": "KILL"})
+        self.assertEqual(killed["errors"], ["cleanup-maintenance maintenance last failed"])
+
+    def test_saved_details_need_the_run_that_systemd_reports(self) -> None:
+        finished = {"ExecMainExitTimestampMonotonic": "123", "InvocationID": "a" * 32}
+        unit = self.maintenance(finished, {**self.SAVED, "result": "exit-code"})["unit"]
+        self.assertEqual((unit["last_result"], unit["last_result_source"], unit["last_completed"]),
+                         ("success", "systemd", "2026-10-11T03:31:00Z"))
+        self.assertEqual(len(unit["deferred"]), 1)
+        for saved in ({**self.SAVED, "run_id": "b" * 32}, None):
+            unit = self.maintenance(finished, saved)["unit"]
+            self.assertEqual((unit["last_result"], unit["last_result_source"], unit["last_completed"],
+                              unit["reclaimed_bytes"], unit["deferred"]), ("success", "systemd", None, None, []))
+
+    def test_removed_job_and_missing_record_have_no_result(self) -> None:
+        for service, saved in (({"LoadState": "not-found"}, self.SAVED), ({}, None)):
+            unit = self.maintenance(service, saved)["unit"]
+            self.assertIsNone(unit["last_result"])
+            self.assertIsNone(unit["last_result_source"])
+
+    def test_readable_report_lists_results_and_deferrals(self) -> None:
+        saved = self.maintenance({}, self.SAVED)["unit"]
+        unrecorded = {**saved, "last_completed": None, "reclaimed_bytes": None, "deferred": []}
+        with redirect_stdout(StringIO()) as output:
+            _print_host_check({"status": "ok", "warnings": [], "errors": [], "maintenance": {
+                "cleanup-maintenance": saved, "auto-update-uv": unrecorded,
+                "auto-update-node": {**unrecorded, "last_result": None}}})
+        self.assertIn("cleanup-maintenance  2026-10-11 03:31:00 UTC, success, freed 5 MiB\n"
+                      "          deferred packages: maintenance_running\n", output.getvalue())
+        self.assertIn("auto-update-uv  time not recorded, success\n", output.getvalue())
+        self.assertNotIn("auto-update-node", output.getvalue())
 
     def test_maintenance_reports_boot_deadline_alongside_calendar_run(self) -> None:
         def properties(

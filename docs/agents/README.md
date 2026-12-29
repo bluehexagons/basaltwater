@@ -36,4 +36,6 @@ Omit `HOST USER` locally. [Check or update specific tools](../../common/agent_sk
   critical at 90% or below 1 GiB. Unreadable capacity warns.
 - Check loaded maintenance timers, including uv when installed. Without an
   observed main-process exit, default success leaves `last_result` and
-  `last_exit_status` null. Earlier failures still count.
+  `last_exit_status` null. Earlier failures still count. After a reboot the
+  saved result fills in, with `last_completed`, `reclaimed_bytes` and
+  `deferred` reasons. See [saved results](../reference/cli-agent-diagnostics.md).

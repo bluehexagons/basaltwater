@@ -147,6 +147,19 @@ class TestConfigureMaintenanceTimer(unittest.TestCase):
             service_content,
         )
 
+    def test_every_service_saves_its_result_as_root_without_affecting_the_job(self):
+        for options in ({}, {"user": "agent", "sandbox_user_service": True}):
+            with self.subTest(options=options), patch("lib.maintenance_systemd.replace_units") as replace:
+                self.assertTrue(configure_maintenance_timer(
+                    service_name="auto-update-test", service_desc="Test", timer_desc="Test daily",
+                    script_path="/opt/basaltwater/check.py", schedule="daily", check_name="Test", **options,
+                ))
+            lines = replace.call_args.args[0]["auto-update-test.service"].splitlines()
+            self.assertIn("Environment=BASALTWATER_MAINTENANCE_UNIT=auto-update-test", lines)
+            self.assertIn("ExecStopPost=-+/usr/bin/python3 -I "
+                          "/opt/basaltwater/common/service_tools/record_maintenance_result.py auto-update-test", lines)
+            self.assertLess(lines.index("[Service]"), lines.index("Environment=BASALTWATER_MAINTENANCE_UNIT=auto-update-test"))
+
     def test_preserves_literal_environment_and_paths(self):
         with patch("lib.maintenance_systemd.replace_units") as replace:
             self.assertTrue(configure_maintenance_timer(

@@ -8,6 +8,7 @@ import shutil
 import stat
 from typing import Callable
 
+from lib.maintenance_results import note_reclaimed, reporting
 from lib.validation import validate_filesystem_path
 
 
@@ -41,6 +42,32 @@ def _open_parent(path: str, uid: int) -> int:
     except BaseException:
         os.close(descriptor)
         raise
+
+
+def _allocated_bytes(name: str, directory: int) -> int:
+    """Measure an isolated entry. Skip files that a link elsewhere keeps on disk."""
+    total = 0
+    links: dict[tuple[int, int], int] = {}
+
+    def add(info: os.stat_result) -> None:
+        nonlocal total
+        if info.st_nlink > 1 and not stat.S_ISDIR(info.st_mode):
+            key = (info.st_dev, info.st_ino)
+            links[key] = links.get(key, 0) + 1
+            if links[key] != info.st_nlink:
+                return
+        total += info.st_blocks * 512
+
+    try:
+        info = os.stat(name, dir_fd=directory, follow_symlinks=False)
+        add(info)
+        if stat.S_ISDIR(info.st_mode):
+            for _root, folders, files, descriptor in os.fwalk(name, dir_fd=directory):
+                for child in (*folders, *files):
+                    add(os.stat(child, dir_fd=descriptor, follow_symlinks=False))
+    except OSError:
+        pass  # Report what could be measured. This must not stop the removal.
+    return total
 
 
 def remove_checked_path(path: str, expected: os.stat_result, *, uid: int,
@@ -83,10 +110,12 @@ def remove_checked_path(path: str, expected: os.stat_result, *, uid: int,
             raise OSError("Cleanup entry changed during isolation; retained for recovery")
         if on_isolated is not None:
             on_isolated(recovery_path)
+        size = _allocated_bytes("entry", disposal) if reporting() else 0
         if stat.S_ISDIR(current.st_mode):
             shutil.rmtree("entry", dir_fd=disposal)
         else:
             os.unlink("entry", dir_fd=disposal)
+        note_reclaimed(size)
         return True
     except OSError as exc:
         if moved:

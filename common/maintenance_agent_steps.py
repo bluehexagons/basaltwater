@@ -18,6 +18,7 @@ from lib.config import SetupConfig
 from lib.machine_state import can_manage_system_services
 from lib.maintenance_agent import bound_report_history, load_policy, load_reports, read_maintenance_baseline
 from lib.maintenance_agent_config import CONFIG_FILE, CONTROL_DIR, DATA_DIR, SERVICE_NAME, setup_policy
+from lib.maintenance_results import recorder_lines
 from lib.remote_utils import is_dry_run, run
 from lib.setup_directories import check_directory_path, directory_fd
 from lib.unit_transaction import replace_units
@@ -199,7 +200,7 @@ ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectControlGroups=true
 ExecStart=/usr/bin/python3 /opt/basaltwater/common/service_tools/maintenance_agent.py
-TimeoutStartSec=65min
+{recorder_lines(SERVICE_NAME)}TimeoutStartSec=65min
 KillMode=control-group
 """
     timer = f"""[Unit]

@@ -32,6 +32,7 @@ from lib.maintenance_defaults import (
 )
 from lib.notifications import load_notification_configs_from_state, send_notification_safe
 from lib.maintenance_lock import maintenance_lock
+from lib.maintenance_results import maintenance_report, note_deferred
 from lib.security_activity import managed_maintenance_activity
 from lib.proxmox.preflight import (
     check_proxmox_installation,
@@ -166,8 +167,9 @@ def main(argv: list[str] | None = None) -> int:
     log_event(logger, "Starting APT package update")
     notification_configs = load_notification_configs_from_state(logger)
     try:
-        with maintenance_lock() as acquired:
+        with maintenance_report("auto-update-apt"), maintenance_lock() as acquired:
             if not acquired:
+                note_deferred("packages", "maintenance_running")
                 log_event(logger, "APT update deferred while setup or maintenance is running")
                 return 0
             with managed_maintenance_activity("apt_update"):

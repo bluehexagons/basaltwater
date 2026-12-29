@@ -284,6 +284,17 @@ inactive timers, missing services and unexpected timer targets. A null
 `last_result` means there is no confirmed result, even if systemd reports
 success without a recorded exit. Critical filesystem pressure or a recorded
 maintenance failure makes the capability unhealthy.
+Each maintenance service also saves its outcome when it stops, so the last run
+is still reported after a reboot. `last_result_source` is `systemd` while
+systemd holds the result and `saved` once it has forgotten it.
+`last_completed` is the saved UTC completion time. Cleanup jobs add
+`reclaimed_bytes`, and every job lists `deferred` items with a fixed reason
+such as `active`, `process_coverage` or `maintenance_running`. Saved details
+from a different run than the one systemd reports are left out. A saved run
+ended by `SIGTERM`, usually the reboot itself, warns instead of failing.
+Root jobs save to `/var/lib/basaltwater-maintenance-results`. Jobs that run as
+the setup user keep their details in `~/.local/state/basaltwater/maintenance`,
+which doctor reads for its own user only.
 It also reports the current process's affinity, inherited visible cgroup CPU
 quota and memory high/max, and timestamped pressure in `workload_limits`.
 T3 counters include descendants. `agent resources --json` returns these resource

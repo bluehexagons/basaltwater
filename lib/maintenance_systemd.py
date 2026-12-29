@@ -6,6 +6,7 @@ import os
 import re
 from typing import Optional
 
+from lib.maintenance_results import recorder_lines
 from lib.remote_utils import is_dry_run
 from lib.unit_transaction import replace_units
 from lib.systemd_service import SYSTEMD_DIR
@@ -154,7 +155,7 @@ Documentation=man:systemd.service(5)
 [Service]
 Type=oneshot
 {user_line}{environment_lines}{sandbox_lines}ExecStart={python_command} {script_arguments}
-TimeoutStartSec={timeout}
+{recorder_lines(service_name)}TimeoutStartSec={timeout}
 StandardOutput=journal
 StandardError=journal
 """

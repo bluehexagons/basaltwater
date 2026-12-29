@@ -16,6 +16,7 @@ from unittest.mock import patch
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../.."))
 
 from common.service_tools import user_cache_maintenance
+from lib import maintenance_results
 from lib.agent.storage import CodexCleanupResult
 
 
@@ -476,7 +477,7 @@ class TestUserCachePolicies(unittest.TestCase):
             user_cache_maintenance, "cleanup_podman_images", return_value=["Podman failed"],
         ) as podman, patch.object(
             user_cache_maintenance, "download_caches", return_value=[
-                {"cache": "ms-playwright", "status": "deferred", "items": []},
+                {"cache": "ms-playwright", "status": "deferred", "issue": "inventory_limit", "items": []},
                 {"cache": "nvm-downloads", "status": "failed", "issue": "disposal_failed", "items": []},
             ],
         ) as downloads, patch.object(
@@ -683,6 +684,7 @@ class TestUserCachePolicies(unittest.TestCase):
             ["uv", "cache", "prune"],
             "uv cache prune",
             dry_run=False,
+            cache_path="/home/agent/.cache/uv",
         )
 
     @patch("common.service_tools.user_cache_maintenance.run_cleanup_command")
@@ -744,7 +746,7 @@ class TestUserCachePolicies(unittest.TestCase):
             self.context, cache_name="Go modules", go_env_name="GOMODCACHE", max_bytes=1,
             clean_args=["-modcache"], dry_run=False,
         ), [])
-        guard.assert_called_once_with("/fixture/go/pkg/mod", ("go", "compile", "link", "gopls"))
+        guard.assert_called_once_with("/fixture/go/pkg/mod", ("go", "compile", "link", "gopls"), label="Go modules")
         shared.assert_not_called()
 
     @patch("common.service_tools.user_cache_maintenance.clean_go_build_cache")
@@ -790,6 +792,89 @@ class TestUserCachePolicies(unittest.TestCase):
         )
         mock_release_cleanup.assert_not_called()
         self.assertFalse(any(".local/share/opencode" in path for path in managed_paths))
+
+
+class SavedDetailsTests(unittest.TestCase):
+    """What a run frees and defers reaches its saved result."""
+
+    def setUp(self):
+        self.context = user_cache_maintenance.UserContext("agent", "/home/agent", 1000)
+        self.enterContext(patch.dict(os.environ, {
+            "BASALTWATER_MAINTENANCE_UNIT": "user-cache-maintenance", "INVOCATION_ID": "a" * 32}))
+        self.save = self.enterContext(patch("lib.maintenance_results._save_report"))
+
+    def report(self, action):
+        with maintenance_results.maintenance_report("user-cache-maintenance", reclaims=True):
+            action()
+        saved = self.save.call_args.args[1]
+        return saved["reclaimed_bytes"], [(row["item"], row["reason"]) for row in saved["deferred"]]
+
+    def test_deferral_reasons_name_the_cache(self):
+        def check(activity, observed, label="uv"):
+            with patch.object(user_cache_maintenance, "_cache_activity", return_value=activity), \
+                    patch.object(user_cache_maintenance, "observed_cache_in_use", **observed):
+                user_cache_maintenance.defer_active_cache("/home/agent/.cache/uv", ("uv",), observed_cache="uv", label=label)
+
+        for activity, observed, expected in (
+            ("active", {"return_value": False}, [("uv", "active")]),
+            ("incomplete", {"return_value": None}, [("uv", "process_coverage")]),
+            ("incomplete", {"return_value": True}, [("uv", "active")]),
+            ("incomplete", {"side_effect": OSError}, [("uv", "observer_unavailable")]),
+            ("incomplete", {"return_value": False}, []),
+            ("idle", {"return_value": None}, []),
+        ):
+            with self.subTest(activity=activity, observed=observed):
+                self.assertEqual(self.report(lambda: check(activity, observed)), (0, expected))
+        self.assertEqual(self.report(lambda: check("active", {"return_value": None}, label=None)), (0, []))
+
+    def test_retention_results_report_what_they_left(self):
+        items = [{"reason": reason} for reason in ("active", "recent", "process_coverage", "installed", "removed")]
+        self.assertEqual(self.report(lambda: user_cache_maintenance._report_retention(
+            {"cache": "npx", "status": "applied", "items": items})), (0, [("npx", "active"), ("npx", "process_coverage")]))
+        self.assertEqual(self.report(lambda: user_cache_maintenance._report_retention(
+            {"cache": "yarn-archives", "status": "deferred", "issue": "project_scan_limit", "items": []})),
+            (0, [("yarn-archives", "project_scan_limit")]))
+
+    def test_tool_commands_and_native_helpers_report_freed_space(self):
+        usage = [user_cache_maintenance.CacheUsage(size, None) for size in (900, 200)]
+        with patch.object(user_cache_maintenance, "cache_usage", side_effect=usage), patch.object(
+            user_cache_maintenance, "run_tool_command", return_value=subprocess.CompletedProcess([], 0, "", ""),
+        ):
+            self.assertEqual(self.report(lambda: user_cache_maintenance.run_cleanup_command(
+                self.context, ["pip", "cache", "purge"], "pip cache eviction", dry_run=False, cache_path="/fixture")), (700, []))
+        go = {"path": None, "activity": None, "before": {"allocated_bytes": 900}, "after": {"allocated_bytes": 100}, "errors": []}
+        podman = {"status": "cleaned", "free_bytes_before": 1000, "free_bytes_after": 1600}
+        for status, podman_status, expected in (
+            ("cleaned", podman, (1400, [])),
+            ("deferred_active", {"status": "deferred_active"}, (0, [("Go build", "active"), ("podman-images", "active")])),
+            ("deferred_unknown", {"status": "deferred_unknown", "issue": "process_inventory_limit"},
+             (0, [("Go build", "process_coverage"), ("podman-images", "process_inventory_limit")])),
+        ):
+            def clean():
+                user_cache_maintenance.cleanup_go_cache(
+                    self.context, cache_name="Go build", go_env_name="GOCACHE", max_bytes=1, clean_args=[], dry_run=False)
+                user_cache_maintenance.cleanup_podman_images(self.context, dry_run=False)
+
+            with self.subTest(status=status), patch.object(
+                user_cache_maintenance, "clean_go_build_cache", return_value={**go, "status": status},
+            ), patch("lib.podman_cleanup.clean_podman_images", return_value=podman_status):
+                self.assertEqual(self.report(clean), expected)
+
+    def test_busy_update_lock_is_told_apart_from_hidden_processes(self):
+        for result, reason in ((CodexCleanupResult(errors=("busy",), deferred=True), "update_running"),
+                               (CodexCleanupResult(found=("old",), errors=("hidden",), deferred=True), "process_coverage")):
+            with self.subTest(reason=reason), patch.object(
+                user_cache_maintenance, "reconcile_codex_update_backups", return_value=result,
+            ):
+                self.assertEqual(self.report(lambda: user_cache_maintenance.cleanup_codex_update_backups(
+                    self.context, dry_run=False)), (0, [("codex-backups", reason)]))
+
+    def test_previews_and_partial_setup_runs_do_not_replace_the_saved_result(self):
+        for arguments, saves in (([], True), (["--podman-only"], True), (["--dry-run"], False), (["--agent-storage-only"], False)):
+            self.save.reset_mock()
+            with self.subTest(arguments=arguments), patch.object(user_cache_maintenance, "_run_maintenance", return_value=0):
+                self.assertEqual(user_cache_maintenance.main(arguments), 0)
+            self.assertEqual(self.save.called, saves)
 
 
 class TestUserCacheMain(unittest.TestCase):
