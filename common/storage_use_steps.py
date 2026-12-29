@@ -230,9 +230,17 @@ def _make_shared_directory(config: SetupConfig, mount: VMStorageMount) -> None:
     """Give the login account one directory for its own large files."""
     account = pwd.getpwnam(config.username)
     path = os.path.join(mount.path, account.pw_name)
-    if os.path.lexists(path):
-        return
-    os.mkdir(path, mode=0o700)
+    try:
+        os.mkdir(path, mode=0o700)
+    except FileExistsError:
+        info = os.lstat(path)
+        if info.st_uid == account.pw_uid or not stat.S_ISDIR(info.st_mode):
+            return
+        # An interrupted run can leave an empty directory to root.
+        if info.st_uid != os.geteuid() or os.listdir(path):
+            print(f"  ! {path} belongs to another account, so {account.pw_name} cannot keep large files there. "
+                  f"If its files are meant for {account.pw_name}, change their owner")
+            return
     os.chown(path, account.pw_uid, account.pw_gid, follow_symlinks=False)
     print(f"  {path} is available to {account.pw_name} for large files")
 

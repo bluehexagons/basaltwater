@@ -45,6 +45,7 @@ from lib.github_clone import github_clone_command
 from lib.maintenance_systemd import configure_maintenance_timer
 from lib.orchestrator_bootstrap import LAUNCHER_NAME
 from lib.remote_utils import get_user_home, install_package, install_with_verify, is_dry_run, missing_packages, run
+from lib.setup_directories import directory_fd
 from lib.task_utils import check_path_on_smb_mount
 from lib.types import StrList
 from lib.validation import (
@@ -1682,28 +1683,59 @@ def copy_agent_tooling_payload(config: SetupConfig) -> None:
             print("  Removed uploaded agent configuration payload")
 
 
-def _create_agent_workspace(config: SetupConfig, path: str) -> None:
-    """Create the repository directory, and any missing parents, for the login user."""
-    created = path
-    while not os.path.lexists(os.path.dirname(created)):
-        created = os.path.dirname(created)
-    _ensure_agent_directory(path)
-    _chown_path(config, created)
+def _give_agent_workspace(config: SetupConfig, path: str) -> None:
+    """Create the repository directory and give the login user the way to it.
+
+    Setup runs as root, and an earlier or interrupted run can leave directories
+    that only root can open. Outside the home, an existing parent changes owner
+    only when it is closed and holds nothing else. Files inside the repository
+    directory keep their owner, which containers can depend on.
+    """
+    account = pwd.getpwnam(config.username)
+    setup_uid = os.geteuid()
+    home = get_user_home(config.username) + os.path.sep
+    parts = path.strip(os.path.sep).split(os.path.sep)
+    for depth in range(1, len(parts) + 1):
+        current = os.path.sep + os.path.join(*parts[:depth])
+        with directory_fd(os.path.dirname(current)) as holder:
+            try:
+                os.mkdir(parts[depth - 1], mode=0o700, dir_fd=holder)
+                created = True
+            except FileExistsError:
+                created = False
+        with directory_fd(current) as descriptor:
+            info = os.fstat(descriptor)
+            if info.st_uid != setup_uid or account.pw_uid == setup_uid:
+                continue
+            if created or current == path or current.startswith(home) or (
+                not info.st_mode & 0o077 and set(os.listdir(descriptor)) <= set(parts[depth:depth + 1])
+            ):
+                os.fchown(descriptor, account.pw_uid, account.pw_gid)
+                if not created:
+                    print(f"  {current} now belongs to {account.pw_name}")
 
 
 def prepare_agent_workspace(config: SetupConfig) -> None:
     """Create the repository directory, which a backup can name from the start."""
-    path = config.agent_workspace or os.path.join(get_user_home(config.username), "repos")
+    home = get_user_home(config.username)
+    path = config.agent_workspace or os.path.join(home, "repos")
     # Setup attaches network shares after this step.
-    if os.path.lexists(path) or check_path_on_smb_mount(path, config):
+    if check_path_on_smb_mount(path, config):
         return
     if is_dry_run():
-        print(f"  [DRY-RUN] Would create {path}")
+        print(f"  [DRY-RUN] Would prepare {path} for {config.username}")
         return
-    from common.storage_steps import assert_declared_storage_mount
+    # A link that the user already made leads to a directory of their choice.
+    if not os.path.lexists(path) or os.path.isdir(path) and os.path.realpath(path) == path:
+        from common.storage_steps import assert_declared_storage_mount
 
-    assert_declared_storage_mount(config, path)
-    _create_agent_workspace(config, path)
+        assert_declared_storage_mount(config, path)
+        _give_agent_workspace(config, path)
+    quoted = shlex.quote(path)
+    if _run_as_login_user(config.username, home, f"test -d {quoted} -a -w {quoted} -a -x {quoted}",
+                          check=False).returncode:
+        print(f"  ! {config.username} cannot create repositories in {path}. "
+              "Check the owner and permissions of that directory and the ones above it")
 
 
 def clone_agent_repositories(config: SetupConfig) -> None:
@@ -1720,7 +1752,7 @@ def clone_agent_repositories(config: SetupConfig) -> None:
 
     assert_declared_storage_mount(config, repos_dir)
     _reject_symlinked_agent_destination(repos_dir)
-    _create_agent_workspace(config, repos_dir)
+    _give_agent_workspace(config, repos_dir)
     github_warnings = set()
     for git_url in config.agent_repos:
         repo_name = git_url.rstrip("/").rsplit("/", 1)[-1].removesuffix(".git")

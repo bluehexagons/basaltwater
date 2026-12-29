@@ -218,6 +218,25 @@ class TestPlacement(unittest.TestCase):
         self.assertEqual(self.place([["storage", "caches"]]), "")
         self.assertEqual(self.commands, [])
 
+    def test_the_directory_for_large_files_belongs_to_the_login_user(self):
+        shared = self.disks["storage"] / "agent"
+        shared.mkdir()
+        self.account.pw_uid += 1
+        chown = steps.os.chown
+        # An interrupted run can leave the new directory to root.
+        self.assertIn(f"{shared} is available to agent", self.place([["storage", "caches"]]))
+        chown.assert_any_call(str(shared), self.account.pw_uid, self.account.pw_gid, follow_symlinks=False)
+        chown.reset_mock()
+        (shared / "archive").write_text("kept by an administrator")
+        self.assertIn(f"! {shared} belongs to another account", self.place([["storage", "caches"]]))
+        self.assertNotIn(str(shared), [call.args[0] for call in chown.call_args_list])
+
+        elsewhere = self.disks["second"]
+        (shared / "archive").unlink()
+        shared.rmdir()
+        shared.symlink_to(elsewhere)
+        self.assertNotIn(str(shared), self.place([["storage", "caches"]]))
+
     def test_existing_files_move_with_their_modes_and_links(self):
         module = self.write("go/pkg/mod/example/go.mod")
         os.link(module, module.with_name("linked"))

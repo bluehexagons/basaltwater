@@ -55,7 +55,8 @@ retention records identify the exact files.
 
 Setup also creates a private directory for the login user, such as
 `/srv/bulk/agent`. Use it for datasets, media and disk images.
-`basaltw agent context` shows it to agents.
+`basaltw agent context` shows it to agents. The top directory of the disk belongs
+to root, which protects the backups on it.
 
 For an existing VM, add the option to the saved setup:
 

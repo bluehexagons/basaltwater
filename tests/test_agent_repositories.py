@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import ExitStack, redirect_stderr, redirect_stdout
 import io
+import os
 from pathlib import Path
 import shlex
 import subprocess
@@ -33,7 +34,7 @@ class AgentRepositoryTests(unittest.TestCase):
                 agent_repos=[GITHUB_REPOSITORY, "https://github.com/example/second.git"],
             )
             stack.enter_context(patch.object(agent_steps, "get_user_home", return_value=directory))
-            stack.enter_context(patch.object(agent_steps, "_chown_path"))
+            stack.enter_context(patch.object(agent_steps, "_give_agent_workspace"))
             stack.enter_context(patch("common.storage_steps.assert_declared_storage_mount"))
             run = stack.enter_context(patch.object(
                 agent_steps, "_run_as_login_user",
@@ -50,50 +51,105 @@ class AgentRepositoryTests(unittest.TestCase):
                 self.assertEqual(shlex.split(command)[-1], str(Path(home) / "repos" / Path(url).stem))
                 self.assertTrue(call.kwargs["command_stdout_only"])
 
-    def test_agent_profiles_create_the_repository_directory_without_a_repository(self):
-        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+    def prepare_workspace(self, config, *, writable=True, clone=False):
+        """Run one setup step as a stand-in for root, and return the new owners and the output."""
+        given = []
+        login = SimpleNamespace(pw_name="human", pw_uid=os.getuid() + 1, pw_gid=os.getgid() + 1)
+        step = agent_steps.clone_agent_repositories if clone else agent_steps.prepare_agent_workspace
+        with (
+            patch.object(agent_steps.pwd, "getpwnam", return_value=login),
+            patch.object(agent_steps.os, "fchown", side_effect=lambda descriptor, uid, gid: given.append(
+                (os.readlink(f"/proc/self/fd/{descriptor}"), uid, gid))),
+            patch.object(agent_steps, "_run_as_login_user", return_value=SimpleNamespace(
+                returncode=0 if writable else 1, stdout="", stderr="")),
+            redirect_stdout(io.StringIO()) as output,
+        ):
+            step(config)
+        self.assertLessEqual({owner[1:] for owner in given}, {(login.pw_uid, login.pw_gid)})
+        return [path for path, *_owner in given], output.getvalue()
+
+    def workspace_fixture(self):
+        root = Path(os.path.realpath(self.enterContext(tempfile.TemporaryDirectory())))
+        root.chmod(0o755)
+        home = root / "home/human"
+        home.mkdir(parents=True)
         self.enterContext(patch.object(agent_steps, "get_user_home", return_value=str(home)))
-        chown = self.enterContext(patch.object(agent_steps, "_chown_path"))
         checked = self.enterContext(patch("common.storage_steps.assert_declared_storage_mount"))
         config = SetupConfig(host="localhost", username="human", system_type="agent_vm", machine_type="vm")
+        return root, home, config, checked
+
+    def test_agent_profiles_create_the_repository_directory_without_a_repository(self):
+        _root, home, config, checked = self.workspace_fixture()
         steps = [step for _, step in get_steps_for_system_type(config)]
         self.assertIn(agent_steps.prepare_agent_workspace, steps)
         self.assertNotIn(agent_steps.clone_agent_repositories, steps)
 
-        with patch.object(agent_steps, "is_dry_run", return_value=True), redirect_stdout(io.StringIO()):
-            agent_steps.prepare_agent_workspace(config)
+        with patch.object(agent_steps, "is_dry_run", return_value=True):
+            self.prepare_workspace(config)
         self.assertFalse((home / "repos").exists())
-        agent_steps.prepare_agent_workspace(config)
+        self.assertEqual(self.prepare_workspace(config), ([str(home / "repos")], ""))
         self.assertEqual((home / "repos").stat().st_mode & 0o777, 0o700)
         checked.assert_called_once_with(config, str(home / "repos"))
-        chown.assert_called_once_with(config, str(home / "repos"))
-
-        # The login user also needs the parents that setup creates as root.
-        for clone in (False, True):
-            with self.subTest(clone=clone):
-                chown.reset_mock()
-                config.agent_workspace = str(home / f"work-{clone}" / "client" / "repos")
-                config.agent_repos = [GITHUB_REPOSITORY] if clone else None
-                with patch.object(agent_steps, "_run_as_login_user", return_value=SimpleNamespace(
-                        returncode=0, stdout="", stderr="")), redirect_stdout(io.StringIO()):
-                    (agent_steps.clone_agent_repositories if clone else agent_steps.prepare_agent_workspace)(config)
-                self.assertTrue(Path(config.agent_workspace).is_dir())
-                chown.assert_called_once_with(config, str(home / f"work-{clone}"))
 
         # A network share is not attached yet, so nothing may land below its mount point.
         config.smb_mounts = [[str(home / "share"), "192.168.20.60", "example:example", "data", "/"]]
-        config.agent_workspace, config.agent_repos = str(home / "share" / "repos"), None
-        agent_steps.prepare_agent_workspace(config)
+        config.agent_workspace = str(home / "share" / "repos")
+        self.assertEqual(self.prepare_workspace(config), ([], ""))
         self.assertFalse((home / "share").exists())
-        config.agent_workspace = None
-        chown.reset_mock()
 
-        # A directory or link that the user already chose stays as it is.
-        (home / "repos").rmdir()
-        (home / "repos").symlink_to(home / "elsewhere")
-        agent_steps.prepare_agent_workspace(config)
-        self.assertTrue((home / "repos").is_symlink())
-        chown.assert_not_called()
+    def test_login_user_owns_the_way_to_its_repositories(self):
+        root, home, config, _checked = self.workspace_fixture()
+        for clone in (False, True):
+            with self.subTest(clone=clone):
+                work = home / f"work-{clone}"
+                config.agent_workspace = str(work / "client/repos")
+                config.agent_repos = [GITHUB_REPOSITORY] if clone else None
+                expected = [str(work), str(work / "client"), config.agent_workspace]
+                self.assertEqual(self.prepare_workspace(config, clone=clone)[0], expected)
+                # Directories that an earlier setup left to root are repaired.
+                # Files keep their owner.
+                (work / "client/repos/checkout").mkdir()
+                given, output = self.prepare_workspace(config, clone=clone)
+                self.assertEqual(given, expected)
+                self.assertIn(f"{work / 'client'} now belongs to human\n", output)
+
+        disk, config.agent_repos = root / "disk", None
+        closed, shared, repositories = disk / "closed", disk / "closed/shared", disk / "closed/shared/repos"
+        repositories.mkdir(parents=True)
+        config.agent_workspace = str(repositories)
+        (shared / "other").mkdir()
+        for mode, extra, expected in (
+            (0o700, None, [closed, repositories]),
+            (0o700, "other", [repositories]),
+            (0o755, None, [repositories]),
+        ):
+            with self.subTest(mode=mode, extra=extra):
+                closed.chmod(mode)
+                if extra:
+                    (closed / extra).mkdir()
+                self.assertEqual(self.prepare_workspace(config)[0], [str(path) for path in expected])
+                if extra:
+                    (closed / extra).rmdir()
+
+    def test_directories_of_other_accounts_stay_and_are_reported(self):
+        _root, home, config, _checked = self.workspace_fixture()
+        repositories = home / "repos"
+        repositories.mkdir()
+        with patch.object(agent_steps.os, "geteuid", return_value=os.getuid() + 7):
+            self.assertEqual(self.prepare_workspace(config), ([], ""))
+            given, output = self.prepare_workspace(config, writable=False)
+        self.assertEqual(given, [])
+        self.assertIn(f"! human cannot create repositories in {repositories}", output)
+
+        # A link or file that the user already chose stays as it is.
+        repositories.rmdir()
+        repositories.symlink_to(home / "elsewhere")
+        self.assertEqual(self.prepare_workspace(config), ([], ""))
+        self.assertTrue(repositories.is_symlink())
+        repositories.unlink()
+        repositories.write_text("notes")
+        self.assertEqual(self.prepare_workspace(config, writable=False)[0], [])
+        self.assertEqual(repositories.read_text(), "notes")
 
     def test_login_user_clone_uses_proactive_header_and_cleans_up(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -190,7 +246,7 @@ class AgentRepositoryTests(unittest.TestCase):
                 operation = cachyos_steps.prepare_cachyos_workspace
             else:
                 stack.enter_context(patch.object(agent_steps, "get_user_home", return_value=str(home)))
-                stack.enter_context(patch.object(agent_steps, "_chown_path"))
+                stack.enter_context(patch.object(agent_steps, "_give_agent_workspace"))
                 stack.enter_context(patch.object(agent_steps, "is_dry_run", return_value=False))
                 stack.enter_context(patch("common.storage_steps.assert_declared_storage_mount"))
                 stack.enter_context(patch.object(agent_steps, "_run_as_login_user",

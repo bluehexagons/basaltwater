@@ -177,7 +177,7 @@ sudo basaltw setup workstation_dev localhost "$USER" \
 | `--interactive` | Prompt for tools, HTTPS repositories, Git policy, and credential sources |
 | `--repo GIT_URL` | Clone an HTTPS repository below the selected agent workspace; repeatable |
 | `--git-lfs` / `--no-git-lfs` | Install Git LFS, initialize it for the target user, and do so before every requested repository clone; the opt-out clears a saved choice |
-| `--agent-workspace PATH` | Set the repository clone root; defaults to the target user's `~/repos` and may use a verified named-disk mount |
+| `--agent-workspace PATH` | Set the repository clone root; defaults to the target user's `~/repos` and may use a verified named-disk mount. Setup makes the login user its owner, along with any directories it creates above it |
 | `--backup SOURCE DESTINATION INTERVAL [keep=N] [git=include]` | Copy a directory on a schedule; `keep=N` adds dated restore points in place of one mirror; `.git` is skipped unless included; repeatable. See [Backups](../storage/backups.md) |
 
 On VM targets with agent features selected, guest UFW manages TCP ports 80,
