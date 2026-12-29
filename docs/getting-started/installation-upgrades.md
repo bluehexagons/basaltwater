@@ -85,6 +85,9 @@ protected installation. The installer keeps staged or failed source alongside it
 and prints recovery paths if restoration fails. SIGKILL or power loss cannot
 run shell traps: inspect the adjacent `.backup.*`, `.new.*`, and `.failed.*`
 directories and restore a verified, root-owned backup to the install path before retrying.
+Each successful reinstall also keeps the replaced installation as `.backup.*`,
+including its private state. Nothing prunes these; remove old ones after
+checking that the current installation works. `basaltw upgrade` adds none.
 Source rollback does not undo package or launcher changes already made by
 bootstrap. Run only one installer for a given destination at a time.
 
