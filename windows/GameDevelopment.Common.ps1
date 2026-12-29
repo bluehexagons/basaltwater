@@ -87,8 +87,22 @@ function Ensure-NativeGamePackage([string]$packageId, [string[]]$names, [switch]
         Write-Host "Ensure $label via WinGet: $packageId"
         return
     }
-    Ensure-WingetPackage $packageId "$label installation"
-    Update-NativePath
+    if ($packageId -eq 'KhronosGroup.VulkanSDK') {
+        # The SDK registers per user but WinGet's package is machine-wide, so the
+        # bulk upgrade always skips it. SDK releases install side by side.
+        $previous = Get-NativeMachineShaderSdk
+        Ensure-WingetPackage $packageId "$label installation" -SideBySide
+        Update-NativePath
+        $sdk = Get-NativeMachineShaderSdk
+        if ($sdk -and $sdk -ne $previous) {
+            # Check the release just installed, not the one this process started with.
+            $env:VULKAN_SDK = $sdk
+            $env:PATH = Merge-NativePath @((Join-Path $sdk 'Bin'), $env:PATH)
+        }
+    } else {
+        Ensure-WingetPackage $packageId "$label installation"
+        Update-NativePath
+    }
     foreach ($name in $names) {
         $command = Get-NativeGameCommand $name @(Get-NativeGameDirectories $name)
         # SDK releases can change the executable name during the update.
@@ -108,9 +122,11 @@ function Ensure-NativeGamePackage([string]$packageId, [string[]]$names, [switch]
     }
 }
 
+function Get-NativeMachineShaderSdk { return [Environment]::GetEnvironmentVariable('VULKAN_SDK', 'Machine') }
+
 function Get-NativeShaderDirectories {
     foreach ($sdk in @($env:VULKAN_SDK, [Environment]::GetEnvironmentVariable('VULKAN_SDK', 'User'),
-                       [Environment]::GetEnvironmentVariable('VULKAN_SDK', 'Machine')) | Select-Object -Unique) {
+                       (Get-NativeMachineShaderSdk)) | Select-Object -Unique) {
         if ($sdk) { Join-Path $sdk 'Bin' }
     }
 }

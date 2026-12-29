@@ -27,6 +27,11 @@ formatter baseline before accepting
 format changes from a different LLVM major. Installing a validator does not
 establish GPU or driver readiness.
 
+WinGet cannot upgrade the Vulkan SDK in place, so refresh installs a newer
+release beside the old one. The SDK installer points `VULKAN_SDK` and `PATH` at
+the new release. Each release uses 1 to 2 GB. Uninstall old ones in Windows
+Settings when no project needs them.
+
 `-NodeVersions` independently prepares [fnm](https://github.com/Schniz/fnm).
 Setup installs no project runtime through fnm and changes no shell profile
 or Node default. The ordinary `-Node` selection supplies LTS, which may be

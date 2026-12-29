@@ -176,11 +176,33 @@ function Test-WingetUpdateSkipped([string]$PackageId) {
     return $script:WingetRemaining -match ('(?<!\S)' + [regex]::Escape($PackageId) + '(?!\S)')
 }
 
-function Ensure-WingetPackage([string]$packageId, [string]$label, [string]$Override = '', [switch]$AllowUpgrade) {
+function Install-WingetSkippedRelease([string]$PackageId, [string]$Label) {
+    # --force runs the installer directly, past WinGet's check of the old copy.
+    Write-Host "Installing the $PackageId release that the bulk upgrade skipped. This may show a Windows UAC prompt."
+    & winget.exe install --id $PackageId --exact --source winget --silent --disable-interactivity `
+        --accept-source-agreements --accept-package-agreements --force
+    $exitCode = $LASTEXITCODE
+    $script:WingetRemaining = $null
+    if ($exitCode -eq 0) {
+        Write-Host '  The previous release stays installed. Remove it in Windows Settings when no project needs it.'
+        return
+    }
+    try { Assert-WingetOperationSucceeded $exitCode $Label $PackageId }
+    catch {
+        if ($_.Exception.Data['Basaltwater.WindowsRestartRequired']) { throw }
+        # The installed release still works, so a failed update does not stop setup.
+        Write-Host "  [WARNING] $($_.Exception.Message) Setup continues with the installed release."
+    }
+}
+
+function Ensure-WingetPackage([string]$packageId, [string]$label, [string]$Override = '', [switch]$AllowUpgrade, [switch]$SideBySide) {
     $PSNativeCommandUseErrorActionPreference = $false
     if (-not $AllowUpgrade -and (Test-WingetPackageInstalled $packageId)) {
         Write-Host "Using installed WinGet package: $packageId"
-        if (Test-WingetUpdateSkipped $packageId) {
+        if (-not (Test-WingetUpdateSkipped $packageId)) { return }
+        # Only for packages whose releases coexist. Others could end up installed twice.
+        if ($SideBySide) { Install-WingetSkippedRelease $packageId $label }
+        else {
             Write-Host "  [WARNING] WinGet lists a newer $packageId but did not install it. To retry or see why, run: winget upgrade --id $packageId --exact"
         }
         return

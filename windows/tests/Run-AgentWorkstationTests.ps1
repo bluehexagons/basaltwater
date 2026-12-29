@@ -312,7 +312,7 @@ try {
         # Name selected packages the bulk upgrade left behind, using one listing per run.
         function global:winget.exe {
             $script:WingetCalls += ,$args
-            $global:LASTEXITCODE = 0
+            $global:LASTEXITCODE = if ($args[0] -eq 'install') { $script:InstallExit } else { 0 }
             if ($args[0] -eq 'upgrade' -and $args -notcontains '--all') {
                 'Name       Id                      Version Available'
                 '-----------------------------------------------------'
@@ -332,6 +332,25 @@ try {
         Update-WingetPackages
         $null = Ensure-WingetPackage Git.Git 'Git install' 6>&1
         Assert-True ($script:WingetCalls.Count -eq 7) 'A later bulk upgrade reused the old listing'
+        # Side-by-side packages install the skipped release directly.
+        $script:InstallExit = 0; $script:WingetCalls = @()
+        $output = (Ensure-WingetPackage KhronosGroup.VulkanSDK 'SDK install' -SideBySide 6>&1) -join ' '
+        Assert-True (($script:WingetCalls[-1] -join ' ') -eq ('install --id KhronosGroup.VulkanSDK --exact --source winget --silent ' +
+            '--disable-interactivity --accept-source-agreements --accept-package-agreements --force') -and
+            $output -match 'previous release stays installed' -and $output -notmatch 'WARNING') "Skipped side-by-side release was not installed: $output"
+        $script:WingetCalls = @()
+        $null = Ensure-WingetPackage Git.Git 'Git install' -SideBySide 6>&1
+        Assert-True ((($script:WingetCalls | ForEach-Object { $_[0] }) -join ',') -eq 'list,upgrade') 'A current side-by-side package was reinstalled, or the listing was not refreshed after an install'
+        foreach ($case in @(@(1602, 'was cancelled.*UAC'), @(17, 'exit code 17'))) {
+            $script:InstallExit = $case[0]
+            $output = (Ensure-WingetPackage KhronosGroup.VulkanSDK 'SDK install' -SideBySide 6>&1) -join ' '
+            Assert-True ($output -match "WARNING.*$($case[1]).*continues with the installed release") "Failed side-by-side update was not reported: $output"
+        }
+        $script:InstallExit = 3010
+        Assert-Throws { Ensure-WingetPackage KhronosGroup.VulkanSDK 'SDK install' -SideBySide } 'restart'
+        $script:WingetUpgradeRan = $false; $script:WingetCalls = @()
+        $null = Ensure-WingetPackage KhronosGroup.VulkanSDK 'SDK install' -SideBySide 6>&1
+        Assert-True ($script:WingetCalls.Count -eq 1) 'Setup updated the SDK although package upgrades were skipped'
     } finally { Remove-Item Function:\winget.exe; $script:WingetUpgradeRan = $false; $script:WingetRemaining = $null }
 
     # Source staging and resume use the saved native selection, never WSL.

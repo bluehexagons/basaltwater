@@ -157,9 +157,13 @@ $env:VCPKG_ROOT = 'C:\VS\bundled-vcpkg'
         $script:Packages = @(); $script:Checks = @(); $script:Updates = 0; $script:Cpp = 0
         $script:Missing = ''; $script:Broken = ''; $script:Shader = 'glslangValidator'
         function Ensure-NativeCppTools { param([switch]$Plan, $StorageRoot) $script:Cpp++ }
-        function Ensure-WingetPackage($Id) {
+        $script:MachineSdk = 'C:\fixture sdk\1'; $script:SideBySide = @()
+        function Get-NativeMachineShaderSdk { return $script:MachineSdk }
+        function Merge-NativePath([string[]]$Paths) { return $Paths -join ';' }
+        function Ensure-WingetPackage($Id, $Label, [switch]$SideBySide) {
             $script:Packages += $Id
-            if ($Id -eq 'KhronosGroup.VulkanSDK') { $script:Shader = $script:NewShader }
+            if ($SideBySide) { $script:SideBySide += $Id }
+            if ($Id -eq 'KhronosGroup.VulkanSDK') { $script:Shader = $script:NewShader; $script:MachineSdk = $script:NewSdk }
         }
         function Update-NativePath { $script:Updates++ }
         function Add-NativeUserPath { throw 'Unexpected PATH change' }
@@ -184,6 +188,17 @@ $env:VCPKG_ROOT = 'C:\VS\bundled-vcpkg'
             $script:Updates -eq 4) 'Game packages were not reconciled once each'
         Assert-True (($script:Checks -join ',') -eq ('cmake --version,ctest --version,ninja --version,clang --version,' +
             'clang-format --version,clang-tidy --version,llvm-symbolizer --version,7z i')) 'Incorrect command probes'
+        $originalPath = $env:PATH; $originalSdk = $env:VULKAN_SDK
+        try {
+            # An unchanged SDK keeps a caller's own selection. A new one replaces it for this run.
+            $env:VULKAN_SDK = 'C:\caller sdk'; $script:NewShader = 'glslang'; $script:NewSdk = $script:MachineSdk
+            Install-NativeGameTools -ShaderTools
+            Assert-True ($env:VULKAN_SDK -eq 'C:\caller sdk' -and $env:PATH -ceq $originalPath) 'An unchanged SDK replaced the caller environment'
+            $script:NewSdk = 'C:\fixture sdk\2'
+            Install-NativeGameTools -ShaderTools
+            Assert-True ($env:VULKAN_SDK -eq 'C:\fixture sdk\2' -and $env:PATH -ceq "C:\fixture sdk\2\Bin;$originalPath") 'Setup kept checking the previous SDK'
+        } finally { $env:PATH = $originalPath; $env:VULKAN_SDK = $originalSdk }
+        Assert-True (($script:SideBySide -join ',') -eq 'KhronosGroup.VulkanSDK,KhronosGroup.VulkanSDK') 'Only the SDK may install beside its previous release'
         foreach ($script:NewShader in @('glslang', 'glslangValidator')) {
             Install-NativeGameTools -ShaderTools
             Assert-True ($script:Cpp -eq 2 -and $script:Packages[-1] -eq 'KhronosGroup.VulkanSDK' -and

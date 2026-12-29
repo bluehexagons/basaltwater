@@ -122,7 +122,9 @@ WinGet can also leave out an update without giving a reason, for example when
 a per-user app is now packaged for all users. Setup warns when that happens to
 a tool it selected. Run the printed `winget upgrade --id ID --exact` command to
 retry that update or see WinGet's explanation. If WinGet cannot switch the
-installed copy, uninstall it and refresh to install the current package.
+installed copy, uninstall it and refresh to install the current package. The
+[Vulkan SDK](windows-game-development.md) needs no action, because refresh
+installs its new releases side by side.
 
 After the bulk pass, setup installs missing WinGet packages by exact identity
 and checks the required tools. An installed package whose upgrade failed stays
