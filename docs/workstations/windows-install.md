@@ -125,6 +125,19 @@ bearer token out of shell history and process arguments.
 recorded setup delivery results. Results list destinations in their saved
 order and include HTTP status codes when available. Earlier installations
 show no recorded result until setup runs again.
+
+A `failed` result had no HTTP response. Its `Reason` tells you what to check:
+
+| Reason | Check |
+| --- | --- |
+| `saved-link` | This account cannot read the saved link. Pass every destination again. |
+| `name-resolution` | The receiver's host name did not resolve. |
+| `connection` | The receiver refused or closed the connection. |
+| `certificate` | The TLS handshake or certificate check failed. |
+| `panel-ca` | The panel CA on port 8442 was unavailable or did not match the link. |
+| `timeout` | The receiver did not respond within 10 seconds. |
+| `other` | None of the above applied. |
+
 Use `basaltw refresh --notification-level off` to pause delivery, and set
 `normal` to resume. `warning` includes failed and restart-required setup.
 `error` reports failures only. `verbose` and `normal` report all setup outcomes.

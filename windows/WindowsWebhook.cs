@@ -3,17 +3,42 @@ using System;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Net.Security;
+using System.Net.Sockets;
+using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Threading;
 
 namespace Basaltwater {
+    public sealed class PanelCaException : Exception {
+        public PanelCaException(Exception inner) : base("Panel CA unavailable.", inner) { }
+    }
+
     public static class WindowsWebhook {
+        // Report a category only. Exception text can name the private receiver.
+        public static string FailureReason(Exception failure) {
+            for (var current = failure; current != null; current = current.InnerException) {
+                if (current is PanelCaException) return "panel-ca";
+                if (current is OperationCanceledException) return "timeout";
+                if (current is AuthenticationException) return "certificate";
+                var socket = current as SocketException;
+                if (socket == null) continue;
+                switch (socket.SocketErrorCode) {
+                    case SocketError.HostNotFound:
+                    case SocketError.NoData:
+                    case SocketError.TryAgain: return "name-resolution";
+                    case SocketError.TimedOut: return "timeout";
+                    default: return "connection";
+                }
+            }
+            return "other";
+        }
+
         public static int Send(string url, string token, string caHash, string eventId, string json) {
             var receiver = new Uri(url);
             using (var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10)))
-            using (var root = caHash.Length == 0 ? null : ReadPanelCa(receiver, caHash, deadline.Token))
+            using (var root = caHash.Length == 0 ? null : FindPanelCa(receiver, caHash, deadline.Token))
             using (var handler = new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
             using (var client = new HttpClient(handler))
             using (var request = new HttpRequestMessage(HttpMethod.Post, receiver)) {
@@ -28,6 +53,11 @@ namespace Basaltwater {
                     return (int)response.StatusCode;
                 }
             }
+        }
+
+        private static X509Certificate2 FindPanelCa(Uri receiver, string hash, CancellationToken cancellation) {
+            try { return ReadPanelCa(receiver, hash, cancellation); }
+            catch (Exception failure) { throw new PanelCaException(failure); }
         }
 
         private static X509Certificate2 ReadPanelCa(Uri receiver, string hash, CancellationToken cancellation) {

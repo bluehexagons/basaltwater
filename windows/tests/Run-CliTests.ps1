@@ -390,6 +390,18 @@ exit ([int]$env:BASALTWATER_TEST_EXIT)
     Assert-True ($LASTEXITCODE -eq 0 -and $info -match 'Destination 1: rejected \(HTTP 503\)' -and
         $info -match 'Destination 2: delivered \(HTTP 204\)' -and
         $info -notmatch 'private\.example|must-not-print') 'Text info did not publish a redacted delivery status'
+    foreach ($case in @(@('certificate', 'certificate'), @('must-not-print', $null), @($null, $null))) {
+        $state.WebhookDelivery.Results[0] = @{ State = 'failed'; HttpStatus = $null; Reason = $case[0] }
+        if (-not $case[0]) { $state.WebhookDelivery.Results[0].Remove('Reason') }
+        [IO.File]::WriteAllText($statePath, ($state | ConvertTo-Json -Depth 6))
+        $info = & $launcher info --json | Out-String
+        $result = ($info | ConvertFrom-Json).WebhookDelivery.Results[0]
+        Assert-True ($LASTEXITCODE -eq 0 -and $result.State -eq 'failed' -and $result.Reason -eq $case[1] -and
+            $info -notmatch 'must-not-print') 'Info lost a known delivery cause or published an unknown one'
+    }
+    $state.WebhookDelivery.Results[0].Reason = 'timeout'
+    [IO.File]::WriteAllText($statePath, ($state | ConvertTo-Json -Depth 6))
+    Assert-True ((& $launcher info | Out-String) -match 'Destination 1: failed \(reason: timeout\)') 'Text info hid the delivery cause'
     $state.WebhookDelivery.Results[0].State = 'must-not-print'
     [IO.File]::WriteAllText($statePath, ($state | ConvertTo-Json -Depth 6))
     $info = & $launcher info --json | Out-String

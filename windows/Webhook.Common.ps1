@@ -86,8 +86,10 @@ function Send-NativeSetupWebhook($State, [ValidateSet('complete','failed','resta
     $receipt.Results = @(foreach ($link in $links) {
         $index++
         $label = if ($links.Count -eq 1) { 'Setup webhook' } else { "Setup webhook $index of $($links.Count)" }
+        $reason = 'saved-link'
         try {
             $target = Read-NativeWebhookTarget $link
+            $reason = 'other'
             $response = [Basaltwater.WindowsWebhook]::Send($target.Url, $target.Token, $target.CaHash, $id, $payload)
             if ($response -ge 200 -and $response -lt 300) {
                 Write-Host "  $label delivered."
@@ -97,8 +99,9 @@ function Send-NativeSetupWebhook($State, [ValidateSet('complete','failed','resta
                 [pscustomobject]@{ State = 'rejected'; HttpStatus = $response }
             }
         } catch {
-            Write-Host "  [WARNING] $label could not be delivered. Check the saved link, network and certificate."
-            [pscustomobject]@{ State = 'failed'; HttpStatus = $null }
+            if ($reason -ne 'saved-link') { $reason = [Basaltwater.WindowsWebhook]::FailureReason($_.Exception) }
+            Write-Host "  [WARNING] $label could not be delivered (reason: $reason). Check the saved link, network and certificate."
+            [pscustomobject]@{ State = 'failed'; HttpStatus = $null; Reason = $reason }
         }
     })
     $receipt.State = 'attempted'

@@ -89,6 +89,7 @@ function Test-WebhookFixture([bool]$NameMatches, [int[]]$ResponseCodes) {
         if (-not $NameMatches) {
             Assert-True (-not $delivery -and $report -match 'could not be delivered') 'A self-signed certificate with the wrong hostname was accepted'
             Assert-True ($receipt.Results[0].State -eq 'failed' -and $null -eq $receipt.Results[0].HttpStatus) 'TLS failure was not retained as a failed attempt'
+            Assert-True ($receipt.Results[0].Reason -ceq 'certificate' -and $report -match 'reason: certificate') 'TLS failure lost its cause'
         } else {
             $expected = if ($ResponseCodes[-1] -eq 204) { 'Setup webhook.*delivered' } else { "HTTP $($ResponseCodes[-1])" }
             Assert-True ($report -match $expected -and $delivery) "Webhook result did not report the HTTP outcome: $report"
@@ -113,6 +114,23 @@ foreach ($level in @('off','warning','error')) {
     $state = [pscustomobject]@{ ProtectedWebhook = 'invalid'; NotificationLevel = $level }
     Assert-True (-not (Send-NativeSetupWebhook $state complete 6>&1)) "Notification level $level leaked a success event"
     Assert-True ($state.WebhookDelivery.State -eq 'skipped' -and $state.WebhookDelivery.Results.Count -eq 0) 'Suppressed delivery was recorded as attempted'
+}
+# A refused connection and an unreadable saved link are different repairs.
+$closed = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+$closed.Start(); $port = $closed.LocalEndpoint.Port; $closed.Stop()
+$state = [pscustomobject]@{ ProtectedWebhook = (Protect-NativeWebhook "https://127.0.0.1:$port/private-path") + ',ab'; Revision = 'a' * 40 }
+$report = Send-NativeSetupWebhook $state failed 6>&1 | Out-String
+Assert-True (($state.WebhookDelivery.Results.Reason -join ',') -ceq 'connection,saved-link' -and
+    ($state.WebhookDelivery.Results.State -join ',') -ceq 'failed,failed') "Delivery causes were wrong: $($state.WebhookDelivery.Results.Reason)"
+Assert-True ($report -match 'reason: connection' -and $report -match 'reason: saved-link' -and
+    "$report $($state.WebhookDelivery | ConvertTo-Json -Depth 5)" -notmatch 'private-path|127\.0\.0\.1') 'Delivery cause exposed the receiver'
+foreach ($case in @(
+    @([Net.Sockets.SocketException]::new(11001), 'name-resolution'), @([Net.Sockets.SocketException]::new(10060), 'timeout'),
+    @([Threading.Tasks.TaskCanceledException]::new(), 'timeout'), @([IO.IOException]::new('private receiver'), 'other'),
+    @([Basaltwater.PanelCaException]::new([Net.Sockets.SocketException]::new(10061)), 'panel-ca')
+)) {
+    $wrapped = [Net.Http.HttpRequestException]::new('private receiver', $case[0])
+    Assert-True ([Basaltwater.WindowsWebhook]::FailureReason($wrapped) -ceq $case[1]) "Failure was not reported as $($case[1])"
 }
 $pin = 'a' * 64
 $panel = ConvertTo-NativeWebhookTarget ("https://panel.example.invalid/api/v1/notifications#" + ('b' * 32) + ".ca-sha256=$pin")

@@ -181,7 +181,10 @@ function Get-NativeWebhookDeliveryInfo($Saved, [int]$DestinationCount) {
                 if ($null -ne $http) { return $null }
             } elseif (($http -isnot [int] -and $http -isnot [long]) -or $http -lt 100 -or $http -gt 599 -or
                 (($http -ge 200 -and $http -lt 300) -ne ($result.State -eq 'delivered'))) { return $null }
-            [ordered]@{ Destination = $index + 1; State = $result.State; HttpStatus = $http }
+            # Receipts from older setup revisions have no failure reason.
+            $reason = if ($result.State -eq 'failed' -and $result.PSObject.Properties['Reason'] -and $result.Reason -is [string] -and
+                $result.Reason -cin @('saved-link','name-resolution','connection','certificate','panel-ca','timeout','other')) { $result.Reason } else { $null }
+            [ordered]@{ Destination = $index + 1; State = $result.State; HttpStatus = $http; Reason = $reason }
         })
         return [ordered]@{ State = $delivery.State; SetupOutcome = $delivery.SetupOutcome
             CompletedUtc = $completed.ToUniversalTime().ToString('o'); Results = $results }
@@ -470,6 +473,7 @@ Tokens do not prove semantic or scene validity. Input without a token keeps its 
                 Write-Host "  Setup webhook delivery: $($delivery.State) at $($delivery.CompletedUtc)"
                 foreach ($result in $delivery.Results) {
                     $http = if ($result.HttpStatus) { " (HTTP $($result.HttpStatus))" }
+                        elseif ($result.Reason) { " (reason: $($result.Reason))" }
                     Write-Host "    Destination $($result.Destination): $($result.State)$http"
                 }
             }
