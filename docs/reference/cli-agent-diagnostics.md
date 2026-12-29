@@ -25,6 +25,8 @@ basaltw agent storage inspect --json
 basaltw agent storage list-artifacts --json
 basaltw agent storage downloads --json
 basaltw agent storage clean-podman --json
+basaltw agent backups list ~/repos/project --json
+basaltw agent backups restore ~/repos/project
 basaltw agent containers inspect --engine podman --json
 basaltw agent graphics doctor --context xvfb --json
 basaltw agent browser resolve-preview --port 8080 --json

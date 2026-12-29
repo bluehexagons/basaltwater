@@ -14,6 +14,7 @@ from lib.agent.resources import inspect_compute_summary
 from lib.agent.storage_inventory import large_file_directories
 from lib.agent.skill_catalog import inspect_skill_catalogs, installed_skill_names
 from lib.agent.environment import DESKTOP_APPLICATIONS, MUSESCORE_EXECUTABLES, TERMINAL_EDITING_TOOLS
+from lib.backup_views import BACKUP_SOCKET
 from lib.cachyos import is_cachyos
 from lib.tool_results import exception_issue, exit_status, failure, success, write_result
 
@@ -86,6 +87,8 @@ def inspect_context(*, detailed: bool = True) -> dict[str, object]:
                      for group, names in TOOL_GROUPS.items()}
     if tools_on_path["web"]:
         routes["managed LAN HTTPS sites, previews and forwards"] = "basaltwater-web --help"
+    if os.path.exists(BACKUP_SOCKET):
+        routes["backed up files, restored without sudo"] = "basaltw agent backups --help"
     result = {
         "schema_version": 1,
         "host_profile": host,
@@ -141,6 +144,8 @@ def run_context_command(args: argparse.Namespace) -> int:
     for purpose in ("host and selected T3 diagnostics", "host and managed T3 diagnostics"):
         if purpose in routes:
             print(f"Host diagnostics: {routes[purpose]}")
+    if restore := routes.get("backed up files, restored without sudo"):
+        print(f"Restore lost files: {restore}")
     if result["tools_on_path"].get("web"):
         print("Web gateway: basaltwater-web routes --project . --json | basaltwater-web --help")
     print("Skill paths, bundle status, and all help routes: basaltw agent context --json")

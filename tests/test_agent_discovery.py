@@ -127,6 +127,17 @@ class AgentDiscoveryTests(unittest.TestCase):
         self.assertIn("Resources:", text)
         self.assertIn("basaltw agent context --json", text)
 
+    def test_context_mentions_backups_only_where_the_service_listens(self):
+        from argparse import Namespace
+        from lib.agent.discovery import run_context_command
+
+        with tempfile.TemporaryDirectory() as temporary:
+            for path, expected in ((temporary, True), (f"{temporary}/absent", False)):
+                with self.subTest(expected=expected), patch("lib.agent.discovery.BACKUP_SOCKET", path), \
+                        patch("sys.stdout", new_callable=io.StringIO) as output:
+                    self.assertEqual(run_context_command(Namespace(json=False)), 0)
+                self.assertEqual("basaltw agent backups --help" in output.getvalue(), expected)
+
     def test_context_includes_compute_resources_summary_and_guidance(self):
         result = self.inspect()
         compute = result["compute_resources"]

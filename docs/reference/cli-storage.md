@@ -48,7 +48,7 @@ a new baseline. All paths refer to the target. Commands support `--json`,
 | `--syncthing-root PATH` | Confine GUI-managed folders to a storage root (default: `/srv/syncthing`) |
 | `--no-syncthing` | Stop and remove the managed service while preserving its identity, database, and synchronized files |
 | `--sync SOURCE DEST INTERVAL` | Configure rsync sync |
-| `--backup SOURCE DEST INTERVAL [keep=N] [git=include]` | Copy a directory on a schedule, with dated restore points when `keep=N` is given. See [Backups](../storage/backups.md) |
+| `--backup SOURCE DEST INTERVAL [keep=N] [git=include]` | Copy a directory on a schedule, with dated restore points when `keep=N` is given. See [Backups](../storage/backups.md); `basaltw agent backups` [restores files](../storage/backups.md#restore-files) without `sudo` |
 | `--scrub DIR DBPATH REDUNDANCY FREQ` | Configure par2 integrity checking |
 | `--notify TYPE TARGET` | Configure notifications. Use `--notify webhook -` for hidden URL entry or `--notify lan-panel -` to enroll a private-IP panel CA on first use |
 | `--notification-level LEVEL` | Set outbound volume to `verbose`, `normal` (default), `warning`, `error`, or `off`; local logs are unaffected |

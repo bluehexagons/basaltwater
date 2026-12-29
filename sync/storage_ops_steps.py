@@ -12,6 +12,7 @@ import time
 import shlex
 from typing import Any
 
+from lib.backup_views import BACKUP_SOCKET
 from lib.config import SetupConfig
 from lib.setup_common import REMOTE_INSTALL_DIR
 from lib.storage_routines import BACKGROUND_PROPERTIES
@@ -22,6 +23,7 @@ from lib.unit_transaction import replace_units
 SERVICE_NAME = "storage-ops"
 SERVICE_FILE = f"/etc/systemd/system/{SERVICE_NAME}.service"
 TIMER_FILE = f"/etc/systemd/system/{SERVICE_NAME}.timer"
+BACKUP_ACCESS_NAME = "basaltwater-backups"
 
 
 def schedule_storage_ops_update(delay_minutes: int = 2) -> None:
@@ -46,6 +48,50 @@ def schedule_storage_ops_update(delay_minutes: int = 2) -> None:
     else:
         print("    ⚠ Failed to schedule initial storage-ops run (hourly timer remains active)")
     print(f"    ℹ To trigger manually: systemctl start {SERVICE_NAME}.service")
+
+
+def _configure_backup_access() -> None:
+    """Let the login user read and restore its backups without sudo."""
+    socket_unit, service_unit = f"{BACKUP_ACCESS_NAME}.socket", f"{BACKUP_ACCESS_NAME}.service"
+    documentation = "Documentation=https://github.com/bluehexagons/basaltwater/blob/main/docs/storage/backups.md"
+    # Restarting the socket also stops a service that still runs the previous code.
+    replace_units({
+        socket_unit: f"""[Unit]
+Description=Read-only access to backups
+{documentation}
+
+[Socket]
+ListenStream={BACKUP_SOCKET}
+# The service checks which account connects.
+SocketMode=0666
+RemoveOnStop=true
+
+[Install]
+WantedBy=sockets.target
+""",
+        service_unit: f"""[Unit]
+Description=Read-only access to backups
+PartOf={socket_unit}
+{documentation}
+
+[Service]
+# Runs as root. With User=root, systemd would drop CAP_SETUID, which checking the login user's access needs.
+ExecStart=/usr/bin/python3 -I {REMOTE_INSTALL_DIR}/sync/service_tools/backup_views.py
+RuntimeDirectory={BACKUP_ACCESS_NAME}
+RuntimeDirectoryMode=0700
+UMask=0077
+# Backups are mounted read-only where other processes cannot see them.
+PrivateMounts=true
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_DAC_READ_SEARCH CAP_SETUID CAP_SETGID
+NoNewPrivileges=true
+PrivateDevices=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+RestrictAddressFamilies=AF_UNIX
+LimitCORE=0
+""",
+    }, activate=(socket_unit,), deactivate=(socket_unit,), unit_dir=os.path.dirname(SERVICE_FILE))
 
 
 def create_storage_ops_service(config: SetupConfig, **_kwargs: Any) -> None:
@@ -118,6 +164,8 @@ WantedBy=timers.target
         activate=(f"{SERVICE_NAME}.timer",), unit_dir=os.path.dirname(SERVICE_FILE),
         preserve_unchanged=True,
     )
+    if config.backup_specs:
+        _configure_backup_access()
 
     print(f"    ✓ Storage operations timer started")
     print(f"    ℹ Run 'systemctl status {SERVICE_NAME}.timer' to check status")

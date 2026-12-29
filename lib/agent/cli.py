@@ -250,6 +250,8 @@ _LAZY_AGENT_SUBPARSERS: tuple[tuple[str, str, str, str], ...] = (
      "lib.privilege_client", "add_privilege_parser"),
     ("secrets", "Find, save and use stored secrets, asking the owner where needed",
      "lib.secret_client", "add_secrets_parser"),
+    ("backups", "Find and restore backed up files without sudo",
+     "lib.agent.backups", "add_backups_parser"),
     ("software", "Request an approved software addition or synchronize a saved host",
      "lib.agent.software", "add_software_parser"),
     ("skills", "Update this account's installed Basaltwater skills",
@@ -2501,6 +2503,7 @@ def _selected_tools_readiness_healthy(
 
 
 _DELEGATED_COMMANDS = {
+    "backups": ("lib.agent.backups", "run_backups_command"),
     "blender": ("lib.agent.blender", "run_blender_command"),
     "browser": ("lib.agent.browser", "run_browser_command"),
     "containers": ("lib.agent.containers", "run_containers_command"),

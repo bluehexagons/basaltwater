@@ -19,6 +19,9 @@ basaltw setup server_dev 192.168.0.41 agent \
 Intervals are `hourly`, `daily`, `weekly`, `biweekly`, `monthly` and
 `bimonthly`. The destination can be a local directory, a mounted disk or a
 network mount. A missing mount stops that backup and leaves the others running.
+So does a destination that disappears after its first run, because a detached
+disk would otherwise let the backup fill the root disk. Attach the disk, or
+create an empty directory to start again.
 
 A copy on the same machine does not protect against losing the machine. Add a
 second `--backup` of the same source to a network mount as well. Leave out
@@ -29,7 +32,9 @@ and skips `.git`.
 Setup creates missing directories above the destination. They belong to the
 owner of the directory that holds them, which is root below `/srv` or `/mnt`.
 Choose a destination outside the login user's own directories, where that user
-could move or replace it.
+could move or replace it. A path can contain links. Backups run as root, so a
+link that another account controls must lead to a directory which that account
+may use itself.
 
 ## Restore points
 
@@ -41,15 +46,10 @@ Each restore point is an ordinary directory named by its UTC time:
 ```
 
 Only root can open them, so a program that runs as the login user cannot delete
-them by mistake. List them and copy files back with `sudo`:
-
-```bash
-sudo ls /srv/backups/repos
-sudo rsync -a /srv/backups/repos/2026-01-14T020013Z/website/ ~/repos/website/
-```
+them by mistake. [Restore files](#restore-files) without `sudo` instead.
 
 - Unchanged files take no extra space. They are hard links shared between
-  restore points, so **copy a file out before editing it**. An edit in place
+  restore points, so **never edit a file there as root**. An edit in place
   changes every restore point that shares the file.
 - A directory with a dated name is complete. Interrupted copies have names that
   start with `.incomplete-`, and the next run reuses their files.
@@ -67,6 +67,52 @@ restore points because it would delete them.
 `--scrub` cannot cover restore points: it would report every deleted one as
 missing files. Use it on the source, or put the backup on a Btrfs disk to have
 its checksums detect damage.
+
+## Restore files
+
+The login user and its agents can restore from restore points and mirrors
+without `sudo`. Run these commands on the machine that has the backup, and name
+files by their original path, even when they no longer exist:
+
+```bash
+basaltw agent backups list
+basaltw agent backups list ~/repos/website/index.html
+basaltw agent backups files ~/repos/website --at 2026-01-14
+basaltw agent backups restore ~/repos/website
+```
+
+`list` shows the backups, or the size and time of one path in every copy.
+`files` shows what a directory held. `restore` copies from the newest copy that
+holds the path, or from the newest one whose name starts with `--at`.
+
+| At the original path | `restore` does this |
+| --- | --- |
+| Nothing | Copies the file or directory back. |
+| A directory | Adds the files that are missing. **Existing files stay unchanged.** |
+| A file | Stops, unless you add `--replace` or `--to`. |
+
+- `--replace` renames what is there to `NAME.before-restore-TIME`, then restores
+  the whole file or directory. Delete the renamed one when you no longer need it.
+- `--to PATH` restores to another place, for example to compare two versions.
+- `--from DESTINATION` selects one backup when several cover the same path.
+  Restore points come before mirrors otherwise.
+
+Run the same command again if a restore is interrupted. It continues with the
+files already copied. Add `--json` for one result object.
+
+Files keep their permissions in a backup, so the login user can only read what
+it could read before. A restore that leaves out files of other accounts, such as
+those of a container, names them and exits with an error. Restore these as root,
+which also keeps their owner:
+
+```bash
+sudo rsync -a /srv/backups/repos/2026-01-14T020013Z/website/ ~/repos/website/
+```
+
+A small root service, `basaltwater-backups.socket`, opens each copy on a
+read-only mount for the command. It answers only the login user and root, and
+only for a source that the login user can still reach. It never writes to the
+backup or to the restored files.
 
 ## Mirrors and parity
 
