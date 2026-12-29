@@ -25,14 +25,15 @@ function New-WebhookFixtureCertificate([string]$Address) {
 function Test-WebhookFixture([bool]$NameMatches, [int[]]$ResponseCodes, [switch]$Changed) {
     $trust = [IO.Directory]::CreateTempSubdirectory()
     function Get-NativeWebhookTrustDirectory { return $trust.FullName }
+    $rejected = -not $NameMatches -or $Changed
     $ip = if ($NameMatches) { '127.0.0.1' } else { '127.0.0.2' }
     $certificate = New-WebhookFixtureCertificate $ip
     $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
     $listener.Start()
     $job = $null
     try {
-        $job = Start-ThreadJob -ArgumentList $listener, $certificate, $ResponseCodes, $NameMatches -ScriptBlock {
-            param($Listener, $Certificate, $ResponseCodes, $NameMatches)
+        $job = Start-ThreadJob -ArgumentList $listener, $certificate, $ResponseCodes, $rejected -ScriptBlock {
+            param($Listener, $Certificate, $ResponseCodes, $Rejected)
             foreach ($status in $ResponseCodes) {
                 $client = $Listener.AcceptTcpClient()
                 $client.ReceiveTimeout = 12000
@@ -43,8 +44,9 @@ function Test-WebhookFixture([bool]$NameMatches, [int[]]$ResponseCodes, [switch]
                     $reader = [IO.StreamReader]::new($stream, [Text.Encoding]::UTF8, $false, 1024, $true)
                     try {
                         $headers = @{}
+                        # With TLS 1.3 a client's rejection can arrive after the server's handshake.
                         try { $requestLine = $reader.ReadLine() }
-                        catch { if (-not $NameMatches) { return }; throw }
+                        catch { if ($Rejected) { return }; throw }
                         if (-not $requestLine) { return }
                         while ($line = $reader.ReadLine()) {
                             $name, $value = $line.Split(':', 2)
@@ -93,7 +95,7 @@ function Test-WebhookFixture([bool]$NameMatches, [int[]]$ResponseCodes, [switch]
                 $delivery[0].Payload.event.id -eq $delivery[1].Payload.event.id) 'Deliveries lost URL data, isolated credentials or event identity'
             $delivery = $delivery[1]
         }
-        if (-not $NameMatches -or $Changed) {
+        if ($rejected) {
             Assert-True (-not $delivery -and $report -match 'could not be delivered') 'A mismatched self-signed certificate was accepted'
             Assert-True ($receipt.Results[0].State -eq 'failed' -and $null -eq $receipt.Results[0].HttpStatus) 'TLS failure was not retained as a failed attempt'
             Assert-True ($receipt.Results[0].Reason -ceq 'certificate' -and $report -match 'reason: certificate') 'TLS failure lost its cause'
@@ -147,6 +149,8 @@ function New-PanelFixtureCertificate([string]$Name, $Issuer, [int]$ExpiresInMinu
 function Test-PanelFixture($Certificate, $PanelCa, [string]$Pin, [string]$Reason, [switch]$Enrolls, [int]$Downloads = 0, [string]$Case) {
     # Loopback is outside the real LAN ranges, which are checked separately below.
     function Test-NativeLanPanel($Target) { return [bool]$Target.Token -and -not $Target.CaHash }
+    $trust = [IO.Directory]::CreateTempSubdirectory()
+    function Get-NativeWebhookTrustDirectory { return $trust.FullName }
     $address = [Net.IPAddress]::Parse('127.0.0.3')
     $panel = [Net.Sockets.TcpListener]::new($address, 0); $panel.Start()
     $download = $null; $jobs = @()
@@ -224,6 +228,7 @@ function Test-PanelFixture($Certificate, $PanelCa, [string]$Pin, [string]$Reason
     } finally {
         $panel.Stop(); if ($download) { $download.Stop() }
         $jobs | Remove-Job -Force
+        $trust.Delete($true)
     }
 }
 
