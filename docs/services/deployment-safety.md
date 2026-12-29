@@ -87,8 +87,15 @@ know.
   units are restored with their permissions, ownership, enablement, and running
   state; previously stopped services stay stopped.
   A replacement service starts on its assigned port before the health check
-  runs. In ordinary manifest deployment and retained setup replay, existing
-  proxies to that port can reach the replacement during verification.
+  runs. Generated service proxies return HTTP 503 on new requests while the
+  active release contains `.basaltwater-pending-checks`. The marker switches
+  with the release tree and clears after service checks and metadata writes.
+  Rollback restores the previous tree. Reserve this filename in the release
+  root. Investigate an interrupted activation before clearing a stuck marker.
+  Regenerate older Nginx sites before relying on this behavior. Declare a
+  meaningful health endpoint. Static content, direct ports, existing sessions
+  and external proxies are outside this check. For full isolation stage a
+  separate backend, verify its health and authorization, then switch traffic.
   Services waiting for an automatic restart are explicitly stopped before
   backup or release replacement and remain stopped on rollback, matching other
   previously non-running services.

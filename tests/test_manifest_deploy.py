@@ -583,6 +583,8 @@ class TestNginxIntegration(unittest.TestCase):
         dep = self.orch._component_dep(_service_component(), "/var/www/site")
         cfg = generate_merged_nginx_config("api.example.com", [dep], enable_https_redirect=False)
         self.assertIn("proxy_pass http://127.0.0.1:8090", cfg)
+        self.assertIn("if (-f /var/www/site/.basaltwater-pending-checks) { return 503; }", cfg)
+        self.assertIn("open_file_cache off;", cfg)
         self.assertIn("server_name api.example.com;", cfg)
 
     def test_service_subpath_preserves_request_uri(self):
@@ -592,6 +594,9 @@ class TestNginxIntegration(unittest.TestCase):
         cfg = generate_merged_nginx_config("example.com", [dep], enable_https_redirect=False)
         self.assertIn("location /api/", cfg)
         self.assertIn("proxy_pass http://127.0.0.1:8090;", cfg)
+        self.assertEqual(cfg.count("if (-f /var/www/site/.basaltwater-pending-checks)"), 4)
+        with self.assertRaises(ValueError):
+            generate_merged_nginx_config("example.com", [{**dep, "dest_path": "/var/www/bad;path"}])
 
     def test_duplicate_resolved_routes_are_rejected(self):
         manifest = Manifest(
@@ -856,6 +861,8 @@ class TestDeployManifest(unittest.TestCase):
     def test_deploys_all_components(self, mock_run, mock_meta, mock_service, mock_health):
         mock_run.return_value = MagicMock(returncode=0, stdout="", stderr="")
 
+        pending = os.path.join(self.base_dir, "example_com", ".basaltwater-pending-checks")
+        mock_health.side_effect = lambda _component: self.assertTrue(os.path.isfile(pending))
         deps = self.orch.deploy_manifest(
             manifest=self.manifest,
             source_path=self.source,
@@ -868,6 +875,7 @@ class TestDeployManifest(unittest.TestCase):
 
         dest = os.path.join(self.base_dir, "example_com")
 
+        self.assertFalse(os.path.exists(pending))
         # One descriptor per component, with the right shapes.
         self.assertEqual(len(deps), 2)
         by_domain = {d['domain']: d for d in deps}
@@ -1143,6 +1151,8 @@ class TestDeployManifest(unittest.TestCase):
             os.chmod(unit_path, 0o644)
 
         def reject_candidate(component):
+            self.assertTrue(os.path.isfile(os.path.join(active, ".basaltwater-pending-checks")))
+            self.assertFalse(os.path.exists(os.path.join(neighbor_root, ".basaltwater-pending-checks")))
             self.assertEqual((component.name, component.path, component.health), ("api", "/api", "/health"))
             # Prove the candidate reached health verification after replacing
             # both exports, while the neighbor kept serving its old release.
@@ -1175,6 +1185,7 @@ class TestDeployManifest(unittest.TestCase):
                 self._deploy_prebuilt(request, bundle_path, artifact["sha256"])
 
         health.assert_called_once()
+        self.assertFalse(os.path.exists(os.path.join(active, ".basaltwater-pending-checks")))
         metadata.assert_not_called()
         for filename, contents in previous_files.items():
             with self.subTest(filename=filename), open(filename, "rb") as handle:

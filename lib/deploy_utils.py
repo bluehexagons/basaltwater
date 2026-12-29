@@ -179,6 +179,10 @@ def get_git_commit_hash(repo_path: str) -> Optional[str]:
     return None
 
 
+# Activated with the candidate tree and removed only after service checks.
+PENDING_SERVICE_CHECKS = ".basaltwater-pending-checks"
+
+
 def get_deployment_metadata_path(deployment_path: str) -> str:
     """Get path to deployment metadata file."""
     return os.path.join(deployment_path, '.deploy_metadata.json')

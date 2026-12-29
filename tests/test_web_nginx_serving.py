@@ -23,6 +23,30 @@ from tests import nginx_fixture
 _IMMUTABLE = "public, max-age=31536000, immutable"
 
 
+class TestManifestServiceGate(nginx_fixture.NginxServingCase):
+    @classmethod
+    def site_config(cls) -> str:
+        cls.write({"shop/.basaltwater-pending-checks": "", "other/ready": ""})
+        port = nginx_fixture.free_ports(1)[0]
+        deployments = [
+            {"path": path, "needs_proxy": True, "project_type": "service",
+             "dest_path": str(cls.root / name), "proxy_port": port}
+            for name, path in (("shop", "/api"), ("other", "/other"))
+        ]
+        with patch("lib.nginx_config.get_ssl_cert_path", return_value=("/cert", "/key")):
+            site = generate_merged_nginx_config("example.com", deployments, enable_https_redirect=False)
+        return site + f'\nserver {{ listen 127.0.0.1:{port}; return 200 "backend"; }}\n'
+
+    def test_pending_release_is_unreachable_until_checks_complete(self):
+        for https in (False, True):
+            for path in ("/api", "/api/orders"):
+                self.assertEqual(self.get(path, https=https)[0], 503)
+            self.assertEqual(self.get("/other/", https=https)[2], "backend")
+        (self.root / "shop" / ".basaltwater-pending-checks").unlink()
+        for path in ("/api", "/api/orders"):
+            self.assertEqual(self.get(path)[2], "backend")
+
+
 class TestDeployedStaticSites(nginx_fixture.NginxServingCase):
     @classmethod
     def site_config(cls) -> str:

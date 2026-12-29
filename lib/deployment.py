@@ -19,17 +19,18 @@ from pathlib import Path
 from typing import Any, IO, Iterable, Optional
 
 from lib.remote_utils import USER_SHELL_ENV_OPTIONS, run
-from lib.setup_directories import check_directory_path
+from lib.setup_directories import check_directory_path, directory_fd
 from lib.local_http import open_loopback
 from lib.operation_state import OperationRecord, OperationStateError, OperationStateStore
 from lib.atomic_io import (
-    ensure_directory_durable, exchange_paths, fsync_tree, remove_file_durable, rename_path_durable, storage_exhausted,
+    create_file_durable, ensure_directory_durable, exchange_paths, fsync_tree, remove_file_durable, rename_path_durable, storage_exhausted,
     write_json_atomic, write_text_atomic,
 )
 from lib.state_read import StateReadError, read_state_object
 from lib.static_release import snapshot_static_release
 from lib.unit_transaction import UnitRecoveryError, inspect_unit_state, snapshot_unit_file
 from lib.deploy_utils import (
+    PENDING_SERVICE_CHECKS,
     create_safe_directory_name,
     detect_project_type,
     extract_repo_name,
@@ -1252,6 +1253,14 @@ class DeploymentOrchestrator:
             if result.returncode != 0:
                 raise RuntimeError(f"Could not set release permissions for {dest_path}")
 
+            # Switch this marker along with the tree. Existing managed proxies
+            # see it before the first service can start. A rollback restores
+            # the previous tree without needing a second Nginx transaction.
+            check_services = any(component.is_service for component in manifest.components)
+            if check_services:
+                with directory_fd(staging_path) as directory:
+                    create_file_durable(PENDING_SERVICE_CHECKS, b"", dir_fd=directory, mode=0o644)
+
             # Builds may take a long time. Refuse revoked bindings before
             # stopping any old service or replacing the working release.
             self._check_manifest_runtime_bindings(manifest, dest_path)
@@ -1336,6 +1345,8 @@ class DeploymentOrchestrator:
             ports_modified = True
             self._save_manifest_ports(dest_path, manifest)
             save_deployment_metadata(dest_path, git_url, commit_hash)
+            if check_services and not remove_file_durable(os.path.join(dest_path, PENDING_SERVICE_CHECKS)):
+                raise RuntimeError("Service verification marker disappeared before activation")
             operation_store.complete(operation.operation_id)
             operation = None
             if build_on_target and not keep_source and os.path.exists(source_path):

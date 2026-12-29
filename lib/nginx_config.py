@@ -447,7 +447,7 @@ map $uri {names.spa_entry} {{
 
 def _make_proxy_location(path: str, port: int, comment: str, enable_websocket: bool = False,
                         forwarded_proto: str = "$scheme", enable_path_redirect: bool = True,
-                        preserve_path: bool = False) -> str:
+                        preserve_path: bool = False, pending_checks: Optional[str] = None) -> str:
     """Generate a proxy_pass location block."""
     slash = "" if preserve_path or path == "/" else "/"
     
@@ -463,6 +463,13 @@ def _make_proxy_location(path: str, port: int, comment: str, enable_websocket: b
         "        proxy_intercept_errors off;"
     ]
     
+    if pending_checks:
+        # Nginx evaluates rewrite directives before the proxy content handler.
+        # Always stat the active tree, even on hosts that cache file lookups.
+        content.extend([
+            "        open_file_cache off;",
+            f"        if (-f {pending_checks}) {{ return 503; }}",
+        ])
     if enable_websocket:
         content.extend([
             "",
@@ -706,10 +713,15 @@ def generate_merged_nginx_config(
         elif dep['needs_proxy']:
             backend_port = dep.get('backend_port')
             proxy_port = dep.get('proxy_port') or backend_port or 3000
+            pending_checks = None
+            if dep.get("project_type") == "service" and dep.get("dest_path"):
+                from lib.deploy_utils import PENDING_SERVICE_CHECKS
+
+                pending_checks = validate_nginx_path(os.path.join(dep["dest_path"], PENDING_SERVICE_CHECKS))
             locations.append(_make_proxy_location(
                 location_path, proxy_port, f"# Proxy for {path}",
                 forwarded_proto=forwarded_proto, enable_path_redirect=enable_path_redirect,
-                preserve_path=dep.get('preserve_path', False)
+                preserve_path=dep.get('preserve_path', False), pending_checks=pending_checks,
             ))
         else:
             serve_path = dep['serve_path']
