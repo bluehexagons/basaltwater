@@ -169,6 +169,19 @@ def _local(path: str, mounts: dict[str, str]) -> bool:
     return mount is not None and mounts[mount] in _LOCAL_TYPES
 
 
+def large_file_directories(username: str, mounts: dict[str, str] | None = None) -> list[str]:
+    """Return the directories that --storage-use made on data disks for this account."""
+    try:
+        mounts = _mounts() if mounts is None else mounts
+    except (OSError, ValueError, IndexError):
+        return []
+    # A stalled network mount must not delay the summary.
+    disks = sorted(path for path, kind in mounts.items() if kind in {"ext4", "xfs", "btrfs"})
+    return [os.path.join(disk, username) for disk in disks
+            if os.path.isdir(os.path.join(disk, ".basaltwater", "home", username))
+            and os.access(os.path.join(disk, username), os.W_OK)]
+
+
 def _open_directory(path: str) -> int:
     """Walk every component with no-follow descriptors, including ancestors."""
     parts = Path(path).parts[1:]
@@ -485,7 +498,8 @@ def inspect_storage(*, home: str | None = None, paths: list[str] | None = None,
         result["session_state"] = _session_state_files(home, mounts)
     targets = [(path, "selected", "Operator-selected path; inspect retention and active users before cleanup.") for path in dict.fromkeys(paths)] if paths else [
         (path if path.startswith("/") else os.path.join(home, path), category, caution) for path, category, caution in _ROOTS]
-    for path in dict.fromkeys(("/", home, "/tmp", "/var/tmp")):
+    data_disks = large_file_directories(os.path.basename(home), mounts)
+    for path in dict.fromkeys(("/", home, "/tmp", "/var/tmp", *data_disks)):
         mount = _mount_for(path, mounts)
         if mount is None or mounts[mount] not in _LOCAL_TYPES:
             continue

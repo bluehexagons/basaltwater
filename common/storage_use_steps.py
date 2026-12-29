@@ -67,9 +67,19 @@ class _Directory:
         self.run("/usr/bin/rsync", "-aH", "--update", "--", source + "/", destination + "/")
 
     def discard(self, path: str) -> None:
-        # Go marks downloaded modules read-only.
-        self.run("/usr/bin/chmod", "-R", "u+w", "--", path)
-        self.run("/usr/bin/rm", "-rf", "--one-file-system", "--", path)
+        # Go marks downloaded modules read-only. Remove what the owner can, even
+        # when files of another user are in the way.
+        self.run("/bin/sh", "-c", 'chmod -R u+w -- "$1" 2>/dev/null; exec rm -rf --one-file-system -- "$1"',
+                 "sh", path)
+
+    def put_back(self, waiting: str) -> None:
+        """Return the files set aside by a move that did not finish."""
+        if os.path.lexists(self.path) and os.listdir(self.path):
+            self.copy(waiting, self.path)
+            self.discard(waiting)
+        else:
+            # A rename needs no space, and it can replace an empty directory.
+            self.run("/usr/bin/mv", "--no-target-directory", "--", waiting, self.path)
 
 
 def _directories(config: SetupConfig) -> list[_Directory]:
@@ -97,6 +107,15 @@ def _make_source(directory: _Directory, source: str) -> None:
         if not stat.S_ISDIR(info.st_mode) or info.st_uid not in {0, directory.owner.pw_uid}:
             raise RuntimeError(f"{source} does not belong to {directory.owner.pw_name}") from None
     os.chown(source, directory.owner.pw_uid, directory.owner.pw_gid, follow_symlinks=False)
+
+
+def _has_files(directory: _Directory) -> bool:
+    """Return whether anything in a directory needs to move."""
+    if not directory.path.endswith("/containers"):
+        return bool(os.listdir(directory.path))
+    # 'podman system reset' leaves empty directories, locks and one flag file.
+    return any(not name.endswith(".lock") and name != ".has-mount-program"
+               for _, _, files in os.walk(directory.path) for name in files)
 
 
 def _obstacle(directory: _Directory, mount: VMStorageMount) -> str:
@@ -149,17 +168,24 @@ def _start(directory: _Directory, source: str, unit: str, text: str) -> None:
         raise RuntimeError(f"{directory.path} is not supplied by {source} after mounting")
 
 
+def _remove_unit(unit: str, path: str) -> bool:
+    """Unmount a directory and forget its unit, unless a program is using it."""
+    run(["systemctl", "stop", unit], check=False)
+    if os.path.ismount(path):
+        return False
+    run(["systemctl", "disable", "--quiet", unit], check=False)
+    remove_file_durable(os.path.join(UNIT_DIR, unit))
+    run(["systemctl", "daemon-reload"])
+    return True
+
+
 def _stop(unit: str, text: str) -> bool:
     """Return a directory to the root disk and leave its files on the data disk."""
     fields = dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
-    run(["systemctl", "stop", unit], check=False)
-    if os.path.ismount(fields["Where"]):
+    if not _remove_unit(unit, fields["Where"]):
         print(f"  ! Left {fields['Where']} on the data disk: it is in use. "
               "Stop the programs using it and run setup again")
         return False
-    run(["systemctl", "disable", "--quiet", unit])
-    remove_file_durable(os.path.join(UNIT_DIR, unit))
-    run(["systemctl", "daemon-reload"])
     print(f"  {fields['Where']} uses the root disk again. Its earlier files remain in {fields['What']}")
     return True
 
@@ -177,12 +203,10 @@ def _place(directory: _Directory, mount: VMStorageMount) -> None:
         if os.path.realpath(path) != path or os.path.ismount(path):
             print(f"  ! Left {path} in place: it already points to another location")
             return
-        directory.create()
         if os.path.lexists(waiting):
-            # An earlier move stopped before its mount started.
-            directory.copy(waiting, path)
-            directory.discard(waiting)
-        occupied = bool(os.listdir(path))
+            directory.put_back(waiting)
+        directory.create()
+        occupied = _has_files(directory)
         if occupied and (reason := _obstacle(directory, mount)):
             print(f"  ! Left {path} on the root disk: {reason}")
             return
@@ -190,14 +214,24 @@ def _place(directory: _Directory, mount: VMStorageMount) -> None:
         if occupied:
             directory.copy(path, source)
             directory.run("/usr/bin/mv", "--no-target-directory", "--", path, waiting)
-            directory.create()
     if not placed or current is None:
-        _start(directory, source, unit, text)
+        try:
+            directory.create()
+            _start(directory, source, unit, text)
+        except (OSError, RuntimeError):
+            # Tools need the files at their usual path until a later run succeeds.
+            if _remove_unit(unit, path) and os.path.lexists(waiting):
+                directory.put_back(waiting)
+            raise
         print(f"  {path} is stored on {mount.path}")
     if os.path.lexists(waiting):
-        # Include files written while the first copy was running.
-        directory.copy(waiting, path)
-        directory.discard(waiting)
+        try:
+            # Include files written while the first copy was running.
+            directory.copy(waiting, path)
+            directory.discard(waiting)
+        except (OSError, RuntimeError):
+            print(f"  ! Could not remove the earlier copy of {path}. "
+                  f"Delete {waiting} as root once nothing in it is needed")
 
 
 def _make_shared_directory(config: SetupConfig, mount: VMStorageMount) -> None:
@@ -228,10 +262,14 @@ def configure_storage_uses(config: SetupConfig) -> None:
         assert_declared_storage_mount(config, mount.path)
         _make_shared_directory(config, mount)
     for directory in _directories(config):
-        if directory.use in uses:
-            _place(directory, uses[directory.use])
-            continue
-        unit = _systemd_mount_unit(directory.path)
-        current = _managed_unit(unit)
-        if current is not None:
-            _stop(unit, current)
+        try:
+            if directory.use in uses:
+                _place(directory, uses[directory.use])
+                continue
+            unit = _systemd_mount_unit(directory.path)
+            current = _managed_unit(unit)
+            if current is not None:
+                _stop(unit, current)
+        except (OSError, RuntimeError) as exc:
+            # One unusual directory must not keep the rest of setup from running.
+            print(f"  ! Could not change where {directory.path} is stored: {exc}")

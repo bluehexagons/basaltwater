@@ -787,15 +787,17 @@ def _prepare_mount(
 
 
 def _prefer_foreground_work_on_hard_drives() -> None:
-    """Select BFQ, the scheduler that applies I/O priorities, on hard drives.
+    """Select BFQ, the scheduler that applies I/O priorities, on data disks.
 
     Virtual disks default to no scheduler, so a backup could otherwise make
-    every other read wait. Disks declared as SSDs are not rotational.
+    every other read wait. Disks declared as SSDs are not rotational. The root
+    disk is left alone: it is often an SSD that was never declared as one.
     """
-    rule = (
-        "# Managed by Basaltwater\n"
+    # The property that holds the serial depends on how the disk reports it.
+    rule = "# Managed by Basaltwater\n" + "".join(
         'ACTION=="add|change", SUBSYSTEM=="block", ENV{DEVTYPE}=="disk", KERNEL=="sd*", '
-        'ATTR{queue/rotational}=="1", ATTR{queue/scheduler}="bfq"\n'
+        f'ENV{{{serial}}}=="bw-*|it-*", ATTR{{queue/rotational}}=="1", ATTR{{queue/scheduler}}="bfq"\n'
+        for serial in ("ID_SCSI_SERIAL", "ID_SERIAL_SHORT")
     )
     try:
         if read_regular_file(_HARD_DRIVE_RULE, max_bytes=4096) == rule.encode():

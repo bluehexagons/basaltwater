@@ -202,7 +202,7 @@ class TestSysadminHealth(unittest.TestCase):
             self.assertEqual(result.stderr, "")
             return result.stdout
 
-        report = "echo '  basaltwater_bulk|1000|250|0|75|25'\necho '  basaltwater_new|1000|0|4|0|0'\n"
+        report = "echo '  basaltwater_bulk|1000|250|0|75|25'\necho '  it_new|1000|0|4|0|0'\n"
         self.assertEqual(summary(report).strip(), "")
         (base / "basaltwater_bulk").mkdir()
         output = summary(report)

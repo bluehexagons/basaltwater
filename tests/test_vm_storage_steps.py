@@ -853,8 +853,12 @@ class TestHardDriveScheduler(unittest.TestCase):
             run.assert_not_called()
         with open(self.rule, encoding="utf-8") as stream:
             rule = stream.read()
-        self.assertIn('ACTION=="add|change"', rule)
-        self.assertIn('ATTR{queue/rotational}=="1", ATTR{queue/scheduler}="bfq"', rule)
+        lines = rule.splitlines()[1:]
+        for line, serial in zip(lines, ("ID_SCSI_SERIAL", "ID_SERIAL_SHORT"), strict=True):
+            self.assertIn('ACTION=="add|change"', line)
+            # Only disks that setup manages, so never the root disk.
+            self.assertIn(f'ENV{{{serial}}}=="bw-*|it-*"', line)
+            self.assertIn('ATTR{queue/rotational}=="1", ATTR{queue/scheduler}="bfq"', line)
 
     def test_setup_continues_when_devices_cannot_be_refreshed(self):
         with (patch.object(storage_steps, "_run_capture", return_value=_result(returncode=1)) as run,

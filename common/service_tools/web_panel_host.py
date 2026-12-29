@@ -146,8 +146,12 @@ def collect_filesystems() -> list[dict[str, str]]:
     seen: set[tuple[str, str, str]] = set()
     rejected = 0
     for record in records:
-        # Container layers are intentionally excluded and do not indicate missing coverage.
-        if isinstance(record, dict) and record.get("fstype") == "overlay" and record.get("target") != "/":
+        # Container layers and the directories that --storage-use places on a data
+        # disk are intentionally excluded and do not indicate missing coverage.
+        if isinstance(record, dict) and (
+            record.get("fstype") == "overlay" and record.get("target") != "/"
+            or str(record.get("fsroot", "")).startswith("/.basaltwater/")
+        ):
             continue
         filesystem = _filesystem(record)
         if filesystem is None:

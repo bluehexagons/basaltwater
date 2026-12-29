@@ -8,7 +8,9 @@ execution host as the intended account. Keep reports private.
 Outside Git use `basaltw agent context`. Text mode reports PATH tools,
 read-only compute resource limits and serial-vs-parallel concurrency guidance,
 and entrypoint presence in the effective account's home even with `HOME`
-overridden. `--json` adds structured `compute_resources`, skill paths, bundle
+overridden. On a VM set up with `--storage-use` it also names the directory for
+[large files](../storage/ssd-and-hdd.md#keep-downloads-and-captures-on-the-hard-drive).
+`--json` adds structured `compute_resources`, skill paths, bundle
 comparisons and CLI routes. Unsafe or incomplete bundles are counted and
 omitted. Preserve personal edits before refresh. Neither mode executes listed
 tools or reads credentials, project declarations, tabs or desktop contents.

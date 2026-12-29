@@ -161,6 +161,9 @@ replace `--lan-access` with the precise `--access-source` range. Review
 [Client CA trust](../services/client-ca-trust.md) and enroll the managed VM CA on the
 device used for the panel and approval page; do not bypass certificate warnings.
 
+To give an agent VM a hard drive for tool downloads, test captures, large files
+and backups, see [Use an SSD and a hard drive in one VM](../storage/ssd-and-hdd.md).
+
 ## An intentionally unrestricted maintenance VM
 
 Use this only when the operator has deliberately decided that the agent should

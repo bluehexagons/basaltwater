@@ -9,7 +9,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from lib.agent.discovery import _large_file_directories, inspect_context
+from lib.agent.discovery import inspect_context
+from lib.agent.storage_inventory import large_file_directories
 
 
 class AgentDiscoveryTests(unittest.TestCase):
@@ -39,11 +40,11 @@ class AgentDiscoveryTests(unittest.TestCase):
         for name in ("placed", "remote"):
             (base / name / ".basaltwater/home/agent").mkdir(parents=True)
         mounts = {str(base / "placed"): "ext4", str(base / "shared"): "ext4", str(base / "remote"): "nfs4"}
-        with patch("lib.agent.discovery._mounts", return_value=mounts):
-            self.assertEqual(_large_file_directories("agent"), [str(base / "placed/agent")])
-            self.assertEqual(_large_file_directories("other"), [])
-        with patch("lib.agent.discovery._mounts", side_effect=OSError):
-            self.assertEqual(_large_file_directories("agent"), [])
+        with patch("lib.agent.storage_inventory._mounts", return_value=mounts):
+            self.assertEqual(large_file_directories("agent"), [str(base / "placed/agent")])
+            self.assertEqual(large_file_directories("other"), [])
+        with patch("lib.agent.storage_inventory._mounts", side_effect=OSError):
+            self.assertEqual(large_file_directories("agent"), [])
 
     def test_guidance_uses_effective_account_home_when_home_is_overridden(self):
         with patch.dict("os.environ", {"HOME": "/home/other-account"}):

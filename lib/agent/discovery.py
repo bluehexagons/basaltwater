@@ -11,7 +11,7 @@ from desktop.browser_session import BROWSERS
 
 from lib import user_paths
 from lib.agent.resources import inspect_compute_summary
-from lib.agent.storage_inventory import _mounts
+from lib.agent.storage_inventory import large_file_directories
 from lib.agent.skill_catalog import inspect_skill_catalogs, installed_skill_names
 from lib.agent.environment import DESKTOP_APPLICATIONS, MUSESCORE_EXECUTABLES, TERMINAL_EDITING_TOOLS
 from lib.cachyos import is_cachyos
@@ -34,18 +34,6 @@ TOOL_GROUPS = {
 def add_context_parser(commands: argparse._SubParsersAction) -> None:
     parser = commands.add_parser("context", help="Concise host features and help routes for new agent threads (no Git required)")
     parser.add_argument("--json", action="store_true", help="Output structured discovery observations")
-
-
-def _large_file_directories(username: str) -> list[str]:
-    """Return the directories that --storage-use made on data disks for this account."""
-    try:
-        # A stalled network mount must not delay the summary.
-        mounts = sorted(path for path, kind in _mounts().items() if kind in {"ext4", "xfs", "btrfs"})
-    except (OSError, ValueError):
-        return []
-    return [os.path.join(mount, username) for mount in mounts
-            if os.path.isdir(os.path.join(mount, ".basaltwater", "home", username))
-            and os.access(os.path.join(mount, username), os.W_OK)]
 
 
 def inspect_context(*, detailed: bool = True) -> dict[str, object]:
@@ -111,7 +99,7 @@ def inspect_context(*, detailed: bool = True) -> dict[str, object]:
     }
     home = user_paths.effective_home()
     if system == "linux":
-        result["large_file_directories"] = _large_file_directories(os.path.basename(home))
+        result["large_file_directories"] = large_file_directories(os.path.basename(home))
     if not detailed:
         result["guidance_entrypoints"] = installed_skill_names(home)
         return result

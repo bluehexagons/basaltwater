@@ -177,6 +177,14 @@ class StorageInventoryTests(unittest.TestCase):
         self.assertEqual((disk["mount"], disk["filesystem_type"]), ("/var", "xfs"))
         self.assertEqual((ram["free_bytes"], ram["free_inodes"]), (50 * 1024, 100))
 
+    def test_capacity_includes_a_data_disk_that_holds_this_accounts_directories(self) -> None:
+        disk = self.home / "bulk"
+        for path in (disk / ".basaltwater/home" / self.home.name, disk / self.home.name):
+            path.mkdir(parents=True)
+        self.mounts.return_value[str(disk)] = "ext4"
+        rows = {row["path"]: row["mount"] for row in self.inspect()["filesystems"]}
+        self.assertEqual(rows[str(disk / self.home.name)], str(disk))
+
     def test_tmp_groups_legacy_desktop_bundles_beyond_the_child_ranking(self) -> None:
         self.mounts.return_value["/tmp"] = "tmpfs"
         blocks = 0

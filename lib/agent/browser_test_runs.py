@@ -72,7 +72,7 @@ def clean_browser_test_runs(home: Path, *, dry_run: bool, now: float | None = No
             metadata = os.fstat(fd)
             mounts = _mounts()
             if (metadata.st_uid != uid or stat.S_IMODE(metadata.st_mode) != 0o700
-                    or not _local(root, mounts) or root in mounts):
+                    or not _local(root, mounts)):
                 raise ValueError("Expected private browser-test storage on a local filesystem")
             # Only cleaners need the lock. The runner publishes its marker after
             # the last output write, so a concurrent run can only add newer evidence.

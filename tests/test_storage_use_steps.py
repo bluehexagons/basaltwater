@@ -147,6 +147,7 @@ class TestPlacement(unittest.TestCase):
             path.mkdir(parents=True)
         self.account = SimpleNamespace(pw_name="agent", pw_dir=str(self.home), pw_uid=os.getuid(), pw_gid=os.getgid())
         self.busy, self.stuck, self.fail_on, self.commands = set(), False, None, []
+        self.failure: type[BaseException] = RuntimeError
         for name, value in (("UNIT_DIR", str(self.units)), ("_BUILD_ROOT", str(base / "build-host"))):
             self.enterContext(patch.object(steps, name, value))
         for name, function in (
@@ -164,7 +165,7 @@ class TestPlacement(unittest.TestCase):
     def run_command(self, command, *, check=True, cwd=None, capture_output=False):
         self.commands.append(command)
         if self.fail_on is not None and self.fail_on(command):
-            raise RuntimeError("Interrupted")
+            raise self.failure("Interrupted")
         if command[0] == "systemctl":
             return self.systemctl(command[1:])
         if command[0] == "/usr/sbin/runuser":
@@ -244,19 +245,23 @@ class TestPlacement(unittest.TestCase):
         self.place([["storage"]])
         self.assertEqual((self.on_disk(CAPTURES) / "late").read_text(), "late")
 
-    def test_an_interrupted_move_finishes_on_the_next_run(self):
-        points = {
+    def points(self):
+        """Every command that a move depends on."""
+        return {
             "copy": lambda command: "/usr/bin/rsync" in command,
-            "rename": lambda command: "/usr/bin/mv" in command,
+            "rename": lambda command: "/usr/bin/mv" in command and command[-1].endswith(steps.WAITING),
             "mount": lambda command: command[:2] == ["systemctl", "enable"],
-            "remove": lambda command: "/usr/bin/rm" in command,
+            "remove": lambda command: any("rm -rf" in part for part in command),
         }
-        for number, (point, fail_on) in enumerate(points.items()):
+
+    def test_an_interrupted_move_finishes_on_the_next_run(self):
+        self.failure = KeyboardInterrupt
+        for number, (point, fail_on) in enumerate(self.points().items()):
             with self.subTest(point=point):
                 name = f"{number}-{point}"
                 self.write(f"{CAPTURES}/{name}")
                 self.fail_on = fail_on
-                with self.assertRaisesRegex(RuntimeError, "Interrupted"):
+                with self.assertRaises(KeyboardInterrupt):
                     self.place([["storage", "artifacts"]])
                 self.fail_on = None
                 self.write(f"{CAPTURES}/{name}-later")
@@ -265,6 +270,26 @@ class TestPlacement(unittest.TestCase):
                     self.assertEqual((self.on_disk(CAPTURES) / saved).read_text(), "saved")
                 self.assertEqual(list(self.home.rglob("*" + steps.WAITING)), [])
                 self.place([])
+
+    def test_a_failed_move_keeps_the_files_usable_and_places_the_others(self):
+        captured = self.write(CAPTURES + "/result")
+        for point, fail_on in self.points().items():
+            with self.subTest(point=point):
+                self.fail_on = lambda command, fail_on=fail_on: fail_on(command) and "browser-tests" in " ".join(command)
+                output = self.place([["storage", "artifacts"]])
+                self.assertIn("  ! Could not", output)
+                self.assertEqual(captured.read_text(), "saved")
+                self.assertTrue((self.home / ".local/state/basaltwater/playwright-mcp").is_symlink())
+                waiting = captured.parent.with_name(captured.parent.name + steps.WAITING)
+                moved = point == "remove"
+                self.assertEqual(captured.parent.is_symlink(), moved)
+                self.assertEqual(waiting.exists(), moved)
+                self.assertEqual(any(self.units.glob("*browser?tests.mount")), moved)
+                if moved:
+                    self.assertIn(f"Delete {waiting} as root", output)
+        self.fail_on = None
+        self.assertEqual(self.place([["storage", "artifacts"]]), "")
+        self.assertFalse(waiting.exists())
 
     def test_directories_that_cannot_move_stay_on_the_root_disk(self):
         browser = self.write(BROWSERS + "/chrome")
@@ -283,8 +308,13 @@ class TestPlacement(unittest.TestCase):
         self.busy.clear()
         with patch.object(steps.os, "statvfs", return_value=SimpleNamespace(f_bavail=0, f_frsize=4096)):
             self.assertIn("do not fit", self.place([["storage", "caches"]]))
+        # What 'podman system reset' leaves behind does not count as images.
+        image.rename(image.with_name("storage.lock"))
+        (image.parent / "overlay/l").mkdir(parents=True)
+        (image.parent / "overlay/.has-mount-program").write_text("false")
         self.place([["storage", "caches"]])
-        self.assertTrue(self.on_disk(BROWSERS).samefile(browser.parent))
+        for relative, path in ((BROWSERS, browser.parent), (".local/share/containers", image.parent.parent)):
+            self.assertTrue(self.on_disk(relative).samefile(path))
 
     def test_returning_to_the_root_disk_keeps_the_files(self):
         self.place([["storage"]])
@@ -319,13 +349,14 @@ class TestPlacement(unittest.TestCase):
         source = self.on_disk(CAPTURES)
         source.parent.mkdir(parents=True)
         source.symlink_to(self.home)
-        with self.assertRaisesRegex(RuntimeError, "does not belong"):
-            self.place([["storage"]])
+        self.assertIn("does not belong", self.place([["storage"]]))
+        self.assertFalse((self.home / CAPTURES).is_symlink())
         source.unlink()
         unit = self.units / (str(self.home / CAPTURES).strip("/").replace("/", "-") + ".mount")
         unit.write_text("[Mount]\nWhat=/elsewhere\n")
-        with self.assertRaisesRegex(RuntimeError, "unmanaged mount"):
-            self.place([["storage"]])
+        self.assertIn("unmanaged mount", self.place([["storage"]]))
+        self.assertEqual(unit.read_text(), "[Mount]\nWhat=/elsewhere\n")
+        self.assertFalse((self.home / CAPTURES).is_symlink())
 
     def test_dry_run_changes_nothing(self):
         with patch.object(steps, "is_dry_run", return_value=True):

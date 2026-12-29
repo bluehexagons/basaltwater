@@ -80,6 +80,14 @@ class HostSnapshotTest(unittest.TestCase):
         ]})
         self.assertEqual({row["label"] for row in rows}, {"/", "/srv", "/home"})
 
+    def test_directories_placed_on_a_data_disk_do_not_repeat_its_usage(self) -> None:
+        disk, placed = "/dev/mapper/basaltwater_bulk-data", "/.basaltwater/home/agent/.npm"
+        rows = self._collect({"filesystems": [
+            _mount(), _mount("/srv/bulk", disk),
+            _mount("/home/agent/.npm", f"{disk}[{placed}]", fsroot=placed),
+        ]})
+        self.assertEqual([row["label"] for row in rows], ["/", "/srv/bulk"])
+
     def test_large_counters_round_up_without_float_precision_loss(self) -> None:
         unit = 2**54
         total = 100 * unit

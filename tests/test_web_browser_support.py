@@ -188,6 +188,21 @@ class BrowserRunRetentionTests(unittest.TestCase):
         self.assertTrue(all(path.is_dir() for path in runs[:10]))
         self.assertFalse(any(path.exists() for path in runs[10:]))
 
+    def test_runs_on_a_data_disk_expire_but_remote_and_nested_mounts_are_kept(self):
+        for index in range(11):
+            self.saved(f"run-{index:08d}", 20 + index)
+        oldest, local = str(self.evidence / "run-00000010"), {"/": "ext4"}
+        for mounts, report in (
+            (local | {str(self.evidence): "nfs4"}, {"selected": 0, "deferred": 0}),
+            (local | {str(self.evidence): "ext4", oldest: "ext4"}, {"selected": 0, "deferred": 0}),
+            (local | {str(self.evidence): "ext4"}, {"selected": 1, "deferred": 0}),
+        ):
+            with self.subTest(mounts=mounts), patch.object(browser_test_runs, "_mounts", return_value=mounts):
+                result = self.clean()
+                self.assertEqual({key: result[key] for key in report}, report)
+                self.assertEqual(bool(result["failures"]), "nfs4" in mounts.values())
+        self.assertFalse(Path(oldest).exists())
+
     def test_preserves_recent_busy_incomplete_linked_and_renamed_runs(self):
         recent = [self.saved(f"run-{index:08d}", 13) for index in range(12)]
         expired = self.saved("run-expired0", 30)
