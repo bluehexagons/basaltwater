@@ -16,10 +16,11 @@
 | `--allow-memory-overcommit` | Explicitly allow running VM memory floors to exceed the node balloon target |
 | `--storage root POOL AMOUNT` | Required root storage spec |
 | `--storage root AMOUNT` | Root storage shorthand using saved defaults or `auto` |
-| `--storage NAME POOL AMOUNT` | Declare a named non-root QEMU data disk; repeatable and addable to a saved managed VM when paired with a new mount |
+| `--storage NAME POOL AMOUNT` | Declare a named non-root QEMU data disk; repeatable and addable to a saved managed VM when paired with a new mount or cache |
 | `--storage NAME AMOUNT` | Named-disk shorthand using the root-pool default |
-| `--storage-mount NAME PATH [FILESYSTEM] [empty]` | Prepare the matching blank data disk at an empty guest path; filesystem defaults to `ext4` and may be `ext4` or `xfs` |
+| `--storage-mount NAME PATH [FILESYSTEM] [empty]` | Prepare the matching blank data disk at an empty guest path; filesystem defaults to `ext4` and may be `ext4`, `xfs` or `btrfs` |
 | `--storage-cache DATA_NAME CACHE_NAME [MODE]` | Consume a second named VM disk as an LVM cache for a mounted data disk; mode defaults to `writethrough` and may be `writethrough` or `writeback` |
+| `--no-storage-cache DATA_NAME` | Detach the cache from a saved VM's data disk and keep its data; repeatable |
 | `--storage template POOL` | LXC template storage spec |
 | `--storage template` | LXC shorthand for the saved/default template pool |
 | `--cores N` | Guest vCPU count |
@@ -81,17 +82,20 @@ Notes:
   provider verifies every saved disk, enough capacity, and enough SCSI slots
   for the complete request before attaching only the authorized new
   identities. Rerunning the same concise declaration after success is valid
-  and performs no duplicate attachment. Additive cache media, swap disks,
-  `/home`, LXC disks, manual-volume adoption, replacement, detach, and resize
-  remain unsupported.
+  and performs no duplicate attachment. A `--storage-cache` for a new or
+  existing data disk can be added the same way. Additive swap disks, `/home`,
+  LXC disks, manual-volume adoption, replacement, detach, and resize remain
+  unsupported.
 - `--storage-cache` builds a guest-side LVM cache from two entire blank disks.
   Put the data disk on the durable pool and the cache disk on SSD storage. The
   data disk retains its normal `--storage-mount`; the cache disk must not have
   one. `writethrough` is the safer default because writes reach both the cache
   and origin before completion. `writeback` can improve write latency but
   accepts additional data-loss risk if the cache volume or its backing SSD is
-  lost. This declaration is provisioning-only and does not adopt an existing
-  VG, partitioned disk, or populated filesystem.
+  lost. It can be declared for a new VM or
+  [added to an existing one](../storage/ssd-and-hdd.md#add-a-cache-to-an-existing-vm).
+  Setup does not adopt a volume group it did not create or cache a plain
+  partition.
 - Automated mounting accepts only a confirmed blank disk and an empty `/data`
   path, a path below `/srv`, `/var/lib`, `/opt`, or `/mnt`, or `/home` while
   provisioning a new QEMU VM. The `/home` case mounts the disk before the

@@ -7,6 +7,7 @@ recovery. For applications that store data on a host, see
 
 | Guide | Use it for |
 | --- | --- |
+| [SSD and hard drive](ssd-and-hdd.md) | Place data on each disk, and add or remove an SSD cache |
 | [Storage operations](storage-operations.md) | Rsync mirrors, par2 protection, schedules, and operation locks |
 | [Host storage maintenance](host-maintenance.md) | Setup/deployment headroom checks and guarded native cache budgets |
 | [Shares & Data panel](../services/shares-data.md) | Browse managed share access, recurring copies and scrub findings |

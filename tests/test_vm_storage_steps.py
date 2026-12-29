@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import sys
 import tempfile
 import unittest
@@ -176,30 +177,24 @@ class TestDiskIdentity(unittest.TestCase):
 
 
 class TestDiskPreparationSafety(unittest.TestCase):
-    @patch("common.storage_steps._run_capture")
-    def test_failed_signature_scan_never_partitions_disk(self, mock_run):
-        mock_run.return_value = _result(returncode=1, stderr="permission denied")
-        with self.assertRaisesRegex(RuntimeError, "Could not inspect"):
-            storage_steps._partition_for_mount(
-                {"path": "/dev/sdb", "children": []}, "it-data", "2G"
-            )
-        self.assertEqual(mock_run.call_count, 1)
-        self.assertTrue(mock_run.call_args.args[0].startswith("wipefs "))
+    def test_new_disk_is_initialized_only_when_blank(self):
+        disk = {"path": "/dev/sdb", "type": "disk", "serial": "bw-data", "children": []}
+        for change, wipefs, message in (
+            ({}, _result(returncode=1, stderr="permission denied"), "Could not inspect"),
+            ({}, _result(stdout="ext4\n"), "signatures found: ext4"),
+            ({"fstype": "ext4"}, _result(), "Refusing nonblank"),
+            ({"pttype": "dos"}, _result(), "Refusing nonblank"),
+            ({"mountpoints": ["/srv/other"]}, _result(), "Refusing nonblank"),
+        ):
+            with (
+                self.subTest(change=change, message=message),
+                patch.object(storage_steps, "_run_capture", return_value=wipefs) as run,
+                self.assertRaisesRegex(RuntimeError, message),
+            ):
+                storage_steps._data_device("data", disk | change, "bw-data", "2G")
+            self.assertTrue(all(item.args[0].startswith("wipefs ") for item in run.call_args_list))
 
-    @patch("common.storage_steps._wipefs_signatures", return_value=["ext4"])
-    def test_refuses_signatures_on_unpartitioned_disk(self, _signatures):
-        disk = {
-            "path": "/dev/sdb",
-            "type": "disk",
-            "size": 2 * 1024**3,
-            "serial": "it-data",
-            "children": [],
-        }
-
-        with self.assertRaisesRegex(RuntimeError, "signatures found: ext4"):
-            storage_steps._partition_for_mount(disk, "it-data", "2G")
-
-    def test_partition_for_mount_rejects_partition_below_declared_capacity(self):
+    def test_plain_partition_rejects_partition_below_declared_capacity(self):
         declared_bytes = 128 * 1024**3
         for partition_size in (
             8 * 1024**3,
@@ -223,11 +218,11 @@ class TestDiskPreparationSafety(unittest.TestCase):
                     with self.assertRaisesRegex(
                         RuntimeError, "partition.*smaller than declared"
                     ):
-                        storage_steps._partition_for_mount(disk, "bw-data", "128G")
+                        storage_steps._verified_partition(disk, "bw-data", "128G")
 
                 run.assert_not_called()
 
-    def test_partition_for_mount_allows_normal_gpt_alignment_overhead(self):
+    def test_plain_partition_allows_normal_gpt_alignment_overhead(self):
         declared_bytes = 128 * 1024**3
         disk = {
             "path": "/dev/sdb",
@@ -243,11 +238,11 @@ class TestDiskPreparationSafety(unittest.TestCase):
         }
 
         self.assertEqual(
-            storage_steps._partition_for_mount(disk, "bw-data", "128G"),
+            storage_steps._verified_partition(disk, "bw-data", "128G"),
             "/dev/sdb1",
         )
 
-    def test_partition_for_mount_rejects_missing_or_invalid_partition_size(self):
+    def test_plain_partition_rejects_missing_or_invalid_partition_size(self):
         invalid_sizes = (None, "unknown", 0, -1, 1.5, True)
         for size in invalid_sizes:
             with self.subTest(size=size):
@@ -256,7 +251,7 @@ class TestDiskPreparationSafety(unittest.TestCase):
                     partition["size"] = size
                 disk = {"path": "/dev/sdb", "pttype": "gpt", "children": [partition]}
                 with self.assertRaisesRegex(RuntimeError, "did not report a valid size"):
-                    storage_steps._partition_for_mount(disk, "bw-data", "2G")
+                    storage_steps._verified_partition(disk, "bw-data", "2G")
 
     @patch("common.storage_steps._lsblk")
     def test_refuses_existing_wrong_filesystem(self, mock_lsblk):
@@ -400,155 +395,210 @@ class TestDiskPreparationSafety(unittest.TestCase):
             storage_steps._filesystem_uuid("/dev/sdb1")
 
 
-class TestLVMCachePreparation(unittest.TestCase):
-    @patch("common.storage_steps._find_device_by_path", return_value={"type": "lvm"})
-    @patch("common.storage_steps._run_capture")
-    def test_discovers_and_records_legacy_vg_without_relabeling(self, run, _find):
-        def result(command, **_kwargs):
-            return _result(stdout="it_data\n" if command.startswith("pvs ") else "writethrough\n")
-        run.side_effect = result
-        disks = {"data_disk": {"path": "/dev/sdb", "fstype": "LVM2_member", "serial": "it-data"},
-                 "cache_disk": {"path": "/dev/sdc", "fstype": "LVM2_member", "serial": "it-cache"}}
-        record = storage_steps._prepare_lvm_cache(VMStorageCache("data", "cache"), **disks)
+class _Interrupted(Exception):
+    """Setup stopped before a command that changes storage."""
+
+
+class _FakeLVM:
+    """Track volume groups across the native commands storage setup runs.
+
+    ``stop_before`` interrupts setup before that many changes have been made.
+    """
+
+    CHANGES = ("vgcreate", "vgextend", "vgreduce", "pvremove", "lvcreate", "lvconvert", "lvremove")
+
+    def __init__(self, *serials: str) -> None:
+        self.disks = {serial: f"/dev/sd{chr(ord('b') + index)}" for index, serial in enumerate(serials)}
+        self.labels: dict[str, str] = {}
+        self.volumes: dict[str, dict[str, str]] = {}
+        self.commands: list[str] = []
+        self.stop_before: int | None = None
+
+    def lsblk(self) -> list[dict]:
+        return [self.disk(serial) for serial in self.disks]
+
+    def disk(self, serial: str, _size: str = "") -> dict:
+        path = self.disks[serial]
+        group = self.labels.get(path)
+        children = [
+            {"type": "lvm", "path": f"/dev/mapper/{group}-{name}"}
+            for name in self.volumes.get(group or "", {})
+        ]
+        return {"type": "disk", "path": path, "serial": serial, "size": 2**40, "children": children,
+                "fstype": "LVM2_member" if path in self.labels else None}
+
+    def run(self, command: str, *, check: bool = True):
+        del check
+        words = shlex.split(command)
+        if words[0] in self.CHANGES:
+            if self.stop_before is not None and len(self.commands) >= self.stop_before:
+                raise _Interrupted(command)
+            self.commands.append(command)
+            getattr(self, words[0])(words)
+        elif words[0] == "pvs":
+            return _result(stdout=f"  {self.labels[words[-1]]}\n")
+        elif words[0] == "lvs":
+            if words[-1] not in self.volumes:
+                return _result(returncode=5, stderr="Volume group not found")
+            return _result(stdout="".join(
+                f"  {name}|{mode}\n" for name, mode in self.volumes[words[-1]].items()))
+        elif words[0] not in {"wipefs", "udevadm"}:
+            raise AssertionError(f"Unexpected storage command: {command}")
+        return _result()
+
+    def vgcreate(self, words):
+        assert words[-1] not in self.labels or self.labels[words[-1]] == ""
+        self.labels[words[-1]] = words[-2]
+        self.volumes[words[-2]] = {}
+
+    def vgextend(self, words):
+        assert self.labels.get(words[-1], "") == ""
+        assert words[-2] in self.volumes
+        self.labels[words[-1]] = words[-2]
+
+    def vgreduce(self, words):
+        assert self.labels[words[-1]] == words[-2]
+        self.labels[words[-1]] = ""
+
+    def pvremove(self, words):
+        assert self.labels[words[-1]] == ""
+        del self.labels[words[-1]]
+
+    def lvcreate(self, words):
+        name = words[words.index("--name") + 1]
+        assert self.labels[words[-1]] == words[-2]
+        assert name not in self.volumes[words[-2]]
+        self.volumes[words[-2]][name] = ""
+
+    def lvconvert(self, words):
+        group = words[-1].split("/")[0]
+        if "--uncache" in words:
+            assert self.volumes[group]["data"]
+            self.volumes[group]["data"] = ""
+            return
+        assert "cache" in self.volumes[group]
+        del self.volumes[group]["cache"]
+        self.volumes[group]["data"] = words[words.index("--cachemode") + 1]
+
+    def lvremove(self, words):
+        group, name = words[-1].split("/")
+        del self.volumes[group][name]
+
+
+class TestLVMStorage(unittest.TestCase):
+    CACHE = VMStorageCache("data", "cache")
+
+    def _lvm(self, *serials: str) -> _FakeLVM:
+        lvm = _FakeLVM(*serials)
+        self.enterContext(patch.object(storage_steps, "_run_capture", side_effect=lvm.run))
+        self.enterContext(patch.object(storage_steps, "_lsblk", side_effect=lvm.lsblk))
+        return lvm
+
+    def _attach(self, lvm, **recorded):
+        return storage_steps._prepare_lvm_cache(
+            self.CACHE, data_disk=lvm.disk("bw-data"), cache_disk=lvm.disk("bw-cache"), **recorded)
+
+    def _repeat_until_done(self, lvm, operation):
+        """Stop before each storage change in turn, then let a rerun finish."""
+        for stop in range(20):
+            lvm.stop_before = stop
+            try:
+                return operation()
+            except _Interrupted:
+                continue
+        self.fail("Setup never finished after interruptions")
+
+    def test_blank_disk_gets_its_own_volume_after_any_interruption(self):
+        lvm = self._lvm("bw-data")
+        device, group = self._repeat_until_done(
+            lvm, lambda: storage_steps._data_device("data", lvm.disk("bw-data"), "bw-data", "2G"))
+        self.assertEqual((device, group), ("/dev/mapper/basaltwater_data-data", "basaltwater_data"))
+        self.assertEqual([command.split()[0] for command in lvm.commands], ["vgcreate", "lvcreate"])
+
+    def test_cache_joins_a_new_or_existing_data_volume_after_any_interruption(self):
+        for existing in (False, True):
+            with self.subTest(existing=existing):
+                lvm = self._lvm("bw-data", "bw-cache")
+                mounted = None
+                if existing:
+                    _device, group = storage_steps._data_device("data", lvm.disk("bw-data"), "bw-data", "2G")
+                    mounted = {"volume_group": group}
+                    lvm.commands.clear()
+                record = self._repeat_until_done(lvm, lambda: self._attach(lvm, mounted=mounted))
+                self.assertEqual(lvm.volumes, {"basaltwater_data": {"data": "writethrough"}})
+                self.assertEqual(record["device"], "/dev/mapper/basaltwater_data-data")
+                self.assertEqual(record["cache_serial"], "bw-cache")
+                if existing:
+                    self.assertFalse(any("/dev/sdb" in command for command in lvm.commands))
+                lvm.commands.clear()
+                self.assertEqual(self._attach(lvm, prior=record), record)
+                self.assertEqual(lvm.commands, [])
+
+    def test_removed_cache_leaves_data_in_place_after_any_interruption(self):
+        lvm = self._lvm("bw-data", "bw-cache")
+        record = self._attach(lvm)
+        lvm.commands.clear()
+        self._repeat_until_done(lvm, lambda: storage_steps._remove_lvm_cache(record))
+        self.assertEqual(lvm.volumes, {"basaltwater_data": {"data": ""}})
+        self.assertIsNone(lvm.disk("bw-cache")["fstype"])
+        self.assertTrue(lvm.commands[0].startswith("lvconvert --yes --uncache "))
+        lvm.commands.clear()
+        storage_steps._remove_lvm_cache(record)
+        self.assertEqual(lvm.commands, [])
+        self.assertEqual(self._attach(lvm)["mode"], "writethrough")
+
+    def test_retained_volume_group_name_is_recorded_without_relabeling(self):
+        lvm = self._lvm("it-data", "it-cache")
+        lvm.labels = {"/dev/sdb": "it_data", "/dev/sdc": "it_data"}
+        lvm.volumes = {"it_data": {"data": "writethrough"}}
+        disks = {"data_disk": lvm.disk("it-data"), "cache_disk": lvm.disk("it-cache")}
+        record = storage_steps._prepare_lvm_cache(self.CACHE, **disks)
         self.assertEqual(record["volume_group"], "it_data")
         self.assertEqual(record["data_serial"], "it-data")
         self.assertEqual(record["device"], "/dev/mapper/it_data-data")
-        self.assertTrue(all(item.args[0].startswith(("pvs ", "lvs ")) for item in run.call_args_list))
-        run.reset_mock()
-        storage_steps._prepare_lvm_cache(VMStorageCache("data", "cache"), prior=record, **disks)
-        self.assertTrue(all(item.args[0].startswith(("pvs ", "lvs ")) for item in run.call_args_list))
+        self.assertEqual(storage_steps._prepare_lvm_cache(self.CACHE, prior=record, **disks), record)
+        self.assertEqual(lvm.commands, [])
 
-    @patch("common.storage_steps._run_capture", return_value=_result(returncode=5))
-    def test_missing_recorded_cache_never_initializes_disks(self, run):
-        with self.assertRaisesRegex(RuntimeError, "Recorded LVM cache is missing"):
-            storage_steps._prepare_lvm_cache(VMStorageCache("data", "cache"),
-                data_disk={"path": "/dev/sdb"}, cache_disk={"path": "/dev/sdc"},
-                prior={"volume_group": "it_data", "cache_name": "cache"})
-        self.assertEqual(run.call_count, 1)
+    def test_recorded_storage_is_never_initialized_again(self):
+        prior = {"data_name": "data", "cache_name": "cache", "volume_group": "basaltwater_data"}
+        for labels, volumes, recorded, message in (
+            ({}, {}, {"prior": prior}, "volume group is missing"),
+            ({}, {}, {"mounted": {"volume_group": "basaltwater_data"}}, "now blank"),
+            ({}, {}, {"mounted": {}}, "now blank"),
+            ({"/dev/sdb": "basaltwater_data"}, {"basaltwater_data": {}}, {"prior": prior}, "volume is missing"),
+            ({"/dev/sdb": "basaltwater_data"}, {"basaltwater_data": {"data": ""}}, {"prior": prior}, "disk is missing"),
+            ({"/dev/sdb": "basaltwater_data", "/dev/sdc": "basaltwater_data"},
+             {"basaltwater_data": {"data": ""}}, {"prior": prior}, "cache is missing"),
+            ({"/dev/sdb": "other"}, {"other": {}}, {}, "belongs to LVM volume group other"),
+            ({"/dev/sdb": "basaltwater_data", "/dev/sdc": "other"},
+             {"basaltwater_data": {"data": ""}, "other": {}}, {}, "does not own"),
+        ):
+            with self.subTest(message=message):
+                lvm = self._lvm("bw-data", "bw-cache")
+                lvm.labels, lvm.volumes = dict(labels), dict(volumes)
+                with self.assertRaisesRegex(RuntimeError, message):
+                    self._attach(lvm, **recorded)
+                self.assertEqual(lvm.commands, [])
 
-    @patch("common.storage_steps._find_device_by_path", return_value={"type": "lvm"})
-    @patch("common.storage_steps._wipefs_signatures", return_value=[])
-    @patch("common.storage_steps._run_capture")
-    def test_creates_writethrough_cache_from_two_blank_disks(
-        self,
-        mock_run,
-        _wipefs,
-        _find_device,
-    ):
-        def run_side_effect(command: str, **_kwargs: object):
-            if command.startswith("lvs "):
-                return _result(returncode=5)
-            return _result()
+    def test_cache_mode_and_disk_changes_are_refused(self):
+        lvm = self._lvm("bw-data", "bw-cache")
+        record = self._attach(lvm)
+        lvm.commands.clear()
+        for cache, message in (
+            (VMStorageCache("data", "cache", "writeback"), "expected writeback"),
+            (VMStorageCache("data", "other"), "device selection changed"),
+        ):
+            with self.subTest(message=message), self.assertRaisesRegex(RuntimeError, message):
+                storage_steps._prepare_lvm_cache(
+                    cache, data_disk=lvm.disk("bw-data"), cache_disk=lvm.disk("bw-cache"), prior=record)
+        self.assertEqual(lvm.commands, [])
 
-        mock_run.side_effect = run_side_effect
-        record = storage_steps._prepare_lvm_cache(
-            VMStorageCache("data", "cache"),
-            data_disk={"path": "/dev/sdb", "children": []},
-            cache_disk={"path": "/dev/sdc", "children": []},
-        )
-
-        commands = [item.args[0] for item in mock_run.call_args_list]
-        self.assertIn(
-            "pvcreate --yes --zero y -- /dev/sdb /dev/sdc",
-            commands,
-        )
-        self.assertIn(
-            "lvconvert --yes --type cache --cachevol basaltwater_data/cache "
-            "--cachemode writethrough basaltwater_data/data",
-            commands,
-        )
-        self.assertEqual(record["device"], "/dev/mapper/basaltwater_data-data")
-
-    @patch("common.storage_steps._find_device_by_path", return_value={"type": "lvm"})
-    @patch("common.storage_steps._wipefs_signatures", return_value=[])
-    @patch("common.storage_steps._run_capture")
-    def test_failed_conversion_removes_new_vg_and_pvs(
-        self,
-        mock_run,
-        _wipefs,
-        _find_device,
-    ):
-        def run_side_effect(command: str, **_kwargs: object):
-            if command.startswith("lvs "):
-                return _result(returncode=5)
-            if command.startswith("lvconvert "):
-                raise RuntimeError("conversion failed")
-            return _result()
-
-        mock_run.side_effect = run_side_effect
-
-        with self.assertRaisesRegex(RuntimeError, "conversion failed"):
-            storage_steps._prepare_lvm_cache(
-                VMStorageCache("data", "cache"),
-                data_disk={"path": "/dev/sdb", "children": []},
-                cache_disk={"path": "/dev/sdc", "children": []},
-            )
-
-        commands = [item.args[0] for item in mock_run.call_args_list]
-        self.assertIn("vgremove --yes --force basaltwater_data", commands)
-        self.assertIn(
-            "pvremove --yes -- /dev/sdb /dev/sdc",
-            commands,
-        )
-
-    @patch("common.storage_steps._wipefs_signatures", return_value=[])
-    @patch("common.storage_steps._run_capture")
-    def test_failed_pv_creation_or_vg_cleanup_preserves_pv_labels(self, mock_run, _wipefs):
-        for failed_command in ("pvcreate ", "vgremove "):
-            with self.subTest(failed_command=failed_command):
-                mock_run.reset_mock()
-
-                def run_side_effect(command, **_kwargs):
-                    if command.startswith("lvs "):
-                        return _result(returncode=5)
-                    if command.startswith("pvcreate ") and failed_command == "pvcreate ":
-                        raise RuntimeError("creation failed")
-                    if command.startswith("lvconvert "):
-                        raise RuntimeError("conversion failed")
-                    if command.startswith("vgremove "):
-                        return _result(returncode=5)
-                    return _result()
-
-                mock_run.side_effect = run_side_effect
-                with self.assertRaises(RuntimeError):
-                    storage_steps._prepare_lvm_cache(
-                        VMStorageCache("data", "cache"),
-                        data_disk={"path": "/dev/sdb", "children": []},
-                        cache_disk={"path": "/dev/sdc", "children": []},
-                    )
-                self.assertFalse(any(
-                    item.args[0].startswith("pvremove ") for item in mock_run.call_args_list
-                ))
-
-    @patch("common.storage_steps._find_device_by_path", return_value={"type": "lvm"})
-    @patch("common.storage_steps._verify_lvm_physical_volume")
-    @patch("common.storage_steps._run_capture")
-    def test_rerun_verifies_existing_cache_mode_and_pvs(
-        self,
-        mock_run,
-        mock_verify_pv,
-        _find_device,
-    ):
-        mock_run.return_value = _result(stdout=" writethrough \n")
-
-        storage_steps._prepare_lvm_cache(
-            VMStorageCache("data", "cache"),
-            data_disk={"path": "/dev/sdb", "children": [{"type": "lvm"}]},
-            cache_disk={"path": "/dev/sdc", "children": [{"type": "lvm"}]},
-        )
-
-        self.assertEqual(mock_verify_pv.call_count, 2)
-
-    @patch("common.storage_steps._run_capture")
-    def test_rejects_cache_mode_drift(self, mock_run):
-        mock_run.return_value = _result(stdout="writeback\n")
-
-        with self.assertRaisesRegex(RuntimeError, "expected writethrough"):
-            storage_steps._prepare_lvm_cache(
-                VMStorageCache("data", "cache"),
-                data_disk={"path": "/dev/sdb"},
-                cache_disk={"path": "/dev/sdc"},
-            )
+    def test_plain_partition_explains_how_to_get_a_cache(self):
+        lvm = self._lvm("bw-data", "bw-cache")
+        disk = {"path": "/dev/sdb", "pttype": "gpt", "children": [{"type": "part", "path": "/dev/sdb1"}]}
+        with self.assertRaisesRegex(RuntimeError, "plain partition.*copy the data"):
+            storage_steps._prepare_lvm_cache(self.CACHE, data_disk=disk, cache_disk=lvm.disk("bw-cache"))
+        self.assertEqual(lvm.commands, [])
 
 
 class TestPrepareMount(unittest.TestCase):
@@ -581,7 +631,7 @@ class TestPrepareMount(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             with (patch.object(storage_steps, "_wait_for_declared_disk", return_value={"serial": "it-data"}),
                   patch.object(storage_steps, "_mounted_info", return_value=None),
-                  patch.object(storage_steps, "_partition_for_mount", return_value="/dev/sdb1"),
+                  patch.object(storage_steps, "_data_device", return_value=("/dev/sdb1", None)),
                   patch.object(storage_steps, "_ensure_filesystem", return_value="12345678-abcd"),
                   patch.object(storage_steps, "_systemd_mount_unit", return_value="srv-data.mount"),
                   patch.object(storage_steps, "_verify_active_mount", return_value=("/dev/sdb1", "ext4")),
@@ -600,7 +650,7 @@ class TestPrepareMount(unittest.TestCase):
             with (
                 patch("common.storage_steps._mounted_info", return_value=None),
                 patch("common.storage_steps._find_declared_disk") as find_disk,
-                patch("common.storage_steps._partition_for_mount") as partition,
+                patch("common.storage_steps._data_device") as prepare,
             ):
                 with self.assertRaisesRegex(RuntimeError, "must be empty"):
                     storage_steps._prepare_mount(
@@ -611,7 +661,7 @@ class TestPrepareMount(unittest.TestCase):
                     )
 
             find_disk.assert_not_called()
-            partition.assert_not_called()
+            prepare.assert_not_called()
 
     def test_writes_native_mount_unit_and_marker_after_verification(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -620,8 +670,8 @@ class TestPrepareMount(unittest.TestCase):
             with (
                 patch("common.storage_steps._find_declared_disk", return_value={}),
                 patch(
-                    "common.storage_steps._partition_for_mount",
-                    return_value="/dev/sdb1",
+                    "common.storage_steps._data_device",
+                    return_value=("/dev/sdb1", None),
                 ),
                 patch(
                     "common.storage_steps._ensure_filesystem",
@@ -683,7 +733,7 @@ class TestPrepareMount(unittest.TestCase):
                 ),
                 patch.object(storage_steps, "_mounted_info", return_value=None),
                 patch.object(
-                    storage_steps, "_partition_for_mount", return_value="/dev/sdb1"
+                    storage_steps, "_data_device", return_value=("/dev/sdb1", None)
                 ),
                 patch.object(
                     storage_steps,
@@ -718,8 +768,8 @@ class TestPrepareMount(unittest.TestCase):
                     return_value={"children": [{"type": "part"}]},
                 ),
                 patch(
-                    "common.storage_steps._partition_for_mount",
-                    return_value="/dev/sdc1",
+                    "common.storage_steps._data_device",
+                    return_value=("/dev/sdc1", None),
                 ),
                 patch(
                     "common.storage_steps._ensure_filesystem",
@@ -905,7 +955,7 @@ class TestSetupVMStorage(unittest.TestCase):
 
         prepare_cache.assert_called_once()
         self.assertEqual(
-            prepare_mount.call_args.kwargs["prepared_device"],
+            prepare_mount.call_args.kwargs["cache_record"]["device"],
             "/dev/mapper/it_data-data",
         )
         self.assertEqual(

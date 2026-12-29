@@ -31,7 +31,8 @@ from lib.ssh_utils import (
 )
 from lib.types import StrList
 from lib.validation import validate_network_interface_name
-from lib.validators import validate_ip_address, validate_username
+from lib.validators import validate_host, validate_ip_address, validate_username
+from lib.vm_storage import storage_disk_serials
 
 
 class ProvisionError(Exception):
@@ -1137,6 +1138,44 @@ def ensure_guest_ipv4_route(
         print(f"  ✓ Repaired guest IPv4 default route via {gateway_ip}")
     else:
         print(f"  ✓ Guest IPv4 default route already uses {gateway_ip}")
+
+
+def require_cacheable_guest_disks(
+    host: str, username: str, ssh_key: Optional[str], names: StrList,
+) -> None:
+    """Refuse a cache for a guest data disk that has no LVM volume to attach it to."""
+
+    if not validate_username(username) or not validate_host(host):
+        raise ProvisionError("Invalid guest SSH endpoint")
+    batch_mode = ssh_batch_mode()
+    result = subprocess.run(
+        build_ssh_command(
+            host, username, ssh_key,
+            remote_command="lsblk --json --nodeps --output SERIAL,FSTYPE",
+            batch_mode=batch_mode,
+            control_path=get_ssh_control_path(host, username, ssh_key),
+        ),
+        capture_output=True, text=True, check=False,
+        timeout=ssh_process_timeout(60, batch_mode=batch_mode),
+    )
+    if result.returncode != 0:
+        raise ProvisionError(
+            f"Could not inspect data disks on {host}: {command_error(result, 'SSH failed')}"
+        )
+    try:
+        devices = parse_json(result.stdout)["blockdevices"]
+        formats = {device["serial"]: device["fstype"] for device in devices if device.get("serial")}
+    except (ValueError, TypeError, KeyError, AttributeError) as exc:
+        raise ProvisionError(f"Could not read the data disks reported by {host}") from exc
+    for name in names:
+        observed = [formats[serial] for serial in storage_disk_serials(name) if serial in formats]
+        if not observed:
+            raise ProvisionError(f"Data disk {name} is not visible on {host}")
+        if observed != ["LVM2_member"]:
+            raise ProvisionError(
+                f"Data disk {name} was set up as a plain partition, which cannot take a cache. "
+                "Add a new data disk with its own cache in one command, then copy the data to it"
+            )
 
 
 def _guest_ssh_reachable_from_controller(target_ip: str, *, count_refusal: bool = False) -> bool:

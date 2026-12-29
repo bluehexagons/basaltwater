@@ -427,6 +427,17 @@ def _add_storage_arguments(parser: argparse.ArgumentParser, *, for_remote: bool)
             else argparse.SUPPRESS
         ),
     )
+    if not for_remote:
+        parser.add_argument(
+            "--no-storage-cache",
+            dest="removed_storage_caches",
+            action="append",
+            metavar="DATA_NAME",
+            help=(
+                "Detach the cache from a saved VM data disk and keep its data; "
+                "repeat as needed"
+            ),
+        )
 
 
 def _add_swap_arguments(parser: argparse.ArgumentParser) -> None:

@@ -93,23 +93,20 @@ virtual disk, add an LVM cache declaration:
 --storage-mount data /srv/data ext4 empty
 ```
 
-Basaltwater verifies both whole disks are blank, creates a guest-side LVM
-volume group named `basaltwater_NAME` (hyphens become underscores), consumes
-the entire SSD disk as cache media, and formats and
-mounts the resulting cached logical volume. The cache disk is not mounted and
-must not have a `--storage-mount`. `writethrough` is the default and safer mode:
-a completed write has reached both the cache and the HDD origin. `writeback`
-can reduce write latency but accepts additional data-loss risk if the cache
-volume or SSD fails; use it only with an explicit power-loss and recovery
-plan. Cache creation is provisioning-only. Reruns verify and retain an existing
-managed cache, including its volume group and both physical volumes. Unmanaged
-VGs, partitions, signatures, or filesystems are rejected for cache creation.
-Signature-scan failures also stop setup before partitioning or formatting.
-Repeated identical LVM mapper records are accepted when both backing disks
-report the same cached volume; conflicting records stop setup. If cache
-creation fails, cleanup removes PV labels only after successful PV creation
-and, when needed, successful removal of the new VG. Failed or uncertain cleanup
-preserves the remaining metadata for inspection instead of force-erasing it.
+Basaltwater verifies that both whole disks are blank, creates a guest-side LVM
+volume group named `basaltwater_NAME` (hyphens become underscores) and uses the
+entire SSD disk as cache media. The cache disk is not mounted and must not have
+a `--storage-mount`. `writethrough` is the default and safer mode: a completed
+write has reached both the cache and the HDD origin. `writeback` can reduce
+write latency but accepts additional data-loss risk if the cache volume or SSD
+fails; use it only with an explicit power-loss and recovery plan.
+
+Reruns verify and retain an existing managed cache, including its volume group
+and both physical volumes. Unmanaged volume groups, partitions, signatures or
+filesystems are rejected, and a failed signature scan stops setup before it
+changes a disk. If setup stops partway, rerun it. It continues from the volume
+group already on the disks. You can also
+[add or remove a cache later](../storage/ssd-and-hdd.md#add-a-cache-to-an-existing-vm).
 
 For a separate home filesystem on a newly provisioned VM:
 
@@ -119,13 +116,14 @@ For a separate home filesystem on a newly provisioned VM:
 ```
 
 After SSH becomes ready, target setup identifies each disk by serial and
-declared capacity, partitions a confirmed blank disk, and checks that its sole
-GPT partition reports the declared capacity (allowing up to 2 MiB for GPT and
-alignment overhead) before formatting. It creates a required UUID-based
-systemd mount with a `local-fs.target` requirement. Reruns reconcile older weak
-`Wants` links before starting the mount. Existing signatures, an ambiguous
-device, an undersized or unreported partition, a nonempty mount path, a wrong
-filesystem, or a failed mount stops setup. The mount does not use `nofail`, and
+declared capacity. It gives a confirmed blank disk its own LVM volume group and
+formats the single volume in it, so a cache can join the disk later. Data disks
+from earlier releases keep their plain GPT partition, which setup checks against
+the declared capacity (allowing up to 2 MiB for GPT and alignment overhead).
+Setup creates a required UUID-based systemd mount with a `local-fs.target`
+requirement. Reruns reconcile older weak `Wants` links before starting the
+mount. Existing signatures, an ambiguous device, an undersized partition, a
+nonempty mount path, a wrong filesystem, or a failed mount stops setup. The mount does not use `nofail`, and
 a marker on the mounted filesystem prevents an empty root-disk directory from
 passing application checks. Gogs and agent repository setup verify the mount
 before writing and reject non-normalized paths rather than letting path

@@ -17,6 +17,7 @@ Run `basaltw setup --help` for the current system types and their descriptions.
 from __future__ import annotations
 
 import argparse
+import copy
 import os
 import sys
 from typing import TYPE_CHECKING
@@ -1747,6 +1748,47 @@ def _canonical_storage_mount(spec: StrList) -> tuple[str, str, str, str]:
     )
 
 
+def _canonical_storage_cache(spec: StrList) -> tuple[str, str, str]:
+    """Return a cache declaration with its mode made explicit."""
+
+    return spec[0], spec[1], spec[2] if len(spec) >= 3 else "writethrough"
+
+
+def _without_storage_caches(
+    cached_config: Optional[SetupConfig], args: argparse.Namespace,
+) -> Optional[SetupConfig]:
+    """Return the saved VM without the caches this command removes.
+
+    The cache disks leave the declaration too. Setup detaches each cache inside
+    the guest, and the blank disk stays attached until the operator removes it.
+    Naming a cache that is already gone is not an error, so the command can run
+    again after a failure.
+    """
+
+    names = getattr(args, "removed_storage_caches", None)
+    if not names:
+        return cached_config
+    if cached_config is None or cached_config.machine_type != "vm":
+        raise ValueError("--no-storage-cache requires a saved managed VM and --provision-on")
+    if any(getattr(args, field, None) is not None
+           for field in ("container_storage", "storage_mounts", "storage_caches")):
+        raise ValueError("Remove a storage cache on its own, before changing other disks")
+    mounted = {spec[0] for spec in cached_config.storage_mounts or [] if spec}
+    unknown = sorted(set(names) - mounted)
+    if unknown:
+        raise ValueError(f"--no-storage-cache names no mounted data disk: {', '.join(unknown)}")
+    removed = [spec for spec in cached_config.storage_caches or [] if spec[0] in names]
+    media = {spec[1] for spec in removed}
+    saved = copy.copy(cached_config)
+    saved.storage_caches = [spec for spec in saved.storage_caches or [] if spec[0] not in names] or None
+    saved.container_storage = [spec for spec in saved.container_storage or [] if spec[0] not in media]
+    saved.vm_disk_settings = [spec for spec in saved.vm_disk_settings or [] if spec[0] not in media] or None
+    for name in sorted(media):
+        print(f"  ℹ Cache disk {name} stays attached to the VM. After setup, detach the disk "
+              f"with serial bw-{name} in Proxmox to reclaim its space.")
+    return saved
+
+
 def _merge_additive_vm_storage(
     config: SetupConfig,
     cached_config: Optional[SetupConfig],
@@ -1754,7 +1796,7 @@ def _merge_additive_vm_storage(
     *,
     provider_rebind: bool = False,
 ) -> Optional[set[str]]:
-    """Merge additive mounted disks into a saved managed VM layout.
+    """Merge added data disks and caches into a saved managed VM layout.
 
     Existing declarations may be omitted for a concise setup command or
     repeated unchanged. The returned names are the only provider identities
@@ -1769,7 +1811,10 @@ def _merge_additive_vm_storage(
         or config.machine_type != "vm"
         or cached_config.machine_type != "vm"
         or getattr(args, "container_storage", None) is None
-        or getattr(args, "storage_mounts", None) is None
+        or (
+            getattr(args, "storage_mounts", None) is None
+            and getattr(args, "storage_caches", None) is None
+        )
     ):
         return None
 
@@ -1777,13 +1822,20 @@ def _merge_additive_vm_storage(
     requested_storage = _named_specs(config.container_storage)
     cached_mounts = _named_specs(cached_config.storage_mounts)
     requested_mounts = _named_specs(config.storage_mounts)
+    cached_caches = _named_specs(cached_config.storage_caches)
+    requested_caches = _named_specs(config.storage_caches)
     if (
         not cached_storage
         or requested_storage is None
         or cached_mounts is None
         or requested_mounts is None
-        or any(len(spec) < 2 for spec in cached_mounts.values())
-        or any(len(spec) < 2 for spec in requested_mounts.values())
+        or cached_caches is None
+        or requested_caches is None
+        or any(
+            len(spec) < 2
+            for specs in (cached_mounts, requested_mounts, cached_caches, requested_caches)
+            for spec in specs.values()
+        )
         or "root" not in cached_storage
     ):
         return None
@@ -1804,18 +1856,33 @@ def _merge_additive_vm_storage(
             _canonical_storage_mount(cached_mounts[name])
         ):
             return None
+    for name in set(cached_caches) & set(requested_caches):
+        if _canonical_storage_cache(requested_caches[name]) != (
+            _canonical_storage_cache(cached_caches[name])
+        ):
+            return None
     new_mount_names = set(requested_mounts) - set(cached_mounts)
-    if new_mount_names != new_storage_names or any(
-        _canonical_storage_mount(requested_mounts[name])[1] == "/home"
-        or _canonical_storage_mount(requested_mounts[name])[3] != "empty"
-        for name in new_mount_names
+    new_cache_names = set(requested_caches) - set(cached_caches)
+    new_cache_disks = {requested_caches[name][1] for name in new_cache_names}
+    # Each new disk is either mounted or caches a mounted disk, and nothing else
+    # about the saved layout changes.
+    if (
+        new_mount_names | new_cache_disks != new_storage_names
+        or new_mount_names & new_cache_disks
+        or len(new_cache_disks) != len(new_cache_names)
+        or not new_cache_names <= set(cached_mounts) | new_mount_names
+        or any(
+            _canonical_storage_mount(requested_mounts[name])[1] == "/home"
+            or _canonical_storage_mount(requested_mounts[name])[3] != "empty"
+            for name in new_mount_names
+        )
     ):
         return None
 
-    requested_mounted_disks = (
-        set(requested_storage) & set(requested_mounts)
+    requested_managed_disks = set(requested_storage) & (
+        set(requested_mounts) | {spec[1] for spec in requested_caches.values()}
     ) - {"root", "template"}
-    if not requested_mounted_disks:
+    if not requested_managed_disks:
         return None
 
     merged_disk_settings: Optional[NestedStrList] = None
@@ -1849,11 +1916,36 @@ def _merge_additive_vm_storage(
             if name in new_mount_names
         ],
     ]
+    config.storage_caches = [
+        *[list(spec) for spec in cached_config.storage_caches or []],
+        *[
+            list(spec)
+            for name, spec in requested_caches.items()
+            if name in new_cache_names
+        ],
+    ] or None
 
     if getattr(args, "vm_disk_settings", None) is not None:
         config.vm_disk_settings = merged_disk_settings
 
     return new_storage_names
+
+
+def _check_new_cache_origins(config: SetupConfig, cached_config: SetupConfig) -> None:
+    """Check that saved disks can take a new cache before attaching its media."""
+
+    from lib.proxmox.guest import require_cacheable_guest_disks
+
+    saved_disks = {spec[0] for spec in cached_config.storage_mounts or []}
+    saved_caches = {spec[0] for spec in cached_config.storage_caches or []}
+    names = [
+        spec[0] for spec in config.storage_caches or []
+        if spec[0] in saved_disks and spec[0] not in saved_caches
+    ]
+    if names:
+        host = _provisioning_cache_target(config.host)
+        with workspace_pinned_ssh(host):
+            require_cacheable_guest_disks(host, "root", config.ssh_key, names)
 
 
 def _unsupported_cached_provisioning_changes(
@@ -1877,7 +1969,7 @@ def _unsupported_cached_provisioning_changes(
     ]
     if cached_config.machine_type == "vm":
         additive_storage_fields = (
-            {"container_storage", "storage_mounts"}
+            {"container_storage", "storage_mounts", "storage_caches"}
             if additive_storage_request
             else set()
         )
@@ -2281,7 +2373,13 @@ def run_setup_command(args: argparse.Namespace) -> int:
     except (ValueError, OSError, ResourceBusyError, ResourceLockSafetyError) as exc:
         print(f"Error: {exc}")
         return 1
-    cached_provisioning = _load_cached_provisioning_metadata(config)
+    try:
+        cached_provisioning = _without_storage_caches(
+            _load_cached_provisioning_metadata(config), args,
+        )
+    except ValueError as exc:
+        print(f"Error: {exc}")
+        return 1
     provider_rebind = _provider_rebind_requested(
         config,
         cached_provisioning,
@@ -2436,6 +2534,9 @@ def run_setup_command(args: argparse.Namespace) -> int:
                         verify_existing_storage=True,
                     )
                 elif verify_existing_storage:
+                    assert cached_provisioning is not None
+                    if not config.dry_run:
+                        _check_new_cache_origins(config, cached_provisioning)
                     storage_extension_options = (
                         {
                             "attach_missing_data_disks": (

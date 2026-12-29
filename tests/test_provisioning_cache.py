@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 from argparse import Namespace
+from contextlib import nullcontext
+import json
 import subprocess
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -610,6 +613,99 @@ class TestCachedProvisioningMetadata(unittest.TestCase):
         self.assertIsNone(
             basaltwater._merge_additive_vm_storage(current, cached, args)
         )
+
+    def _cache_request(self, storage, caches, mounts=None, *, saved_caches=None, saved_extra=()):
+        cached = _config(
+            container_storage=[["root", "local-lvm", "32G"], ["bulk", "bulk-lvm", "1T"], *saved_extra],
+            storage_mounts=[["bulk", "/srv/bulk"]],
+            storage_caches=saved_caches,
+        )
+        args = _args(container_storage=storage, storage_mounts=mounts, storage_caches=caches)
+        current = _config(container_storage=storage, storage_mounts=mounts, storage_caches=caches)
+        return current, cached, args, basaltwater._merge_additive_vm_storage(current, cached, args)
+
+    def test_cache_can_join_a_saved_disk_or_arrive_with_a_new_one(self) -> None:
+        for storage, caches, mounts, added in (
+            ([["fast", "local-lvm", "64G"]], [["bulk", "fast"]], None, {"fast"}),
+            ([["media", "bulk-lvm", "2T"], ["fast", "local-lvm", "64G"]],
+             [["media", "fast", "writethrough"]], [["media", "/srv/media"]], {"media", "fast"}),
+        ):
+            with self.subTest(caches=caches):
+                current, cached, args, additions = self._cache_request(storage, caches, mounts)
+                self.assertEqual(additions, added)
+                self.assertEqual([spec[0] for spec in current.container_storage],
+                                 ["root", "bulk", *[spec[0] for spec in storage]])
+                self.assertEqual(current.storage_mounts, [["bulk", "/srv/bulk"], *(mounts or [])])
+                self.assertEqual(current.storage_caches, caches)
+                self.assertEqual(basaltwater._unsupported_cached_provisioning_changes(
+                    current, cached, args, additive_storage_request=True), [])
+
+    def test_repeated_cache_addition_changes_nothing(self) -> None:
+        current, cached, _args_, additions = self._cache_request(
+            [["fast", "local-lvm", "64G"]], [["bulk", "fast", "writethrough"]],
+            saved_caches=[["bulk", "fast"]], saved_extra=[["fast", "local-lvm", "64G"]],
+        )
+        self.assertEqual(additions, set())
+        self.assertEqual(current.container_storage, cached.container_storage)
+        self.assertEqual(current.storage_caches, cached.storage_caches)
+
+    def test_cache_additions_reject_reused_missing_or_changed_disks(self) -> None:
+        saved = {"saved_caches": [["bulk", "fast"]], "saved_extra": [["fast", "local-lvm", "64G"]]}
+        for storage, caches, mounts, options in (
+            ([["fast", "local-lvm", "64G"]], [["other", "fast"]], None, {}),
+            ([["fast", "local-lvm", "64G"], ["spare", "local-lvm", "1G"]], [["bulk", "fast"]], None, {}),
+            ([["fast", "local-lvm", "64G"]], [["bulk", "fast"]], [["fast", "/srv/fast"]], {}),
+            ([["fast", "local-lvm", "64G"]], [["bulk", "fast", "writeback"]], None, saved),
+            ([["new", "local-lvm", "64G"]], [["bulk", "new"]], None, saved),
+        ):
+            with self.subTest(storage=storage, caches=caches, mounts=mounts):
+                *_unused, additions = self._cache_request(storage, caches, mounts, **options)
+                self.assertIsNone(additions)
+
+    def test_removed_cache_drops_its_disk_from_the_saved_layout(self) -> None:
+        cached = _config(
+            container_storage=[["root", "local-lvm", "32G"], ["bulk", "bulk-lvm", "1T"], ["fast", "local-lvm", "64G"]],
+            storage_mounts=[["bulk", "/srv/bulk"]],
+            storage_caches=[["bulk", "fast"]],
+            vm_disk_settings=[["root", "ssd=on"], ["fast", "ssd=on"]],
+        )
+        args = _args(removed_storage_caches=["bulk"])
+        with patch("builtins.print") as output:
+            saved = basaltwater._without_storage_caches(cached, args)
+        self.assertEqual(saved.container_storage, cached.container_storage[:2])
+        self.assertIsNone(saved.storage_caches)
+        self.assertEqual(saved.vm_disk_settings, [["root", "ssd=on"]])
+        self.assertEqual(cached.storage_caches, [["bulk", "fast"]])
+        self.assertIn("bw-fast", output.call_args.args[0])
+        # A retry after setup already saved the smaller layout still works.
+        again = basaltwater._without_storage_caches(saved, args)
+        self.assertEqual(again.container_storage, saved.container_storage)
+
+        for config, options in (
+            (None, {}),
+            (cached, {"removed_storage_caches": ["missing"]}),
+            (cached, {"container_storage": [["new", "local-lvm", "1G"]]}),
+        ):
+            with self.subTest(options=options), self.assertRaises(ValueError):
+                basaltwater._without_storage_caches(
+                    config, _args(**({"removed_storage_caches": ["bulk"]} | options)))
+
+    def test_guest_layout_is_checked_before_a_cache_disk_is_attached(self) -> None:
+        from lib.proxmox import guest
+
+        for devices, message in (
+            ([{"serial": "bw-bulk", "fstype": "LVM2_member"}], None),
+            ([{"serial": "it-bulk", "fstype": "LVM2_member"}, {"serial": None, "fstype": None}], None),
+            ([{"serial": "bw-bulk", "fstype": None}], "plain partition"),
+            ([{"serial": "bw-other", "fstype": "LVM2_member"}], "not visible"),
+        ):
+            result = SimpleNamespace(returncode=0, stdout=json.dumps({"blockdevices": devices}), stderr="")
+            with (
+                self.subTest(devices=devices),
+                patch.object(guest.subprocess, "run", return_value=result),
+                self.assertRaisesRegex(guest.ProvisionError, message) if message else nullcontext(),
+            ):
+                guest.require_cacheable_guest_disks("10.0.0.50", "root", None, ["bulk"])
 
     def test_reuses_metadata_when_explicit_guest_shape_matches(self) -> None:
         current = _config(

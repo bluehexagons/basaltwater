@@ -35,7 +35,8 @@ inherited.
 
 This additive path does not adopt a manually attached disk, replace a missing
 saved disk, attach data storage to LXC, add `/home` to an existing VM, create
-new cache or swap media, or detach or resize a disk. Supported empty mount
+new swap media, or detach or resize a disk. A `--storage-cache` declaration can
+[add an SSD cache](../storage/ssd-and-hdd.md#add-a-cache-to-an-existing-vm). Supported empty mount
 targets are `/data`, `/home` on a newly provisioned QEMU VM, or paths below
 `/srv`, `/var/lib`, `/opt`, and `/mnt`. For `/home`, cloud-init defers creation
 of the setup user until the blank disk has been mounted. Populated-path
@@ -128,9 +129,9 @@ follow this path while the original remains stopped; a coexisting clone needs
 a unique address, hostname, and saved setup identity.
 
 Existing-guest setup does not replace, resize, or detach root/data volumes, and
-does not mutate bridges, cache declarations, base images, or image staging
-storage. It may add explicitly declared blank mounted data disks through the
-saved-guest workflow above. It may also update the managed discard, SSD,
+does not mutate bridges, base images, or image staging storage. It may add
+explicitly declared blank data and cache disks through the saved-guest workflow
+above. It may also update the managed discard, SSD,
 I/O-thread, and backup hints in place while verifying that the volume
 reference, size, serial, and other unowned options remain intact.
 When saved metadata shows that another provisioning-only declaration changed,

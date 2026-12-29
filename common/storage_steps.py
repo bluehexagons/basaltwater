@@ -202,35 +202,14 @@ def _wipefs_signatures(device_path: str) -> list[str]:
     return [line.strip() for line in (result.stdout or "").splitlines() if line.strip()]
 
 
-def _partition_for_mount(
+def _verified_partition(
     disk: dict[str, Any],
     serial: str,
     expected_size: str,
 ) -> str:
-    disk_path = _device_path(disk)
+    """Return the partition on a disk that setup prepared before it used LVM."""
+
     children = disk.get("children") or []
-    if not isinstance(children, list):
-        raise RuntimeError(f"VM data disk {serial!r} returned invalid partition data")
-
-    if not children:
-        if any((disk.get("fstype"), disk.get("pttype"), _has_mountpoint(disk))):
-            raise RuntimeError(
-                f"Refusing to partition nonblank VM data disk {serial!r} ({disk_path})"
-            )
-        signatures = _wipefs_signatures(disk_path)
-        if signatures:
-            raise RuntimeError(
-                f"Refusing to partition VM data disk {serial!r}; signatures found: "
-                + ", ".join(signatures)
-            )
-        _run_capture(
-            f"parted --script {shlex.quote(disk_path)} "
-            "mklabel gpt mkpart primary 1MiB 100%"
-        )
-        _run_capture("udevadm settle")
-        disk = _find_declared_disk(serial, expected_size)
-        children = disk.get("children") or []
-
     if disk.get("pttype") != "gpt" or len(children) != 1:
         raise RuntimeError(
             f"VM data disk {serial!r} must contain exactly one GPT partition"
@@ -320,16 +299,22 @@ def _ensure_filesystem(device_path: str, filesystem: str) -> str:
     return _filesystem_uuid(device_path)
 
 
-def _lvm_volume_group(data_name: str) -> str:
-    """Return a collision-free LVM VG name for a validated disk name."""
+def _lvm_volume_groups(data_name: str) -> tuple[str, str]:
+    """Return the current and retained LVM VG names for a validated disk name."""
 
-    return f"basaltwater_{data_name.replace('-', '_')}"
+    suffix = data_name.replace("-", "_")
+    return f"basaltwater_{suffix}", f"it_{suffix}"
 
 
-def _assert_blank_lvm_disk(disk: dict[str, Any], serial: str) -> str:
-    """Return a whole-disk path only when it is safe for first-time pvcreate."""
+def _is_lvm_disk(disk: dict[str, Any]) -> bool:
+    return disk.get("fstype") == "LVM2_member"
+
+
+def _assert_blank_disk(disk: dict[str, Any]) -> str:
+    """Return a whole-disk path only when it is safe to initialize for LVM."""
 
     disk_path = _device_path(disk)
+    serial = str(disk.get("serial"))
     if any(
         (
             disk.get("children"),
@@ -338,29 +323,99 @@ def _assert_blank_lvm_disk(disk: dict[str, Any], serial: str) -> str:
             _has_mountpoint(disk),
         )
     ):
-        raise RuntimeError(
-            f"Refusing nonblank VM cache disk {serial!r} ({disk_path})"
-        )
+        raise RuntimeError(f"Refusing nonblank VM data disk {serial!r} ({disk_path})")
     signatures = _wipefs_signatures(disk_path)
     if signatures:
         raise RuntimeError(
-            f"Refusing VM cache disk {serial!r}; signatures found: "
+            f"Refusing VM data disk {serial!r}; signatures found: "
             + ", ".join(signatures)
         )
     return disk_path
 
 
-def _verify_lvm_physical_volume(device_path: str, volume_group: str) -> None:
+def _volume_group_of(device_path: str) -> str:
+    """Return the VG that owns an LVM disk, or an empty string for an unused one."""
+
     result = _run_capture(
         "pvs --noheadings --readonly --options vg_name -- "
         f"{shlex.quote(device_path)}",
         check=False,
     )
-    observed = (result.stdout or "").strip()
-    if result.returncode != 0 or observed != volume_group:
+    if result.returncode != 0:
         raise RuntimeError(
-            f"LVM cache volume group {volume_group} does not own {device_path}"
+            f"Could not identify the LVM volume group on {device_path}: "
+            + command_error(result, "pvs failed")
         )
+    return (result.stdout or "").strip()
+
+
+def _logical_volumes(volume_group: str) -> dict[str, str]:
+    """Return each visible volume in a managed VG with its cache mode, if any."""
+
+    result = _run_capture(
+        "lvs --noheadings --readonly --separator '|' --options lv_name,cache_mode -- "
+        f"{shlex.quote(volume_group)}",
+        check=False,
+    )
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"Could not inspect LVM volume group {volume_group}: "
+            + command_error(result, "lvs failed")
+        )
+    volumes: dict[str, str] = {}
+    for line in (result.stdout or "").splitlines():
+        name, separator, mode = line.strip().partition("|")
+        if separator and name:
+            volumes[name] = mode.strip()
+    return volumes
+
+
+def _prepare_data_volume(
+    data_name: str, disk: dict[str, Any], *, recorded_group: str | None = None,
+) -> str:
+    """Create or verify the LVM volume that holds one data disk.
+
+    Every new data disk gets its own volume group, so a cache disk can join or
+    leave it later without moving the data. Creation that stopped partway
+    continues from the group already on the disk. A recorded disk is only
+    verified, because a missing volume there means lost data.
+    """
+
+    groups = _lvm_volume_groups(data_name)
+    disk_path = _device_path(disk)
+    if recorded_group is not None and recorded_group not in groups:
+        raise RuntimeError("Invalid recorded VM storage volume group")
+    volume_group = _volume_group_of(disk_path) if _is_lvm_disk(disk) else ""
+    if volume_group:
+        if volume_group not in ({recorded_group} if recorded_group else set(groups)):
+            raise RuntimeError(
+                f"VM data disk {data_name} belongs to LVM volume group "
+                f"{volume_group}, expected {recorded_group or groups[0]}"
+            )
+    elif recorded_group is not None:
+        raise RuntimeError(f"Recorded VM storage volume group is missing: {recorded_group}")
+    else:
+        # An LVM label without a group is an interrupted vgcreate and holds no data.
+        if not _is_lvm_disk(disk):
+            _assert_blank_disk(disk)
+        volume_group = groups[0]
+        _run_capture(f"vgcreate --yes {shlex.quote(volume_group)} {shlex.quote(disk_path)}")
+    if "data" not in _logical_volumes(volume_group):
+        if recorded_group is not None:
+            raise RuntimeError(f"Recorded VM storage volume is missing: {volume_group}/data")
+        _run_capture(
+            "lvcreate --yes --name data --extents 100%PVS "
+            f"{shlex.quote(volume_group)} {shlex.quote(disk_path)}"
+        )
+        _run_capture("udevadm settle")
+    return volume_group
+
+
+def _data_volume_path(volume_group: str) -> str:
+    mapped_path = f"/dev/mapper/{volume_group}-data"
+    if _find_device_by_path(mapped_path) is None:
+        raise RuntimeError(f"LVM volume is not visible: {mapped_path}")
+    return mapped_path
 
 
 def _prepare_lvm_cache(
@@ -369,108 +424,140 @@ def _prepare_lvm_cache(
     data_disk: dict[str, Any],
     cache_disk: dict[str, Any],
     prior: dict[str, Any] | None = None,
+    mounted: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Create or verify one whole-disk LVM cache mapping."""
+    """Create or verify the cache on one data disk's volume.
 
-    volume_group = _lvm_volume_group(cache.data_name)
-    legacy_group = f"it_{cache.data_name.replace('-', '_')}"
-    if prior is not None:
-        if prior.get("cache_name") != cache.cache_name:
-            raise RuntimeError("Recorded VM cache device selection changed")
-        if prior.get("volume_group") not in {volume_group, legacy_group}:
-            raise RuntimeError("Invalid recorded VM cache volume group")
-        volume_group = prior["volume_group"]
-    elif data_disk.get("fstype") == "LVM2_member":
-        observed = _run_capture(
-            "pvs --noheadings --readonly --options vg_name -- "
-            f"{shlex.quote(_device_path(data_disk))}", check=False,
+    ``prior`` is the recorded cache and ``mounted`` the recorded data mount.
+
+    The data volume may already hold a mounted filesystem. LVM attaches the
+    cache underneath it. Each step checks what the previous attempt left, so a
+    rerun finishes an interrupted attachment.
+    """
+
+    if (data_disk.get("children") or data_disk.get("pttype")) and not _is_lvm_disk(data_disk):
+        raise RuntimeError(
+            f"VM data disk {cache.data_name} holds a plain partition, which LVM cannot "
+            "cache. Add a new cached disk and copy the data to it."
         )
-        if observed.returncode != 0 or (observed.stdout or "").strip() not in {volume_group, legacy_group}:
-            raise RuntimeError("Could not identify the existing VM cache volume group")
-        volume_group = observed.stdout.strip()
+    if prior is not None and prior.get("cache_name") != cache.cache_name:
+        raise RuntimeError("Recorded VM cache device selection changed")
+    if mounted is not None and not _is_lvm_disk(data_disk):
+        raise RuntimeError(f"Recorded VM disk is now blank: {cache.data_name}")
+    recorded_group = (prior or mounted or {}).get("volume_group")
+    if prior is not None and recorded_group is None:
+        raise RuntimeError("Invalid recorded VM cache volume group")
+    volume_group = _prepare_data_volume(
+        cache.data_name, data_disk, recorded_group=recorded_group,
+    )
     logical_volume = f"{volume_group}/data"
-    mapped_path = f"/dev/mapper/{volume_group}-data"
     data_path = _device_path(data_disk)
     cache_path = _device_path(cache_disk)
-
-    existing = _run_capture(
-        "lvs --noheadings --readonly --options cache_mode -- "
-        f"{shlex.quote(logical_volume)}",
-        check=False,
-    )
-    if existing.returncode == 0:
-        observed_mode = (existing.stdout or "").strip()
+    volumes = _logical_volumes(volume_group)
+    observed_mode = volumes.get("data", "")
+    cache_group = _volume_group_of(cache_path) if _is_lvm_disk(cache_disk) else ""
+    if cache_group not in {"", volume_group}:
+        raise RuntimeError(
+            f"LVM cache volume group {volume_group} does not own {cache_path}"
+        )
+    if not cache_group and (observed_mode or prior is not None):
+        raise RuntimeError(f"Recorded LVM cache disk is missing from {volume_group}")
+    if observed_mode:
         if observed_mode != cache.mode:
             raise RuntimeError(
-                f"LVM cache {logical_volume} uses {observed_mode or 'no cache mode'}, "
-                f"expected {cache.mode}"
+                f"LVM cache {logical_volume} uses {observed_mode}, expected {cache.mode}"
             )
-        _verify_lvm_physical_volume(data_path, volume_group)
-        _verify_lvm_physical_volume(cache_path, volume_group)
+    elif prior is not None:
+        raise RuntimeError(f"Recorded LVM cache is missing: {logical_volume}")
     else:
-        if prior is not None:
-            raise RuntimeError(f"Recorded LVM cache is missing: {logical_volume}")
-        data_path = _assert_blank_lvm_disk(data_disk, str(data_disk.get("serial")))
-        cache_path = _assert_blank_lvm_disk(cache_disk, str(cache_disk.get("serial")))
-        created_vg = False
-        created_pvs = False
-        try:
+        if not cache_group:
+            if not _is_lvm_disk(cache_disk):
+                _assert_blank_disk(cache_disk)
             _run_capture(
-                "pvcreate --yes --zero y -- "
-                f"{shlex.quote(data_path)} {shlex.quote(cache_path)}"
+                f"vgextend --yes {shlex.quote(volume_group)} {shlex.quote(cache_path)}"
             )
-            created_pvs = True
-            _run_capture(
-                f"vgcreate {shlex.quote(volume_group)} -- "
-                f"{shlex.quote(data_path)} {shlex.quote(cache_path)}"
-            )
-            created_vg = True
-            _run_capture(
-                "lvcreate --yes --name data --extents 100%PVS "
-                f"{shlex.quote(volume_group)} -- {shlex.quote(data_path)}"
-            )
+        if "cache" not in volumes:
             _run_capture(
                 "lvcreate --yes --name cache --extents 100%PVS "
-                f"{shlex.quote(volume_group)} -- {shlex.quote(cache_path)}"
+                f"{shlex.quote(volume_group)} {shlex.quote(cache_path)}"
             )
-            _run_capture(
-                "lvconvert --yes --type cache "
-                f"--cachevol {shlex.quote(volume_group + '/cache')} "
-                f"--cachemode {shlex.quote(cache.mode)} "
-                f"{shlex.quote(logical_volume)}"
-            )
-            _run_capture("udevadm settle")
-        except Exception:
-            if created_vg:
-                removed = _run_capture(
-                    f"vgremove --yes --force {shlex.quote(volume_group)}",
-                    check=False,
-                )
-                if removed.returncode != 0:
-                    # Preserve PV labels if their VG could not be removed.
-                    raise
-            if created_pvs:
-                _run_capture(
-                    "pvremove --yes -- "
-                    f"{shlex.quote(data_path)} {shlex.quote(cache_path)}",
-                    check=False,
-                )
-            raise
+        _run_capture(
+            "lvconvert --yes --type cache "
+            f"--cachevol {shlex.quote(volume_group + '/cache')} "
+            f"--cachemode {shlex.quote(cache.mode)} "
+            f"{shlex.quote(logical_volume)}"
+        )
+        _run_capture("udevadm settle")
 
-    if _find_device_by_path(mapped_path) is None:
-        raise RuntimeError(f"LVM cache mapping is not visible: {mapped_path}")
     return {
         "data_name": cache.data_name,
         "cache_name": cache.cache_name,
         "mode": cache.mode,
         "volume_group": volume_group,
         "logical_volume": logical_volume,
-        "device": mapped_path,
+        "device": _data_volume_path(volume_group),
         "data_device": data_path,
         "cache_device": cache_path,
         "data_serial": data_disk.get("serial"),
         "cache_serial": cache_disk.get("serial"),
     }
+
+
+def _remove_lvm_cache(prior: dict[str, Any]) -> None:
+    """Write back and detach a recorded cache, leaving its disk blank.
+
+    The data volume stays mounted. Steps that an earlier attempt finished are
+    skipped.
+    """
+
+    data_name = prior["data_name"]
+    volume_group = prior.get("volume_group")
+    if volume_group not in _lvm_volume_groups(data_name):
+        raise RuntimeError("Invalid recorded VM cache volume group")
+    serials = storage_disk_serials(prior["cache_name"])
+    if prior.get("cache_serial") is not None:
+        if prior["cache_serial"] not in serials:
+            raise RuntimeError(f"Recorded VM cache disk identity is invalid for {data_name}")
+        serials = (prior["cache_serial"],)
+    volumes = _logical_volumes(volume_group)
+    if "data" not in volumes:
+        raise RuntimeError(f"Recorded VM storage volume is missing: {volume_group}/data")
+    if volumes["data"]:
+        _run_capture(f"lvconvert --yes --uncache {shlex.quote(volume_group + '/data')}")
+    elif "cache" in volumes:
+        _run_capture(f"lvremove --yes {shlex.quote(volume_group + '/cache')}")
+    disks = [
+        device for device in _lsblk()
+        if device.get("type") == "disk" and device.get("serial") in serials
+    ]
+    if len(disks) != 1 or not _is_lvm_disk(disks[0]):
+        # Already released, or detached from the VM after an earlier attempt.
+        return
+    cache_path = _device_path(disks[0])
+    owner = _volume_group_of(cache_path)
+    if owner == volume_group:
+        _run_capture(f"vgreduce {shlex.quote(volume_group)} {shlex.quote(cache_path)}")
+    elif owner:
+        raise RuntimeError(f"VM cache disk {cache_path} belongs to another volume group: {owner}")
+    _run_capture(f"pvremove --yes {shlex.quote(cache_path)}")
+
+
+def _data_device(
+    data_name: str,
+    disk: dict[str, Any],
+    serial: str,
+    expected_size: str,
+    *,
+    recorded_group: str | None = None,
+) -> tuple[str, str | None]:
+    """Return a data disk's filesystem device and its VG, creating a blank one."""
+
+    if disk.get("children") and not _is_lvm_disk(disk):
+        if recorded_group is not None:
+            raise RuntimeError(f"Recorded VM storage volume group is missing: {recorded_group}")
+        return _verified_partition(disk, serial, expected_size), None
+    volume_group = _prepare_data_volume(data_name, disk, recorded_group=recorded_group)
+    return _data_volume_path(volume_group), volume_group
 
 
 def _reject_symlinked_mount_path(path: str) -> None:
@@ -555,7 +642,6 @@ def _prepare_mount(
     disk_size: str,
     serial: str,
     bus_slot: str,
-    prepared_device: str | None = None,
     cache_record: dict[str, Any] | None = None,
     prior: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
@@ -571,6 +657,8 @@ def _prepare_mount(
 
     disk = _wait_for_declared_disk(serial, disk_size)
     serial = str(disk.get("serial") or serial)
+    volume_group = cache_record["volume_group"] if cache_record is not None else None
+    device_path = cache_record["device"] if cache_record is not None else None
     if prior is not None:
         if prior.get("serial") != serial:
             raise RuntimeError(f"Recorded VM disk identity changed for {mount.name}")
@@ -578,20 +666,21 @@ def _prepare_mount(
         # initialization request. Check before any partitioning or formatting.
         if not disk.get("children"):
             raise RuntimeError(f"Recorded VM disk is now blank: {mount.name}")
-        existing_path = prepared_device or _partition_for_mount(disk, serial, disk_size)
-        if _filesystem_uuid(existing_path) != prior.get("uuid"):
+        if device_path is None:
+            device_path, volume_group = _data_device(
+                mount.name, disk, serial, disk_size,
+                recorded_group=prior.get("volume_group"),
+            )
+        if _filesystem_uuid(device_path) != prior.get("uuid"):
             raise RuntimeError(f"Recorded VM filesystem changed for {mount.name}")
     if mounted is not None and not (disk.get("children") or []):
         raise RuntimeError(
             f"Refusing to prepare blank VM data disk {serial!r} while "
             f"{mount.path} is already mounted"
         )
-    partition_path = prepared_device or _partition_for_mount(
-        disk,
-        serial,
-        disk_size,
-    )
-    filesystem_uuid = _ensure_filesystem(partition_path, mount.filesystem)
+    if device_path is None:
+        device_path, volume_group = _data_device(mount.name, disk, serial, disk_size)
+    filesystem_uuid = _ensure_filesystem(device_path, mount.filesystem)
 
     if mounted is None:
         if not os.path.lexists(mount.path):
@@ -685,7 +774,8 @@ def _prepare_mount(
         )
     return {
         **marker,
-        "partition": partition_path,
+        "device": device_path,
+        "volume_group": volume_group,
         "active_source": source,
         "mount_unit": unit,
         "policy": mount.policy,
@@ -735,11 +825,11 @@ def setup_vm_storage(config: SetupConfig) -> None:
         disk.name: f"scsi{index}"
         for index, disk in enumerate(data_disks(config), 1)
     }
-    package_list = ["parted", "e2fsprogs", "xfsprogs", "util-linux"]
+    package_list = ["lvm2", "e2fsprogs", "xfsprogs", "util-linux"]
     if any(mount.filesystem == "btrfs" for mount in mounts):
         package_list.append("btrfs-progs")
     if caches:
-        package_list.extend(["lvm2", "thin-provisioning-tools"])
+        package_list.append("thin-provisioning-tools")
     missing = missing_packages(package_list)
     if missing:
         dependencies = _run_capture(
@@ -747,6 +837,18 @@ def setup_vm_storage(config: SetupConfig) -> None:
         )
         if dependencies.returncode != 0:
             raise RuntimeError("VM storage setup dependencies could not be installed")
+
+    cached_names = {cache.data_name for cache in caches}
+    for mount in mounts:
+        # Setup always receives the complete layout, so a recorded cache that is
+        # no longer declared was removed on purpose.
+        if mount.name in cached_names or mount.name not in old_caches:
+            continue
+        removed = old_caches[mount.name]
+        _remove_lvm_cache(removed)
+        del old_caches[mount.name]
+        _write_storage_state(list(old_mounts.values()), list(old_caches.values()))
+        print(f"  Removed cache {removed['cache_name']} from VM data disk {mount.name}")
 
     cache_records: list[dict[str, Any]] = []
     cache_by_data_name: dict[str, dict[str, Any]] = {}
@@ -764,9 +866,10 @@ def setup_vm_storage(config: SetupConfig) -> None:
             )
         cache_record = _prepare_lvm_cache(
             cache,
-            data_disk=_find_declared_disk(data_disk.serial, data_disk.size),
-            cache_disk=_find_declared_disk(cache_disk.serial, cache_disk.size),
+            data_disk=_wait_for_declared_disk(data_disk.serial, data_disk.size),
+            cache_disk=_wait_for_declared_disk(cache_disk.serial, cache_disk.size),
             prior=old_caches.get(cache.data_name),
+            mounted=old_mounts.get(cache.data_name),
         )
         cache_record.update(
             {
@@ -796,11 +899,6 @@ def setup_vm_storage(config: SetupConfig) -> None:
             disk.size,
             disk.serial,
             disk_slots[mount.name],
-            prepared_device=(
-                str(cache_record["device"])
-                if cache_record is not None
-                else None
-            ),
             cache_record=cache_record,
             prior=old_mounts.get(mount.name),
         )
