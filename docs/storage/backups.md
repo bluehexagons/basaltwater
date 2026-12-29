@@ -20,8 +20,11 @@ Intervals are `hourly`, `daily`, `weekly`, `biweekly`, `monthly` and
 `bimonthly`. The destination can be a local directory, a mounted disk or a
 network mount. A missing mount stops that backup and leaves the others running.
 
-A copy on the same machine does not protect against losing the machine. Keep
-another copy on a different host.
+A copy on the same machine does not protect against losing the machine. Add a
+second `--backup` of the same source to a network mount as well. Leave out
+`keep=N` when that mount has no hard links, as with most SMB shares. **Do not
+mirror the restore points themselves**: a mirror stores every dated copy in full
+and skips `.git`.
 
 ## Restore points
 
