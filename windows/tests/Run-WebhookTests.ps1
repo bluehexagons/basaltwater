@@ -22,7 +22,9 @@ function New-WebhookFixtureCertificate([string]$Address) {
     } finally { $key.Dispose() }
 }
 
-function Test-WebhookFixture([bool]$NameMatches, [int[]]$ResponseCodes) {
+function Test-WebhookFixture([bool]$NameMatches, [int[]]$ResponseCodes, [switch]$Changed) {
+    $trust = [IO.Directory]::CreateTempSubdirectory()
+    function Get-NativeWebhookTrustDirectory { return $trust.FullName }
     $ip = if ($NameMatches) { '127.0.0.1' } else { '127.0.0.2' }
     $certificate = New-WebhookFixtureCertificate $ip
     $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
@@ -61,6 +63,11 @@ function Test-WebhookFixture([bool]$NameMatches, [int[]]$ResponseCodes) {
         }
         $token = 'fixture_token_' + ('x' * 32)
         $link = "https://127.0.0.1:$($listener.LocalEndpoint.Port)/api/v1/notifications#$token"
+        if ($Changed) {
+            $origin = "127.0.0.1/$($listener.LocalEndpoint.Port)"
+            $key = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($origin)))
+            [IO.File]::WriteAllBytes((Join-Path $trust.FullName "$key.sha256"), [byte[]]::new(32))
+        }
         $protected = Protect-NativeWebhook $link
         if ($ResponseCodes.Count -eq 2) {
             $first = "https://127.0.0.1:$($listener.LocalEndpoint.Port)/webhook?groups=one,two"
@@ -86,8 +93,8 @@ function Test-WebhookFixture([bool]$NameMatches, [int[]]$ResponseCodes) {
                 $delivery[0].Payload.event.id -eq $delivery[1].Payload.event.id) 'Deliveries lost URL data, isolated credentials or event identity'
             $delivery = $delivery[1]
         }
-        if (-not $NameMatches) {
-            Assert-True (-not $delivery -and $report -match 'could not be delivered') 'A self-signed certificate with the wrong hostname was accepted'
+        if (-not $NameMatches -or $Changed) {
+            Assert-True (-not $delivery -and $report -match 'could not be delivered') 'A mismatched self-signed certificate was accepted'
             Assert-True ($receipt.Results[0].State -eq 'failed' -and $null -eq $receipt.Results[0].HttpStatus) 'TLS failure was not retained as a failed attempt'
             Assert-True ($receipt.Results[0].Reason -ceq 'certificate' -and $report -match 'reason: certificate') 'TLS failure lost its cause'
         } else {
@@ -103,9 +110,11 @@ function Test-WebhookFixture([bool]$NameMatches, [int[]]$ResponseCodes) {
         $listener.Stop()
         if ($job) { Remove-Job -Job $job -Force }
         $certificate.Dispose()
+        $trust.Delete($true)
     }
 }
 
+Test-WebhookFixture $true 204 -Changed
 Test-WebhookFixture $true 204
 Test-WebhookFixture $true 302
 Test-WebhookFixture $false 204

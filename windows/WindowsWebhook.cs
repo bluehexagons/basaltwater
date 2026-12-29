@@ -1,5 +1,6 @@
 // Windows setup sends one bounded request with certificate trust scoped to this receiver.
 using System;
+using System.IO;
 using System.Linq;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -36,7 +37,34 @@ namespace Basaltwater {
             return "other";
         }
 
-        public static int Send(string url, string token, string caHash, string eventId, string json) {
+        private static string LeafPath(Uri receiver, string directory) {
+            if (!Path.IsPathFullyQualified(directory)) throw new IOException("Missing webhook trust directory.");
+            var origin = receiver.IdnHost.ToLowerInvariant().TrimEnd('.') + "/" + receiver.Port;
+            var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(origin)));
+            return Path.Combine(directory, key + ".sha256");
+        }
+
+        // The file contains only the public leaf digest. Never overwrite a
+        // prior observation, even if another setup enrolled it concurrently.
+        private static bool RememberLeaf(Uri receiver, string directory, X509Certificate2 certificate) {
+            var path = LeafPath(receiver, directory);
+            var digest = certificate.GetCertHash(HashAlgorithmName.SHA256);
+            Directory.CreateDirectory(directory);
+            try {
+                using (var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    output.Write(digest, 0, digest.Length);
+                return true;
+            } catch (IOException) {
+                using (var input = File.OpenRead(path)) {
+                    if (input.Length != digest.Length) return false;
+                    var saved = new byte[digest.Length];
+                    input.ReadExactly(saved);
+                    return saved.SequenceEqual(digest);
+                }
+            }
+        }
+
+        public static int Send(string url, string token, string caHash, string eventId, string json, string trustDirectory) {
             var receiver = new Uri(url);
             using (var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10)))
             using (var root = caHash.Length == 0 ? null : FindPanelCa(receiver, caHash, deadline.Token))
@@ -44,7 +72,8 @@ namespace Basaltwater {
             using (var client = new HttpClient(handler))
             using (var request = new HttpRequestMessage(HttpMethod.Post, receiver)) {
                 handler.ServerCertificateCustomValidationCallback = (_, certificate, chain, errors) =>
-                    ValidateCertificate(certificate, chain, errors, root);
+                    ValidateCertificate(certificate, chain, errors, root) &&
+                    (root != null || errors == SslPolicyErrors.None || RememberLeaf(receiver, trustDirectory, certificate));
                 request.Content = new StringContent(json, Encoding.UTF8, "application/json");
                 request.Headers.Add("X-Basaltwater-Event-ID", eventId);
                 request.Headers.UserAgent.ParseAdd("basaltwater-notification/1.0");
@@ -64,8 +93,15 @@ namespace Basaltwater {
         // First contact with a private LAN panel, using the rules in lib/notification_trust.py.
         // Returns the CA file hash to pin, or "" when normal delivery should decide.
         // These handshakes carry neither the bearer token nor an event.
-        public static string EnrollPanelCa(string url) {
+        public static string EnrollPanelCa(string url, string trustDirectory) {
             var receiver = new Uri(url);
+            // Do not replace an established leaf with a first-contact CA.
+            try {
+                File.GetAttributes(LeafPath(receiver, trustDirectory));
+                return "";
+            } catch (FileNotFoundException) {
+            } catch (DirectoryNotFoundException) {
+            }
             using (var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10))) {
                 var unknownIssuer = false;
                 var selfIssued = false;

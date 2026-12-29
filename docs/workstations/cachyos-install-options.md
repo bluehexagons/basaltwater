@@ -102,7 +102,7 @@ warning and preserves the setup outcome.
 
 By default, HTTPS checks the system certificate store first and trusts valid
 self-signed certificates after sanity checks (valid dates, matching hostname/IP
-SAN, `serverAuth` purpose, and signature) with warnings on suspicious findings.
+SAN, `serverAuth` purpose, and signature) with warnings on suspicious findings. A changed self-signed leaf stops delivery.
 Use `--notification-strict-https` to require system or configured CA trust, or
 supply a sender-local PEM path with `--notification-ca-file` for a private CA.
 Notifications need outbound access

@@ -103,7 +103,7 @@ preserve saved targets, level, and HTTPS policy. Use
 `basaltw refresh --notification-level off` to pause delivery; restore `normal`
 to receive completion/failure results again. `warning` or `error` keeps only
 failures. By default, HTTPS checks the system store first and trusts valid
-self-signed certificates with sanity checks and warnings. Use
+self-signed certificates with sanity checks and warnings. A changed self-signed leaf stops delivery. Use
 `--notification-strict-https` to require system or configured CA verification,
 or `--notification-ca-file PATH` to enable strict verification with an
 additional CA. Use `--notification-allow-unverified-https` to disable

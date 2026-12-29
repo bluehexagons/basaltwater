@@ -67,6 +67,10 @@ function Test-NativeLanPanel($Target) {
         ($bytes[0] -eq 192 -and $bytes[1] -eq 168)
 }
 
+function Get-NativeWebhookTrustDirectory {
+    return Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Basaltwater/notification-trust'
+}
+
 function Send-NativeSetupWebhook($State, [ValidateSet('complete','failed','restart-required')][string]$Outcome) {
     if (-not $State.PSObject.Properties['ProtectedWebhook'] -or -not $State.ProtectedWebhook) { return }
     $level = if ($State.PSObject.Properties['NotificationLevel']) { $State.NotificationLevel } else { 'normal' }
@@ -79,6 +83,7 @@ function Send-NativeSetupWebhook($State, [ValidateSet('complete','failed','resta
         if (-not ('Basaltwater.WindowsWebhook' -as [type])) {
             Add-Type -Path (Join-Path $PSScriptRoot 'WindowsWebhook.cs') -ErrorAction Stop 2>$null
         }
+        $trustDirectory = Get-NativeWebhookTrustDirectory
         $id = [guid]::NewGuid().ToString('N')
         $status, $message = switch ($Outcome) {
             'complete' { 'good'; 'Native Windows setup completed.' }
@@ -109,7 +114,7 @@ function Send-NativeSetupWebhook($State, [ValidateSet('complete','failed','resta
             $target = Read-NativeWebhookTarget $link
             $reason = 'other'
             if (Test-NativeLanPanel $target) {
-                $hash = [Basaltwater.WindowsWebhook]::EnrollPanelCa($target.Url)
+                $hash = [Basaltwater.WindowsWebhook]::EnrollPanelCa($target.Url, $trustDirectory)
                 if ($hash) {
                     # The caller saves State, so later runs require this CA.
                     $target.CaHash = $hash
@@ -118,7 +123,7 @@ function Send-NativeSetupWebhook($State, [ValidateSet('complete','failed','resta
                     Write-Host "  ${label}: saved the panel's private CA for later deliveries."
                 }
             }
-            $response = [Basaltwater.WindowsWebhook]::Send($target.Url, $target.Token, $target.CaHash, $id, $payload)
+            $response = [Basaltwater.WindowsWebhook]::Send($target.Url, $target.Token, $target.CaHash, $id, $payload, $trustDirectory)
             if ($response -ge 200 -and $response -lt 300) {
                 Write-Host "  $label delivered."
                 [pscustomobject]@{ State = 'delivered'; HttpStatus = $response }

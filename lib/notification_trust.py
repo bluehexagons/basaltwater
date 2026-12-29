@@ -346,7 +346,7 @@ def _read_observed_map(path: Path, owner: int) -> dict[str, dict[str, str]]:
             raise PanelTrustError("Unsafe observed self-signed certificate store")
         data = read_json_file(path.name, dir_fd=directory, max_bytes=_MAX_OBSERVED_BYTES)
     if not isinstance(data, dict):
-        return {}
+        raise PanelTrustError("Invalid self-signed certificate store")
     cleaned: dict[str, dict[str, str]] = {}
     for origin_key, entry in data.items():
         if (isinstance(origin_key, str) and re.fullmatch("[0-9a-f]{64}", origin_key)
@@ -359,16 +359,22 @@ def _read_observed_map(path: Path, owner: int) -> dict[str, dict[str, str]]:
                 "first_seen": str(entry.get("first_seen") or entry["last_seen"]),
                 "last_seen": entry["last_seen"],
             }
+    if len(cleaned) != len(data):
+        raise PanelTrustError("Invalid self-signed certificate entry")
     return cleaned
 
 
-def read_observed_self_signed_fingerprint(host: str, port: int) -> str | None:
+def read_observed_self_signed_fingerprint(host: str, port: int, *, strict: bool = False) -> str | None:
     """Read a previously observed self-signed leaf SHA-256 offline."""
     origin_key = _origin_hash(host, port)
     for path, owner in _observed_self_signed_paths():
         try:
             records = _read_observed_map(path, owner)
-        except (FileNotFoundError, OSError, ValueError, PanelTrustError):
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError, PanelTrustError) as exc:
+            if strict:
+                raise PanelTrustError("Cannot check the existing self-signed receiver identity") from exc
             continue
         entry = records.get(origin_key)
         if entry is not None:
@@ -376,56 +382,48 @@ def read_observed_self_signed_fingerprint(host: str, port: int) -> str | None:
     return None
 
 
-def _observe_self_signed_fingerprint(host: str, port: int, fingerprint: str) -> str | None:
-    """Record a verified self-signed fingerprint and return any prior mismatched hash."""
+def _remember_self_signed_fingerprint(host: str, port: int, fingerprint: str) -> None:
+    """Check or enroll an implicit leaf before releasing any HTTP credentials."""
     origin_key = _origin_hash(host, port)
     paths = _observed_self_signed_paths()
     own_path, own_owner = paths[0]
-    previous: str | None = None
-    for path, owner in paths:
-        try:
-            existing = _read_observed_map(path, owner).get(origin_key)
-        except (FileNotFoundError, OSError, ValueError, PanelTrustError):
-            continue
-        if existing is not None:
-            previous = existing["sha256"]
-            break
-    if own_owner != os.geteuid():
-        return previous if previous and previous != fingerprint else None
-    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     try:
-        _check_lan_pin_parents(own_path, own_owner)
-        with resource_lock("notification-trust", str(own_path)):
-            try:
-                records = _read_observed_map(own_path, own_owner)
-            except FileNotFoundError:
-                records = {}
-            existing_own = records.get(origin_key)
-            if existing_own is not None and previous is None:
-                previous = existing_own["sha256"]
-            first_seen = (
-                existing_own["first_seen"]
-                if existing_own is not None and existing_own["sha256"] == fingerprint
-                else now
-            )
-            records[origin_key] = {"sha256": fingerprint, "first_seen": first_seen, "last_seen": now}
-            if len(records) > _MAX_OBSERVED_ORIGINS:
-                oldest = min(records, key=lambda key: records[key]["last_seen"])
-                del records[oldest]
+        with resource_lock("notification-trust", str(own_path), wait=True):
+            records = {}
+            for path, owner in paths:
+                try:
+                    observed = _read_observed_map(path, owner)
+                except FileNotFoundError:
+                    continue
+                if path == own_path:
+                    records = observed
+                existing = observed.get(origin_key)
+                if existing is not None and existing["sha256"] != fingerprint:
+                    raise SelfSignedTrustError(
+                        "self-signed certificate fingerprint changed "
+                        f"(was sha256:{existing['sha256'][:16]}, now sha256:{fingerprint[:16]})",
+                        guidance="Verify the replacement independently and supply its certificate or issuing CA with --notification-ca-file PATH.",
+                    )
+                if existing is not None:
+                    return
+            if own_owner != os.geteuid() or len(records) >= _MAX_OBSERVED_ORIGINS:
+                raise PanelTrustError("Cannot add a self-signed certificate")
+            now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            records[origin_key] = {"sha256": fingerprint, "first_seen": now, "last_seen": now}
             mode = 0o755 if own_owner == 0 else 0o700
             with directory_fd(str(own_path.parent), create=True, mode=mode, exact_create_mode=own_owner == 0) as directory:
                 parent = os.fstat(directory)
                 if parent.st_uid != own_owner or parent.st_mode & 0o022:
                     raise PanelTrustError("Unsafe self-signed trust directory")
                 write_json_atomic(
-                    str(own_path),
-                    records,
-                    mode=0o644 if own_owner == 0 else 0o600,
+                    str(own_path), records, mode=0o644 if own_owner == 0 else 0o600,
                     max_bytes=_MAX_OBSERVED_BYTES,
                 )
-    except (OSError, ValueError, PanelTrustError, ResourceBusyError, ResourceLockSafetyError):
-        pass
-    return previous if previous and previous != fingerprint else None
+    except (OSError, ValueError, PanelTrustError, ResourceBusyError, ResourceLockSafetyError) as exc:
+        raise SelfSignedTrustError(
+            "could not verify or save the self-signed receiver identity",
+            guidance="Check the sender's notification trust store and capacity, or supply a verified --notification-ca-file PATH.",
+        ) from exc
 
 
 def _probe_peer_certificates(host: str, port: int, *, timeout: float) -> tuple[bytes, list[bytes]]:
@@ -589,17 +587,7 @@ def verify_self_signed_context(url: str, *, timeout: float = 10.0) -> SelfSigned
     not_after = _clean_cert_text(raw_not_after, 64) if raw_not_after else None
     warnings: list[SelfSignedWarning] = []
 
-    previous_fp = _observe_self_signed_fingerprint(host, port, leaf_fp)
-    if previous_fp is not None and previous_fp != leaf_fp:
-        warnings.append(
-            SelfSignedWarning(
-                summary=(
-                    f"self-signed certificate fingerprint changed "
-                    f"(was sha256:{previous_fp[:16]}, now sha256:{leaf_fp[:16]})"
-                ),
-                guidance="Confirm this was an intentional certificate renewal on the receiver, or pin trust with --notification-ca-file PATH.",
-            )
-        )
+    _remember_self_signed_fingerprint(host, port, leaf_fp)
     if not _is_private_or_local_host(host):
         warnings.append(
             SelfSignedWarning(
@@ -692,7 +680,8 @@ def lan_panel_context(url: str, *, enroll: bool, automatic: bool = False) -> ssl
         try:
             return _read_lan_pin(path, owner)
         except FileNotFoundError:
-            if automatic and not enroll:
+            if automatic and (not enroll or read_observed_self_signed_fingerprint(host, port, strict=True)):
+                # An observed leaf must not be replaced by a fresh CA download.
                 return None
             if not enroll or owner != os.geteuid():
                 raise PanelTrustError(

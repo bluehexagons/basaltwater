@@ -297,8 +297,8 @@ a script or checksum from a page opened past a certificate warning.
 
 By default, webhook delivery checks the system certificate store first and
 trusts valid self-signed certificates after sanity checks (valid signature,
-dates, matching hostname/IP SAN, and `serverAuth` purpose) with warnings on
-suspicious changes or non-private hosts. For a private CA (such as a managed
+dates, matching hostname/IP SAN, and `serverAuth` purpose). Fallback delivery
+stops on a changed leaf and warns on non-private hosts. For a private CA (such as a managed
 VM CA), independently verify its fingerprint and install the CA in the sender's
 trust store, use automatic LAN enrollment for a private-IP panel, or pass its
 absolute PEM path with `--notification-ca-file` for strict verification.

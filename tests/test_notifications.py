@@ -1480,7 +1480,7 @@ class TestSelfSignedDefaultTrust(unittest.TestCase):
         self.assertEqual(received, [])
         self.assertIn("serverAuth", issues[0].summary)
 
-    def test_self_signed_fingerprint_change_delivers_and_emits_warning(self):
+    def test_changed_self_signed_leaf_stays_blocked_until_trusted_explicitly(self):
         crt1, key1 = self._make_self_signed(
             "first",
             ["-days", "365", "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1"],
@@ -1500,15 +1500,38 @@ class TestSelfSignedDefaultTrust(unittest.TestCase):
         # Rotate the listener's self-signed certificate on the same origin.
         server._tls_ctx.load_cert_chain(crt2, key2)
 
-        second_issues = []
-        self.assertTrue(send_setup_notification(
-            [["webhook", f"https://127.0.0.1:{port}/api/webhook/hook"]],
-            "agent_vm", "vm.example", True, delivery_issues=second_issues,
-        ))
+        target = [["webhook", f"https://127.0.0.1:{port}/api/webhook/hook"]]
+        for _ in range(2):
+            issues = []
+            self.assertFalse(send_setup_notification(
+                target, "agent_vm", "vm.example", True, delivery_issues=issues,
+            ))
+            self.assertEqual(len(received), 1)
+            self.assertEqual(len(issues), 1)
+            self.assertFalse(issues[0].warning)
+            self.assertIn("fingerprint changed", issues[0].summary)
+        self.assertTrue(send_setup_notification(target, "agent_vm", "vm.example", True, ca_file=crt2))
         self.assertEqual(len(received), 2)
-        self.assertEqual(len(second_issues), 1)
-        self.assertTrue(second_issues[0].warning)
-        self.assertIn("fingerprint changed", second_issues[0].summary)
+        server._tls_ctx.load_cert_chain(crt1, key1)
+        self.assertTrue(send_setup_notification(target, "agent_vm", "vm.example", True))
+
+    def test_damaged_trust_store_does_not_enroll_again(self):
+        crt, key = self._make_self_signed(
+            "unrecorded",
+            ["-days", "365", "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1"],
+        )
+        _server, port, received = self._start_https_server(crt, key)
+        path = self.tmpdir / "trust" / "observed-self-signed.json"
+        path.parent.mkdir()
+        path.write_text('{"invalid": {}}')
+        issues = []
+        self.assertFalse(send_setup_notification(
+            [["webhook", f"https://127.0.0.1:{port}/hook"]], "agent_vm", "vm.example", True,
+            delivery_issues=issues,
+        ))
+        self.assertEqual(received, [])
+        self.assertIn("could not verify or save", issues[0].summary)
+        self.assertEqual(path.read_text(), '{"invalid": {}}')
 
     def test_self_signed_expiring_soon_delivers_and_warns(self):
         crt, key = self._make_self_signed(
@@ -1712,22 +1735,12 @@ class TestSelfSignedDefaultTrust(unittest.TestCase):
         self.assertEqual(failures, {WebhookFailure.TLS})
         self.assertIn("plain HTTP", issues[0].summary)
 
-    def test_self_signed_fingerprint_warning_is_preserved_when_post_returns_http_error(self):
-        crt1, key1 = self._make_self_signed(
-            "warn_first",
-            ["-days", "365", "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1"],
+    def test_expiry_warning_is_preserved_when_post_returns_http_error(self):
+        crt, key = self._make_self_signed(
+            "soon-error",
+            ["-days", "5", "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1"],
         )
-        crt2, key2 = self._make_self_signed(
-            "warn_second",
-            ["-days", "365", "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1"],
-        )
-        server, port, _received = self._start_https_server(crt1, key1, status=202)
-        self.assertTrue(send_setup_notification(
-            [["webhook", f"https://127.0.0.1:{port}/api/webhook/hook"]],
-            "agent_vm", "vm.example", True,
-        ))
-        # Rotate cert and return HTTP 404 on the same origin.
-        server._tls_ctx.load_cert_chain(crt2, key2)
+        server, port, _received = self._start_https_server(crt, key)
         orig_handler = server.RequestHandlerClass
 
         class RejectingHandler(orig_handler):
@@ -1747,7 +1760,7 @@ class TestSelfSignedDefaultTrust(unittest.TestCase):
         warnings = [item for item in issues if item.warning]
         failures = [item for item in issues if not item.warning]
         self.assertEqual(len(warnings), 1)
-        self.assertIn("fingerprint changed", warnings[0].summary)
+        self.assertIn("expires soon", warnings[0].summary)
         self.assertEqual(len(failures), 1)
         self.assertIn("HTTP 404 (Not Found)", failures[0].summary)
 

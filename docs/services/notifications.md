@@ -38,11 +38,19 @@ sanity checks: valid cryptographic signature, valid `notBefore`/`notAfter`
 dates, matching hostname or IP SAN, `serverAuth` purpose, and TLS 1.2 or newer.
 Expired, not-yet-valid, hostname/IP-mismatched, wrong-purpose, or tampered
 certificates are rejected without sending webhook credentials or payloads.
-Suspicious conditions on an accepted self-signed certificate — such as a
-changed leaf fingerprint compared to prior deliveries, a self-signed
-certificate on a non-private address, imminent expiry (within 14 days), or an
-unpinned multi-certificate private CA chain — produce a warning with the
-redacted target and certificate fingerprint.
+For this fallback the sender remembers the first verified leaf fingerprint
+for each host and port, including observations from earlier releases. A new
+self-signed leaf stops delivery, including retries. An unreadable, unsafe or
+full trust store also stops new enrollment. The store holds up to 256 origins
+per Linux sender. Expiry within 14 days, non-private addresses and unpinned
+private chains still produce warnings.
+
+First contact relies on the network. For planned rotation verify the new
+certificate independently, supply the new PEM or issuing CA on each sender,
+then test delivery. For panels use a verified CA link. A trusted CA permits
+routine renewal without relying on the fallback. Check queued events and
+keep another alert path working during the switch. Investigate unexpected
+changes before approving a new identity.
 
 Use `--notification-strict-https` to require system or configured CA
 verification without self-signed fallback. For a private CA, install its
@@ -260,7 +268,8 @@ pin or try system trust first. If the issuer is unknown or self-signed, they
 automatically [enroll the panel CA](#enroll-on-a-trusted-lan). If port 8442 is
 not available and the receiver serves a valid self-signed certificate directly,
 the default policy verifies and trusts that self-signed certificate with sanity
-checks and warnings. A previously saved LAN pin is never bypassed if the
+checks and remembers that leaf. Automatic enrollment will not replace it.
+A previously saved LAN pin is never bypassed if the
 receiver certificate stops matching it. The first download relies on the
 security of that LAN. On an untrusted network, use a verified hash or
 `--notification-strict-https` before refresh. Explicit TLS settings and CA
