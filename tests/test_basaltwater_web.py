@@ -1780,6 +1780,29 @@ class TestInfraWebPolicyReconciliation(unittest.TestCase):
         self.assertFalse(result["policy_changed"])
         self.run_checked.assert_not_called()
 
+    def test_setup_replaces_operator_and_sources_without_replaying_bundle_grants(self) -> None:
+        with open(basaltwater_web.POLICY_FILE, "w", encoding="utf-8") as file_obj:
+            json.dump({**_policy(), "users": ["former", "agent", "publisher"]}, file_obj)
+
+        def stage(**changes):
+            with open(self.staged, "w", encoding="utf-8") as file_obj:
+                json.dump({**self.desired, **changes}, file_obj)
+            self.assertEqual(self.reconcile()[0], 0)
+            return basaltwater_web._load_policy()
+
+        current = stage(users=["agent", "new"], registered_publishers=["publisher", "unused"])
+        self.assertEqual(current["users"], ["agent", "new", "publisher"])
+        self.assertEqual(current["access_sources"], ["198.51.100.0/24"])
+        self.assertEqual(set(basaltwater_web._desired_firewall_rules([self.route], current)), {
+            "basaltwater HTTPS forward demo 8444/tcp source 198.51.100.0/24",
+        })
+        self.assertEqual(stage(maintenance=True, users=["former"], access_sources=["192.0.2.0/24"]), current)
+        cleared = stage(users=["agent"], access_sources=[])
+        self.assertEqual(cleared["users"], ["agent"])
+        self.assertEqual(basaltwater_web._desired_firewall_rules([self.route], cleared), {})
+        self.assertIn("deny all;", basaltwater_web.render_forward_nginx([self.route], cleared))
+        self.assertEqual(stage(maintenance=True), cleared)
+
     def test_admin_sources_replace_and_clear_independently_of_shared_policy(self) -> None:
         admin = {**self.route, "listen": 8445, "name": "t3code", "target_port": 3773}
         pairing = {**admin, "listen": 8446, "name": "t3code-pairing", "target_port": 3774}
@@ -1801,7 +1824,7 @@ class TestInfraWebPolicyReconciliation(unittest.TestCase):
         rendered = basaltwater_web.render_forward_nginx(routes, policy)
         self.assertIn("allow 10.0.1.0/24;", rendered)
         self.assertNotIn("allow 10.0.0.0/8;", rendered)
-        self.assertEqual(rendered.count("deny all;"), 2)
+        self.assertEqual(rendered.count("deny all;"), 3)
         with open(self.staged, "w", encoding="utf-8") as file_obj:
             json.dump(self.desired, file_obj)
         self.assertEqual(self.reconcile()[0], 0)
@@ -1880,12 +1903,10 @@ class TestInfraWebPolicyReconciliation(unittest.TestCase):
             ]), 0)
         self.assertEqual(json.loads(output.getvalue())["url"], "https://localhost:8445/")
         routes, policy = self.firewall.call_args.args
-        self.assertEqual(set(basaltwater_web._desired_firewall_rules(routes, policy)), {
-            "basaltwater HTTPS forward demo 8444/tcp global",
-        })
+        self.assertEqual(basaltwater_web._desired_firewall_rules(routes, policy), {})
         with open(basaltwater_web.FORWARD_NGINX_SITE, encoding="utf-8") as file_obj:
             content = file_obj.read()
-        self.assertEqual(content.count("deny all;"), 1)
+        self.assertEqual(content.count("deny all;"), 2)
         self.assertIn("proxy_pass http://[::1]:3773;", content)
 
     def test_wait_reads_routes_only_after_competing_mutation_finishes(self) -> None:

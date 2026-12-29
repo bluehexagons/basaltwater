@@ -670,37 +670,6 @@ def _landing_page(base_url: str, local_ca: bool, users: Sequence[str]) -> str:
 """
 
 
-def _existing_internal_web_policy_values() -> tuple[list[str], list[str]]:
-    """Read existing managed gateway owners and source policy for merging."""
-
-    if not os.path.exists(GODOT_WEB_POLICY_FILE):
-        return [], []
-    if os.path.islink(GODOT_WEB_POLICY_FILE):
-        raise RuntimeError(
-            f"Refusing symlinked internal-web policy: {GODOT_WEB_POLICY_FILE}"
-        )
-    try:
-        with open(GODOT_WEB_POLICY_FILE, encoding="utf-8") as file_obj:
-            payload = json.load(file_obj)
-    except (OSError, ValueError) as exc:
-        raise RuntimeError("Could not read the existing internal-web policy") from exc
-    if not isinstance(payload, dict):
-        return [], []
-    raw_users = payload.get("users", [])
-    raw_sources = payload.get("access_sources", [])
-    users = []
-    if isinstance(raw_users, list):
-        users = [
-            value
-            for value in raw_users
-            if isinstance(value, str) and validate_username(value)
-        ]
-    sources = []
-    if isinstance(raw_sources, list):
-        sources = [value for value in raw_sources if isinstance(value, str)]
-    return users, sources
-
-
 def _write_if_changed(path: str, content: str, mode: int) -> bool:
     if os.path.islink(path):
         raise RuntimeError(f"Refusing symlinked managed web file: {path}")
@@ -922,7 +891,12 @@ def _configure_web_policy(
     *,
     route_access_sources: Mapping[str, Sequence[str]] | None = None,
     upstream_access_sources: Mapping[int, Sequence[str]] | None = None,
+    maintenance: bool = False,
 ) -> bool:
+    from common.godot_steps import _validated_registered_bundles
+
+    # Registration may preserve an existing publisher, never add a new one.
+    bundles, registered, _ = _validated_registered_bundles()
     sources = [
         validate_network_ip_or_cidr(source, "internal HTTPS access source")
         for source in access_sources
@@ -951,6 +925,8 @@ def _configure_web_policy(
             "forward_port_max": GODOT_WEB_FORWARD_PORT_MAX,
             "forward_port_min": GODOT_WEB_FORWARD_PORT_MIN,
             "users": list(dict.fromkeys(users)),
+            "registered_publishers": registered if "web" in bundles else [],
+            "maintenance": maintenance,
             "version": 1,
         },
         indent=2,
@@ -1047,36 +1023,29 @@ def configure_godot_web_host(
     identities: list[str],
     users: list[str],
     access_sources: Sequence[str] = (),
+    *,
+    maintenance: bool = False,
 ) -> bool:
     """Reconcile a ready-to-publish HTTPS origin for registered Godot users."""
 
     normalized_identities = validate_web_identities(
         [*identities, *discover_local_web_identities()]
     )
-    existing_users, existing_sources = _existing_internal_web_policy_values()
-    normalized_users = list(dict.fromkeys([*existing_users, *users]))
-    normalized_sources = list(dict.fromkeys([*existing_sources, *access_sources]))
+    normalized_users = list(dict.fromkeys(users))
     # The policy reconciliation below invokes basaltwater-web, so install its
     # managed launcher before reconciling the first policy on a fresh host.
     changed = _install_publisher_links()
     base_url, local_ca, cert_path, key_path, certificate_changed = configure_internal_web_host(
         normalized_identities,
         normalized_users,
-        normalized_sources,
+        access_sources,
         _discover_local=False,
+        maintenance=maintenance,
     )
     changed = certificate_changed or changed
     changed = _configure_site_host(
         base_url, local_ca, normalized_users, cert_path, key_path,
         reload_required=certificate_changed or not local_ca,
-    ) or changed
-    changed = _configure_web_policy(
-        base_url,
-        cert_path,
-        key_path,
-        local_ca,
-        normalized_users,
-        normalized_sources,
     ) or changed
     changed = _configure_web_control_service() or changed
     fingerprint = hashlib.sha256()
@@ -1127,6 +1096,7 @@ def configure_internal_web_host(
     route_access_sources: Mapping[str, Sequence[str]] | None = None,
     upstream_access_sources: Mapping[int, Sequence[str]] | None = None,
     _discover_local: bool = True,
+    maintenance: bool = False,
 ) -> tuple[str, bool, str, str, bool]:
     """Ensure the shared internal HTTPS origin and forwarding policy exist."""
 
@@ -1134,9 +1104,7 @@ def configure_internal_web_host(
     normalized_identities = validate_web_identities(
         [*identities, *local_identities]
     )
-    existing_users, existing_sources = _existing_internal_web_policy_values()
-    normalized_users = list(dict.fromkeys([*existing_users, *users]))
-    normalized_sources = list(dict.fromkeys([*existing_sources, *access_sources]))
+    normalized_users = list(dict.fromkeys(users))
     _ensure_nginx()
     _ensure_managed_directory(GODOT_WEB_ROOT, 0o755)
     cert_path, key_path, local_ca, certificate_changed = _certificate_for_identities(
@@ -1160,7 +1128,8 @@ def configure_internal_web_host(
         key_path,
         local_ca,
         normalized_users,
-        normalized_sources,
+        access_sources,
+        maintenance=maintenance,
         route_access_sources=route_access_sources,
         upstream_access_sources=upstream_access_sources,
     )

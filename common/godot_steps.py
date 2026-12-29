@@ -1363,6 +1363,7 @@ def _install_selected_godot_bundles(
             web_identities,
             users,
             web_access_sources or [],
+            maintenance=not allow_installed,
         ) or changed
     if "publishing" in bundles:
         from common.publishing_steps import install_selected_tools

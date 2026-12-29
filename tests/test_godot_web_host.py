@@ -98,7 +98,6 @@ class TestGodotWebHost(unittest.TestCase):
                 patch.object(godot_web_steps, "GODOT_WEB_URL_FILE", os.path.join(directory, "base-url")),
                 patch.object(godot_web_steps, "_ensure_nginx"),
                 patch.object(godot_web_steps, "discover_local_web_identities", return_value=[]),
-                patch.object(godot_web_steps, "_existing_internal_web_policy_values", return_value=([], [])),
                 patch.object(godot_web_steps, "_certificate_for_identities", return_value=("/cert", "/key", True, False)) as certificate,
                 patch.object(godot_web_steps, "_install_chromium_ca_trust"),
                 patch.object(godot_web_steps, "_configure_nginx_site") as nginx,
@@ -190,7 +189,7 @@ class TestGodotWebHost(unittest.TestCase):
                 ) as chromium_trust,
                 patch.object(godot_web_steps, "_install_publisher_links", return_value=True),
                 patch.object(godot_web_steps, "_configure_nginx_site", return_value=True) as nginx,
-                patch.object(godot_web_steps, "_configure_web_policy", return_value=True),
+                patch.object(godot_web_steps, "_configure_web_policy", return_value=True) as policy,
                 patch.object(godot_web_steps, "_configure_web_control_service", return_value=True),
                 patch.object(godot_web_steps.pwd, "getpwnam", return_value=account),
             ):
@@ -213,6 +212,8 @@ class TestGodotWebHost(unittest.TestCase):
             certificate.assert_called_once_with(
                 ["192.0.2.10", "localhost", "198.51.100.20", "godot-vm"]
             )
+            policy.assert_called_once()
+            self.assertEqual(policy.call_args.args[4:], (["agent"], ()))
             chromium_trust.assert_called_once_with(["agent"])
             nginx.assert_called_once()
 

@@ -499,6 +499,23 @@ starts a server, changes routes, or reads browser state. A successful VM-origin
 probe does not prove that the connected T3 client can reach or trust the URL,
 render the application, or bypass an older service-worker cache.
 
+### Changing access to HTTPS forwards
+
+Each gateway setup replaces the shared operator list and generic access sources.
+An existing manager who is also a registered Godot web publisher keeps access
+until unregistered. Weekly bundle updates keep the live gateway policy.
+Ordinary forwards allow loopback plus the current generic sources in Nginx
+and request only those sources from UFW. With no sources they are local only.
+Use `--access-source` for intended remote clients. T3 and pairing have
+their own route and upstream restrictions.
+
+Before changing operators, list forwards and previews and retire or migrate
+anything owned by a departing user. The gateway rejects a change that would
+orphan one and leaves the previous policy active. Check the setup result,
+effective firewall rules and fresh connections from allowed and excluded
+clients. Close existing sessions separately. Review published static files
+and Unix accounts separately when someone leaves.
+
 Keep `forward` as the low-level path when another service manager already owns
 the upstream process:
 

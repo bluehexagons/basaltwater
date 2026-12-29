@@ -597,13 +597,11 @@ def _intersect_sources(first: list[str] | None, second: list[str] | None) -> lis
 def _forward_access_sources(
     routes: list[dict[str, object]],
     policy: dict[str, object],
-) -> dict[int, list[str] | None]:
+) -> dict[int, list[str]]:
     """Resolve explicit restrictions by listener port. An empty list is loopback-only."""
     named = policy.get("route_access_sources", {})
     protected = policy.get("upstream_access_sources", {})
     by_listener = {int(route["listen"]): route for route in routes}
-    if not named and not protected:
-        return dict.fromkeys(by_listener)
 
     effective = {}
     for listen, route in by_listener.items():
@@ -626,7 +624,9 @@ def _forward_access_sources(
         if sources is not None and uses_default:
             # Retain the ordinary firewall default for each hop with no named policy.
             sources = _intersect_sources(sources, policy["access_sources"] or None)
-        effective[listen] = sources
+        # An ordinary forward needs a positive network grant. Enforce the
+        # same sources in Nginx even where the guest cannot manage UFW.
+        effective[listen] = policy["access_sources"] if sources is None else sources
     return effective
 
 
@@ -679,7 +679,7 @@ def _validate_route(value: object, policy: dict[str, object]) -> dict[str, objec
     name = _validate_name(str(value.get("name", "")), "forward name")
     owner = _validate_username(value.get("owner"))
     if owner not in policy["users"]:
-        raise RuntimeError("HTTPS forward owner is not allowed by policy")
+        raise RuntimeError("HTTPS forward owner is not allowed by policy. Remove or migrate the old forward before revoking access.")
     listen = value.get("listen")
     target_port = value.get("target_port")
     if (
@@ -837,8 +837,7 @@ class _ForwardURLs:
         listen = int(route["listen"])
         sources = self._sources[listen]
         url = _forward_route_url(self._policy, listen, sources)
-        allowed = (self._policy["access_sources"] or None) if sources is None else sources
-        return url, _client_route_url(url, allowed)
+        return url, _client_route_url(url, sources)
 
     def for_preview(self, preview: dict[str, object]) -> tuple[str, str | None]:
         route = self._by_name.get(preview["name"])
@@ -862,14 +861,12 @@ def render_forward_nginx(
         upstream_host = f"[{target_host}]" if ":" in target_host else target_host
         max_body_size = route.get("max_body_size")
         access_sources = sources_by_listener[int(route["listen"])]
-        access_policy = ""
-        if access_sources is not None:
-            # A server-specific trust list overrides the global real-IP trust.
-            # These TCP listeners cannot receive requests from a Unix socket.
-            access_policy = "\n    set_real_ip_from unix:;\n    allow 127.0.0.0/8;\n    allow ::1;"
-            for source in access_sources:
-                access_policy += f"\n    allow {ipaddress.ip_network(source, strict=False)};"
-            access_policy += "\n    deny all;\n    satisfy all;"
+        # A server-specific trust list overrides the global real-IP trust.
+        # These TCP listeners cannot receive requests from a Unix socket.
+        access_policy = "\n    set_real_ip_from unix:;\n    allow 127.0.0.0/8;\n    allow ::1;"
+        for source in access_sources:
+            access_policy += f"\n    allow {ipaddress.ip_network(source, strict=False)};"
+        access_policy += "\n    deny all;\n    satisfy all;"
         body_size_directive = (
             f"\n    client_max_body_size {max_body_size};"
             if max_body_size is not None
@@ -976,30 +973,22 @@ def _desired_firewall_rules(
     for route in routes:
         port = int(route["listen"])
         name = str(route["name"])
-        route_sources = sources_by_listener[port]
-        if route_sources == []:
-            continue
-        sources = policy["access_sources"] if route_sources is None else route_sources
-        if sources:
-            for source in sources:
-                comment = f"{_FORWARD_RULE_PREFIX} {name} {port}/tcp source {source}"
-                desired[comment] = [
-                    "ufw",
-                    "allow",
-                    "from",
-                    str(source),
-                    "to",
-                    "any",
-                    "port",
-                    str(port),
-                    "proto",
-                    "tcp",
-                    "comment",
-                    comment,
-                ]
-        else:
-            comment = f"{_FORWARD_RULE_PREFIX} {name} {port}/tcp global"
-            desired[comment] = ["ufw", "allow", f"{port}/tcp", "comment", comment]
+        for source in sources_by_listener[port]:
+            comment = f"{_FORWARD_RULE_PREFIX} {name} {port}/tcp source {source}"
+            desired[comment] = [
+                "ufw",
+                "allow",
+                "from",
+                str(source),
+                "to",
+                "any",
+                "port",
+                str(port),
+                "proto",
+                "tcp",
+                "comment",
+                comment,
+            ]
     return desired
 
 
@@ -1059,12 +1048,10 @@ def _reconcile_firewall(
             ["ufw", "--force", "delete", str(number)],
             "Could not remove stale HTTPS forward firewall rule",
         )
-    restricted = {}
-    for listen, sources in _forward_access_sources(routes, policy).items():
-        if sources is None:
-            sources = policy["access_sources"] or None
-        if sources is not None:
-            restricted["tcp", listen] = sources
+    restricted = {
+        ("tcp", port): sources
+        for port, sources in _forward_access_sources(routes, policy).items()
+    }
     verify_live_ufw_ingress(restricted, run_command)
 
 
@@ -1901,15 +1888,31 @@ def _forward_reconcile(args: argparse.Namespace) -> int:
     changed = False
     if args.policy is not None:
         validate_filesystem_path(args.policy, must_exist=True)
-        policy = _validate_policy(_read_json(args.policy, "staged internal-web policy"))
+        staged = _read_json(args.policy, "staged internal-web policy")
+        policy = _validate_policy(staged)
+        publishers = staged.get("registered_publishers", [])
+        maintenance = staged.get("maintenance", False)
+        if not isinstance(publishers, list) or not isinstance(maintenance, bool):
+            raise RuntimeError("Invalid internal-web refresh settings")
+        registered = {_validate_username(name) for name in publishers}
         if os.path.lexists(POLICY_FILE):
             previous_policy = _load_policy()
             with open(POLICY_FILE, encoding="utf-8") as file_obj:
                 previous_content = file_obj.read()
+            # Setup owns the machine-wide source list and operator account.
+            # A bundle update must never replay old access from its own state.
+            if maintenance:
+                policy["users"] = previous_policy["users"]
+                policy["access_sources"] = previous_policy["access_sources"]
+            else:
+                retained = [user for user in previous_policy["users"] if user in registered]
+                policy["users"] = list(dict.fromkeys([*policy["users"], *retained]))
             for key in ("route_access_sources", "upstream_access_sources"):
                 merged = previous_policy.get(key, {}) | policy.get(key, {})
                 if merged:
                     policy[key] = merged
+        elif maintenance:
+            raise RuntimeError("Missing internal-web policy. Run setup before updating web bundles.")
         content = json.dumps(policy, indent=2, sort_keys=True) + "\n"
         changed = content != previous_content
         # Reject a policy that would orphan existing previews before writing it.
@@ -1944,7 +1947,7 @@ def _validate_preview(value: object, policy: dict[str, object]) -> dict[str, obj
     name = _validate_name(str(value.get("name", "")), "preview name")
     owner = _validate_username(value.get("owner"))
     if owner not in policy["users"]:
-        raise RuntimeError("Live-preview owner is not allowed by policy")
+        raise RuntimeError("Live-preview owner is not allowed by policy. Retire the old preview before revoking access.")
     unit = value.get("unit")
     expected_unit = f"{_PREVIEW_UNIT_PREFIX}-{owner}-{name}.service"
     if unit != expected_unit:
