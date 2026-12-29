@@ -288,7 +288,7 @@ def _add_input_command(commands: argparse._SubParsersAction) -> None:
                         help="For key, keycode or text, use this saved JSON receipt (maximum 64 KiB) instead of explicit context flags")
     action.add_argument("kind", choices=_INPUT_KINDS)
     action.add_argument("--key")
-    action.add_argument("--codes", nargs="+", type=int, help="Native physical chord: 1–8 distinct Linux evdev keyboard codes (1–255), e.g. 29 30 for Ctrl+A; no XKB +8 offset")
+    action.add_argument("--codes", nargs="+", type=int, help="Physical chord: 1–8 distinct Linux evdev keyboard codes (1–255), e.g. 29 30 for Ctrl+A; no XKB +8 offset")
     action.add_argument("--text")
     action.add_argument("--delay-ms", type=int, help="Pace text characters by 1–100 ms (20-second budget); useful for Blender's console")
     action.add_argument("--hold-ms", type=int, help="Native key/button press duration, 0–5000 ms; e.g. 120 for game buttons")

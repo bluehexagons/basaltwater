@@ -64,6 +64,12 @@ basaltw desktop map-point --capture /absolute/private/frame.json --image-coordin
    Prefer accessible text replacement. For paced Unicode input check the
    worker's `server-paced-text` support. Verify actual text after injection,
    even when every character was acknowledged.
+5. If a game ignores a delivered key such as an arrow, it may read key
+   positions. Send the position instead, for example
+   `basaltw desktop input keycode --codes 103 --capture /absolute/private/frame.json --observe`.
+   Arrow codes are 103 up, 105 left, 106 right and 108 down. Codes 1–247 use
+   Linux evdev numbers and a US layout. Holds are unavailable. Return to `key`
+   elsewhere. [When to use each](https://github.com/bluehexagons/basaltwater/blob/main/docs/workstations/desktop-automation.md#press-keys-by-position)
 
 The latest inspected capture supplies a single-use observation. Mutations,
 new captures and control changes invalidate it. Mapping and status never

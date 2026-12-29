@@ -207,6 +207,34 @@ inspect the desktop before retrying. Updating this behavior requires a new deskt
 session because the supervisor retains the code loaded at login. Save work and
 use normal logout when changing sessions.
 
+## Press keys by position
+
+Use `input key` by default. It sends a key by name, and most programs follow the
+name. Some games and web pages read the key's position instead, including
+Godot's default bindings and `event.code` in a browser. On Debian they ignore or
+misread arrows, Home, End, Insert and Delete sent by name, because the XRDP
+driver numbers those keys the older XFree86 way. If a delivered key has no effect in
+such a program, send its position:
+
+```bash
+basaltw desktop input keycode --codes 106 --capture /absolute/private/frame.json --observe
+```
+
+Codes are Linux evdev numbers from 1 to 247. Arrows are 103 up, 105 left, 106
+right and 108 down. Several codes form a chord. Letter positions follow a US
+layout. The running supervisor must list `keycode` under `input_capabilities`.
+Sequences accept the same input as `"kind": "keycode", "codes": [106]`.
+
+- Agent keys have their own keymap in X, and only that one changes. The first
+  position press switches the keymap that applications see, which takes about 0.2
+  seconds. The session keymap returns after five idle seconds, before the next
+  key, text or launch, and when a person takes control.
+- A person's own keyboard is never changed. Their arrow keys still have the older
+  numbering in these programs until the XRDP driver changes. Loading an evdev
+  keymap for the whole session would break their arrows, Delete and AltGr.
+- Keep `key` for SDL2 games. SDL2 picks its key table once, when the game starts,
+  and already reads the older numbering. It misreads arrow positions.
+
 ## Pace text for custom editors
 
 On Debian/XRDP, each input request has one eight-second runtime budget, capped
@@ -225,8 +253,10 @@ Avoid simultaneous human and agent input. A failed/timed-out xdotool chord can
 leave a partial chord or uncertain modifier state. No global key release is
 attempted: the subprocess adapter cannot prove which pressed keys belong to
 this request. Inspect the desktop and modifier state before further input; do
-not replay an uncertain request. A persistent X connection with owned press/
-release tracking and qualified failure cleanup remains future adapter work.
+not replay an uncertain request. A position press queues its releases together
+with its presses and lasts about 20 milliseconds. Longer holds still need a
+persistent X connection with owned press/release tracking and qualified failure
+cleanup.
 
 Some custom editors, including Blender's Python Console, can drop characters
 at the default typing speed. Use `--delay-ms 10` for these controls:

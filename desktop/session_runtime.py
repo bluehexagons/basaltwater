@@ -22,10 +22,11 @@ import signal
 import socket
 import struct
 import subprocess
+import sys
 import time
 from typing import Any, Iterator
 
-from desktop import accessibility, control_state, team_lease
+from desktop import accessibility, control_state, physical_keys, team_lease
 from desktop.observations import (
     CaptureObservation, DEFAULT_CAPTURE_MAX_AGE_SECONDS, capture_freshness,
     validate_active_observation, validate_capture_max_age, validate_observation_option,
@@ -46,6 +47,8 @@ START_REQUEST_TIMEOUT = 30
 START_READY_TIMEOUT = 30
 BROWSER_CONTROL_TIMEOUT = 45
 INPUT_TIMEOUT = 8
+# Physical key presses switch the keymap applications see. Give it back soon.
+PHYSICAL_KEYS_IDLE = 5
 INPUT_UNCERTAIN = ("Desktop input completion is uncertain; a prefix or partial chord may have arrived. "
                    "Inspect the desktop and modifier state before further input; do not replay this request.")
 
@@ -469,6 +472,33 @@ class DesktopSession:
         self.last_evidence = None
         self.evidence_error = None
         self.last_input = None
+        self.physical_keys_until: float | None = None
+
+    def select_keys(self, layout: str, *, timeout: float = 5) -> None:
+        """Choose the layout of injected keys only; a person's keyboard keeps its own."""
+        previous = self.physical_keys_until
+        # Record ownership first so that a failed or partial switch is still undone.
+        self.physical_keys_until = time.monotonic() + PHYSICAL_KEYS_IDLE
+        try:
+            run_tool(["/usr/bin/python3", str(Path(__file__).with_name("physical_keys.py")), layout], timeout=timeout)
+        except RuntimeError as exc:
+            if physical_keys.UNAVAILABLE in str(exc):
+                self.physical_keys_until = previous  # Ordinary keys still work.
+            raise
+        if layout == "session":
+            self.physical_keys_until = None
+
+    def expire_physical_keys(self) -> None:
+        """Restore the session layout after a pause or as soon as control changes."""
+        if self.physical_keys_until is None:
+            return
+        try:
+            if (time.monotonic() < self.physical_keys_until
+                    and control_state.status()["agent_control"] == "enabled"):
+                return
+            self.select_keys("session")
+        except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as exc:
+            print(f"Could not restore the session key layout: {exc}", file=sys.stderr, flush=True)
 
     def sync_control(self):
         current = control_state.status()
@@ -499,7 +529,7 @@ class DesktopSession:
             "browser_pause": self.browser_pause,
             "pid": self.process.pid,
             "control_active": False,
-            "input_capabilities": ["observation-input", "server-paced-text"],
+            "input_capabilities": ["observation-input", "server-paced-text", "keycode"],
             "capabilities": ["supervised-development", "manual-evidence", "receipt-mapping", "recorded-playtest",
                              "disposable-browser", team_lease.CAPABILITY],
             "observation_id": self.observation.id if self.observation is not None and state == "running" else None,
@@ -682,6 +712,8 @@ class DesktopSession:
                 raise RuntimeError("Desktop is not ready for development tasks")
             if payload.get("operation") != "doctor" and not preview:
                 control_state.require_enabled(payload)
+                if self.physical_keys_until is not None:
+                    self.select_keys("session")  # Some toolkits choose key tables at launch.
                 self.elements.clear()
                 self.observation = None
             if payload.get("operation") == "playtest":
@@ -846,6 +878,8 @@ class DesktopSession:
                 validate_filesystem_path(cwd, must_exist=True)
                 if not Path(cwd).is_dir():
                     raise ValueError("Application working directory must be a directory")
+            if self.physical_keys_until is not None:
+                self.select_keys("session")  # Some toolkits choose key tables at launch.
             process = subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL, process_group=self.process.pid)
             self.children.append(process)
             launch = secrets.token_hex(16)
@@ -917,8 +951,11 @@ class DesktopSession:
             kind = payload.get("kind")
             if not isinstance(kind, str):
                 raise ValueError("Unknown desktop input kind")
-            from desktop.client import validate_text_delay
+            from desktop.client import validate_debian_keycodes, validate_text_delay
             validate_text_delay(payload)
+            codes = validate_debian_keycodes(payload)
+            if kind in ("text", "key") and self.physical_keys_until is not None:
+                self.select_keys("session", timeout=remaining(5))
             if kind == "text":
                 text = payload.get("text")
                 if not isinstance(text, str) or len(text) > 1024 or "\0" in text:
@@ -944,6 +981,10 @@ class DesktopSession:
                 if not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9_+]{1,100}", key):
                     raise ValueError("Invalid key chord")
                 inject(["xdotool", "key", key])
+            elif codes is not None:
+                self.select_keys("physical", timeout=remaining(5))
+                inject(["/usr/bin/python3", str(Path(__file__).with_name("physical_keys.py")), "tap", *map(str, codes)])
+                self.physical_keys_until = time.monotonic() + PHYSICAL_KEYS_IDLE
             elif kind in {"click", "move"}:
                 width, height = payload["geometry"]
                 x, y = payload.get("x"), payload.get("y")
@@ -1006,6 +1047,7 @@ def serve() -> int:
             try:
                 while process.poll() is None:
                     session.expire_browser_control()
+                    session.expire_physical_keys()
                     session.children = [child for child in session.children if child.poll() is None]
                     try:
                         connection, _ = server.accept()

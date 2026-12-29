@@ -278,6 +278,21 @@ def validate_keycodes(payload: dict[str, Any]) -> list[int] | None:
     return codes
 
 
+def validate_debian_keycodes(payload: dict[str, Any]) -> list[int] | None:
+    """X11 adds 8 to evdev codes and stops at 255."""
+    from desktop.physical_keys import MAX_CODE
+    codes = validate_keycodes(payload)
+    if codes is not None and max(codes) > MAX_CODE:
+        raise ValueError(f"Debian physical keycodes must be 1 through {MAX_CODE}")
+    return codes
+
+
+def require_debian_keycodes(current: dict[str, Any]) -> None:
+    if "keycode" not in current.get("input_capabilities", []):
+        raise ValueError("The running desktop does not support physical keycodes; update it, then log out and "
+                         "start it again at a safe checkpoint")
+
+
 def validate_hold(payload: dict[str, Any]) -> int:
     """Bound native button/chord holds separately from character pacing."""
     hold = payload.get("hold_ms")
@@ -394,8 +409,8 @@ def _send_action(payload: dict[str, Any], *, deadline: float | None = None, back
         validate_capture_max_age(payload.get("max_age_seconds", 60))
         validate_capture_target(payload, backend=backend)
     crop = validate_capture_crop(payload, backend=backend)
-    if payload.get("kind") == "keycode" and backend is runtime:
-        raise ValueError("Physical keycodes require the native desktop backend")
+    if backend is runtime:
+        validate_debian_keycodes(payload)
     if payload.get("kind") == "drag" and backend is runtime:
         raise ValueError("Drag requires the native desktop backend")
     if payload.get("hold_ms") is not None and backend is runtime:
@@ -409,6 +424,8 @@ def _send_action(payload: dict[str, Any], *, deadline: float | None = None, back
         capability = "extra-pointer-buttons"
     if capability and capability not in backend.status(deadline=deadline).get("input_capabilities", []):
         raise ValueError(f"Native helper lacks {capability}; refresh/start with the required consent at a safe checkpoint")
+    if payload.get("kind") == "keycode" and backend is runtime:
+        require_debian_keycodes(backend.status(deadline=deadline))
     if delay is None:
         remaining_seconds(deadline)
         try:
@@ -703,8 +720,8 @@ def run_sequence(path: str, generation: str, *, backend=runtime) -> dict[str, An
                 raise ValueError("Each sequence capture needs a different new PNG path")
             outputs.add(Path(output).resolve())
         validate_capture_crop(step, backend=backend)
-        if step.get("kind") == "keycode" and backend is runtime:
-            raise ValueError("Physical keycodes require the native desktop backend")
+        if backend is runtime:
+            validate_debian_keycodes(step)
         if step.get("kind") == "drag" and backend is runtime:
             raise ValueError("Drag requires the native desktop backend")
         if step.get("hold_ms") is not None and backend is runtime:
@@ -735,6 +752,8 @@ def run_sequence(path: str, generation: str, *, backend=runtime) -> dict[str, An
     revision = current["control_revision"]
     if any(step.get("observation_id") is not None for step in steps) and "observation-input" not in current.get("input_capabilities", []):
         raise ValueError("Helper does not support observation-bound input; update and restart it at a safe checkpoint")
+    if backend is runtime and any(step.get("kind") == "keycode" for step in steps):
+        require_debian_keycodes(current)
     required = {CAPABILITIES[step["kind"]] for step in steps if step.get("kind") in CAPABILITIES}
     if any(step.get("kind") == "click" and step.get("button", 1) in (8, 9) for step in steps):
         required.add("extra-pointer-buttons")

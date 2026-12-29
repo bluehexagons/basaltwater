@@ -122,15 +122,17 @@ class NativeKeyboardTests(unittest.TestCase):
         self.assertNotIn("codes", observed[0]["input_state"])
         self.assertNotIn("keys", observed[0]["input_state"])
 
-    def test_client_and_sequence_reject_physical_input_on_debian_before_request(self) -> None:
+    def test_client_and_sequence_reject_debian_holds_and_unreachable_codes_before_request(self) -> None:
         sequence = self.home / "sequence.json"
         # A bad later step must be detected before the earlier valid action.
-        sequence.write_text(json.dumps([{"action": "windows"}, {"action": "input", "kind": "keycode", "codes": [30]}]))
+        step = {"action": "input", "kind": "keycode", "geometry": [2560, 1440]}
         with patch.object(client.runtime, "request") as request, patch.object(client.runtime, "status") as status:
-            with self.assertRaisesRegex(ValueError, "native desktop"):
-                client.send_action(self.payload)
-            with self.assertRaisesRegex(ValueError, "native desktop"):
-                client.run_sequence(str(sequence), "g")
+            for extra, message in (({"codes": [30], "hold_ms": 100}, "Hold duration"), ({"codes": [248]}, "1 through 247")):
+                sequence.write_text(json.dumps([{"action": "windows"}, {**step, **extra}]))
+                with self.subTest(extra), self.assertRaisesRegex(ValueError, message):
+                    client.send_action({**step, "generation": "g", **extra})
+                with self.subTest(extra), self.assertRaisesRegex(ValueError, message):
+                    client.run_sequence(str(sequence), "g")
         request.assert_not_called()
         status.assert_not_called()
         backend = Mock(MAX_MESSAGE=65536)

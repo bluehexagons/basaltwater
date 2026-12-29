@@ -30,9 +30,12 @@ separate results.
 
 ### Remaining implementation
 
-- Prototype persistent X11 input before enabling drag, physical keycodes or holds
-  on Debian. Track owned presses/releases and prove worker-death cleanup with an
-  independent watchdog.
+- Prototype persistent X11 input before enabling drag or holds on Debian. Track
+  owned presses/releases and prove worker-death cleanup with an independent
+  watchdog. Short [position presses](../workstations/desktop-automation.md#press-keys-by-position)
+  queue their own releases and are available.
+- Remove the separate Debian keymap for agent keys once the packaged xorgxrdp uses
+  evdev numbering. The adapter already leaves such a session unchanged.
 - Measure whether guarded comparison with a fresh observation can reuse plan
   intent safely. Require fresh authority and target mapping for every action.
 - Qualify one planner/controller trial with immutable evidence, stale-advice
