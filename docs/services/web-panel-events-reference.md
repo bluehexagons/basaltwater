@@ -199,11 +199,10 @@ command for further investigation. This is separate from the panel's total
 collection limit.
 Logs can contain sensitive application data; redaction covers common credentials
 and keys, including quoted JSON credential fields and escaped quoted values,
-but cannot identify every secret. The panel service receives the
-`systemd-journal` supplementary group so system logs are readable without sudo.
-This is scoped to the service unit rather than the setup user's login groups;
-processes launched by the panel also inherit it. Rerun setup to apply the unit
-change to an existing installation.
+but cannot identify every secret. Normally the panel service and its children
+receive the `systemd-journal` supplementary group to read system logs without
+sudo. With `--harden-user` the service omits this group. Some log sources
+may be unavailable. Rerun setup to apply the unit change.
 
 T3 updates use its native environment settings. The retired panel
 `POST /actions/t3-update` endpoint returns 404. **Admin controls** provides separately approved Debian

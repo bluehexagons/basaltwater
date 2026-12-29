@@ -29,13 +29,23 @@ supply a new password. This login also
 authorizes integrated [privilege approvals](../agents/privilege-approvals.md).
 Keep it out of agent-controlled browsers and tools.
 
-Use HTTP only over localhost or in a controlled test environment. HTTP sends
+HTTP is supported on localhost and in restricted homelabs. HTTP sends
 login credentials and any integrated approvals without encryption. The HTTP
 listener can be reachable from the network, so check its effective firewall
 rules before relying on local-only access. Use `--ssl` over shared or untrusted
 networks. With `--ssl`, the panel uses a suitable existing certificate or the
 managed VM CA. For a client that needs the VM CA, enroll it before the first
-HTTPS sign-in.
+HTTPS sign-in. Verify the CA fingerprint through the console or an existing
+authenticated SSH connection.
+
+Setup configures one panel transport. A different HTTPS site on the host
+cannot tell the panel whether a client trusts its certificate. The panel
+therefore keeps HTTP available when selected and does not redirect clients
+to an unverified endpoint. To migrate, enroll the client first, choose
+`--ssl` with the intended port, verify the HTTPS address from that device
+and retire old HTTP routes. Keep a separate SSH recovery session open.
+A panel password can authorize privileged work. Use a separate trusted
+browser for approvals and rotate credentials that crossed an untrusted path.
 
 On a computer that can SSH to the VM, run the **Trust this computer** command
 if the setup summary lists one. Otherwise, run [the SSH

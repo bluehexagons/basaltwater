@@ -205,6 +205,19 @@ class TestRdpDisplay(unittest.TestCase):
         self.assertIn("persistent account", rendered)
         self.assertIn("general builder", rendered)
 
+    def test_source_exceptions_and_backup_permissions_are_visible(self) -> None:
+        config = SetupConfig(host="vm.example", username="agent", system_type="server_web",
+                             machine_type="unprivileged", enable_cloudflare=True, cloudflare_allow_direct=True,
+                             access_sources=["192.0.2.0/24"],
+                             backup_specs=[["/srv/site", "/srv/versions", "daily", "keep=3"]])
+        with redirect_stdout(io.StringIO()) as output:
+            print_setup_summary(config)
+        rendered = output.getvalue()
+        self.assertIn("TCP 80 and 443 beyond", rendered)
+        self.assertIn("Enforce ingress upstream", rendered)
+        self.assertIn("Restore points share hard links", rendered)
+        self.assertNotIn("Mirror permissions", rendered)
+
     def test_setup_summary_warns_only_for_an_enabled_http_panel(self) -> None:
         for port, tls, remove, warns in (
             (80, False, False, True),
@@ -224,7 +237,7 @@ class TestRdpDisplay(unittest.TestCase):
                 self.assertEqual("Warning: Web panel HTTP" in rendered, warns)
                 if warns:
                     self.assertIn("integrated approvals without encryption", rendered)
-                    self.assertIn("localhost or in a controlled test environment", rendered)
+                    self.assertIn("localhost or a restricted homelab", rendered)
                     self.assertIn("Add --ssl for HTTPS", rendered)
 
     def test_setup_summary_makes_global_exposure_visible(self) -> None:
@@ -293,6 +306,7 @@ class TestRdpDisplay(unittest.TestCase):
         self.assertIn("T3 HTTPS gateway: 192.168.0.0/24", rendered)
         self.assertNotIn("Warning: Direct T3", rendered)
         self.assertIn("Backup Jobs: 1 job(s)", rendered)
+        self.assertIn("Restrict destination parents", rendered)
         self.assertIn("/srv/workspace → /srv/backups/workspace (daily)", rendered)
 
     def test_access_summary_lists_web_interfaces_and_services(self) -> None:

@@ -405,6 +405,13 @@ def print_setup_summary(config: SetupConfig, description: Optional[str] = None) 
         print("Requested web TCP ports: " + ", ".join(map(str, ports)))
     if config.web_panel_port is not None and not config.disable_web_panel and not access_sources:
         print("Warning: No general source limit selected for the panel. Check upstream access or use --access-source.")
+    if config.enable_cloudflare and config.cloudflare_allow_direct:
+        print("Warning: Cloudflare direct access allows TCP 80 and 443 beyond the selected source limits.")
+    if config.machine_type and config.machine_type != "auto" and (access_sources or ports or config.web_panel_port):
+        from lib.machine_state import can_manage_firewall
+
+        if not can_manage_firewall(config.machine_type):
+            print("Warning: This guest cannot manage the host firewall. Enforce ingress upstream for IPv4 and IPv6.")
     if config.system_type == "server_github_runner":
         print("Runner host security includes UFW, SSH hardening, monitoring and updates. Verify SSH recovery access.")
     if config.ci_organization or len(config.ci_repositories or []) > 1:
@@ -576,7 +583,7 @@ def print_setup_summary(config: SetupConfig, description: Optional[str] = None) 
         )
         if not config.enable_ssl and not config.disable_web_panel:
             print("Warning: Web panel HTTP sends login credentials and any integrated approvals without encryption.")
-            print("  Use HTTP only over localhost or in a controlled test environment. Add --ssl for HTTPS.")
+            print("  Limit HTTP to localhost or a restricted homelab. Add --ssl for HTTPS.")
         if config.web_panel_auth_password is not None:
             print("Web panel auth: supplied for this setup")
     elif config.disable_web_panel:
@@ -628,9 +635,15 @@ def print_setup_summary(config: SetupConfig, description: Optional[str] = None) 
             print(f"  - {source} → {dest} ({interval})")
 
     if config.backup_specs:
+        from lib.task_utils import parse_backup_options
+
         print(f"Backup Jobs: {len(config.backup_specs)} job(s)")
         for source, dest, interval, *options in config.backup_specs:
             print(f"  - {source} → {dest} ({', '.join([interval, *options])})")
+            if parse_backup_options(options).keep:
+                print("    Restore points share hard links. Keep a separate offline or immutable copy.")
+            else:
+                print("    Mirror permissions can expose files protected by source parents. Restrict destination parents.")
     
     if config.scrub_specs:
         print(f"Scrub Jobs: {len(config.scrub_specs)} job(s)")

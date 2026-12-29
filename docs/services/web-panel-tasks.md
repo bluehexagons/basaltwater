@@ -201,11 +201,11 @@ Execution controls remain disabled until storage recovers.
 
 New non-root Debian setups with Codex selected install an independent task
 worker. It runs without the panel or T3 Code, and the screen reports its live
-lease separately from installed unit presence. Its system service receives
-`systemd-journal` supplementary access for bounded log reviews, matching the
-panel's journal access without adding that group to the login account. Rerun
-Basaltwater setup to update an existing worker's unit; source updates alone do
-not change a running service's groups. Older installations retain panel
+lease separately from installed unit presence. Normally the worker and panel
+receive `systemd-journal` supplementary access for log reviews without adding
+that group to the login account. With `--harden-user` both services omit it
+and may report incomplete diagnostics. Rerun setup and verify the running
+services after any deferred restart. Older installations retain panel
 scheduling until setup installs the worker. Tasks persist across panel and host restarts. After
 downtime, each overdue schedule runs at most once, then advances to its next
 interval. Deadlines crossed while a task is running are skipped, preserving its
