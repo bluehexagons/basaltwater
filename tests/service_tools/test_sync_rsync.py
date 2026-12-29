@@ -9,6 +9,7 @@ import unittest
 import tempfile
 import subprocess
 import signal
+import stat
 import io
 import json
 from pathlib import Path
@@ -739,18 +740,26 @@ class TestMountNamespace(unittest.TestCase):
         real, link = self.source.parent / 'real', self.source.parent / 'link'
         real.mkdir()
         link.symlink_to(real)
-        # Pretend that another account owns the link and that root runs the job.
+        lstat = os.lstat
+
+        def owned(path, **kwargs):
+            fields = list(lstat(path, **kwargs))
+            if os.fspath(path) == str(link):
+                fields[stat.ST_UID] = 4242
+            return os.stat_result(fields)
+
+        # Pretend that another account owns the link.
         for attribute, permission in (('source', 'x'), ('destination', 'w')):
             for allowed in (False, True):
                 original = getattr(self, attribute)
                 with self.subTest(attribute, allowed=allowed), \
-                        patch('lib.task_utils.os.geteuid', return_value=os.geteuid() + 1), \
+                        patch('lib.task_utils.os.lstat', owned), \
                         patch('lib.task_utils.account_may', return_value=allowed) as may:
                     setattr(self, attribute, link)
                     self.exec.reset_mock()
                     self.assertEqual(self.run_sync(), 0 if allowed else 1)
                     self.assertEqual(self.exec.called, allowed)
-                    self.assertIn(call(permission, str(real), os.getuid()), may.call_args_list)
+                    may.assert_called_once_with(permission, str(real), 4242)
                     if allowed:
                         # Rsync works from inside the source and gets the real destination.
                         self.assertEqual(self.exec.call_args.args[1][-2:], ['./', f'{real if attribute == "destination" else self.destination}/'])

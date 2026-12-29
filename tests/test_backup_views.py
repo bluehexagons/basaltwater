@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import pwd
+import shutil
 import socket
 import subprocess
 import tempfile
@@ -86,6 +87,18 @@ class Fixture(unittest.TestCase):
             with connection.makefile("rb") as stream:
                 return json.loads(stream.readline())
 
+    def run_command(self, *arguments: str) -> tuple[int, dict]:
+        parser = argparse.ArgumentParser()
+        backups.add_backups_parser(parser.add_subparsers())
+        results = []
+        for extra in (["--json"], []) if arguments[0] != "restore" else (["--json"],):
+            output = io.StringIO()
+            with redirect_stdout(output):
+                results.append((backups.run_backups_command(parser.parse_args(["backups", *arguments, *extra])),
+                                output.getvalue()))
+        self.assertEqual(len({code for code, _output in results}), 1)
+        return results[0][0], json.loads(results[0][1])
+
 
 class TestService(Fixture):
     def test_lists_complete_copies_of_reachable_sources(self) -> None:
@@ -115,10 +128,8 @@ class TestService(Fixture):
                 pass
 
     def test_refuses_other_accounts_before_reading_the_request(self) -> None:
-        self.saved["username"] = "root"
-        if os.getuid() == 0:
-            self.skipTest("Root may always read backups")
-        with self.assertRaisesRegex(RuntimeError, "Only root"):
+        with patch.object(service.struct, "unpack", return_value=(1, 4242, 4242)), \
+                self.assertRaisesRegex(RuntimeError, f"Only {self.saved['username']} can read"):
             client.list_backups()
 
     def test_malformed_requests_get_an_answer(self) -> None:
@@ -197,18 +208,6 @@ class TestReadOnlyView(unittest.TestCase):
 
 
 class TestCommand(Fixture):
-    def run_command(self, *arguments: str) -> tuple[int, dict]:
-        parser = argparse.ArgumentParser()
-        backups.add_backups_parser(parser.add_subparsers())
-        results = []
-        for extra in (["--json"], []) if arguments[0] != "restore" else (["--json"],):
-            output = io.StringIO()
-            with redirect_stdout(output):
-                results.append((backups.run_backups_command(parser.parse_args(["backups", *arguments, *extra])),
-                                output.getvalue()))
-        self.assertEqual(len({code for code, _output in results}), 1)
-        return results[0][0], json.loads(results[0][1])
-
     def test_lists_every_copy_of_a_path_with_restore_points_first(self) -> None:
         code, result = self.run_command("list", str(self.source / "app" / "lost.md"))
         self.assertEqual((code, result["current"]), (0, {"state": "missing"}))
@@ -226,6 +225,37 @@ class TestCommand(Fixture):
         self.assertEqual((old["copy"], [entry["name"] for entry in old["entries"]]), (OLD, ["lost.md", "main.py"]))
         self.assertEqual(self.run_command("files", f"{directory}/lost.md")[1]["copy"], OLD)
 
+    def test_closed_target_suggests_another_place(self) -> None:
+        with patch.object(backups.os, "access", return_value=False):
+            code, result = self.run_command("restore", str(self.source / "app" / "lost.md"))
+        self.assertEqual((code, result["issue"]), (1, "permission_denied"))
+        self.assertIn("--to PATH", result["error"])
+
+    def test_failed_copy_leaves_the_current_file(self) -> None:
+        failed = subprocess.CompletedProcess([], 11, "", "rsync: write failed: No space left on device (28)\nrsync error: x\n")
+        target = self.source / "app" / "main.py"
+        with patch.object(backups.subprocess, "run", return_value=failed):
+            code, result = self.run_command("restore", str(target), "--replace")
+        self.assertEqual((code, target.read_text()), (1, "now, longer"))
+        self.assertIn("No space left on device", result["error"])
+        self.assertIn("same command again", result["error"])
+
+    def test_explains_what_has_no_backup(self) -> None:
+        for arguments, message in (
+            (["restore", str(self.root / "other")], f"Directories with a backup: {self.source}"),
+            (["restore", str(self.source / "never")], "No copy holds"),
+            (["files", str(self.source / "app"), "--at", "2025"], "No copy from 2025 holds"),
+        ):
+            with self.subTest(arguments=arguments):
+                code, result = self.run_command(*arguments)
+                self.assertEqual(code, 2)
+                self.assertIn(message, result["error"])
+        with patch.object(client, "BACKUP_SOCKET", str(self.root / "absent")):
+            self.assertIn("no backup service", self.run_command("list")[1]["error"])
+
+
+@unittest.skipUnless(shutil.which("rsync"), "rsync is not installed")
+class TestRestore(Fixture):
     def test_restores_the_newest_copy_that_holds_a_missing_file(self) -> None:
         target = self.source / "app" / "lost.md"
         code, result = self.run_command("restore", str(target))
@@ -332,34 +362,6 @@ class TestCommand(Fixture):
             code, result = self.run_command("restore", str(target), "--replace")
         self.assertEqual((code, target.read_text()), (1, "now, longer"))
         self.assertIn("busy", result["error"])
-
-    def test_closed_target_suggests_another_place(self) -> None:
-        with patch.object(backups.os, "access", return_value=False):
-            code, result = self.run_command("restore", str(self.source / "app" / "lost.md"))
-        self.assertEqual((code, result["issue"]), (1, "permission_denied"))
-        self.assertIn("--to PATH", result["error"])
-
-    def test_failed_copy_leaves_the_current_file(self) -> None:
-        failed = subprocess.CompletedProcess([], 11, "", "rsync: write failed: No space left on device (28)\nrsync error: x\n")
-        target = self.source / "app" / "main.py"
-        with patch.object(backups.subprocess, "run", return_value=failed):
-            code, result = self.run_command("restore", str(target), "--replace")
-        self.assertEqual((code, target.read_text()), (1, "now, longer"))
-        self.assertIn("No space left on device", result["error"])
-        self.assertIn("same command again", result["error"])
-
-    def test_explains_what_has_no_backup(self) -> None:
-        for arguments, message in (
-            (["restore", str(self.root / "other")], f"Directories with a backup: {self.source}"),
-            (["restore", str(self.source / "never")], "No copy holds"),
-            (["files", str(self.source / "app"), "--at", "2025"], "No copy from 2025 holds"),
-        ):
-            with self.subTest(arguments=arguments):
-                code, result = self.run_command(*arguments)
-                self.assertEqual(code, 2)
-                self.assertIn(message, result["error"])
-        with patch.object(client, "BACKUP_SOCKET", str(self.root / "absent")):
-            self.assertIn("no backup service", self.run_command("list")[1]["error"])
 
 
 if __name__ == "__main__":
