@@ -81,7 +81,14 @@ function Get-NativeUtilityDesktopHealth($Name, $Command, $Product, $Library) {
     return $check
 }
 
-function Get-NativeUtilityHealth([string]$Name, [int]$TimeoutSeconds = 30) {
+function Get-NativeUtilityProbe([string]$Name, [int]$TimeoutSeconds = 30) {
+    # Desktop editors have no console version check; their files are inspected instead.
+    if ($Name -in @('qrenderdoc', 'obs64', 'material_maker')) { return }
+    return @{ Command = (Get-NativeUtilityCommand $Name); Arguments = '--version'; RequireOutput = $true; TimeoutSeconds = $TimeoutSeconds }
+}
+
+function Get-NativeUtilityHealth([string]$Name, [int]$TimeoutSeconds = 30, $Result) {
+    # Result holds a finished Get-NativeUtilityProbe check when the caller ran it.
     $command = Get-NativeUtilityCommand $Name
     switch ($Name) {
         'qrenderdoc' { return Get-NativeUtilityDesktopHealth $Name $command 'RenderDoc' 'renderdoc.dll' }
@@ -99,7 +106,11 @@ function Get-NativeUtilityHealth([string]$Name, [int]$TimeoutSeconds = 30) {
         'renderdoccmd' { '^renderdoccmd (x64|x86) v\d+\.' }
         'blender' { '^Blender \d+\.\d+\.\d+' }
     }
-    $check = Invoke-NativeHealthProbe $command -Arguments '--version' -RequireOutput -TimeoutSeconds $TimeoutSeconds
+    $check = $Result
+    if (-not $check) {
+        $request = Get-NativeUtilityProbe $Name $TimeoutSeconds
+        $check = Invoke-NativeHealthProbe @request
+    }
     if ($check.State -eq 'ok' -and $check.Detail -notmatch $pattern) {
         $check.State = 'failed'
         $check.Detail = "Expected $Name version information. Check the executable on PATH."

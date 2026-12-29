@@ -66,6 +66,8 @@ try {
         $script:Probes += $name
         return [pscustomobject]@{ State = 'ok'; Detail = $script:Banners[$name]; Command = $Command }
     }
+    # Doctor overlaps version checks. Route each one through the single-probe mock.
+    function Invoke-NativeHealthProbes([object[]]$Requests) { foreach ($request in $Requests) { Invoke-NativeHealthProbe @request } }
     foreach ($path in @('Program Files\ImageMagick-7.1.2-Q16-HDRI\magick.exe','Program Files\RenderDoc\renderdoccmd.exe',
                         'Program Files\RenderDoc\renderdoc.dll','Program Files\obs-studio\bin\64bit\obs.dll',
                         'Program Files\RenderDoc\qrenderdoc.exe','Program Files\obs-studio\bin\64bit\obs64.exe','Microsoft\WinGet\Links\jq.exe',

@@ -239,6 +239,33 @@ public class HealthProbeFixture {
     $probeId = [int][IO.File]::ReadAllText($env:BASALTWATER_HEALTH_FIXTURE_PID)
     Assert-True (-not (Get-Process -Id $probeId -ErrorAction SilentlyContinue)) 'Timed-out version process survived cleanup'
 
+    # Overlapped probes keep request order, separate deadlines and full cleanup.
+    $env:BASALTWATER_HEALTH_FIXTURE_MODE = ''
+    $results = @(Invoke-NativeHealthProbes @(
+        @{ Command = $fixture; Arguments = '--headless --version' }, @{ Command = '' }, @{ Command = $batch },
+        @{ Command = (Join-Path $temporary 'missing.exe') }, @{ Command = $fixture; Arguments = 'version'; RequireOutput = $true }) -Limit 2)
+    Assert-True (($results.State -join ',') -eq 'ok,missing,ok,failed,ok' -and $results[0].Detail -eq '--headless --version' -and
+        $results[2].Detail -eq 'batch-version' -and $results[4].Detail -eq 'version') 'Overlapped probes lost their order or options'
+    Assert-True (@(Invoke-NativeHealthProbes @()).Count -eq 0) 'An empty probe list produced results'
+    $env:BASALTWATER_HEALTH_FIXTURE_MODE = 'hang'
+    $env:BASALTWATER_HEALTH_FIXTURE_PID = Join-Path $temporary 'overlap.pid'
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $results = @(Invoke-NativeHealthProbes @(@{ Command = $fixture; TimeoutSeconds = 5 }, @{ Command = $batch; TimeoutSeconds = 20 }) -Limit 2)
+    Assert-True (($results.State -join ',') -eq 'timed-out,ok' -and $clock.Elapsed.TotalSeconds -lt 15) 'A hanging probe changed another result or its own deadline'
+    $probeId = [int][IO.File]::ReadAllText($env:BASALTWATER_HEALTH_FIXTURE_PID)
+    Assert-True (-not (Get-Process -Id $probeId -ErrorAction SilentlyContinue)) 'Timed-out overlapped probe survived cleanup'
+    & {
+        # An error while others run must still end their process trees.
+        function Complete-NativeHealthProbe($Probe) { throw 'fixture collection failure' }
+        Remove-Item -LiteralPath $env:BASALTWATER_HEALTH_FIXTURE_PID
+        $caught = $null
+        try { Invoke-NativeHealthProbes @(@{ Command = $fixture; TimeoutSeconds = 20 }, @{ Command = $fixture; TimeoutSeconds = 5 }) -Limit 2 }
+        catch { $caught = $_ }
+        Assert-True ($caught -and $caught.Exception.Message -eq 'fixture collection failure') 'Collection failure was hidden'
+        $probeId = [int][IO.File]::ReadAllText($env:BASALTWATER_HEALTH_FIXTURE_PID)
+        Assert-True (-not (Get-Process -Id $probeId -ErrorAction SilentlyContinue)) 'A failed collection abandoned a running probe'
+    }
+
     $gui = Join-Path $temporary 'health GUI.exe'
     Add-Type -OutputAssembly $gui -OutputType WindowsApplication -TypeDefinition @'
 public class HealthGuiFixture {
@@ -312,6 +339,8 @@ public class HealthGuiFixture {
             $detail = if ($Command -like '*\python.exe') { $script:PythonVersion } else { 'fixture version' }
             return [pscustomobject]@{ State = $state; Command = $Command; Detail = $detail }
         }
+        # Doctor overlaps version checks. Route each one through the single-probe mock.
+        function Invoke-NativeHealthProbes([object[]]$Requests) { foreach ($request in $Requests) { Invoke-NativeHealthProbe @request } }
         $saved = [pscustomobject]@{ Profile = 'agent_windows'; Revision = 'a' * 40; Phase = 'complete'; Source = 'C:\source';
             AgentTool = @('gh', 'codex', 'claude', 'opencode'); Node = $true; GameDev = $true;
             ShaderTools = $true; Godot = $true; Sunshine = $true; T3CodeDesktop = $true; StorageRoot = 'F:\coding'; Secret = 'never-publish' }

@@ -31,10 +31,19 @@ function Set-NativeMediaExecutable([string]$Name, [string]$Command) {
     Set-Item -LiteralPath ('Env:' + $variable) -Value $Command
 }
 
+function Get-NativeMediaProbe([string]$Command, [int]$TimeoutSeconds = 30) {
+    return @{ Command = $Command; Arguments = '-version'; RequireOutput = $true; TimeoutSeconds = $TimeoutSeconds }
+}
+
 function Get-NativeMediaHealth {
+    # Result holds a finished Get-NativeMediaProbe check when the caller ran it.
     param([ValidateSet('ffmpeg','ffprobe')][string]$Name, [string]$Command,
-          [ValidateRange(1, 300)][int]$TimeoutSeconds = 30)
-    $check = Invoke-NativeHealthProbe $Command -Arguments '-version' -RequireOutput -TimeoutSeconds $TimeoutSeconds
+          [ValidateRange(1, 300)][int]$TimeoutSeconds = 30, $Result)
+    $check = $Result
+    if (-not $check) {
+        $request = Get-NativeMediaProbe $Command $TimeoutSeconds
+        $check = Invoke-NativeHealthProbe @request
+    }
     if ($check.State -eq 'ok' -and $check.Detail -cnotmatch "\A$Name version \S+") {
         $check.State = 'failed'
         $check.Detail = "Expected $Name version information. Check the selected executable."

@@ -852,6 +852,7 @@ function Send-NativeSetupWebhook($State, $Outcome) {
     $script:OpenCodeVersion = 'opencode v2.5.1'
     $script:AgyHealthy = $true
     $script:CodexProbeFails = $false
+    function Invoke-NativeHealthProbes([object[]]$Requests) { foreach ($request in $Requests) { Invoke-NativeHealthProbe @request } }
     function Invoke-NativeHealthProbe($Command, $Provider) {
         $state = 'ok'
         $detail = 'fixture version'

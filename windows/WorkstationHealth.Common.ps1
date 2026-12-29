@@ -47,18 +47,22 @@ function Get-NativeHostOverrides([switch]$Go) {
     return @{ NODE_OPTIONS = $null; NODE_V8_COVERAGE = $null }
 }
 
-function Invoke-NativeHealthProbe {
+function Start-NativeHealthProbe {
+    # Returns before the tool finishes. Every probe needs Complete- or
+    # Clear-NativeHealthProbe, which end its process tree.
     param([string]$Command,
           [ValidateSet('--version', '-version', 'version', 'i', '--headless --version', 'acp --help')][string]$Arguments = '--version',
           [ValidateRange(1, 300)][int]$TimeoutSeconds = 30,
           [switch]$RequireOutput, [switch]$LLVM, [switch]$ForT3,
           [ValidateSet('codex','claude','opencode','antigravity')][string]$Provider)
+    $probe = [pscustomobject]@{ Arguments = $Arguments; TimeoutSeconds = $TimeoutSeconds; Provider = $Provider
+        RequireOutput = [bool]$RequireOutput; ForT3 = [bool]$ForT3
+        Process = $null; Job = $null; Gate = $null; Running = $false; Output = $null; Errors = $null; Clock = $null
+        Result = [pscustomobject]@{ State = 'failed'; Command = $Command; Detail = 'Version probe could not complete; check the executable and its process cleanup.' } }
     if (-not $Command) {
-        return [pscustomobject]@{ State = 'missing'; Command = $null; Detail = 'Not found; open a fresh terminal or reconcile setup.' }
+        $probe.Result = [pscustomobject]@{ State = 'missing'; Command = $null; Detail = 'Not found; open a fresh terminal or reconcile setup.' }
+        return $probe
     }
-    $process = New-Object Diagnostics.Process
-    $job = $null; $gate = $null; $started = $false
-    $result = [pscustomobject]@{ State = 'failed'; Command = $Command; Detail = 'Version probe could not complete; check the executable and its process cleanup.' }
     $info = New-Object Diagnostics.ProcessStartInfo
     # Gate the wrapper before executing vendor code, so descendants inherit
     # containment even when the vendor's root exits before its pipes close.
@@ -99,27 +103,61 @@ function Invoke-NativeHealthProbe {
     $info.CreateNoWindow = $true
     $info.RedirectStandardOutput = $true
     $info.RedirectStandardError = $true
-    $process.StartInfo = $info
     try {
         . (Join-Path $PSScriptRoot 'GitHubRunner.Common.ps1')
         Import-RunnerJobType
         Import-NativeHealthOutputType
-        $gate = [Threading.EventWaitHandle]::new($false, 'ManualReset', $gateName)
-        if (-not $process.Start()) { throw 'Could not start version probe' }
-        $started = $true
-        $job = [Basaltwater.ProcessJob]::new($process.Handle)
-        $output = [Basaltwater.HealthOutput]::Drain($process.StandardOutput, [bool]$LLVM)
+        $probe.Process = New-Object Diagnostics.Process
+        $probe.Process.StartInfo = $info
+        $probe.Gate = [Threading.EventWaitHandle]::new($false, 'ManualReset', $gateName)
+        $probe.Clock = [Diagnostics.Stopwatch]::StartNew()
+        if (-not $probe.Process.Start()) { throw 'Could not start version probe' }
+        $probe.Running = $true
+        $probe.Job = [Basaltwater.ProcessJob]::new($probe.Process.Handle)
+        $probe.Output = [Basaltwater.HealthOutput]::Drain($probe.Process.StandardOutput, [bool]$LLVM)
         # Discard stderr: vendor diagnostics can contain sensitive configuration.
-        $errors = $process.StandardError.BaseStream.CopyToAsync([IO.Stream]::Null)
-        $null = $gate.Set()
-        if (-not $process.WaitForExit($TimeoutSeconds * 1000)) {
-            $result.State = 'timed-out'; $result.Detail = "Version probe exceeded $TimeoutSeconds seconds."
+        $probe.Errors = $probe.Process.StandardError.BaseStream.CopyToAsync([IO.Stream]::Null)
+        $null = $probe.Gate.Set()
+    } catch { Clear-NativeHealthProbe $probe }
+    return $probe
+}
+
+function Test-NativeHealthProbeSettled($Probe) {
+    return -not $Probe.Running -or $Probe.Process.HasExited -or $Probe.Clock.Elapsed.TotalSeconds -ge $Probe.TimeoutSeconds
+}
+
+function Clear-NativeHealthProbe($Probe) {
+    if (-not $Probe.Process) { return }
+    try {
+        if ($Probe.Job) { $Probe.Job.TerminateAndWait(5000) }
+        elseif ($Probe.Running -and -not $Probe.Process.HasExited) {
+            $Probe.Process.Kill()
+            if (-not $Probe.Process.WaitForExit(5000)) { throw 'Probe wrapper did not stop' }
+        }
+    } catch {
+        $Probe.Result.State = 'failed'; $Probe.Result.Detail = 'Version probe process cleanup could not be confirmed.'
+    } finally {
+        if ($Probe.Job) { $Probe.Job.Dispose() }
+        if ($Probe.Gate) { $Probe.Gate.Dispose() }
+        $Probe.Process.Dispose()
+        $Probe.Process = $null; $Probe.Job = $null; $Probe.Gate = $null; $Probe.Running = $false
+    }
+}
+
+function Complete-NativeHealthProbe($Probe) {
+    $result = $Probe.Result
+    if (-not $Probe.Running) { return $result }
+    $Arguments = $Probe.Arguments; $Provider = $Probe.Provider; $ForT3 = $Probe.ForT3; $RequireOutput = $Probe.RequireOutput
+    try {
+        $remaining = [Math]::Max(0, $Probe.TimeoutSeconds * 1000 - $Probe.Clock.ElapsedMilliseconds)
+        if (-not $Probe.Process.WaitForExit([int]$remaining)) {
+            $result.State = 'timed-out'; $result.Detail = "Version probe exceeded $($Probe.TimeoutSeconds) seconds."
         } else {
-            if (-not $output.Wait(5000) -or -not $errors.Wait(5000)) { throw 'Version probe output did not close' }
-            if ($process.ExitCode -ne 0) {
-                $result.Detail = "Version probe exited with code $($process.ExitCode)."
+            if (-not $Probe.Output.Wait(5000) -or -not $Probe.Errors.Wait(5000)) { throw 'Version probe output did not close' }
+            if ($Probe.Process.ExitCode -ne 0) {
+                $result.Detail = "Version probe exited with code $($Probe.Process.ExitCode)."
             } else {
-                $version = $output.GetAwaiter().GetResult()
+                $version = $Probe.Output.GetAwaiter().GetResult()
                 if ($Arguments -eq 'acp --help') {
                     # agy writes help to stderr. Like T3, check only the exit code.
                     $result.State = 'ok'
@@ -175,29 +213,57 @@ function Invoke-NativeHealthProbe {
             }
         }
     } catch { $result.State = 'failed' }
-    finally {
-        try {
-            if ($job) { $job.TerminateAndWait(5000) }
-            elseif ($started -and -not $process.HasExited) {
-                $process.Kill()
-                if (-not $process.WaitForExit(5000)) { throw 'Probe wrapper did not stop' }
-            }
-        } catch {
-            $result.State = 'failed'; $result.Detail = 'Version probe process cleanup could not be confirmed.'
-        } finally {
-            if ($job) { $job.Dispose() }
-            if ($gate) { $gate.Dispose() }
-            $process.Dispose()
-        }
-    }
+    finally { Clear-NativeHealthProbe $Probe }
     return $result
 }
 
+function Invoke-NativeHealthProbe {
+    # Start-NativeHealthProbe validates these options and sets their defaults.
+    param([string]$Command, [string]$Arguments, [int]$TimeoutSeconds, [switch]$RequireOutput,
+          [switch]$LLVM, [switch]$ForT3, [string]$Provider)
+    $probe = Start-NativeHealthProbe @PSBoundParameters
+    return Complete-NativeHealthProbe $probe
+}
+
+function Invoke-NativeHealthProbes([object[]]$Requests, [ValidateRange(0, 16)][int]$Limit = 0) {
+    # Process startup dominates a version check, so overlap a few of them.
+    # Results keep the request order, and each probe keeps its own deadline.
+    if (-not $Limit) { $Limit = [Math]::Max(1, [Math]::Min(6, [Math]::Floor([Environment]::ProcessorCount / 2))) }
+    $results = New-Object object[] $Requests.Count
+    $running = [ordered]@{}
+    $next = 0
+    try {
+        while ($next -lt $Requests.Count -or $running.Count) {
+            while ($next -lt $Requests.Count -and $running.Count -lt $Limit) {
+                $request = $Requests[$next]
+                $running["$next"] = Start-NativeHealthProbe @request
+                $next++
+            }
+            $settled = @($running.Keys | Where-Object { Test-NativeHealthProbeSettled $running[$_] })
+            foreach ($key in $settled) {
+                $results[[int]$key] = Complete-NativeHealthProbe $running[$key]
+                $running.Remove($key)
+            }
+            if (-not $settled.Count) { Start-Sleep -Milliseconds 20 }
+        }
+    } finally {
+        foreach ($key in @($running.Keys)) { Clear-NativeHealthProbe $running[$key] }
+    }
+    return $results
+}
+
+function Get-NativeAntigravityProbes([string]$Command, [switch]$ForT3, [int]$TimeoutSeconds = 30) {
+    @{ Command = $Command; Provider = 'antigravity'; TimeoutSeconds = $TimeoutSeconds; ForT3 = $ForT3 }
+    if ($ForT3) { @{ Command = $Command; Provider = 'antigravity'; Arguments = 'acp --help'; TimeoutSeconds = $TimeoutSeconds } }
+}
+
 function Get-NativeAntigravityHealth {
-    param([string]$Command, [switch]$ForT3, [ValidateRange(1, 300)][int]$TimeoutSeconds = 30)
-    $check = Invoke-NativeHealthProbe $Command -Provider antigravity -TimeoutSeconds $TimeoutSeconds -ForT3:$ForT3
+    # Results holds finished Get-NativeAntigravityProbes checks when the caller ran them.
+    param([string]$Command, [switch]$ForT3, [ValidateRange(1, 300)][int]$TimeoutSeconds = 30, [object[]]$Results)
+    if (-not $Results) { $Results = @(Invoke-NativeHealthProbes @(Get-NativeAntigravityProbes $Command -ForT3:$ForT3 $TimeoutSeconds)) }
+    $check = $Results[0]
     if ($ForT3 -and $check.State -eq 'ok') {
-        $acp = Invoke-NativeHealthProbe $Command -Provider antigravity -Arguments 'acp --help' -TimeoutSeconds $TimeoutSeconds
+        $acp = $Results[1]
         if ($acp.State -ne 'ok') {
             $check.State = $acp.State
             $check.Detail += ' T3 Code requires a working agy acp --help command. Check or update the selected executable.'
@@ -207,8 +273,8 @@ function Get-NativeAntigravityHealth {
 }
 
 function Get-NativePythonHealth {
-    param([string]$Command, [ValidateRange(1, 300)][int]$TimeoutSeconds = 30)
-    $check = Invoke-NativeHealthProbe $Command -RequireOutput -TimeoutSeconds $TimeoutSeconds
+    param([string]$Command, [ValidateRange(1, 300)][int]$TimeoutSeconds = 30, $Result)
+    $check = if ($Result) { $Result } else { Invoke-NativeHealthProbe $Command -RequireOutput -TimeoutSeconds $TimeoutSeconds }
     if ($check.State -eq 'ok') {
         $version = $null
         if ($check.Detail -notmatch '\APython ([0-9]+\.[0-9]+)\.[0-9]+(?:(?:a|b|rc)[0-9]+)?\z' -or
@@ -253,6 +319,14 @@ function Get-NativeT3DesktopHealth {
 function Get-NativeWorkstationHealth {
     param($Saved, [ValidateRange(1, 300)][int]$TimeoutSeconds = 30)
     $checks = New-Object 'Collections.Generic.List[object]'
+    # Resolve every version check first, then overlap their processes. Results
+    # follow the setup, compiler and storage order used by earlier reports.
+    $requests = New-Object 'Collections.Generic.List[object]'
+    $planned = New-Object 'Collections.Generic.List[object]'
+    $plan = { param($Kind, $Name, $Command, [object[]]$Probes)
+        $planned.Add(@{ Kind = $Kind; Name = $Name; Command = $Command; First = $requests.Count; Count = $Probes.Count })
+        foreach ($request in $Probes) { $requests.Add($request) }
+    }
     $complete = $Saved.Phase -eq 'complete'
     $checks.Add([pscustomobject]@{ Name = 'setup'; State = $(if ($complete) { 'ok' } else { 'failed' });
         Command = $null; Detail = "Saved setup phase: $($Saved.Phase)." })
@@ -288,25 +362,24 @@ function Get-NativeWorkstationHealth {
     if (& $selected 'AvTools') {
         . (Join-Path $PSScriptRoot 'Media.Common.ps1')
         foreach ($name in @('ffmpeg','ffprobe')) {
-            $checks.Add((Get-NativeMediaHealth $name (Get-NativeMediaCommand $name) -TimeoutSeconds $TimeoutSeconds))
+            $command = Get-NativeMediaCommand $name
+            & $plan 'media' $name $command @(Get-NativeMediaProbe $command $TimeoutSeconds)
         }
     }
     . (Join-Path $PSScriptRoot 'OptionalTools.Common.ps1')
     foreach ($package in Get-NativeUtilityPackages) {
         if (& $selected $package.Option) {
             foreach ($name in $package.Commands) {
-                $checks.Add((Get-NativeUtilityHealth $name -TimeoutSeconds $TimeoutSeconds))
+                & $plan 'utility' $name $null @(Get-NativeUtilityProbe $name $TimeoutSeconds)
             }
         }
     }
     foreach ($name in $tools | Select-Object -Unique) {
         if ($name -in @('codex', 'claude', 'opencode', 'antigravity')) {
             $command = Get-NativeProviderCommand $name
-            $check = if ($name -eq 'antigravity') {
-                Get-NativeAntigravityHealth $command -ForT3:(& $selected 'T3CodeDesktop') -TimeoutSeconds $TimeoutSeconds
-            } else { Invoke-NativeHealthProbe $command -Provider $name -TimeoutSeconds $TimeoutSeconds }
-            $check | Add-Member -NotePropertyName Name -NotePropertyValue $name
-            $checks.Add($check)
+            if ($name -eq 'antigravity') {
+                & $plan 'antigravity' $name $command @(Get-NativeAntigravityProbes $command -ForT3:(& $selected 'T3CodeDesktop') $TimeoutSeconds)
+            } else { & $plan 'tool' $name $command @(@{ Command = $command; Provider = $name; TimeoutSeconds = $TimeoutSeconds }) }
             continue
         }
         $command = switch ($name) {
@@ -324,19 +397,25 @@ function Get-NativeWorkstationHealth {
             $command = Get-NativeGameCommand $name @(Get-NativeGameDirectories $name)
         }
         $arguments = switch ($name) { 'go' { 'version' }; '7z' { 'i' }; 'godot' { '--headless --version' }; default { '--version' } }
-        $check = if ($name -eq 'python') {
-            Get-NativePythonHealth $command -TimeoutSeconds $TimeoutSeconds
-        } else {
-            # Godot can be a GUI build with no attached console. All other
-            # commands here must produce output, even when a shim exits zero.
-            Invoke-NativeHealthProbe $command -Arguments $arguments -TimeoutSeconds $TimeoutSeconds `
-                -RequireOutput:($name -ne 'godot') `
-                -LLVM:($name -in @('clang-tidy', 'llvm-symbolizer'))
+        # Godot can be a GUI build with no attached console. All other
+        # commands here must produce output, even when a shim exits zero.
+        & $plan 'tool' $name $command @(@{ Command = $command; Arguments = $arguments; TimeoutSeconds = $TimeoutSeconds
+            RequireOutput = $name -ne 'godot'; LLVM = $name -in @('clang-tidy', 'llvm-symbolizer') })
+    }
+    $results = @(Invoke-NativeHealthProbes $requests.ToArray())
+    foreach ($item in $planned) {
+        $found = @(if ($item.Count) { $results[$item.First..($item.First + $item.Count - 1)] })
+        $name = $item.Name
+        $check = switch ($item.Kind) {
+            'media' { Get-NativeMediaHealth $name $item.Command -Result $found[0] }
+            'utility' { Get-NativeUtilityHealth $name -Result $(if ($found.Count) { $found[0] }) }
+            'antigravity' { Get-NativeAntigravityHealth $item.Command -ForT3:($found.Count -gt 1) -Results $found }
+            default { if ($name -eq 'python') { Get-NativePythonHealth $item.Command -Result $found[0] } else { $found[0] } }
         }
         if ($name -eq 'winget' -and $check.State -ne 'ok') {
             $check.Detail += ' Check the App Installer execution alias and run winget --version in a fresh terminal before refreshing.'
         }
-        $check | Add-Member -NotePropertyName Name -NotePropertyValue $name
+        $check | Add-Member -NotePropertyName Name -NotePropertyValue $name -Force
         $checks.Add($check)
     }
     if (& $selected 'T3CodeDesktop') {
