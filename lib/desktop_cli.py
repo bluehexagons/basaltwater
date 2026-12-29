@@ -95,9 +95,12 @@ def add_desktop_subparser(subparsers: argparse._SubParsersAction, *, direct_comm
     elif direct_command == "windows":
         windows = commands.add_parser("windows")
         windows.add_argument("--save-output", action="store_true", help="Save full JSON privately and print a bounded preview")
+    elif direct_command == "gamepad":
+        _add_lazy_command(commands, "gamepad", "Bounded Linux virtual controller for the selected desktop",
+                          "desktop.gamepad_qa", "add_gamepad_parser", add_json=True)
     if direct_command in (None, "screenshot", "map-point"):
         _add_capture_commands(parser, commands)
-    if direct_command is None:
+    if direct_command in (None, "window", "wait", "sequence", "inspect", "element", "wait-element"):
         _add_application_commands(commands)
     if direct_command in (None, "input"):
         _add_input_command(commands)

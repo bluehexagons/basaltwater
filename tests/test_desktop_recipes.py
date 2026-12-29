@@ -181,6 +181,22 @@ class ObservationRecipeTests(unittest.TestCase):
                 client.run_sequence(str(path), "g")
             self.assertEqual(request.call_count, 3)
 
+    def test_debian_sequence_require_active_needs_safe_window_capture_capability(self):
+        steps = [{"action": "screenshot", "window": "0x2a", "require_active": True}]
+        path = self.home / "require-active.json"
+        path.write_text(json.dumps(steps))
+        with patch.object(client.runtime, "status", return_value=self.current), \
+                patch.object(client.runtime, "request", side_effect=self.request) as request:
+            with self.assertRaisesRegex(ValueError, "require_active"):
+                client.run_sequence(str(path), "g")
+            request.assert_not_called()
+        with patch.object(client.runtime, "status",
+                          return_value={**self.current, "capabilities": ["safe-window-capture"]}), \
+                patch.object(client.runtime, "request", side_effect=self.request) as request:
+            result = client.run_sequence(str(path), "g")
+            self.assertEqual(result["completed"], 1)
+            self.assertTrue(request.call_args.args[0]["require_active"])
+
     def test_debian_format_paths_fail_before_input_but_native_paths_stay_literal(self):
         with patch.object(client.runtime, "status") as status, patch.object(client.runtime, "request") as request:
             for char in ("%", "$", "\\"):
@@ -635,6 +651,19 @@ class WindowFollowupRecipeTests(unittest.TestCase):
         self.assertFalse((Path(preview["output"]).parent / "source.png").exists())
         self.assertEqual(preview["source_sha256"], capture["artifact_sha256"])
         self.assertEqual(preview["artifact_sha256"], qa_artifacts.file_digest(Path(preview["output"])))
+
+    def test_preview_at_native_width_reuses_verified_png_bytes_without_reencoding(self):
+        original = Path(self.capture["output"])
+        body = png_regions.encode(13, 7, b"\x10\x20\x30" * 13 * 7)
+        original.write_bytes(body)
+        capture = {**self.capture, "image_geometry": [13, 7], "artifact_sha256": qa_artifacts.file_digest(original)}
+        with patch.object(capture_preview, "new_bundle",
+                          side_effect=lambda: qa_artifacts.new_bundle(str(self.home / "preview-same-size"))):
+            preview = capture_preview.make_preview(capture, 1050)
+        self.assertEqual(preview["geometry"], [13, 7])
+        self.assertEqual(preview["mapping"]["scale"], [1.0, 1.0])
+        self.assertEqual(preview["artifact_sha256"], capture["artifact_sha256"])
+        self.assertEqual(Path(preview["output"]).read_bytes(), body)
 
     def test_failed_followup_preview_retains_original_observation_and_input(self):
         with patch.object(client.runtime, "status", return_value=self.current), \

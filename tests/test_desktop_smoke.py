@@ -74,6 +74,13 @@ class DesktopLauncherTests(unittest.TestCase):
             ["map-point", "--capture", "frame.json", "--preview-coordinates", "--x", "10", "--y", "20"],
             ["--native", "input", "move", "--x", "10", "--y", "20", "--observe", "--settle-ms", "500"],
             ["input", "key", "--capture", "frame.json", "--key", "Return", "--observe", "--observe-window", "0x123"],
+            ["window", "focus", "--window", "0x123", "--identity", "app", "--generation", "g"],
+            ["wait", "--title", "App", "--condition", "visible", "--timeout", "5"],
+            ["sequence", "plan.json", "--generation", "g", "--save-output"],
+            ["inspect", "--pid", "42", "--role", "push button"],
+            ["element", "invoke", "--ref", "r1", "--generation", "g"],
+            ["wait-element", "--pid", "42", "--name", "Save", "--generation", "g"],
+            ["--native", "gamepad", "press", "--observation", "frame.json", "--hold-ms", "200", "--button", "south"],
             ["--native", "evidence", "records", "view", "action.json"],
             ["evidence", "records", "view", "action.json", "--presentation", "refused", "--preview-width", "800"],
         ):

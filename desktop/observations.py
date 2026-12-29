@@ -98,7 +98,7 @@ def compact_capture(result: dict) -> dict:
     """Keep capture evidence and errors while omitting the control envelope."""
     return {key: result[key] for key in (
         "output", "generation", "control_revision", "geometry", "image_geometry", "image_origin", "captured_at", "changed",
-        "observation_id", "coordinate_space", "window", "overlaid_by",
+        "observation_id", "coordinate_space", "window", "active_window", "overlaid_by",
         "pixel_sha256", "artifact_sha256", "frame_received_at", "frame_received_monotonic_ns", "frame_pts_ns",
         "initial_frame_skipped", "capture_freshness", "last_input", "ok", "issue", "error", "reason", "stage", "effect", "dispatch_stage",
         "input_delivery", "input_id", "evidence_error", "evidence_capacity", "team_lease") if key in result}

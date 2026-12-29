@@ -759,6 +759,10 @@ def run_sequence(path: str, generation: str, *, backend=runtime) -> dict[str, An
         raise ValueError("Helper does not support observation-bound input; update and restart it at a safe checkpoint")
     if backend is runtime and any(step.get("kind") == "keycode" for step in steps):
         require_debian_keycodes(current)
+    if (backend is runtime and any(step.get("require_active") for step in steps)
+            and "safe-window-capture" not in current.get("capabilities", [])):
+        raise ValueError("The running desktop does not support require_active; update it, then log out and "
+                         "start it again at a safe checkpoint")
     required = {CAPABILITIES[step["kind"]] for step in steps if step.get("kind") in CAPABILITIES}
     if any(step.get("kind") == "click" and step.get("button", 1) in (8, 9) for step in steps):
         required.add("extra-pointer-buttons")

@@ -11,6 +11,7 @@ import stat
 import struct
 import subprocess
 import time
+import zlib
 
 from desktop.evidence_media import media_command
 from desktop.qa_artifacts import MAX_MEDIA_BYTES, file_digest, new_bundle
@@ -34,6 +35,58 @@ def _png_header_geometry(header: bytes) -> list[int]:
     if len(header) < 24 or header[:16] != b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR":
         raise ValueError("Expected a PNG with a standard IHDR header")
     return list(struct.unpack(">II", header[16:24]))
+
+
+def _is_valid_standard_png(data: bytes, width: int, height: int) -> bool:
+    """Verify a noninterlaced 8-bit RGB/RGBA PNG stream without re-encoding."""
+    if len(data) < 33 or data[:8] != b"\x89PNG\r\n\x1a\n":
+        return False
+    pos, compressed, channels, ended, idat_ended = 8, bytearray(), 0, False, False
+    view = memoryview(data)
+    while pos < len(data):
+        if pos + 12 > len(data):
+            return False
+        length = struct.unpack_from(">I", view, pos)[0]
+        kind = data[pos + 4:pos + 8]
+        end = pos + 12 + length
+        if end > len(data):
+            return False
+        chunk = view[pos + 4:end - 4]
+        if zlib.crc32(chunk) != struct.unpack_from(">I", view, end - 4)[0]:
+            return False
+        if not channels:
+            if kind != b"IHDR" or length != 13:
+                return False
+            w, h, bits, color, compression, filtering, interlace = struct.unpack_from(">IIBBBBB", view, pos + 8)
+            if (w, h) != (width, height) or bits != 8 or color not in (2, 6) or compression or filtering or interlace:
+                return False
+            channels = 3 if color == 2 else 4
+        elif kind == b"IDAT":
+            if idat_ended:
+                return False
+            compressed.extend(view[pos + 8:end - 4])
+        elif kind == b"IEND":
+            if length or end != len(data) or not compressed:
+                return False
+            ended = True
+            break
+        elif kind in (b"IHDR", b"acTL", b"tRNS") or not kind[0] & 32:
+            return False
+        elif compressed:
+            idat_ended = True
+        pos = end
+    if not ended:
+        return False
+    stride = width * channels
+    expected = (stride + 1) * height
+    try:
+        decoder = zlib.decompressobj()
+        raw = decoder.decompress(compressed, expected + 1)
+    except zlib.error:
+        return False
+    if len(raw) != expected or not decoder.eof or decoder.unused_data or decoder.unconsumed_tail:
+        return False
+    return max(raw[::stride + 1]) <= 4
 
 
 def _read_source_png(source_path: str) -> tuple[bytes, str]:
@@ -100,7 +153,14 @@ def make_preview(capture: dict, width: int) -> dict:
         width = min(width, image_width)
         height = max(1, width * image_height // image_width)
         output = folder / "preview.png"
-        artifact_sha = _render_with_pillow(data, width, height, output)
+        artifact_sha = None
+        if (width, height) == (image_width, image_height) and _is_valid_standard_png(data, width, height):
+            with output.open("xb") as stream:
+                os.fchmod(stream.fileno(), 0o600)
+                stream.write(data)
+            artifact_sha = source_sha
+        if artifact_sha is None:
+            artifact_sha = _render_with_pillow(data, width, height, output)
         if artifact_sha is None:
             source = folder / "source.png"
             with source.open("xb") as stream:

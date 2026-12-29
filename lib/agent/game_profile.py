@@ -139,6 +139,12 @@ async function sample(cdp, pageCdp, page, name) {
     if (options.play || options.playKey || options.key) {
       phase = 'play';
       if (options.play) await game.locator(options.play).click();
+      else if (options.frame && !options.setup.length && (options.playKey || options.key)) {
+        try {
+          const frame = await targetFrame(page);
+          await frame.locator(options.ready || 'canvas, body').first().focus({timeout: 1000});
+        } catch {}
+      }
       if (options.playKey) await page.keyboard.press(options.playKey);
       if (options.playReady) await game.locator(options.playReady).waitFor({state: 'visible'});
       if (options.key) await page.keyboard.down(options.key);
