@@ -64,9 +64,16 @@ class DesktopLauncherTests(unittest.TestCase):
 
         parser, _, _ = basaltwater.create_basaltwater_parser()
         for words in (
+            ["--native", "status"],
+            ["status"],
+            ["--native", "windows", "--save-output"],
+            ["windows", "--save-output"],
             ["--native", "screenshot", "--compact", "--next-frame", "--preview-width", "1050"],
+            ["screenshot", "--compact", "--window", "0x123", "--preview-width", "800"],
             ["--native", "map-point", "--capture", "frame.json", "--preview-coordinates", "--x", "10", "--y", "20"],
+            ["map-point", "--capture", "frame.json", "--preview-coordinates", "--x", "10", "--y", "20"],
             ["--native", "input", "move", "--x", "10", "--y", "20", "--observe", "--settle-ms", "500"],
+            ["input", "key", "--capture", "frame.json", "--key", "Return", "--observe", "--observe-window", "0x123"],
             ["--native", "evidence", "records", "view", "action.json"],
             ["evidence", "records", "view", "action.json", "--presentation", "refused", "--preview-width", "800"],
         ):

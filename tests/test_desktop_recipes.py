@@ -620,6 +620,22 @@ class WindowFollowupRecipeTests(unittest.TestCase):
         self.assertEqual(mapping["point_space"], "preview-image")
         request.assert_called_once()
 
+    @unittest.skipUnless(Path("/usr/bin/ffmpeg").is_file(), "ffmpeg is unavailable")
+    def test_preview_falls_back_to_ffmpeg_when_pillow_path_returns_none(self):
+        original = Path(self.capture["output"])
+        body = png_regions.encode(13, 7, b"\xa0\xb0\xc0" * 13 * 7)
+        original.write_bytes(body)
+        capture = {**self.capture, "image_geometry": [13, 7], "artifact_sha256": qa_artifacts.file_digest(original)}
+        with patch.object(capture_preview, "_render_with_pillow", return_value=None), \
+                patch.object(capture_preview, "new_bundle",
+                             side_effect=lambda: qa_artifacts.new_bundle(str(self.home / "preview-fallback"))):
+            preview = capture_preview.make_preview(capture, 5)
+        self.assertEqual(preview["geometry"], [5, 2])
+        self.assertEqual(png_regions.decode(Path(preview["output"]).read_bytes())[:2], (5, 2))
+        self.assertFalse((Path(preview["output"]).parent / "source.png").exists())
+        self.assertEqual(preview["source_sha256"], capture["artifact_sha256"])
+        self.assertEqual(preview["artifact_sha256"], qa_artifacts.file_digest(Path(preview["output"])))
+
     def test_failed_followup_preview_retains_original_observation_and_input(self):
         with patch.object(client.runtime, "status", return_value=self.current), \
                 patch.object(client.runtime, "request", side_effect=[self.completed, self.capture]) as request, \

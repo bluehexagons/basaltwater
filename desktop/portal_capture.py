@@ -68,14 +68,21 @@ def capture(fd: int, node: int, output_fd: int, next_frame: int = 0, crop: list 
             frame = mapped.data
             if stride < width * 4 or len(frame) < offset + stride * (height - 1) + width * 4:
                 raise ValueError("Invalid RGBA frame layout")
-            compressor = zlib.compressobj()
+            view = memoryview(frame)
+            row_bytes = image_width * 4
+            compressor = zlib.compressobj(level=3)
             digest = hashlib.sha256()
+            packed_full = crop is None and offset == 0 and stride == row_bytes
+            if packed_full:
+                digest.update(view[:row_bytes * image_height])
             chunks = []
             for row in range(y, y + image_height):
                 start = offset + row * stride + x * 4
-                pixels = frame[start:start + image_width * 4]
-                digest.update(pixels)
-                chunks.append(compressor.compress(b"\0" + pixels))
+                pixels = view[start:start + row_bytes]
+                if not packed_full:
+                    digest.update(pixels)
+                chunks.append(compressor.compress(b"\0"))
+                chunks.append(compressor.compress(pixels))
             chunks.append(compressor.flush())
             compressed = b"".join(chunks)
         finally:

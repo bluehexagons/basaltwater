@@ -47,10 +47,13 @@ basaltw desktop map-point --capture /absolute/private/frame.json --image-coordin
 1. View the `screenshot` artifact and supply the matching `capture_receipt`
    path in place of the example JSON file. Check visibility, focus, overlays
    and the target. Window capture excludes decorations and never raises a
-   window. The entire client area must fit. Another application's window over
-   it stops the capture. Use [window controls](windows.md) to focus or move the
-   target only if that is in scope, then recapture. `overlaid_by` lists dialogs
-   of the same application and panels that appear in the image.
+   window. Add `--require-active` with `--window ID` to refuse capture if
+   another window is active. The entire client area must fit. Another
+   application's window over it stops the capture. Use [window controls](windows.md)
+   to focus or move the target only if that is in scope, then recapture.
+   `overlaid_by` lists dialogs of the same application and panels that appear
+   in the image. Capture receipts include `frame_received_monotonic_ns` and
+   `pixel_sha256` for timing and unchanged-frame checks.
 2. Use exact PNG pixels with `--image-coordinates`. For a resized view
    substitute `--view-geometry WIDTH HEIGHT` with optional `--view-origin X Y`
    for margins. For `screenshot --preview-width 1200`, view `screenshot_preview`

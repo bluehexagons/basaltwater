@@ -29,11 +29,12 @@ __getattr__, _lazy = lazy_names(globals(), {
 class _NativeBackendAction(argparse.Action):
     def __call__(self, parser, namespace, values, option_string=None):
         setattr(namespace, self.dest, True)
-        screenshot = parser.native_screenshot_parser
-        screenshot.description = "KDE Wayland: capture the consent-selected monitor. Window capture is unavailable."
-        for action in screenshot._actions:
-            if action.dest in ("window", "active_window"):
-                action.help = argparse.SUPPRESS
+        screenshot = getattr(parser, "native_screenshot_parser", None)
+        if screenshot is not None:
+            screenshot.description = "KDE Wayland: capture the consent-selected monitor. Window capture is unavailable."
+            for action in screenshot._actions:
+                if action.dest in ("window", "active_window", "require_active"):
+                    action.help = argparse.SUPPRESS
 
 
 class _RecipeUsageError(argparse.Action):
@@ -82,17 +83,24 @@ def add_desktop_subparser(subparsers: argparse._SubParsersAction, *, direct_comm
             help="Record manual launches, inputs and captures with project/task provenance",
             _loader=_load_evidence_and_audio,
         )
-        commands.add_parser(
-            "audio",
-            help="Application-only PipeWire capture and offline WAV analysis",
-            _loader=_load_evidence_and_audio,
-        )
         if direct_command is None:
+            commands.add_parser(
+                "audio",
+                help="Application-only PipeWire capture and offline WAV analysis",
+                _loader=_load_evidence_and_audio,
+            )
             _add_session_commands(commands)
-    _add_capture_commands(parser, commands)
+    elif direct_command == "status":
+        commands.add_parser("status")
+    elif direct_command == "windows":
+        windows = commands.add_parser("windows")
+        windows.add_argument("--save-output", action="store_true", help="Save full JSON privately and print a bounded preview")
+    if direct_command in (None, "screenshot", "map-point"):
+        _add_capture_commands(parser, commands)
     if direct_command is None:
         _add_application_commands(commands)
-    _add_input_command(commands)
+    if direct_command in (None, "input"):
+        _add_input_command(commands)
     for name in list(commands.choices):
         if name not in commands._name_parser_map._loaders and name != "develop":
             add_json_to_leaves(commands.choices[name], default=name != "check-blocking")
@@ -180,6 +188,8 @@ def _add_capture_commands(parser: argparse.ArgumentParser, commands: argparse._S
                             help="Observation lifetime, 1–600 seconds (default: 60); longer ages suit stable, untimed scenes")
     screenshot.add_argument("--next-frame", action="store_true", help="Native: skip the initial PipeWire sample and await a subsequent sample (8-second frame budget)")
     screenshot.add_argument("--crop", nargs=4, type=int, metavar=("X", "Y", "WIDTH", "HEIGHT"), help="Native: crop selected-monitor pixels and return image_origin for coordinate mapping")
+    screenshot.add_argument("--require-active", action="store_true",
+                            help="Debian: refuse capture if the selected --window is not the active window")
     # Keep the window group last. When --native hides the whole group, early
     # Python 3.11 argparse fails to wrap usage if another option follows it.
     add_json_to_leaves(screenshot, default=True)
@@ -693,6 +703,29 @@ def run_desktop_command(args: argparse.Namespace) -> int:
                 payload["output"] = str(Path(args.output).absolute()) if args.output else client_mod.artifact_path()
                 payload["window"] = args.window
                 payload["active_window"] = args.active_window
+                if args.require_active:
+                    if backend is not runtime_mod:
+                        raise ValueError("--require-active requires the Debian desktop backend")
+                    if args.window is None:
+                        raise ValueError("--require-active requires --window")
+                    if "safe-window-capture" in current.get("capabilities", []):
+                        payload["require_active"] = True
+                    else:
+                        # Older supervisors lack require_active and raise captured windows.
+                        # Check the active window before issuing screenshot.
+                        expected_window = runtime_mod.normalize_window_id(args.window)
+                        listed = backend.request({"action": "windows", "generation": current["generation"]})
+                        active_window = listed.get("active_window")
+                        if active_window != expected_window:
+                            raise DesktopRequestError({
+                                "issue": "window_not_active",
+                                "active_window": active_window,
+                                "effect": "none",
+                                "error": (
+                                    "The selected window is not active. No capture was made. "
+                                    "Check who is using the desktop, then focus it with `basaltw desktop window focus`."
+                                ),
+                            })
                 if args.next_frame:
                     payload["next_frame"] = True
                 capture_started = time.monotonic_ns()

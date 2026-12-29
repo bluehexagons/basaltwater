@@ -532,6 +532,25 @@ class NativeCliTests(PrivateHomeTestCase):
         start.assert_not_called()
         xrdp.assert_not_called()
 
+    def test_native_status_on_managed_debian_host_names_debian_route_and_exits_nonzero(self):
+        parser = argparse.ArgumentParser()
+        desktop_cli.add_desktop_subparser(parser.add_subparsers())
+        args = parser.parse_args(["desktop", "--native", "status"])
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(native, "runtime_directory", return_value=Path(directory)), \
+                patch.object(native, "request", side_effect=FileNotFoundError), \
+                patch.object(native, "_is_managed_debian_host", return_value=True), \
+                redirect_stdout(out := StringIO()):
+            code = desktop_cli.run_desktop_command(args)
+        result = json.loads(out.getvalue())
+        self.assertEqual(code, 1)
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["issue"], "wrong_desktop_backend")
+        self.assertEqual(result["state"], "unavailable")
+        self.assertEqual(result["recommended_command"], "basaltw desktop status")
+        self.assertIn("basaltw desktop status", result["detail"])
+        self.assertNotIn("Run desktop start", result["detail"])
+
     def test_paced_input_uses_the_selected_backend_and_is_revocable(self):
         backend=Mock()
         backend.request.side_effect=[{},RuntimeError("human-override")]

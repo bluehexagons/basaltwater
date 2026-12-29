@@ -44,8 +44,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 def _direct_desktop_command(argv: list[str]) -> str | None:
     """Recognize frequent controller calls with no preceding root options."""
     match argv:
-        case ["desktop", "--native", "map-point" | "input" | "screenshot", *_]:
+        case ["desktop", "--native", "map-point" | "input" | "screenshot" | "status" | "windows", *_]:
             return argv[2]
+        case ["desktop", "map-point" | "input" | "screenshot" | "status" | "windows", *_]:
+            return argv[1]
         case ["desktop", "--native", "evidence", "records", "view", *_]:
             return "evidence"
         case ["desktop", "evidence", "records", "view", *_]:

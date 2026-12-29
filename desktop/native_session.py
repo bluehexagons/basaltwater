@@ -7,6 +7,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import platform
 import re
 import secrets
 import signal
@@ -16,15 +17,26 @@ import struct
 import subprocess
 import threading
 import time
+from typing import TYPE_CHECKING
 
-from desktop import accessibility, client, control_state, native_grants, session_runtime, team_lease
+from desktop import client, control_state, native_grants
 from desktop.observations import (
     CaptureObservation, DEFAULT_CAPTURE_MAX_AGE_SECONDS, capture_freshness,
     validate_active_observation, validate_capture_max_age, validate_observation_option,
 )
 from lib.atomic_io import read_json_file, write_json_atomic
+from lib.lazy_imports import lazy_names
 from lib.validation import validate_filesystem_path
 from desktop.receipts import DesktopRequestError, input_failure, input_request_failure, input_snapshot
+
+if TYPE_CHECKING:
+    from desktop import accessibility, session_runtime, team_lease
+
+__getattr__, _lazy = lazy_names(globals(), {
+    "accessibility": ("desktop.accessibility", None),
+    "session_runtime": ("desktop.session_runtime", None),
+    "team_lease": ("desktop.team_lease", None),
+})
 
 MAX_MESSAGE = 65536
 SESSION_SECONDS = 0
@@ -77,7 +89,10 @@ def request(payload):
             _, uid, _ = struct.unpack("3i", connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
             if uid != os.getuid():
                 raise PermissionError("Wayland helper belongs to another user")
-            message = json.dumps(team_lease.wire_request({**payload, "deadline": deadline})).encode() + b"\n"
+            wired_payload = {**payload, "deadline": deadline}
+            if os.environ.get("BASALTW_DESKTOP_LEASE_FILE") or "team_lease" in globals():
+                wired_payload = _lazy("team_lease").wire_request(wired_payload)
+            message = json.dumps(wired_payload).encode() + b"\n"
             if len(message) > MAX_MESSAGE:
                 raise ValueError("Wayland request exceeds its size limit")
             connection.settimeout(client.remaining_seconds(deadline))
@@ -119,6 +134,16 @@ def _request_status(*, deadline=None):
             time.sleep(.05 if deadline is None else min(.05, client.remaining_seconds(deadline)))
 
 
+def _is_managed_debian_host() -> bool:
+    try:
+        release = platform.freedesktop_os_release()
+    except OSError:
+        return False
+    if release.get("ID") == "cachyos":
+        return False
+    return _lazy("session_runtime").CONFIG_PATH.is_file()
+
+
 def status(*, deadline=None):
     try:
         result = _request_status(deadline=deadline)
@@ -136,6 +161,22 @@ def status(*, deadline=None):
                 raise ValueError("Invalid native status receipt")
         except FileNotFoundError:
             pass
+        if not receipt and _is_managed_debian_host():
+            message = (
+                "This host uses the shared Debian desktop, not CachyOS KDE Wayland. "
+                "Use 'basaltw desktop status' without --native."
+            )
+            return {
+                "ok": False,
+                "issue": "wrong_desktop_backend",
+                "state": "unavailable",
+                "desktop": "kde-wayland",
+                "backend": "portal",
+                "helper_running": False,
+                "recommended_command": "basaltw desktop status",
+                "detail": message,
+                "error": message,
+            }
         consent = receipt.get("consent")
         if isinstance(consent, dict) and consent.get("outcome") in ("initializing", "awaiting-response"):
             receipt["consent"] = {**consent, "outcome": "interrupted"}
@@ -212,9 +253,9 @@ def start(*, remember=False, session_seconds=SESSION_SECONDS, touch=False):
     if type(touch) is not bool:
         raise ValueError("Touch selection must be boolean")
     current = status()
-    if current["state"] != "stopped" and touch and "touchscreen" not in current.get("input_capabilities", []):
+    if current["state"] not in ("stopped", "unavailable") and touch and "touchscreen" not in current.get("input_capabilities", []):
         raise ValueError("Native session lacks touchscreen consent; finish active work, then stop/start --touch")
-    if current["state"] != "stopped":
+    if current["state"] not in ("stopped", "unavailable"):
         if (remember and not current.get("remember_requested")
                 or session_seconds != SESSION_SECONDS and session_seconds != current.get("session_seconds")):
             raise ValueError("Native session is already active; use renew for its lifetime, or stop/start --remember for reusable grants")
@@ -225,7 +266,7 @@ def start(*, remember=False, session_seconds=SESSION_SECONDS, touch=False):
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         current = status()
-        if current["state"] != "stopped":
+        if current["state"] not in ("stopped", "unavailable"):
             if touch and "touchscreen" not in current.get("input_capabilities", []):
                 raise ValueError("Native session lacks touchscreen consent; finish active work, then stop/start --touch")
             return current
@@ -340,8 +381,9 @@ def doctor():
 
 def normalize_window_id(value):
     pid, reference = value.split("/", 1)
-    accessibility.validate_query({"pid": int(pid)})
-    accessibility.reference_path(reference)
+    accessibility_mod = _lazy("accessibility")
+    accessibility_mod.validate_query({"pid": int(pid)})
+    accessibility_mod.reference_path(reference)
     return value
 
 
@@ -438,7 +480,7 @@ class NativeSession:
                                                        and time.monotonic() < self.until else None, self.capture_max_age),
                 "observation_id": self.observation.id if self.observation is not None else None,
                 "evidence": str(self.evidence.path) if self.evidence else self.last_evidence,
-                "capabilities": ["recorded-playtest", team_lease.CAPABILITY],
+                "capabilities": ["recorded-playtest", _lazy("team_lease").CAPABILITY],
                 "evidence_recording": self.evidence is not None,
                 "evidence_capacity": self.evidence.capacity() if self.evidence else None,
                 "image_origin": self.capture_region[:2] if self.capture_region else None,
@@ -699,17 +741,18 @@ class NativeSession:
                 raise ValueError("Unknown evidence operation")
             if action == "inspect":
                 pid = payload.get("pid")
-                accessibility.validate_query(payload)
+                accessibility_mod = _lazy("accessibility")
+                accessibility_mod.validate_query(payload)
                 if Path(f"/proc/{pid}").stat().st_uid != os.getuid():
                     raise ValueError("Inspect only this desktop user's application")
-                result = accessibility.worker_request({**payload, "operation": "inspect"})
+                result = accessibility_mod.worker_request({**payload, "operation": "inspect"})
                 for row in result["elements"]:
                     self.elements[row["ref"]] = {"pid": pid, "observed_at": time.monotonic()}
                 while len(self.elements) > 512:
                     del self.elements[next(iter(self.elements))]
                 return {**result, "generation": self.generation}
             if action == "windows":
-                result = accessibility.worker_request({"pid": os.getpid(), "operation": "windows"})
+                result = _lazy("accessibility").worker_request({"pid": os.getpid(), "operation": "windows"})
                 return {**result, "generation": self.generation}
             if action == "launch-status":
                 process = self.launches.get(payload.get("launch"))
@@ -742,7 +785,7 @@ class NativeSession:
                 if not observed:
                     raise ValueError("Element reference is stale; inspect again")
                 try:
-                    result = accessibility.worker_request({**payload, "pid": observed["pid"]})
+                    result = _lazy("accessibility").worker_request({**payload, "pid": observed["pid"]})
                 finally:
                     self.elements.clear()
                 return {**result, "generation": self.generation}
@@ -1117,7 +1160,7 @@ def serve(*, remember=False, session_seconds=SESSION_SECONDS, touch=False):
                 _, uid, _ = struct.unpack("3i", connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
                 if uid != os.getuid():
                     raise PermissionError("Only the owning desktop user may control this session")
-                payload = session_runtime.receive(connection)
+                payload = _lazy("session_runtime").receive(connection)
                 payload["deadline"] = client.bounded_deadline(
                     payload, seconds=20 if payload.get("delay_ms") is not None else 14)
                 if payload.get("action") == "input":
@@ -1129,7 +1172,7 @@ def serve(*, remember=False, session_seconds=SESSION_SECONDS, touch=False):
                         except OSError:
                             return True
                     payload["_cancelled"] = cancelled
-                result = team_lease.dispatch_helper(folder, payload, session.generation, session.handle)
+                result = _lazy("team_lease").dispatch_helper(folder, payload, session.generation, session.handle)
             except Exception as exc:
                 if payload.get("action") == "revoke":
                     session.fail(exc)

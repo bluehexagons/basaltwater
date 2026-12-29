@@ -165,6 +165,49 @@ class TimingTests(unittest.TestCase):
         self.update(step / "map.json", input_sent=True)
         self.audit(session=True, valid=False)
 
+    def test_session_recognizes_keycode_text_scroll_refused_and_exit_observed_steps(self):
+        for prefix, stamp in (("keycode-1", 1_600_000_000), ("text-1", 1_700_000_000), ("scroll-1", 1_800_000_000)):
+            step = self.root / prefix
+            step.mkdir()
+            self.write(step / "runner.json", {
+                "capture_receipt": "capture.json", "ok": True, "delivery": "completed",
+                "frame_received_monotonic_ns": stamp,
+            })
+            self.write(step / "capture.json", {
+                "observation_id": prefix, "ok": True, "frame_received_monotonic_ns": stamp,
+            })
+        refused = self.root / "frame-inactive"
+        refused.mkdir()
+        self.write(refused / "windows.json", {"ok": True, "active_window": "0x9"})
+        self.write(refused / "runner.json", {
+            "ok": False, "effect": "none", "issue": "window_not_active",
+            "capture_receipt": None, "preview": None,
+            "controller_timing": {"cli_started_monotonic_ns": 1_850_000_000, "cli_returned_monotonic_ns": 1_860_000_000},
+        })
+        server_refused = self.root / "frame-require-active"
+        server_refused.mkdir()
+        self.write(server_refused / "frame.json", {"ok": False, "issue": "window_not_active", "effect": "none"})
+        self.write(server_refused / "runner.json", {
+            "ok": False, "effect": "none", "issue": "window_not_active",
+            "capture_receipt": None, "preview": None,
+            "controller_timing": {"cli_started_monotonic_ns": 1_870_000_000, "cli_returned_monotonic_ns": 1_880_000_000},
+        })
+        quit_step = self.root / "click-quit"
+        quit_step.mkdir()
+        self.write(quit_step / "input.json", {
+            "ok": True, "input_delivery": "completed", "input_completed_monotonic_ns": 3_100_000_000,
+            "task_observation": {"task": "t1", "state": "succeeded", "ok": True},
+        })
+        self.write(quit_step / "runner.json", {
+            "ok": True, "delivery": "completed", "capture_receipt": None, "preview": None,
+            "receipt": "input.json",
+        })
+        report = self.audit(session=True)
+        self.assertEqual(report["samples"], {})
+        self.assertEqual(report["session"]["steps"], 8)
+        self.assertEqual(report["session"]["refused_steps"], ["frame-inactive", "frame-require-active"])
+        self.assertEqual(report["session"]["exit_observed_inputs"], ["click-quit"])
+
     def test_only_missing_originals_use_fixed_retained_copies(self):
         for name in ("source", "preview"):
             path = self.first / f"{name}.png"

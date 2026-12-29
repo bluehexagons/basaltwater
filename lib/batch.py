@@ -5,18 +5,36 @@ from __future__ import annotations
 import argparse
 from collections.abc import Callable
 import hashlib
-import ipaddress
 import os
 from pathlib import Path
 import sys
 import time
-import uuid
+from typing import TYPE_CHECKING
 
-from lib.atomic_io import ensure_directory_durable, read_json_file, write_json_atomic
-from lib.concurrency import resource_lock, ResourceBusyError, ResourceLockSafetyError
-from lib.validation import validate_filesystem_path, validate_no_control_characters
-from lib.validators import validate_host
+from lib.lazy_imports import lazy_names
 from lib.workspace import get_workspace_dir
+
+if TYPE_CHECKING:
+    import ipaddress
+    import uuid
+    from lib.atomic_io import ensure_directory_durable, read_json_file, write_json_atomic
+    from lib.concurrency import ResourceBusyError, ResourceLockSafetyError, resource_lock
+    from lib.validation import validate_filesystem_path, validate_no_control_characters
+    from lib.validators import validate_host
+
+__getattr__, _lazy = lazy_names(globals(), {
+    "ipaddress": ("ipaddress", None),
+    "uuid": ("uuid", None),
+    "ensure_directory_durable": ("lib.atomic_io", "ensure_directory_durable"),
+    "read_json_file": ("lib.atomic_io", "read_json_file"),
+    "write_json_atomic": ("lib.atomic_io", "write_json_atomic"),
+    "resource_lock": ("lib.concurrency", "resource_lock"),
+    "ResourceBusyError": ("lib.concurrency", "ResourceBusyError"),
+    "ResourceLockSafetyError": ("lib.concurrency", "ResourceLockSafetyError"),
+    "validate_filesystem_path": ("lib.validation", "validate_filesystem_path"),
+    "validate_no_control_characters": ("lib.validation", "validate_no_control_characters"),
+    "validate_host": ("lib.validators", "validate_host"),
+})
 
 
 MAX_ENTRIES = 1000
@@ -24,7 +42,7 @@ _WRAPPED_ENV = "BASALTWATER_BATCH_WRAPPED"
 
 
 def _text(value: str) -> str:
-    validate_no_control_characters(value, "Batch text")
+    _lazy("validate_no_control_characters")(value, "Batch text")
     if not value.strip() or len(value) > 1000:
         raise ValueError("Batch text must contain 1–1000 characters")
     return value
@@ -36,17 +54,17 @@ def _path() -> Path:
     # Workspace aliases must use the same lock as their canonical location.
     directory = Path(os.path.realpath(Path(get_workspace_dir()) / "batches"))
     path = directory / f"{digest}.json"
-    validate_filesystem_path(str(path))
+    _lazy("validate_filesystem_path")(str(path))
     return path
 
 
 def _target_label(value: str) -> str:
-    if validate_host(value):
+    if _lazy("validate_host")(value):
         return value
     try:
         # Provisioning accepts CIDR targets; SSH can also accept IPv6. Do not
         # retain arbitrary invalid host arguments, which may contain URL auth.
-        ipaddress.ip_interface(value)
+        _lazy("ipaddress").ip_interface(value)
         if "%" not in value:
             return value
     except ValueError:
@@ -68,7 +86,7 @@ def _private_directory(path: Path) -> None:
     if not path.exists():
         # Persist each new ancestor's directory entry before writing state.
         # Restrict the new batch directory before placing any reports in it.
-        ensure_directory_durable(str(path))
+        _lazy("ensure_directory_durable")(str(path))
         path.chmod(0o700)
 
 
@@ -76,7 +94,7 @@ def _read(path: Path) -> dict | None:
     try:
         # JSON escapes can use twelve bytes per non-BMP character. Accommodate
         # every permitted 1000-character label at the 1000-entry limit.
-        data = read_json_file(str(path), max_bytes=16 * 1024 * 1024)
+        data = _lazy("read_json_file")(str(path), max_bytes=16 * 1024 * 1024)
     except FileNotFoundError:
         return None
     except (ValueError, OSError) as exc:
@@ -112,7 +130,7 @@ def _read(path: Path) -> dict | None:
 def _append(data: dict, label: str, kind: str) -> str:
     if len(data["entries"]) >= MAX_ENTRIES:
         raise ValueError("Batch has reached its 1000-entry limit; end it before continuing")
-    entry_id = uuid.uuid4().hex
+    entry_id = _lazy("uuid").uuid4().hex
     data["entries"].append({"id": entry_id, "label": _text(label), "kind": kind,
                             "started": time.time(), "code": None, "seconds": None})
     return entry_id
@@ -141,10 +159,11 @@ def _tracked(
     path: Path, label: str, action: Callable[[], int] | None, *, required: bool,
     batched_action: Callable[[str], int] | None = None,
 ) -> int:
+    lock_errors = (_lazy("ResourceBusyError"), _lazy("ResourceLockSafetyError"))
     # Record admission before any command mutation, and release the short lock
     # during execution so concurrent commands can join the same batch.
     try:
-        with resource_lock("batch", str(path), wait=True):
+        with _lazy("resource_lock")("batch", str(path), wait=True):
             data = _read(path)
             if data is None or data.get("ended") is not None:
                 if required:
@@ -158,8 +177,8 @@ def _tracked(
                     entry_id = None
                 else:
                     entry_id = _append(data, label, "command")
-                    write_json_atomic(str(path), data)
-    except (OSError, ValueError, ResourceBusyError, ResourceLockSafetyError) as exc:
+                    _lazy("write_json_atomic")(str(path), data)
+    except (OSError, ValueError, *lock_errors) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
     if entry_id is None:
@@ -183,7 +202,7 @@ def _tracked(
         raise
     finally:
         try:
-            with resource_lock("batch", str(path), wait=True):
+            with _lazy("resource_lock")("batch", str(path), wait=True):
                 data = _read(path)
                 if data is None or data["id"] != batch_id or data.get("ended") is not None:
                     raise ValueError("Batch was closed or replaced while this command ran")
@@ -191,8 +210,8 @@ def _tracked(
                 if entry is None:
                     raise ValueError("Batch command record is missing")
                 entry.update(code=code, seconds=max(0, time.monotonic() - started))
-                write_json_atomic(str(path), data)
-        except (OSError, ValueError, ResourceBusyError, ResourceLockSafetyError) as exc:
+                _lazy("write_json_atomic")(str(path), data)
+        except (OSError, ValueError, *lock_errors) as exc:
             # Preserve the command's exit status; its retained pending entry
             # prevents the batch from reporting an unrecorded success.
             print(f"Warning: unable to finish batch record: {exc}", file=sys.stderr)
@@ -207,7 +226,7 @@ def track_command(args: argparse.Namespace, action: Callable[[], int]) -> int:
         if getattr(args, "dry_run", False):
             label += " [dry run]"
         path = _path()
-    except (OSError, ValueError, ResourceBusyError, ResourceLockSafetyError) as exc:
+    except (OSError, ValueError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
     # Avoid creating locks/directories for ordinary non-batch invocations.
@@ -255,6 +274,7 @@ def add_batch_subparser(subparsers: argparse._SubParsersAction) -> None:
 
 
 def run_batch_command(args: argparse.Namespace) -> int:
+    lock_errors = (_lazy("ResourceBusyError"), _lazy("ResourceLockSafetyError"))
     try:
         path = _path()
         if args.batch_command == "run":
@@ -265,7 +285,7 @@ def run_batch_command(args: argparse.Namespace) -> int:
             return _tracked(path, _text(args.label), None, required=True,
                             batched_action=lambda batch_id: _run_external(argv, batch_path=path, batch_id=batch_id))
         unfinished = False
-        with resource_lock("batch", str(path), wait=True):
+        with _lazy("resource_lock")("batch", str(path), wait=True):
             data = _read(path)
             if args.batch_command == "start":
                 title = _text(args.title)
@@ -274,11 +294,11 @@ def run_batch_command(args: argparse.Namespace) -> int:
                 if data is not None:
                     archive = path.parent / "history" / f"{data['id']}.json"
                     _private_directory(archive.parent)
-                    write_json_atomic(str(archive), data)
-                data = {"schema_version": 1, "id": uuid.uuid4().hex, "title": title,
+                    _lazy("write_json_atomic")(str(archive), data)
+                data = {"schema_version": 1, "id": _lazy("uuid").uuid4().hex, "title": title,
                         "started": time.time(), "ended": None, "entries": []}
                 _private_directory(path.parent)
-                write_json_atomic(str(path), data)
+                _lazy("write_json_atomic")(str(path), data)
             elif args.batch_command == "status":
                 if data is None:
                     raise ValueError("No batch found")
@@ -294,7 +314,7 @@ def run_batch_command(args: argparse.Namespace) -> int:
                     if not unfinished:
                         data["ended"] = time.time()
                 if not unfinished:
-                    write_json_atomic(str(path), data)
+                    _lazy("write_json_atomic")(str(path), data)
         # Never hold the state lock while writing to a terminal, pipe or pager.
         if args.batch_command == "start":
             print(f"Started batch: {data['title']}")
@@ -305,6 +325,6 @@ def run_batch_command(args: argparse.Namespace) -> int:
         if unfinished:
             raise ValueError("Unfinished commands; wait, or inspect outcomes before 'batch end --force'")
         return result
-    except (OSError, ValueError, ResourceBusyError, ResourceLockSafetyError) as exc:
+    except (OSError, ValueError, *lock_errors) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1

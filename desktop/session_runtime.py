@@ -11,6 +11,7 @@ import contextlib
 from datetime import datetime, timezone
 import fcntl
 import hashlib
+import io
 import json
 import math
 import os
@@ -24,16 +25,26 @@ import struct
 import subprocess
 import sys
 import time
-from typing import Any, Iterator
+from typing import Any, Iterator, TYPE_CHECKING
 
-from desktop import accessibility, control_state, physical_keys, team_lease
+from desktop import control_state
 from desktop.observations import (
     CaptureObservation, DEFAULT_CAPTURE_MAX_AGE_SECONDS, capture_freshness,
     validate_active_observation, validate_capture_max_age, validate_observation_option,
 )
 from desktop.receipts import DesktopRequestError, input_failure, input_snapshot
+from lib.lazy_imports import lazy_names
 from lib.validation import validate_filesystem_path
 from lib.validators import validate_username
+
+if TYPE_CHECKING:
+    from desktop import accessibility, physical_keys, team_lease
+
+__getattr__, _lazy = lazy_names(globals(), {
+    "accessibility": ("desktop.accessibility", None),
+    "physical_keys": ("desktop.physical_keys", None),
+    "team_lease": ("desktop.team_lease", None),
+})
 
 CONFIG_PATH = Path("/etc/basaltwater/desktop.json")
 SESSION_COMMANDS = {
@@ -176,7 +187,12 @@ def request(payload: dict[str, Any]) -> dict[str, Any]:
         with socket.socket(socket.AF_UNIX) as connection:
             connection.settimeout(30 if deadline is None else request_remaining(deadline))
             connection.connect(str(runtime_directory() / "control.sock"))
-            data = json.dumps(team_lease.wire_request(payload)).encode() + b"\n"
+            wired = (
+                _lazy("team_lease").wire_request(payload)
+                if os.environ.get("BASALTW_DESKTOP_LEASE_FILE") or "team_lease" in globals()
+                else payload
+            )
+            data = json.dumps(wired).encode() + b"\n"
             if deadline is not None:
                 connection.settimeout(request_remaining(deadline))
             attempted = True
@@ -452,6 +468,59 @@ def capture_window(payload: dict[str, Any]) -> dict[str, Any] | None:
     return window
 
 
+def _png_pixel_sha256(fd: int, expected_geometry: list[int]) -> str | None:
+    """Hash decoded 8-bit RGBA pixels of a captured PNG to match native receipts."""
+    from desktop.evidence import CAPTURE_BYTES_LIMIT
+
+    size = os.fstat(fd).st_size
+    if size <= 24 or size > CAPTURE_BYTES_LIMIT:
+        return None
+    chunks = []
+    offset = 0
+    while offset < size:
+        block = os.pread(fd, min(1024 * 1024, size - offset), offset)
+        if not block:
+            break
+        chunks.append(block)
+        offset += len(block)
+    raw = b"".join(chunks)
+    if len(raw) != size:
+        return None
+    width, height = expected_geometry
+    try:
+        from PIL import Image
+    except ImportError:
+        from desktop import png_regions
+        try:
+            dec_w, dec_h, channels, pixels = png_regions.decode_samples(
+                raw, max_pixels=32 * 1024 * 1024, max_bytes=CAPTURE_BYTES_LIMIT, accelerate=False,
+            )
+        except ValueError:
+            return None
+        if [dec_w, dec_h] != [width, height]:
+            raise RuntimeError("Capture pixel dimensions do not match PNG header")
+        if channels == 3:
+            rgba = bytearray(dec_w * dec_h * 4)
+            rgba[0::4] = pixels[0::3]
+            rgba[1::4] = pixels[1::3]
+            rgba[2::4] = pixels[2::3]
+            rgba[3::4] = b"\xff" * (dec_w * dec_h)
+            return hashlib.sha256(rgba).hexdigest()
+        return hashlib.sha256(pixels).hexdigest()
+    previous_max = Image.MAX_IMAGE_PIXELS
+    Image.MAX_IMAGE_PIXELS = 32 * 1024 * 1024
+    try:
+        with Image.open(io.BytesIO(raw), formats=["PNG"]) as image:
+            if list(image.size) != [width, height]:
+                raise RuntimeError("Capture pixel dimensions do not match PNG header")
+            rgba = image.convert("RGBA").tobytes()
+            return hashlib.sha256(rgba).hexdigest()
+    except (Image.DecompressionBombError, SyntaxError, OSError):
+        return None
+    finally:
+        Image.MAX_IMAGE_PIXELS = previous_max
+
+
 class DesktopSession:
     """Serialize bounded GUI operations and keep launches in the desktop group."""
 
@@ -468,6 +537,9 @@ class DesktopSession:
         self.elements: dict[str, dict[str, Any]] = {}
         self.control_revision = control_state.status()["control_revision"]
         self.observation: CaptureObservation | None = None
+        self.pixel_digest: str | None = None
+        self.capture_region: list[int] | None = None
+        self.capture_geometry: list[int] | None = None
         self.evidence = None
         self.last_evidence = None
         self.evidence_error = None
@@ -482,7 +554,7 @@ class DesktopSession:
         try:
             run_tool(["/usr/bin/python3", str(Path(__file__).with_name("physical_keys.py")), layout], timeout=timeout)
         except RuntimeError as exc:
-            if physical_keys.UNAVAILABLE in str(exc):
+            if _lazy("physical_keys").UNAVAILABLE in str(exc):
                 self.physical_keys_until = previous  # Ordinary keys still work.
             raise
         if layout == "session":
@@ -531,7 +603,8 @@ class DesktopSession:
             "control_active": False,
             "input_capabilities": ["observation-input", "server-paced-text", "keycode"],
             "capabilities": ["supervised-development", "manual-evidence", "receipt-mapping", "recorded-playtest",
-                             "disposable-browser", team_lease.CAPABILITY],
+                             "disposable-browser", "safe-window-capture", "frame-timestamps",
+                             _lazy("team_lease").CAPABILITY],
             "observation_id": self.observation.id if self.observation is not None and state == "running" else None,
             "capture_freshness": self.observation.freshness() if self.observation is not None and state == "running"
                                  else capture_freshness(),
@@ -720,7 +793,7 @@ class DesktopSession:
                 return handle_task(payload, self.generation, recorder=self.evidence)
             return handle_task(payload, self.generation)
         if action == "inspect":
-            result = accessibility.worker_request({**payload, "operation": "inspect"})
+            result = _lazy("accessibility").worker_request({**payload, "operation": "inspect"})
             for row in result["elements"]:
                 self.elements[row["ref"]] = {"pid": result["pid"], "name": row["name"],
                     "role": row["role"], "observed_at": time.monotonic()}
@@ -770,6 +843,11 @@ class DesktopSession:
             if payload.get("control_revision", revision) != revision:
                 raise ValueError("Desktop control changed; observe again")
             window = capture_window(payload)
+            require_active = payload.get("require_active", False)
+            if type(require_active) is not bool:
+                raise ValueError("require_active must be boolean")
+            if require_active and window is None:
+                raise ValueError("require_active requires a selected window")
             path = payload.get("output")
             if not isinstance(path, str):
                 raise ValueError("Screenshot output path is required")
@@ -790,6 +868,18 @@ class DesktopSession:
                         "on screen before capture. If its minimum size is too large, "
                         "hide editor panels or use a larger desktop resolution."
                     )
+                if require_active:
+                    active = window_ids("_NET_ACTIVE_WINDOW")
+                    if active != [window["id"]]:
+                        raise DesktopRequestError({
+                            "issue": "window_not_active",
+                            "active_window": active[0] if active else None,
+                            "effect": "none",
+                            "error": (
+                                "The selected window is not active. No capture was made. "
+                                "Check who is using the desktop, then focus it with `basaltw desktop window focus`."
+                            ),
+                        })
                 # Read the screen instead of raising the window: a person may be
                 # using another one, and taking focus would hide a lost focus.
                 above = windows_above(window)
@@ -806,21 +896,23 @@ class DesktopSession:
             try:
                 options = ["--autoselect", ",".join(map(str, window["origin"] + window["geometry"]))] if window else []
                 run_tool(["scrot", "--overwrite", *options, str(output)])
+                frame_received_at = datetime.now(timezone.utc).isoformat()
+                frame_received_monotonic_ns = time.monotonic_ns()
                 from desktop.evidence import capture_digest
                 with os.fdopen(os.open(output, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as captured:
                     header = captured.read(24)
                     artifact_digest = capture_digest(captured.fileno())
-                if len(header) != 24 or header[:8] != b"\x89PNG\r\n\x1a\n":
-                    raise RuntimeError("Desktop capture did not produce a PNG")
-                captured_geometry = list(struct.unpack(">II", header[16:24]))
-                expected = desktop_geometry
+                    if len(header) != 24 or header[:8] != b"\x89PNG\r\n\x1a\n":
+                        raise RuntimeError("Desktop capture did not produce a PNG")
+                    captured_geometry = list(struct.unpack(">II", header[16:24]))
+                    expected = window["geometry"] if window else desktop_geometry
+                    if captured_geometry != expected:
+                        raise RuntimeError("Desktop or window resized during capture; take a new screenshot")
+                    pixel_digest = _png_pixel_sha256(captured.fileno(), captured_geometry)
                 if window:
                     after = window_details(window["id"])
                     if after != window or windows_above(window) != above:
                         raise RuntimeError("Window changed during capture; take a new screenshot")
-                    expected = window["geometry"]
-                if captured_geometry != expected:
-                    raise RuntimeError("Desktop or window resized during capture; take a new screenshot")
                 snapshot = self.snapshot_status()
                 if snapshot["geometry"] != desktop_geometry:
                     raise RuntimeError("Desktop resized during capture; take a new screenshot")
@@ -829,13 +921,26 @@ class DesktopSession:
             except Exception:
                 output.unlink(missing_ok=True)
                 raise
+            region = window["origin"] + window["geometry"] if window else [0, 0, *desktop_geometry]
+            changed = (
+                None if pixel_digest is None or self.pixel_digest is None
+                else pixel_digest != self.pixel_digest
+                     or desktop_geometry != self.capture_geometry
+                     or region != self.capture_region
+            )
+            self.pixel_digest = pixel_digest
+            self.capture_region = region
+            self.capture_geometry = desktop_geometry
             self.observation = CaptureObservation(started, max_age, desktop_geometry, window=window,
                                                   region=window["origin"] + window["geometry"] if window else None)
             return {**snapshot, "observation_id": self.observation.id,
                     "capture_freshness": self.observation.freshness(),
                     "coordinate_space": "desktop", "image_origin": window["origin"] if window else [0, 0],
                     "image_geometry": captured_geometry,
-                    "artifact_sha256": artifact_digest, "last_input": self.last_input,
+                    "artifact_sha256": artifact_digest, "pixel_sha256": pixel_digest, "changed": changed,
+                    "frame_received_at": frame_received_at,
+                    "frame_received_monotonic_ns": frame_received_monotonic_ns,
+                    "last_input": self.last_input,
                     "window": window, **({"overlaid_by": above} if window and above else {}),
                     "output": str(output), "captured_at": datetime.now(timezone.utc).isoformat()}
         if action == "handoff":
@@ -862,7 +967,7 @@ class DesktopSession:
             if observed is None or time.monotonic() - observed["observed_at"] > 60:
                 raise ValueError("Element reference expired; inspect again")
             self.elements.clear()  # Actions can change the entire accessible tree.
-            result = accessibility.worker_request({**payload, **observed})
+            result = _lazy("accessibility").worker_request({**payload, **observed})
             return {**result, "generation": self.generation}
         self.elements.clear()
         if action == "window":
@@ -1059,7 +1164,7 @@ def serve() -> int:
                             _, uid, _ = struct.unpack("3i", connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
                             if uid != os.getuid():
                                 raise PermissionError("Desktop control requires the session owner's UID")
-                            result = team_lease.dispatch_helper(path.parent, receive(connection), session.generation, session.handle)
+                            result = _lazy("team_lease").dispatch_helper(path.parent, receive(connection), session.generation, session.handle)
                         except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as exc:
                             result = getattr(exc, "receipt", {"error": "\n".join([str(exc), *getattr(exc, "__notes__", [])])})
                         try:

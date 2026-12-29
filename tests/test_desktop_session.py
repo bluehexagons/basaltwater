@@ -505,6 +505,104 @@ xwininfo: Window id: 0x123 "Editor"
                 self.session.handle(payload)
             self.assertFalse(path.exists())
 
+    def test_debian_screenshot_records_frame_timestamp_pixel_digest_and_changed(self):
+        import hashlib
+        from desktop import png_regions
+
+        first_png = png_regions.encode(4, 3, b"\x10\x20\x30" * 12)
+        second_png = png_regions.encode(4, 3, b"\x40\x50\x60" * 12)
+        expected_first = hashlib.sha256(b"\x10\x20\x30\xff" * 12).hexdigest()
+        expected_second = hashlib.sha256(b"\x40\x50\x60\xff" * 12).hexdigest()
+        window = {"id": "0x1", "title": "Game", "pid": 7, "origin": [10, 20], "geometry": [4, 3],
+                  "visible": True, "system_window": False, "identity": "id1", "class": ""}
+        payloads = [first_png, first_png, second_png]
+
+        def fake_tool(argv, **kwargs):
+            if argv[0] == "scrot":
+                Path(argv[-1]).write_bytes(payloads.pop(0))
+                return ""
+            raise AssertionError(f"Unexpected tool {argv}")
+
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(runtime, "capture_window", return_value=window), \
+                patch.object(runtime, "window_details", return_value=window), \
+                patch.object(runtime, "windows_above", return_value=[]), \
+                patch.object(runtime, "run_tool", side_effect=fake_tool):
+            results = []
+            for idx in range(3):
+                results.append(self.session.handle({
+                    "action": "screenshot", "generation": self.session.generation,
+                    "window": "0x1", "output": str(Path(directory) / f"f{idx}.png"),
+                }))
+        for res in results:
+            self.assertIsInstance(res["frame_received_monotonic_ns"], int)
+            self.assertGreater(res["frame_received_monotonic_ns"], 0)
+            self.assertIsInstance(res["frame_received_at"], str)
+        self.assertEqual(results[0]["pixel_sha256"], expected_first)
+        self.assertIsNone(results[0]["changed"])
+        self.assertEqual(results[1]["pixel_sha256"], expected_first)
+        self.assertFalse(results[1]["changed"])
+        self.assertEqual(results[2]["pixel_sha256"], expected_second)
+        self.assertTrue(results[2]["changed"])
+        self.assertLessEqual(results[0]["frame_received_monotonic_ns"], results[1]["frame_received_monotonic_ns"])
+        self.assertIn("safe-window-capture", self.session.snapshot_status()["capabilities"])
+        self.assertIn("frame-timestamps", self.session.snapshot_status()["capabilities"])
+
+    def test_require_active_refuses_inactive_window_without_scrot(self):
+        window = {"id": "0x1", "title": "Game", "pid": 7, "origin": [10, 20], "geometry": [200, 100],
+                  "visible": True, "system_window": False, "identity": "id1", "class": ""}
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(runtime, "capture_window", return_value=window), \
+                patch.object(runtime, "window_ids", return_value=["0x2"]), \
+                patch.object(runtime, "run_tool") as tool:
+            path = Path(directory) / "inactive.png"
+            with self.assertRaises(runtime.DesktopRequestError) as refused:
+                self.session.handle({
+                    "action": "screenshot", "generation": self.session.generation,
+                    "window": "0x1", "require_active": True, "output": str(path),
+                })
+            self.assertEqual(refused.exception.receipt["issue"], "window_not_active")
+            self.assertEqual(refused.exception.receipt["active_window"], "0x2")
+            self.assertFalse(path.exists())
+            tool.assert_not_called()
+
+    def test_cli_require_active_uses_server_flag_or_falls_back_for_older_supervisors(self):
+        from lib import desktop_cli
+        import argparse
+        from contextlib import redirect_stdout
+        from io import StringIO
+
+        parser = argparse.ArgumentParser()
+        desktop_cli.add_desktop_subparser(parser.add_subparsers())
+        with tempfile.TemporaryDirectory() as directory:
+            out_path = str(Path(directory) / "cap.png")
+            base_status = {"state": "running", "generation": "g", "control_revision": "r",
+                           "agent_control": "enabled"}
+            # New supervisor advertises safe-window-capture: zero windows enumeration needed.
+            with patch.object(runtime, "status", return_value={**base_status, "capabilities": ["safe-window-capture"]}), \
+                    patch.object(runtime, "request", return_value={
+                        **base_status, "observation_id": "a" * 32, "output": out_path,
+                        "geometry": [1600, 900], "image_geometry": [200, 100], "image_origin": [0, 0],
+                    }) as req, redirect_stdout(StringIO()):
+                args = parser.parse_args(["desktop", "screenshot", "--window", "0x1", "--require-active",
+                                          "--output", out_path])
+                self.assertEqual(desktop_cli.run_desktop_command(args), 0)
+            req.assert_called_once()
+            self.assertEqual(req.call_args.args[0]["action"], "screenshot")
+            self.assertTrue(req.call_args.args[0]["require_active"])
+
+            # Older supervisor lacks safe-window-capture: CLI checks windows and refuses inactive without screenshot.
+            with patch.object(runtime, "status", return_value={**base_status, "capabilities": []}), \
+                    patch.object(runtime, "request", return_value={"active_window": "0x9", "windows": []}) as req, \
+                    redirect_stdout(out := StringIO()):
+                args = parser.parse_args(["desktop", "screenshot", "--window", "0x1", "--require-active",
+                                          "--output", out_path])
+                self.assertEqual(desktop_cli.run_desktop_command(args), 1)
+            req.assert_called_once_with({"action": "windows", "generation": "g"})
+            reply = json.loads(out.getvalue())
+            self.assertEqual(reply["issue"], "window_not_active")
+            self.assertEqual(reply["active_window"], "0x9")
+
     @patch.object(runtime.subprocess, "Popen")
     def test_logout_requests_desktop_logout_without_killing_other_services(self, popen):
         result = self.session.handle({"action": "logout", **self.mutation_context()})

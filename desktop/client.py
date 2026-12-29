@@ -343,9 +343,14 @@ def validate_capture_crop(payload: dict[str, Any], *, backend=runtime) -> list |
 
 def validate_capture_target(payload: dict[str, Any], *, backend=runtime) -> None:
     window, active = payload.get("window"), payload.get("active_window", False)
+    require_active = payload.get("require_active", False)
     if type(active) is not bool or (active and window is not None):
         raise ValueError("Choose either a window ID or the active window")
-    if backend is not runtime and (window is not None or active):
+    if type(require_active) is not bool:
+        raise ValueError("require_active must be boolean")
+    if require_active and window is None:
+        raise ValueError("--require-active requires --window")
+    if backend is not runtime and (window is not None or active or require_active):
         raise ValueError("Portal capture uses the consent-selected monitor; window capture is unavailable")
     if window is not None:
         runtime.normalize_window_id(window)
@@ -676,7 +681,7 @@ def run_sequence(path: str, generation: str, *, backend=runtime) -> dict[str, An
         "input": {"kind", "geometry", "observation_id", "key", "text", "x", "y", "button", "codes", "dx", "dy",
                   "hold_ms", "delay_ms", "to_x", "to_y", "duration_ms", "frames"},
         "window": {"window", "identity", "operation", "x", "y", "width", "height"},
-        "screenshot": {"output", "after_ms", "next_frame", "max_age_seconds", "crop", "window", "active_window"},
+        "screenshot": {"output", "after_ms", "next_frame", "max_age_seconds", "crop", "window", "active_window", "require_active"},
         "windows": set(),
     }
     for step in steps:

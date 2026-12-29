@@ -298,7 +298,7 @@ def audit_pair(first, following, viewer=None, *, recheck_pruned=False, use_retai
 
 def expired_map_time(step: Path) -> int | None:
     """Recognize only a documented stale mapping refused before any input."""
-    if step.name.partition("-")[0] not in ("click", "move", "drag") or (step / "capture.json").exists():
+    if step.name.partition("-")[0] not in ("click", "move", "drag", "scroll") or (step / "capture.json").exists():
         return None
     # No other artifacts, especially an input, follow-up frame or partial file.
     files = {path.name: path for path in step.iterdir()}
@@ -334,6 +334,73 @@ def expired_map_time(step: Path) -> int | None:
     return None
 
 
+def _refused_step_time(step: Path) -> int | None:
+    """Recognize a frame or bound input refused before any desktop effect."""
+    kind = step.name.partition("-")[0]
+    if (step / "capture.json").exists():
+        return None
+    files = {path.name: path for path in step.iterdir()}
+    if "runner.json" not in files or any(p.is_symlink() or not p.is_file() for p in files.values()):
+        return None
+    runner = load(files["runner.json"])
+    if (runner.get("ok") is not False or runner.get("effect") != "none"
+            or runner.get("capture_receipt") is not None or runner.get("preview") is not None):
+        return None
+    if kind == "frame":
+        if runner.get("issue") != "window_not_active":
+            return None
+        if "windows.json" in files and "frame.json" not in files:
+            pass
+        elif "frame.json" in files and "windows.json" not in files:
+            packet = load(files["frame.json"])
+            if packet.get("ok") is not False or packet.get("issue") != "window_not_active" or "output" in packet:
+                return None
+        else:
+            return None
+        timing = runner.get("controller_timing")
+    else:
+        if "input.json" not in files:
+            return None
+        packet = load(files["input.json"])
+        if not (runner.get("delivery") == packet.get("input_delivery") == "not-sent"
+                and packet.get("ok") is False and "observation" not in packet):
+            return None
+        timing = runner.get("controller_timing")
+    if not isinstance(timing, dict):
+        return None
+    start = timing.get("cli_started_monotonic_ns")
+    end = timing.get("cli_returned_monotonic_ns")
+    if type(start) is int and type(end) is int and 0 < start <= end:
+        return end
+    return None
+
+
+def _viewless_input_time(step: Path) -> tuple[int, str] | None:
+    """Recognize a completed input without a follow-up image (exit observation or closed window)."""
+    if (step / "capture.json").exists():
+        return None
+    files = {path.name: path for path in step.iterdir()}
+    if not {"runner.json", "input.json"} <= files.keys() or any(p.is_symlink() or not p.is_file() for p in files.values()):
+        return None
+    runner, packet = load(files["runner.json"]), load(files["input.json"])
+    if (runner.get("delivery") != "completed" or packet.get("input_delivery") != "completed"
+            or runner.get("capture_receipt") is not None or runner.get("preview") is not None
+            or "observation" in packet):
+        return None
+    completed = packet.get("input_completed_monotonic_ns")
+    if type(completed) is not int or completed <= 0:
+        return None
+    if isinstance(packet.get("task_observation"), dict) or isinstance(packet.get("process_observation"), dict):
+        return completed, "exit_observed"
+    failure = packet.get("observation_failure")
+    if (runner.get("ok") is False and packet.get("ok") is False
+            and runner.get("stage") == packet.get("stage") == "post_input_observation"
+            and runner.get("reason") == packet.get("reason") == "observation-failed"
+            and isinstance(failure, dict) and failure.get("ok") is False and "output" not in failure):
+        return completed, "viewless"
+    return None
+
+
 def session_pairs(directory):
     """Order native frames and pre-dispatch refusals by monotonic time."""
     if not directory.is_dir() or directory != directory.resolve():
@@ -341,11 +408,14 @@ def session_pairs(directory):
     steps = {}
     observations = set()
     expired = []
+    refused = []
+    viewless = []
+    exit_observed = []
     pointers = 0
     for step in directory.iterdir():
         kind, _, suffix = step.name.partition("-")
         pointer = kind in ("click", "move", "drag")
-        if not suffix or not (pointer or kind in ("key", "frame", "pad")):
+        if not suffix or not (pointer or kind in ("key", "keycode", "text", "scroll", "frame", "pad")):
             continue
         if step.is_symlink():
             raise _Invalid("Expected local step directories")
@@ -361,6 +431,21 @@ def session_pairs(directory):
                     raise _Invalid("Duplicate step time")
                 steps[refusal] = (step.name, None, None)
                 expired.append((refusal, step.name))
+                continue
+            refused_at = _refused_step_time(step)
+            if refused_at is not None:
+                if refused_at in steps:
+                    raise _Invalid("Duplicate step time")
+                steps[refused_at] = (step.name, None, None)
+                refused.append((refused_at, step.name))
+                continue
+            viewless_info = _viewless_input_time(step)
+            if viewless_info is not None:
+                completed_at, category = viewless_info
+                if completed_at in steps:
+                    raise _Invalid("Duplicate step time")
+                steps[completed_at] = (step.name, None, None)
+                (exit_observed if category == "exit_observed" else viewless).append((completed_at, step.name))
                 continue
             source = None
             if pointer:
@@ -403,7 +488,7 @@ def session_pairs(directory):
     ordered = [steps[t] for t in sorted(steps)]
     for (first, observation, source), (following, _, next_source) in zip(ordered, ordered[1:]):
         if source is None or next_source is None:
-            continue  # A frame, key or pad observation separates pointer sequences.
+            continue  # A frame, key, keycode, text, scroll or pad observation separates pointer sequences.
         label = f"{first} -> {following}"
         if observation != next_source:
             breaks.append(label)
@@ -413,6 +498,12 @@ def session_pairs(directory):
                "linked_pairs": len(samples), "unlinked_neighbors": breaks}
     if expired:
         summary["expired_maps"] = [name for _, name in sorted(expired)]
+    if refused:
+        summary["refused_steps"] = [name for _, name in sorted(refused)]
+    if viewless:
+        summary["viewless_inputs"] = [name for _, name in sorted(viewless)]
+    if exit_observed:
+        summary["exit_observed_inputs"] = [name for _, name in sorted(exit_observed)]
     return samples, summary
 
 
