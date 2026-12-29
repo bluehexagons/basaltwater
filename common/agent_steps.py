@@ -45,6 +45,7 @@ from lib.github_clone import github_clone_command
 from lib.maintenance_systemd import configure_maintenance_timer
 from lib.orchestrator_bootstrap import LAUNCHER_NAME
 from lib.remote_utils import get_user_home, install_package, install_with_verify, is_dry_run, missing_packages, run
+from lib.task_utils import check_path_on_smb_mount
 from lib.types import StrList
 from lib.validation import (
     validate_filesystem_path,
@@ -1681,10 +1682,20 @@ def copy_agent_tooling_payload(config: SetupConfig) -> None:
             print("  Removed uploaded agent configuration payload")
 
 
+def _create_agent_workspace(config: SetupConfig, path: str) -> None:
+    """Create the repository directory, and any missing parents, for the login user."""
+    created = path
+    while not os.path.lexists(os.path.dirname(created)):
+        created = os.path.dirname(created)
+    _ensure_agent_directory(path)
+    _chown_path(config, created)
+
+
 def prepare_agent_workspace(config: SetupConfig) -> None:
     """Create the repository directory, which a backup can name from the start."""
     path = config.agent_workspace or os.path.join(get_user_home(config.username), "repos")
-    if os.path.lexists(path):
+    # Setup attaches network shares after this step.
+    if os.path.lexists(path) or check_path_on_smb_mount(path, config):
         return
     if is_dry_run():
         print(f"  [DRY-RUN] Would create {path}")
@@ -1692,8 +1703,7 @@ def prepare_agent_workspace(config: SetupConfig) -> None:
     from common.storage_steps import assert_declared_storage_mount
 
     assert_declared_storage_mount(config, path)
-    _ensure_agent_directory(path)
-    _chown_path(config, path)
+    _create_agent_workspace(config, path)
 
 
 def clone_agent_repositories(config: SetupConfig) -> None:
@@ -1710,8 +1720,7 @@ def clone_agent_repositories(config: SetupConfig) -> None:
 
     assert_declared_storage_mount(config, repos_dir)
     _reject_symlinked_agent_destination(repos_dir)
-    _ensure_agent_directory(repos_dir)
-    _chown_path(config, repos_dir)
+    _create_agent_workspace(config, repos_dir)
     github_warnings = set()
     for git_url in config.agent_repos:
         repo_name = git_url.rstrip("/").rsplit("/", 1)[-1].removesuffix(".git")

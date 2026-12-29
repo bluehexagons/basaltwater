@@ -9,6 +9,7 @@ import shlex
 import subprocess
 import tempfile
 import textwrap
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -67,12 +68,32 @@ class AgentRepositoryTests(unittest.TestCase):
         checked.assert_called_once_with(config, str(home / "repos"))
         chown.assert_called_once_with(config, str(home / "repos"))
 
+        # The login user also needs the parents that setup creates as root.
+        for clone in (False, True):
+            with self.subTest(clone=clone):
+                chown.reset_mock()
+                config.agent_workspace = str(home / f"work-{clone}" / "client" / "repos")
+                config.agent_repos = [GITHUB_REPOSITORY] if clone else None
+                with patch.object(agent_steps, "_run_as_login_user", return_value=SimpleNamespace(
+                        returncode=0, stdout="", stderr="")), redirect_stdout(io.StringIO()):
+                    (agent_steps.clone_agent_repositories if clone else agent_steps.prepare_agent_workspace)(config)
+                self.assertTrue(Path(config.agent_workspace).is_dir())
+                chown.assert_called_once_with(config, str(home / f"work-{clone}"))
+
+        # A network share is not attached yet, so nothing may land below its mount point.
+        config.smb_mounts = [[str(home / "share"), "192.168.20.60", "example:example", "data", "/"]]
+        config.agent_workspace, config.agent_repos = str(home / "share" / "repos"), None
+        agent_steps.prepare_agent_workspace(config)
+        self.assertFalse((home / "share").exists())
+        config.agent_workspace = None
+        chown.reset_mock()
+
         # A directory or link that the user already chose stays as it is.
         (home / "repos").rmdir()
         (home / "repos").symlink_to(home / "elsewhere")
         agent_steps.prepare_agent_workspace(config)
         self.assertTrue((home / "repos").is_symlink())
-        chown.assert_called_once()
+        chown.assert_not_called()
 
     def test_login_user_clone_uses_proactive_header_and_cleans_up(self):
         with tempfile.TemporaryDirectory() as directory:
