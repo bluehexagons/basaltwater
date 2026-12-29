@@ -10,6 +10,7 @@ whole, whatever interrupted the work.
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from contextlib import suppress
 from datetime import datetime, timezone
 import os
 import re
@@ -18,6 +19,7 @@ import subprocess
 import tempfile
 
 from lib.atomic_io import write_json_atomic
+from lib.task_utils import create_directory
 
 MARKER = ".basaltwater-restore-points.json"
 INCOMPLETE = ".incomplete-"
@@ -59,33 +61,29 @@ def refuse_mirror_over_restore_points(source: str, destination: str) -> None:
                          "Restore keep=N or choose another destination")
 
 
-def _create(destination: str, group: int | None) -> None:
-    """Create a destination that only root and the source's group can open.
+def _close(destination: str) -> None:
+    """Let only root open the directory.
 
-    A source such as a repository directory is often private only because of
-    the home directory above it, which its copy leaves behind.
+    Copied files keep their owner, who could otherwise delete or change them in
+    every restore point.
     """
-    os.makedirs(os.path.dirname(destination), mode=0o755, exist_ok=True)
-    try:
-        os.mkdir(destination, mode=0o700)
-    except FileExistsError:
-        return
-    if group is not None:
-        try:
-            os.chown(destination, -1, group)
-            os.chmod(destination, 0o750)
-        except OSError:
-            # Network filesystems can set owners and permissions themselves.
-            pass
+    # Network filesystems can set owners and permissions themselves.
+    with suppress(OSError):
+        os.chown(destination, os.geteuid(), os.getegid())
+    with suppress(OSError):
+        os.chmod(destination, 0o700)
 
 
-def _claim(destination: str, group: int | None) -> None:
+def _claim(destination: str) -> None:
     """Create or recognize a directory used only for restore points."""
-    _create(destination, group)
+    create_directory(os.path.dirname(destination))
+    with suppress(FileExistsError):
+        os.mkdir(destination, mode=0o700)
     marker = os.path.join(destination, MARKER)
     if os.path.lexists(marker):
         if not stat.S_ISREG(os.lstat(marker).st_mode):
             raise ValueError(f"Not a regular file: {marker}")
+        _close(destination)
         return
     if set(os.listdir(destination)) - _MOUNT_ENTRIES:
         raise ValueError(f"{destination} already holds other files. Choose an empty directory for restore points")
@@ -99,6 +97,7 @@ def _claim(destination: str, group: int | None) -> None:
                          f"does not support: {exc.strerror}") from exc
     finally:
         os.unlink(probe)
+    _close(destination)
     write_json_atomic(marker, {"version": 1}, mode=0o644)
 
 
@@ -132,15 +131,13 @@ def _keep_previous_copies(previous: str, incomplete: str, paths: Sequence[str]) 
 def create_restore_point(
     destination: str, keep: int, copy: Callable[[str, list[str]], int], *,
     skipped: Sequence[str] = (), expire: bool = True, now: datetime | None = None,
-    group: int | None = None,
 ) -> str:
     """Add one restore point and return a warning, or an empty string.
 
     ``copy`` receives an empty target and the directories whose unchanged files
-    it can link to. ``skipped`` lists relative paths it leaves out. ``group``
-    may open a destination that this call creates.
+    it can link to. ``skipped`` lists relative paths it leaves out.
     """
-    _claim(destination, group)
+    _claim(destination)
     name = (now or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H%M%SZ")
     failed = _expire(destination, keep) if expire else []
     points = restore_points(destination)

@@ -203,20 +203,6 @@ class TestScrubRunner(unittest.TestCase):
         self.assertNotIn("do-not-send", json.dumps(request))
         self.assertNotIn("server", json.dumps(request))
 
-    def test_new_directory_ownership_uses_inline_chown(self):
-        path = str(self.root / "created-by-worker")
-        with (
-            patch.object(scrub_runner.pwd, "getpwnam", return_value=SimpleNamespace(pw_uid=123)),
-            patch.object(scrub_runner.grp, "getgrnam", return_value=SimpleNamespace(gr_gid=456)),
-            patch.object(scrub_runner.os, "chown") as chown,
-            patch("lib.task_utils.run") as detached_command,
-        ):
-            scrub_runner._ensure_directory(path, "agent")
-
-        self.assertTrue(os.path.isdir(path))
-        chown.assert_called_once_with(path, 123, 456)
-        detached_command.assert_not_called()
-
     def test_unavailable_endpoint_and_nested_mounts_fail_worker_preflight(self):
         from sync.service_tools import scrub_findings, storage_ops
 

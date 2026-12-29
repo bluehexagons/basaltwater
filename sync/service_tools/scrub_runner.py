@@ -3,11 +3,9 @@
 
 from __future__ import annotations
 
-import grp
 import json
 import math
 import os
-import pwd
 import select
 import subprocess
 import sys
@@ -186,18 +184,6 @@ def _write_worker_report(report_fd: int, report: dict[str, Any]) -> None:
         stream.flush()
 
 
-def _ensure_directory(path: str, username: str) -> None:
-    """Create and own a directory inline so chown stays in the worker group."""
-    if os.path.exists(path):
-        if not os.path.isdir(path):
-            raise NotADirectoryError(f"Path exists but is not a directory: {path}")
-        return
-    os.makedirs(path, exist_ok=True)
-    user = pwd.getpwnam(username)
-    group = grp.getgrnam(username)
-    os.chown(path, user.pw_uid, group.gr_gid)
-
-
 def _validate_worker_mounts(directory: str, database: str, config: Any) -> None:
     """Reject unavailable endpoints and every declared mount inside either tree."""
     from lib.task_utils import configured_storage_mounts
@@ -216,7 +202,7 @@ def _perform_worker_scrub(request: dict[str, Any], started_fd: int) -> dict[str,
     from lib.disk_utils import get_disk_usage_details
     from lib.mount_utils import validate_smb_connectivity
     from lib.runtime_config import RuntimeConfig
-    from lib.task_utils import check_path_on_smb_mount
+    from lib.task_utils import check_path_on_smb_mount, create_directory
     from sync.service_tools.scrub_par2 import _confined_path, scrub_directory
 
     config = RuntimeConfig.from_dict({
@@ -233,9 +219,8 @@ def _perform_worker_scrub(request: dict[str, Any], started_fd: int) -> dict[str,
     if not os.path.isdir(directory):
         raise ValueError(f"Scrub root is not an existing directory: {directory}")
 
-    _ensure_directory(directory, request["username"])
     database_parent = os.path.dirname(database) or os.path.sep
-    _ensure_directory(database_parent, request["username"])
+    create_directory(database_parent)
 
     if check_path_on_smb_mount(directory, config) and not validate_smb_connectivity(directory, writable=False):
         raise RuntimeError(f"Source SMB connectivity failed: {directory}")

@@ -26,6 +26,11 @@ second `--backup` of the same source to a network mount as well. Leave out
 mirror the restore points themselves**: a mirror stores every dated copy in full
 and skips `.git`.
 
+Setup creates missing directories above the destination. They belong to the
+owner of the directory that holds them, which is root below `/srv` or `/mnt`.
+Choose a destination outside the login user's own directories, where that user
+could move or replace it.
+
 ## Restore points
 
 Each restore point is an ordinary directory named by its UTC time:
@@ -35,10 +40,12 @@ Each restore point is an ordinary directory named by its UTC time:
 /srv/backups/repos/2026-01-15T020009Z/
 ```
 
-Copy files back from the one you want:
+Only root can open them, so a program that runs as the login user cannot delete
+them by mistake. List them and copy files back with `sudo`:
 
 ```bash
-rsync -a /srv/backups/repos/2026-01-14T020013Z/website/ ~/repos/website/
+sudo ls /srv/backups/repos
+sudo rsync -a /srv/backups/repos/2026-01-14T020013Z/website/ ~/repos/website/
 ```
 
 - Unchanged files take no extra space. They are hard links shared between
@@ -48,9 +55,8 @@ rsync -a /srv/backups/repos/2026-01-14T020013Z/website/ ~/repos/website/
   start with `.incomplete-`, and the next run reuses their files.
 - If the disk fills up, lower `keep=N`. The next run deletes the extra restore
   points before it copies.
-- Files keep their owner and permissions. Setup creates the destination so that
-  only root and the source directory's group can open it, and only root can
-  delete a dated copy. A destination that already exists keeps its permissions.
+- Files keep their owner and permissions. Each run closes the destination itself
+  to other accounts, except on network shares that set their own permissions.
 
 The destination must be an empty directory used only for this backup, on a
 filesystem with hard links such as ext4, XFS or Btrfs. To change an existing

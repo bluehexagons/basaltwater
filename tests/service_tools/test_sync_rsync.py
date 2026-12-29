@@ -648,18 +648,35 @@ class TestMountNamespace(unittest.TestCase):
         config = RuntimeConfig.from_dict({'username': 'agent', 'smb_mounts': [[str(root)] for root in (self.source, self.destination)]})
         self.host_mounts = {str(self.source), str(self.destination)}
         created = set()
-        def ensure(path, username):
+        def create(path):
             self.assertTrue(self.in_worker)
-            self.assertEqual(username, 'agent')
             created.add(path)
         def probe(path, *, writable=True):
             self.assertTrue(self.in_worker)
-            self.assertIn(path, created)
+            self.assertEqual(path in created, writable)
             self.assertEqual(writable, path == str(self.destination))
             return True
-        with patch('lib.machine_state.load_setup_config', side_effect=AssertionError('stale config lookup')), patch.object(sync_rsync, 'ensure_directory', side_effect=ensure), patch.object(sync_rsync, 'validate_smb_connectivity', side_effect=probe) as probes:
+        with patch('lib.machine_state.load_setup_config', side_effect=AssertionError('stale config lookup')), patch.object(sync_rsync, 'create_directory', side_effect=create), patch.object(sync_rsync, 'validate_smb_connectivity', side_effect=probe) as probes:
             self.assertEqual(self.run_sync(config=config, initial_setup=True), 0)
         self.assertEqual(probes.call_count, 2)
+
+    def test_setup_creates_missing_directories_above_the_destination(self):
+        self.destination = self.destination / 'backups/repos'
+        config = RuntimeConfig.from_dict({'username': 'agent'})
+        self.after_validation = lambda _command: self.assertTrue(self.destination.parent.is_dir())
+        self.assertEqual(self.run_sync(config=config, initial_setup=True), 0)
+        self.exec.assert_called_once()
+
+    def test_setup_returns_the_directory_above_a_backup_to_root(self):
+        backup = [str(self.source), str(self.destination), 'daily', 'keep=2']
+        config = RuntimeConfig.from_dict({'username': 'agent', 'backup_specs': [backup]})
+        with patch.object(sync_rsync, 'return_backup_parent', return_value=True) as returned, \
+                patch.object(sync_rsync, 'get_service_logger') as logger:
+            self.assertEqual(self.run_sync(config=config), 0)
+            returned.assert_not_called()
+            self.assertEqual(self.run_sync(config=config, initial_setup=True), 0)
+        returned.assert_called_once_with(str(self.destination), [str(self.destination)], 'agent')
+        self.assertIn(f'{self.destination.parent} belongs to root again', str(logger.return_value.log.call_args_list))
 
     def test_scheduled_integrity_metadata_is_checked_inside_namespace_worker(self):
         from sync.service_tools import storage_ops
@@ -863,7 +880,7 @@ class TestMountNamespace(unittest.TestCase):
         with (
             patch.object(sync_steps, 'create_operation_logger') as logger,
             patch.object(sync_rsync.os.path, 'realpath', side_effect=resolve),
-            patch.object(sync_rsync, 'ensure_directory'),
+            patch.object(sync_rsync, 'create_directory'),
         ):
             with self.assertRaisesRegex(RuntimeError, 'Initial sync incomplete'):
                 sync_steps.create_sync_service(config, [str(self.source), str(self.destination), 'daily'])
@@ -893,7 +910,7 @@ class TestMountNamespace(unittest.TestCase):
 
     def test_setup_mount_loss_prevents_preparation_and_failed_probe_prevents_rsync(self):
         config = RuntimeConfig.from_dict({'username': 'agent', 'smb_mounts': [[str(self.destination)]]})
-        with patch.object(sync_rsync, 'ensure_directory') as mkdir, patch.object(sync_rsync, 'validate_smb_connectivity', return_value=False) as probe:
+        with patch.object(sync_rsync, 'create_directory') as mkdir, patch.object(sync_rsync, 'validate_smb_connectivity', return_value=False) as probe:
             self.assertEqual(self.run_sync(config=config, initial_setup=True), 1)
             mkdir.assert_not_called()
             probe.assert_not_called()

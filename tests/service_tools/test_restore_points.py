@@ -68,19 +68,20 @@ class RestorePointTests(RestorePointFixture):
         self.assertEqual((self.point(0) / "notes").read_text(), "first")
         self.assertEqual((self.point(1) / "notes").read_text(), "second")
 
-    def test_a_new_destination_is_closed_to_other_accounts(self) -> None:
-        group = os.getgid()
-        self.add(0, group=group)
-        info = self.destination.stat()
-        self.assertEqual((info.st_mode & 0o777, info.st_gid), (0o750, group))
+    def test_only_root_can_open_the_destination(self) -> None:
+        self.add(0)
+        self.assertEqual(self.destination.stat().st_mode & 0o777, 0o700)
         self.assertEqual(self.destination.parent.stat().st_mode & 0o005, 0o005)
-        self.destination.chmod(0o755)
-        self.add(1, group=group)
-        self.assertEqual(self.destination.stat().st_mode & 0o777, 0o755)
+        # Earlier versions let the source's group in, which could then delete the copies.
+        self.destination.chmod(0o750)
+        with patch.object(points.os, "chown", side_effect=PermissionError) as chown:
+            self.add(1)
+        chown.assert_called_once_with(str(self.destination), os.geteuid(), os.getegid())
+        self.assertEqual(self.destination.stat().st_mode & 0o777, 0o700)
 
-        self.destination = self.destination.with_name("fixed-owner")
-        with patch.object(points.os, "chown", side_effect=PermissionError):
-            self.add(0, group=group)
+        self.destination = self.destination.with_name("prepared")
+        self.destination.mkdir(mode=0o755)
+        self.add(0)
         self.assertEqual(self.destination.stat().st_mode & 0o777, 0o700)
 
     def test_keeps_only_the_newest_restore_points(self) -> None:
@@ -185,6 +186,7 @@ class RestorePointTests(RestorePointFixture):
         with self.assertRaisesRegex(ValueError, "already holds other files"):
             points.create_restore_point(str(other), 1, self.copy)
         self.assertEqual([entry.name for entry in other.iterdir()], ["file"])
+        self.assertEqual(other.stat().st_mode & 0o005, 0o005)
 
     def test_requires_hard_links_before_claiming_the_directory(self) -> None:
         with patch.object(points.os, "link", side_effect=OSError(errno.EPERM, "Operation not permitted")), \

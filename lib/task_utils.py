@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 import os
+import pwd
 import re
-import shlex
 from collections.abc import Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from typing import Any, TYPE_CHECKING
-from lib.remote_utils import run
-from lib.mount_utils import is_path_under_mnt, get_mount_ancestor
+from lib.mount_utils import is_path_under_mnt
 from lib.validation import validate_filesystem_path
 
 if TYPE_CHECKING:
@@ -157,27 +157,50 @@ def _check_path_on_smb_mount_list(path: str, smb_mounts: list[list[str]] | None)
     return False
 
 
-def ensure_directory(path: str, username: str) -> None:
-    """Ensure a directory exists, warn if under /mnt with no mount point.
+def create_directory(path: str) -> None:
+    """Create a directory for a scheduled job, and any missing parents.
 
-    If the directory already exists, no ownership change is performed.
-    Ownership is only set when the directory is first created.
-
-    Args:
-        path: Directory path to ensure exists
-        username: Owner username for the directory
+    Each new directory belongs to the owner of the one that holds it. Jobs run
+    as root, so a login user that owned the directory above a destination could
+    replace the destination and redirect the job.
     """
-    if os.path.exists(path):
-        if not os.path.isdir(path):
-            raise NotADirectoryError(f"Path exists but is not a directory: {path}")
-        return
-    if is_path_under_mnt(path):
-        mount_ancestor = get_mount_ancestor(path)
-        if not mount_ancestor:
-            print(f"  ⚠ Warning: {path} is under /mnt but no mount point found")
-            return
-    os.makedirs(path, exist_ok=True)
-    run(f"chown {shlex.quote(username)}:{shlex.quote(username)} {shlex.quote(path)}")
+    path = os.path.abspath(path)
+    missing = []
+    while not os.path.lexists(path):
+        missing.append(path)
+        path = os.path.dirname(path)
+    if not os.path.isdir(path):
+        raise NotADirectoryError(f"Path exists but is not a directory: {path}")
+    holder = os.stat(path)
+    for directory in reversed(missing):
+        os.mkdir(directory, mode=0o755)
+        info = os.lstat(directory)
+        if (info.st_uid, info.st_gid) != (holder.st_uid, holder.st_gid):
+            # Network filesystems can set owners themselves.
+            with suppress(OSError):
+                os.chown(directory, holder.st_uid, holder.st_gid, follow_symlinks=False)
+
+
+def return_backup_parent(destination: str, destinations: Sequence[str], username: str) -> bool:
+    """Give the directory above a backup back to root if setup once gave it away.
+
+    Earlier versions made the login user its owner. Leave it alone when it holds
+    anything except backups, or when the login user controls the way to it.
+    """
+    destination = os.path.abspath(destination)
+    parent = os.path.dirname(destination)
+    backups = {os.path.basename(path) for path in map(os.path.abspath, destinations)
+               if os.path.dirname(path) == parent}
+    if (os.path.basename(destination) not in backups or os.path.basename(parent) == username
+            or not os.path.isdir(parent) or os.path.islink(parent)):
+        return False
+    login, root = pwd.getpwnam(username).pw_uid, os.geteuid()
+    above = os.stat(os.path.dirname(parent))
+    if (login == root or os.stat(parent).st_uid != login or above.st_uid != root or above.st_mode & 0o022
+            or not backups.issuperset(os.listdir(parent))):
+        return False
+    os.chown(parent, root, os.getegid(), follow_symlinks=False)
+    return True
 
 
 def get_all_storage_paths(config: "SetupConfig | RuntimeConfig") -> list[str]:

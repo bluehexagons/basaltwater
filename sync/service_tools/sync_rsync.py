@@ -28,8 +28,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '../
 from lib.logging_utils import get_service_logger, log_event
 from lib.progress_utils import ProgressTracker, ProgressMessage
 from lib.task_utils import (
-    BackupOptions, check_path_on_smb_mount, configured_storage_mounts, ensure_directory,
-    needs_mount_check, unavailable_sync_subtrees,
+    BackupOptions, check_path_on_smb_mount, configured_storage_mounts, create_directory,
+    needs_mount_check, return_backup_parent, unavailable_sync_subtrees,
     validate_configured_storage_mounts, validate_sync_paths,
 )
 from lib.mount_utils import validate_smb_connectivity
@@ -357,8 +357,7 @@ def _add_restore_point(source: str, destination: str, options: BackupOptions,
 
     # Expiring an earlier restore point can take as long as copying.
     _mark_copy_started()
-    return create_restore_point(destination, options.keep, copy, skipped=excluded, expire=expire,
-                                group=os.stat(source).st_gid)
+    return create_restore_point(destination, options.keep, copy, skipped=excluded, expire=expire)
 
 
 def _mount_worker(report_fd: int) -> int:
@@ -417,13 +416,15 @@ def _mount_worker(report_fd: int) -> int:
             if not validate_username(username):
                 raise ValueError('Invalid initial sync username')
             validate_filesystem_path(source, must_exist=True)
+            create_directory(os.path.dirname(destination))
             validate_filesystem_path(destination, check_writable=True)
-            ensure_directory(source, username)
-            ensure_directory(os.path.dirname(destination), username)
+            if return_backup_parent(destination, request['backup_destinations'], username):
+                print(f'{os.path.dirname(destination)} belongs to root again, so that {username} '
+                      'cannot replace the backups in it', file=sys.stderr)
             if check_path_on_smb_mount(source, config) and not validate_smb_connectivity(source, writable=False):
                 raise RuntimeError(f'Source SMB connectivity failed: {source}')
             if check_path_on_smb_mount(destination, config):
-                ensure_directory(destination, username)
+                create_directory(destination)
                 if not validate_smb_connectivity(destination):
                     raise RuntimeError(f'Destination SMB connectivity failed: {destination}')
         if unavailable:
@@ -469,6 +470,7 @@ def _start_rsync(source: str, destination: str, config: SetupConfig | RuntimeCon
         'smb_mounts': [spec[0] for spec in getattr(config, 'smb_mounts', None) or []],
         'scrub_specs': [list(spec) for spec in getattr(config, 'scrub_specs', None) or []],
         'setup_username': config.username if initial_setup else None,
+        'backup_destinations': [spec[1] for spec in getattr(config, 'backup_specs', None) or []],
         'excluded_paths': excluded_paths, 'copy_new_only': copy_new_only,
         'check_integrity': check_integrity,
         'keep': options.keep, 'include_git': options.include_git,

@@ -6,11 +6,12 @@ import os
 import sys
 import tempfile
 import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 # Ensure project root is on the path
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
-
-import subprocess
 
 import lib.task_utils as tu
 from smb.samba_steps import (
@@ -25,7 +26,6 @@ from sync.scrub_steps import parse_scrub_spec
 from lib.task_utils import (
     validate_frequency,
     check_path_on_smb_mount,
-    ensure_directory,
     VALID_FREQUENCIES,
 )
 from lib.validation import (
@@ -368,47 +368,73 @@ class TestValidateRedundancyPercentage(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
-# ensure_directory
+# Directories for scheduled jobs
 # ---------------------------------------------------------------------------
 
-class TestEnsureDirectory(unittest.TestCase):
-    def test_creates_directory(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            new_dir = os.path.join(tmpdir, 'new_sub')
-            # Mock run to avoid actual chown
-            original_run = tu.run
-            calls: list[str] = []
-            def mock_run(cmd, **kw):
-                calls.append(cmd)
-                return subprocess.CompletedProcess(args=[cmd], returncode=0, stdout='', stderr='')
-            tu.run = mock_run
-            try:
-                ensure_directory(new_dir, 'testuser')
-                self.assertTrue(os.path.isdir(new_dir))
-                self.assertTrue(any('chown' in c for c in calls))
-            finally:
-                tu.run = original_run
+class TestJobDirectories(unittest.TestCase):
+    def setUp(self):
+        self.root = os.path.realpath(self.enterContext(tempfile.TemporaryDirectory()))
+        self.path = os.path.join(self.root, "backups")
+        self.owners: dict[str, int] = {}
+        stat, lstat = os.stat, os.lstat
 
-    def test_existing_directory_no_op(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            original_run = tu.run
-            calls: list[str] = []
-            def mock_run(cmd, **kw):
-                calls.append(cmd)
-            tu.run = mock_run
-            try:
-                ensure_directory(tmpdir, 'testuser')
-                self.assertEqual(len(calls), 0)  # no chown on existing dir
-            finally:
-                tu.run = original_run
+        def owned(real):
+            def read(path, *args, **kwargs):
+                info = real(path, *args, **kwargs)
+                fields = list(info)
+                fields[4] = self.owners.get(os.fspath(path), info.st_uid) if isinstance(path, (str, os.PathLike)) else info.st_uid
+                return os.stat_result(fields)
+            return read
 
-    def test_existing_file_raises_error(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            file_path = os.path.join(tmpdir, 'a_file')
-            with open(file_path, 'w') as f:
-                f.write('content')
+        self.enterContext(patch.object(tu.os, "stat", owned(stat)))
+        self.enterContext(patch.object(tu.os, "lstat", owned(lstat)))
+        self.chown = self.enterContext(patch.object(tu.os, "chown"))
+        self.enterContext(patch.object(tu.pwd, "getpwnam", return_value=SimpleNamespace(pw_uid=4242)))
+
+    def test_new_directories_belong_to_the_owner_of_the_one_above(self):
+        tu.create_directory(os.path.join(self.path, "nested"))
+        self.assertTrue(os.path.isdir(os.path.join(self.path, "nested")))
+        self.chown.assert_not_called()
+
+        self.owners[self.root] = 4242
+        self.chown.side_effect = PermissionError  # Some network filesystems choose the owner.
+        tu.create_directory(os.path.join(self.root, "mine", "nested") + "/")
+        self.assertEqual([call.args[:2] for call in self.chown.call_args_list],
+                         [(os.path.join(self.root, "mine"), 4242), (os.path.join(self.root, "mine/nested"), 4242)])
+        self.chown.reset_mock()
+        tu.create_directory(self.path)
+        self.chown.assert_not_called()
+
+    def test_a_file_in_the_way_is_refused(self):
+        Path(self.path).write_text("content")
+        for path in (self.path, os.path.join(self.path, "nested")):
             with self.assertRaises(NotADirectoryError):
-                ensure_directory(file_path, 'testuser')
+                tu.create_directory(path)
+
+    def test_only_a_directory_of_backups_returns_to_root(self):
+        destination, mirror = os.path.join(self.path, "repos"), os.path.join(self.path, "site")
+        os.makedirs(destination)
+        self.owners[self.path] = 4242
+
+        def returned(destinations=(destination, mirror), username="agent"):
+            self.chown.reset_mock()
+            result = tu.return_backup_parent(destination, destinations, username)
+            self.assertEqual(self.chown.called, result)
+            return result
+
+        self.assertTrue(returned())
+        self.chown.assert_called_once_with(self.path, os.geteuid(), os.getegid(), follow_symlinks=False)
+        self.assertFalse(returned(destinations=[mirror]), "a sync destination is not a backup")
+        self.assertFalse(returned(username="backups"), "the login user's own directory")
+        os.mkdir(os.path.join(self.path, "notes"))
+        self.assertFalse(returned(), "it holds other files")
+        os.rmdir(os.path.join(self.path, "notes"))
+        for owners in ({}, {self.path: 4243}, {self.path: 4242, self.root: 4242}):
+            self.owners = owners
+            self.assertFalse(returned(), owners)
+        self.owners = {self.path: 4242}
+        os.chmod(self.root, 0o777)
+        self.assertFalse(returned(), "anyone can replace it")
 
 
 # ---------------------------------------------------------------------------
