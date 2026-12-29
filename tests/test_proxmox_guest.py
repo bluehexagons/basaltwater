@@ -218,6 +218,12 @@ class TestGuestSshKeyResolution(unittest.TestCase):
                     target.write(invalid)
                 with self.assertRaises(ProvisionError):
                     read_guest_public_key(path)
+            with open(path, "w", encoding="utf-8") as target:
+                target.write(key + "\n")
+            missing = FileNotFoundError(2, "No such file or directory", "ssh-keygen")
+            with patch("lib.ssh_enrollment.subprocess.run", side_effect=missing), \
+                    self.assertRaisesRegex(ProvisionError, "ssh-keygen"):
+                read_guest_public_key(path)
 
     def test_implicit_identity_skips_node_key_and_aliases(self) -> None:
         with tempfile.TemporaryDirectory() as home:

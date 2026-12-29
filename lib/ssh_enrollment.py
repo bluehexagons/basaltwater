@@ -37,7 +37,7 @@ def _fingerprint(scan: str) -> str:
         check=False,
     )
     if result.returncode != 0 or not result.stdout.strip():
-        raise RuntimeError("could not calculate the SSH host-key fingerprint")
+        raise RuntimeError("could not calculate the SSH key fingerprint")
     return result.stdout.strip()
 
 

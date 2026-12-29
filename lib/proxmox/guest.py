@@ -978,7 +978,7 @@ def read_guest_public_key(path: str, *, setup_user: str | None = None) -> str:
         key = key.strip()
         fingerprint = public_key_fingerprint(key)
     except (OSError, RuntimeError, ValueError) as exc:
-        raise ProvisionError("Guest provisioning requires one valid OpenSSH public key in the .pub file") from exc
+        raise ProvisionError(f"Guest provisioning requires one valid OpenSSH public key in the .pub file: {exc}") from exc
     accounts = "root" if not setup_user or setup_user == "root" else f"root and {setup_user}"
     print(f"  Guest SSH access for {accounts}: {fingerprint}")
     return key
