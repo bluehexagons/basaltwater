@@ -12,7 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from common import godot_web_steps
+from common import godot_steps, godot_web_steps
 from common.service_tools import basaltwater_web, godot_web_publish, static_web_publish
 from lib.agent.skill_bundles import BASE_AGENT_SKILL_NAMES
 
@@ -311,6 +311,7 @@ class TestGodotWebHost(unittest.TestCase):
 
             with (
                 patch.object(godot_web_steps, "GODOT_WEB_POLICY_FILE", policy_file),
+                patch.object(godot_steps, "GODOT_BUNDLE_STATE_FILE", os.path.join(temporary_dir, "bundles.json")),
                 patch.object(basaltwater_web, "POLICY_FILE", policy_file),
                 patch.object(basaltwater_web, "_gateway_lock", side_effect=nullcontext),
                 patch.object(basaltwater_web.os, "geteuid", return_value=0),
@@ -473,6 +474,7 @@ class TestGodotWebHost(unittest.TestCase):
                 file_obj.write("previous policy\n")
             with (
                 patch.object(godot_web_steps, "GODOT_WEB_POLICY_FILE", policy_file),
+                patch.object(godot_steps, "GODOT_BUNDLE_STATE_FILE", os.path.join(directory, "bundles.json")),
                 patch.object(godot_web_steps, "run", return_value=SimpleNamespace(
                     returncode=1, stdout="", stderr="mutation still running after waiting 300s",
                 )) as run,
