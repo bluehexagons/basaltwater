@@ -112,6 +112,7 @@ class RoutineContractTests(unittest.TestCase):
         argv = routine_dispatch_argv(value)
         self.assertEqual(argv[-2:], [ROUTINE_HELPER, value["job_id"]])
         self.assertIn("--unit=" + ROUTINE_UNIT, argv)
+        self.assertIn("--property=IOWeight=20", argv)
         self.assertNotIn(value["after"]["spec"][0], argv)
         plan = operation_plan(policy(), 1000, "data.routine", value)
         self.assertEqual(plan["mode"], "approve")

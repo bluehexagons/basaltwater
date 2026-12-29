@@ -33,6 +33,7 @@ class TestCreateStorageOpsService(unittest.TestCase):
         self.assertNotIn("ExecCondition=", service)
         self.assertIn("ExecStart=/usr/bin/python3", service)
         self.assertIn("TimeoutStartSec=infinity", service)
+        self.assertIn("\nCPUWeight=20\nIOWeight=20\nIOSchedulingClass=best-effort\nIOSchedulingPriority=7\n", service)
         self.assertTrue(replace.call_args.kwargs["preserve_unchanged"])
 
     @patch("sync.storage_ops_steps.run")

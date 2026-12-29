@@ -10,7 +10,7 @@ import stat
 import time
 from typing import Any
 
-from lib.atomic_io import read_json_file, write_json_atomic, write_text_atomic
+from lib.atomic_io import read_json_file, read_regular_file, write_json_atomic, write_text_atomic
 from lib.command_results import command_error
 from lib.config import SetupConfig
 from lib.remote_utils import is_dry_run, missing_packages, run
@@ -29,6 +29,8 @@ from lib.vm_storage import (
 STORAGE_STATE_FILE = "/var/lib/basaltwater/vm-storage.json"
 STORAGE_MARKER = ".basaltwater-storage.json"
 STORAGE_SCHEMA_VERSION = 2
+# After 60-persistent-storage.rules, so other rules cannot select a scheduler later.
+_HARD_DRIVE_RULE = "/etc/udev/rules.d/90-basaltwater-hard-drives.rules"
 # Covers the 1 MiB partition start plus GPT and alignment rounding.
 PARTITION_SIZE_TOLERANCE_BYTES = 2 * 1024 * 1024
 
@@ -782,6 +784,31 @@ def _prepare_mount(
     }
 
 
+def _prefer_foreground_work_on_hard_drives() -> None:
+    """Select BFQ, the scheduler that applies I/O priorities, on hard drives.
+
+    Virtual disks default to no scheduler, so a backup could otherwise make
+    every other read wait. Disks declared as SSDs are not rotational.
+    """
+    rule = (
+        "# Managed by Basaltwater\n"
+        'ACTION=="add|change", SUBSYSTEM=="block", ENV{DEVTYPE}=="disk", KERNEL=="sd*", '
+        'ATTR{queue/rotational}=="1", ATTR{queue/scheduler}="bfq"\n'
+    )
+    try:
+        if read_regular_file(_HARD_DRIVE_RULE, max_bytes=4096) == rule.encode():
+            return
+    except FileNotFoundError:
+        pass
+    write_text_atomic(_HARD_DRIVE_RULE, rule, mode=0o644)
+    for command in ("udevadm control --reload",
+                    "udevadm trigger --action=change --subsystem-match=block --sysname-match=sd*",
+                    "udevadm settle"):
+        if _run_capture(command, check=False).returncode:
+            print("  ! Hard drive scheduling starts after the next restart")
+            return
+
+
 def setup_vm_storage(config: SetupConfig) -> None:
     """Prepare every declared blank VM data disk before application setup."""
 
@@ -909,6 +936,7 @@ def setup_vm_storage(config: SetupConfig) -> None:
         print(f"  Mounted VM data disk {mount.name} at {mount.path}")
 
     _write_storage_state(records, cache_records)
+    _prefer_foreground_work_on_hard_drives()
 
 
 def assert_declared_storage_mount(config: SetupConfig, path: str) -> None:

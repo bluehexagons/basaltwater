@@ -20,6 +20,10 @@ Use `--backup SOURCE DESTINATION INTERVAL` for backups. It uses the same rsync
 service and mount checks as `--sync`, and adds dated restore points with
 `keep=N`. See [Backups](backups.md).
 
+These jobs run at low processor and disk priority. In VMs with managed data
+disks, setup selects the BFQ scheduler for hard drives because it is the one
+that applies disk priorities.
+
 Normal setup installs the tools and hourly timer and requests an initial run
 about two minutes later. That run creates mirror destinations and initial
 parity. The first full verify-and-repair scrub waits until the configured scrub

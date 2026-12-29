@@ -14,6 +14,7 @@ from typing import Any
 
 from lib.config import SetupConfig
 from lib.setup_common import REMOTE_INSTALL_DIR
+from lib.storage_routines import BACKGROUND_PROPERTIES
 from lib.remote_utils import run, is_dry_run
 from lib.unit_transaction import replace_units
 
@@ -75,6 +76,7 @@ def create_storage_ops_service(config: SetupConfig, **_kwargs: Any) -> None:
     orchestrator_script = f"{REMOTE_INSTALL_DIR}/sync/service_tools/storage_ops.py"
 
     # Build service file content
+    background = "\n".join(BACKGROUND_PROPERTIES)
     service_content = f"""[Unit]
 Description=Unified storage operations (sync, scrub, parity)
 After=local-fs.target network.target
@@ -91,6 +93,7 @@ StandardError=journal
 SyslogIdentifier=storage-ops
 TimeoutStartSec=infinity
 # Each rsync/PAR2 subprocess has its own deadline; later jobs must still run.
+{background}
 
 [Install]
 WantedBy=multi-user.target

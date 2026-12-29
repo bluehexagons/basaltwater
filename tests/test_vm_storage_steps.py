@@ -807,9 +807,38 @@ class TestPrepareMount(unittest.TestCase):
         )
 
 
+class TestHardDriveScheduler(unittest.TestCase):
+    def setUp(self):
+        root = self.enterContext(tempfile.TemporaryDirectory())
+        self.rule = os.path.join(root, "rules.d/90-basaltwater-hard-drives.rules")
+        os.mkdir(os.path.dirname(self.rule))
+        self.enterContext(patch.object(storage_steps, "_HARD_DRIVE_RULE", self.rule))
+
+    def test_applies_once_to_disks_that_are_present_and_attached_later(self):
+        with patch.object(storage_steps, "_run_capture", return_value=_result()) as run:
+            storage_steps._prefer_foreground_work_on_hard_drives()
+            self.assertEqual([item.args[0].split()[1] for item in run.call_args_list],
+                             ["control", "trigger", "settle"])
+            run.reset_mock()
+            storage_steps._prefer_foreground_work_on_hard_drives()
+            run.assert_not_called()
+        with open(self.rule, encoding="utf-8") as stream:
+            rule = stream.read()
+        self.assertIn('ACTION=="add|change"', rule)
+        self.assertIn('ATTR{queue/rotational}=="1", ATTR{queue/scheduler}="bfq"', rule)
+
+    def test_setup_continues_when_devices_cannot_be_refreshed(self):
+        with (patch.object(storage_steps, "_run_capture", return_value=_result(returncode=1)) as run,
+              patch("builtins.print") as output):
+            storage_steps._prefer_foreground_work_on_hard_drives()
+        run.assert_called_once()
+        self.assertIn("after the next restart", output.call_args.args[0])
+
+
 class TestSetupVMStorage(unittest.TestCase):
     def setUp(self):
         self.missing_packages = self.enterContext(patch.object(storage_steps, "missing_packages", return_value=[]))
+        self.schedule = self.enterContext(patch.object(storage_steps, "_prefer_foreground_work_on_hard_drives"))
 
     def test_btrfs_progs_is_installed_only_for_btrfs_mounts(self):
         self.missing_packages.side_effect = list
@@ -866,6 +895,7 @@ class TestSetupVMStorage(unittest.TestCase):
                 storage_steps.setup_vm_storage(config)
             self.missing_packages.assert_called_once()
             run.assert_not_called()
+            self.schedule.assert_called_once_with()
 
     def test_mount_failure_retains_completed_cache_identity(self):
         config = SetupConfig(host='host', username='agent', system_type='server_web',

@@ -18,6 +18,10 @@ ROUTINE_STATE = "/var/lib/basaltwater-privilege-broker/storage-routine.json"
 ROUTINE_UNIT = "basaltwater-storage-routine.service"
 ROUTINE_TIMEOUT = 6 * 60 * 60
 MAX_ROUTINES = 256
+# Copies and scrubs yield the processor and disk to other work. The idle I/O
+# class would let a busy disk starve them until their deadline.
+BACKGROUND_PROPERTIES = ("Nice=10", "CPUWeight=20", "IOWeight=20",
+                         "IOSchedulingClass=best-effort", "IOSchedulingPriority=7")
 SPEC_FIELDS = {"sync": "sync_specs", "backup": "backup_specs", "scrub": "scrub_specs"}
 
 
@@ -276,6 +280,7 @@ def routine_dispatch_argv(value: dict) -> list[str]:
     value = validate_routine_action(value)
     return ["/usr/bin/systemd-run", "--no-ask-password", "--quiet", "--collect", "--unit=" + ROUTINE_UNIT,
             "--property=Type=exec", "--property=Restart=no", f"--property=RuntimeMaxSec={ROUTINE_TIMEOUT}",
+            *("--property=" + setting for setting in BACKGROUND_PROPERTIES),
             "--property=TimeoutStopSec=30", "--property=KillMode=control-group", "--property=UMask=0077",
             "--property=StandardInput=null", "--property=StandardOutput=null", "--property=StandardError=null",
             "--working-directory=/", "--uid=root", "--", "/usr/bin/python3", "-I", ROUTINE_HELPER, value["job_id"]]
