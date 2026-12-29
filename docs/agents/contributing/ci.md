@@ -52,7 +52,7 @@ rm -f "$report"
 
 ## Debian and runner compatibility
 
-CI installs the same `dev` and `completion` extras from `pyproject.toml`, so new
+CI installs the `dev`, `completion` and `visuals` extras from `pyproject.toml`, so new
 test dependencies such as Guacamole's aiohttp are included automatically.
 
 Python 3.11 is the minimum supported interpreter. Branch and release CI both
@@ -67,8 +67,15 @@ Routine CI uses Python 3.13 and 3.11 in Debian Trixie. Branch and release test j
 [`scripts/run_debian_ci.py`](../../../scripts/run_debian_ci.py) on an
 `ubuntu-24.04` hosted runner. The container installs Git LFS so the full suite
 exercises [Gogs seeding and recovery](../../../tests/test_gogs_recovery.py)
-with disposable local repositories and no server credentials. It installs the
-OpenSSH client so public keys are checked with the real `ssh-keygen`. The Python and Node tool-cache binaries run inside
+with disposable local repositories and no server credentials. It also installs
+the OpenSSH client, GnuPG and Nginx, so key checks, encrypted secret backups and
+generated site configurations run against the real tools. After the main checks,
+the Headscale administration tests run with Debian's own Python and protobuf
+package, as they do on servers. CI skips tests that need FFmpeg (a 130 MB
+download), PowerShell, private mount namespaces or a live Proxmox host. Run
+those on an agent VM.
+
+The Python and Node tool-cache binaries run inside
 Trixie, so keep their runtime ABI compatible with its glibc; the wrapper checks
 Python's `sqlite3`, `ssl` and `termios` imports before installing dependencies.
 Ubuntu 26.04's tool-cache Python can require glibc 2.42 (including its

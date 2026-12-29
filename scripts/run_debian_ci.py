@@ -31,7 +31,8 @@ ci_phase() {
 }
 ci_phase apt-update apt-get update
 ci_phase apt-install env DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y \\
-  ca-certificates fish git git-lfs make openssh-client ripgrep rsync vim python3-venv libsqlite3-0 libffi8 libstdc++6 libatomic1
+  ca-certificates fish git git-lfs gpg gpg-agent make nginx openssh-client python3-protobuf python3-venv ripgrep rsync vim \\
+  libsqlite3-0 libffi8 libstdc++6 libatomic1
 git config --global --add safe.directory /workspace
 ci_phase python-venv "$BASALTWATER_CI_PYTHON" -m venv /opt/basaltwater-ci-python
 export PATH=/opt/basaltwater-ci-python/bin:"$BASALTWATER_CI_NODE_DIR":/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
@@ -39,9 +40,12 @@ export PIP_DISABLE_PIP_VERSION_CHECK=1
 python3 --version
 ci_phase python-runtime-smoke python3 -c 'import sqlite3, ssl, termios'
 node --version
-ci_phase python-dependencies python3 -m pip install '.[dev,completion]'
+ci_phase python-dependencies python3 -m pip install '.[dev,completion,visuals]'
 mkdir -p artifacts
 """
+# Headscale administration uses Debian's Python and protobuf package on servers.
+DISTRIBUTION_CHECKS = ("ci_phase distribution-python /usr/bin/python3 run_tests.py "
+                       "tests.test_headscale_admin tests.test_headscale_management\n")
 
 
 def _path(value: str) -> Path:
@@ -92,6 +96,8 @@ def run_debian_ci(
     if check_jobs == 2:
         command = command.replace("make ", "make -j2 ", 1)
     script = CONTAINER_SCRIPT + "ci_phase checks " + command + "\n"
+    if not node_only:
+        script += DISTRIBUTION_CHECKS
     try:
         result = subprocess.run([
             "docker", "run", "--rm", "--name", name,

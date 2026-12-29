@@ -58,6 +58,15 @@ low pressure), `make -j2 check-ci JOBS=auto` overlaps independent static/artifac
 checks with safe parallel test workers. [CI](ci.md) runs the suite in one
 process, so it still catches state that leaks from one module to the next.
 
+A local pass does not guarantee a CI pass. CI runs as root in a small container,
+so a test that relies on your machine's type, account or tools can fail there.
+In tests, set `machine_type` instead of leaving it to detection. After a push,
+check the runs for that commit and fix a failure before pushing more work:
+
+```bash
+gh run list --commit "$(git rev-parse HEAD)"
+```
+
 ### Check Windows changes
 
 The Tests workflow does not run the Windows suites. The separate

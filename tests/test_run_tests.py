@@ -115,6 +115,7 @@ class TestDebianCI(unittest.TestCase):
             self.assertIn("ci_phase checks " + expected, script)
             self.assertIn("artifacts/test-timings.json", script)
             self.assertIn("mkdir -p artifacts", script)
+            self.assertEqual("ci_phase distribution-python " in script, not options.get("node_only"))
 
     def test_registry_fallback_never_repeats_a_failed_check(self) -> None:
         pulls = 0

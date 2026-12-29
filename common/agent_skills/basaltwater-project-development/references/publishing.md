@@ -35,5 +35,7 @@ another person's unpublished work, reconcile the scope before pushing.
 Use the explicit destination. After a push or lost acknowledgement, fetch
 that ref again and use `git merge-base --is-ancestor COMMIT FETCHED_TIP`
 to verify inclusion. An advanced branch can still contain the commit.
+If the push starts CI, check the result for that commit. Say when a failure was
+already on the branch.
 Report the revision, destination, verification and anything left local.
 Follow the session's [PR linking rules](t3-issue-to-pr.md) for affected PRs.
