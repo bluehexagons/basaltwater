@@ -9,7 +9,7 @@ import re
 import stat
 import tempfile
 
-from lib.atomic_io import rename_path_durable
+from lib.atomic_io import rename_path_durable, write_json_atomic
 from lib.concurrency import resource_lock
 from lib.node_toolchain import is_supported_node, resolve_node_release
 from lib.release_archive import (
@@ -113,5 +113,8 @@ def install_service_node() -> bool:
                 rename_path_durable(str(extracted), str(destination))
             link = stage / "current"
             link.symlink_to(version)
+            # A crash between publication and recording leaves a mismatched
+            # selection. Maintenance must never infer rollback from version order.
             rename_path_durable(str(link), SERVICE_NODE_ROOT)
+            write_json_atomic(str(parent / ".selection.json"), {"current": version, "previous": current})
         return True

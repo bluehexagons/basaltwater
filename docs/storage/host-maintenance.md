@@ -161,12 +161,28 @@ completed conversion, a matching current artifact release and admission, and
 the exact managed build account. Current source-built releases, busy accounts,
 custom aliases and additional global tools are protected by this pass. Cleanup
 records the need to restore the Node, npm and pnpm baseline before a future
-local build, which can require fresh downloads. Root's Node installations,
+local build, which can require fresh downloads. Root's NVM installations,
 active releases, and application data stay protected. Pressure cleanup runs
 before a setup refusal for capacity and through the daily timer, alongside its
 ordinary cache and payload policy. Existing installations receive the timer
 change on their next setup. Manual preview does not change logs or runtime
 directories.
+
+### Service Node
+
+The pressure preview also lists releases in `/opt/basaltwater-node` on their
+own filesystem (usually `/`). Setup records the verified former selection in
+`.selection.json` when switching `current`. Until a successful upgrade establishes
+that pair, maintenance leaves older releases for review. It keeps both selections,
+pending installs, live references across accounts and exact paths in systemd units,
+`/etc/default`, `/etc/basaltwater` and managed launchers in `/usr/local/bin`.
+For external consumers, use `current` or record the exact release path in a
+regular file in `/etc/basaltwater`. Incomplete visibility defers removal.
+
+Under the installer lock, an apply on a constrained filesystem isolates each
+eligible root-owned local directory before deletion. An interrupted removal
+leaves a `.retiring-*` directory. The next pressure apply checks its original
+identity and references again before finishing, even if free space has recovered.
 
 ## Managed build payloads
 

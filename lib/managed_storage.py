@@ -31,6 +31,8 @@ from lib.maintenance_results import maintenance_report, note_deferred, note_recl
 from lib.validation import validate_filesystem_path
 from lib.validators import validate_username
 from lib.streamed_process import run_streamed
+from lib.service_node import SERVICE_NODE_PARENT
+from lib.service_node_storage import clean_service_versions
 
 LOCK = "/run/basaltwater-storage.lock"
 BUILD_HOMES = "/var/lib/basaltwater/build-users"
@@ -187,7 +189,8 @@ def _cleanup_preflight_pressure(phase: str, failures: list[dict], names: list[st
             print(f"  {row['category']}: {row['status']}{change}" + (f" ({row['reason']})" if row.get("reason") else ""))
         result = maintain(names=names, apply=True, budget=1024 * MIB if setup else None,
                           target=0, requirements=requirements)
-        for row in clean_build_versions(target=0, apply=True, requirements=requirements):
+        for row in [*clean_build_versions(target=0, apply=True, requirements=requirements),
+                    *clean_service_versions(apply=True, requirements=requirements)]:
             print(f"  {row['path']}: {row['status']}" + (f" ({row['reason']})" if row.get("reason") else ""))
     except (OSError, ValueError) as exc:
         print(f"  Warning: cache maintenance deferred or failed: {exc}")
@@ -689,7 +692,7 @@ def _print_report(report: dict, *, summary: bool) -> None:
             if row["allocated_bytes"] or row["status"].startswith("failed"):
                 caches[row["category"], row["status"]] += row["allocated_bytes"]
     for row in report.get("pressure", []):
-        if row.get("category") == "node-runtime" and "allocated_bytes" in row:
+        if row.get("category") in {"node-runtime", "service-node"} and "allocated_bytes" in row:
             caches[row["category"], row["status"]] += row["allocated_bytes"]
     if caches:
         print("Cache and runtime space observed before cleanup")
@@ -762,7 +765,7 @@ def main() -> int:
     parser.add_argument("--target-mib", type=int, default=1536, help="Free-space target including build reserve")
     parser.add_argument("--min-free-inodes", type=int, default=10000, help="Minimum free inodes; ignored where unsupported")
     parser.add_argument("--force", action="store_true", help="Select eligible caches even below budget")
-    parser.add_argument("--pressure", action="store_true", help="Also reclaim archived journals, package downloads and unused build runtimes")
+    parser.add_argument("--pressure", action="store_true", help="Also reclaim archived journals, package downloads and unused build and service runtimes")
     parser.add_argument("--root-go-modules", action="store_true", help="Include root's conventional Go module cache in cleanup policy")
     parser.add_argument("--web-usage", action="store_true", help="Report space used by web files, build homes, root Node versions and the Nginx access log")
     parser.add_argument("--summary", action="store_true", help="Show a compact text summary instead of detailed JSON")
@@ -796,6 +799,7 @@ def _run(args: argparse.Namespace) -> int:
                 from lib.storage_pressure import SYSTEM_STORAGE_PATHS, clean_system_storage, clean_build_versions
 
                 paths.extend(SYSTEM_STORAGE_PATHS)
+                paths.append(SERVICE_NODE_PARENT)
             capacity = _maintenance_capacity(paths, target=args.target_mib * MIB, min_inodes=args.min_free_inodes)
             requirements = capacity["requirements"]
             if args.pressure:
@@ -804,6 +808,7 @@ def _run(args: argparse.Namespace) -> int:
                               target=0, force=args.force, requirements=requirements, root_go_modules=args.root_go_modules)
             if args.pressure:
                 pressure.extend(clean_build_versions(target=0, apply=args.apply, requirements=requirements))
+                pressure.extend(clean_service_versions(apply=args.apply, requirements=requirements))
                 result["pressure"] = pressure
         # Release the cache lease before dispatch. Target collection reacquires
         # storage -> maintenance -> admission -> artifact; builder collection

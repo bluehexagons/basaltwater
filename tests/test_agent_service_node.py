@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 import os
 from contextlib import nullcontext
 from pathlib import Path
@@ -130,6 +131,103 @@ class ServiceNodeTests(unittest.TestCase):
             active.return_value = self.version
             fetch.reset_mock()
             self.assertFalse(service_node.install_service_node())
+            self.assertEqual(json.loads((self.root / ".selection.json").read_text()),
+                             {"current": self.version, "previous": previous})
             fetch.assert_not_called()
             resolve.assert_called_with("lts/*")
         self.assertFalse(list(self.root.glob('.node-stage-*')))
+
+
+class ServiceRetentionTests(unittest.TestCase):
+    def setUp(self):
+        from lib import service_node_storage as storage
+
+        self.storage = storage
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.units = self.root / "units"
+        self.units.mkdir()
+        self.old, self.other, rollback, current = [
+            self.root / version for version in ("v24.22.1", "v24.22.3", "v26.15.0", "v26.15.1")]
+        for path in (self.old, self.other, rollback, current):
+            for executable in ("bin/node", "lib/node_modules/npm/bin/npm-cli.js"):
+                file = path / executable
+                file.parent.mkdir(parents=True)
+                file.write_text("executable")
+        for child in self.root.rglob("*"):
+            child.chmod(0o755)
+        self.record = self.root / ".selection.json"
+        self.record.write_text(json.dumps({"current": current.name, "previous": rollback.name}))
+        self.enterContext(patch.object(service_node, "SERVICE_NODE_PARENT", str(self.root)))
+        self.enterContext(patch.object(service_node, "verify_service_node", return_value=current.name))
+        self.enterContext(patch.object(service_node, "_verify_runtime"))
+        self.enterContext(patch.object(service_node, "_root_owned_path"))
+        self.enterContext(patch.object(storage, "_OWNER", os.geteuid()))
+        self.enterContext(patch.object(storage, "_CONFIG", [str(self.units)]))
+        self.enterContext(patch.object(storage, "_mounts", return_value={"/": "ext4"}))
+        self.enterContext(patch("lib.managed_storage.filesystem", return_value={"mount": "/", "free_bytes": 0}))
+        self.live_scan = storage._live
+        self.live = self.enterContext(patch.object(storage, "_live", return_value=False))
+        self.lock = self.enterContext(patch.object(storage, "resource_lock", side_effect=lambda *args: nullcontext()))
+
+    def clean(self, apply=True):
+        return {Path(row["path"]).name: row for row in self.storage.clean_service_versions(
+            apply=apply, requirements={"/": {"required_bytes": 1, "required_inodes": 0}})}
+
+    def test_four_versions_and_partial_retry(self):
+        preview = self.clean(False)
+        self.assertEqual([row["status"] for row in preview.values()], ["preview"] * 2 + ["protected"] * 2)
+        self.assertGreater(preview[self.old.name]["allocated_bytes"], 0)
+        self.lock.assert_called_with("service-node", str(self.root))
+
+        def interrupt(name, *, dir_fd):
+            (self.root / name / "bin/node").unlink()
+            raise OSError("interrupted")
+
+        with patch.object(self.storage.shutil, "rmtree", side_effect=interrupt):
+            self.assertEqual(self.clean()[self.old.name]["status"], "failed")
+        self.assertFalse(self.old.exists())
+        self.assertEqual([row["status"] for row in self.clean().values()], ["cleaned"] * 2 + ["protected"] * 2)
+        self.assertEqual(len(self.clean()), 2)
+
+    def test_pins_processes_and_unknown_visibility(self):
+        unit = self.units / "example.service"
+        unit.write_text(f"ExecStart={self.old}/bin/node")
+        self.live.side_effect = lambda paths: self.other in paths
+        rows = self.clean()
+        self.assertIn("Pinned", rows[self.old.name]["reason"])
+        self.assertIn("Live", rows[self.other.name]["reason"])
+        unit.unlink()
+        self.live.side_effect = PermissionError()
+        self.assertEqual(self.clean()[self.old.name]["status"], "deferred")
+        self.assertTrue(self.other.exists())
+
+    def test_incomplete_selection_pending_mount_and_lock(self):
+        stage = self.root / ".node-stage-example"
+        stage.mkdir()
+        self.assertIn("Pending", self.clean()[self.old.name]["reason"])
+        stage.rmdir()
+        with patch.object(self.storage, "_mounts", return_value={"/": "ext4", str(self.old / "bin"): "ext4"}):
+            self.assertEqual(self.clean()[self.old.name]["status"], "deferred")
+        self.record.unlink()
+        self.assertIn("rollback", self.clean()[self.old.name]["reason"])
+        self.lock.side_effect = RuntimeError()
+        self.assertEqual(self.clean()[self.root.name]["status"], "deferred")
+        self.assertTrue(self.old.exists())
+
+    def test_process_view_must_be_complete(self):
+        proc = self.root / "proc"
+        process = proc / "1"
+        process.mkdir(parents=True)
+        (proc / "self").symlink_to(str(os.getpid()))
+        (proc / str(os.getpid())).mkdir(exist_ok=True)
+        (proc / "self/mountinfo").write_text("proc /proc hidepid=2")
+        with self.assertRaises(ValueError):
+            self.live_scan((self.old,), proc)
+        (proc / "self/mountinfo").write_text("proc /proc rw")
+        for entry in (process, proc / str(os.getpid())):
+            (entry / "stat").write_text("1 (example) R 0 0 0 0 0 0")
+        with self.assertRaises(ValueError):
+            self.live_scan((self.old,), proc)
+        for entry in (process, proc / str(os.getpid())):
+            (entry / "exe").symlink_to(self.old / "bin/node")
+        self.assertTrue(self.live_scan((self.old,), proc))
