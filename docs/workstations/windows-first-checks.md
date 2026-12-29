@@ -186,7 +186,7 @@ stale request rejection and dispatch failures. No live reboot was performed.
 The desktop warning is compiled, while countdown decisions are mocked; offline
 tests do not qualify live dialog interaction, locking or display scaling.
 Sunshine tests mock package and service operations; they do not install it.
-The [manual Windows workflow](../../.github/workflows/windows-manual.yml) runs
+The [Windows workflow](../../.github/workflows/windows.yml) runs
 them with every other native suite. A real plan on an existing Windows 11 machine verifies discovery, not
 installation on a fresh PC.
 Fresh WinGet repair, UAC, package downloads, reboot recovery, provider login,

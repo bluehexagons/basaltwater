@@ -1,6 +1,15 @@
-name: Windows qualification (manual)
+name: Windows tests
 
 on:
+  push:
+    branches: [main, master]
+    # Files that native setup installs or that only the native suites exercise.
+    paths:
+      - install.ps1
+      - windows/**
+      - common/agent_skills/**
+      - scripts/inspect_media_windows.py
+      - .github/workflows/windows.yml
   workflow_dispatch:
     inputs:
       suite:
@@ -19,9 +28,11 @@ on:
 permissions:
   contents: read
 
+# A newer push replaces obsolete checks. Manual runs of one suite queue, because
+# the WSL runner has a single distribution.
 concurrency:
-  group: windows-qualification-${{ inputs.suite }}
-  cancel-in-progress: false
+  group: windows-tests-${{ inputs.suite || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 
 jobs:
   native:
@@ -39,6 +50,7 @@ jobs:
 
   wsl:
     name: Ubuntu WSL (self-hosted Windows 11)
+    # Only a maintainer dispatch may use the self-hosted machine.
     if: ${{ inputs.suite == 'wsl' }}
     needs: native
     runs-on: [self-hosted, Windows, X64, basaltwater-wsl]

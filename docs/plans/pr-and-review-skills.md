@@ -30,7 +30,7 @@ base branch and recommended retiring the stale PR while preserving a shared
 issue. It left unrelated files and an unverified process alone. This tests
 one scenario, not selection reliability across providers.
 
-- Run the [native Windows suite](../workstations/windows-wsl.md#run-manual-windows-ci)
+- Run the [native Windows suite](../workstations/windows-wsl.md#run-windows-ci)
   for actual file locking and provider delivery. Verify signed-in selection
   across providers using the [behavior trials](../agents/agent-skill-maintenance.md#compare-skill-behavior).
 - On an authorized disposable GitHub PR, compare the observer with the forge

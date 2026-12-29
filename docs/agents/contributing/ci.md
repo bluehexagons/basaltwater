@@ -133,7 +133,9 @@ nightly at 05:23 UTC. Scheduled triggers activate after the workflow reaches the
 default branch. GitHub's Actions policy restricts execution to maintainer and
 administrator roles and the repository's allowed events. For pre-merge checks,
 review the proposed changes and dispatch Tests from a trusted repository branch.
-CI replaces obsolete runs for the same branch and event. The Tests workflow
+CI replaces obsolete runs for the same branch and event. The
+[Windows workflow](checks.md#check-windows-changes) runs on pushes that change
+Windows setup or the shared skills. The Tests workflow
 summary reports results and elapsed time. Per-job JSON timing artifacts last 14 days.
 The coverage run reports the ten slowest modules and tests; module totals reveal
 accumulated fixture cost that individual timings can hide. Use

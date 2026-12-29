@@ -107,7 +107,7 @@ deny forks, public repositories, bots, reruns and unsupported events.
 
 ## Verify
 
-Run the [manual Windows tests](../../.github/workflows/windows-manual.yml).
+Run the [Windows tests](../../.github/workflows/windows.yml).
 Before production use, qualify on Windows 11: two private repository registrations,
 Windows/WSL smoke and a real build, denied-job canaries including `if: always()`,
 overlapping jobs, cancellation, logout/login, reboot and fresh-token retry.

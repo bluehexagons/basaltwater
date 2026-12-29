@@ -60,12 +60,14 @@ process, so it still catches state that leaks from one module to the next.
 
 ### Check Windows changes
 
-Branch CI does not run the Windows tests. After you change `install.ps1`,
-`windows/` or Python code that the native suite runs, push and start the
-[manual workflow](../../workstations/windows-wsl.md#run-manual-windows-ci):
+The Tests workflow does not run the Windows suites. The separate
+[Windows workflow](../../workstations/windows-wsl.md#run-windows-ci) runs them
+when a push to `main` changes `install.ps1`, `windows/`, the shared skills or the
+Windows media helper. Start it yourself for another branch, or after you change
+other Python code that the native suite runs:
 
 ```bash
-gh workflow run windows-manual.yml --ref main -f suite=native
+gh workflow run windows.yml --ref main -f suite=native
 ```
 
 - On Windows 11, run the same suites before you push. The default runs up to six

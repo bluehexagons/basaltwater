@@ -278,17 +278,17 @@ agent updater after installation and skill setup. Tools freshly installed in
 that run skip the redundant update; executables owned by an external package
 manager remain under that manager's control.
 
-## Run manual Windows CI
+## Run Windows CI
 
-The [Windows qualification workflow](../../.github/workflows/windows-manual.yml)
-has only a manual `workflow_dispatch` trigger. From GitHub Actions, choose
-**Windows qualification (manual)**, select the branch to test, then choose
-`native` or `wsl`. The same choices are available from a checkout after the
-workflow is present on the repository's default branch:
+The [Windows workflow](../../.github/workflows/windows.yml) runs the `native`
+suite on pushes to `main` that change Windows setup or the shared skills. Start
+the `wsl` suite yourself, because it uses a self-hosted Windows 11 machine. From
+GitHub Actions, choose **Windows tests**, select the branch to test, then choose
+`native` or `wsl`. The same choices are available from a checkout:
 
 ```bash
-gh workflow run windows-manual.yml --ref main -f suite=native
-gh workflow run windows-manual.yml --ref main -f suite=wsl
+gh workflow run windows.yml --ref main -f suite=native
+gh workflow run windows.yml --ref main -f suite=wsl
 ```
 
 `native` uses a GitHub-hosted x64 Windows Server runner to parse the PowerShell
