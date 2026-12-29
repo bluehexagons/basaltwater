@@ -777,7 +777,7 @@ class TestCloudInitBootstrap(unittest.TestCase):
     def setUp(self):
         public_key_dir = self.enterContext(tempfile.TemporaryDirectory())
         public_key = Path(public_key_dir) / "id.pub"
-        public_key.write_text("ssh-ed25519 AAAA test\n", encoding="utf-8")
+        public_key.write_text("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA test\n", encoding="utf-8")
         defaults = {
             "_resolve_public_key_path": str(public_key),
             "_resolve_image": (_ResolvedImage(None, None, None, "local:import/test.img"), None),

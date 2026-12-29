@@ -66,6 +66,7 @@ from lib.proxmox.guest import (
     enroll_provisioned_guest_host_keys,
     find_guests_mentioning,
     guest_provisioning_locks,
+    read_guest_public_key,
     remote_proxmox_locks,
     require_amd64_guest_host,
     require_unused_guest_address,
@@ -2413,12 +2414,9 @@ def _provision_vm_locked(
             raise ProvisionError(
                 "VM provisioning requires a readable SSH private key with a matching .pub file"
             )
-        try:
-            with open(pub_path, "r", encoding="utf-8") as fh:
-                pubkey_contents = fh.read().strip()
-        except OSError as exc:
-            raise ProvisionError(f"Failed to read public key {pub_path}: {exc}")
-        print(f"  Using public key for VM access: {pub_path}")
+        pubkey_contents = read_guest_public_key(
+            pub_path, setup_user=None if has_home_mount(config) else config.username,
+        )
 
     if dry_run:
         print("[DRY RUN] Would provision Proxmox VM:")

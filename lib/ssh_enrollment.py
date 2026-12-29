@@ -41,6 +41,17 @@ def _fingerprint(scan: str) -> str:
     return result.stdout.strip()
 
 
+def public_key_fingerprint(key: str) -> str:
+    """Return just the fingerprint of one OpenSSH public identity, without its comment."""
+    if (not key.startswith(("ssh-", "ecdsa-", "sk-"))
+            or any(ord(char) < 32 or ord(char) == 127 for char in key)):
+        raise ValueError("Expected one OpenSSH public key")
+    fields = _fingerprint(key + "\n").split()
+    if len(fields) < 2 or not _SHA256_FINGERPRINT_PATTERN.fullmatch(fields[1]):
+        raise ValueError("Expected a SHA-256 fingerprint for the public key")
+    return fields[1]
+
+
 def _known_hosts_name(host: str, port: int) -> str:
     return host if port == 22 else f"[{host}]:{port}"
 

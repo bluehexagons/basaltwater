@@ -545,7 +545,7 @@ class TestPublicKeyUpload(unittest.TestCase):
             returncode=0, stdout="/var/tmp/basaltwater_pubkey.a1b2c3\n", stderr="",
         )
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8") as key_file:
-            key_file.write("ssh-ed25519 AAAA test\n")
+            key_file.write("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA test\n")
             key_file.flush()
 
             path = _upload_pubkey_to_host(
@@ -561,7 +561,7 @@ class TestPublicKeyUpload(unittest.TestCase):
         self.assertIn("mktemp", mock_run.call_args.args[3])
         self.assertEqual(
             mock_run.call_args.kwargs["input_data"],
-            "ssh-ed25519 AAAA test\n",
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA test\n",
         )
 
 

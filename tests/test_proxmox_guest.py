@@ -32,6 +32,7 @@ from lib.proxmox.guest import (
     _wait_for_guest_ssh,
     probe_proxmox_cluster,
     probe_proxmox_host,
+    read_guest_public_key,
     refresh_managed_guest_host_keys,
     remote_proxmox_locks,
     require_unused_guest_address,
@@ -200,6 +201,24 @@ class TestGuestSshKeyResolution(unittest.TestCase):
             file_obj.write("ssh-ed25519 AAAA...\n")
         return private_key
 
+    def test_guest_key_reports_accounts_and_fingerprint_without_the_comment(self) -> None:
+        with tempfile.TemporaryDirectory() as home:
+            path = self._write_identity(home, "guest") + ".pub"
+            key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA test-comment"
+            with open(path, "w", encoding="utf-8") as target:
+                target.write(key + "\n")
+            for user, accounts in ((None, "root"), ("agent", "root and agent")):
+                with redirect_stdout(io.StringIO()) as output:
+                    self.assertEqual(read_guest_public_key(path, setup_user=user), key)
+                self.assertIn(f"for {accounts}: SHA256:", output.getvalue())
+                self.assertNotIn("test-comment", output.getvalue())
+                self.assertNotIn("AAAAC3", output.getvalue())
+            for invalid in ("private", key + "\n" + key, key + "x" * 16384):
+                with open(path, "w", encoding="utf-8") as target:
+                    target.write(invalid)
+                with self.assertRaises(ProvisionError):
+                    read_guest_public_key(path)
+
     def test_implicit_identity_skips_node_key_and_aliases(self) -> None:
         with tempfile.TemporaryDirectory() as home:
             directory = os.path.join(home, ".ssh")
@@ -211,6 +230,9 @@ class TestGuestSshKeyResolution(unittest.TestCase):
                 self.assertIsNone(resolve_guest_ssh_key(home=home, node_key=path))
             guest = self._write_identity(directory, "id_ecdsa")
             self.assertEqual(resolve_guest_ssh_key(home=home, node_key=alias), guest)
+            with open(guest + ".pub", "w", encoding="utf-8") as public:
+                public.write("ssh-ed25519 AAAA... different-comment\n")
+            self.assertIsNone(resolve_guest_ssh_key(home=home, node_key=node))
 
     def test_falls_back_to_default_identity(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -20,7 +20,7 @@ from lib.atomic_io import parse_json
 from lib.command_results import command_error
 from lib.concurrency import ResourceBusyError, resource_lock
 from lib.proxmox.hosts import ProxmoxHost, ProxmoxHostFacts, ProxmoxStoragePool
-from lib.ssh_enrollment import pin_verified_ed25519_key, require_replaceable_pins
+from lib.ssh_enrollment import pin_verified_ed25519_key, public_key_fingerprint, require_replaceable_pins
 from lib.ssh_utils import (
     build_ssh_command,
     ensure_remote_sudo,
@@ -30,7 +30,7 @@ from lib.ssh_utils import (
     ssh_process_timeout,
 )
 from lib.types import StrList
-from lib.validation import validate_network_interface_name
+from lib.validation import validate_filesystem_path, validate_network_interface_name
 from lib.validators import validate_host, validate_ip_address, validate_username
 from lib.vm_storage import storage_disk_serials
 
@@ -965,6 +965,25 @@ def _build_guest_hostname(
     return (f"{default_prefix}-{target_ip.replace('.', '-')}")[:63]
 
 
+def read_guest_public_key(path: str, *, setup_user: str | None = None) -> str:
+    """Report and stage the same bounded public identity for initial guest logins."""
+    if setup_user and not validate_username(setup_user):
+        raise ProvisionError("Invalid guest login username")
+    try:
+        validate_filesystem_path(path, must_exist=True)
+        with open(path, encoding="utf-8") as source:
+            key = source.read(16385)
+        if len(key) > 16384:
+            raise ValueError("SSH public key exceeds 16 KiB")
+        key = key.strip()
+        fingerprint = public_key_fingerprint(key)
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise ProvisionError("Guest provisioning requires one valid OpenSSH public key in the .pub file") from exc
+    accounts = "root" if not setup_user or setup_user == "root" else f"root and {setup_user}"
+    print(f"  Guest SSH access for {accounts}: {fingerprint}")
+    return key
+
+
 def _resolve_public_key_path(ssh_key: Optional[str]) -> Optional[str]:
     """Return a readable public key matching a readable private key, if any."""
     if not ssh_key:
@@ -986,6 +1005,15 @@ def _resolve_public_key_path(ssh_key: Optional[str]) -> Optional[str]:
     return None
 
 
+def _public_identity(private_path: str) -> list[bytes]:
+    """Compare key type and blob only, so a copied comment cannot mask reuse."""
+    public_path = private_path + ".pub"
+    if not os.path.isfile(public_path):
+        return []
+    with open(public_path, "rb") as source:
+        return source.read(16385).split(maxsplit=2)[:2]
+
+
 def resolve_guest_ssh_key(
     *, home: Optional[str] = None, node_key: Optional[str] = None,
 ) -> Optional[str]:
@@ -998,7 +1026,8 @@ def resolve_guest_ssh_key(
             if not os.path.isfile(candidate) or not os.access(candidate, os.R_OK):
                 continue
             if node and (os.path.realpath(candidate) == os.path.realpath(node)
-                         or os.path.exists(node) and os.path.samefile(candidate, node)):
+                         or os.path.exists(node) and os.path.samefile(candidate, node)
+                         or _public_identity(node) == _public_identity(candidate)):
                 continue
         except OSError:
             continue
@@ -1457,6 +1486,7 @@ __all__ = [
     "_list_storage_names_for_content",
     "_list_storage_pools",
     "_resolve_public_key_path",
+    "read_guest_public_key",
     "resolve_guest_ssh_key",
     "_resolve_storage_pool",
     "_ssh_opts",

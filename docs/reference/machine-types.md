@@ -139,9 +139,11 @@ Use `--machine unprivileged` to stay on the LXC path.
 
 Use `--key PATH` for the guest. Without it, setup tries the local
 `~/.ssh/id_ed25519`, `id_ecdsa`, and `id_rsa` identities, skipping the configured
-node key. The matching
-public key is installed by cloud-init; `--provision-key` controls only SSH
-access to the Proxmox node. The target is the guest IPv4 address: bare IPv4
+node key. Supply a single OpenSSH public key in the matching `.pub` file.
+Provisioning prints its fingerprint and guest accounts before staging it.
+Compare with `ssh-keygen -lf PATH.pub`. Cloud-init grants root and the setup
+user when it creates that user. LXC bootstraps root. Enroll any later
+accounts separately. `--provision-key` controls access to the Proxmox node. The target is the guest IPv4 address: bare IPv4
 uses `/24`, while `IPv4/PREFIX` selects another prefix.
 
 Choose a setup username that can have its own private group in the cloud image.

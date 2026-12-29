@@ -36,6 +36,7 @@ from lib.proxmox.guest import (
     enroll_provisioned_guest_host_keys,
     find_guests_mentioning,
     guest_provisioning_locks,
+    read_guest_public_key,
     remote_proxmox_locks,
     require_amd64_guest_host,
     require_unused_guest_address,
@@ -420,11 +421,7 @@ def _upload_pubkey_to_host(
     if dry_run:
         return prefix + "dryrun"
 
-    try:
-        with open(pub_path, "r", encoding="utf-8") as fh:
-            pub_contents = fh.read()
-    except OSError as exc:
-        raise ProvisionError(f"Failed to read public key {pub_path}: {exc}")
+    pub_contents = read_guest_public_key(pub_path) + "\n"
 
     # Keep allocation and transfer in one remote process so failed writes
     # can remove the partial file before passing ownership to the caller.
@@ -726,7 +723,6 @@ def _provision_container_locked(config: SetupConfig) -> None:
     pub_path = _resolve_public_key_path(config.ssh_key)
     remote_pubkey_path: Optional[str] = None
     if pub_path:
-        print(f"  Uploading public key for container access: {pub_path}")
         remote_pubkey_path = _upload_pubkey_to_host(
             pub_path, node_ip, user, ssh_opts, dry_run=dry_run
         )
