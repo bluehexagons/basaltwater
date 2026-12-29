@@ -1451,7 +1451,7 @@ _KEPT_WHEN_OMITTED = (
     "machine_type", "nopasswd", "proxmox_balloon_target",
     "rdp_audio", "rdp_bind_address", "rdp_clipboard",
     "rdp_drive_redirection", "rdp_idle_timeout",
-    "timezone", "web_interface_port",
+    "timezone", "web_interface_host", "web_interface_port",
 )
 
 

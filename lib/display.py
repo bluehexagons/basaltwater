@@ -393,6 +393,27 @@ def print_setup_summary(config: SetupConfig, description: Optional[str] = None) 
     access_sources = config.effective_access_sources()
     if access_sources:
         print(f"General access sources: {', '.join(access_sources)}")
+        if any((config.ssh_access_sources, config.rdp_allowed_sources, config.web_interface_sources,
+                config.gogs_sources, config.samba_sources)):
+            print("Service-specific sources add to these networks. They cannot narrow general access.")
+    if config.tailscale:
+        print("Tailnet access follows the Headscale policy, including on hosts with source limits.")
+    if config.headscale and not config.headscale_access:
+        print("New Headscale networks allow all peers to connect by default. Review shared access before enrollment.")
+    ports = config.effective_web_ports()
+    if ports:
+        print("Requested web TCP ports: " + ", ".join(map(str, ports)))
+    if config.web_panel_port is not None and not config.disable_web_panel and not access_sources:
+        print("Warning: No general source limit selected for the panel. Check upstream access or use --access-source.")
+    if config.system_type == "server_github_runner":
+        print("Runner host security includes UFW, SSH hardening, monitoring and updates. Verify SSH recovery access.")
+    if config.ci_organization or len(config.ci_repositories or []) > 1:
+        print("Warning: Runner jobs share a persistent account. Only admit mutually trusted repositories.")
+    if config.is_build_server:
+        enrollment = config.build_host_enrollment or {}
+        principals = enrollment.get("policy", {}).get("principals", {})
+        if not enrollment or any("*" in entry.get("projects", {}) for entry in principals.values()):
+            print("Review builder enrollment. A general builder permits all projects for its controller.")
 
     if config.system_hostname:
         print(f"System hostname: {config.system_hostname}")
@@ -533,7 +554,9 @@ def print_setup_summary(config: SetupConfig, description: Optional[str] = None) 
             )
         else:
             print("Web interface sources: loopback only")
-        if "t3code" in config.web_interfaces:
+        if "t3code" in config.web_interfaces and config.publish_t3_https:
+            print("T3 HTTPS gateway: " + (", ".join(web_sources) or "loopback only"))
+        if "t3code" in config.web_interfaces and bind in {"0.0.0.0", "::"}:
             print("Warning: Direct T3 Code and device pairing HTTP can send credentials without encryption.")
             print("  Use direct HTTP only over localhost or in a controlled test environment. Prefer the HTTPS gateway.")
     if config.device_pairing_providers:
@@ -586,6 +609,8 @@ def print_setup_summary(config: SetupConfig, description: Optional[str] = None) 
     
     if config.enable_samba:
         print("Samba: Yes")
+        smb_sources = config.effective_samba_sources()
+        print("SMB TCP 445 sources: " + (", ".join(smb_sources) or "global (restrict with --samba-source)"))
         if config.samba_shares:
             print(f"Samba Shares: {len(config.samba_shares)} share(s)")
             for share in config.samba_shares:

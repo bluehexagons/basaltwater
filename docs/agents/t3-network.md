@@ -16,9 +16,11 @@ On the [`agent_vm_lite` profile](agentic-vms.md#a-low-memory-coding-vm), setup
 publishes the managed T3 HTTPS route when you enable the HTTPS web panel or
 explicitly select `--device-pairing t3code`. A lite setup with neither option
 can use SSH, T3 Connect, or an existing external HTTPS endpoint.
-On this profile, `--web-interface-source` restricts access to HTTPS while
-the T3 and pairing HTTP listeners stay on loopback. To close direct HTTP on
-an existing lite VM, rerun setup with `--web-interface-host 127.0.0.1`
+
+On all managed Debian profiles, `--web-interface-source` adds HTTPS clients
+while new T3 and pairing HTTP listeners stay on loopback. Saved bindings,
+including older wildcard choices, survive a refresh. To close direct HTTP on
+an existing VM, rerun setup with `--web-interface-host 127.0.0.1`
 and keep the trusted source selection for HTTPS.
 
 Other managed T3 setups publish an HTTPS endpoint through the shared gateway. Use

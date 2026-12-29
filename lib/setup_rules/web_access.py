@@ -38,7 +38,7 @@ def validate_web_port_settings(config: Any) -> None:
     """Validate managed TCP web ports and their default policy."""
 
     ports = getattr(config, "web_ports", None)
-    default_ports = getattr(config, "default_web_ports", True)
+    default_ports = getattr(config, "default_web_ports", False)
     if not isinstance(default_ports, bool):
         raise ValueError("default_web_ports must be a boolean")
     if ports is None:
@@ -157,12 +157,7 @@ def validate_web_interface_settings(config: Any) -> None:
     loopback = normalized_host in {"127.0.0.1", "::1", "localhost"}
     if "t3code" in interfaces and normalized_host != "localhost":
         loopback = ipaddress.ip_address(normalized_host).is_loopback
-    # Lite uses a service-specific allowlist for the managed HTTPS proxy even
-    # when both of its HTTP upstreams listen only on loopback.
-    if loopback and service_sources and getattr(config, "system_type", None) != "agent_vm_lite":
-        raise ValueError(
-            "--web-interface-source requires a non-loopback web interface bind"
-        )
+    # The HTTPS gateway enforces service sources even with loopback HTTP.
     if not loopback and not effective_sources:
         raise ValueError(
             "A non-loopback web interface bind requires --access-source or "

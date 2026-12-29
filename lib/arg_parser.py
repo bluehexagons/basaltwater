@@ -1052,8 +1052,8 @@ def _add_web_interface_arguments(parser: argparse.ArgumentParser, *, for_remote:
         action="append",
         metavar="IP_OR_CIDR",
         help=(
-            "Allow direct web-interface access only from this private/non-global source; repeat as "
-            "needed. Required when binding outside loopback."
+            "Add a private source for the HTTPS gateway and any explicitly selected "
+            "direct web listener. Repeat as needed."
         ),
     )
     web_source_group.add_argument(
@@ -1074,14 +1074,10 @@ def _add_web_interface_arguments(parser: argparse.ArgumentParser, *, for_remote:
         ),
     )
     parser.add_argument(
-        "--no-default-web-ports",
-        dest="default_web_ports",
-        action="store_false",
-        default=True if for_remote else None,
-        help=(
-            "Do not automatically allow TCP ports 80, 443, 8080, and 8081 on "
-            "agent VMs"
-        ),
+        "--default-web-ports",
+        action=argparse.BooleanOptionalAction,
+        default=False if for_remote else None,
+        help="Allow TCP 80, 443, 8080 and 8081 on full agent VMs (opt-in)",
     )
     device_pairing_group = parser.add_mutually_exclusive_group()
     device_pairing_group.add_argument(

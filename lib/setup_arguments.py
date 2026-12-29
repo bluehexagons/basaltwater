@@ -205,7 +205,7 @@ def _agent_features(args: OptionList, config: SetupConfig) -> None:
 
 def _web_ports(args: OptionList, config: SetupConfig) -> None:
     args.each("--web-port", config.web_ports)
-    args.switch("--no-default-web-ports", not config.default_web_ports)
+    args.switch("--default-web-ports", config.default_web_ports)
 
 
 def _git_identity(args: OptionList, config: SetupConfig) -> None:

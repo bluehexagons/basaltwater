@@ -537,11 +537,16 @@ class ConfigurationTests(unittest.TestCase):
                 config(**fields)
 
     def test_profile_avoids_docker_and_unrelated_services_and_can_include_panel(self) -> None:
-        runner = config(web_panel_port=8080, enable_ssl=True, ssl_email="operator@example.test")
+        runner = config(web_panel_port=8080, enable_ssl=True, ssl_email="operator@example.test",
+                        access_sources=["192.0.2.0/24"])
         functions = [function.__name__ for _, function in
                      get_steps_for_system_type(runner) + build_post_setup_steps(runner, lambda *_: ("", ""))]
-        self.assertEqual(functions, ["check_runner_platform", "setup_user", "setup_github_runner",
-                                     "configure_privilege_broker", "configure_web_panel"])
+        self.assertEqual(functions[:3], ["check_runner_platform", "create_remoteusers_group", "setup_user"])
+        self.assertEqual(functions[-3:], ["setup_github_runner", "configure_privilege_broker", "configure_web_panel"])
+        for step in ("configure_firewall", "harden_ssh", "configure_security_monitor",
+                     "configure_auto_updates", "configure_fail2ban"):
+            self.assertLess(functions.index(step), functions.index("setup_github_runner"))
+        self.assertNotIn("configure_maintenance_agent", functions)
         other = SetupConfig(host="localhost", username="operator", system_type="server_lite", web_panel_port=8080)
         self.assertIn("configure_maintenance_agent", [function.__name__ for _, function in
                       build_post_setup_steps(other, lambda *_: ("", ""))])

@@ -542,7 +542,7 @@ class SetupConfig:
     web_interface_sources: Optional[StrList] = None
     clear_web_interface_sources: bool = False
     web_ports: Optional[list[int]] = None
-    default_web_ports: bool = True
+    default_web_ports: bool = False
     device_pairing_providers: Optional[StrList] = None
     device_pairing_port: int = 3774
     device_pairing_auth_file: MaybeStr = None
@@ -1243,10 +1243,8 @@ class SetupConfig:
         return self.system_type != "agent_vm_lite" or bool(self.device_pairing_providers) or self.t3_panel_pairing
 
     def default_web_interface_host(self) -> str:
-        """Keep lite upstreams on loopback unless a bind was explicitly supplied."""
-        if self.system_type == "agent_vm_lite" or not self.effective_web_interface_sources():
-            return "127.0.0.1"
-        return "0.0.0.0"
+        """Trusted sources select HTTPS clients. Direct HTTP needs an explicit bind."""
+        return "127.0.0.1"
 
     def effective_web_ports(self) -> list[int]:
         """Return managed TCP web ports for this resolved target."""
@@ -1804,7 +1802,7 @@ class SetupConfig:
             web_panel_port = 443 if enable_ssl is True else 80
         default_web_ports = _optional_bool_arg(args, 'default_web_ports')
         if default_web_ports is None:
-            default_web_ports = True
+            default_web_ports = False
 
         clear_access_sources = bool(getattr(args, 'clear_access_sources', False))
         raw_access_sources = getattr(args, 'access_sources', None)

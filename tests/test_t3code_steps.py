@@ -304,9 +304,9 @@ class T3CodeWebTest(unittest.TestCase):
         ))
         return paths
 
-    def test_source_promotes_default_bind_to_all_interfaces(self) -> None:
+    def test_trusted_source_keeps_http_on_loopback(self) -> None:
         config = self._config()
-        self.assertEqual(config.web_interface_host, "0.0.0.0")
+        self.assertEqual(config.web_interface_host, "127.0.0.1")
         validate_web_interface_settings(config)
 
     def test_disable_lite_t3_closes_ingress_and_stops_only_a_managed_service(self) -> None:
@@ -848,10 +848,10 @@ class T3CodeWebTest(unittest.TestCase):
                     validate_web_interface_settings(config)
                 validate_web_interface_settings(self._config(web_interface_host=host))
 
-    def test_loopback_bind_rejects_redundant_source_allowlist(self) -> None:
+    def test_loopback_bind_accepts_gateway_source_allowlist(self) -> None:
         config = self._config(web_interface_host="127.0.0.1")
-        with self.assertRaisesRegex(ValueError, "requires a non-loopback"):
-            validate_web_interface_settings(config)
+        validate_web_interface_settings(config)
+        self.assertEqual(config.effective_web_interface_sources(), ["192.168.0.0/24"])
 
     def test_global_source_is_rejected(self) -> None:
         config = self._config(web_interface_sources=["8.8.8.0/24"])

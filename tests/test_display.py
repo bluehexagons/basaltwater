@@ -192,6 +192,19 @@ class TestRdpDisplay(unittest.TestCase):
         )
         self.assertNotIn(token, rendered)
 
+    def test_summary_identifies_trust_boundaries(self) -> None:
+        config = SetupConfig(host="vm.example", username="agent", system_type="server_lite",
+                             is_build_server=True, enable_samba=True, access_sources=["192.0.2.0/24"],
+                             samba_sources=["198.51.100.8"], enable_github_runner=True,
+                             ci_repositories=["example/a", "example/b"], ci_allowed_users=["alice"])
+        with redirect_stdout(io.StringIO()) as output:
+            print_setup_summary(config)
+        rendered = output.getvalue()
+        self.assertIn("SMB TCP 445 sources: 192.0.2.0/24, 198.51.100.8", rendered)
+        self.assertIn("cannot narrow", rendered)
+        self.assertIn("persistent account", rendered)
+        self.assertIn("general builder", rendered)
+
     def test_setup_summary_warns_only_for_an_enabled_http_panel(self) -> None:
         for port, tls, remove, warns in (
             (80, False, False, True),
@@ -277,6 +290,8 @@ class TestRdpDisplay(unittest.TestCase):
 
         rendered = output.getvalue()
         self.assertIn("Web interface sources: 192.168.0.0/24", rendered)
+        self.assertIn("T3 HTTPS gateway: 192.168.0.0/24", rendered)
+        self.assertNotIn("Warning: Direct T3", rendered)
         self.assertIn("Backup Jobs: 1 job(s)", rendered)
         self.assertIn("/srv/workspace → /srv/backups/workspace (daily)", rendered)
 

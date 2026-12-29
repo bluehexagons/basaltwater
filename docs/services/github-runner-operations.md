@@ -31,6 +31,13 @@ Add `--dry-run` to inspect the controller plan without a token or target
 mutation. A target-side dry run also verifies the Debian release and architecture.
 Optional `--web-panel PORT` uses the existing authenticated panel installation
 and TLS settings; see [web panel setup](web-panel.md).
+The dedicated profile applies the Debian firewall, SSH hardening, Fail2ban,
+security monitor and update policy before starting the runner or panel.
+As on earlier dedicated runners, auditd stays outside this profile. Before
+refreshing an older runner, verify key-based SSH and console recovery, allow
+the controller with `--ssh-access-source` where needed and restrict management
+listeners with `--access-source`. Review the restart policy for long jobs.
+
 The runner profile rejects other workloads, deployments, tunnels, file sharing,
 storage jobs and maintenance agents. Enabling its panel does not install
 maintenance-agent services. Optional privilege approvals belong to the separate

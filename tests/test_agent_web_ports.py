@@ -14,7 +14,7 @@ from security.security_steps import configure_firewall
 
 
 class TestAgentWebPortConfig(unittest.TestCase):
-    def test_agent_vm_receives_common_web_ports(self) -> None:
+    def test_agent_vm_requires_opt_in_for_common_web_ports(self) -> None:
         config = SetupConfig(
             host="agent-vm",
             username="agent",
@@ -23,7 +23,16 @@ class TestAgentWebPortConfig(unittest.TestCase):
             agent_tools=["codex"],
         )
 
-        self.assertEqual(config.effective_web_ports(), [80, 443, 8080, 8081])
+        self.assertEqual(config.effective_web_ports(), [])
+        parser = create_setup_argument_parser("Test")
+        selected = SetupConfig.from_args(parser.parse_args(
+            ["agent-vm", "agent", "--machine", "vm", "--codex", "--default-web-ports"]
+        ), "agent_vm")
+        self.assertEqual(selected.effective_web_ports(), [80, 443, 8080, 8081])
+        self.assertIn("--default-web-ports", selected.to_remote_args())
+        self.assertIn("--default-web-ports", selected.to_setup_command())
+        saved = SetupConfig.from_dict(selected.host, selected.system_type, selected.to_dict())
+        self.assertEqual(saved.effective_web_ports(), selected.effective_web_ports())
 
     def test_additional_ports_are_deduplicated_and_saved(self) -> None:
         config = SetupConfig(
@@ -38,7 +47,7 @@ class TestAgentWebPortConfig(unittest.TestCase):
         self.assertEqual(config.web_ports, [3000, 5173])
         self.assertEqual(
             config.effective_web_ports(),
-            [80, 443, 3000, 5173, 8080, 8081],
+            [3000, 5173],
         )
         self.assertIn("--web-port 3000", config.to_remote_args())
         self.assertIn("--web-port 5173", config.to_setup_command())
@@ -55,8 +64,8 @@ class TestAgentWebPortConfig(unittest.TestCase):
         )
 
         self.assertEqual(config.effective_web_ports(), [3000])
-        self.assertIn("--no-default-web-ports", config.to_remote_args())
-        self.assertIn("--no-default-web-ports", config.to_setup_command())
+        self.assertNotIn("--default-web-ports", config.to_remote_args())
+        self.assertNotIn("--default-web-ports", config.to_setup_command())
 
     def test_godot_web_bundle_always_opens_its_https_origin(self) -> None:
         config = SetupConfig(
@@ -190,6 +199,7 @@ class TestAgentWebPortFirewall(unittest.TestCase):
             machine_type="vm",
             agent_tools=["codex"],
             web_ports=[3000],
+            default_web_ports=True,
         )
 
         configure_firewall(config)

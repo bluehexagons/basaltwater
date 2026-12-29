@@ -375,7 +375,7 @@ class TestAccessSourceConfig(unittest.TestCase):
                 )
             )
 
-    def test_generic_source_allows_non_loopback_web_bind(self) -> None:
+    def test_generic_source_keeps_loopback_web_bind(self) -> None:
         config = SetupConfig(
             host="host.example.test",
             username="admin",
@@ -387,7 +387,7 @@ class TestAccessSourceConfig(unittest.TestCase):
 
         validate_web_interface_settings(config)
 
-        self.assertEqual(config.web_interface_host, "0.0.0.0")
+        self.assertEqual(config.web_interface_host, "127.0.0.1")
 
     def test_generic_sources_use_network_value_validation(self) -> None:
         config = SetupConfig(

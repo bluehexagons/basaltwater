@@ -78,16 +78,22 @@ def build_github_runner_steps(config: SetupConfig) -> list[tuple[str, StepFunc]]
     """Keep the build account separate from operator panel and approval access."""
     from web.github_runner_steps import check_runner_platform, setup_github_runner
     from common.steps import setup_user
+    from plugins.security import get_fail2ban_steps, get_security_steps
+    from security.steps import create_remoteusers_group
     from plugins.common import extend_web_panel_steps
 
     steps: list[tuple[str, StepFunc]] = [
         ("Checking Debian GitHub runner prerequisites", check_runner_platform),
+        ("Creating remoteusers group", create_remoteusers_group),
         ("Setting up operator account", setup_user),
     ]
     if config.privilege_broker_port is not None or config.disable_privilege_broker or config.disable_approval_panel:
         from common.agent_security_steps import configure_agent_user_security
 
         steps.append(("Configuring operator account security", configure_agent_user_security))
+    # Reconcile SSH and listener restrictions before any runner or panel activation.
+    steps.extend(get_security_steps(lite=False))
+    steps.extend(get_fail2ban_steps())
     steps.append(("Installing GitHub runner and author gate", setup_github_runner))
     extend_web_panel_steps(config, steps)
     return steps
