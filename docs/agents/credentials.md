@@ -136,10 +136,11 @@ explicit inputs in their resolved scopes. Command-line secrets can be exposed
 through shell history and the process list. Prefer the hidden prompt.
 
 For initial Gogs administration, use a unique bootstrap password and rotate it
-in Gogs after setup. The target's account-creation command receives the
-password as a process argument even when setup generates it or reads it from
-the workspace. A process observer or an execution audit rule on the target
-may record it. [Gogs account creation](../../web/gogs_steps.py)
+in Gogs after setup. The installer sends the form through standard input to a
+private Unix socket. Protect the retained root-only mode-`0600` bootstrap record
+at `/opt/basaltwater/state/gogs_admin_credentials.json` and its backups.
+Confirm the old password fails after rotation. Avoid passing credentials as
+controller command-line arguments. [Gogs account creation](../../web/gogs_steps.py)
 
 Saved setup commands and ordinary summaries omit workspace passwords. Consult
 the service-specific guide to learn whether rerunning setup rotates or

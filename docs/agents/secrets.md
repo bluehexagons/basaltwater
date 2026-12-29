@@ -179,6 +179,19 @@ starts empty, so export a backup first.
 A secret holds up to 8 KiB. The store holds up to 2,000, of which agents can
 save 500. One request covers up to 40, and eight SSH keys can be in use at once.
 
-To refuse every request for access and archiving, set `"secrets": "deny"` in the
-[broker policy](privilege-broker-policy.md#policy-and-allowlists). Agents keep
-using open secrets.
+### Delegating work with fewer privileges
+
+For an ordinary handoff, save sensitive values with `--level guarded`, keep
+grants short and avoid grants covering all threads. To let only specific T3
+threads call the store, have the administrator set `secret_threads` in the
+[broker policy](privilege-broker-policy.md#policy-and-allowlists) before starting
+the delegated work. Check access with a metadata lookup from each thread.
+Unlisted threads lose even open reads and replacements. The default stays
+unchanged if the field is absent.
+
+Setting `"secrets": "deny"` blocks all new requester calls including reads,
+writes and searches. Owner administration remains available. A policy change
+cannot recall a copied value or end an existing SSH agent lease. Revoke
+grants, end active sessions and rotate exposed credentials separately. Processes
+under the same Unix account can imitate another thread. Use separate accounts
+or VMs for untrusted workloads.

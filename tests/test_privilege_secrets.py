@@ -17,7 +17,7 @@ from unittest.mock import Mock, patch
 from common.service_tools.privilege_broker import SECRET_REQUEST_RETENTION_SECONDS, Broker, BrokerRequestRejected
 from common.service_tools.privilege_secrets import LeaseRunner, SecretService
 from lib import privilege_escalation
-from lib.privilege_policy import MAX_MESSAGE, canonical
+from lib.privilege_policy import MAX_MESSAGE, canonical, validate_policy
 from lib.process_holder import Holder
 from lib.secret_store import SecretError, SecretStore, UseLog, decode, encode
 from lib.secret_tools import generate_ssh_key
@@ -227,6 +227,29 @@ class AccessTests(SecretCase):
         self.add()
         self.policy["origin"] = "http://vm.example:9080"
         self.refused("HTTPS", "request", target="entry", name="example/token", reason="Why")
+
+    def test_optional_thread_allowlist_applies_before_open_access_and_writes(self):
+        self.save()
+        self.policy["secret_threads"] = ["thread-one"]
+        validate_policy(self.policy)
+        self.assertEqual(self.value("agent/example/token", ONE), b"agent-value")
+        for holder in (TWO, SHELL):
+            self.refused("disabled", "read", holder, name="agent/example/token")
+            self.refused("disabled", "find", holder)
+            self.refused("disabled", "save", holder, name="agent/example/token", replace=True)
+        self.policy["secrets"] = "deny"
+        self.refused("disabled", "read", ONE, name="agent/example/token")
+        self.assertTrue(self.own("overview")["disabled"])
+
+    def test_thread_allowlist_requires_full_distinct_ids_and_blocks_existing_grants(self):
+        for invalid in ("thread-one", None, ["*"], ["t3:thread-one"], [42], ["é" * 8],
+                        ["thread-one"] * 2, [f"thread-{index}" for index in range(65)]):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "secret_threads"):
+                validate_policy({**self.policy, "secret_threads": invalid})
+        self.add()
+        self.grant("example/token")
+        self.policy["secret_threads"] = []
+        self.refused("disabled", "read", ONE, name="example/token")
 
     def test_policy_can_disable_the_store(self):
         self.policy["secrets"] = "deny"

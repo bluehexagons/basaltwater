@@ -37,7 +37,9 @@ class _LegacyWorkerHeld(RuntimeError):
         super().__init__("Stop the legacy panel/task worker before migrating its scheduler; it cannot block new claims")
 
 
-def render_task_worker(account: pwd.struct_passwd, *, revision: str, dependencies: str) -> str:
+def render_task_worker(
+    account: pwd.struct_passwd, *, revision: str, dependencies: str, harden_user: bool = False,
+) -> str:
     if account.pw_uid == 0 or not validate_username(account.pw_name):
         raise ValueError("Task workers require a valid non-root account")
     validate_filesystem_path(account.pw_dir, must_exist=False)
@@ -46,6 +48,7 @@ def render_task_worker(account: pwd.struct_passwd, *, revision: str, dependencie
     # WorkingDirectory is a literal path; quoting it makes it non-absolute.
     # A final slash preserves trailing spaces and prevents line continuation.
     working_directory = account.pw_dir.replace("%", "%%").rstrip("/") + "/"
+    journal = "" if harden_user else "SupplementaryGroups=systemd-journal\n"
     return f"""{WORKER_MARKER}
 # Runtime revision: {revision}
 {_DEPENDENCY_REVISION}{dependencies}
@@ -58,9 +61,7 @@ Wants=network-online.target
 Type=simple
 User={account.pw_name}
 Group={account.pw_gid}
-# Match the panel's journal access without changing login-account groups.
-SupplementaryGroups=systemd-journal
-WorkingDirectory={working_directory}
+{journal}WorkingDirectory={working_directory}
 Environment={quote_unit_value('HOME=' + account.pw_dir)}
 Environment={quote_unit_value('CODEX_HOME=' + account.pw_dir + '/.codex')}
 Environment=XDG_RUNTIME_DIR=/run/user/{account.pw_uid}
@@ -298,7 +299,7 @@ def configure_agent_task_worker(config: SetupConfig) -> None:
     for name in ("tasks.py", "task_context.py", "task_worker.py"):
         digest.update((SOURCE_ROOT / "lib/agent" / name).read_bytes())
     content = render_task_worker(
-        account, revision=digest.hexdigest()[:16],
+        account, revision=digest.hexdigest()[:16], harden_user=config.harden_user,
         dependencies=source_revision(SOURCE_ROOT, [SOURCE_ROOT / "lib/agent/task_worker.py"])[:16],
     )
     if previous is not None and previous["content"] == content and _reuse_current_worker(unit, content):

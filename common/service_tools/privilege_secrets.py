@@ -44,6 +44,14 @@ MAINTAIN_SECONDS = 60
 ESCALATION_CACHE_SECONDS = 60
 
 
+def _requests_enabled(policy: dict, key: str) -> bool:
+    if policy.get("secrets") == "deny":
+        return False
+    if "secret_threads" not in policy:
+        return True
+    return key.startswith("t3:") and key[3:] in policy["secret_threads"]
+
+
 def uses(entry: dict) -> tuple[str, ...]:
     """What a requester may do with an entry it has access to."""
     if entry["kind"] not in KEY_KINDS:
@@ -269,7 +277,7 @@ class SecretService:
         """Record exactly which entry revisions a request covers."""
         if uid != policy["requester_uid"]:
             raise PermissionError("Account is not authorized to request privileges")
-        if policy.get("secrets") == "deny":
+        if not _requests_enabled(policy, parameters["holder"]["key"]):
             raise PermissionError("Requests for stored secrets are disabled by administrator policy")
         if not policy["origin"].startswith("https://"):
             raise SecretError("The owner can only approve secrets over HTTPS. Set the panel up with HTTPS first")
@@ -373,7 +381,7 @@ class SecretService:
         policy = self.policy()
         if uid != policy["requester_uid"]:
             raise PermissionError("Account is not authorized")
-        if policy.get("secrets") == "deny":
+        if not _requests_enabled(policy, holder.key):
             raise SecretError("Requests for stored secrets are disabled by administrator policy")
         calls = {"find": self._find, "read": self._read, "save": self._save, "edit": self._edit, "request": self._request,
                  "grants": self._own_grants, "release": self._release, "archive": self._archive_own, "restore": self._restore_own,

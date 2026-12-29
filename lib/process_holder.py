@@ -24,6 +24,11 @@ _THREAD_ID = re.compile(rb"[A-Za-z0-9_-]{8,64}\Z")
 MAX_ANCESTORS = 64
 
 
+def valid_thread_id(value: object) -> bool:
+    """Match exactly the thread identifiers recognized in a process environment."""
+    return isinstance(value, str) and value.isascii() and bool(_THREAD_ID.fullmatch(value.encode("ascii")))
+
+
 @dataclass(frozen=True)
 class Holder:
     """key identifies the thread and process its current root; label is for people."""

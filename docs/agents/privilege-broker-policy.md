@@ -45,8 +45,18 @@ Only a local root peer can claim or acknowledge these entries. Package
 installation runs under the target setup and APT locks. An interrupted
 installation requires inspection before submitting a fresh request.
 
-The optional `secrets` field accepts `approve` (default) or `deny`, which refuses
-requests for access to [stored secrets](secrets.md) and for archiving them.
+The optional `secrets` field accepts `approve` (default) or `deny`. Deny
+blocks all requester calls to [stored secrets](secrets.md), including open
+values, regardless of the thread list.
+
+For cooperative delegation add, for example, `"secret_threads": ["example-thread-01"]`.
+Use up to 64 distinct full T3 thread IDs (8–64 ASCII letters, digits,
+underscores or hyphens), without the `t3:` prefix. Only listed threads may
+use the existing secret rules. Shell sessions and processes without a recognized
+thread are excluded. An empty list blocks all requesters. Omit the field to
+retain normal sharing. This filters by process environment, which can be
+imitated by other processes under the same account. It does not verify model
+identity, grant access by itself or affect non-secret approvals.
 
 Keep the non-secret policy root-owned with mode `0644`: the dedicated approval
 account also reads it at startup. Setup reconciles `/etc/basaltwater` and its

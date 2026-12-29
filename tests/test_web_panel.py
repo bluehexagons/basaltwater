@@ -614,7 +614,7 @@ class WebPanelLifecycleTest(unittest.TestCase):
                 ),
             ):
                 _configure_service(
-                    _config(storage_mounts=[["publisher-data", "/home", "ext4", "empty"]]),
+                    _config(harden_user=True, storage_mounts=[["publisher-data", "/home", "ext4", "empty"]]),
                     "/home/agent workspace",
                 )
 
@@ -623,7 +623,8 @@ class WebPanelLifecycleTest(unittest.TestCase):
             self.assertIn('Environment="HOME=/home/agent workspace"', content)
             self.assertIn('RequiresMountsFor="/home/agent workspace"', content)
             self.assertIn("Group=1002", content)
-            self.assertIn("SupplementaryGroups=www-data systemd-journal", content)
+            self.assertIn("SupplementaryGroups=www-data\n", content)
+            self.assertNotIn("systemd-journal", content)
             self.assertIn("RuntimeDirectoryMode=0711", content)
             self.assertIn("--socket-group 33", content)
             self.assertIn("ProtectControlGroups=true", content)

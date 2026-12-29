@@ -143,6 +143,11 @@ class TaskWorkerSetupTests(unittest.TestCase):
         self.assertIn("agent tasks worker", content)
         self.assertNotIn("User=root", content)
 
+    def test_hardened_worker_does_not_restore_host_journal_access(self) -> None:
+        content = steps.render_task_worker(self.account, revision="reviewed", dependencies="shared", harden_user=True)
+        self.assertNotIn("systemd-journal", content)
+        self.assertIn("\nWorkingDirectory=", content)
+
     def test_working_directory_preserves_literal_systemd_paths(self) -> None:
         self.account.pw_dir = '/home/agent/work "quoted" %n\\ '
         content = steps.render_task_worker(self.account, revision="reviewed", dependencies="shared")

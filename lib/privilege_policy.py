@@ -10,6 +10,7 @@ import re
 import stat
 from urllib.parse import urlsplit
 
+from lib.process_holder import valid_thread_id
 from lib.validation import validate_filesystem_path, validate_network_ip, validate_no_control_characters
 from lib.validators import validate_host
 from lib.admin_actions import action_spec, dispatch_argv
@@ -77,7 +78,7 @@ def protected_file_stamp(path: str) -> tuple[int, ...]:
 
 def validate_policy(value: object) -> dict:
     required = {"version", "machine", "origin", "requester_uid", "ttl_seconds", "services", "reboot"}
-    optional = {"commands", "max_review_seconds", "max_runtime_seconds", "scripts", "secrets", "software"}
+    optional = {"commands", "max_review_seconds", "max_runtime_seconds", "scripts", "secrets", "secret_threads", "software"}
     if not isinstance(value, dict) or not required <= value.keys() <= required | optional:
         raise ValueError("Invalid broker policy fields")
     if type(value["version"]) is not int or value["version"] != 1:
@@ -131,6 +132,12 @@ def validate_policy(value: object) -> dict:
         raise ValueError("Scripts may only be denied or individually approved")
     if value.get("secrets", "approve") not in ("approve", "deny"):
         raise ValueError("Secrets may only be denied or individually approved")
+    if "secret_threads" in value:
+        threads = value["secret_threads"]
+        if (not isinstance(threads, list) or len(threads) > 64
+                or not all(valid_thread_id(thread) for thread in threads)
+                or len(set(threads)) != len(threads)):
+            raise ValueError("secret_threads must list up to 64 distinct T3 thread IDs")
     return value
 
 
