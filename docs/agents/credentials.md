@@ -91,8 +91,11 @@ when the controller has no desktop. The permission, **Zone → DNS → Edit**, i
 in. Sign in there, change **Zone Resources** from all zones to your zone, create the
 token and paste it into the hidden prompt.
 
-Basaltwater asks Cloudflare which zone the token can use and saves it for that zone.
-It warns when the token reaches other zones too. [Headscale
+Basaltwater checks the matching zone and the number of zones visible to the
+token before saving. If several are visible or the count is unknown, review the
+actual permissions at Cloudflare. Type the zone name to accept the scope or
+cancel to keep the previous credential. Piped input requires one visible zone.
+A count alone cannot prove DNS edit permissions. [Headscale
 hosting](../services/headscale-hosting.md#managed-public-dns) then finds it without
 an option.
 

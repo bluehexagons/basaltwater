@@ -11,6 +11,13 @@ and conservative network defaults. The Syncthing web GUI owns devices,
 folders, folder direction, and versioning. Rerunning Basaltwater preserves
 those GUI changes.
 
+For LAN use, turn off global discovery and relaying in Syncthing's connection
+settings. Keep local discovery only on trusted networks, or enter direct device
+addresses. Refresh preserves all three choices and keeps NAT traversal off.
+Verify a sync with the intended peers after refresh. To enforce LAN-only
+traffic, also restrict the service's network access at the firewall. Connections
+to public discovery or relay servers can disclose device and address metadata.
+
 ## Install the endpoint
 
 Save the web administrator password in the workspace credential store, then

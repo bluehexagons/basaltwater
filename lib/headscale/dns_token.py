@@ -152,13 +152,20 @@ def save_token(domain: str, *, workspace: str | None = None) -> str:
             if not remaining:
                 raise ValueError(f"{exc}. No Cloudflare token was saved") from None
             print(f"  {exc}. Try again, or press Ctrl+C to stop.")
+    try:
+        visible = count_zones(token)
+    except PublicDNSError:
+        visible = None
+    if visible != 1:
+        scope = f"The token can see {visible} zones" if visible else "Could not confirm the token's zone scope"
+        print(f"  ⚠ {scope}. Review its permissions and limit it to {zone} at {TOKENS_URL}")
+        try:
+            reviewed = interactive and input(f"Type {zone} to accept this scope and save the token: ").strip() == zone
+        except (EOFError, KeyboardInterrupt):
+            reviewed = False
+        if not reviewed:
+            raise ValueError("Use a token restricted to one zone. No Cloudflare token was saved")
     set_workspace_credential(NAME, token, workspace, service=SERVICE, destination=zone)
     print(f"  ✓ Cloudflare token for {zone} saved on this controller")
-    try:
-        others = count_zones(token) - 1
-    except PublicDNSError:
-        others = 0
-    if others > 0:
-        print(f"  ⚠ This token can also change {others} other zone{'s' if others > 1 else ''}. Limit it to {zone} at {TOKENS_URL}")
     _show_patches(zone, workspace)
     return zone

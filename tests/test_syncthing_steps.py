@@ -102,6 +102,18 @@ def _current_config() -> dict[str, object]:
 
 
 class SyncthingDesiredConfigTest(unittest.TestCase):
+    def test_discovery_and_relay_choices_survive_refresh(self) -> None:
+        current = _current_config()
+        for option in ("globalAnnounceEnabled", "localAnnounceEnabled", "relaysEnabled"):
+            current["options"][option] = False
+        for _ in range(2):
+            current = build_syncthing_policy_config(current, DEFAULT_SYNCTHING_ROOT)
+            for option in ("globalAnnounceEnabled", "localAnnounceEnabled", "relaysEnabled"):
+                self.assertFalse(current["options"][option])
+        current["options"]["globalAnnounceEnabled"] = "false"
+        with self.assertRaisesRegex(RuntimeError, "globalAnnounceEnabled"):
+            build_syncthing_policy_config(current, DEFAULT_SYNCTHING_ROOT)
+
     def test_policy_preserves_gui_devices_folders_and_versioning(self) -> None:
         current = _current_config()
 
@@ -113,7 +125,9 @@ class SyncthingDesiredConfigTest(unittest.TestCase):
         self.assertEqual(desired["gui"]["address"], "127.0.0.1:8384")
         self.assertFalse(desired["gui"]["useTLS"])
         self.assertFalse(desired["gui"]["insecureSkipHostcheck"])
-        self.assertTrue(desired["options"]["relaysEnabled"])
+        self.assertFalse(desired["options"]["relaysEnabled"])
+        self.assertTrue(desired["options"]["globalAnnounceEnabled"])
+        self.assertTrue(desired["options"]["localAnnounceEnabled"])
         self.assertFalse(desired["options"]["natEnabled"])
         self.assertEqual(
             desired["options"]["defaultFolderPath"],

@@ -104,9 +104,11 @@ class SaveTests(TokenCase):
                               ("192.0.2.12", {"headscale_dns": False})):
             save_setup_command(self.config(host=host, **changes))
         self.account.zones = 3
-        dns_token.save_token("example.com", workspace=self.workspace)
+        with patch("builtins.input", return_value="example.com"):
+            dns_token.save_token("example.com", workspace=self.workspace)
+        self.account.zones = 1
         self.assertEqual(TOKEN, self.saved())
-        self.assertIn("also change 2 other zones. Limit it to example.com", self.output.getvalue())
+        self.assertIn("can see 3 zones. Review its permissions and limit it to example.com", self.output.getvalue())
         self.assertIn("choose example.com.", self.output.getvalue())
         self.assertEqual(["  Send it to the control server: basaltw patch 192.0.2.10 agent"],
                          [line for line in self.output.getvalue().splitlines() if "patch" in line])
@@ -114,6 +116,21 @@ class SaveTests(TokenCase):
         with patch("lib.cache.load_all_setup_commands", side_effect=ValueError("unreadable")):
             dns_token.save_token("example.com", workspace=self.workspace)
         self.assertIn("Patch each control server", self.output.getvalue())
+
+    def test_broad_and_unknown_scope_cannot_silently_replace_credentials(self):
+        set_workspace_credential("dns", OLD, self.workspace, service="cloudflare", destination="example.com")
+        for zones in (3, None, 0, "1"):
+            self.account.zones = zones
+            for interactive in (True, False):
+                with self.subTest(zones=zones, interactive=interactive), patch("builtins.input", return_value="") as review:
+                    self.terminal(interactive, TOKEN)
+                    self.prompt.side_effect = [TOKEN]
+                    with self.assertRaisesRegex(ValueError, "No Cloudflare token was saved"):
+                        dns_token.save_token("example.com", workspace=self.workspace)
+                    self.assertEqual(review.called, interactive)
+                    self.assertEqual(OLD, self.saved())
+        self.assertIn("Could not confirm", self.output.getvalue())
+        self.assertNotIn(TOKEN, self.output.getvalue())
 
     def test_refused_or_cancelled_input_keeps_the_saved_token(self):
         set_workspace_credential("dns", OLD, self.workspace, service="cloudflare", destination="example.com")

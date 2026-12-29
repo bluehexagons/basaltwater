@@ -131,8 +131,10 @@ def find_zone(token: str, name: str) -> str:
 def count_zones(token: str) -> int:
     """How many zones this token reaches, to notice one that was not limited."""
     document = _request(token, "GET", "/zones?per_page=1")
-    total = (document.get("result_info") or {}).get("total_count", len(_listed(document)))
-    if type(total) is not int:
+    records = _listed(document)
+    info = document.get("result_info")
+    total = info.get("total_count") if isinstance(info, dict) else None
+    if type(total) is not int or total < 1 or len(records) != 1:
         raise PublicDNSError("Cloudflare returned an unexpected response")
     return total
 

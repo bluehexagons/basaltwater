@@ -231,13 +231,14 @@ def build_syncthing_policy_config(
     desired["gui"] = gui
 
     options = _mapping(desired.get("options"), "options")
+    # Respect the administrator's discovery and relay settings across refreshes.
+    for key in ("globalAnnounceEnabled", "localAnnounceEnabled", "relaysEnabled"):
+        if not isinstance(options.setdefault(key, True), bool):
+            raise RuntimeError(f"Invalid Syncthing option {key}")
     options.update(
         {
             "defaultFolderPath": share_root,
             "startBrowser": False,
-            "globalAnnounceEnabled": True,
-            "localAnnounceEnabled": True,
-            "relaysEnabled": True,
             "natEnabled": False,
             "urAccepted": -1,
             "crashReportingEnabled": False,
