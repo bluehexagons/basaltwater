@@ -40,6 +40,23 @@ while (-not [IO.File]::Exists($stop)) {
     $pending = $null
     if ($result.Reads -lt 1 -or $result.Failures.Count -ne 0) { throw "Concurrent receipt reads failed: $($result.Failures -join '; ')" }
     if ((Read-DevelopmentJson $path).Version -ne 100) { throw 'Final receipt update lost' }
+    # Links are refused anywhere above the path, including above missing entries
+    # and after the link's target is gone. Plain missing paths stay usable.
+    $target = Join-Path $directory 'link target'
+    $link = Join-Path $directory 'link'
+    New-Item -ItemType Directory -Path $target | Out-Null
+    New-Item -ItemType Junction -Path $link -Target $target | Out-Null
+    try {
+        foreach ($exists in @($true, $false)) {
+            if (-not $exists) { [IO.Directory]::Delete($target) }
+            foreach ($linked in @($link, (Join-Path $link 'missing\receipt.json'))) {
+                $caught = $null
+                try { Assert-DevelopmentPath $linked } catch { $caught = $_ }
+                if (-not $caught -or $caught.Exception.Message -notmatch 'reparse') { throw "Linked state path was accepted: $linked" }
+            }
+        }
+    } finally { [IO.Directory]::Delete($link) }
+    Assert-DevelopmentPath (Join-Path $directory 'missing\nested\receipt.json')
     Write-Host 'Development state publication tests passed.'
 } finally {
     if ($worker) { $worker.Stop(); $worker.Dispose() }

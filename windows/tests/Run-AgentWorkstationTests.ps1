@@ -120,6 +120,47 @@ try {
     $env:PATH = $savedPath
 
     & {
+        # The account's own entries must survive as written, in the same value type.
+        $script:PathNotices = 0
+        function Send-NativeEnvironmentChange { $script:PathNotices++ }
+        function Open-NativeUserEnvironment {
+            $key = [pscustomobject]@{}
+            $key | Add-Member ScriptMethod GetValue { param($Name, $Default, $Options)
+                if ($Name -ne 'Path' -or [string]$Options -ne 'DoNotExpandEnvironmentNames') { throw 'PATH was read with expansion' }
+                return $script:SavedUserPath
+            }
+            $key | Add-Member ScriptMethod GetValueKind { param($Name) return $script:SavedUserPathKind }
+            $key | Add-Member ScriptMethod SetValue { param($Name, $Value, $Kind)
+                if ($Name -ne 'Path') { throw 'Another account variable was changed' }
+                $script:SavedUserPath = $Value; $script:SavedUserPathKind = $Kind; $script:PathWrites++
+            }
+            $key | Add-Member ScriptMethod Dispose { $script:PathKeysClosed++ }
+            return $key
+        }
+        try {
+            foreach ($kind in @([Microsoft.Win32.RegistryValueKind]::ExpandString, [Microsoft.Win32.RegistryValueKind]::String)) {
+                $script:PathWrites = 0; $script:PathNotices = 0; $script:PathKeysClosed = 0
+                $script:SavedUserPath = '%USERPROFILE%\bin;C:\kept;;%SystemRoot%\fixture\'
+                $script:SavedUserPathKind = $kind
+                Add-NativeUserPath 'C:\added tools'
+                Assert-True ($script:SavedUserPath -ceq 'C:\added tools;%USERPROFILE%\bin;C:\kept;%SystemRoot%\fixture\' -and
+                    $script:SavedUserPathKind -eq $kind) 'Saving PATH expanded or retyped existing account entries'
+                Assert-True ($script:PathWrites -eq 1 -and $script:PathNotices -eq 1) 'PATH change was not saved and announced once'
+                Add-NativeUserPath 'c:\Added Tools\'
+                Add-NativeUserPath (Join-Path $env:SystemRoot 'fixture')
+                Assert-True ($script:PathWrites -eq 1 -and $script:PathNotices -eq 1 -and $script:PathKeysClosed -eq 3) 'An existing or variable-based entry was duplicated'
+            }
+            $script:SavedUserPath = $null; $script:SavedUserPathKind = $null; $script:PathWrites = 0
+            Add-NativeUserPath 'C:\first'
+            Assert-True ($script:SavedUserPath -ceq 'C:\first' -and
+                $script:SavedUserPathKind -eq [Microsoft.Win32.RegistryValueKind]::ExpandString) 'A fresh account did not get an expandable PATH'
+            $script:SavedUserPath = @('C:\multi'); $script:SavedUserPathKind = [Microsoft.Win32.RegistryValueKind]::MultiString
+            Assert-Throws { Add-NativeUserPath 'C:\second' } 'not text'
+            Assert-True ($script:PathWrites -eq 1) 'An unexpected PATH type was overwritten'
+        } finally { $env:PATH = $savedPath }
+    }
+
+    & {
         function Get-NativeCommand { if ($script:GitAvailable) { return 'Mock-NativeGit' } }
         function Mock-NativeGit {
             if ($args -contains '--get') {

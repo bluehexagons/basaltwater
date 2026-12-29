@@ -1,4 +1,5 @@
 <# Native Windows agent tools and catalogs; no Linux runtime imports. #>
+. (Join-Path $PSScriptRoot 'Path.Common.ps1')
 . (Join-Path $PSScriptRoot 'PowerShell.Common.ps1')
 . (Join-Path $PSScriptRoot 'ShellIntegration.Common.ps1')
 . (Join-Path $PSScriptRoot 'SkillInventory.Common.ps1')
@@ -26,12 +27,37 @@ function Update-NativePath {
                                  [Environment]::GetEnvironmentVariable('Path', 'User'))
 }
 
+function Open-NativeUserEnvironment {
+    $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
+    if (-not $key) { throw 'Could not open the Windows account environment' }
+    return $key
+}
+
+function Send-NativeEnvironmentChange {
+    # Removing an absent variable changes nothing, but .NET still announces it
+    # so Explorer passes the new PATH to applications started later. PowerShell 7
+    # would turn $null into an empty string and save an empty variable instead.
+    [Environment]::SetEnvironmentVariable('BASALTWATER_ENVIRONMENT_NOTICE', [NullString]::Value, 'User')
+}
+
 function Add-NativeUserPath([string]$directory) {
-    $saved = [Environment]::GetEnvironmentVariable('Path', 'User')
-    $entries = @($saved -split ';' | Where-Object { $_ })
-    if ($directory -notin @($entries | ForEach-Object { [Environment]::ExpandEnvironmentVariables($_).TrimEnd('\') })) {
-        [Environment]::SetEnvironmentVariable('Path', (@($directory) + $entries -join ';'), 'User')
-    }
+    # [Environment] expands %VARIABLES% on read and saves plain text, which would
+    # freeze the account's other entries. Edit the stored text and keep its type.
+    $changed = $false
+    $key = Open-NativeUserEnvironment
+    try {
+        $saved = $key.GetValue('Path', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+        $kind = if ($null -eq $saved) { [Microsoft.Win32.RegistryValueKind]::ExpandString } else { $key.GetValueKind('Path') }
+        if ($kind -notin @([Microsoft.Win32.RegistryValueKind]::String, [Microsoft.Win32.RegistryValueKind]::ExpandString)) {
+            throw 'The Windows account PATH is not text; inspect HKCU\Environment before rerunning setup.'
+        }
+        $entries = @([string]$saved -split ';' | Where-Object { $_ })
+        if ($directory.TrimEnd('\') -notin @($entries | ForEach-Object { [Environment]::ExpandEnvironmentVariables($_).TrimEnd('\') })) {
+            $key.SetValue('Path', (@($directory) + $entries -join ';'), $kind)
+            $changed = $true
+        }
+    } finally { $key.Dispose() }
+    if ($changed) { Send-NativeEnvironmentChange }
     $env:PATH = Merge-NativePath @($directory, $env:PATH)
 }
 
@@ -266,14 +292,8 @@ function Assert-NativeSkillPath([string]$path) {
     if ($path -notmatch '\A[A-Za-z]:[\\/]' -or $path.Substring(2).Contains(':') -or $path -match '[\x00-\x1f]') {
         throw 'Skill paths require an absolute local drive path without streams'
     }
-    $current = [IO.Path]::GetFullPath($path)
-    while ($current) {
-        if (Test-Path -LiteralPath $current) {
-            $item = Get-Item -LiteralPath $current -Force
-            if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Refusing linked skill path: $current" }
-        }
-        $current = Split-Path -Parent $current
-    }
+    $linked = Find-NativeReparsePoint ([IO.Path]::GetFullPath($path))
+    if ($linked) { throw "Refusing linked skill path: $linked" }
 }
 
 function Install-NativeSkill([string]$source, [string]$destination, [switch]$Plan) {

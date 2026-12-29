@@ -32,7 +32,7 @@ try {
     $env:LOCALAPPDATA = Join-Path $temporary 'account'
     $fixtureSource = Join-Path $temporary 'worker source'
     New-Item -ItemType Directory -Path $fixtureSource | Out-Null
-    foreach ($file in @('Development.Common.ps1','Development.Session.ps1','Development.Process.ps1','Development.Diagnostics.ps1','Development.Children.ps1','Development.Children.cs','Invoke-DevelopmentTask.ps1','GitHubRunner.Common.ps1','ShellIntegration.Common.ps1')) {
+    foreach ($file in @('Path.Common.ps1','Development.Common.ps1','Development.Session.ps1','Development.Process.ps1','Development.Diagnostics.ps1','Development.Children.ps1','Development.Children.cs','Invoke-DevelopmentTask.ps1','GitHubRunner.Common.ps1','ShellIntegration.Common.ps1')) {
         Copy-Item -LiteralPath (Join-Path $windows $file) -Destination (Join-Path $fixtureSource $file)
     }
     $processTypes = Join-Path $fixtureSource 'Development.Process.ps1'

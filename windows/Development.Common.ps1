@@ -2,17 +2,13 @@
    Get-NativePowerShell7 is supplied by the native host and returns a verified executable.
    Receipts are deliberately conservative: interrupted guardians require inspection.
 #>
+. (Join-Path $PSScriptRoot 'Path.Common.ps1')
 . (Join-Path $PSScriptRoot 'Development.Session.ps1')
 function Get-DevelopmentRoot { Join-Path $env:LOCALAPPDATA 'Basaltwater\development' }
 function Assert-DevelopmentPath([string]$Path) {
     $cursor = [IO.Path]::GetFullPath($Path)
     if ($cursor -notmatch '\A[A-Za-z]:[\\/]' -or $cursor -match '[\x00-\x1f]' -or $cursor.Substring(2).Contains(':')) { throw 'Development state requires an absolute local path without streams' }
-    while ($cursor) {
-        if (Test-Path -LiteralPath $cursor) {
-            if ((Get-Item -LiteralPath $cursor -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Development state cannot use reparse paths' }
-        }
-        $cursor = Split-Path -Parent $cursor
-    }
+    if (Find-NativeReparsePoint $cursor) { throw 'Development state cannot use reparse paths' }
 }
 function Get-DevelopmentSid { [Security.Principal.WindowsIdentity]::GetCurrent().User.Value }
 function Enter-DevelopmentStateLock([string]$Path, [int]$TimeoutMilliseconds = 5000) {
@@ -142,10 +138,13 @@ function Get-DevelopmentInventory([string[]]$Arguments) {
     Assert-DevelopmentPath $root
     if (-not (Test-Path -LiteralPath $root -ErrorAction Stop)) { return $result }
     if (-not (Test-Path -LiteralPath $root -PathType Container)) { throw 'Development state root must be a directory.' }
-    $entries = @(Get-ChildItem -LiteralPath $root -Force -ErrorAction Stop | Select-Object -First 501)
+    # Directory names are random IDs, so enumeration order says nothing about
+    # age. Rank by creation time before applying the receipt bound.
+    $entries = @(Get-ChildItem -LiteralPath $root -Force -ErrorAction Stop |
+        Where-Object { $_.Name -cmatch '\A[a-f0-9]{32}\z' } |
+        Sort-Object -Property CreationTimeUtc, Name -Descending | Select-Object -First 501)
     $result.scan_truncated = $entries.Count -gt 500
     $records = @(foreach ($entry in $entries | Select-Object -First 500) {
-        if ($entry.Name -cnotmatch '\A[a-f0-9]{32}\z') { continue }
         try {
             $record = Get-DevelopmentRecord $entry.Name 0
             $state = $record.PSObject.Properties['State'].Value
@@ -283,7 +282,7 @@ Examples:
 
 Commands emit a JSON result by default and accept --json. Submit, status,
 logs, ready and wait return job.id. List returns tasks[].job.id, using saved
-state from up to 500 entries and showing up to 50 matches. Use status for a
+state from the 500 newest tasks and showing up to 50 matches. Use status for a
 current observation. Creation times require a time zone.
 For a removed project, use its original absolute local path with list --project.
 Exit: 0 for completed success, 1 for task failure or attention required,

@@ -251,6 +251,29 @@ function Invoke-NativeDevelopmentCli($Arguments) {
             $listing.tasks[0].job.state -eq 'succeeded' -and $response -notmatch 'do-not-return') 'Inventory lost a bounded match, its handle, or coverage information'
         $response = & $launcher desktop develop status $listing.tasks[0].job.id --json | Out-String
         Assert-True ($LASTEXITCODE -eq 0 -and ($response | ConvertFrom-Json).job.id -eq $listing.tasks[0].job.id) 'Inventory handle could not be used with status'
+        # Directory names are random, so the receipt bound has to follow age.
+        & {
+            . (Join-Path $repo 'windows\Development.Common.ps1')
+            $script:InventoryReads = @()
+            function Get-DevelopmentRoot { return $taskRoot }
+            function Get-ChildItem {
+                foreach ($index in 1..600) {
+                    [pscustomobject]@{ Name = '{0:x32}' -f $index; FullName = "C:\fixture\$index"; CreationTimeUtc = [DateTime]::new(2026, 1, 1).AddMinutes(($index * 7) % 601) }
+                }
+                [pscustomobject]@{ Name = 'unrelated'; FullName = 'C:\fixture\unrelated'; CreationTimeUtc = [DateTime]::MaxValue }
+            }
+            function Get-DevelopmentRecord([string]$Id) {
+                $script:InventoryReads += $Id
+                $created = [DateTime]::new(2026, 1, 1).AddMinutes(([Convert]::ToInt32($Id, 16) * 7) % 601)
+                return [pscustomobject]@{ State = 'complete'; Project = $project; CreatedUtc = $created.ToString('yyyy-MM-ddTHH:mm:ssZ') }
+            }
+            $ranked = Get-DevelopmentInventory @('list')
+            $oldest = [DateTime]::new(2026, 1, 1).AddMinutes(101)
+            Assert-True ($ranked.scan_truncated -and $script:InventoryReads.Count -eq 500 -and $ranked.tasks.Count -eq 50 -and
+                $ranked.records_skipped -eq 0 -and $ranked.tasks[0].created_at -like '2026-01-01T10:00:00*' -and
+                @($script:InventoryReads | Where-Object { [DateTime]::new(2026, 1, 1).AddMinutes(([Convert]::ToInt32($_, 16) * 7) % 601) -lt $oldest }).Count -eq 0) `
+                'Receipt bound dropped newer tasks'
+        }
         Remove-Item -LiteralPath $project
         $response = & $launcher desktop develop list --project ($project + '/') --json | Out-String
         $historical = $response | ConvertFrom-Json

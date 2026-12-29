@@ -48,21 +48,28 @@ function Read-NativeSkillInventory([string]$Path) {
         Complete = $(if ($inventory.PSObject.Properties['Complete']) { $inventory.Complete } else { $null }) }
 }
 
-function Assert-NativeSkillAccess([string]$Path) {
+function Assert-NativeSkillAccess([string]$Path, [hashtable]$Checked) {
+    # A read-only report can pass one table for its whole run, so each shared
+    # ancestor is read once. Writers omit it and recheck every path.
     Assert-NativeSkillPath $Path
     # Check only named bundle resources and their ancestors, never enumerate a
     # personal catalog. Native ACLs, not POSIX modes, establish write authority.
     $trusted = @([Security.Principal.WindowsIdentity]::GetCurrent().User.Value,
         'S-1-5-18', 'S-1-5-32-544', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
-    $cursor = [IO.Path]::GetFullPath($Path)
+    $target = [IO.Path]::GetFullPath($Path)
+    $cursor = $target
+    $passed = @{}
     while ($cursor) {
+        $role = if ($cursor -eq $target) { 'target' } else { 'ancestor' }
+        # An earlier walk through this entry also covered everything above it.
+        if ($Checked -and $Checked[$cursor] -in @('target', $role)) { break }
         if (Test-Path -LiteralPath $cursor) {
             $acl = Get-Acl -LiteralPath $cursor
             if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin $trusted) { throw "Unsafe skill owner: $cursor" }
             foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
                 # Creating a sibling at a drive/profile ancestor does not grant
                 # replacement of this existing path. Deletion/ACL rights do.
-                $writes = if ($cursor -eq [IO.Path]::GetFullPath($Path)) {
+                $writes = if ($role -eq 'target') {
                     [Security.AccessControl.FileSystemRights]'Write,Delete,DeleteSubdirectoriesAndFiles,ChangePermissions,TakeOwnership'
                 } else { [Security.AccessControl.FileSystemRights]'Delete,DeleteSubdirectoriesAndFiles,ChangePermissions,TakeOwnership' }
                 if ($rule.AccessControlType -eq 'Allow' -and
@@ -72,34 +79,44 @@ function Assert-NativeSkillAccess([string]$Path) {
                     throw "Unsafe skill write access: $cursor"
                 }
             }
+            $passed[$cursor] = $role
         }
         $cursor = Split-Path -Parent $cursor
     }
+    # Record only a complete walk: a failure above must not vouch for these.
+    if ($Checked) { foreach ($entry in $passed.Keys) { $Checked[$entry] = $passed[$entry] } }
 }
 
-function Get-NativeSkillComparison([string]$Source, [string]$Destination) {
+function Get-NativeSkillSourceHashes([string]$Source, [hashtable]$Checked) {
+    Assert-NativeSkillAccess $Source $Checked
+    $entry = Join-Path $Source 'SKILL.md'
+    Assert-NativeSkillAccess $entry $Checked
+    if (-not (Test-Path -LiteralPath $entry -PathType Leaf) -or
+        (Get-Content -LiteralPath $entry -Raw) -notmatch 'managed-by: basaltwater') { throw 'Invalid managed skill source' }
+    $hashes = @{}
+    foreach ($item in Get-ChildItem -LiteralPath $Source -Recurse -Force) {
+        $relative = $item.FullName.Substring($Source.TrimEnd('\').Length + 1)
+        if ($relative -match '(?:\A|\\)__pycache__(?:\\|\z)' -or $item.Extension -in @('.pyc','.pyo')) { continue }
+        Assert-NativeSkillResourcePath $relative
+        Assert-NativeSkillAccess $item.FullName $Checked
+        if (-not $item.PSIsContainer) { $hashes[$relative] = (Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash }
+    }
+    return $hashes
+}
+
+function Get-NativeSkillComparison([string]$Source, [string]$Destination, [hashtable]$Checked = @{}, [hashtable]$Sources = @{}) {
+    # A report shares both tables across catalogs that install the same bundle.
     try {
-        Assert-NativeSkillAccess $Destination
-        Assert-NativeSkillAccess $Source
+        Assert-NativeSkillAccess $Destination $Checked
         $inventoryPath = Join-Path $Destination '.basaltwater-windows-files.json'
-        Assert-NativeSkillAccess $inventoryPath
+        Assert-NativeSkillAccess $inventoryPath $Checked
         $inventory = Read-NativeSkillInventory $inventoryPath
-        $entry = Join-Path $Source 'SKILL.md'
-        Assert-NativeSkillAccess $entry
-        if (-not (Test-Path -LiteralPath $entry -PathType Leaf) -or
-            (Get-Content -LiteralPath $entry -Raw) -notmatch 'managed-by: basaltwater') { throw 'Invalid managed skill source' }
-        $expected = @{}
-        foreach ($item in Get-ChildItem -LiteralPath $Source -Recurse -Force) {
-            $relative = $item.FullName.Substring($Source.TrimEnd('\').Length + 1)
-            if ($relative -match '(?:\A|\\)__pycache__(?:\\|\z)' -or $item.Extension -in @('.pyc','.pyo')) { continue }
-            Assert-NativeSkillResourcePath $relative
-            Assert-NativeSkillAccess $item.FullName
-            if (-not $item.PSIsContainer) { $expected[$relative] = (Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash }
-        }
+        if (-not $Sources.ContainsKey($Source)) { $Sources[$Source] = Get-NativeSkillSourceHashes $Source $Checked }
+        $expected = $Sources[$Source]
         $missing = $false; $different = $false; $personal = $false
         foreach ($relative in @(@($expected.Keys) + @($inventory.Files.Keys) | Select-Object -Unique)) {
             $path = Join-Path $Destination $relative
-            Assert-NativeSkillAccess $path
+            Assert-NativeSkillAccess $path $Checked
             if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
                 if (Test-Path -LiteralPath $path) { throw 'Expected skill file is a directory' }
                 if ($expected.ContainsKey($relative)) { $missing = $true }
@@ -130,11 +147,12 @@ function Get-NativeSkillHealth($Saved) {
     $names = @(Get-NativeAgentSkillNames $Saved.Source)
     $tools = if ($Saved.PSObject.Properties['AgentTool']) { $Saved.AgentTool } else { @() }
     $catalogs = Get-NativeSkillCatalogs $tools
+    $checked = @{}; $sources = @{}
     $checks = @(foreach ($catalog in $catalogs.Keys) {
         $required = $catalogs[$catalog]
         foreach ($name in $names) {
             $destination = Join-Path $env:USERPROFILE "$catalog\$name"
-            $result = Get-NativeSkillComparison (Join-Path $Saved.Source "common\agent_skills\$name") $destination
+            $result = Get-NativeSkillComparison (Join-Path $Saved.Source "common\agent_skills\$name") $destination $checked $sources
             if (-not $required -and $result.Present -eq $false) {
                 $result.State = 'optional'
                 $result.Detail = 'The provider is unselected. This bundle is absent.'

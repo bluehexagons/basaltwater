@@ -130,6 +130,14 @@ try {
         try {
             Set-Acl $destination $unsafeAcl
             Assert-True ((Get-NativeSkillComparison $source $destination).State -eq 'unsafe') 'Broad write ACL was trusted'
+            # One table serves a whole report. Neither a failed walk nor a check of
+            # the directory as an ancestor may vouch for it as a destination.
+            $checked = @{}
+            Assert-Throws { Assert-NativeSkillAccess $destination $checked } 'Unsafe skill write access'
+            Assert-True ($checked.Count -eq 0) 'A failed access walk vouched for the entries it had visited'
+            Assert-NativeSkillAccess (Join-Path $destination 'guide.md') $checked
+            Assert-True ($checked[$destination] -eq 'ancestor') 'Access walk did not record a shared ancestor'
+            Assert-Throws { Assert-NativeSkillAccess $destination $checked } 'Unsafe skill write access'
         } finally { Set-Acl $destination $acl }
         Remove-Item $inventory
         Assert-True ((Get-NativeSkillComparison $source $destination).State -eq 'personal') 'Uninventoried bundle was not personal'

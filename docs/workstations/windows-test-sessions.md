@@ -31,9 +31,8 @@ evaluate whether the project actually honors isolation or readiness.
 
 If the submission reply is unavailable, `develop list` reads saved receipts
 for the current Windows account. Pass the matching `tasks[].job.id` to
-`develop status` for a current observation. `list` reads the first 500 store
-entries it encounters and returns up to 50 matches, newest creation time
-first. Use `--project PATH` to filter by project. If the directory has been
+`develop status` for a current observation. `list` reads the 500 newest
+tasks and returns up to 50 matches, newest creation time first. Use `--project PATH` to filter by project. If the directory has been
 moved or removed, pass its original absolute local path.
 `--since ISO_TIME` and `--until ISO_TIME` are inclusive creation-time bounds
 and require a time zone, for example `2026-01-01T12:00:00Z`. Check
