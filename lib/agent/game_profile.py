@@ -23,12 +23,60 @@ function error(kind) {
   const key = phase + '.' + kind;
   report.errors[key] = (report.errors[key] || 0) + 1;
 }
-async function sample(cdp, name) {
+async function targetFrame(page) {
+  if (!options.frame) return page.mainFrame();
+  try {
+    const handle = await page.locator(options.frame).first().elementHandle({timeout: 1000});
+    const frame = handle && await handle.contentFrame();
+    if (handle) await handle.dispose();
+    return frame || page.mainFrame();
+  } catch {
+    return page.mainFrame();
+  }
+}
+async function measureRaf(frame, ms) {
+  try {
+    return await frame.evaluate(durationMs => new Promise(resolve => {
+      const gaps = [];
+      let last = null;
+      let frames = 0;
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        resolve({frames, gaps});
+      };
+      const timer = setTimeout(finish, durationMs);
+      const step = now => {
+        if (done) return;
+        frames += 1;
+        if (last !== null) gaps.push(now - last);
+        last = now;
+        requestAnimationFrame(step);
+      };
+      requestAnimationFrame(step);
+    }), ms);
+  } catch {
+    return null;
+  }
+}
+async function readHeapMb(pageCdp) {
+  if (!pageCdp) return null;
+  try {
+    const {metrics} = await pageCdp.send('Performance.getMetrics');
+    const heap = metrics.find(m => m.name === 'JSHeapUsedSize');
+    return heap ? Math.round(heap.value / (1024 * 1024) * 100) / 100 : null;
+  } catch {
+    return null;
+  }
+}
+async function sample(cdp, pageCdp, page, name) {
   phase = name;
   const read = async () => (await cdp.send('SystemInfo.getProcessInfo')).processInfo;
+  const frame = await targetFrame(page);
   const before = new Map((await read()).map(p => [p.id, p.cpuTime]));
   const start = performance.now();
-  await delay(options.seconds * 1000);
+  const [raf] = await Promise.all([measureRaf(frame, options.seconds * 1000), delay(options.seconds * 1000)]);
   const after = await read();
   const elapsed = performance.now() - start;
   let cpu = 0;
@@ -36,8 +84,24 @@ async function sample(cdp, name) {
     cpu += Math.max(0, p.cpuTime - (before.get(p.id) ?? 0)) * 1000;
     before.delete(p.id);
   }
-  report.samples[name] = {elapsed_ms: Math.round(elapsed), cpu_ms: Math.round(cpu),
+  const row = {elapsed_ms: Math.round(elapsed), cpu_ms: Math.round(cpu),
     cpu_percent: Math.round(cpu / elapsed * 1000) / 10, exited_processes: before.size};
+  if (raf && typeof raf.frames === 'number') {
+    row.raf_frames = raf.frames;
+    row.raf_fps = Math.round(raf.frames / (elapsed / 1000) * 10) / 10;
+    if (raf.gaps.length) {
+      raf.gaps.sort((a, b) => a - b);
+      const idx = Math.min(raf.gaps.length - 1, Math.floor(raf.gaps.length * 0.95));
+      row.raf_p95_ms = Math.round(raf.gaps[idx] * 10) / 10;
+      row.raf_max_gap_ms = Math.round(raf.gaps[raf.gaps.length - 1] * 10) / 10;
+    } else {
+      row.raf_p95_ms = null;
+      row.raf_max_gap_ms = null;
+    }
+  }
+  const heapMb = await readHeapMb(pageCdp);
+  if (heapMb !== null) row.js_heap_used_mb = heapMb;
+  report.samples[name] = row;
 }
 (async () => {
   const browser = await chromium.launch({headless: true, executablePath: chromium.executablePath(),
@@ -46,6 +110,11 @@ async function sample(cdp, name) {
     report.browser_version = browser.version();
     const cdp = await browser.newBrowserCDPSession();
     const page = await browser.newPage();
+    let pageCdp = null;
+    try {
+      pageCdp = await page.context().newCDPSession(page);
+      await pageCdp.send('Performance.enable');
+    } catch { pageCdp = null; }
     page.setDefaultTimeout(10000);
     page.on('pageerror', e => error(['ReferenceError','SyntaxError','RangeError','TypeError'].includes(e.name)
       ? e.name : 'exception'));
@@ -66,13 +135,14 @@ async function sample(cdp, name) {
     }
     for (const selector of options.setup) await game.locator(selector).click();
     await delay(500);
-    await sample(cdp, 'idle');
-    if (options.play || options.key) {
+    await sample(cdp, pageCdp, page, 'idle');
+    if (options.play || options.playKey || options.key) {
       phase = 'play';
       if (options.play) await game.locator(options.play).click();
+      if (options.playKey) await page.keyboard.press(options.playKey);
       if (options.playReady) await game.locator(options.playReady).waitFor({state: 'visible'});
       if (options.key) await page.keyboard.down(options.key);
-      try { await sample(cdp, 'play'); }
+      try { await sample(cdp, pageCdp, page, 'play'); }
       finally { if (options.key) await page.keyboard.up(options.key); }
     }
   } finally { await browser.close(); }
@@ -91,7 +161,8 @@ def add_profile_arguments(parser):
     parser.add_argument("--ready", help="Wait for this visible game selector before measuring")
     parser.add_argument("--setup-click", action="append", default=[], help="Click before idle, repeat up to five times")
     parser.add_argument("--play-click", help="Click this selector to begin the play sample")
-    parser.add_argument("--play-ready", help="Wait for a visible game selector after --play-click")
+    parser.add_argument("--play-key", help="Press this Playwright key once to enter play (e.g. Enter or Space)")
+    parser.add_argument("--play-ready", help="Wait for a visible game selector after --play-click or --play-key")
     parser.add_argument("--hold-key", help="Hold this Playwright key during the play sample")
     parser.add_argument("--json", action="store_true", help="Emit the standard JSON report (default)")
 
@@ -111,14 +182,18 @@ def trusted_url(url):
 
 
 def _options(args):
-    if args.play_ready and not args.play_click:
-        raise ValueError("--play-ready requires --play-click.")
+    if args.play_ready and not (args.play_click or args.play_key):
+        raise ValueError("--play-ready requires --play-click or --play-key.")
+    if args.play_key is not None:
+        validate_no_control_characters(args.play_key, "Play key")
+        if not 1 <= len(args.play_key) <= 64:
+            raise ValueError("--play-key must be 1–64 characters.")
     if not 1 <= args.seconds <= 60 or len(args.setup_click) > 5:
         raise ValueError("Use 1–60 seconds and at most five setup clicks.")
     url = trusted_url(sys.stdin.readline(4098).rstrip("\r\n") if args.url == "-" else args.url)
     return {"url": url, "seconds": args.seconds, "launch": args.launch_click, "frame": args.frame,
             "ready": args.ready, "setup": args.setup_click, "play": args.play_click,
-            "playReady": args.play_ready, "key": args.hold_key}
+            "playKey": args.play_key, "playReady": args.play_ready, "key": args.hold_key}
 
 
 def run_profile(args):

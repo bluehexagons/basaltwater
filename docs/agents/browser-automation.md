@@ -32,10 +32,11 @@ basaltw agent browser profile-game http://127.0.0.1:5173/ \
 
 The first sample measures the state reached after loading. Use up to five
 `--setup-click` selectors in order to enter a specific idle or paused state.
-Supply `--play-click` or `--hold-key` to take a second sample. Confirm the
+Supply `--play-click`, `--play-key` (pressed once to enter play, such as
+`Enter` or `Space`) or `--hold-key` to take a second sample. Confirm the
 game actually entered play with a visible `--play-ready` selector after
-the click. The key is held for the sample. Choose controls that have no
-unwanted side effects. Each interval defaults to five seconds (1–60).
+the click or key press. `--hold-key` is held for the sample. Choose controls
+that have no unwanted side effects. Each interval defaults to five seconds (1–60).
 
 For a [prepared build](../workstations/publishing-review.md#play-a-prepared-browser-build),
 pass the link on standard input to keep it out of shell history and process
@@ -52,7 +53,9 @@ unset play_url
 - `load_ms` measures navigation through the page load event. With `--ready`,
   `ready_ms` also includes launch and the wait for the selected element.
 - `samples.idle` and optional `samples.play` report elapsed and CPU milliseconds
-  for a fresh headless Chromium process tree. In `cpu_percent`, 100 means
+  for a fresh headless Chromium process tree, plus `requestAnimationFrame`
+  pacing (`raf_frames`, `raf_fps`, `raf_p95_ms`, `raf_max_gap_ms`) and
+  `js_heap_used_mb` when available. In `cpu_percent`, 100 means
   one busy core. Several cores can exceed 100. A process that exits during
   sampling can leave work uncounted. Check `exited_processes` and compare
   repeated runs on the same host, browser and scene.
