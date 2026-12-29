@@ -191,7 +191,7 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
-User=root
+# Runs as root. With User=root, systemd would drop CAP_SETUID, which starting the review as its owner needs.
 UMask=0077
 NoNewPrivileges=true
 PrivateTmp=true

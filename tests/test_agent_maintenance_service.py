@@ -716,6 +716,8 @@ class MaintenanceExecutionTest(unittest.TestCase):
                 install.assert_not_called()
                 units = replace.call_args.args[0]
                 self.assertIn("NoNewPrivileges=true", units["basaltwater-maintenance-agent.service"])
+                # systemd would drop CAP_SETUID, which runuser needs to start the review.
+                self.assertNotIn("\nUser=", units["basaltwater-maintenance-agent.service"])
                 self.assertIn("wake.json", units["basaltwater-maintenance-agent.path"])
                 self.assertEqual(len(replace.call_args.kwargs["activate"]), 2)
                 self.assertTrue(replace.call_args.kwargs["preserve_unchanged"])
