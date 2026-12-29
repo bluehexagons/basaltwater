@@ -13,7 +13,9 @@ from lib.validation import validate_filesystem_path, validate_no_control_charact
 
 POLICY_PATH = ".basaltwater/cleanup.json"
 _PROTECTED = (".git", ".basaltwater", ".agents", ".codex", ".t3", ".env",
-              ".ssh", ".gnupg", ".aws", ".azure", ".kube", ".credentials", "credentials", "secrets")
+              ".ssh", ".gnupg", ".aws", ".azure", ".kube", ".credentials", "credentials", "secrets",
+              ".amplify", "#current-cloud-backend", "team-provider-info.json", "amplify_outputs.json",
+              "aws-exports.js", "local-env-info.json", "local-aws-info.json")
 _MAX_BYTES = 65536
 
 
@@ -57,6 +59,27 @@ def _argv(value: object) -> list[str]:
     return [_text(argument, "script argument", 1024) for argument in value]
 
 
+def _reinstall(value: object, paths: list[str]) -> dict:
+    """Each exact npm package root has its own recipe, relative to that root."""
+    if not isinstance(value, dict) or set(value) != set(paths):
+        raise ValueError("Declare one reinstall recipe per dependency target")
+    recipes = {}
+    for path in paths:
+        if (Path(path).name != "node_modules" or path.split("/").count("node_modules") != 1
+                or any(part.startswith(".") for part in Path(path).parts)):
+            raise ValueError("Dependency rules require exact node_modules directories")
+        commands = value[path]
+        if not isinstance(commands, list) or not 1 <= len(commands) <= 16:
+            raise ValueError("Expected npm ci followed by up to 15 npm run steps")
+        commands = [_argv(command) for command in commands]
+        if commands[0] != ["npm", "ci"] or any(
+                len(cmd) != 3 or cmd[:2] != ["npm", "run"] or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9:._-]*", cmd[2])
+                for cmd in commands[1:]):
+            raise ValueError("Reinstall must start with npm ci and use named npm run steps")
+        recipes[path] = commands
+    return recipes
+
+
 def validate_cleanup_policy(value: object) -> dict:
     """Require disjoint script/curated roots; commands remain untrusted descriptions."""
     if (not isinstance(value, dict) or set(value) - {"version", "instructions", "preserve", "rules"}
@@ -70,7 +93,7 @@ def validate_cleanup_policy(value: object) -> dict:
     rules = []
     names = set()
     for raw in raw_rules:
-        if not isinstance(raw, dict) or set(raw) - {"name", "paths", "strategy", "instructions", "preview", "apply", "archive", "min_age_days"}:
+        if not isinstance(raw, dict) or set(raw) - {"name", "paths", "strategy", "instructions", "preview", "apply", "archive", "min_age_days", "reinstall"}:
             raise ValueError("Unknown cleanup rule fields")
         name = _text(raw.get("name"), "rule name", 64)
         if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", name) or name in names:
@@ -84,6 +107,12 @@ def validate_cleanup_policy(value: object) -> dict:
             raise ValueError("Cleanup strategy must be script, generated or agent")
         rule = {"name": name, "paths": paths, "strategy": strategy,
                 "instructions": _text(raw.get("instructions"), "rule instructions")}
+        if "reinstall" in raw:
+            if strategy != "generated":
+                raise ValueError("Reinstall recipes require a generated rule")
+            rule["reinstall"] = _reinstall(raw["reinstall"], paths)
+        elif strategy == "generated" and any("node_modules" in Path(path).parts for path in paths):
+            raise ValueError("Generated dependency cleanup requires an explicit reinstall recipe")
         if "min_age_days" in raw:
             if type(raw["min_age_days"]) is not int or not 1 <= raw["min_age_days"] <= 36500:
                 raise ValueError("min_age_days must be an integer from 1 to 36500")
@@ -209,7 +238,10 @@ def inspect_project_cleanup(repository: str, *, policy_path: str = POLICY_PATH,
             if rule["strategy"] == "generated":
                 preview = ["basaltw", "agent", "storage", "clean-generated", repository,
                            "--policy", policy_path, "--rule", rule["name"]]
-                commands.append({"rule": rule["name"], "preview": preview, "apply": [*preview, "--apply"]})
+                apply = [*preview, "--apply"]
+                if "reinstall" in rule:
+                    apply.extend(["--expected-revision", "REVISION_FROM_PREVIEW"])
+                commands.append({"rule": rule["name"], "preview": preview, "apply": apply})
     result = {"read_only": True, "project": repository, "policy_path": str(Path(repository) / policy_path),
               "status": "absent" if policy is None else "review_required", "policy": policy,
               "suggested_policy": default_cleanup_policy() if policy is None else None,

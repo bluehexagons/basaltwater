@@ -14,11 +14,14 @@ import time
 from lib import cleanup_paths
 from lib.agent import storage_inventory as agent_storage_inventory
 from lib.agent.project_cleanup import _sensitive, read_cleanup_policy
+from lib.agent.dependency_cleanup import reinstall_inputs, require_inactive, require_pressure
 from lib.tool_results import exception_issue, failure, success, write_result
 
 
 _INVENTORY_MAX_ENTRIES = 50_000
 _INVENTORY_TIMEOUT = 10
+_DEPENDENCY_MAX_ENTRIES = 250_000
+_DEPENDENCY_TIMEOUT = 30
 _GIT_TIMEOUT = 10
 
 
@@ -86,11 +89,12 @@ def _git_untracked_by_index(root: Path, names: list[str]) -> None:
             raise CleanupRefused(f"Git preflight failed with status {result.returncode}")
 
 
-def _inventory_by_path(root: Path, paths: list[Path]) -> dict[str, dict]:
+def _inventory_by_path(root: Path, paths: list[Path], *, dependencies: bool) -> dict[str, dict]:
     try:
         inventory = agent_storage_inventory.inspect_storage(
             home=str(root), paths=[str(path) for path in paths],
-            max_entries=_INVENTORY_MAX_ENTRIES, timeout=_INVENTORY_TIMEOUT,
+            max_entries=_DEPENDENCY_MAX_ENTRIES if dependencies else _INVENTORY_MAX_ENTRIES,
+            timeout=_DEPENDENCY_TIMEOUT if dependencies else _INVENTORY_TIMEOUT,
         )
     except (OSError, ValueError) as exc:
         raise CleanupRefused(f"Storage inventory failed: {exc}") from exc
@@ -105,7 +109,9 @@ def _inventory_by_path(root: Path, paths: list[Path]) -> dict[str, dict]:
     for path in paths:
         row = by_path[str(path)]
         issues = row.get("issues")
-        if issues:
+        if dependencies and row.get("hardlinked_files"):
+            raise CleanupRefused("Dependency tree contains shared files")
+        if issues and not (dependencies and issues == ["symlinks_skipped"]):
             raise CleanupRefused(f"Storage inventory issues for {path}: {issues}")
         if row.get("is_mountpoint"):
             raise CleanupRefused(f"Target is a mountpoint: {path}")
@@ -146,10 +152,10 @@ def _file_digest(parent: int, name: str, expected: os.stat_result, deadline: flo
     return digest.hexdigest()
 
 
-def _inspect_output(paths: list[Path], *, review: bool) -> dict[Path, str]:
+def _inspect_output(paths: list[Path], *, review: bool, dependencies: bool = False) -> dict[Path, str]:
     """Inspect selected trees, sharing deadlines and entry limits across paths."""
-    remaining = _INVENTORY_MAX_ENTRIES
-    deadline = time.monotonic() + _INVENTORY_TIMEOUT
+    remaining = _DEPENDENCY_MAX_ENTRIES if dependencies else _INVENTORY_MAX_ENTRIES
+    deadline = time.monotonic() + (_DEPENDENCY_TIMEOUT if dependencies else _INVENTORY_TIMEOUT)
     try:
         mounts = agent_storage_inventory._mounts()
     except (OSError, ValueError, IndexError) as exc:
@@ -169,10 +175,19 @@ def _inspect_output(paths: list[Path], *, review: bool) -> dict[Path, str]:
             if time.monotonic() >= deadline:
                 raise CleanupRefused("Protected-content inspection limit reached")
             target, member = absolute / name, relative / name
-            if _sensitive(name):
+            if _sensitive(name) or name == "node_modules" and not dependencies:
                 raise CleanupRefused(f"Target contains protected content: {target}")
             info = os.stat(name, dir_fd=descriptor, follow_symlinks=False)
             directory = stat.S_ISDIR(info.st_mode)
+            if dependencies and stat.S_ISLNK(info.st_mode):
+                # npm's relative executable links remain inside their own tree.
+                link = os.readlink(name, dir_fd=descriptor)
+                if (member.parent.name != ".bin" or os.path.isabs(link) or info.st_uid != os.getuid()
+                        or not target.resolve(strict=True).is_relative_to(path)
+                        or not target.is_file() or str(target) in mounts):
+                    raise CleanupRefused("Dependency link is not a local npm executable")
+                revision.update(json.dumps([str(member), _entry_metadata(info), link]).encode("ascii") + b"\n")
+                continue
             if (str(target) in mounts or info.st_dev != before.st_dev
                     or not (directory or stat.S_ISREG(info.st_mode))):
                 raise CleanupRefused(f"Protected-content inspection cannot safely inspect: {target}")
@@ -206,7 +221,7 @@ def _inspect_output(paths: list[Path], *, review: bool) -> dict[Path, str]:
     return revisions
 
 
-def _preflight(root: Path, names: list[str], *, review: bool) -> tuple[
+def _preflight(root: Path, names: list[str], *, review: bool, dependencies: bool = False) -> tuple[
     list[tuple[Path, os.stat_result | None, dict]], dict[Path, str],
 ]:
     _reject_symlink_components(root)
@@ -227,8 +242,9 @@ def _preflight(root: Path, names: list[str], *, review: bool) -> tuple[
             raise CleanupRefused(f"Target is not a real directory: {path}")
         before_inventory[str(path)] = info
     _git_untracked_by_index(root, names)
-    inventory = _inventory_by_path(root, paths)
-    revisions = _inspect_output([path for path in paths if before_inventory[str(path)] is not None], review=review)
+    inventory = _inventory_by_path(root, paths, dependencies=dependencies)
+    revisions = _inspect_output([path for path in paths if before_inventory[str(path)] is not None],
+                                review=review, dependencies=dependencies)
     _reject_symlink_components(root)
     if _identity(root.lstat()) != _identity(root_identity):
         raise CleanupRefused("Repository root changed during preflight")
@@ -258,12 +274,12 @@ def _preflight(root: Path, names: list[str], *, review: bool) -> tuple[
     return result, revisions
 
 
-def _verify_isolated(path: str, expected_revision: str) -> None:
+def _verify_isolated(path: str, expected_revision: str, dependencies: bool = False) -> None:
     """Refuse disposal of changed output and let the remover retain it for recovery."""
     isolated = Path(path)
     try:
-        revision = _inspect_output([isolated], review=True)[isolated]
-    except CleanupRefused as exc:
+        revision = _inspect_output([isolated], review=True, dependencies=dependencies)[isolated]
+    except (RuntimeError, ValueError) as exc:
         raise OSError(str(exc)) from exc
     if revision != expected_revision:
         raise OSError("Generated output changed after preflight and was retained for recovery.")
@@ -284,10 +300,20 @@ def _cleanup(repository: str, rule_name: str, *, policy_path: str, apply: bool,
         if rule is None or rule["strategy"] != "generated":
             raise CleanupRefused("Select an existing generated rule; script and agent rules require their own reviewed workflow")
         root = Path(repository)
-        targets, contents_revisions = _preflight(root, rule["paths"], review=review)
+        recipes = rule.get("reinstall")
+        dependencies = recipes is not None
+        inputs = None
+        if dependencies:
+            review = True
+            if apply and not expected_revision:
+                raise CleanupRefused("Preview dependencies and pass --expected-revision before applying.")
+        targets, contents_revisions = _preflight(root, rule["paths"], review=review, dependencies=dependencies)
+        if dependencies:
+            inputs = reinstall_inputs(root, recipes)
+            require_inactive(root)
         revision = None
         if review:
-            plan = [policy, _identity(root.lstat()), [
+            plan = [policy, inputs, _identity(root.lstat()), [
                 (str(path), _identity(info), contents_revisions.get(path)) for path, info, _ in targets
             ]]
             revision = hashlib.sha256(json.dumps(plan, sort_keys=True).encode("ascii")).hexdigest()
@@ -297,6 +323,8 @@ def _cleanup(repository: str, rule_name: str, *, policy_path: str, apply: bool,
         for path, expected, record in targets:
             byte_count = record.get("allocated_bytes", 0)
             status = record["status"]
+            if dependencies and expected is not None:
+                require_pressure(path)
             if expected is not None and not cleanup_paths.remove_checked_path(
                     str(path), expected, uid=uid,
                     in_use=lambda selected=path: _in_use(selected, root, uid, coverage),
@@ -304,22 +332,34 @@ def _cleanup(repository: str, rule_name: str, *, policy_path: str, apply: bool,
                 raise CleanupRefused(f"Target is in use: {path}")
             results.append({"path": str(path), "allocated_bytes": byte_count, "status": status})
         if not apply:
-            return success(status="preview", items=results, revision=revision, coverage=sorted(coverage))
+            return success(status="preview", items=results, revision=revision, coverage=sorted(coverage),
+                           **({"reinstall": recipes} if dependencies else {}))
         stage = "remove"
         for path, expected, _record in targets:
             if expected is None:
                 continue
+
+            def busy() -> bool:
+                if dependencies:
+                    if (policy != read_cleanup_policy(repository, policy_path=policy_path)
+                            or reinstall_inputs(root, recipes) != inputs):
+                        raise CleanupRefused("Dependency policy or inputs changed during cleanup")
+                    _git_untracked_by_index(root, rule["paths"])
+                    require_pressure(path)
+                    require_inactive(root)
+                return _in_use(path, root, uid, coverage)
+
             removed = cleanup_paths.remove_checked_path(
                 str(path), expected, uid=uid,
-                in_use=lambda selected=path: _in_use(selected, root, uid, coverage),
-                on_isolated=(lambda isolated, selected=path: _verify_isolated(isolated, contents_revisions[selected]))
+                in_use=busy,
+                on_isolated=(lambda isolated, selected=path: _verify_isolated(isolated, contents_revisions[selected], dependencies))
                 if review else None,
             )
             if not removed:
                 raise CleanupRefused(f"Target became active before removal: {path}")
             completed.append(str(path))
         return success(status="cleaned", items=results, removed=completed, coverage=sorted(coverage))
-    except (CleanupRefused, OSError, ValueError) as exc:
+    except (RuntimeError, OSError, ValueError) as exc:
         details = {"items": results, "removed": completed, "stage": stage, "coverage": sorted(coverage)}
         details["effect"] = "partial" if completed else "none" if stage == "preflight" else "unknown"
         if isinstance(exc, cleanup_paths.CleanupPathError):
@@ -335,11 +375,15 @@ def generated_cleanup(repository: str, rule_name: str, *, policy_path: str = ".b
 
 
 def clean_generated(repository: str, rule_name: str, *, policy_path: str = ".basaltwater/cleanup.json",
-                    apply: bool = False, as_json: bool = False) -> int:
-    result = _cleanup(repository, rule_name, policy_path=policy_path, apply=apply, review=False)
+                    apply: bool = False, as_json: bool = False, expected_revision: str | None = None) -> int:
+    result = _cleanup(repository, rule_name, policy_path=policy_path, apply=apply,
+                      review=expected_revision is not None, expected_revision=expected_revision)
     for warning in result.pop("coverage"):
         print(warning, file=sys.stderr)
-    result.pop("revision", None)
+    if not result.get("revision"):
+        result.pop("revision", None)
+    elif not as_json:
+        print(f"Reviewed revision {result['revision']}")
     if as_json:
         return write_result(result)
     for item in result["items"]:

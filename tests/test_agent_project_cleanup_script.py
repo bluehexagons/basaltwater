@@ -380,5 +380,145 @@ class GeneratedOutputCleanupScriptTests(unittest.TestCase):
         self.assertTrue((self.root / "build/output.bin").exists())
 
 
+
+class DependencyEvictionTests(unittest.TestCase):
+    def setUp(self):
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.root = self.home / "repo"
+        self.root.mkdir()
+        self.git("init", "-q")
+        self.targets = ["node_modules", "amplify/node_modules"]
+        self.rule = {"name": "deps", "strategy": "generated", "instructions": "Rebuild each package.",
+                     "paths": self.targets, "reinstall": {
+                         self.targets[0]: [["npm", "ci"], ["npm", "run", "build"]],
+                         self.targets[1]: [["npm", "ci"], ["npm", "run", "build:deploy"]]}}
+        (self.root / ".basaltwater").mkdir()
+        self.write_policy()
+        (self.root / ".gitignore").write_text("node_modules/\n")
+        for target, commands in self.rule["reinstall"].items():
+            output = self.root / target
+            (output / "demo").mkdir(parents=True)
+            (output / "demo/index.js").write_text("generated")
+            (output / "demo/package.json").write_text('{"name":"demo","version":"1.0.0"}')
+            (output / ".bin").mkdir()
+            (output / ".bin/demo").symlink_to("../demo/index.js")
+            manifest = {"dependencies": {"demo": "1.0.0"}, "scripts": {commands[1][2]: "exit 1"}}
+            lock = {"lockfileVersion": 3, "packages": {"": manifest, "node_modules/demo": {
+                "version": "1.0.0", "integrity": "sha256-" + "A" * 43 + "="}}}
+            (output.parent / "package.json").write_text(json.dumps(manifest))
+            (output.parent / "package-lock.json").write_text(json.dumps(lock))
+        self.git("add", ".")
+        self.git("commit", "-qm", "Test package inputs")
+        self.enterContext(patch.object(agent_storage_inventory, "_mounts", return_value={"/": "ext4"}))
+        self.enterContext(patch("lib.agent.dependency_cleanup.effective_home", return_value=str(self.home)))
+        self.usage = self.enterContext(patch("lib.agent.dependency_cleanup.shutil.disk_usage"))
+        self.usage.return_value.total = 100 * 1024**3
+        self.usage.return_value.free = 1024
+        self.busy = self.enterContext(patch("lib.cleanup_paths.process_uses_path", return_value=False))
+
+    def git(self, *args):
+        subprocess.run(["git", "-C", str(self.root), "-c", "user.name=Test", "-c", "user.email=test@example.org",
+                        *args], check=True)
+
+    def write_policy(self):
+        (self.root / ".basaltwater/cleanup.json").write_text(json.dumps(
+            {"version": 1, "instructions": "Keep deployment state.", "rules": [self.rule]}))
+
+    def check(self, **kwargs):
+        return clean_generated.generated_cleanup(str(self.root), "deps", **kwargs)
+
+    def test_root_and_nested_packages_preserve_deployment_state(self):
+        keep = [self.root / "amplify" / name for name in (".config/local-env-info.json",
+                "#current-cloud-backend/state.json", "team-provider-info.json", ".env")]
+        for path in keep:
+            path.parent.mkdir(exist_ok=True)
+            path.write_text("local")
+        result = self.check()
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["reinstall"], self.rule["reinstall"])
+        self.assertFalse(self.check(apply=True)["ok"])
+        applied = self.check(apply=True, expected_revision=result["revision"])
+        self.assertTrue(applied["ok"], applied)
+        self.assertEqual(applied["removed"], [str(self.root / path) for path in self.targets])
+        self.assertTrue(all(path.read_text() == "local" for path in keep))
+        self.assertTrue(all(not (self.root / path).exists() for path in self.targets))
+
+    def test_deployment_steps_and_lockfiles_required_before_any_removal(self):
+        preview = self.check()
+        self.assertTrue(preview["ok"], preview)
+        for recipe in ([], [["npm", "install"]], [["npm", "ci"]], [["npm", "ci"], ["npm", "run", "unknown"]]):
+            self.rule["reinstall"][self.targets[1]] = recipe
+            self.write_policy()
+            self.assertFalse(self.check()["ok"])
+        self.rule["reinstall"] = preview["reinstall"]
+        self.write_policy()
+        (self.root / "amplify/package-lock.json").unlink()
+        self.assertFalse(self.check(apply=True, expected_revision=preview["revision"])["ok"])
+        self.assertTrue(all((self.root / path).is_dir() for path in self.targets))
+
+    def test_pressure_activity_and_content_are_rechecked(self):
+        reviewed = self.check()
+        self.assertTrue(reviewed["ok"], reviewed)
+        apply = dict(apply=True, expected_revision=reviewed["revision"])
+        self.usage.return_value.free = 12 * 1024**3
+        self.assertIn("pressure", self.check(**apply)["error"])
+        self.usage.return_value.free = 1024
+        # The checkout becomes active immediately before the first rename.
+        calls = []
+        def active(path, **kwargs):
+            if path == str(self.root):
+                calls.append(path)
+            return len(calls) > 1
+        self.busy.side_effect = active
+        self.assertIn("active", self.check(**apply)["error"])
+        self.busy.side_effect = None
+        (self.root / "node_modules/demo/index.js").write_text("different")
+        self.assertIn("changed", self.check(**apply)["error"])
+        self.assertTrue(all((self.root / path).is_dir() for path in self.targets))
+
+    def test_reject_unpinned_inputs_unsafe_links_and_implicit_rules(self):
+        link = self.root / "node_modules/.bin/demo"
+        link.unlink()
+        link.symlink_to("../../package.json")
+        self.assertIn("link", self.check()["error"])
+        link.unlink()
+        lock = self.root / "package-lock.json"
+        lock.write_text(lock.read_text().replace("A" * 43, "short"))
+        self.git("commit", "-qam", "Incomplete lock")
+        self.assertIn("Unpinned", self.check()["error"])
+        self.rule.pop("reinstall")
+        self.write_policy()
+        self.assertIn("explicit reinstall", self.check()["error"])
+
+    def test_reviewed_cli_and_unlisted_local_files(self):
+        with redirect_stdout(StringIO()) as output:
+            self.assertEqual(clean_generated.clean_generated(str(self.root), "deps", as_json=True), 0)
+        preview = json.loads(output.getvalue())
+        state = self.root / "amplify/node_modules/local-state"
+        state.write_text("keep")
+        result = self.check(apply=True, expected_revision=preview["revision"])
+        self.assertFalse(result["ok"])
+        self.assertTrue(state.is_file())
+        self.assertTrue((self.root / "node_modules").exists())
+
+
+class OwnerManagedDownloadTests(unittest.TestCase):
+    def test_t3_version_directories_are_inventory_only(self):
+        with tempfile.TemporaryDirectory() as home:
+            root = Path(home, ".t3/tools/cloudflared")
+            for version in ("2026.1.0", "2026.2.0"):
+                (root / version).mkdir(parents=True)
+                (root / version / "cloudflared").write_bytes(b"example")
+            with patch.object(agent_storage_inventory, "_mounts", return_value={"/": "ext4"}), \
+                    patch.object(agent_storage_inventory, "_ROOTS", [
+                        row for row in agent_storage_inventory._ROOTS if row[1] == "t3-downloads"]):
+                result = agent_storage_inventory.inspect_storage(home=home)
+            row, = result["candidates"]
+            self.assertEqual((row["owner"], row["cleanup_status"]), ("T3 Code", "owner_managed"))
+            self.assertEqual(len(row["largest_children"]), 2)
+            self.assertEqual(agent_storage_inventory._summarize_inventory(result)["candidates"][0]["owner"], "T3 Code")
+            self.assertEqual(len(list(root.iterdir())), 2)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -59,6 +59,7 @@ Each rule declares:
 | `instructions` | Reproducibility, retention, active-use and verification requirements |
 | `preview`, `apply` | Required literal argv arrays for script rules; forbidden for generated/agent rules; no automatic execution |
 | `archive` | Optional protected destination for agent-selected evidence |
+| `reinstall` | Required on generated npm dependency rules. Map each exact directory to its ordered list of command argument arrays. |
 | `min_age_days` | Optional minimum age, 1–36500 days; never sufficient authority to delete |
 
 Generated rules select whole directories and cannot use an age filter or archive.
@@ -141,6 +142,52 @@ targets and Git tracking, preserve retained evidence, then remove only authorize
 generated directories using the platform's filesystem tools. Do not copy the
 shared remover into each project or make a full Basaltwater setup necessary for
 normal development. A policy remains useful documentation without the CLI.
+
+## Opt in to npm dependency eviction
+
+Keep the active checkout ready for use. A project owner can add a rule like
+this to the policy's `rules` array for inactive checkouts. Test each recipe in
+its package directory on a fresh checkout first. Include the project's actual
+deployment build steps and keep local deployment configuration, environment
+files and cloud state outside the selected directories.
+
+```json
+{
+  "name": "dependencies",
+  "strategy": "generated",
+  "instructions": "Rebuild the app and the deployment package separately.",
+  "paths": ["node_modules", "amplify/node_modules"],
+  "reinstall": {
+    "node_modules": [["npm", "ci"], ["npm", "run", "build"]],
+    "amplify/node_modules": [["npm", "ci"], ["npm", "run", "build:deploy"]]
+  }
+}
+```
+
+Run from outside the checkout. After reviewing the exact targets and steps,
+use the preview's `revision` for apply.
+
+```bash
+basaltw agent storage clean-generated /absolute/repo --rule dependencies --json
+basaltw agent storage clean-generated /absolute/repo --rule dependencies --apply --expected-revision REVISION
+```
+
+Each selected directory must be ignored and untracked, with a clean, tracked
+`package.json` and npm v2 or v3 `package-lock.json` in its parent. The remover
+checks direct requirements, pinned versions and integrity fields, installed
+top-level package versions and declared script names. Include `build` and
+`build:deploy` when defined. These are static checks. No install or project
+script runs during cleanup. Workspaces, linked packages, loose local files at
+the top level and shared files are unsupported. Relative npm `.bin` links must
+stay inside the selected directory. The inspection budget is 250000 entries
+and 30 seconds per scan across the rule.
+
+Both preview and apply require free space below the user cache target on the
+selected filesystem (20% of capacity, bounded to 2–8 GiB). Active processes,
+T3 references, enabled or running tasks and incomplete activity evidence
+block eviction. Apply rechecks the recipe inputs, activity and pressure before
+each removal and stops if the first target frees enough space. Review any
+partial result before another pass.
 
 ## Agent curation and timeline evidence
 

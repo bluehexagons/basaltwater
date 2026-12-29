@@ -71,6 +71,7 @@ _ROOTS = (
     (".t3/userdata/providers/antigravity", "antigravity-t3-profiles", "Per-instance T3 Antigravity profiles (isolated GEMINI_HOME) holding credentials, settings, conversations, brain artifacts and logs under antigravity-acp. Never delete while enabled; sign out in T3 provider settings and inspect threads through T3 Code."),
     (".t3/userdata/antigravity-tmp", "antigravity-t3-temp", "Legacy T3 Antigravity temporary runtime directories; verify no active Antigravity session references them."),
     (".t3/tools/antigravity-acp", "antigravity-runtime", "Shared T3-managed Antigravity runtime. Update or remove through T3 Code provider settings after disabling Antigravity instances."),
+    (".t3/tools/cloudflared", "t3-downloads", "T3 Code manages cloudflared downloads. Only T3 can determine current, staged and rollback requirements. Inventory only."),
     (".t3/runtime/versions", "t3-runtimes", "Preserve the active runtime, rollback and all process references; use managed retention."),
     (".t3/userdata/logs", "t3-logs", "Prefer old numbered rotations; preserve current logs, sessions, attachments and application state."),
     (".t3/userdata/attachments", "session-attachments", "Preserve attachments referenced by sessions and visual development history; use app-managed retention."),
@@ -549,6 +550,8 @@ def inspect_storage(*, home: str | None = None, paths: list[str] | None = None,
             excluded = frozenset(os.path.basename(child) for child, _, _ in targets if os.path.dirname(child) == path)
         record = _scan(path, mounts, budget, entry_limit=limit, now=now, exclude_children=excluded)
         record.update(category=category, retention=caution)
+        if category == "t3-downloads":
+            record.update(owner="T3 Code", cleanup_status="owner_managed")
         if record["status"] in ("measured", "partial"):
             for item in (record, *record["largest_children"]):
                 convention = _cache_convention(item["path"], home)
@@ -566,7 +569,7 @@ def _summarize_inventory(result: dict) -> dict:
     summary = {**result, "view": "summary", "candidates": []}
     summary["absent_candidates_omitted"] = sum(row["status"] == "absent" and row["category"] != "selected" for row in result["candidates"])
     fields = ("path", "category", "status", "allocated_bytes", "issues", "retention", "cleanup_convention",
-              "legacy_desktop_artifacts")
+              "legacy_desktop_artifacts", "owner", "cleanup_status")
     for row in result["candidates"]:
         if row["status"] == "absent" and row["category"] != "selected":
             continue
@@ -628,6 +631,8 @@ def add_storage_parser(commands: argparse._SubParsersAction) -> None:
     mode = clean.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", help="Preview without deleting (default)")
     mode.add_argument("--apply", action="store_true", help="Remove the rule's generated directories after preflight")
+    clean.add_argument("--expected-revision", metavar="REVISION",
+                       help="Require a matching content preview when applying a dependency rule")
     clean.add_argument("--json", action="store_true", help="Emit one JSON result object")
     actions.add_parser("downloads", help="Preview daily retention for Playwright, NVM, npx, Node compile and Yarn caches without deleting files")
     go = actions.add_parser("clean-go-build", help="Preview native Go build-cache cleanup with active-build checks")
@@ -722,7 +727,9 @@ def run_storage_command(args: argparse.Namespace) -> int:
         if args.agent_storage_command == "clean-generated":
             from lib.agent.generated_cleanup import clean_generated
 
-            return clean_generated(args.repository, args.rule, policy_path=args.policy, apply=args.apply, as_json=args.json)
+            options = {"expected_revision": args.expected_revision} if args.expected_revision else {}
+            return clean_generated(args.repository, args.rule, policy_path=args.policy, apply=args.apply,
+                                   as_json=args.json, **options)
         if args.agent_storage_command == "project":
             from lib.agent.project_cleanup import inspect_project_cleanup
 

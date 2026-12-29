@@ -135,7 +135,7 @@ def remove_checked_path(path: str, expected: os.stat_result, *, uid: int,
 
 
 def process_uses_path(path: str, proc_root: str = "/proc", *, uid: int | None = None,
-                      include_open_files: bool = False,
+                      include_open_files: bool = False, ignore_cleanup_handles: bool = False,
                       on_incomplete: Callable[[], None] | None = None) -> bool:
     """Check owner process paths; optionally include bounded open descriptors.
 
@@ -175,6 +175,10 @@ def process_uses_path(path: str, proc_root: str = "/proc", *, uid: int | None = 
                     arguments = handle.read(65537)
                 if len(arguments) > 65536:
                     return True
+                if ignore_cleanup_handles and int(entry.name) == os.getpid():
+                    # The cleanup command names the checkout and pins its parent
+                    # directories during disposal. Its cwd and exe still count.
+                    continue
                 for argument in arguments.split(b"\0"):
                     for value in (argument, argument.split(b"=", 1)[-1]):
                         if value == encoded_path or value.startswith(encoded_path + os.sep.encode()):

@@ -116,6 +116,11 @@ local branch as well as the worktree.
 
 ### Other storage evidence
 
+The `t3-downloads` row measures `~/.t3/tools/cloudflared` and shows the largest
+version directories in the full inventory. Its owner is T3 Code and its
+cleanup status is `owner_managed`. Only T3 can reconcile these downloads with
+current, staged and rollback requirements. Basaltwater leaves them in place.
+
 The `browser-test-evidence` row covers retained runs from `make browser-test`.
 The `other-basaltwater-state` row measures the rest of
 `~/.local/state/basaltwater`, excluding child directories with their own rows.
