@@ -47,6 +47,7 @@ def build_cachyos_steps(config: SetupConfig) -> list[tuple[str, StepFunc]]:
         reconcile_cachyos_user_cache,
         save_cachyos_setup,
         report_cachyos_host_health,
+        update_weekly_cleanup,
         upgrade_cachyos_packages,
     )
     from lib.agent.skill_bundles import SKILL_AGENT_TOOLS
@@ -91,6 +92,7 @@ def build_cachyos_steps(config: SetupConfig) -> list[tuple[str, StepFunc]]:
     steps.append(("Checking local coding tool readiness", report_cachyos_readiness))
     steps.append((f"Pruning old CachyOS package downloads (keeps {KEEP_VERSIONS} versions and {MIN_AGE_DAYS} days)",
                   cleanup_cachyos_packages))
+    steps.append(("Updating the weekly cleanup if enabled", update_weekly_cleanup))
     steps.append(("Reconciling developer-tool caches", reconcile_cachyos_user_cache))
     # Start an enrollment deadline after potentially lengthy tool installation,
     # leaving the caller the requested window when setup returns.

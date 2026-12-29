@@ -19,7 +19,9 @@ from lib.validators import validate_username
 
 UFW_RULE_FILES = (Path("/etc/ufw/user.rules"), Path("/etc/ufw/user6.rules"))
 SYNC_DATABASES = Path("/var/lib/pacman/sync")
+SYSTEM_UNITS = Path("/etc/systemd/system")
 WEEKLY_CLEANUP = Path("/usr/local/lib/basaltwater-cachyos-cleanup")
+WEEKLY_CLEANUP_SOURCE = Path("scripts/cachyos-cleanup")
 # systemd names units created by systemd-run without --unit this way.
 _TRANSIENT_UNIT = re.compile(r"run-(?:p[0-9]+-i[0-9]+|r[0-9a-f]+|u[0-9]+)\.(?:scope|service)")
 
@@ -248,9 +250,12 @@ def _sync_age() -> str:
 
 def collect_package_config_health(probe, uid: int) -> list[tuple[str, str, str]]:
     """Count pending pacman configuration backups without publishing paths."""
-    from common.cachyos_cleanup import split_package_configs
+    from common.cachyos_cleanup import PACMAN_CONF_BACKUP, split_package_configs
 
     status, output = probe(["/usr/bin/pacdiff", "--output", "--pacmandb", "--nocolor"], uid)
+    if status == "missing":
+        return [("health.package-configs", "deferred",
+                 "Pending package configuration not checked; install pacman-contrib for pacdiff.")]
     # The probe merges diagnostics, so any other line makes the scan incomplete.
     if status != "ok" or any(line and not line.startswith("/") for line in output.splitlines()):
         return [("health.package-configs", "deferred",
@@ -258,22 +263,44 @@ def collect_package_config_health(probe, uid: int) -> list[tuple[str, str, str]]
     review, mirrorlists = split_package_configs(output)
     if review:
         return [("health.package-configs", "deferred",
-                 f"{len(review)} package configuration files need review; inspect with sudo pacdiff --output. "
-                 "Merge pacman.conf changes by hand to keep your CachyOS repositories.")]
+                 f"{len(review)} package configuration files need review; inspect with sudo pacdiff --output."
+                 + (" Merge pacman.conf changes by hand to keep your CachyOS repositories."
+                    if PACMAN_CONF_BACKUP in review else ""))]
     return [("health.package-configs", "available", "No package configuration files need review."
              + (f" {mirrorlists} mirror list copies need no merge." if mirrorlists else ""))]
 
 
-def _weekly_cleanup_current(source: Path) -> bool:
-    """Compare the installed cleanup policy with this source tree."""
-    installed = [*WEEKLY_CLEANUP.glob("common/**/*.py"), *WEEKLY_CLEANUP.glob("lib/agent/*.py"),
-                 WEEKLY_CLEANUP / "lib/maintenance_defaults.py"]
-    # The other installed lib modules are general helpers that change often.
-    return all(
-        read_regular_file(str(path), max_bytes=1024 * 1024)
-        == read_regular_file(str(source / path.relative_to(WEEKLY_CLEANUP)), max_bytes=1024 * 1024)
-        for path in installed
-    )
+def _weekly_cleanup_unit(uid: int) -> str | None:
+    try:
+        account = pwd.getpwuid(uid).pw_name
+    except KeyError:
+        return None
+    return f"basaltwater-cachyos-cleanup@{account}" if validate_username(account) else None
+
+
+def weekly_cleanup_enabled(probe, uid: int) -> bool:
+    """Return whether this account opted in to the root-owned weekly cleanup."""
+    unit = _weekly_cleanup_unit(uid)
+    if unit is None or not (WEEKLY_CLEANUP / ".managed").is_file():
+        return False
+    timer = _unit_properties(probe, uid, unit + ".timer", ("UnitFileState",))
+    return timer == {"UnitFileState": "enabled"}
+
+
+def weekly_cleanup_installer(source: Path) -> list[str] | None:
+    """Return the command that updates the installed copy, or None if it matches."""
+    pairs = [(path, source / path.relative_to(WEEKLY_CLEANUP)) for path in WEEKLY_CLEANUP.glob("**/*.py")]
+    pairs += [(SYSTEM_UNITS / name, source / WEEKLY_CLEANUP_SOURCE / name) for name in (
+        "basaltwater-cachyos-cleanup@.service", "basaltwater-cachyos-cleanup@.timer")]
+    try:
+        if all(read_regular_file(str(installed), max_bytes=1024 * 1024)
+               == read_regular_file(str(current), max_bytes=1024 * 1024) for installed, current in pairs):
+            return None
+    except (OSError, ValueError):
+        pass  # A removed or unreadable file also needs a new copy.
+    command = ["sudo", "/usr/bin/bash", str(source / WEEKLY_CLEANUP_SOURCE / "install.sh")]
+    # Keep the retention policy chosen when this copy was installed.
+    return [*command, "--compact-packages"] if (WEEKLY_CLEANUP / ".compact-packages").is_file() else command
 
 
 def collect_weekly_cleanup_health(probe, uid: int) -> list[tuple[str, str, str]]:
@@ -281,13 +308,9 @@ def collect_weekly_cleanup_health(probe, uid: int) -> list[tuple[str, str, str]]
     name = "maintenance.weekly-cleanup"
     if not (WEEKLY_CLEANUP / ".managed").is_file():
         return []
-    try:
-        account = pwd.getpwuid(uid).pw_name
-    except KeyError:
-        account = ""
-    if not validate_username(account):
+    unit = _weekly_cleanup_unit(uid)
+    if unit is None:
         return [(name, "deferred", "Weekly cleanup timer could not be matched to this account.")]
-    unit = f"basaltwater-cachyos-cleanup@{account}"
     service = _unit_properties(probe, uid, unit + ".service", ("ActiveState", "Result"))
     timer = _unit_properties(probe, uid, unit + ".timer", ("ActiveState", "UnitFileState"))
     if service is None or timer is None:
@@ -297,15 +320,13 @@ def collect_weekly_cleanup_health(probe, uid: int) -> list[tuple[str, str, str]]
                  "service with sudo journalctl.")]
     if timer["ActiveState"] != "active" or timer["UnitFileState"] != "enabled":
         return [(name, "deferred", "Weekly cleanup is installed, but its timer is not active and enabled for this account.")]
-    try:
-        current = _weekly_cleanup_current(Path(__file__).resolve().parent.parent)
-    except (OSError, ValueError):
-        current = False
-    if not current:
-        compact = " --compact-packages" if (WEEKLY_CLEANUP / ".compact-packages").is_file() else ""
-        return [(name, "deferred", "Weekly cleanup runs a different policy than this Basaltwater source. From the "
-                 f"source directory, run sudo /usr/bin/bash scripts/cachyos-cleanup/install.sh{compact}")]
-    return [(name, "available", "Weekly cleanup timer is active and its policy matches this Basaltwater source.")]
+    command = weekly_cleanup_installer(Path(__file__).resolve().parent.parent)
+    if command is not None:
+        # Name the installer relative to the source so reports stay free of paths.
+        arguments = " ".join([str(WEEKLY_CLEANUP_SOURCE / "install.sh"), *command[3:]])
+        return [(name, "deferred", "Weekly cleanup differs from this Basaltwater source. Setup and refresh update it; "
+                 f"or from the source directory, run sudo /usr/bin/bash {arguments}")]
+    return [(name, "available", "Weekly cleanup timer is active and matches this Basaltwater source.")]
 
 
 def collect_host_health(probe, uid: int, *, home: Path | None = None) -> list[tuple[str, str, str]]:

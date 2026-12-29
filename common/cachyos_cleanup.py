@@ -50,7 +50,7 @@ _ENVIRONMENT = {"LC_ALL": "C", "PATH": "/usr/bin:/bin"}
 # finished files into the cache. An interrupted transaction leaves it behind.
 _DOWNLOAD_DIRECTORY = re.compile(r"download-[A-Za-z0-9]{6}")
 _MIRRORLIST_BACKUP = re.compile(r"/etc/pacman\.d/[A-Za-z0-9_-]*mirrorlist\.pacnew")
-_PACMAN_CONF_BACKUP = "/etc/pacman.conf.pacnew"
+PACMAN_CONF_BACKUP = "/etc/pacman.conf.pacnew"
 
 
 @dataclass(frozen=True)
@@ -377,6 +377,9 @@ def print_pending_package_configs() -> None:
     try:
         result = run_captured(["/usr/bin/pacdiff", "--output", "--pacmandb", "--nocolor"],
                               env=_ENVIRONMENT, timeout=30, max_bytes=128 * 1024)
+    except FileNotFoundError:
+        print("  Pending package configuration not checked. Install pacman-contrib for pacdiff.")
+        return
     except (OSError, subprocess.SubprocessError):
         print("  WARNING: Could not check pending package configuration. Inspect with `sudo pacdiff --output`.")
         return
@@ -388,7 +391,7 @@ def print_pending_package_configs() -> None:
         print(f"  WARNING: {len(review)} package configuration files need review. Inspect with `sudo pacdiff --output`.")
         for path in review[:10]:
             print(f"    {path!r}")
-        if _PACMAN_CONF_BACKUP in review:
+        if PACMAN_CONF_BACKUP in review:
             print("    The packaged pacman.conf can omit your CachyOS repositories. Merge changes; do not overwrite yours.")
     if mirrorlists:
         print(f"  Mirror lists: {mirrorlists} packaged copies are pending. "
@@ -409,7 +412,8 @@ def _cleanup_packages(config: SetupConfig, *, pressure: bool) -> None:
         return
     if not prune_package_cache(dry_run=True, pressure=pressure):
         return
-    command = ["/usr/bin/python3", str(Path(__file__).resolve()), "--apply"]
+    # Root must not import from the environment or leave bytecode in the user's source.
+    command = ["/usr/bin/python3", "-I", "-B", str(Path(__file__).resolve()), "--apply"]
     if pressure:
         command.append("--pressure")
     if os.geteuid() != 0:

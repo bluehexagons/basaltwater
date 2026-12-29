@@ -70,7 +70,7 @@ def notify_weekly_summary(summary: Mapping[str, Any]) -> bool:
     subject = {"error": "Error: CachyOS weekly maintenance failed",
                "warning": "Warning: CachyOS weekly maintenance needs attention",
                "info": "CachyOS weekly maintenance completed"}[status]
-    message = f"Removed {reclaimed:,} bytes from {archives:,} package archives."
+    message = f"Removed {reclaimed:,} bytes of package downloads, including {archives:,} package archives."
     if free_bytes is not None:
         message += f" Package-cache filesystem has {free_bytes:,} bytes free."
     if "user_reclaimed_bytes" in summary:

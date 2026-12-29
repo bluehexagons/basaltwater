@@ -362,7 +362,7 @@ class PackageCleanupTests(unittest.TestCase):
                 patch.object(cleanup.os, "geteuid", return_value=1000):
             cleanup.cleanup_cachyos_packages(SimpleNamespace(dry_run=False))
         argv = self.run.call_args.args[0]
-        self.assertEqual(argv[:2], ["sudo", "/usr/bin/python3"])
+        self.assertEqual(argv[:4], ["sudo", "/usr/bin/python3", "-I", "-B"])
         self.assertEqual(argv[-1], "--apply")
         self.assertTrue(self.run.call_args.kwargs["interactive"])
 
@@ -384,7 +384,7 @@ class PendingPackageConfigTests(unittest.TestCase):
         paths = "/etc/example.conf.pacnew\n/etc/previous.conf.pacsave\n"
         capture.side_effect = [subprocess.CompletedProcess([], 0, paths, ""),
                                subprocess.CompletedProcess([], 0, "", ""),
-                               FileNotFoundError()]
+                               subprocess.TimeoutExpired("pacdiff", 30), FileNotFoundError()]
         config = SimpleNamespace(dry_run=False)
         cleanup.report_pending_package_configs(config)
         self.assertEqual(capture.call_args.args[0],
@@ -396,8 +396,10 @@ class PendingPackageConfigTests(unittest.TestCase):
         output.assert_not_called()
         cleanup.report_pending_package_configs(config)
         self.assertIn("Could not check pending package configuration", output.call_args.args[0])
+        cleanup.report_pending_package_configs(config)
+        self.assertIn("Install pacman-contrib", output.call_args.args[0])
         cleanup.report_pending_package_configs(SimpleNamespace(dry_run=True))
-        self.assertEqual(capture.call_count, 3)
+        self.assertEqual(capture.call_count, 4)
 
     @patch.object(cleanup, "is_dry_run", return_value=False)
     @patch.object(cleanup, "run_captured")

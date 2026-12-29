@@ -144,6 +144,30 @@ class CachyOSSetupTests(unittest.TestCase):
             ["--system-type", "agent_cachyos", "--username", "human", "--agent-tool", "codex"]), for_remote=True)
         self.assertEqual(config, self.config())
 
+    def test_weekly_cleanup_is_updated_only_when_enabled_and_outdated(self):
+        command = ["sudo", "/usr/bin/bash", "/example/scripts/cachyos-cleanup/install.sh", "--compact-packages"]
+        completed = [subprocess.CompletedProcess(command, code) for code in (0, 1)]
+        for enabled, installer, outcome, message in (
+            (False, command, None, "not enabled"),
+            (True, None, None, "already matches"),
+            (True, command, completed[0], "Weekly cleanup updated"),
+            (True, command, completed[1], "keeps its previous version"),
+            (True, command, steps.CommandTimeoutError("install", 600), "keeps its previous version"),
+        ):
+            with self.subTest(message=message, outcome=outcome), \
+                    patch("lib.cachyos_health.weekly_cleanup_enabled", return_value=enabled), \
+                    patch("lib.cachyos_health.weekly_cleanup_installer", return_value=installer), \
+                    patch.object(steps, "run", side_effect=[outcome]) as run, \
+                    patch("sys.stdout", new_callable=io.StringIO) as output:
+                steps.update_weekly_cleanup(self.config())
+            self.assertIn(message, output.getvalue())
+            if outcome is None:
+                run.assert_not_called()
+            else:
+                self.assertEqual(run.call_args.args[0], command)
+                self.assertTrue(run.call_args.kwargs["interactive"])
+                self.assertFalse(run.call_args.kwargs["check"])
+
     def test_dry_run_never_invokes_steps_or_system_probes(self):
         from lib.remote_utils import is_dry_run, set_dry_run
         set_dry_run(False)

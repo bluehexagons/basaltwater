@@ -56,7 +56,9 @@
 Every setup run checks for package-cache pressure before installing tools and
 performs ordinary cleanup after tool readiness. It installs
 `pacman-contrib` to order package versions with `pacsort`. Setup leaves
-cleanup scheduling to the workstation. [pacsort manual](https://man.archlinux.org/man/pacsort.8.en)
+cleanup scheduling to the workstation and updates the
+[weekly cleanup](#optional-weekly-cleanup) only where you enabled it.
+[pacsort manual](https://man.archlinux.org/man/pacsort.8.en)
 
 Current CachyOS already offers cache cleanup in Shelly's Utilities page, and
 `paccache` is available through its repositories. This setup pass adds the
@@ -119,9 +121,7 @@ place. Deferred cleanup can run on a later setup invocation.
 On an established CachyOS workstation with `pacman-contrib`, `util-linux` and
 systemd, run the following from a trusted, reviewed Basaltwater checkout as
 the desktop user. Use a clean source tree because the installer copies Python
-modules from `lib/` for privileged use. Run it again after updating Basaltwater
-to refresh the installed copy. When the installed policy differs from the
-source, setup and the doctor report it as `maintenance.weekly-cleanup`.
+modules from `lib/` for privileged use.
 
 ```fish
 sudo /usr/bin/bash scripts/cachyos-cleanup/install.sh
@@ -133,6 +133,11 @@ The installer previews both policies before enabling a persistent weekly
 system timer. A missed run can catch up after boot with up to an hour of
 random delay. The root-owned copy under
 `/usr/local/lib/basaltwater-cachyos-cleanup` runs independently of the checkout.
+While the timer is enabled for your account, setup and `basaltw refresh` rerun
+the installer with the same package policy when that copy or its units differ
+from the Basaltwater source. A failed update keeps the previous copy. After
+changing the source another way, such as with `basaltw channel`, run the
+installer again.
 The launcher checks protected processes and drops privileges for the cache
 worker. This lets it retire superseded Codex backups even when the desktop
 account cannot inspect every process. It keeps the recorded rollback and
@@ -290,7 +295,8 @@ They stay listed until `systemctl reset-failed` (`systemctl --user reset-failed`
 for the user manager) clears them.
 `health.package-configs` counts pending `.pacnew` and similar files. When the
 [weekly cleanup](#optional-weekly-cleanup) is installed,
-`maintenance.weekly-cleanup` checks its last result, timer and installed policy.
+`maintenance.weekly-cleanup` checks its last result, its timer and whether the
+installed copy matches the source.
 Update observations use existing pacman metadata and show when it last changed.
 It may be stale and does not cover AUR releases. Sync database errors leave the update count unknown even
 when local package versions are readable. Setup prints the same host observations before installing

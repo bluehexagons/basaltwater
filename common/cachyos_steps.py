@@ -24,6 +24,7 @@ from lib.command_results import command_error
 from lib.config import SetupConfig
 from lib.github_api import github_git_url
 from lib.github_clone import clone_github_repository
+from lib.maintenance_defaults import CLEANUP_COMMAND_TIMEOUT_SECONDS
 from lib.cachyos_pacman_fallback import (
     can_retry_with_mirror_fallback,
     retry_pacman_upgrade_with_fallback,
@@ -338,13 +339,36 @@ def cachyos_packages(config: SetupConfig) -> list[str]:
 def report_cachyos_host_health(config: SetupConfig) -> None:
     """Observe host readiness before any package changes; never repair the OS."""
     from lib.cachyos_doctor import _probe
-    from lib.cachyos_health import collect_host_health, collect_weekly_cleanup_health
+    from lib.cachyos_health import collect_host_health
 
-    uid = os.getuid()
-    for name, state, reason in (*collect_host_health(_probe, uid, home=_home(config)),
-                                *collect_weekly_cleanup_health(_probe, uid)):
+    for name, state, reason in collect_host_health(_probe, os.getuid(), home=_home(config)):
         marker = "⚠ " if state == "failed" else ""
         print(f"  {marker}{name}: {state} — {reason}")
+
+
+def update_weekly_cleanup(config: SetupConfig) -> None:
+    """Update the root-owned weekly cleanup only where this account enabled it."""
+    if config.dry_run or is_dry_run():
+        print("  [DRY-RUN] Would update the weekly cleanup if this account has enabled it")
+        return
+    from lib.cachyos_doctor import _probe
+    from lib.cachyos_health import weekly_cleanup_enabled, weekly_cleanup_installer
+
+    if not weekly_cleanup_enabled(_probe, os.getuid()):
+        print("  Weekly cleanup is not enabled for this account; nothing to update")
+        return
+    command = weekly_cleanup_installer(Path(__file__).resolve().parent.parent)
+    if command is None:
+        print("  Weekly cleanup already matches this Basaltwater source")
+        return
+    try:
+        updated = run(command, check=False, interactive=True,
+                      timeout=CLEANUP_COMMAND_TIMEOUT_SECONDS).returncode == 0
+    except CommandTimeoutError:
+        updated = False
+    # The installer replaces the copy in one step, so a failure keeps the old one.
+    print("  Weekly cleanup updated" if updated else
+          "  ⚠ Weekly cleanup was not updated and keeps its previous version. Retry with: " + shlex.join(command))
 
 
 def _defer_cachyos_upgrade(

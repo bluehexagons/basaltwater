@@ -25,6 +25,7 @@ class HealthTests(unittest.TestCase):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(patch.object(health, "SYNC_DATABASES", self.root / "sync"))
         self.enterContext(patch.object(health, "WEEKLY_CLEANUP", self.root / "cleanup"))
+        self.enterContext(patch.object(health, "SYSTEM_UNITS", self.root / "units"))
 
     def test_leftover_one_off_units_are_not_reported_as_broken_services(self):
         transient = ("  run-p123-i456.scope loaded failed failed private-command\n"
@@ -64,13 +65,17 @@ class HealthTests(unittest.TestCase):
             (("ok", mirrors), "available", "1 mirror list copies need no merge"),
             (("ok", mirrors + "/etc/private.conf.pacnew\n"), "deferred", "1 package configuration files need review"),
             (("ok", "error: private\n" + mirrors), "deferred", "not checked"),
-            (("missing", ""), "deferred", "not checked"),
+            (("error", ""), "deferred", "not checked"),
+            (("missing", ""), "deferred", "install pacman-contrib"),
+            (("ok", "/etc/pacman.conf.pacnew\n"), "deferred", "keep your CachyOS repositories"),
         ):
             with self.subTest(response=response):
                 [(name, observed, reason)] = health.collect_package_config_health(lambda *_: response, 1000)
                 self.assertEqual((name, observed), ("health.package-configs", state))
                 self.assertIn(text, reason)
                 self.assertNotIn("private", reason)
+                if "/etc/pacman.conf.pacnew" not in response[1]:
+                    self.assertNotIn("Merge pacman.conf", reason)
 
     def test_weekly_cleanup_reports_failure_missing_timer_and_outdated_policy(self):
         self.assertEqual(health.collect_weekly_cleanup_health(lambda *_: self.fail("not installed"), 1000), [])
@@ -81,8 +86,12 @@ class HealthTests(unittest.TestCase):
             target = health.WEEKLY_CLEANUP / module
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes((source / module).read_bytes())
+        health.SYSTEM_UNITS.mkdir()
+        units_source = source / health.WEEKLY_CLEANUP_SOURCE
+        unit_files = [health.SYSTEM_UNITS / f"basaltwater-cachyos-cleanup@.{kind}" for kind in ("service", "timer")]
+        for unit_file in unit_files:
+            unit_file.write_bytes((units_source / unit_file.name).read_bytes())
         (health.WEEKLY_CLEANUP / ".managed").touch()
-        (health.WEEKLY_CLEANUP / "lib/unrelated.py").write_text("changed helper")
         service = {"ActiveState": "inactive", "Result": "success"}
         timer = {"ActiveState": "active", "UnitFileState": "enabled"}
         units = []
@@ -110,12 +119,34 @@ class HealthTests(unittest.TestCase):
                 self.assertEqual(state, "deferred")
                 self.assertIn("not active and enabled", reason)
             self.assertIn("could not be inspected", collect(timer={"private": "value"})[1])
-            (health.WEEKLY_CLEANUP / modules[0]).write_text("previous policy")
-            state, reason = collect()
-            self.assertEqual(state, "deferred")
-            self.assertTrue(reason.endswith("scripts/cachyos-cleanup/install.sh"))
+            # Any installed helper, unit or removed module makes the copy outdated.
+            removed = health.WEEKLY_CLEANUP / "lib/removed_example.py"
+            for path in (health.WEEKLY_CLEANUP / modules[0], health.WEEKLY_CLEANUP / modules[-1], *unit_files, removed):
+                original = path.read_bytes() if path.exists() else None
+                path.write_text("previous version")
+                with self.subTest(path=path.name):
+                    state, reason = collect()
+                    self.assertEqual(state, "deferred")
+                    self.assertTrue(reason.endswith("sudo /usr/bin/bash scripts/cachyos-cleanup/install.sh"))
+                if original is None:
+                    path.unlink()
+                else:
+                    path.write_bytes(original)
+            self.assertIsNone(health.weekly_cleanup_installer(source))
+            unit_files[0].unlink()
+            installer = str(source / "scripts/cachyos-cleanup/install.sh")
+            self.assertTrue(Path(installer).is_file())
+            self.assertEqual(health.weekly_cleanup_installer(source), ["sudo", "/usr/bin/bash", installer])
             (health.WEEKLY_CLEANUP / ".compact-packages").touch()
+            self.assertEqual(health.weekly_cleanup_installer(source),
+                             ["sudo", "/usr/bin/bash", installer, "--compact-packages"])
             self.assertTrue(collect()[1].endswith("install.sh --compact-packages"))
+            for response, expected in ((("ok", "UnitFileState=enabled\n"), True), (("error", ""), False),
+                                       (("ok", "UnitFileState=disabled\n"), False)):
+                self.assertIs(health.weekly_cleanup_enabled(lambda *_: response, 1000), expected)
+            (health.WEEKLY_CLEANUP / ".managed").unlink()
+            self.assertFalse(health.weekly_cleanup_enabled(lambda *_: self.fail("not installed"), 1000))
+            (health.WEEKLY_CLEANUP / ".managed").touch()
         with patch.object(health.pwd, "getpwuid", side_effect=KeyError):
             self.assertEqual(health.collect_weekly_cleanup_health(
                 lambda *_: self.fail("no account"), 1000)[0][1], "deferred")
