@@ -113,7 +113,7 @@ class CodexLifecycleTests(unittest.TestCase):
         self.assertTrue(old.exists())
         self.assertTrue(Path(result["backup_path"]).exists())
 
-    def test_noop_update_discards_redundant_snapshot_and_keeps_prior_rollback(self):
+    def test_noop_update_preserves_prior_rollback_and_defers_if_visibility_incomplete(self):
         first = self.update()
         self.assertEqual(first["status"], "updated")
         backup_dir = self.home / ".local/state/basaltwater/agent-backups"
@@ -129,9 +129,9 @@ class CodexLifecycleTests(unittest.TestCase):
 
         self.assertEqual(second["status"], "current")
         self.assertEqual(second["backup_path"], first["backup_path"])
-        self.assertNotIn("backup_cleanup_deferred", second)
+        self.assertTrue(second["backup_cleanup_deferred"])
         snapshots = [entry.name for entry in backup_dir.iterdir() if entry.name.startswith("codex-package-")]
-        self.assertEqual(len(snapshots), 1)
+        self.assertEqual(len(snapshots), 2)
         self.assertEqual(Path(second["backup_path"]).read_text(), "1.0.0")
 
     def test_noop_update_without_prior_package_snapshot_keeps_initial_snapshot(self):
@@ -146,14 +146,92 @@ class CodexLifecycleTests(unittest.TestCase):
         new = agent_cli._backup_executable("codex", str(self.launcher), str(self.home))
         self.launcher.unlink()
         self.launcher.symlink_to(new)
-        state_path = agent_cli._state_path(str(self.home))
         record = {"tool": "codex", "status": "current", "backup_path": new}
-        state = {"schema_version": 1, "tools": {"codex": record}}
         kept = agent_cli._release_redundant_codex_backup(
-            str(self.home), state_path, state, record, new, prior, str(self.launcher),
+            str(self.home), record, None, new, prior, str(self.launcher),
         )
         self.assertEqual(kept, new)
         self.assertTrue(Path(new).is_file())
+
+    def channel_fixture(self):
+        previous = self.release("0.9.0")
+        for package in (previous, self.package):
+            for relative in ("bin/codex-exec-server", "codex-resources/bwrap", "codex-path/rg"):
+                path = package / relative
+                path.parent.mkdir(exist_ok=True)
+                path.write_text("fixture")
+                path.chmod(0o755)
+            binary = package / "bin/codex"
+            binary.write_text("codex-cli " + binary.read_text())
+        current = self.root / "current"
+        current.unlink()
+        current.symlink_to(self.package)
+        info = current.lstat()
+        seconds, nanos = divmod(info.st_ctime_ns, 10**9)
+        (self.root / "selection-history").write_text(
+            f"{self.package.name}\n{previous.name}\n{info.st_dev} {info.st_ino} {seconds}.{nanos:09d}\n")
+        (self.root / "auto-update-version").write_text(self.package.name)
+        return previous
+
+    def test_confirmed_latest_channel_avoids_snapshot_and_installer(self):
+        self.channel_fixture()
+        latest = {"tag_name": "rust-v1.0.0", "assets": [
+            {"name": name, "digest": "sha256:" + "a" * 64}
+            for name in ("codex-package-x86_64-linux-musl.tar.gz", "codex-package_SHA256SUMS")]}
+        with patch("lib.agent.codex_integrity._latest", return_value=latest), \
+                patch.object(agent_cli, "_backup_executable") as backup, \
+                patch.object(agent_cli, "_invoke_agent_update") as invoke:
+            result = agent_cli.update_agent_tools(["codex"], home=str(self.home))[0]
+        self.assertTrue(result["channel_verified"])
+        backup.assert_not_called()
+        invoke.assert_not_called()
+
+    def duplicate_fixture(self):
+        previous = self.channel_fixture()
+        with patch("lib.agent.codex_integrity._latest", side_effect=OSError()), \
+                patch.object(agent_cli, "_invoke_agent_update", return_value={"returncode": 0}):
+            record = agent_cli.update_agent_tools(["codex"], home=str(self.home))[0]
+        self.state_path = Path(agent_cli._state_path(str(self.home)))
+        self.proc = self.home / "proc"
+        self.proc.mkdir()
+        return previous, Path(record["backup_path"])
+
+    def test_rollback_is_durable_before_disposal_and_survives_vendor_pruning(self):
+        import shutil
+
+        previous, old = self.duplicate_fixture()
+        state = self.state_path.read_bytes()
+        self.assertIn(old.parents[2].name, self.reconcile_backups(dry_run=True).selected)
+        self.assertEqual(state, self.state_path.read_bytes())
+        with patch("lib.agent.storage.remove_checked_path", side_effect=KeyboardInterrupt), \
+                self.assertRaises(KeyboardInterrupt):
+            self.reconcile_backups()
+        backup = Path(json.loads(self.state_path.read_text())["tools"]["codex"]["backup_path"])
+        self.assertTrue(backup.samefile(previous / "bin/codex"))
+        self.assertTrue(old.exists())
+        shutil.rmtree(previous)
+        self.assertEqual(backup.read_text(), "codex-cli 0.9.0")
+        process = self.proc / "123"
+        process.mkdir()
+        (process / "exe").symlink_to(old)
+        self.assertIn(old.parents[2].name, self.reconcile_backups().active)
+        self.assertTrue(old.exists())
+        (process / "exe").unlink()
+        process.rmdir()
+        self.assertIn(old.parents[2].name, self.reconcile_backups().removed)
+        self.assertTrue(backup.exists())
+
+    def test_corrupt_previous_package_never_replaces_duplicate(self):
+        previous, old = self.duplicate_fixture()
+        (previous / "bin/codex").write_text("broken")
+        self.assertFalse(self.reconcile_backups().removed)
+        self.assertTrue(old.exists())
+
+    def test_same_version_changed_resources_keep_independent_recovery(self):
+        _, old = self.duplicate_fixture()
+        (self.package / "codex-resources/bwrap").write_text("changed")
+        self.assertFalse(self.reconcile_backups().removed)
+        self.assertEqual((old.parents[1] / "codex-resources/bwrap").read_text(), "fixture")
 
     def test_backup_cleanup_retains_active_and_selected_snapshots(self):
         old = agent_cli._backup_executable("codex", str(self.launcher), str(self.home))

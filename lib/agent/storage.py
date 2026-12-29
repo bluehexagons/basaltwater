@@ -9,8 +9,9 @@ import re
 import stat
 import time
 from dataclasses import dataclass
+from pathlib import Path
 
-from lib.atomic_io import read_json_file
+from lib.atomic_io import read_json_file, write_json_atomic
 from lib.cleanup_paths import remove_checked_path
 from lib.cleanup_process_observer import observed_executables
 from lib.validation import validate_filesystem_path
@@ -354,6 +355,45 @@ def _reconcile_codex_update_backups(
     )
 
 
+def _replace_duplicate(home: str, state_path: str, state: dict, record: dict, *, dry_run: bool) -> str:
+    """Pin the vendor rollback independently before dropping the duplicate."""
+    from lib.agent.codex_integrity import duplicate, package_digest, previous_release, snapshot
+
+    keep = record["backup_path"]
+    digest = record.get("backup_sha256")
+    if digest is not None and package_digest(Path(keep).parents[1]) != digest:
+        raise ValueError("Recorded Codex backup integrity check failed")
+    if record["status"] != "current":
+        return keep
+    try:
+        if not duplicate(home, keep):
+            return keep
+        previous = previous_release(home)
+    except (OSError, ValueError, RuntimeError, IndexError):
+        return keep
+    root = Path(keep).parents[3]
+    if previous.stat().st_dev != root.stat().st_dev:
+        return keep
+    if dry_run:
+        # Model the changed pointer without creating links or executing code.
+        return str(previous / "bin/codex")
+    from lib.agent.cli import _tool_smoke_test, _tool_version
+
+    executable = str(previous / "bin/codex")
+    if (_tool_version("codex", executable) != "codex-cli " + previous.name.split("-")[0]
+            or not _tool_smoke_test(executable) or previous_release(home) != previous):
+        return keep
+    # The vendor can unlink its previous release on the next background update.
+    # A separate directory of links survives that pruning and shares no files
+    # with the active version. A different device cannot provide this guarantee.
+    replacement, digest = snapshot(previous, root, link=True)
+    if not duplicate(home, keep):
+        raise ValueError("Codex selection changed during backup verification")
+    record.update(backup_path=replacement, backup_sha256=digest)
+    write_json_atomic(state_path, state, sort_keys=True)
+    return replacement
+
+
 def cleanup_codex_update_backups(
     home: str, uid: int, *, dry_run: bool, proc_root: str = "/proc",
 ) -> CodexCleanupResult:
@@ -409,6 +449,7 @@ def cleanup_codex_update_backups(
                 or os.path.dirname(os.path.dirname(package)) != root
             ):
                 raise ValueError("unrecognized Codex rollback path")
+            keep = _replace_duplicate(home, state_path, state, record, dry_run=dry_run)
         elif keep == os.path.join(root, _LEGACY_CODEX_BACKUP):
             _validate_user_directory_chain(home, root, uid)
             info = os.lstat(keep)
@@ -424,7 +465,7 @@ def cleanup_codex_update_backups(
             errors=("Codex backup cleanup deferred: agent update lock is busy",),
             deferred=True,
         )
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RuntimeError, IndexError) as exc:
         return CodexCleanupResult(errors=(f"Codex backup cleanup deferred: {exc}",))
     finally:
         if descriptor >= 0:
@@ -533,6 +574,13 @@ def cleanup_codex_standalone_releases(
     if len(releases) <= 1 + keep_rollback:
         return CodexCleanupResult(found=found, retained=found, skipped=tuple(sorted(skipped)))
     retained = {current}
+    from lib.agent.codex_integrity import previous_selection
+
+    try:
+        retained.add(previous_selection(home).name)
+        keep_rollback = max(0, keep_rollback - 1)
+    except (OSError, ValueError, RuntimeError):
+        pass  # Older installers lack history. Keep the ordinary allowance.
     try:
         launcher_release = _selected_codex_release(home, releases, uid)
         if launcher_release is not None:

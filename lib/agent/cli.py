@@ -812,14 +812,9 @@ def _backup_executable(tool: str, path: str, home: str) -> str:
     os.chmod(backup_dir, 0o700)
     package = codex_package_for_executable(home, path) if tool == "codex" else None
     if package is not None:
-        snapshot = tempfile.mkdtemp(dir=backup_dir, prefix="codex-package-")
-        destination = os.path.join(snapshot, os.path.basename(package))
-        try:
-            shutil.copytree(package, destination, symlinks=True)
-        except BaseException:
-            shutil.rmtree(snapshot)
-            raise
-        return os.path.join(destination, "bin", "codex")
+        from lib.agent.codex_integrity import snapshot
+
+        return snapshot(Path(package), Path(backup_dir))[0]
     backup_path = os.path.join(backup_dir, f"{tool}.previous")
     if tool == "claude" and _claude_native_target(path, home) is not None:
         # The installer writes each release to a new file under versions/ and
@@ -864,47 +859,31 @@ def _codex_backup_snapshot_root(home: str, backup_path: Optional[str]) -> Option
     return snapshot_root
 
 
-def _path_inside_directory(candidate: str, directory: str) -> bool:
-    try:
-        return os.path.commonpath((os.path.realpath(directory), os.path.realpath(candidate))) == os.path.realpath(directory)
-    except ValueError:
-        return False
-
-
 def _release_redundant_codex_backup(
     user_home: str,
-    state_path: str,
-    state: JSONDict,
     record: JSONDict,
+    prior_sha256: Optional[str],
     backup_path: str,
     prior_backup_path: Optional[str],
     current_path: Optional[str],
 ) -> str:
-    """Drop a just-created duplicate Codex snapshot after a no-op update.
+    """Select the verified prior snapshot. The caller persists it before pruning."""
+    from lib.agent.codex_integrity import duplicate, package_digest
 
-    Preserves the prior validated rollback snapshot and avoids accumulating
-    500 MiB copies on desktop sessions where unprivileged /proc scans defer.
-    """
-    if record.get("status") != "current" or not current_path or not prior_backup_path:
+    if (record.get("status") != "current" or not current_path or not prior_backup_path
+            or not _codex_backup_snapshot_root(user_home, backup_path)
+            or not _codex_backup_snapshot_root(user_home, prior_backup_path)):
         return backup_path
-    new_root = _codex_backup_snapshot_root(user_home, backup_path)
-    prior_root = _codex_backup_snapshot_root(user_home, prior_backup_path)
-    if new_root is None or prior_root is None or os.path.realpath(new_root) == os.path.realpath(prior_root):
-        return backup_path
-    standalone_current = os.path.join(user_home, ".codex", "packages", "standalone", "current")
-    if _path_inside_directory(current_path, new_root):
-        return backup_path
-    if os.path.lexists(standalone_current) and _path_inside_directory(standalone_current, new_root):
-        return backup_path
-    # Persist the prior rollback pointer before removing the temporary snapshot
-    # so an interruption never leaves agent-tools.json pointing at a deleted path.
-    record["backup_path"] = prior_backup_path
-    state["tools"]["codex"] = record
-    _save_update_state(state_path, state)
     try:
-        shutil.rmtree(new_root)
-    except OSError:
-        pass
+        prior = Path(prior_backup_path).parents[1]
+        if (not duplicate(user_home, backup_path)
+                or not prior_sha256
+                or package_digest(prior) != prior_sha256):
+            return backup_path
+    except (OSError, ValueError, RuntimeError, IndexError):
+        return backup_path
+    record["backup_path"] = prior_backup_path
+    record["backup_sha256"] = prior_sha256
     return prior_backup_path
 
 
@@ -1211,6 +1190,21 @@ def _update_agent_tools_locked(
         )
         attempted_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
         record["attempted_at"] = attempted_at
+        if tool == "codex":
+            from lib.agent.codex_integrity import package_digest, verified_current
+
+            if verified_current(user_home, before_version):
+                record.update(status="current", returncode=0, channel_verified=True)
+                if prior_backup_path:
+                    record["backup_path"] = prior_backup_path
+                    if "backup_sha256" in prior_record:
+                        record["backup_sha256"] = prior_record["backup_sha256"]
+                # Keep interrupted recovery evidence intact.
+                if not isinstance(prior_record, dict) or prior_record.get("status") != "in_progress":
+                    state["tools"][tool] = record
+                    _save_update_state(state_path, state)
+                results.append(record)
+                continue
         native_target = None
         if tool == "claude":
             native_target = _claude_native_target(path, user_home) or _reclaim_claude_launcher(
@@ -1218,10 +1212,13 @@ def _update_agent_tools_locked(
             )
         try:
             backup_path = _backup_executable(tool, path, user_home)
-        except (OSError, ValueError):
+            if tool == "codex" and _codex_backup_snapshot_root(user_home, backup_path):
+                record["backup_sha256"] = package_digest(Path(backup_path).parents[1])
+        except (OSError, ValueError, IndexError):
             record["failure"] = "backup_error"
-            state["tools"][tool] = record
-            _save_update_state(state_path, state)
+            if not prior_backup_path:
+                state["tools"][tool] = record
+                _save_update_state(state_path, state)
             results.append(record)
             continue
         record["backup_path"] = backup_path
@@ -1254,9 +1251,8 @@ def _update_agent_tools_locked(
             elif tool == "codex" and record["status"] == "current":
                 backup_path = _release_redundant_codex_backup(
                     user_home,
-                    state_path,
-                    state,
                     record,
+                    prior_record.get("backup_sha256") if isinstance(prior_record, dict) else None,
                     backup_path,
                     prior_backup_path,
                     current_path,
@@ -1289,12 +1285,13 @@ def _update_agent_tools_locked(
                     record["rollback_failure"] = "verification"
 
         state["tools"][tool] = record
+        _save_update_state(state_path, state)
         if tool == "codex":
             try:
                 prune_codex_update_backups(user_home, backup_path)
             except (OSError, ValueError):
                 record["backup_cleanup_deferred"] = True
-        _save_update_state(state_path, state)
+                _save_update_state(state_path, state)
         results.append(record)
 
     return results

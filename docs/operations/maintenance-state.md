@@ -186,9 +186,23 @@ bounded policies:
   failures. Readiness inspections and update records continue to expose
   incomplete cleanup; a successful maintenance pass does not mean every
   snapshot could be inspected or removed.
-  A verified rollback snapshot alone requires no process scan because
-  nothing can be deleted. Dry runs use the same
-  checks and report eligible snapshot counts without writing files. Older
+  A verified rollback alone needs no process scan unless it can be replaced.
+  For a subscribed standalone install, `agent update` checks the latest channel
+  metadata, installed selection and package files before making a snapshot.
+  A confirmed no-op skips both the installer and the copy. Otherwise the
+  updater checks and flushes an independent package copy before installation.
+
+  When a recorded no-op snapshot matches every file of the selected release,
+  maintenance checks the installer's previous selection against the identity of
+  `current`, package layout, platform and change times. On apply it also checks
+  the previous executable's version and help output. On a shared filesystem it
+  can protect that inactive release with hard links in a separate private
+  snapshot. Pruning the vendor directory then leaves the rollback intact.
+  In-place edits to linked files affect both paths, so maintenance verifies
+  the recorded package digest before further disposal. The new reference is
+  saved before process-aware removal. Missing evidence keeps the original
+  rollback. Dry runs report candidates without running the old executable,
+  creating links or changing state. Older
   updates kept a single copied `codex.previous` executable. Once the recorded
   rollback is a validated package snapshot, that copy is an older release and
   follows the same rules as a superseded snapshot. It stays while the launcher
