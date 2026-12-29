@@ -66,7 +66,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       artifact: ${{ steps.upload.outputs.artifact-id }}
-      sha256: ${{ steps.smoke.outputs.sha256 }}
+      manifest: ${{ steps.checksums.outputs.manifest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -83,25 +83,84 @@ jobs:
           python3 -m build --wheel --outdir dist
 
       - name: Smoke-test installed wheel
-        id: smoke
         run: |
           wheels=(dist/*.whl)
           test "${#wheels[@]}" -eq 1
           sha256=$(sha256sum < "${wheels[0]}")
           python3 scripts/check_wheel_artifact.py "${wheels[0]}"
-          echo "sha256=${sha256%% *}" >> "$GITHUB_OUTPUT"
+          printf '%s  %s\n' "${sha256%% *}" "${wheels[0]}" | sha256sum --strict --check -
 
-      - name: Upload tested wheel
+      - name: Bind release installers and wheel to the tested commit
+        id: checksums
+        run: |
+          git show "$GITHUB_SHA:install.sh" > dist/install.sh
+          git show "$GITHUB_SHA:install.ps1" > dist/install.ps1
+          cd dist
+          wheels=(*.whl)
+          test "${#wheels[@]}" -eq 1
+          sha256sum -- install.sh install.ps1 "${wheels[0]}" > SHA256SUMS
+          digest=$(sha256sum < SHA256SUMS)
+          echo "manifest=${digest%% *}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload tested release assets
         id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-wheel
-          path: dist/*.whl
+          path: |
+            dist/*.whl
+            dist/install.sh
+            dist/install.ps1
+            dist/SHA256SUMS
           if-no-files-found: error
+
+  attest:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.package.outputs.artifact }}
+          merge-multiple: true
+          path: dist
+
+      - name: Verify release assets before signing
+        working-directory: dist
+        env:
+          EXPECTED_MANIFEST: ${{ needs.package.outputs.manifest }}
+        run: |
+          printf '%s  SHA256SUMS\n' "$EXPECTED_MANIFEST" | sha256sum --strict --check -
+          sha256sum -- install.sh install.ps1 *.whl | cmp - SHA256SUMS
+
+      - name: Attest release provenance
+        id: provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            dist/*.whl
+            dist/install.sh
+            dist/install.ps1
+            dist/SHA256SUMS
+
+      - name: Verify the signed release bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
+        run: |
+          for asset in dist/*.whl dist/install.sh dist/install.ps1 dist/SHA256SUMS; do
+            gh attestation verify "$asset" --bundle "$BUNDLE" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+              --source-digest "$GITHUB_SHA" --deny-self-hosted-runners
+          done
 
   release:
     if: github.event_name == 'push' && github.ref_type == 'tag'
-    needs: package
+    needs: [package, attest]
     runs-on: ubuntu-latest
     concurrency:
       group: release-${{ github.ref }}
@@ -114,14 +173,13 @@ jobs:
           merge-multiple: true
           path: dist
 
-      - name: Verify tested wheel
+      - name: Verify the same assets before publication
+        working-directory: dist
         env:
-          EXPECTED_SHA256: ${{ needs.package.outputs.sha256 }}
+          EXPECTED_MANIFEST: ${{ needs.package.outputs.manifest }}
         run: |
-          wheels=(dist/*.whl)
-          test "${#wheels[@]}" -eq 1
-          sha256=$(sha256sum < "${wheels[0]}")
-          test "${sha256%% *}" = "$EXPECTED_SHA256"
+          printf '%s  SHA256SUMS\n' "$EXPECTED_MANIFEST" | sha256sum --strict --check -
+          sha256sum -- install.sh install.ps1 *.whl | cmp - SHA256SUMS
 
       - name: Check for an existing release
         id: release-notes
@@ -142,7 +200,11 @@ jobs:
           generate_release_notes: ${{ steps.release-notes.outputs.generate }}
           draft: false
           prerelease: ${{ contains(github.ref_name, '-rc.') }}
-          files: dist/*.whl
+          files: |
+            dist/*.whl
+            dist/install.sh
+            dist/install.ps1
+            dist/SHA256SUMS
           fail_on_unmatched_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -442,6 +442,9 @@ function Resolve-Source([string]$reference) {
     if ($sha -notmatch '\A[0-9a-f]{40}\z') {
         throw "Could not resolve a full source commit SHA"
     }
+    if ($reference -match '\A[0-9a-f]{40}\z' -and $sha -ne $reference) {
+        throw "Resolved source does not match the requested full commit"
+    }
     Write-Host ('  Resolved {0} in {1:0.0}s.' -f $sha, $timer.Elapsed.TotalSeconds)
     New-Item -ItemType Directory -Path $stateDirectory -Force | Out-Null
     $root = Join-Path $stateDirectory ("source\" + $sha)

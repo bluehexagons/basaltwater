@@ -32,6 +32,11 @@ New to Linux or Basaltwater? Follow [Try Basaltwater on a Debian
 VM](docs/getting-started/getting-started.md) for a guided first setup, small feature experiments,
 and checks that show whether each step worked.
 
+For a controller or privileged install, [verify the installer and pin its
+source](docs/getting-started/installation-paths.md#verify-a-release-installer)
+before running it. Both quick starts below execute code from the current
+`main` branch. Use them only when you trust that moving branch.
+
 On Linux, install the launcher on the machine that will manage your hosts:
 
 ```sh

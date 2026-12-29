@@ -34,6 +34,50 @@ Add `--plan` before `--setup` or `--local-setup` for a preview that does not
 install packages, download the repository, or change the launcher. A setup
 `--dry-run` alone previews only the final setup phase.
 
+## Verify a release installer
+
+Choose a reviewed release commit through an independent channel. Check the
+installer **before** running it. The quick starts below fetch mutable `main`.
+The source check inside the installer runs after that script has started.
+
+For a release with [GitHub attestations](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations),
+use a trusted controller with GitHub CLI. In Bash, set `reviewed_commit` to
+the approved 40-character commit. Download either `install.sh` or `install.ps1`
+from that commit. The [verification command](https://cli.github.com/manual/gh_attestation_verify)
+checks the bytes and requires the expected project, workflow and commit.
+
+```bash
+(
+  set -eu
+  [[ $reviewed_commit =~ ^[0-9a-f]{40}$ ]] || exit 1
+  installer=install.sh
+  repo=bluehexagons/basaltwater
+  work=$(mktemp -d)
+  cd "$work"
+  curl -fsS --max-time 120 "https://raw.githubusercontent.com/$repo/$reviewed_commit/$installer" -o "$installer"
+  gh attestation verify "$installer" --repo "$repo" \
+    --signer-workflow "$repo/.github/workflows/release.yml" \
+    --source-digest "$reviewed_commit" --deny-self-hosted-runners
+  sha256sum -- "$installer"
+  printf 'Verified installer in %s\n' "$work"
+)
+```
+
+Stop on failure. For older releases without attestations, obtain the file
+from the independently reviewed checkout and compare its SHA-256 digest
+through a separate trusted channel. A checksum from the same download alone
+does not authenticate the publisher.
+
+Run the verified copy from its private directory. For Linux use
+`sh ./install.sh --channel "commit-$reviewed_commit" --source-commit "$reviewed_commit"`.
+For Windows, transfer the verified `install.ps1`, compare
+`(Get-FileHash .\install.ps1 -Algorithm SHA256).Hash` against the verified
+digest, then use `.\install.ps1 -Version $reviewed_commit -Profile agent_windows -AgentTool codex -Node -Python`.
+The Windows version selection applies to this install. Review update
+channels before the next refresh. Vendor-managed tool downloads have
+separate release schedules. Qualify them on a test machine and record
+installed versions before wider rollout.
+
 ## Choose an installation path
 
 Run these commands in a terminal as the local account that should own the

@@ -45,8 +45,12 @@ gh workflow run release.yml --ref main -f release_tag=v2.0.0
 Confirm the run's `headSha` matches the candidate. Use its installation-tested
 wheel for review. Qualify disposable hosts with `commit-<full-sha>`, exercise
 planned-tag selection in a Git fixture and complete the stable matrix before
-pushing the tag. The tag workflow reruns checks and publishes its wheel.
-Verify public installer selection, release assets and download URLs afterward.
+pushing the tag. The tag workflow reruns checks and signs the wheel,
+`install.sh`, `install.ps1` and `SHA256SUMS`. Verify public installer selection
+and download URLs afterward. In a clean directory, download all four release
+assets. Follow the [release verification procedure](getting-started/installation-paths.md#verify-a-release-installer)
+for each file, then run `sha256sum --strict --check SHA256SUMS`. Confirm that
+changing a byte in a disposable copy fails verification before executing it.
 
 <a id="candidate-results"></a>
 <a id="v200-rc6"></a>

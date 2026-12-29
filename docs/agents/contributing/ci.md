@@ -18,7 +18,11 @@ mapping and durable run continuation/refusal with private temporary files.
 
 The [release workflow](../../../.github/workflows/release.yml) generates notes
 when a tag has no draft or published release. A retry keeps existing notes
-while uploading the tested wheel. A failed release lookup stops publication.
+while uploading the tested wheel, both installers and `SHA256SUMS`. The
+tag-only attestation job has signing permissions and read-only repository
+access. The publication job has no signing permissions. Both verify the exact
+asset set against the package job's manifest digest. A failed lookup or
+verification stops publication.
 
 ## Dependency advisories
 

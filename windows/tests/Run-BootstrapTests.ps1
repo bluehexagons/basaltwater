@@ -62,7 +62,7 @@ try {
     $errors = $null
     $installerAst = [System.Management.Automation.Language.Parser]::ParseFile(
         (Join-Path $repo 'install.ps1'), [ref]$tokens, [ref]$errors)
-    foreach ($name in @('Invoke-Checked', 'Select-Distro', 'Ensure-UbuntuPython',
+    foreach ($name in @('Resolve-Source', 'Invoke-Checked', 'Select-Distro', 'Ensure-UbuntuPython',
                         'Initialize-DistroSelection', 'Ensure-Distro', 'Ensure-UbuntuConfiguration')) {
         $definition = $installerAst.Find({
             param($node)
@@ -71,6 +71,8 @@ try {
         Assert-True ($null -ne $definition) "Missing installer helper: $name"
         Invoke-Expression $definition.Extent.Text
     }
+    function Invoke-BasaltwaterGitHubApi { return @{ sha = ('b' * 40) } }
+    Assert-Throws { Resolve-Source ('a' * 40) } 'does not match the requested full commit'
     function Save-State($value) { $script:CapturedDistro = $value.Distro }
     function global:wsl.exe {
         param([Parameter(ValueFromRemainingArguments=$true)][string[]]$Arguments)
