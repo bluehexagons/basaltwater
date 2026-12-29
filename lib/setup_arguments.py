@@ -121,6 +121,9 @@ def _storage(args: OptionList, config: SetupConfig, disks: NestedStrList | None)
     args.specs("--storage", disks)
     args.specs("--storage-mount", _normalize_nested_specs(config.storage_mounts))
     args.specs("--storage-cache", _normalize_nested_specs(config.storage_caches))
+    if config.storage_uses == []:
+        args.add("--no-storage-use")
+    args.specs("--storage-use", config.storage_uses)
 
 
 def _swap(args: OptionList, config: SetupConfig) -> None:

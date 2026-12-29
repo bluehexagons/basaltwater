@@ -49,6 +49,11 @@ def extend_build_server_steps(config: SetupConfig, steps: list[tuple[str, StepFu
         if config.is_build_server and config.build_host_enrollment is None:
             raise ValueError("Managed builder enrollment must be prepared by the setup controller")
         steps.append(("Configuring managed build host", configure_build_host))
+        if config.storage_uses is not None:
+            from common.storage_use_steps import configure_storage_uses
+
+            # The build host creates its own directories, so they move afterwards.
+            steps.append(("Placing build files on data disks", configure_storage_uses))
         # Reconcile removal too: an old receiver must not survive --no-webhook-builds.
         steps.append(("Configuring signed build webhooks", configure_webhook_builds))
     if config.enable_github_runner or config.disable_github_runner:

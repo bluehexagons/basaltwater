@@ -688,6 +688,8 @@ class SetupConfig:
     container_storage: Optional[NestedStrList] = None  # [[name, pool, amount?], ...]
     storage_mounts: Optional[NestedStrList] = None  # [[name, path, filesystem?, policy?], ...]
     storage_caches: Optional[NestedStrList] = None  # [[data_name, cache_name, mode?], ...]
+    # [[data_name, use?, ...], ...]; None leaves placement alone, [] returns it to the root disk.
+    storage_uses: Optional[NestedStrList] = None
     swap_mode: str = "auto"
     swap_files: Optional[NestedStrList] = None  # [[name, path, size, priority=N?], ...]
     swap_devices: Optional[NestedStrList] = None  # [[name, source, priority=N?, discard=...?], ...]
@@ -2173,6 +2175,7 @@ class SetupConfig:
             container_storage=_normalize_nested_specs(getattr(args, 'container_storage', None)),
             storage_mounts=_normalize_nested_specs(getattr(args, 'storage_mounts', None)),
             storage_caches=_normalize_nested_specs(getattr(args, 'storage_caches', None)),
+            storage_uses=getattr(args, 'storage_uses', None),
             swap_mode=getattr(args, 'swap_mode', 'auto'),
             swap_files=_normalize_nested_specs(getattr(args, 'swap_files', None)),
             swap_devices=_normalize_nested_specs(getattr(args, 'swap_devices', None)),

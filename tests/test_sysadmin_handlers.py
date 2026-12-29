@@ -187,6 +187,31 @@ class TestSysadminHealth(unittest.TestCase):
         self.assertIn("Health: server", stdout.getvalue())
         self.assertIn("[!] /dev/sda 90%", stdout.getvalue())
 
+    def test_cache_summary_reports_reads_and_explains_missing_access(self) -> None:
+        base = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        script = sysadmin_health._HEALTH_SCRIPT.replace("/dev/basaltwater_*", str(base / "basaltwater_*"))
+        section = script[script.index("if ls -d"):script.index('echo "=== FAILED UNITS')]
+        (base / "sudo").write_text('#!/bin/sh\nshift\nexec "$@"\n')
+        (base / "sudo").chmod(0o755)
+
+        def summary(lvs: str) -> str:
+            (base / "lvs").write_text("#!/bin/sh\n" + lvs)
+            (base / "lvs").chmod(0o755)
+            result = subprocess.run(["sh", "-c", section], env={"PATH": f"{base}:/usr/bin:/bin"},
+                                    capture_output=True, text=True, check=True)
+            self.assertEqual(result.stderr, "")
+            return result.stdout
+
+        report = "echo '  basaltwater_bulk|1000|250|0|75|25'\necho '  basaltwater_new|1000|0|4|0|0'\n"
+        self.assertEqual(summary(report).strip(), "")
+        (base / "basaltwater_bulk").mkdir()
+        output = summary(report)
+        self.assertIn("=== SSD CACHE ===", output)
+        self.assertIn("bulk: 75% of reads came from the SSD, 25% of the cache is in use, 0 blocks", output)
+        self.assertIn("new: no reads yet, 0% of the cache is in use, 4 blocks still wait", output)
+        self.assertIn("needs root", summary("exit 5\n"))
+        self.assertNotIn("SSD CACHE", summary("exit 0\n"))
+
     def test_run_health_returns_remote_error(self) -> None:
         stderr = io.StringIO()
         with patch.object(sysadmin_health, "build_ssh_command", return_value=["ssh"]), patch.object(sysadmin_health, "run_command", return_value=completed(255, stderr="permission denied")):

@@ -85,7 +85,8 @@ def _owned(info: os.stat_result, *, directory: bool) -> bool:
 
 
 def _local_cache(root: Path, mounts: dict) -> None:
-    if not _local(str(root), mounts) or any(m == str(root) or m.startswith(str(root) + "/") for m in mounts):
+    # The cache itself may be a mount: --storage-use supplies it from a data disk.
+    if not _local(str(root), mounts) or any(m.startswith(str(root) + "/") for m in mounts):
         raise ValueError("unsafe_mount")
     with directory_fd(str(root)) as fd:
         if not _owned(os.fstat(fd), directory=True):

@@ -1737,17 +1737,6 @@ def _named_specs(
     return result
 
 
-def _canonical_storage_mount(spec: StrList) -> tuple[str, str, str, str]:
-    """Return a mount declaration with its optional values made explicit."""
-
-    return (
-        spec[0],
-        spec[1],
-        spec[2] if len(spec) >= 3 else "ext4",
-        spec[3] if len(spec) >= 4 else "empty",
-    )
-
-
 def _canonical_storage_cache(spec: StrList) -> tuple[str, str, str]:
     """Return a cache declaration with its mode made explicit."""
 
@@ -1805,6 +1794,8 @@ def _merge_additive_vm_storage(
     All previously managed disks must still exist.
     """
 
+    from lib.vm_storage import parse_storage_mount
+
     if (
         cached_config is None
         or provider_rebind
@@ -1852,9 +1843,7 @@ def _merge_additive_vm_storage(
         return None
 
     for name in set(cached_mounts) & set(requested_mounts):
-        if _canonical_storage_mount(requested_mounts[name]) != (
-            _canonical_storage_mount(cached_mounts[name])
-        ):
+        if parse_storage_mount(requested_mounts[name]) != parse_storage_mount(cached_mounts[name]):
             return None
     for name in set(cached_caches) & set(requested_caches):
         if _canonical_storage_cache(requested_caches[name]) != (
@@ -1872,8 +1861,7 @@ def _merge_additive_vm_storage(
         or len(new_cache_disks) != len(new_cache_names)
         or not new_cache_names <= set(cached_mounts) | new_mount_names
         or any(
-            _canonical_storage_mount(requested_mounts[name])[1] == "/home"
-            or _canonical_storage_mount(requested_mounts[name])[3] != "empty"
+            parse_storage_mount(requested_mounts[name]).path == "/home"
             for name in new_mount_names
         )
     ):

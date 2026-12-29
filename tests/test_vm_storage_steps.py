@@ -15,7 +15,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
 from common import storage_steps
 from lib.config import SetupConfig
-from lib.vm_storage import VMStorageCache, VMStorageMount
+from lib.vm_storage import VMStorageCache, VMStorageMount, parse_storage_mount
 from lib.vm_storage import storage_disk_serial
 from lib.proxmox import vm as proxmox_vm
 from common import swap_steps
@@ -23,6 +23,31 @@ from common import swap_steps
 
 def _result(*, returncode: int = 0, stdout: str = "", stderr: str = ""):
     return SimpleNamespace(returncode=returncode, stdout=stdout, stderr=stderr)
+
+
+class TestMountDeclaration(unittest.TestCase):
+    def test_compression_may_follow_any_optional_value(self):
+        for spec in (["data", "/srv/data", "btrfs", "compress=zstd"],
+                     ["data", "/srv/data", "btrfs", "empty", "compress=zstd"],
+                     ["data", "/srv/data", "compress=zstd", "btrfs"]):
+            with self.subTest(spec=spec):
+                self.assertEqual(parse_storage_mount(spec),
+                                 VMStorageMount("data", "/srv/data", "btrfs", compression="zstd"))
+        self.assertEqual(parse_storage_mount(["data", "/srv/data"]), VMStorageMount("data", "/srv/data"))
+
+    def test_unusable_declarations_are_rejected(self):
+        for options, message in (
+            (["compress=zstd"], "requires btrfs"),
+            (["xfs", "compress=zstd"], "requires btrfs"),
+            (["btrfs", "compress=lzo"], "accepts compress=zstd"),
+            (["btrfs", "compress=zstd:16"], "accepts compress=zstd"),
+            (["btrfs", "compress=zstd,nodatasum"], "accepts compress=zstd"),
+            (["btrfs", "compress=zstd", "compress=zstd:3"], "requires NAME PATH"),
+            (["btrfs", "empty", "noatime"], "requires NAME PATH"),
+            (["zfs"], "must be ext4"),
+        ):
+            with self.subTest(options=options), self.assertRaisesRegex(ValueError, message):
+                parse_storage_mount(["data", "/srv/data", *options])
 
 
 class TestDiskIdentity(unittest.TestCase):
@@ -723,8 +748,12 @@ class TestPrepareMount(unittest.TestCase):
         self.assertEqual(record["bus_slot"], "scsi1")
 
     def test_btrfs_mount_unit_selects_the_top_level_subvolume(self):
+        self.assertIn("Options=defaults,subvolid=5\n", self.btrfs_unit())
+        self.assertIn("Options=defaults,subvolid=5,compress=zstd:3\n", self.btrfs_unit("compress=zstd:3"))
+
+    def btrfs_unit(self, *options):
         with tempfile.TemporaryDirectory() as directory:
-            mount = VMStorageMount("data", directory, "btrfs", "empty")
+            mount = parse_storage_mount(["data", directory, "btrfs", *options])
             with (
                 patch.object(
                     storage_steps,
@@ -756,7 +785,7 @@ class TestPrepareMount(unittest.TestCase):
                     mount, "64G", "bw-data", "scsi1"
                 )
 
-        self.assertIn("Options=defaults,subvolid=5\n", write_text.call_args.args[1])
+        return write_text.call_args.args[1]
 
     def test_rerun_verifies_existing_mount_before_rewriting_unit(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -103,6 +103,12 @@ def get_common_steps(config: SetupConfig) -> list[tuple[str, StepFunc]]:
         if config.storage_mounts
         else []
     )
+    extra_storage_step: list[tuple[str, StepFunc]] = []
+    if config.storage_uses is not None:
+        from common.storage_use_steps import configure_storage_uses
+
+        # Before any tool is installed, so downloads go straight to the data disk.
+        extra_storage_step = [("Placing caches and artifacts on data disks", configure_storage_uses)]
     steps: list[tuple[str, StepFunc]] = [
         ("Updating and upgrading packages", update_and_upgrade_packages),
         ("Ensuring sudo is installed", ensure_sudo_installed),
@@ -112,6 +118,7 @@ def get_common_steps(config: SetupConfig) -> list[tuple[str, StepFunc]]:
         *(storage_step if has_home_mount(config) else []),
         ("Setting up user", setup_user),
         *(storage_step if not has_home_mount(config) else []),
+        *extra_storage_step,
         ("Configuring agent user security", configure_agent_user_security),
         ("Copying SSH keys to user", copy_ssh_keys_to_user),
         ("Generating SSH key for user", generate_ssh_key),

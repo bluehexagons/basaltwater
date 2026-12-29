@@ -29,6 +29,9 @@ basaltw health myserver
 basaltw health 10.0.0.10 -u admin
 ```
 
+On a VM with an [SSD cache](../storage/ssd-and-hdd.md#check-whether-the-cache-helps),
+the summary includes how many reads the cache served.
+
 Each section degrades gracefully — if a command is unavailable on the remote
 host (e.g. `journalctl` on a non-systemd system), that section prints
 `(unavailable)` and the rest continues.

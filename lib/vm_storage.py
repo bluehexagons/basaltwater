@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
+import re
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -48,6 +50,7 @@ class VMStorageMount:
     path: str
     filesystem: str = "ext4"
     policy: str = "empty"
+    compression: str = ""
 
 
 @dataclass(frozen=True)
@@ -131,22 +134,35 @@ def disk_hardware(config: SetupConfig) -> dict[str, VMDiskHardware]:
     return settings
 
 
+def parse_storage_mount(spec: Sequence[str]) -> VMStorageMount:
+    """Read NAME PATH [ext4|xfs|btrfs] [empty] [compress=zstd[:LEVEL]]."""
+
+    positional = [value for value in spec if not value.startswith("compress=")]
+    options = [value.partition("=")[2] for value in spec if value.startswith("compress=")]
+    if not 2 <= len(positional) <= 4 or len(options) > 1:
+        raise ValueError(
+            "--storage-mount requires NAME PATH [ext4|xfs|btrfs] [empty] [compress=zstd[:LEVEL]]"
+        )
+    mount = VMStorageMount(*positional, compression=options[0] if options else "")
+    if mount.filesystem not in {"ext4", "xfs", "btrfs"}:
+        raise ValueError("--storage-mount filesystem must be ext4, xfs, or btrfs")
+    if mount.policy != "empty":
+        raise ValueError(
+            "--storage-mount currently supports only the empty policy; "
+            "populated-path migration is not implemented"
+        )
+    if options:
+        if mount.filesystem != "btrfs":
+            raise ValueError("--storage-mount compress= requires btrfs")
+        if not re.fullmatch(r"zstd(:([1-9]|1[0-5]))?", mount.compression):
+            raise ValueError("--storage-mount accepts compress=zstd or compress=zstd:LEVEL from 1 to 15")
+    return mount
+
+
 def storage_mounts(config: SetupConfig) -> list[VMStorageMount]:
     """Return normalized mount declarations in CLI order."""
 
-    result: list[VMStorageMount] = []
-    for spec in config.storage_mounts or []:
-        if len(spec) < 2:
-            continue
-        result.append(
-            VMStorageMount(
-                name=spec[0],
-                path=spec[1],
-                filesystem=spec[2] if len(spec) >= 3 else "ext4",
-                policy=spec[3] if len(spec) >= 4 else "empty",
-            )
-        )
-    return result
+    return [parse_storage_mount(spec) for spec in config.storage_mounts or []]
 
 
 def storage_caches(config: SetupConfig) -> list[VMStorageCache]:
@@ -163,6 +179,40 @@ def storage_caches(config: SetupConfig) -> list[VMStorageCache]:
                 mode=spec[2] if len(spec) >= 3 else "writethrough",
             )
         )
+    return result
+
+
+STORAGE_USES = ("caches", "artifacts")
+
+
+def storage_uses(config: SetupConfig) -> dict[str, VMStorageMount]:
+    """Return the data mount that holds each selected use.
+
+    A disk named without a use holds artifacts, and caches too when an SSD
+    cache keeps their many small files quick to read.
+    """
+
+    if not config.storage_uses:
+        return {}
+    if (config.username == "root" or config.machine_type != "vm"
+            or config.system_type in {"server_proxmox", "server_wsl", "agent_cachyos",
+                                      "custom_steps", "server_github_runner"}):
+        raise ValueError("--storage-use requires a managed Debian VM with a non-root user")
+    mounts = {mount.name: mount for mount in storage_mounts(config)}
+    cached = {cache.data_name for cache in storage_caches(config)}
+    result: dict[str, VMStorageMount] = {}
+    for name, *uses in config.storage_uses:
+        mount = mounts.get(name)
+        if mount is None:
+            raise ValueError(f"--storage-use {name} requires a matching --storage-mount")
+        if mount.path == "/home":
+            raise ValueError("--storage-use requires a data mount separate from /home")
+        for use in uses or (STORAGE_USES if name in cached else ("artifacts",)):
+            if use not in STORAGE_USES:
+                raise ValueError(f"--storage-use accepts {' and '.join(STORAGE_USES)}, not '{use}'")
+            if use in result:
+                raise ValueError(f"--storage-use names {use} more than once")
+            result[use] = mount
     return result
 
 

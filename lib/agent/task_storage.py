@@ -15,7 +15,7 @@ import time
 from collections.abc import Callable
 
 from lib.agent.lifespans import list_lifespans
-from lib.agent.storage_inventory import _inspection_context, _mounts, _summarize_inventory, inspect_storage
+from lib.agent.storage_inventory import _inspection_context, _summarize_inventory, inspect_storage
 from lib.cleanup_paths import remove_checked_path
 from lib.streamed_process import caller_process_group
 from lib.validation import validate_filesystem_path
@@ -95,15 +95,13 @@ def npm_content_cache(
             if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & unsafe_writes:
                 raise ValueError("Unsafe npm content cache")
         expected = info
-        if npm_root in _mounts():
-            raise ValueError("Npm cache root is a separate mount")
         report = inspect_storage(home=home, paths=[path], max_entries=50000, timeout=10)
         row = report["candidates"][0]
         if (report["issues"] or row["status"] != "measured" or row["issues"]
                 or row["other_owner_entries"] or row["is_mountpoint"]):
             raise ValueError("Npm cache inventory incomplete")
         result["before"] = {key: row[key] for key in ("allocated_bytes", "apparent_bytes", "files")}
-        usage = os.statvfs(home)
+        usage = os.statvfs(npm_root)
         result["free_bytes_before"] = usage.f_bavail * usage.f_frsize
         if needs_cleanup is not None and not needs_cleanup(path, row["allocated_bytes"]):
             result["status"] = "retained"
@@ -115,7 +113,7 @@ def npm_content_cache(
             result["cleanup_attempted"] = True
             if remove_checked_path(path, expected, uid=os.geteuid(), in_use=_npm_activity):
                 result.update(status="cleaned", cleanup_executed=True)
-                usage = os.statvfs(home)
+                usage = os.statvfs(npm_root)
                 result["free_bytes_after"] = usage.f_bavail * usage.f_frsize
             else:
                 result.update(status="deferred_active", cleanup_attempted=False)

@@ -18,9 +18,11 @@
 | `--storage root AMOUNT` | Root storage shorthand using saved defaults or `auto` |
 | `--storage NAME POOL AMOUNT` | Declare a named non-root QEMU data disk; repeatable and addable to a saved managed VM when paired with a new mount or cache |
 | `--storage NAME AMOUNT` | Named-disk shorthand using the root-pool default |
-| `--storage-mount NAME PATH [FILESYSTEM] [empty]` | Prepare the matching blank data disk at an empty guest path; filesystem defaults to `ext4` and may be `ext4`, `xfs` or `btrfs` |
+| `--storage-mount NAME PATH [FILESYSTEM] [empty] [compress=zstd[:LEVEL]]` | Prepare the matching blank data disk at an empty guest path; filesystem defaults to `ext4` and may be `ext4`, `xfs` or `btrfs`; compression requires `btrfs` |
 | `--storage-cache DATA_NAME CACHE_NAME [MODE]` | Consume a second named VM disk as an LVM cache for a mounted data disk; mode defaults to `writethrough` and may be `writethrough` or `writeback` |
 | `--no-storage-cache DATA_NAME` | Detach the cache from a saved VM's data disk and keep its data; repeatable |
+| `--storage-use NAME [caches] [artifacts]` | Keep the login user's [tool caches and test captures](../storage/ssd-and-hdd.md#keep-downloads-and-captures-on-the-hard-drive) on a mounted data disk; defaults to `artifacts`, plus `caches` when the disk has an SSD cache |
+| `--no-storage-use` | Return those directories to the root disk and keep the earlier files on the data disk |
 | `--storage template POOL` | LXC template storage spec |
 | `--storage template` | LXC shorthand for the saved/default template pool |
 | `--cores N` | Guest vCPU count |

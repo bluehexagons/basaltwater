@@ -173,6 +173,16 @@ class DownloadRetentionTests(unittest.TestCase):
         self.mounts.return_value[str(old)] = "ext4"
         self.assertEqual(self.inspect()[0]["issue"], "unsafe_mount")
         self.assertTrue(old.exists())
+        del self.mounts.return_value[str(old)]
+        self.mounts.return_value[str(self.cache)] = "cifs"
+        self.assertEqual(self.inspect()[0]["issue"], "unsafe_mount")
+        self.assertTrue(old.exists())
+
+    def test_a_cache_supplied_by_a_data_disk_is_pruned(self):
+        old = self.browsers()
+        self.mounts.return_value[str(self.cache)] = "ext4"
+        self.assertEqual(self.inspect()[0]["status"], "applied")
+        self.assertFalse(old.exists())
 
     def test_registration_inside_install_lock_is_rechecked(self):
         old = self.browsers()

@@ -407,7 +407,8 @@ def _add_storage_arguments(parser: argparse.ArgumentParser, *, for_remote: bool)
         metavar="MOUNT",
         help=(
             "Prepare a named VM data disk at an empty path: NAME PATH "
-            "[ext4|xfs|btrfs] [empty]; /home is supported for new VMs; "
+            "[ext4|xfs|btrfs] [empty] [compress=zstd[:LEVEL]]; "
+            "/home is supported for new VMs; "
             "repeat as needed"
             if not for_remote
             else argparse.SUPPRESS
@@ -438,6 +439,26 @@ def _add_storage_arguments(parser: argparse.ArgumentParser, *, for_remote: bool)
                 "repeat as needed"
             ),
         )
+    placement = parser.add_mutually_exclusive_group()
+    placement.add_argument(
+        "--storage-use",
+        dest="storage_uses",
+        action="append",
+        nargs="+",
+        metavar="USE",
+        help=(
+            "Keep the login user's tool caches or test captures on a mounted VM "
+            "data disk: NAME [caches] [artifacts]; without a use, artifacts, "
+            "plus caches when the disk has an SSD cache"
+        ),
+    )
+    placement.add_argument(
+        "--no-storage-use",
+        dest="storage_uses",
+        action="store_const",
+        const=[],
+        help="Return caches and test captures to the root disk",
+    )
 
 
 def _add_swap_arguments(parser: argparse.ArgumentParser) -> None:

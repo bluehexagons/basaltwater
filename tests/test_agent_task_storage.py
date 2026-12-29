@@ -316,7 +316,6 @@ class HostStorageTests(unittest.TestCase):
                     "allocated_bytes": 4096, "apparent_bytes": 11, "files": 1}
         self.inventory = self.enterContext(patch.object(storage, "inspect_storage", return_value={
             "candidates": [self.row], "issues": []}))
-        self.mounts = self.enterContext(patch.object(storage, "_mounts", return_value={}))
         self.activity = self.enterContext(patch.object(storage, "_npm_activity", return_value=False))
 
     def test_npm_preview_preserves_content_apply_preserves_npx_and_configuration(self) -> None:
@@ -341,9 +340,6 @@ class HostStorageTests(unittest.TestCase):
         self.row["is_mountpoint"] = True
         self.assertEqual(storage.npm_content_cache(self.home, apply=True)["status"], "failed")
         self.row["is_mountpoint"] = False
-        self.mounts.return_value = {str(self.cache.parent): "ext4"}
-        self.assertEqual(storage.npm_content_cache(self.home, apply=True)["status"], "failed")
-        self.mounts.return_value = {}
         self.cache.rename(self.cache.parent / "original")
         self.cache.symlink_to(self.npx, target_is_directory=True)
         self.assertEqual(storage.npm_content_cache(self.home, apply=True)["status"], "failed")

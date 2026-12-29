@@ -105,7 +105,6 @@ class TestPressureCleanup(unittest.TestCase):
             patch.object(maintenance, "storage_pressure", return_value=False) as pressure,
             patch.object(maintenance, "run_cleanup_command") as command,
             patch("lib.agent.task_storage._npm_activity", return_value=False) as active,
-            patch("lib.agent.task_storage._mounts", return_value={}),
             patch("lib.agent.task_storage.inspect_storage", return_value={"candidates": [row], "issues": []}),
         ):
             self.assertEqual(maintenance.cleanup_npm_cache(self.context, dry_run=False), [])

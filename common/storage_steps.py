@@ -696,6 +696,8 @@ def _prepare_mount(
     mount_options = (
         "defaults,subvolid=5" if mount.filesystem == "btrfs" else "defaults"
     )
+    if mount.compression:
+        mount_options += f",compress={mount.compression}"
     unit_text = (
         "[Unit]\n"
         f"Description=basaltwater VM data mount {mount.name}\n"

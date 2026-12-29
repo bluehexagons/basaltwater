@@ -23,6 +23,24 @@ echo ""
 echo "=== DISK ==="
 df -h --output=source,size,used,avail,pcent,target 2>/dev/null || df -h 2>/dev/null || echo "(unavailable)"
 
+if ls -d /dev/basaltwater_* >/dev/null 2>&1; then
+    # Counters start again at every boot.
+    as_root=$([ "$(id -u)" = 0 ] || echo "sudo -n")
+    cache=$($as_root lvs --noheadings --separator '|' -S segtype=cache \
+        -o vg_name,cache_total_blocks,cache_used_blocks,cache_dirty_blocks,cache_read_hits,cache_read_misses 2>/dev/null) \
+        || cache="(needs root: run basaltw health HOST -u root)"
+    if [ -n "$cache" ]; then
+        echo ""
+        echo "=== SSD CACHE ==="
+        printf '%s\n' "$cache" | awk -F'|' '
+            NF < 6 { print; next }
+            { sub(/^ *basaltwater_/, "", $1)
+              reads = $5 + $6 ? sprintf("%d%% of reads came from the SSD", 100 * $5 / ($5 + $6)) : "no reads yet"
+              printf "%s: %s, %d%% of the cache is in use, %d blocks still wait for the hard drive\n",
+                     $1, reads, $2 ? 100 * $3 / $2 : 0, $4 }'
+    fi
+fi
+
 echo ""
 echo "=== FAILED UNITS ==="
 systemctl list-units --state=failed --no-legend 2>/dev/null || echo "(systemctl unavailable)"

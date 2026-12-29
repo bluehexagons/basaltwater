@@ -18,6 +18,7 @@ from lib.validation import (
     validate_vm_storage_name,
 )
 from lib.validators import validate_host
+from lib.vm_storage import parse_storage_mount, storage_uses
 
 
 _VM_MOUNT_ALLOWED_PREFIXES = ("/srv/", "/var/lib/", "/opt/", "/mnt/")
@@ -205,26 +206,12 @@ def validate_vm_storage_settings(
     mount_paths: list[str] = []
     machine_type = getattr(config, "machine_type", None)
     for spec in mount_specs:
-        if not 2 <= len(spec) <= 4:
-            raise ValueError(
-                "--storage-mount requires NAME PATH [ext4|xfs|btrfs] [empty]"
-            )
-        name, path = spec[:2]
+        mount = parse_storage_mount(spec)
+        name, path = mount.name, mount.path
         validate_vm_storage_name(name)
         if name in mount_names:
             raise ValueError(f"Duplicate --storage-mount NAME '{name}'")
         mount_names.add(name)
-        filesystem = spec[2] if len(spec) >= 3 else "ext4"
-        policy = spec[3] if len(spec) >= 4 else "empty"
-        if filesystem not in {"ext4", "xfs", "btrfs"}:
-            raise ValueError(
-                "--storage-mount filesystem must be ext4, xfs, or btrfs"
-            )
-        if policy != "empty":
-            raise ValueError(
-                "--storage-mount currently supports only the empty policy; "
-                "populated-path migration is not implemented"
-            )
         mount_paths.append(
             _validate_vm_mount_path(
                 path,
@@ -331,6 +318,9 @@ def validate_vm_storage_settings(
         from lib.publishing.config import publishing_archive_mount
 
         publishing_archive_mount(config)
+
+    if getattr(config, "storage_uses", None):
+        storage_uses(config)
 
 
 _SWAP_AREA_NAME_PATTERN = re.compile(r"^[a-z][a-z0-9-]{0,31}$")

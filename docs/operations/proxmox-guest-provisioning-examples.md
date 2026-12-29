@@ -34,7 +34,7 @@ basaltw setup workstation_dev 10.0.0.51 agent \
 ```
 
 Each non-root `--storage NAME [POOL] AMOUNT` requires exactly one matching
-`--storage-mount NAME PATH [ext4|xfs|btrfs] [empty]`, unless that disk is
+`--storage-mount NAME PATH [ext4|xfs|btrfs] [empty] [compress=zstd[:LEVEL]]`, unless that disk is
 consumed as cache media by `--storage-cache` or as swap by `--swap-device`.
 When `POOL` is omitted, the root-pool default is used. Provisioning checks that
 each selected pool is active, accepts VM images, and reports enough aggregate
@@ -56,8 +56,9 @@ Choose `btrfs` for a new single-device Btrfs filesystem with:
 Setup formats it with one data copy and duplicated metadata on that same device,
 retaining Btrfs's default data checksumming and copy-on-write behavior. Metadata
 duplication is not device-failure protection. The managed mount selects the
-top-level Btrfs filesystem; subvolume mounts are not supported. Setup does not
-start Btrfs scrub, balance, or repair operations.
+top-level Btrfs filesystem; subvolume mounts are not supported. Add
+`compress=zstd` to [compress new files](../storage/ssd-and-hdd.md#compress-a-btrfs-data-disk).
+Setup does not start Btrfs scrub, balance, or repair operations.
 
 Backup inclusion is also per device. Non-swap disks default to included; use
 `--no-disk-backup` for a disposable VM and `--disk-backup work` to retain one
