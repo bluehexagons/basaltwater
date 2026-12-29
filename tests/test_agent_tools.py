@@ -2240,6 +2240,7 @@ class TestAgentPayloadInstallation(unittest.TestCase):
             with (
                 patch('common.agent_steps.get_user_home', return_value=home),
                 patch('common.agent_steps._chown_path'),
+                patch('common.agent_steps._give_agent_workspace'),
                 patch('common.agent_steps._run_as_login_user') as run_as_user,
             ):
                 run_as_user.return_value = type('Completed', (), {'returncode': 0, 'stdout': '', 'stderr': ''})()
@@ -2267,6 +2268,7 @@ class TestAgentPayloadInstallation(unittest.TestCase):
                 ) as assert_mount,
                 patch('common.agent_steps.get_user_home', return_value=directory),
                 patch('common.agent_steps._chown_path'),
+                patch('common.agent_steps._give_agent_workspace'),
                 patch('common.agent_steps._run_as_login_user') as run_as_user,
             ):
                 run_as_user.return_value = type(
