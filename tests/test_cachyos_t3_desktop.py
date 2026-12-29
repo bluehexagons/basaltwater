@@ -530,6 +530,8 @@ class DesktopRefreshTests(unittest.TestCase):
             argv = run.call_args.args[0]
             self.assertEqual(argv[:3], ["/usr/bin/systemd-run", "--user", "--collect"])
             self.assertIn("--on-active=5s", argv)
+            # The worker becomes T3, so a private umask would reach project files.
+            self.assertFalse([arg for arg in argv if "UMask" in arg])
             unit = next(arg.removeprefix("--unit=") for arg in argv if arg.startswith("--unit="))
             self.assertIn(f"journalctl --user -u {unit}.service --lines=+30 --no-pager", output.getvalue())
             self.assertEqual(argv[-8:-6], ["/usr/bin/python3", "-I"])
@@ -539,6 +541,7 @@ class DesktopRefreshTests(unittest.TestCase):
             config.t3code_desktop = False
             desktop.queue_refresh(config)
             self.assertIn(".service --lines=30 --no-pager", output.getvalue())
+            self.assertIn("--property=UMask=0077", run.call_args.args[0])
             config.dry_run = True
             run.reset_mock()
             desktop.queue_refresh(config)

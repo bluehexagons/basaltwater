@@ -114,9 +114,13 @@ def queue_refresh(config: SetupConfig) -> None:
     config_root = str(autostart_path(home).parent.parent)
     unit = "basaltwater-t3-completion-" + uuid.uuid4().hex
     queued_before_ns = time.clock_gettime_ns(time.CLOCK_BOOTTIME)
+    # The desktop worker execs T3, whose agents and terminals inherit its umask.
+    # Keep the login session's value so project files get their usual modes; the
+    # worker sets private modes on its own desktop-mode files explicitly.
+    umask = [] if mode == "desktop" else ["--property=UMask=0077"]
     run(["/usr/bin/systemd-run", "--user", "--collect", "--unit=" + unit,
          "--on-active=5s", "--timer-property=AccuracySec=1s",
-         "--property=Type=exec", "--property=UMask=0077",
+         "--property=Type=exec", *umask,
          "--property=StandardOutput=journal", "--property=StandardError=journal",
          "/usr/bin/python3", "-I", str(helper), str(queued_before_ns), mode,
          str(home), config_root, request],

@@ -144,6 +144,13 @@ these for desktop instances and fail with `T3 desktop refresh failed: ValueError
 before restarting the app; upgrade Basaltwater and repeat refresh to repair this.
 The entry's `TryExec` prevents login launch attempts after package removal.
 
+A reopened app keeps the login session's umask, as it does after a KDE login.
+Older workers reopened T3 with `0077`, so files its agents and terminals
+created, including Git checkouts, were readable only by your account. Upgrade
+Basaltwater and repeat refresh, or log out and back in, to correct new files.
+Existing files keep their modes; change them only where another account,
+container or deployment must read them.
+
 Use **System Settings → Autostart** to disable T3 startup. The doctor reports a
 disabled entry as advisory; the next desktop setup or refresh re-enables it.
 Missing or modified entries and a missing native executable are reported as
@@ -258,9 +265,10 @@ Application data retains any migrations that finished during startup.
 Back up application data before updates that may change its schema. Successful
 updates retain the current and previous managed release, prune older marked
 releases, and leave legacy npm files and unmarked directories alone. New files
-created by the service use `UMask=0077`; existing personal data permissions are
-not changed. Missing optional-provider warnings (for example, Claude on a
-Codex-only installation) do not by themselves mean the selected provider failed.
+created by the service use `UMask=0077`, including project files its agents
+create; existing personal data permissions are not changed. Missing
+optional-provider warnings (for example, Claude on a Codex-only installation)
+do not by themselves mean the selected provider failed.
 
 See the upstream [T3 installation guide](https://github.com/pingdotgg/t3code/blob/main/docs/user/install.md)
 and [remote-access guide](https://github.com/pingdotgg/t3code/blob/main/docs/user/remote-access.md)
