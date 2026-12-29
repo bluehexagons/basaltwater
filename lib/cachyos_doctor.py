@@ -528,8 +528,9 @@ def collect_cachyos_doctor(*, config=None) -> dict[str, object]:
                    "User unit not observed active. Inspect with systemctl --user.")
 
         from lib.cachyos_health import (
-            collect_host_health, collect_network_health, collect_sunshine_health, collect_t3_storage_health,
-            collect_ssh_health, collect_t3_service_health,
+            collect_host_health, collect_network_health, collect_package_config_health, collect_ssh_health,
+            collect_sunshine_health, collect_t3_service_health, collect_t3_storage_health,
+            collect_weekly_cleanup_health,
         )
 
         web = bool(config and config.web_interfaces)
@@ -573,8 +574,11 @@ def collect_cachyos_doctor(*, config=None) -> dict[str, object]:
             state, reason = collect_notification_health(config)
             record("notifications.webhook", state, reason, selected=True)
 
-        for name, state, reason in collect_host_health(_probe, uid, home=home) + collect_network_health(
-            _probe, uid, config.web_interface_port if config is not None else 3773,
+        for name, state, reason in (
+            *collect_host_health(_probe, uid, home=home),
+            *collect_package_config_health(_probe, uid),
+            *collect_weekly_cleanup_health(_probe, uid),
+            *collect_network_health(_probe, uid, config.web_interface_port if config is not None else 3773),
         ):
             record(name, state, reason)
 

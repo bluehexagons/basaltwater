@@ -22,6 +22,103 @@ class HealthTests(unittest.TestCase):
         self.restart = self.enterContext(patch.object(
             reboot, "collect_reboot_notice", return_value=reboot.RebootNotice((), (), True),
         ))
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(health, "SYNC_DATABASES", self.root / "sync"))
+        self.enterContext(patch.object(health, "WEEKLY_CLEANUP", self.root / "cleanup"))
+
+    def test_leftover_one_off_units_are_not_reported_as_broken_services(self):
+        transient = ("  run-p123-i456.scope loaded failed failed private-command\n"
+                     "* run-r0a1b2c.service loaded failed failed private-command\n"
+                     "\u25cf run-u7.service loaded failed failed private-command\n")
+        self.assertEqual(health._failed_units("", "system"), ("available", "No failed units."))
+        for scope, advice in (("user", "systemctl --user reset-failed"), ("system", "sudo systemctl reset-failed")):
+            state, reason = health._failed_units(transient, scope)
+            self.assertEqual(state, "deferred")
+            self.assertIn("3 one-off systemd-run commands", reason)
+            self.assertIn(advice, reason)
+            self.assertNotIn("private", reason)
+        state, reason = health._failed_units(
+            transient + "* run-media-example.mount loaded failed failed private\n"
+            "example.service loaded failed failed private\n", "system")
+        self.assertEqual(state, "failed")
+        self.assertIn("2 failed units", reason)
+        self.assertIn("3 one-off", reason)
+        self.assertNotIn("reset-failed", reason)
+
+    def test_update_observation_dates_local_sync_metadata(self):
+        self.assertEqual(health._sync_age(), "")
+        health.SYNC_DATABASES.mkdir()
+        self.assertEqual(health._sync_age(), "")
+        database = health.SYNC_DATABASES / "example.db"
+        database.write_text("fixture")
+        os.utime(database, (1, 1))  # The mirror's timestamp is not the local refresh time.
+        changed = database.lstat().st_ctime
+        for days, text in ((0, ", last changed today"), (3, ", last changed 3 days ago"), (-2, "")):
+            with patch.object(health.time, "time", return_value=changed + days * 86400 + 60):
+                self.assertEqual(health._sync_age(), text)
+
+    def test_pending_package_configuration_is_counted_without_paths(self):
+        mirrors = "/etc/pacman.d/mirrorlist.pacnew\n"
+        for response, state, text in (
+            (("ok", ""), "available", "No package configuration files need review."),
+            (("ok", mirrors), "available", "1 mirror list copies need no merge"),
+            (("ok", mirrors + "/etc/private.conf.pacnew\n"), "deferred", "1 package configuration files need review"),
+            (("ok", "error: private\n" + mirrors), "deferred", "not checked"),
+            (("missing", ""), "deferred", "not checked"),
+        ):
+            with self.subTest(response=response):
+                [(name, observed, reason)] = health.collect_package_config_health(lambda *_: response, 1000)
+                self.assertEqual((name, observed), ("health.package-configs", state))
+                self.assertIn(text, reason)
+                self.assertNotIn("private", reason)
+
+    def test_weekly_cleanup_reports_failure_missing_timer_and_outdated_policy(self):
+        self.assertEqual(health.collect_weekly_cleanup_health(lambda *_: self.fail("not installed"), 1000), [])
+        source = Path(health.__file__).resolve().parent.parent
+        modules = ("common/cachyos_cleanup.py", "common/service_tools/cachyos_weekly_maintenance.py",
+                   "lib/agent/lifespans.py", "lib/maintenance_defaults.py")
+        for module in modules:
+            target = health.WEEKLY_CLEANUP / module
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes((source / module).read_bytes())
+        (health.WEEKLY_CLEANUP / ".managed").touch()
+        (health.WEEKLY_CLEANUP / "lib/unrelated.py").write_text("changed helper")
+        service = {"ActiveState": "inactive", "Result": "success"}
+        timer = {"ActiveState": "active", "UnitFileState": "enabled"}
+        units = []
+
+        def collect(**changes):
+            def probe(command, uid):
+                units.append(command[2])
+                kind = command[2].rpartition(".")[2]
+                values = {"service": service, "timer": timer}[kind] | changes.get(kind, {})
+                return "ok", "".join(f"{key}={value}\n" for key, value in values.items())
+
+            [(name, state, reason)] = health.collect_weekly_cleanup_health(probe, 1000)
+            self.assertEqual(name, "maintenance.weekly-cleanup")
+            self.assertNotIn("alice", reason)
+            self.assertNotIn(str(self.root), reason)
+            return state, reason
+
+        with patch.object(health.pwd, "getpwuid", return_value=SimpleNamespace(pw_name="alice")):
+            self.assertEqual(collect()[0], "available")
+            self.assertEqual(units, ["basaltwater-cachyos-cleanup@alice.service",
+                                     "basaltwater-cachyos-cleanup@alice.timer"])
+            self.assertEqual(collect(service={"ActiveState": "failed", "Result": "exit-code"})[0], "failed")
+            for change in ({"ActiveState": "inactive"}, {"UnitFileState": "disabled"}):
+                state, reason = collect(timer=change)
+                self.assertEqual(state, "deferred")
+                self.assertIn("not active and enabled", reason)
+            self.assertIn("could not be inspected", collect(timer={"private": "value"})[1])
+            (health.WEEKLY_CLEANUP / modules[0]).write_text("previous policy")
+            state, reason = collect()
+            self.assertEqual(state, "deferred")
+            self.assertTrue(reason.endswith("scripts/cachyos-cleanup/install.sh"))
+            (health.WEEKLY_CLEANUP / ".compact-packages").touch()
+            self.assertTrue(collect()[1].endswith("install.sh --compact-packages"))
+        with patch.object(health.pwd, "getpwuid", side_effect=KeyError):
+            self.assertEqual(health.collect_weekly_cleanup_health(
+                lambda *_: self.fail("no account"), 1000)[0][1], "deferred")
 
     def test_restart_advice_includes_partial_evidence_without_failing_setup(self):
         reason = "glibc was installed or updated after this boot"
@@ -379,6 +476,8 @@ class HealthTests(unittest.TestCase):
             )))
             stack.enter_context(patch.object(doctor.shutil, "which", return_value=None))
             stack.enter_context(patch.object(health, "collect_host_health", return_value=[]))
+            stack.enter_context(patch.object(health, "collect_package_config_health", return_value=[]))
+            stack.enter_context(patch.object(health, "collect_weekly_cleanup_health", return_value=[]))
             stack.enter_context(patch.object(health, "collect_network_health", return_value=[]))
             stack.enter_context(patch.object(health, "collect_sunshine_health", return_value=[]))
             records = {item["name"]: item for item in doctor.collect_cachyos_doctor(config=config)["capabilities"]}

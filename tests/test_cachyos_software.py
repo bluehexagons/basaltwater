@@ -314,6 +314,8 @@ class SoftwareTests(unittest.TestCase):
             stack.enter_context(patch.object(doctor.shutil, "which", side_effect=lambda name, **kw: "/usr/bin/" + name))
             probes = stack.enter_context(patch.object(doctor, "_probe", side_effect=probe))
             stack.enter_context(patch("lib.cachyos_health.collect_host_health", return_value=[]))
+            stack.enter_context(patch("lib.cachyos_health.collect_package_config_health", return_value=[]))
+            stack.enter_context(patch("lib.cachyos_health.collect_weekly_cleanup_health", return_value=[]))
             stack.enter_context(patch("lib.cachyos_health.collect_network_health", return_value=[]))
             records = {item["name"]: item for item in doctor.collect_cachyos_doctor(config=config)["capabilities"]}
         for name in ("software.material-maker", "software.butler", "software.steamcmd",

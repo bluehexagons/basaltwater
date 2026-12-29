@@ -5,31 +5,40 @@ from __future__ import annotations
 import ipaddress
 import json
 from pathlib import Path
+import pwd
 import re
 import shlex
 import shutil
 import stat
+import time
 
 from lib.atomic_io import read_regular_file
 from lib.validation import validate_filesystem_path, validate_network_ip, validate_network_port
+from lib.validators import validate_username
 
 
 UFW_RULE_FILES = (Path("/etc/ufw/user.rules"), Path("/etc/ufw/user6.rules"))
+SYNC_DATABASES = Path("/var/lib/pacman/sync")
+WEEKLY_CLEANUP = Path("/usr/local/lib/basaltwater-cachyos-cleanup")
+# systemd names units created by systemd-run without --unit this way.
+_TRANSIENT_UNIT = re.compile(r"run-(?:p[0-9]+-i[0-9]+|r[0-9a-f]+|u[0-9]+)\.(?:scope|service)")
+
+
+def _unit_properties(probe, uid: int, unit: str, names: tuple[str, ...]) -> dict[str, str] | None:
+    """Return exactly the requested system unit properties, or None."""
+    status, output = probe([
+        "/usr/bin/systemctl", "show", unit, *["--property=" + name for name in names],
+    ], uid)
+    values = dict(line.split("=", 1) for line in output.splitlines() if "=" in line)
+    return values if (status == "ok" and len(output.splitlines()) == len(names)
+                      and set(values) == set(names)) else None
 
 
 def collect_ssh_health(probe, uid: int, *, enabled: bool) -> list[tuple[str, str, str]]:
     """Observe owned SSH units without privilege, activation, or reading keys."""
     from common.cachyos_ssh import SERVICE, BOOTSTRAP_SERVICE
 
-    def properties(unit, names):
-        status, output = probe([
-            "/usr/bin/systemctl", "show", unit, *["--property=" + name for name in names],
-        ], uid)
-        values = dict(line.split("=", 1) for line in output.splitlines() if "=" in line)
-        return values if (status == "ok" and len(output.splitlines()) == len(names)
-                          and set(values) == set(names)) else None
-
-    main = properties(SERVICE, ("LoadState", "ActiveState", "UnitFileState"))
+    main = _unit_properties(probe, uid, SERVICE, ("LoadState", "ActiveState", "UnitFileState"))
     known = bool(main and main["LoadState"] in {"loaded", "not-found", "masked"}
                  and main["ActiveState"] in {"active", "inactive", "failed"}
                  and main["UnitFileState"] in {"", "enabled", "disabled", "masked", "static"})
@@ -43,7 +52,7 @@ def collect_ssh_health(probe, uid: int, *, enabled: bool) -> list[tuple[str, str
                 if expected and enabled else "Managed SSH unit is inactive and not enabled."
                 if expected else "Managed SSH unit differs from the selected policy; inspect its system service locally."
                 if known else "Managed SSH unit state unavailable or unrecognized; inspect systemctl locally.")]
-    window = properties(BOOTSTRAP_SERVICE, (
+    window = _unit_properties(probe, uid, BOOTSTRAP_SERVICE, (
         "LoadState", "ActiveState", "RuntimeMaxUSec", "Transient", "KillMode", "Restart",
     ))
     state, reason = "deferred", "Temporary SSH bootstrap state unavailable or unrecognized."
@@ -210,6 +219,95 @@ def collect_t3_storage_health(home: Path, uid: int) -> list[tuple[str, str, str]
              "Default T3 desktop state directories and any Clerk token file are private; contents were not read.")]
 
 
+def _failed_units(output: str, scope: str) -> tuple[str, str]:
+    """Count failed units without publishing their names."""
+    # The first column can be a status marker before the unit name.
+    names = [next((field for field in line.split() if "." in field), "") for line in output.splitlines() if line.strip()]
+    transient = sum(bool(_TRANSIENT_UNIT.fullmatch(name)) for name in names)
+    failed = len(names) - transient
+    manager = "systemctl --user" if scope == "user" else "systemctl"
+    leftover = (f"{transient} one-off systemd-run commands also failed." if failed else
+                f"No installed unit failed. {transient} one-off systemd-run commands did; inspect {manager} --failed, "
+                f"then clear them with {'sudo ' if scope == 'system' else ''}{manager} reset-failed.")
+    if failed:
+        return "failed", f"{failed} failed units; inspect {manager} --failed locally." + (
+            " " + leftover if transient else "")
+    return ("deferred", leftover) if transient else ("available", "No failed units.")
+
+
+def _sync_age() -> str:
+    """Describe when pacman last received changed repository metadata."""
+    try:
+        # Pacman copies the server's modification time, so only ctime is local.
+        changed = max(path.lstat().st_ctime for path in SYNC_DATABASES.glob("*.db"))
+    except (OSError, ValueError):
+        return ""
+    days = int((time.time() - changed) // 86400)
+    return "" if days < 0 else ", last changed today" if days == 0 else f", last changed {days} days ago"
+
+
+def collect_package_config_health(probe, uid: int) -> list[tuple[str, str, str]]:
+    """Count pending pacman configuration backups without publishing paths."""
+    from common.cachyos_cleanup import split_package_configs
+
+    status, output = probe(["/usr/bin/pacdiff", "--output", "--pacmandb", "--nocolor"], uid)
+    # The probe merges diagnostics, so any other line makes the scan incomplete.
+    if status != "ok" or any(line and not line.startswith("/") for line in output.splitlines()):
+        return [("health.package-configs", "deferred",
+                 "Pending package configuration not checked; inspect with sudo pacdiff --output.")]
+    review, mirrorlists = split_package_configs(output)
+    if review:
+        return [("health.package-configs", "deferred",
+                 f"{len(review)} package configuration files need review; inspect with sudo pacdiff --output. "
+                 "Merge pacman.conf changes by hand to keep your CachyOS repositories.")]
+    return [("health.package-configs", "available", "No package configuration files need review."
+             + (f" {mirrorlists} mirror list copies need no merge." if mirrorlists else ""))]
+
+
+def _weekly_cleanup_current(source: Path) -> bool:
+    """Compare the installed cleanup policy with this source tree."""
+    installed = [*WEEKLY_CLEANUP.glob("common/**/*.py"), *WEEKLY_CLEANUP.glob("lib/agent/*.py"),
+                 WEEKLY_CLEANUP / "lib/maintenance_defaults.py"]
+    # The other installed lib modules are general helpers that change often.
+    return all(
+        read_regular_file(str(path), max_bytes=1024 * 1024)
+        == read_regular_file(str(source / path.relative_to(WEEKLY_CLEANUP)), max_bytes=1024 * 1024)
+        for path in installed
+    )
+
+
+def collect_weekly_cleanup_health(probe, uid: int) -> list[tuple[str, str, str]]:
+    """Observe the optional root-owned weekly cleanup when it is installed."""
+    name = "maintenance.weekly-cleanup"
+    if not (WEEKLY_CLEANUP / ".managed").is_file():
+        return []
+    try:
+        account = pwd.getpwuid(uid).pw_name
+    except KeyError:
+        account = ""
+    if not validate_username(account):
+        return [(name, "deferred", "Weekly cleanup timer could not be matched to this account.")]
+    unit = f"basaltwater-cachyos-cleanup@{account}"
+    service = _unit_properties(probe, uid, unit + ".service", ("ActiveState", "Result"))
+    timer = _unit_properties(probe, uid, unit + ".timer", ("ActiveState", "UnitFileState"))
+    if service is None or timer is None:
+        return [(name, "deferred", "Weekly cleanup is installed, but its timer could not be inspected.")]
+    if service["ActiveState"] == "failed" or service["Result"] != "success":
+        return [(name, "failed", "The last weekly cleanup failed; inspect the basaltwater-cachyos-cleanup "
+                 "service with sudo journalctl.")]
+    if timer["ActiveState"] != "active" or timer["UnitFileState"] != "enabled":
+        return [(name, "deferred", "Weekly cleanup is installed, but its timer is not active and enabled for this account.")]
+    try:
+        current = _weekly_cleanup_current(Path(__file__).resolve().parent.parent)
+    except (OSError, ValueError):
+        current = False
+    if not current:
+        compact = " --compact-packages" if (WEEKLY_CLEANUP / ".compact-packages").is_file() else ""
+        return [(name, "deferred", "Weekly cleanup runs a different policy than this Basaltwater source. From the "
+                 f"source directory, run sudo /usr/bin/bash scripts/cachyos-cleanup/install.sh{compact}")]
+    return [(name, "available", "Weekly cleanup timer is active and its policy matches this Basaltwater source.")]
+
+
 def collect_host_health(probe, uid: int, *, home: Path | None = None) -> list[tuple[str, str, str]]:
     from common.cachyos_reboot import collect_reboot_notice
 
@@ -220,9 +318,9 @@ def collect_host_health(probe, uid: int, *, home: Path | None = None) -> list[tu
 
     for scope, options in (("system", []), ("user", ["--user"])):
         status, output = probe(["/usr/bin/systemctl", *options, "--failed", "--no-legend", "--no-pager"], uid)
-        count = len(output.strip().splitlines()) if output.strip() else 0
-        add(f"health.{scope}-units", "deferred" if status != "ok" else "failed" if count else "available",
-            "Could not inspect failed units." if status != "ok" else f"{count} failed units; inspect systemctl locally.")
+        state, reason = _failed_units(output, scope) if status == "ok" else (
+            "deferred", "Could not inspect failed units.")
+        add(f"health.{scope}-units", state, reason)
     status, output = probe([
         "/usr/bin/systemctl", "show", "cachyos-rate-mirrors.service",
         "--property=LoadState", "--property=ActiveState", "--property=Result",
@@ -245,8 +343,8 @@ def collect_host_health(probe, uid: int, *, home: Path | None = None) -> list[tu
     status, output = probe(["/usr/bin/pacman", "-Qu"], uid)
     count = len(output.strip().splitlines()) if output.strip() else 0
     add("health.updates", "deferred",
-        (f"{count} repository updates in local sync metadata; use the normal full CachyOS update workflow. "
-        "Metadata may be stale; AUR updates are not checked."
+        (f"{count} repository updates in local sync metadata{_sync_age()}. Use the normal full CachyOS update "
+        "workflow. Metadata may be stale; AUR updates are not checked."
         if status == "ok" else "Update freshness unknown; check through the normal CachyOS update workflow.")
         + " For Shelly AUR updates, run shelly list-updates aur; cachy-update may skip these checks.")
     capacity_paths = [("health.capacity", "/", "Root")]

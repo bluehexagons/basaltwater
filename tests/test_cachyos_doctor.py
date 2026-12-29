@@ -387,6 +387,8 @@ class DoctorTests(unittest.TestCase):
         self.probe = stack.enter_context(patch.object(doctor, "_probe", side_effect=self.healthy_probe))
         self.saved_selection = stack.enter_context(patch.object(doctor, "saved_selection", return_value=None))
         stack.enter_context(patch("lib.cachyos_health.collect_host_health", return_value=[]))
+        stack.enter_context(patch("lib.cachyos_health.collect_package_config_health", return_value=[]))
+        stack.enter_context(patch("lib.cachyos_health.collect_weekly_cleanup_health", return_value=[]))
         stack.enter_context(patch("lib.cachyos_health.collect_network_health", return_value=[]))
         stack.enter_context(patch.dict("os.environ", {
             "XDG_SESSION_TYPE": "wayland", "WAYLAND_DISPLAY": "wayland-0",

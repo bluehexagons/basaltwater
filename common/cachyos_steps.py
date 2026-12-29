@@ -338,9 +338,11 @@ def cachyos_packages(config: SetupConfig) -> list[str]:
 def report_cachyos_host_health(config: SetupConfig) -> None:
     """Observe host readiness before any package changes; never repair the OS."""
     from lib.cachyos_doctor import _probe
-    from lib.cachyos_health import collect_host_health
+    from lib.cachyos_health import collect_host_health, collect_weekly_cleanup_health
 
-    for name, state, reason in collect_host_health(_probe, os.getuid(), home=_home(config)):
+    uid = os.getuid()
+    for name, state, reason in (*collect_host_health(_probe, uid, home=_home(config)),
+                                *collect_weekly_cleanup_health(_probe, uid)):
         marker = "⚠ " if state == "failed" else ""
         print(f"  {marker}{name}: {state} — {reason}")
 

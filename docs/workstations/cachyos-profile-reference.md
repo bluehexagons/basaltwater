@@ -120,7 +120,8 @@ On an established CachyOS workstation with `pacman-contrib`, `util-linux` and
 systemd, run the following from a trusted, reviewed Basaltwater checkout as
 the desktop user. Use a clean source tree because the installer copies Python
 modules from `lib/` for privileged use. Run it again after updating Basaltwater
-to refresh the installed copy.
+to refresh the installed copy. When the installed policy differs from the
+source, setup and the doctor report it as `maintenance.weekly-cleanup`.
 
 ```fish
 sudo /usr/bin/bash scripts/cachyos-cleanup/install.sh
@@ -283,8 +284,15 @@ service quit for the session is distinguished from disabled or temporary startup
 and points to its local journal and DNS/connectivity checks. It does not contact
 mirrors, retry the service, or verify mirror freshness. See
 [mirror recovery](cachyos-diagnostics.md#mirror-refresh-failures).
-Update observations use existing pacman metadata, which may be stale and does not
-cover AUR releases. Sync database errors leave the update count unknown even
+`health.system-units` and `health.user-units` count failed units without naming
+them. Failed one-off `systemd-run` commands are counted separately as deferred.
+They stay listed until `systemctl reset-failed` (`systemctl --user reset-failed`
+for the user manager) clears them.
+`health.package-configs` counts pending `.pacnew` and similar files. When the
+[weekly cleanup](#optional-weekly-cleanup) is installed,
+`maintenance.weekly-cleanup` checks its last result, timer and installed policy.
+Update observations use existing pacman metadata and show when it last changed.
+It may be stale and does not cover AUR releases. Sync database errors leave the update count unknown even
 when local package versions are readable. Setup prints the same host observations before installing
 packages.
 
