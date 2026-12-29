@@ -97,8 +97,12 @@ function Ensure-NativeGamePackage([string]$packageId, [string[]]$names, [switch]
             $command = Get-NativeGameCommand $name @(Get-NativeGameDirectories $name)
         }
         if (-not $command) { throw "$name is unavailable after $packageId installation; repair the package/PATH and rerun setup." }
-        $versionArgument = if ($name -eq '7z') { 'i' } else { '--version' }
-        & $command $versionArgument
+        # 7-Zip has no version option. Its report lists over 100 formats after the version.
+        # Read it all first, because stopping early loses the exit code.
+        if ($name -eq '7z') {
+            $report = @(& $command i)
+            $report | Where-Object { "$_".Trim() } | Select-Object -First 1
+        } else { & $command --version }
         if ($LASTEXITCODE -ne 0) { throw "$name version check failed (exit code $LASTEXITCODE)" }
         if (-not (Get-NativeCommand $name)) { Add-NativeUserPath (Split-Path -Parent $command) }
     }

@@ -131,6 +131,8 @@ function Test-WingetInstallerCancellation([int]$ExitCode) {
     return $ExitCode -in @(1223, 1602, 0x800704C7, 0x80070642, 0x8A15010C)
 }
 
+$script:WingetUpgradeRan = $false
+$script:WingetRemaining = $null
 function Update-WingetPackages {
     Clear-StaleWingetDownloads
     Write-Host 'Upgrading installed packages from configured WinGet sources. Some updates may show a Windows UAC prompt.'
@@ -139,6 +141,7 @@ function Update-WingetPackages {
     & winget.exe upgrade --all --disable-interactivity --silent `
         --accept-source-agreements --accept-package-agreements
     $exitCode = $LASTEXITCODE
+    $script:WingetUpgradeRan = $true; $script:WingetRemaining = $null
     # An empty inventory or no applicable update is valid on fresh or current hosts.
     if ($exitCode -in @(-1978335212, -1978335189)) { return }
     # UPDATE_ALL_HAS_FAILURE can come from any installed app. WinGet reports
@@ -162,10 +165,24 @@ function Test-WingetPackageInstalled([string]$PackageId) {
     return $LASTEXITCODE -eq 0
 }
 
+function Test-WingetUpdateSkipped([string]$PackageId) {
+    # The bulk upgrade leaves out updates it cannot apply without naming them,
+    # for example when a per-user copy has a machine-wide replacement. Anything
+    # WinGet still lists afterwards was not updated. Read that list once.
+    if (-not $script:WingetUpgradeRan) { return $false }
+    if ($null -eq $script:WingetRemaining) {
+        $script:WingetRemaining = (& winget.exe upgrade --source winget --disable-interactivity --accept-source-agreements | Out-String -Width 4096)
+    }
+    return $script:WingetRemaining -match ('(?<!\S)' + [regex]::Escape($PackageId) + '(?!\S)')
+}
+
 function Ensure-WingetPackage([string]$packageId, [string]$label, [string]$Override = '', [switch]$AllowUpgrade) {
     $PSNativeCommandUseErrorActionPreference = $false
     if (-not $AllowUpgrade -and (Test-WingetPackageInstalled $packageId)) {
         Write-Host "Using installed WinGet package: $packageId"
+        if (Test-WingetUpdateSkipped $packageId) {
+            Write-Host "  [WARNING] WinGet lists a newer $packageId but did not install it. To retry or see why, run: winget upgrade --id $packageId --exact"
+        }
         return
     }
     $arguments = @('install', '--id', $packageId, '--exact', '--source', 'winget',

@@ -118,6 +118,12 @@ which can happen when a UAC prompt is missed or declined. Retry the affected
 updates when you can respond to prompts. For Visual Studio 2022, you can retry
 the update from Visual Studio Installer.
 
+WinGet can also leave out an update without giving a reason, for example when
+a per-user app is now packaged for all users. Setup warns when that happens to
+a tool it selected. Run the printed `winget upgrade --id ID --exact` command to
+retry that update or see WinGet's explanation. If WinGet cannot switch the
+installed copy, uninstall it and refresh to install the current package.
+
 After the bulk pass, setup installs missing WinGet packages by exact identity
 and checks the required tools. An installed package whose upgrade failed stays
 at its existing version if it still passes those checks. Setup also updates

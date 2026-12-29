@@ -25,7 +25,7 @@ function Install-NativeCli([string]$Source, [switch]$Plan) {
     $metadata = Get-Content -LiteralPath (Join-Path $Source 'pyproject.toml') -Raw
     if ($metadata -notmatch '(?m)^version\s*=\s*"([A-Za-z0-9.+-]+)"\s*$') { throw 'Missing Basaltwater package version' }
     $version = $Matches[1]
-    Write-Host "Native basaltw command: $bin (help, version, info, doctor, storage, refresh)"
+    Write-Host "Native basaltw command: $bin (help, version, info, doctor, storage, refresh, desktop)"
     if ($Plan) { return }
     New-Item -ItemType Directory -Path $bin -Force | Out-Null
     $temporary = Join-Path $bin ('basaltw-' + [guid]::NewGuid().ToString('N') + '.exe')

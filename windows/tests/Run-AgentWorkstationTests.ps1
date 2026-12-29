@@ -309,7 +309,30 @@ try {
         $rebootFailure = $null
         try { Update-WingetPackages } catch { $rebootFailure = $_ }
         Assert-True ([bool]$rebootFailure.Exception.Data['Basaltwater.WindowsRestartRequired']) 'Bulk upgrade lost its restart signal'
-    } finally { Remove-Item Function:\winget.exe }
+        # Name selected packages the bulk upgrade left behind, using one listing per run.
+        function global:winget.exe {
+            $script:WingetCalls += ,$args
+            $global:LASTEXITCODE = 0
+            if ($args[0] -eq 'upgrade' -and $args -notcontains '--all') {
+                'Name       Id                      Version Available'
+                '-----------------------------------------------------'
+                'Vulkan SDK KhronosGroup.VulkanSDK  1.0     2.0'
+                'Other      Git.Git.Preview         1.0     2.0'
+            }
+        }
+        $script:WingetCalls = @()
+        Update-WingetPackages
+        $output = (& {
+            Ensure-WingetPackage KhronosGroup.VulkanSDK 'SDK install'
+            Ensure-WingetPackage Git.Git 'Git install'
+        } 6>&1) -join ' '
+        Assert-True ($output -match 'lists a newer KhronosGroup\.VulkanSDK but did not install it.*winget upgrade --id KhronosGroup\.VulkanSDK --exact' -and
+            [regex]::Matches($output, 'lists a newer').Count -eq 1) "Skipped update was not reported once: $output"
+        Assert-True ((($script:WingetCalls | ForEach-Object { $_[0] }) -join ',') -eq 'upgrade,list,upgrade,list') 'Skipped updates were listed more than once'
+        Update-WingetPackages
+        $null = Ensure-WingetPackage Git.Git 'Git install' 6>&1
+        Assert-True ($script:WingetCalls.Count -eq 7) 'A later bulk upgrade reused the old listing'
+    } finally { Remove-Item Function:\winget.exe; $script:WingetUpgradeRan = $false; $script:WingetRemaining = $null }
 
     # Source staging and resume use the saved native selection, never WSL.
     function global:Get-CimInstance { return [pscustomobject]@{ ProductType = 1; BuildNumber = 26100 } }

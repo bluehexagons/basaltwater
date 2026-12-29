@@ -171,13 +171,15 @@ $env:VCPKG_ROOT = 'C:\VS\bundled-vcpkg'
         }
         function Mock-GameVersion {
             $script:Checks += "$name $args"
+            if ($name -eq '7z') { ''; '7-Zip fixture version'; ''; 'Formats:'; 'fixture format' }
             $global:LASTEXITCODE = if ($name -eq $script:Broken) { 7 } else { 0 }
         }
         $planText = Install-NativeGameTools -GameDev -Plan 6>&1 | Out-String
         Assert-True ($script:Packages.Count -eq 0 -and $script:Updates -eq 0 -and $script:Checks.Count -eq 0) 'Plan applied changes'
         Assert-True ([regex]::Matches($planText, 'Kitware\.CMake|LLVM\.LLVM').Count -eq 2 -and
             $planText -notmatch 'VulkanSDK') 'Game plan repeated packages or selected the optional SDK'
-        Install-NativeGameTools -GameDev
+        $versions = Install-NativeGameTools -GameDev
+        Assert-True (($versions -join '|') -eq '7-Zip fixture version') 'Setup printed the whole 7-Zip format list or lost its version'
         Assert-True (($script:Packages -join ',') -eq 'Kitware.CMake,Ninja-build.Ninja,LLVM.LLVM,7zip.7zip' -and
             $script:Updates -eq 4) 'Game packages were not reconciled once each'
         Assert-True (($script:Checks -join ',') -eq ('cmake --version,ctest --version,ninja --version,clang --version,' +
@@ -187,8 +189,10 @@ $env:VCPKG_ROOT = 'C:\VS\bundled-vcpkg'
             Assert-True ($script:Cpp -eq 2 -and $script:Packages[-1] -eq 'KhronosGroup.VulkanSDK' -and
                 $script:Checks[-1] -eq "$script:NewShader --version") 'Shader setup used the old SDK or changed compiler selection'
         }
-        $script:Broken = 'clang-tidy'
-        Assert-Throws { Install-NativeGameTools -GameDev } 'clang-tidy version check failed'
+        foreach ($script:Broken in @('clang-tidy', '7z')) {
+            Assert-Throws { Install-NativeGameTools -GameDev } "$script:Broken version check failed"
+        }
+        $script:Broken = ''
         $script:Missing = 'ctest'
         Assert-Throws { Install-NativeGameTools -GameDev } 'ctest is unavailable after'
     }
