@@ -45,8 +45,9 @@ rsync -a /srv/backups/repos/2026-01-14T020013Z/website/ ~/repos/website/
   start with `.incomplete-`, and the next run reuses their files.
 - If the disk fills up, lower `keep=N`. The next run deletes the extra restore
   points before it copies.
-- Files keep their owner and permissions, so an account that can delete the
-  original can delete the copy too.
+- Files keep their owner and permissions. Setup creates the destination so that
+  only root and the source directory's group can open it, and only root can
+  delete a dated copy. A destination that already exists keeps its permissions.
 
 The destination must be an empty directory used only for this backup, on a
 filesystem with hard links such as ext4, XFS or Btrfs. To change an existing
@@ -64,6 +65,11 @@ its checksums detect damage.
   --backup /srv/gogs /srv/backups/gogs daily \
   --scrub /srv/backups/gogs /srv/parity/gogs 10% weekly
 ```
+
+A mirror has the permissions of the source directory itself. Files that were
+private only because of a directory above it, such as a home directory, can
+become readable to other accounts. Restrict a directory above the mirror, for
+example with `sudo chmod 750 /srv/backups`.
 
 Parity can repair a damaged file and does not replace a second copy. Store it on
 a different disk when possible.

@@ -357,7 +357,8 @@ def _add_restore_point(source: str, destination: str, options: BackupOptions,
 
     # Expiring an earlier restore point can take as long as copying.
     _mark_copy_started()
-    return create_restore_point(destination, options.keep, copy, skipped=excluded, expire=expire)
+    return create_restore_point(destination, options.keep, copy, skipped=excluded, expire=expire,
+                                group=os.stat(source).st_gid)
 
 
 def _mount_worker(report_fd: int) -> int:

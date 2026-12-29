@@ -49,6 +49,7 @@ PLUGIN = PluginDefinition(
         "configure_git_https_credentials",
         "install_git_lfs_for_agent_repositories",
         "clone_agent_repositories",
+        "prepare_agent_workspace",
         "configure_auto_update_uv",
         "configure_auto_update_godot",
         "update_and_upgrade_packages",
@@ -285,6 +286,7 @@ def extend_agent_steps(config: SetupConfig, steps: list[tuple[str, StepFunc]]) -
     from common.agent_steps import (
         copy_agent_tooling_payload,
         clone_agent_repositories,
+        prepare_agent_workspace,
         configure_codex_auth_maintenance,
         configure_git_commit_identity,
         run_codex_auth_maintenance,
@@ -444,6 +446,8 @@ def extend_agent_steps(config: SetupConfig, steps: list[tuple[str, StepFunc]]) -
 
     if config.agent_repos:
         steps.append(("Cloning agent repositories on target", clone_agent_repositories))
+    elif config.system_type.startswith("agent_") or config.agent_workspace:
+        steps.append(("Creating the repository directory", prepare_agent_workspace))
     # Prompt execution currently requires Codex. A monitoring-only panel must
     # not install an agent scheduler or prepare its private account storage.
     if config.install_codex and (
@@ -519,6 +523,7 @@ def get_custom_step_functions() -> Mapping[str, StepFunc]:
     from common.agent_steps import (
         copy_agent_tooling_payload,
         clone_agent_repositories,
+        prepare_agent_workspace,
         configure_codex_auth_maintenance,
         run_codex_auth_maintenance,
         install_agent_cli_launcher,
@@ -581,6 +586,7 @@ def get_custom_step_functions() -> Mapping[str, StepFunc]:
         "configure_agent_context_defaults": configure_agent_context_defaults,
         "install_browser_automation": install_browser_automation,
         "clone_agent_repositories": clone_agent_repositories,
+        "prepare_agent_workspace": prepare_agent_workspace,
         "install_git_for_agent_repositories": install_git_for_agent_repositories,
         "configure_git_https_credentials": configure_git_https_credentials,
         "install_git_lfs_for_agent_repositories": install_git_lfs_for_agent_repositories,

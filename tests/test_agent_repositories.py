@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from contextlib import ExitStack, redirect_stderr
+from contextlib import ExitStack, redirect_stderr, redirect_stdout
 import io
 from pathlib import Path
 import shlex
@@ -16,6 +16,7 @@ from common import agent_steps, cachyos_steps
 from lib.config import SetupConfig
 from lib.github_api import GitHubCredential
 from lib.github_clone import github_clone_command
+from lib.system_types import get_steps_for_system_type
 
 
 GITHUB_REPOSITORY = "https://github.com/example/project.git"
@@ -47,6 +48,31 @@ class AgentRepositoryTests(unittest.TestCase):
                 self.assertEqual(shlex.split(command)[:2], ["/usr/bin/python3", "-I"])
                 self.assertEqual(shlex.split(command)[-1], str(Path(home) / "repos" / Path(url).stem))
                 self.assertTrue(call.kwargs["command_stdout_only"])
+
+    def test_agent_profiles_create_the_repository_directory_without_a_repository(self):
+        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(agent_steps, "get_user_home", return_value=str(home)))
+        chown = self.enterContext(patch.object(agent_steps, "_chown_path"))
+        checked = self.enterContext(patch("common.storage_steps.assert_declared_storage_mount"))
+        config = SetupConfig(host="localhost", username="human", system_type="agent_vm", machine_type="vm")
+        steps = [step for _, step in get_steps_for_system_type(config)]
+        self.assertIn(agent_steps.prepare_agent_workspace, steps)
+        self.assertNotIn(agent_steps.clone_agent_repositories, steps)
+
+        with patch.object(agent_steps, "is_dry_run", return_value=True), redirect_stdout(io.StringIO()):
+            agent_steps.prepare_agent_workspace(config)
+        self.assertFalse((home / "repos").exists())
+        agent_steps.prepare_agent_workspace(config)
+        self.assertEqual((home / "repos").stat().st_mode & 0o777, 0o700)
+        checked.assert_called_once_with(config, str(home / "repos"))
+        chown.assert_called_once_with(config, str(home / "repos"))
+
+        # A directory or link that the user already chose stays as it is.
+        (home / "repos").rmdir()
+        (home / "repos").symlink_to(home / "elsewhere")
+        agent_steps.prepare_agent_workspace(config)
+        self.assertTrue((home / "repos").is_symlink())
+        chown.assert_called_once()
 
     def test_login_user_clone_uses_proactive_header_and_cleans_up(self):
         with tempfile.TemporaryDirectory() as directory:

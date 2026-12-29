@@ -59,9 +59,29 @@ def refuse_mirror_over_restore_points(source: str, destination: str) -> None:
                          "Restore keep=N or choose another destination")
 
 
-def _claim(destination: str) -> None:
+def _create(destination: str, group: int | None) -> None:
+    """Create a destination that only root and the source's group can open.
+
+    A source such as a repository directory is often private only because of
+    the home directory above it, which its copy leaves behind.
+    """
+    os.makedirs(os.path.dirname(destination), mode=0o755, exist_ok=True)
+    try:
+        os.mkdir(destination, mode=0o700)
+    except FileExistsError:
+        return
+    if group is not None:
+        try:
+            os.chown(destination, -1, group)
+            os.chmod(destination, 0o750)
+        except OSError:
+            # Network filesystems can set owners and permissions themselves.
+            pass
+
+
+def _claim(destination: str, group: int | None) -> None:
     """Create or recognize a directory used only for restore points."""
-    os.makedirs(destination, mode=0o755, exist_ok=True)
+    _create(destination, group)
     marker = os.path.join(destination, MARKER)
     if os.path.lexists(marker):
         if not stat.S_ISREG(os.lstat(marker).st_mode):
@@ -112,13 +132,15 @@ def _keep_previous_copies(previous: str, incomplete: str, paths: Sequence[str]) 
 def create_restore_point(
     destination: str, keep: int, copy: Callable[[str, list[str]], int], *,
     skipped: Sequence[str] = (), expire: bool = True, now: datetime | None = None,
+    group: int | None = None,
 ) -> str:
     """Add one restore point and return a warning, or an empty string.
 
     ``copy`` receives an empty target and the directories whose unchanged files
-    it can link to. ``skipped`` lists relative paths it leaves out.
+    it can link to. ``skipped`` lists relative paths it leaves out. ``group``
+    may open a destination that this call creates.
     """
-    _claim(destination)
+    _claim(destination, group)
     name = (now or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H%M%SZ")
     failed = _expire(destination, keep) if expire else []
     points = restore_points(destination)

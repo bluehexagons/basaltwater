@@ -68,6 +68,21 @@ class RestorePointTests(RestorePointFixture):
         self.assertEqual((self.point(0) / "notes").read_text(), "first")
         self.assertEqual((self.point(1) / "notes").read_text(), "second")
 
+    def test_a_new_destination_is_closed_to_other_accounts(self) -> None:
+        group = os.getgid()
+        self.add(0, group=group)
+        info = self.destination.stat()
+        self.assertEqual((info.st_mode & 0o777, info.st_gid), (0o750, group))
+        self.assertEqual(self.destination.parent.stat().st_mode & 0o005, 0o005)
+        self.destination.chmod(0o755)
+        self.add(1, group=group)
+        self.assertEqual(self.destination.stat().st_mode & 0o777, 0o755)
+
+        self.destination = self.destination.with_name("fixed-owner")
+        with patch.object(points.os, "chown", side_effect=PermissionError):
+            self.add(0, group=group)
+        self.assertEqual(self.destination.stat().st_mode & 0o777, 0o700)
+
     def test_keeps_only_the_newest_restore_points(self) -> None:
         for day in range(5):
             self.add(day, keep=2)

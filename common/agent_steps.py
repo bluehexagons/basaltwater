@@ -1681,6 +1681,21 @@ def copy_agent_tooling_payload(config: SetupConfig) -> None:
             print("  Removed uploaded agent configuration payload")
 
 
+def prepare_agent_workspace(config: SetupConfig) -> None:
+    """Create the repository directory, which a backup can name from the start."""
+    path = config.agent_workspace or os.path.join(get_user_home(config.username), "repos")
+    if os.path.lexists(path):
+        return
+    if is_dry_run():
+        print(f"  [DRY-RUN] Would create {path}")
+        return
+    from common.storage_steps import assert_declared_storage_mount
+
+    assert_declared_storage_mount(config, path)
+    _ensure_agent_directory(path)
+    _chown_path(config, path)
+
+
 def clone_agent_repositories(config: SetupConfig) -> None:
     """Clone requested HTTPS repositories as the target login user."""
     if not config.agent_repos:
