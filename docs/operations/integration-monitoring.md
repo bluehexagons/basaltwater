@@ -191,10 +191,13 @@ links during the weekly review or when the related release or tracker changes.
   package before reconciling deployments through [guarded XRDP setup](../workstations/xrdp-setup.md).
   [XRDP release](https://github.com/neutrinolabs/xrdp/releases/tag/v0.10.8) ·
   [Debian tracker](https://security-tracker.debian.org/tracker/CVE-2026-81171)
-- Track [Debian OpenSSH #1156771](https://bugs.debian.org/1156771) against the
-  exact Trixie package in use. Verify the `StrictModes` fix in the package
-  changelog or patch series before closing the finding. The Sid package is
-  a separate channel.
+- For the OpenSSH 10.7 advisories, track fixes by CVE for the exact Trixie
+  candidate, including partial fixes, and distinguish client, server, and SFTP
+  exposure. Verify the older [Debian OpenSSH #1156771](https://bugs.debian.org/1156771)
+  `StrictModes` fix in the package changelog or patch series as a separate
+  finding. Use the [Debian SSH update procedure](ssh-hardening-and-diagnostics.md#openssh-security-updates-on-debian)
+  for mitigation and qualification. Record package availability, qualification,
+  and deployment separately.
 - T3 `0.1.18` pins Headless Shell `159.0.8154.112`, the Linux build with the
   December 17 Chrome security fixes. T3 downloads it at the next preview after
   the update. Check for that version under `~/.t3/tools/chrome-headless-shell`.
@@ -244,7 +247,7 @@ From a clean checkout at the current Basaltwater main revision, run `timeout 180
 
 1. Upstream releases. Find the highest stable numeric Guacamole 1.x version at https://downloads.apache.org/guacamole/. Compare its three version components with the Apache version of the highest supported published Basaltwater release, ignoring the bw revision. Report a newer Apache release with its official release notes or distribution directory and https://github.com/bluehexagons/basaltwater-guacamole/actions/workflows/build.yml for maintainer review.
 
-2. Security advisories. Compare the packaged Apache version against https://guacamole.apache.org/security/. Assess applicability to guacd, the native RDP and SSH clients, and browser client JavaScript. The Debian package excludes the Java web application. Check https://security-tracker.debian.org/tracker/ for the freerdp3, xrdp, xorgxrdp, openssh, and libssh2 source packages in Debian 13 Trixie. Verify the published Trixie backports separately for freerdp3, xrdp, and xorgxrdp. Record FreeRDP compatibility qualification separately from deployment of the fixed libraries. If the installer falls back, distinguish advisories for the selectable build from those for the highest published build. Report advisory IDs, affected versions or packages, a fixed version when known, and official links. Distinguish package or component exposure from a confirmed affected deployment. Keep reports at the advisory and remediation level. If GitHub is unavailable, continue the Debian checks and identify the Apache applicability comparison as unverified.
+2. Security advisories. Compare the packaged Apache version against https://guacamole.apache.org/security/. Assess applicability to guacd, the native RDP and SSH clients, and browser client JavaScript. The Debian package excludes the Java web application. Check https://security-tracker.debian.org/tracker/ for the freerdp3, xrdp, xorgxrdp, openssh, and libssh2 source packages in Debian 13 Trixie. Verify the published Trixie backports separately for freerdp3, xrdp, xorgxrdp, and openssh. For OpenSSH, also check https://www.openssh.org/releasenotes.html and retain the existing Debian OpenSSH observations in security.json. Report system OpenSSH separately from Guacamole's native libssh2 client. Record FreeRDP compatibility qualification separately from deployment of the fixed libraries. If the installer falls back, distinguish advisories for the selectable build from those for the highest published build. Report advisory IDs, affected versions or packages, a fixed version when known, and official links. Distinguish package or component exposure from a confirmed affected deployment. Keep reports at the advisory and remediation level. If GitHub is unavailable, continue the Debian checks and identify the Apache applicability comparison as unverified.
 
 3. Release downloads. Report the helper's package result, including any mismatch between `highest` and `selected`, or the failing `stage`. The helper compares the full published inventory against what the installer selects from its normal first page, checks both SHA-256 values, and validates Debian metadata. Use `download_verified` for the selected asset's verification and `ok` for the entire check. Store those observations in the existing download snapshot and keep the last successful verification when the current check is incomplete or fails.
 

@@ -42,6 +42,49 @@ Use `sshd.service` on systems that provide that unit name. The journal is
 needed to distinguish a stopped daemon from a configuration, listener, or
 service-unit failure.
 
+## OpenSSH security updates on Debian
+
+Check the controllers that initiate SSH connections and the hosts that serve
+SSH or SFTP. Compare installed versions and candidates with Debian's tracker
+and the candidate package changelog. Debian can ship individual fixes in a
+package with an older upstream version.
+
+```bash
+dpkg-query -W openssh-client openssh-server openssh-sftp-server
+apt-cache policy openssh-client openssh-server openssh-sftp-server
+```
+
+On a client-only host, check `openssh-client` alone. The December 2026 OpenSSH
+10.7 fixes cover both clients and servers. The portable `10.7p1` and `10.7p2`
+archives are identical. As of December 29, 2026, Trixie publishes
+`1:10.0p1-7+deb13u4` and its opt-in backports publish `1:10.6p2-1~bpo13+1`,
+with no verified candidate covering the new batch. Keep the host on its
+configured Debian channel and check for Debian's fixes there.
+[OpenSSH release notes](https://www.openssh.org/releasenotes.html#10.7) ·
+[Debian tracker](https://security-tracker.debian.org/tracker/source-package/openssh) ·
+[Trixie](https://packages.debian.org/trixie/openssh-server) ·
+[Trixie backports](https://packages.debian.org/trixie-backports/openssh-server)
+
+Review the effective client and server policies while waiting for the fixes.
+
+- Limit inbound SSH to trusted management networks using the existing
+  `--ssh-access-source` setup option where practical. Check the active firewall
+  and retain console access before changing ingress. Key-only login leaves
+  the pre-authentication listener reachable from admitted networks.
+- Keep verified host keys in `known_hosts`. Basaltwater's strict transports
+  already disable `VerifyHostKeyDNS`. Check `ssh -G` for each destination
+  with a custom SSH profile and use verified host keys with
+  `VerifyHostKeyDNS no` while the client fix is pending. Review custom use of
+  multiplexed `ssh -O proxy` and server-side Kerberos authentication against
+  the upstream advisories.
+
+When Debian publishes the fixes, qualify the candidate on a disposable host
+with the matching suite and architecture. Check daemon syntax with
+`sshd -t`, then verify a fresh pinned-key controller login and the SSH or SFTP
+workflows used by that role, including build transport admission where enrolled.
+After deployment, verify a fresh connection before closing the pre-upgrade
+session or console.
+
 ## Managed build transport admission
 
 Human and root SSH continue to require `remoteusers`. Managed builder and
