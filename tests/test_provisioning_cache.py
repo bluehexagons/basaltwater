@@ -5,6 +5,7 @@ from __future__ import annotations
 from argparse import Namespace
 from contextlib import nullcontext
 import json
+import shlex
 import subprocess
 from types import SimpleNamespace
 import unittest
@@ -671,24 +672,93 @@ class TestCachedProvisioningMetadata(unittest.TestCase):
         )
         args = _args(removed_storage_caches=["bulk"])
         with patch("builtins.print") as output:
-            saved = basaltwater._without_storage_caches(cached, args)
+            saved = basaltwater._without_storage_caches(cached, _config(), args)
         self.assertEqual(saved.container_storage, cached.container_storage[:2])
         self.assertIsNone(saved.storage_caches)
         self.assertEqual(saved.vm_disk_settings, [["root", "ssd=on"]])
         self.assertEqual(cached.storage_caches, [["bulk", "fast"]])
         self.assertIn("bw-fast", output.call_args.args[0])
         # A retry after setup already saved the smaller layout still works.
-        again = basaltwater._without_storage_caches(saved, args)
+        again = basaltwater._without_storage_caches(saved, _config(), args)
         self.assertEqual(again.container_storage, saved.container_storage)
 
         for config, options in (
             (None, {}),
             (cached, {"removed_storage_caches": ["missing"]}),
             (cached, {"container_storage": [["new", "local-lvm", "1G"]]}),
+            (cached, {"vm_disk_settings": [["bulk", "ssd=on"]]}),
         ):
             with self.subTest(options=options), self.assertRaises(ValueError):
                 basaltwater._without_storage_caches(
-                    config, _args(**({"removed_storage_caches": ["bulk"]} | options)))
+                    config, _config(**{key: value for key, value in options.items() if key != "removed_storage_caches"}),
+                    _args(**({"removed_storage_caches": ["bulk"]} | options)))
+
+    def test_saved_setup_command_can_be_repeated_to_add_and_remove_a_cache(self) -> None:
+        parser, _setup_parser, _patch_parser = basaltwater.create_basaltwater_parser()
+        first = [
+            "setup", "agent_vm", "192.168.20.50", "agent", "--machine", "vm", "--provision-on", "pve1",
+            "--memory", "8G", "--storage", "root", "local-lvm", "64G", "--disk-ssd", "root",
+            "--storage", "bulk", "bulk-lvm", "1T", "--storage-mount", "bulk", "/srv/bulk", "--storage-use", "bulk",
+        ]
+        added = ["--storage", "fast", "local-lvm", "64G", "--disk-ssd", "fast", "--storage-cache", "bulk", "fast"]
+
+        def parse(command):
+            args = parser.parse_args(command)
+            return SetupConfig.from_args(args, "agent_vm"), args
+
+        def saved_command(config):
+            command = shlex.split(" ".join(config.to_setup_command()))
+            return command[command.index("setup"):]
+
+        plain, _args_ = parse(first)
+        repeated = saved_command(plain)
+        config, args = parse([*repeated, *added])
+        self.assertEqual(basaltwater._merge_additive_vm_storage(config, plain, args), {"fast"})
+        cached, _args_ = parse([*first, *added])
+        repeated = saved_command(cached)
+        saved = cached
+        for attempt in ("first", "after the smaller layout was saved"):
+            with self.subTest(attempt=attempt), patch("builtins.print"):
+                config, args = parse([*repeated, "--no-storage-cache", "bulk"])
+                saved = basaltwater._without_storage_caches(saved, config, args)
+                self.assertEqual(basaltwater._unsupported_cached_provisioning_changes(config, saved, args), [])
+                basaltwater._reuse_cached_provisioning_metadata(config, args, saved)
+                self.assertEqual([spec[0] for spec in config.container_storage], ["root", "bulk"])
+                self.assertIsNone(config.storage_caches)
+                self.assertEqual(config.vm_disk_settings, [["root", "ssd=on"]])
+                self.assertEqual(config.storage_uses, [["bulk", "caches", "artifacts"]])
+
+    def test_repeated_setup_keeps_what_the_saved_disks_are_used_for(self) -> None:
+        both = ["bulk", "caches", "artifacts"]
+        for saved, requested, removed, expected in (
+            ([["bulk"]], None, None, [["bulk"]]),
+            ([["bulk"]], [["bulk", "artifacts"]], None, [["bulk", "artifacts"]]),
+            ([["bulk"]], [], ["bulk"], []),
+            (None, None, ["bulk"], None),
+            # Caches stay on the disk when the SSD in front of it is removed.
+            ([["bulk"]], None, ["bulk"], [both]),
+            (None, [["bulk"]], ["bulk"], [both]),
+            ([["bulk", "artifacts"]], None, ["bulk"], [["bulk", "artifacts"]]),
+            ([["bulk"]], [["bulk"], ["fast", "caches"]], ["bulk"], [["bulk", "artifacts"], ["fast", "caches"]]),
+        ):
+            with self.subTest(saved=saved, requested=requested, removed=removed):
+                cached = _config(hosted_node="10.0.0.10", storage_uses=saved)
+                current = _config(storage_uses=requested)
+                basaltwater._reuse_cached_provisioning_metadata(
+                    current, _args(storage_uses=requested, removed_storage_caches=removed), cached)
+                self.assertEqual(current.storage_uses, expected)
+                self.assertEqual(cached.storage_uses, saved)
+
+    def test_patch_refuses_disk_options_that_it_cannot_apply(self) -> None:
+        parser, _setup_parser, _patch_parser = basaltwater.create_basaltwater_parser()
+        for flags in (["--no-storage-cache", "bulk"], ["--storage-cache", "bulk", "fast"],
+                      ["--storage", "fast", "local-lvm", "64G"], ["--storage-mount", "fast", "/srv/fast"]):
+            with (self.subTest(flags=flags), patch.object(basaltwater, "_execute_patch_config") as apply,
+                  patch("builtins.print") as output):
+                args = parser.parse_args(["patch", "10.0.0.50", "agent", *flags])
+                self.assertEqual(basaltwater.run_patch_command(args), 1)
+                apply.assert_not_called()
+                self.assertIn(f"disks ({flags[0]})", output.call_args.args[0])
 
     def test_guest_layout_is_checked_before_a_cache_disk_is_attached(self) -> None:
         from lib.proxmox import guest
@@ -1110,6 +1180,25 @@ class TestCachedProvisioningMetadata(unittest.TestCase):
         self.assertEqual(result, 1)
         mock_route.assert_not_called()
         mock_remote.assert_not_called()
+
+    def test_setup_warns_when_it_leaves_out_saved_schedules(self) -> None:
+        backup = [["/home/agent/repos", "/srv/bulk/backups", "daily"]]
+        self.ensure_vm_running.side_effect = basaltwater.ProvisionError("Stop here")
+        for requested, warned in ((None, True), (backup, False)):
+            with (
+                self.subTest(requested=requested),
+                patch("basaltwater.prompt_for_missing_passwords"),
+                patch("basaltwater.SetupConfig.from_args", return_value=_config(backup_specs=requested)),
+                patch("basaltwater.load_setup_command", return_value=_config(
+                    backup_specs=backup, static_ipv4="10.0.0.50/24", network_gateway4="10.0.0.1",
+                    network_dns=["1.1.1.1"])),
+                patch("basaltwater.prepare_validated_runtime_config", side_effect=lambda config, **_: config),
+                patch("basaltwater.print_setup_summary"),
+                patch("builtins.print") as output,
+            ):
+                self.assertEqual(basaltwater.run_setup_command(_args()), 1)
+            text = " ".join(str(item.args[0]) for item in output.call_args_list if item.args)
+            self.assertEqual("leaves out --backup, so those saved schedules stop" in text, warned)
 
     def test_cached_vm_start_failure_stops_before_trust_refresh_or_setup(self) -> None:
         current = _config()

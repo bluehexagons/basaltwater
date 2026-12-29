@@ -21,6 +21,8 @@ basaltw setup agent_vm 192.168.20.50 agent \
 ```
 
 - `--disk-ssd` tells the guest which disks are fast. Leave it off the hard drive.
+  On a data disk without it, setup selects the BFQ scheduler, so programs come
+  before backups and other background jobs.
 - The default `writethrough` cache speeds up repeated reads. Losing the SSD
   costs speed and no data.
 - The cached disk needs both of its virtual disks to mount. Keep both in Proxmox
@@ -29,8 +31,6 @@ basaltw setup agent_vm 192.168.20.50 agent \
 - `--storage-use` moves tool downloads and test captures to the hard drive, as
   described below.
 - The backup keeps 14 dated copies of the repositories, including Git history.
-  It reports a failure until `/home/agent/repos` exists, so clone a repository
-  there or create the directory first.
   It protects against mistakes inside the VM. [Copy it to another
   machine](backups.md) as well.
 
@@ -63,9 +63,10 @@ basaltw patch 192.168.20.50 --storage-use bulk
 ```
 
 Setup moves existing files. It leaves a directory on the root disk and says why
-when a program is using it, the files do not fit, or it already holds Podman
-images. Stop the program or run `podman system reset`, which deletes all
-containers, images and volumes of that user, then run setup again.
+when a program is using it, the files do not fit, some cannot be copied, or it
+already holds Podman images. Stop the program or run `podman system reset`,
+which deletes all containers, images and volumes of that user, then run setup
+again.
 
 `--no-storage-use` returns the directories to the root disk. They start empty
 there. The earlier files stay on the data disk below `.basaltwater`, and setup
@@ -73,24 +74,27 @@ prints each location. Do this before renaming the login user.
 
 ## Add a cache to an existing VM
 
-Run setup for the saved VM with the new cache disk. The data stays mounted.
+Print the saved setup command and run it again with the new cache disk added.
+The data stays mounted.
 
 ```bash
-basaltw setup agent_vm 192.168.20.50 agent --provision-on pve1 \
+basaltw cmd 192.168.20.50
+```
+
+```bash
   --storage bulk-cache local-lvm 64G --disk-ssd bulk-cache \
   --storage-cache bulk bulk-cache
 ```
 
-`basaltw cmd NAME` prints the saved setup command if other options must be
-repeated.
+**Keep the other options.** Setup remembers the disks, their use and the VM's
+hardware, but a command without `--backup` stops the saved backups.
 
 The data disk needs an LVM volume, which setup gives every new data disk. Disks
 set up by earlier releases hold a plain partition. Setup reports this before it
 attaches anything. For those, add a second hard drive disk together with its
-cache, then copy the data:
+cache to the saved command, then copy the data:
 
 ```bash
-basaltw setup agent_vm 192.168.20.50 agent --provision-on pve1 \
   --storage media bulk-lvm 1T \
   --storage media-cache local-lvm 64G --disk-ssd media-cache \
   --storage-cache media media-cache \
@@ -99,8 +103,9 @@ basaltw setup agent_vm 192.168.20.50 agent --provision-on pve1 \
 
 ## Remove or resize a cache
 
+Run the command from `basaltw cmd 192.168.20.50` again with this option added:
+
 ```bash
-basaltw setup agent_vm 192.168.20.50 agent --provision-on pve1 \
   --no-storage-cache bulk
 ```
 
@@ -108,6 +113,10 @@ Setup writes back any pending data and detaches the cache while the data disk
 stays mounted. The cache disk is then blank and still attached to the VM. Detach
 the disk with serial `bw-bulk-cache` in Proxmox to reclaim its space. To change
 the cache size, remove the cache, delete its old disk, then add a new one.
+
+Tool downloads stay on the hard drive and become slower to read. To return them
+to the root disk, run
+`basaltw patch 192.168.20.50 --storage-use bulk artifacts` afterwards.
 
 ## Check whether the cache helps
 

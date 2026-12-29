@@ -1622,6 +1622,15 @@ _BASE_PROVISIONING_FIELD_FLAGS = {
     "vm_image_storage": "--image-storage",
 }
 
+_DISK_LAYOUT_FLAGS = {
+    "container_storage": "--storage",
+    "storage_mounts": "--storage-mount",
+    "storage_caches": "--storage-cache",
+    "removed_storage_caches": "--no-storage-cache",
+}
+
+_SCHEDULED_COPY_FLAGS = {"backup_specs": "--backup", "sync_specs": "--sync", "scrub_specs": "--scrub"}
+
 _PROVISIONING_CHANGE_ARGS: tuple[str, ...] = ()
 _CACHED_PROVISIONING_FIELDS: tuple[str, ...] = ()
 _PROVISIONING_FIELD_FLAGS: dict[str, str] = {}
@@ -1743,15 +1752,26 @@ def _canonical_storage_cache(spec: StrList) -> tuple[str, str, str]:
     return spec[0], spec[1], spec[2] if len(spec) >= 3 else "writethrough"
 
 
+def _drop_storage_caches(config: SetupConfig, names: StrList) -> tuple[SetupConfig, set[str]]:
+    """Return a copy without these caches and their disks, and the disk names."""
+
+    media = {spec[1] for spec in config.storage_caches or [] if spec[0] in names}
+    result = copy.copy(config)
+    result.storage_caches = [spec for spec in config.storage_caches or [] if spec[0] not in names] or None
+    result.container_storage = [spec for spec in config.container_storage or [] if spec[0] not in media] or None
+    result.vm_disk_settings = [spec for spec in config.vm_disk_settings or [] if spec[0] not in media] or None
+    return result, media
+
+
 def _without_storage_caches(
-    cached_config: Optional[SetupConfig], args: argparse.Namespace,
+    cached_config: Optional[SetupConfig], config: SetupConfig, args: argparse.Namespace,
 ) -> Optional[SetupConfig]:
     """Return the saved VM without the caches this command removes.
 
     The cache disks leave the declaration too. Setup detaches each cache inside
     the guest, and the blank disk stays attached until the operator removes it.
     Naming a cache that is already gone is not an error, so the command can run
-    again after a failure.
+    again after a failure. The command may repeat the saved disk options.
     """
 
     names = getattr(args, "removed_storage_caches", None)
@@ -1759,19 +1779,19 @@ def _without_storage_caches(
         return cached_config
     if cached_config is None or cached_config.machine_type != "vm":
         raise ValueError("--no-storage-cache requires a saved managed VM and --provision-on")
-    if any(getattr(args, field, None) is not None
-           for field in ("container_storage", "storage_mounts", "storage_caches")):
-        raise ValueError("Remove a storage cache on its own, before changing other disks")
     mounted = {spec[0] for spec in cached_config.storage_mounts or [] if spec}
     unknown = sorted(set(names) - mounted)
     if unknown:
         raise ValueError(f"--no-storage-cache names no mounted data disk: {', '.join(unknown)}")
-    removed = [spec for spec in cached_config.storage_caches or [] if spec[0] in names]
-    media = {spec[1] for spec in removed}
-    saved = copy.copy(cached_config)
-    saved.storage_caches = [spec for spec in saved.storage_caches or [] if spec[0] not in names] or None
-    saved.container_storage = [spec for spec in saved.container_storage or [] if spec[0] not in media]
-    saved.vm_disk_settings = [spec for spec in saved.vm_disk_settings or [] if spec[0] not in media] or None
+    saved, media = _drop_storage_caches(cached_config, names)
+    requested, _media = _drop_storage_caches(config, names)
+    for field in ("container_storage", "storage_mounts", "storage_caches", "vm_disk_settings"):
+        if getattr(args, field, None) is None:
+            continue
+        if getattr(requested, field) != getattr(saved, field):
+            raise ValueError("Remove a storage cache on its own, before changing other disks")
+        # From here on the saved layout applies, as if the option was omitted.
+        setattr(args, field, None)
     for name in sorted(media):
         print(f"  ℹ Cache disk {name} stays attached to the VM. After setup, detach the disk "
               f"with serial bw-{name} in Proxmox to reclaim its space.")
@@ -2015,6 +2035,8 @@ def _reuse_cached_provisioning_metadata(
     if not config.hosted_node:
         return False
 
+    from lib.vm_storage import STORAGE_USES
+
     _ensure_provisioning_fields()
     _ensure_imports("LIFECYCLE_FIELD_FLAGS", "_build_guest_hostname")
     cache_target = _provisioning_cache_target(config.host)
@@ -2072,6 +2094,20 @@ def _reuse_cached_provisioning_metadata(
     # Match patch replacement/clear semantics; never reuse swap_initialize.
     for field in _swap_preserve_keys(args):
         setattr(config, field, getattr(cached_config, field))
+
+    # The saved disks return above, so what they are used for returns too.
+    if getattr(args, "storage_uses", None) is None:
+        config.storage_uses = cached_config.storage_uses
+    removed_caches = getattr(args, "removed_storage_caches", None) or []
+    if removed_caches and config.storage_uses:
+        # A disk named without a use holds tool caches only behind an SSD. Name
+        # its uses, so that removing the SSD does not move them off the disk.
+        named = {use for _, *uses in config.storage_uses for use in uses}
+        config.storage_uses = [
+            [*spec, *(use for use in STORAGE_USES if use not in named)]
+            if len(spec) == 1 and spec[0] in removed_caches else list(spec)
+            for spec in config.storage_uses
+        ]
 
     if config.ssh_key is None:
         config.ssh_key = cached_config.ssh_key
@@ -2363,7 +2399,7 @@ def run_setup_command(args: argparse.Namespace) -> int:
         return 1
     try:
         cached_provisioning = _without_storage_caches(
-            _load_cached_provisioning_metadata(config), args,
+            _load_cached_provisioning_metadata(config), config, args,
         )
     except ValueError as exc:
         print(f"Error: {exc}")
@@ -2451,6 +2487,11 @@ def run_setup_command(args: argparse.Namespace) -> int:
         print(f"Error: {exc}")
         return 1
     print_setup_summary(config, description)
+    stopped = [flag for field, flag in _SCHEDULED_COPY_FLAGS.items()
+               if cached_config is not None and getattr(cached_config, field) and not getattr(config, field)]
+    if stopped:
+        print(f"  ⚠ This command leaves out {', '.join(stopped)}, so those saved schedules stop. "
+              f"To keep them, add the options shown by 'basaltw cmd {_provisioning_cache_target(config.host)}'")
     if config.kiosk_destinations is not None:
         print(f"Kiosk destinations: {len(config.kiosk_destinations)}")
 
@@ -2738,6 +2779,13 @@ def run_patch_command(args: argparse.Namespace) -> int:
         print(
             "Error: guest startup and protection options require setup with "
             "--provision-on; rerun the saved setup command to change provider settings"
+        )
+        return 1
+    disk_flags = [flag for field, flag in _DISK_LAYOUT_FLAGS.items() if getattr(args, field, None) is not None]
+    if disk_flags:
+        print(
+            f"Error: patch cannot change disks ({', '.join(disk_flags)}). "
+            f"Add the option to the saved setup command, shown by 'basaltw cmd {args.host}'"
         )
         return 1
     if not validate_host(args.host):
