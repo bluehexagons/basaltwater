@@ -192,6 +192,19 @@ public static class T3GuiLaunchFixture {
         $script:WindowProcess | Add-Member ScriptMethod CloseMainWindow { $script:WindowCalls++; return $script:CloseAllowed }
         $script:WindowProcess | Add-Member ScriptMethod WaitForExit { param($Milliseconds) $script:WaitCalls++; return $script:ExitAllowed }
         function Get-Process($Id) { return $script:WindowProcess }
+        # Children can be listed before their parents.
+        $script:Processes = @(
+            [pscustomobject]@{ ProcessId = 12; ParentProcessId = 11; Name = 'pwsh.exe' },
+            [pscustomobject]@{ ProcessId = 11; ParentProcessId = 10; Name = 'T3 Code.exe' },
+            [pscustomobject]@{ ProcessId = 10; ParentProcessId = 1; Name = 'T3 Code.exe' },
+            [pscustomobject]@{ ProcessId = 90; ParentProcessId = 1; Name = 'git.exe' }
+        )
+        $script:Sleeps = 0; $script:GitExitsAfter = 0
+        function Get-CimInstance($ClassName, $Property) {
+            if ($script:Sleeps -ge $script:GitExitsAfter) { return $script:Processes }
+            return @([pscustomobject]@{ ProcessId = 13; ParentProcessId = 12; Name = 'git.exe' }) + $script:Processes
+        }
+        function Start-Sleep($Seconds) { $script:Sleeps++ }
         $root = [pscustomobject]@{ Id = 10; Created = $created.ToUniversalTime().Ticks.ToString() }
         Assert-Throws { Close-NativeT3Window $root } 'no available graceful'
         Assert-True ($script:WaitCalls -eq 0) 'Unavailable graceful close waited or forced process exit'
@@ -214,6 +227,13 @@ public static class T3GuiLaunchFixture {
         }
         Assert-True ($script:WindowCalls -eq 7) 'Disabled or unreadable tray settings stopped a graceful close'
         Remove-Item -LiteralPath $clientSettings
+        Assert-True ($script:Sleeps -eq 0) 'Git outside T3 delayed the restart'
+        $script:GitExitsAfter = 3
+        Close-NativeT3Window $root
+        Assert-True ($script:Sleeps -eq 3 -and $script:WindowCalls -eq 8) 'T3 closed before its Git child finished'
+        $script:Sleeps = 0; $script:GitExitsAfter = [int]::MaxValue
+        Assert-Throws { Close-NativeT3Window $root } 'still has Git running'
+        Assert-True ($script:Sleeps -eq 60 -and $script:WindowCalls -eq 8) 'T3 closed while Git was running, or waited without a limit'
     }
     & {
         # No task or process is launched: exercise request encoding and principal.

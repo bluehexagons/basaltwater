@@ -138,6 +138,37 @@ The direct installer/checkout scripts also accept literal paths through
 `-StorageRoot`. For Godot project paths use its real console executable,
 available as `BASALTWATER_GODOT_EXE` for Basaltwater's managed launcher.
 
+## Repair a checkout after an interrupted T3 pull
+
+T3 fast-forwards a clean default branch in the background, including just after
+it starts. Closing T3 or shutting down Windows during that pull can leave a
+checkout that looks like someone's unfinished work:
+
+- `git status` lists many modified, deleted and untracked files you did not touch.
+- `.git\index.lock` is empty and has the same time as those files.
+- The branch falls further behind, because T3 skips pulls while the lock exists.
+
+Close other Git tools and confirm that `Get-Process git*` returns nothing. In
+the checkout, remove the lock, set every difference aside and pull again:
+
+```powershell
+Get-Item .git\index.lock | Select-Object Length, LastWriteTime
+Remove-Item .git\index.lock
+git stash push --include-untracked
+git pull --ff-only
+```
+
+The stash keeps any edits of your own alongside the files the pull had written.
+Look for yours before discarding it. To check one file, compare it with the
+commit that `git reflog show origin/main --date=iso` lists just before the
+lock's time. A file the pull wrote shows no difference.
+
+```powershell
+git stash show --include-untracked --stat
+git diff COMMIT 'stash@{0}' -- PATH
+git stash drop
+```
+
 ## Low-space recovery
 
 `basaltw storage` measures the Windows system volume and previews cleanup only

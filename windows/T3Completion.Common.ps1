@@ -86,6 +86,32 @@ function Test-NativeT3KeepsRunningInTray {
     } catch { return $false }
 }
 
+function Test-NativeT3GitRunning($Root) {
+    # Names and ancestry only: command lines can contain provider credentials.
+    $processes = @(Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, Name -ErrorAction Stop)
+    $family = @{ [int]$Root.Id = $true }
+    do {
+        $added = $false
+        foreach ($process in $processes) {
+            if ($family.ContainsKey([int]$process.ProcessId) -or -not $family.ContainsKey([int]$process.ParentProcessId)) { continue }
+            if ($process.Name -eq 'git.exe') { return $true }
+            $family[[int]$process.ProcessId] = $true
+            $added = $true
+        }
+    } while ($added)
+    return $false
+}
+
+function Wait-NativeT3Git($Root) {
+    # T3 updates default branches in the background. Closing it during a pull
+    # leaves a half-updated checkout and an index.lock that blocks later pulls.
+    for ($attempt = 0; $attempt -lt 60; $attempt++) {
+        if (-not (Test-NativeT3GitRunning $Root)) { return }
+        Start-Sleep -Seconds 1
+    }
+    throw 'T3 still has Git running; leave it open'
+}
+
 function Close-NativeT3Window($Root) {
     $process = Get-Process -Id $Root.Id -ErrorAction Stop
     # CIM timestamps have microsecond precision; tolerate only that rounding.
@@ -93,6 +119,7 @@ function Close-NativeT3Window($Root) {
         throw 'T3 process identity changed'
     }
     if (Test-NativeT3KeepsRunningInTray) { throw 'T3 keeps running in the tray when its window closes' }
+    Wait-NativeT3Git $Root
     if (-not $process.CloseMainWindow()) { throw 'T3 has no available graceful close window' }
     if (-not $process.WaitForExit(60000)) { throw 'T3 did not close within one minute' }
 }

@@ -162,11 +162,12 @@ or requests a graceful close and relaunch to load the updated PATH and skills.
 This runs as a separate, limited current-user interactive Scheduled Task after
 the successful setup receipt and setup lock release, so refresh can finish from
 a local or remote T3 terminal before its desktop closes. The task operates in
-its Windows login session and never forcibly terminates T3. Multiple instances,
-a blocked close, unavailable Task Scheduler, or an account without an interactive
-login require a manual close/reopen. A task assigned to a different Windows
-login session also requires a manual restart; it does not touch that session's
-desktop. With **Settings → Labs → Keep running in tray** on, closing the window
+its Windows login session and never forcibly terminates T3. It waits up to one
+minute for Git commands started from T3 to finish. Git still running after that,
+multiple instances, a blocked close, unavailable Task Scheduler, or an account
+without an interactive login require a manual close/reopen. A task assigned to
+a different Windows login session also requires a manual restart; it does not
+touch that session's desktop. With **Settings → Labs → Keep running in tray** on, closing the window
 only hides T3, so setup leaves a running app alone. Choose **Quit** from its
 tray icon and reopen it. Completion status is printed as a file
 under `%LOCALAPPDATA%\Basaltwater\t3-completion`; it contains no provider arguments
