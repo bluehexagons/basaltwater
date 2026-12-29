@@ -354,7 +354,8 @@ class SyncIntegrity:
 
 def run_sync(source: str, destination: str, logger, *, config: RuntimeConfig,
              precautions: SyncPrecautions | None = None,
-             options: BackupOptions = BackupOptions()) -> tuple[bool, str]:
+             options: BackupOptions = BackupOptions(),
+             completed_before: bool = False) -> tuple[bool, str]:
     """Execute rsync sync operation."""
     from sync.service_tools.sync_rsync import run_rsync_with_notifications
 
@@ -370,6 +371,7 @@ def run_sync(source: str, destination: str, logger, *, config: RuntimeConfig,
             check_integrity=True,
             precautions=precautions,
             options=options,
+            completed_before=completed_before,
         )
         if result == 0 and precautions.retry_required:
             return True, "Sync transferred available paths; mount coverage is incomplete and requires retry"
@@ -681,7 +683,8 @@ def execute_storage_operations(*, selection: dict | None = None) -> dict:
         
         precautions = SyncPrecautions()
         success, message = run_sync(source, destination, logger, config=config,
-                                    precautions=precautions, options=options)
+                                    precautions=precautions, options=options,
+                                    completed_before=op_id in last_run)
         warning = precautions.warning
         completed = success and not precautions.retry_required
         if warning:

@@ -9,7 +9,6 @@ from unittest.mock import patch
 
 from lib.runtime_config import RuntimeConfig
 from lib.task_utils import unavailable_sync_subtrees, validate_configured_storage_mounts
-from sync import sync_steps
 from sync.service_tools import storage_ops, sync_rsync
 
 
@@ -74,7 +73,7 @@ class StorageMountSafetyTests(unittest.TestCase):
         config = {'backup_specs': [[str(self.source), str(self.destination), 'daily']],
                   'storage_mounts': [['data', str(self.source / 'disk')]]}
 
-        def partial(_source, _destination, _logger, *, config, precautions, options):
+        def partial(_source, _destination, _logger, *, config, precautions, options, completed_before):
             precautions.warning = 'Preserved unavailable configured mounts: disk'
             precautions.retry_required = True
             return True, 'Sync transferred available paths; mount coverage is incomplete and requires retry'
@@ -131,17 +130,3 @@ class StorageMountSafetyTests(unittest.TestCase):
             op_id = storage_ops.get_sync_op_id(str(self.source), str(self.destination))
             self.assertNotIn(op_id, state)
             self.assertIn(op_id, state['_attempts'])
-
-    def test_inline_sync_rejects_incomplete_worker_coverage(self):
-        config = self.config(self.source / 'disk')
-        config.username = 'agent'
-        def incomplete(*_args, **kwargs):
-            kwargs['precautions'].warning = 'Unavailable configured mount: disk'
-            kwargs['precautions'].retry_required = True
-            return 0
-        with patch.object(sync_steps, 'create_operation_logger'), patch.object(sync_rsync, 'run_rsync_with_notifications', side_effect=incomplete) as run:
-            with self.assertRaisesRegex(RuntimeError, 'Initial sync incomplete'):
-                sync_steps.create_sync_service(config, [str(self.source), str(self.destination), 'daily'])
-        run.assert_called_once_with(str(self.source), str(self.destination), suppress_notifications=True,
-                                    config=config, initial_setup=True,
-                                    precautions=sync_rsync.SyncPrecautions('Unavailable configured mount: disk', True))

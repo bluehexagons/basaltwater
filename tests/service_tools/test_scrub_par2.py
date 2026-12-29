@@ -411,38 +411,5 @@ class TestScrubRunner(unittest.TestCase):
         self.assertTrue(locks[0].group_gone_before_release)
 
 
-class TestScrubStepPreflightBoundary(unittest.TestCase):
-    def test_setup_keeps_open_findings_and_passes_current_mount_declarations(self):
-        from sync import scrub_steps
-
-        config = SimpleNamespace(
-            username="agent",
-            storage_mounts=[["archive", "/srv/archive"]],
-            smb_mounts=[["/mnt/share", "server", "credential", "data"]],
-        )
-        logger = SimpleNamespace(
-            log_step=lambda *_args: None,
-            log_metric=lambda *_args: None,
-            log_error=lambda *_args: None,
-            complete=lambda *_args: None,
-        )
-        report = {
-            "ok": False, "completed": True, "files_unrepairable_count": 1,
-            "directory_disk_usage_percent": 25,
-            "database_disk_usage_percent": 50,
-        }
-        with patch.object(scrub_steps, "create_operation_logger", return_value=logger), patch("builtins.print") as output, \
-                patch("sync.service_tools.scrub_runner.run_scrub_supervised", return_value=report) as runner:
-            scrub_steps.create_scrub_service(config, ["/srv/data", ".db", "10%", "daily"])
-
-        self.assertTrue(any("1 open finding" in call.args[0] for call in output.call_args_list))
-        runner.assert_called_once()
-        self.assertIs(runner.call_args.kwargs["config"], config)
-        self.assertEqual(runner.call_args.args[:3], ("/srv/data", "/srv/data/.db", 10))
-        options = dict(runner.call_args.kwargs)
-        options.pop("config")
-        self.assertNotIn("credential", json.dumps(options))
-
-
 if __name__ == '__main__':
     unittest.main()

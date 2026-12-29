@@ -28,29 +28,23 @@ Normal setup installs the tools and hourly timer and requests an initial run
 about two minutes later. That run creates mirror destinations and initial
 parity. The first full verify-and-repair scrub waits until the configured scrub
 interval is due. Parity maintenance runs daily thereafter, creating protection
-for new files while preserving existing recovery evidence. The explicit custom
-`create_sync_service` and `create_scrub_service` steps instead perform their
-initial work inline and fail setup if it fails.
+for new files while preserving existing recovery evidence. Once a mirror has
+completed, a missing destination stops it instead of being created again.
 
-The inline custom steps fail before directory creation or sync/parity work when
-a required mount is missing. Failed SMB connectivity checks also abort their work. Mount
-status inspection is read-only; explicit SMB write probes use unique temporary
-files and remove only their own probe. CIFS file creation, readback, cleanup,
-and directory listing run in a separate supervised process with a 15-second
-probe deadline. If the kernel cannot stop a process blocked in CIFS I/O, its
-caller keeps supervising it until it exits; a timed-out write probe can leave
-its uniquely named temporary file behind.
-Sync and scrub source checks require only read access. SMB subdirectories are
-checked against their containing mount, and new sync destinations are created
-after mount validation before their write probe runs.
+A scrub also checks that its SMB source is readable and its SMB database is
+writable. The write probe uses a unique temporary file and removes only that
+file. CIFS file creation, readback, cleanup, and directory listing run in a
+separate supervised process with a 15-second probe deadline. If the kernel
+cannot stop a process blocked in CIFS I/O, its caller keeps supervising it until
+it exits; a timed-out write probe can leave its uniquely named temporary file
+behind. SMB subdirectories are checked against their containing mount.
 `mountpoint` and `findmnt` probes have a 15-second deadline; a timed-out probe
 is treated as an unavailable mount after its process exits. Uninterruptible
 kernel I/O can delay that exit too.
 
-Scheduled full scrubs, daily parity updates, inline initial scrub setup, and
-the standalone `scrub_par2.py` entry point run in a supervised worker process
-group. The caller checks scrub syntax and paths only lexically. The worker
-checks source and database mounts, every declared mount nested under either
+Scheduled full scrubs, daily parity updates, and the standalone
+`scrub_par2.py` entry point run in a supervised worker process group. The caller
+checks scrub syntax and paths only lexically. The worker checks source and database mounts, every declared mount nested under either
 tree, SMB connectivity, and symlink/path safety; it prepares directories, runs
 PAR2, and collects disk usage metrics there. The worker receives mount paths
 and the setup username, not SMB credentials or the saved configuration.
@@ -59,9 +53,7 @@ deadline. A bounded report is accepted only after the worker process group has
 disappeared. A completed scan with unresolved findings advances scrub cadence
 while reporting failure. A timeout or other incomplete worker result leaves the
 completion time unchanged and retries after the one-hour-to-24-hour backoff, even
-when a manually run scan failed before the regular interval was due. Inline
-setup requires its initial worker to complete. It reports existing open findings
-for review and continues setup when initial parity maintenance finishes.
+when a manually run scan failed before the regular interval was due.
 The standalone `scrub_par2.py` command shares the storage-operations lock and
 uses saved mount declarations when they are available.
 
@@ -102,10 +94,11 @@ four-hour deadline. Output from both rsync pipes is drained without waiting
 for newlines, and retained output is bounded to prevent large runs from
 exhausting memory.
 
-Custom inline sync setup uses the same supervised validation and computes mount
-exclusions only inside that worker. Incomplete mount coverage fails the setup
-step after preserving the unavailable subtrees; restore the mount and rerun.
-The setup caller performs no additional filesystem capacity probes after sync.
+The worker enters the source before rsync starts, so replacing its path has no
+effect on a running copy. If either path contains a link, every account that
+controls part of that path must be able to enter the real source or write to the
+real destination. Otherwise the worker refuses to run, because root would copy
+files that the account cannot reach itself.
 
 On timeout the caller sends TERM and then KILL to the worker process group, and
 waits for both its leader and any remaining process-group members to disappear
@@ -144,7 +137,7 @@ resolved.
 Destinations that contain, are inside, or alias a configured parity database are
 rejected because rsync could delete recovery evidence. Place the database outside
 the mirror destination. These checks apply to the scheduled orchestrator;
-standalone rsync and custom inline setup steps do not consult findings.
+standalone rsync does not consult findings.
 
 At application setup boundaries guarded by declared VM mounts, both write
 paths and mount declarations must be canonical absolute paths. The guard
@@ -166,14 +159,12 @@ Such a run is incomplete: its retry history is retained, its completion
 timestamp does not advance, aggregate storage-operations health is failed, and
 the service exits nonzero. Independent healthy jobs still run. Once coverage
 returns, a later retry clears the history and advances the configured cadence.
-These nested mount protections also apply to custom inline sync setup steps.
 Scrub workers fail incomplete when a declared mount nested in the source or
 parity database is unavailable; they never scan through its underlying
 directory.
 The standalone `sync_rsync.py SOURCE DESTINATION` entry point applies the same
 endpoint and nested mount guards using the saved setup configuration. Missing,
-unreadable, or invalid configuration stops standalone sync; inline setup uses
-its current declarations before they have been saved.
+unreadable, or invalid configuration stops standalone sync.
 Saved mount fields accept absence, `null`, or an empty list as no declarations;
 malformed values such as `false`, `0`, an empty string, or an object are rejected
 before normalization, so they cannot silently disable mount guards.
@@ -183,8 +174,7 @@ Every rsync runs in a new Linux mount namespace created by util-linux
 and computes nested exclusions after propagation is detached, then executes
 rsync in that same namespace. Host unmounts after validation cannot expose an
 underlying directory to that traversal. A mount removed before namespace
-creation is rejected or excluded by the worker. Inline setup's directory
-creation and SMB probes also run inside this boundary.
+creation is rejected or excluded by the worker.
 The worker sends a bounded precaution report through a separate anonymous file
 descriptor before executing rsync; ordinary rsync output is never interpreted
 as that report. Missing or malformed reports fail the operation. Worker-discovered

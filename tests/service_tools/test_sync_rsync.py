@@ -282,6 +282,7 @@ class TestMountNamespace(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
+        self.addCleanup(os.chdir, os.getcwd())  # The worker enters the source.
         self.source, self.destination = Path(temporary.name) / 'source', Path(temporary.name) / 'backup'
         self.source.mkdir()
         self.destination.mkdir()
@@ -637,46 +638,25 @@ class TestMountNamespace(unittest.TestCase):
     def test_undeclared_mnt_endpoint_requires_real_mounted_ancestor(self):
         self.destination = Path('/mnt/offline/new-backup')
         self.mountinfo += '38 36 0:34 / /mnt/offline rw - autofs systemd-1 rw\n'
-        with patch.object(sync_rsync.os.path, 'realpath', side_effect=lambda path: os.fspath(path)):
+        with patch.object(sync_rsync.os.path, 'realpath', side_effect=lambda path: os.fspath(path)), \
+                patch.object(sync_rsync, 'create_directory') as create:
             self.assertEqual(self.run_sync(), 1)
             self.exec.assert_not_called()
+            create.assert_not_called()
             self.host_mounts.add('/mnt/offline')
             self.assertEqual(self.run_sync(), 0)
+            create.assert_called_once_with('/mnt/offline')
 
-    def test_setup_uses_current_config_and_probes_only_inside_namespace(self):
-        self.config = None  # A new setup has not saved configuration yet.
-        config = RuntimeConfig.from_dict({'username': 'agent', 'smb_mounts': [[str(root)] for root in (self.source, self.destination)]})
-        self.host_mounts = {str(self.source), str(self.destination)}
-        created = set()
-        def create(path):
-            self.assertTrue(self.in_worker)
-            created.add(path)
-        def probe(path, *, writable=True):
-            self.assertTrue(self.in_worker)
-            self.assertEqual(path in created, writable)
-            self.assertEqual(writable, path == str(self.destination))
-            return True
-        with patch('lib.machine_state.load_setup_config', side_effect=AssertionError('stale config lookup')), patch.object(sync_rsync, 'create_directory', side_effect=create), patch.object(sync_rsync, 'validate_smb_connectivity', side_effect=probe) as probes:
-            self.assertEqual(self.run_sync(config=config, initial_setup=True), 0)
-        self.assertEqual(probes.call_count, 2)
-
-    def test_setup_creates_missing_directories_above_the_destination(self):
+    def test_creates_directories_above_the_destination_but_not_a_lost_destination(self):
         self.destination = self.destination / 'backups/repos'
-        config = RuntimeConfig.from_dict({'username': 'agent'})
         self.after_validation = lambda _command: self.assertTrue(self.destination.parent.is_dir())
-        self.assertEqual(self.run_sync(config=config, initial_setup=True), 0)
-        self.exec.assert_called_once()
-
-    def test_setup_returns_the_directory_above_a_backup_to_root(self):
-        backup = [str(self.source), str(self.destination), 'daily', 'keep=2']
-        config = RuntimeConfig.from_dict({'username': 'agent', 'backup_specs': [backup]})
-        with patch.object(sync_rsync, 'return_backup_parent', return_value=True) as returned, \
-                patch.object(sync_rsync, 'get_service_logger') as logger:
-            self.assertEqual(self.run_sync(config=config), 0)
-            returned.assert_not_called()
-            self.assertEqual(self.run_sync(config=config, initial_setup=True), 0)
-        returned.assert_called_once_with(str(self.destination), [str(self.destination)], 'agent')
-        self.assertIn(f'{self.destination.parent} belongs to root again', str(logger.return_value.log.call_args_list))
+        self.assertEqual(self.run_sync(completed_before=True), 1)
+        self.exec.assert_not_called()
+        self.assertFalse(self.destination.parent.exists())
+        self.assertEqual(self.run_sync(), 0)
+        self.destination.mkdir()
+        self.assertEqual(self.run_sync(completed_before=True), 0)
+        self.assertEqual(self.exec.call_count, 2)
 
     def test_scheduled_integrity_metadata_is_checked_inside_namespace_worker(self):
         from sync.service_tools import storage_ops
@@ -736,7 +716,7 @@ class TestMountNamespace(unittest.TestCase):
         self.assertIn(f'--link-dest={self.destination / first}', command)
         self.assertIn('--exclude=.git', command)
         self.assertNotIn('--delete', command)
-        self.assertEqual(command[-2:], [f'{self.source}/', f'{self.destination}/.incomplete-2099-01-01T000000Z/'])
+        self.assertEqual(command[-2:], ['./', f'{self.destination}/.incomplete-2099-01-01T000000Z/'])
 
     def test_failed_restore_point_reports_the_copy_exit_code(self):
         self.assertEqual(self.add_restore_point(returncode=11)[0], 11)
@@ -754,6 +734,28 @@ class TestMountNamespace(unittest.TestCase):
                 self.assertFalse(create.call_args.kwargs['expire'])
                 self.assertEqual(create.call_args.kwargs['skipped'], () if integrity else ('disk',))
                 self.assertEqual(precautions.retry_required, not integrity)
+
+    def test_links_must_lead_where_their_owner_may_go(self):
+        real, link = self.source.parent / 'real', self.source.parent / 'link'
+        real.mkdir()
+        link.symlink_to(real)
+        # Pretend that another account owns the link and that root runs the job.
+        for attribute, permission in (('source', 'x'), ('destination', 'w')):
+            for allowed in (False, True):
+                original = getattr(self, attribute)
+                with self.subTest(attribute, allowed=allowed), \
+                        patch('lib.task_utils.os.geteuid', return_value=os.geteuid() + 1), \
+                        patch('lib.task_utils.account_may', return_value=allowed) as may:
+                    setattr(self, attribute, link)
+                    self.exec.reset_mock()
+                    self.assertEqual(self.run_sync(), 0 if allowed else 1)
+                    self.assertEqual(self.exec.called, allowed)
+                    self.assertIn(call(permission, str(real), os.getuid()), may.call_args_list)
+                    if allowed:
+                        # Rsync works from inside the source and gets the real destination.
+                        self.assertEqual(self.exec.call_args.args[1][-2:], ['./', f'{real if attribute == "destination" else self.destination}/'])
+                        self.assertEqual(os.getcwd(), str(real if attribute == 'source' else self.source))
+                setattr(self, attribute, original)
 
     def test_mirror_refuses_a_directory_of_restore_points(self):
         (self.destination / restore_points.MARKER).write_text('{}')
@@ -866,33 +868,6 @@ class TestMountNamespace(unittest.TestCase):
         self.assertNotIn(op_id, state)
         self.assertIn(op_id, state['_attempts'])
 
-    def test_inline_setup_computes_coverage_only_in_supervised_worker(self):
-        from sync import sync_steps
-
-        mount = str(self.source / 'disk')
-        config = RuntimeConfig.from_dict({'username': 'agent', 'storage_mounts': [['data', mount]]})
-        realpath = os.path.realpath
-
-        def resolve(path):
-            self.assertTrue(self.in_worker, 'Filesystem access outside supervised worker')
-            return realpath(path)
-
-        with (
-            patch.object(sync_steps, 'create_operation_logger') as logger,
-            patch.object(sync_rsync.os.path, 'realpath', side_effect=resolve),
-            patch.object(sync_rsync, 'create_directory'),
-        ):
-            with self.assertRaisesRegex(RuntimeError, 'Initial sync incomplete'):
-                sync_steps.create_sync_service(config, [str(self.source), str(self.destination), 'daily'])
-            self.assertEqual(self.filter_input, b'/disk\0')
-            self.assertEqual(logger.return_value.complete.call_args.args[0], 'failed')
-            # A mount restored before the namespace is captured is included;
-            # no stale controller exclusion can hide it or mark partial work complete.
-            self.before_namespace = lambda: self.host_mounts.add(mount)
-            sync_steps.create_sync_service(config, [str(self.source), str(self.destination), 'daily'])
-            self.assertIsNone(self.filter_input)
-            self.assertEqual(logger.return_value.complete.call_args.args[0], 'completed')
-
     def test_blocked_integrity_metadata_fails_inside_worker_before_rsync(self):
         from sync.service_tools import storage_ops
 
@@ -907,17 +882,6 @@ class TestMountNamespace(unittest.TestCase):
         with patch.object(storage_ops, 'validate_sync_integrity', side_effect=blocked):
             self.assertEqual(self.run_sync(config=config, check_integrity=True), 1)
         self.exec.assert_not_called()
-
-    def test_setup_mount_loss_prevents_preparation_and_failed_probe_prevents_rsync(self):
-        config = RuntimeConfig.from_dict({'username': 'agent', 'smb_mounts': [[str(self.destination)]]})
-        with patch.object(sync_rsync, 'create_directory') as mkdir, patch.object(sync_rsync, 'validate_smb_connectivity', return_value=False) as probe:
-            self.assertEqual(self.run_sync(config=config, initial_setup=True), 1)
-            mkdir.assert_not_called()
-            probe.assert_not_called()
-            self.host_mounts.add(str(self.destination))
-            self.assertEqual(self.run_sync(config=config, initial_setup=True), 1)
-            probe.assert_called_once_with(str(self.destination))
-            self.exec.assert_not_called()
 
     def test_alias_overlap_and_file_source_are_rejected_inside_worker(self):
         alias = self.destination.parent / 'alias'
@@ -1023,8 +987,18 @@ class TestRsyncDeadline(unittest.TestCase):
             sync_rsync._wait_for_process_group_exit(12345)
         sleep.assert_called_once_with(0.1)
 
+    def test_leader_exit_stops_residual_descendants_and_keeps_an_earlier_failure(self):
+        process = Mock(pid=12345, returncode=3)
+        with patch.object(sync_rsync.select, 'select', side_effect=[([process.stdout, process.stderr], [], []),
+                                                                    ([process.stderr], [], [])]), \
+             patch.object(sync_rsync.os, 'read', side_effect=[b'', b'refused', b'']), \
+             patch.object(sync_rsync, '_process_group_exists', return_value=True), \
+             patch.object(sync_rsync, '_terminate_process_group') as terminate:
+            self.assertIn((False, 'refused'), list(sync_rsync._output_lines(process)))
+        terminate.assert_called_once_with(process)
+
     def test_clean_leader_exit_stops_residual_descendants_before_failure(self):
-        process = Mock(pid=12345)
+        process = Mock(pid=12345, returncode=0)
         with patch.object(sync_rsync, 'RSYNC_TIMEOUT_SECONDS', 5), \
              patch.object(sync_rsync, 'SYNC_PREFLIGHT_TIMEOUT_SECONDS', 5), \
              patch.object(sync_rsync.select, 'select', return_value=([process.stdout, process.stderr], [], [])), \

@@ -188,8 +188,7 @@ The worker holds the shared target-setup owner and storage operation lock,
 rechecks fresh metadata and the exact prior declaration, and preserves unrelated
 saved settings. A change writes only the selected declaration and
 `/var/lib/storage-ops/controls.json`, then reconciles the fixed hourly units.
-It never calls inline setup's initial copy/parity builders or directly starts
-the storage service. Newly active/edited/resumed routines require installed
+It never starts the storage service. Newly active/edited/resumed routines require installed
 `par2`, or `rsync` and `unshare`, before publication. A paused declaration can
 be saved without those tools. Package installation remains ordinary setup work.
 

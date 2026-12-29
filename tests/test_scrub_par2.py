@@ -9,7 +9,6 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock, patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
@@ -79,76 +78,6 @@ class TestVerifyRepairOutcomes(unittest.TestCase):
         ]
         result = scrub_par2.verify_repair(self.file_path, self.directory, self.database, self.log_file)
         self.assertEqual(result, scrub_par2.VERIFY_UNREPAIRABLE)
-
-
-class TestSetupFailurePropagation(unittest.TestCase):
-    """Initial sync and scrub failures must reach the setup orchestrator."""
-
-    def test_inline_sync_delegates_preparation_with_current_declarations(self):
-        from sync import sync_steps
-
-        config = SimpleNamespace(username='agent', smb_mounts=[['/source'], ['/destination']])
-        with patch.object(sync_steps, 'create_operation_logger'), patch('sync.service_tools.sync_rsync.run_rsync_with_notifications', return_value=0) as sync:
-            sync_steps.create_sync_service(config, ['/source', '/destination', 'daily'])
-            self.assertIs(sync.call_args.kwargs['config'], config)
-            self.assertTrue(sync.call_args.kwargs['initial_setup'])
-
-    def test_scrub_preflight_failure_is_supervised_and_prevents_setup_success(self):
-        from sync import scrub_steps
-
-        config = SimpleNamespace(username='agent', storage_mounts=[], smb_mounts=[])
-        logger = Mock()
-        with (
-            patch.object(scrub_steps, 'create_operation_logger', return_value=logger),
-            patch.object(scrub_steps, 'validate_filesystem_path') as validate_path,
-            patch.object(scrub_steps, 'validate_database_path') as validate_database,
-            patch.object(scrub_steps, 'validate_redundancy_percentage', return_value=10),
-            patch('sync.service_tools.scrub_runner.run_scrub_supervised', return_value={
-                'ok': False, 'completed': False, 'error': 'scrub preflight timed out',
-            }) as runner,
-        ):
-            with self.assertRaisesRegex(RuntimeError, 'scrub preflight timed out'):
-                scrub_steps.create_scrub_service(
-                    config, ['/mnt/a', '/mnt/b', '10%', 'daily'],
-                )
-
-        validate_path.assert_called_once_with('/mnt/a')
-        validate_database.assert_called_once_with('/mnt/b')
-        self.assertIs(runner.call_args.kwargs['config'], config)
-        self.assertEqual(runner.call_args.args[:3], ('/mnt/a', '/mnt/b', 10))
-        self.assertFalse(runner.call_args.kwargs['verify'])
-        self.assertTrue(runner.call_args.kwargs['suppress_notifications'])
-        logger.complete.assert_called_once()
-        self.assertEqual(logger.complete.call_args.args[0], 'failed')
-
-    def test_initial_sync_failure_is_logged_and_raised(self):
-        from sync import sync_steps
-
-        logger = Mock()
-        with (
-            patch.object(sync_steps, 'create_operation_logger', return_value=logger),
-            patch(
-                'sync.service_tools.sync_rsync.run_rsync_with_notifications',
-                return_value=1,
-            ) as run_sync,
-        ):
-            with self.assertRaisesRegex(RuntimeError, 'Initial sync failed'):
-                sync_steps.create_sync_service(
-                    SimpleNamespace(username='agent'),
-                    ['/source', '/destination', 'daily'],
-                )
-
-        from sync.service_tools.sync_rsync import SyncPrecautions
-        run_sync.assert_called_once_with(
-            '/source',
-            '/destination',
-            suppress_notifications=True,
-            config=SimpleNamespace(username='agent'),
-            initial_setup=True,
-            precautions=SyncPrecautions(),
-        )
-        logger.complete.assert_called_once()
-        self.assertEqual(logger.complete.call_args.args[0], 'failed')
 
 
 class TestScrubResultFailures(unittest.TestCase):
@@ -540,37 +469,6 @@ class TestScrubResultFailures(unittest.TestCase):
         self.assertFalse(result['completed'])
         self.assertEqual(result['files_failed'], ['source.bin'])
         self.assertEqual(operation_logger.complete.call_args.args[0], 'failed')
-
-    def test_initial_scrub_failure_is_logged_and_raised(self):
-        from sync import scrub_steps
-
-        logger = Mock()
-        with (
-            patch.object(scrub_steps, 'create_operation_logger', return_value=logger),
-            patch.object(scrub_steps, 'validate_filesystem_path') as validate_path,
-            patch.object(scrub_steps, 'validate_database_path') as validate_database,
-            patch.object(scrub_steps, 'validate_redundancy_percentage', return_value=10),
-            patch(
-                'sync.service_tools.scrub_runner.run_scrub_supervised',
-                return_value={'ok': False, 'completed': False, 'error': 'initial worker failed'},
-            ) as runner,
-        ):
-            with self.assertRaisesRegex(RuntimeError, 'initial worker failed'):
-                scrub_steps.create_scrub_service(
-                    SimpleNamespace(username='agent', storage_mounts=[], smb_mounts=[]),
-                    ['/data', '/database', '10%', 'daily'],
-                )
-
-        validate_path.assert_called_once_with('/data')
-        validate_database.assert_called_once_with('/database')
-        self.assertEqual(runner.call_args.args[:3], ('/data', '/database', 10))
-        self.assertEqual(runner.call_args.kwargs['log_dir'], '/var/log/scrub')
-        self.assertEqual(runner.call_args.kwargs['log_file'], '/var/log/scrub/scrub-22073bd1.log')
-        self.assertFalse(runner.call_args.kwargs['verify'])
-        self.assertTrue(runner.call_args.kwargs['suppress_notifications'])
-        logger.complete.assert_called_once()
-        self.assertEqual(logger.complete.call_args.args[0], 'failed')
-
 
 if __name__ == '__main__':
     unittest.main()

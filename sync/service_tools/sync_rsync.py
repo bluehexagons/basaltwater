@@ -28,14 +28,12 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '../
 from lib.logging_utils import get_service_logger, log_event
 from lib.progress_utils import ProgressTracker, ProgressMessage
 from lib.task_utils import (
-    BackupOptions, check_path_on_smb_mount, configured_storage_mounts, create_directory,
-    needs_mount_check, return_backup_parent, unavailable_sync_subtrees,
+    BackupOptions, configured_storage_mounts, create_directory,
+    needs_mount_check, refuse_foreign_links, unavailable_sync_subtrees,
     validate_configured_storage_mounts, validate_sync_paths,
 )
-from lib.mount_utils import validate_smb_connectivity
 from lib.runtime_config import RuntimeConfig
 from lib.validation import validate_filesystem_path
-from lib.validators import validate_username
 from sync.service_tools.restore_points import CopyFailed, create_restore_point, refuse_mirror_over_restore_points
 from sync.service_tools.scrub_findings import QUARANTINE_DIR
 
@@ -210,9 +208,11 @@ def _output_lines(process):
             # before reporting a result that could make a retry eligible.
             _terminate_process_group(process)
             completed = True
-            raise subprocess.CalledProcessError(
-                1, 'rsync', stderr='Rsync leader exited while worker descendants remained',
-            )
+            # A failed leader has already explained why. Keep its message.
+            if process.returncode == 0:
+                raise subprocess.CalledProcessError(
+                    1, 'rsync', stderr='Rsync leader exited while worker descendants remained',
+                )
         completed = True
     finally:
         try:
@@ -292,6 +292,7 @@ def _rsync_command(source: str, destination: str, excluded_paths: tuple[str, ...
                    links: list[str] | None = None) -> Iterator[tuple[list[str], BinaryIO | None]]:
     """Build filters inside the pinned mount view and retain them through exec.
 
+    The command copies its working directory, so run it from inside the source.
     ``links`` selects a new restore point instead of a mirror: the destination
     starts empty and unchanged files become hard links into those directories.
     """
@@ -315,10 +316,10 @@ def _rsync_command(source: str, destination: str, excluded_paths: tuple[str, ...
             filters.seek(0)
             options.extend(['--from0', '--exclude-from=-'])
         yield [
-            '/usr/bin/rsync', '-av', *options, '--partial', '--mkpath',
+            '/usr/bin/rsync', '-av', *options, '--partial',
             *(f'--exclude={name}' for name in _skipped_names(include_git)),
             '--info=progress2', '--stats', '--',
-            f'{source}/', f'{destination}/',
+            './', f'{destination}/',
         ], filters if protected_paths else None
 
 
@@ -358,6 +359,27 @@ def _add_restore_point(source: str, destination: str, options: BackupOptions,
     # Expiring an earlier restore point can take as long as copying.
     _mark_copy_started()
     return create_restore_point(destination, options.keep, copy, skipped=excluded, expire=expire)
+
+
+def _enter_source(source: str, destination: str) -> str:
+    """Work from inside the source and return the real destination.
+
+    Once the worker is inside, nobody can replace the source during the copy.
+    Rsync refuses a destination behind a link that another account owns, so
+    check where both paths lead and give it the directory itself.
+    """
+    descriptor = os.open(source, os.O_PATH | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        os.fchdir(descriptor)
+    finally:
+        os.close(descriptor)
+    refuse_foreign_links(source, os.getcwd(), 'x')
+    resolved = existing = os.path.realpath(destination)
+    destination = os.path.abspath(destination)
+    while not os.path.lexists(destination):
+        destination, existing = os.path.dirname(destination), os.path.dirname(existing)
+    refuse_foreign_links(destination, existing, 'w')
+    return resolved
 
 
 def _mount_worker(report_fd: int) -> int:
@@ -411,33 +433,22 @@ def _mount_worker(report_fd: int) -> int:
                        unavailable_sync_subtrees(source, destination, config,
                                                  mounted_roots=mounted_roots))
 
-        username = request['setup_username']
-        if username is not None:
-            if not validate_username(username):
-                raise ValueError('Invalid initial sync username')
-            validate_filesystem_path(source, must_exist=True)
-            create_directory(os.path.dirname(destination))
-            validate_filesystem_path(destination, check_writable=True)
-            if return_backup_parent(destination, request['backup_destinations'], username):
-                print(f'{os.path.dirname(destination)} belongs to root again, so that {username} '
-                      'cannot replace the backups in it', file=sys.stderr)
-            if check_path_on_smb_mount(source, config) and not validate_smb_connectivity(source, writable=False):
-                raise RuntimeError(f'Source SMB connectivity failed: {source}')
-            if check_path_on_smb_mount(destination, config):
-                create_directory(destination)
-                if not validate_smb_connectivity(destination):
-                    raise RuntimeError(f'Destination SMB connectivity failed: {destination}')
+        if request['completed_before'] and not os.path.isdir(destination):
+            raise RuntimeError(f'{destination} is missing, although an earlier run completed. '
+                               'Attach its disk, or create the directory to start again')
         if unavailable:
             print(f'Preserving unavailable mount subtrees: {", ".join(unavailable[:5])}', file=sys.stderr)
         excluded = tuple(dict.fromkeys([*request['excluded_paths'], *integrity.excluded_paths,
                                         *unavailable]))
         copy_new_only = request['copy_new_only'] or integrity.copy_new_only
+        destination = _enter_source(source, destination)
         if options.keep:
             warning = _add_restore_point(source, destination, options, excluded,
                                          expire=not (copy_new_only or unavailable))
             _write_worker_report(report_fd, unavailable, '; '.join(filter(None, (integrity.warning, warning))))
             return 0
         refuse_mirror_over_restore_points(source, destination)
+        create_directory(os.path.dirname(destination))
         with _rsync_command(source, destination, excluded, copy_new_only,
                             include_git=options.include_git) as (command, filters):
             # The report closes before exec replaces this process.
@@ -461,7 +472,7 @@ def _mount_worker(report_fd: int) -> int:
 
 def _start_rsync(source: str, destination: str, config: SetupConfig | RuntimeConfig,
                  excluded_paths: tuple[str, ...], copy_new_only: bool,
-                 initial_setup: bool, check_integrity: bool, options: BackupOptions,
+                 completed_before: bool, check_integrity: bool, options: BackupOptions,
                  report: BinaryIO) -> subprocess.Popen[str]:
     """Transfer declarations, never credentials, to a namespace-isolated worker."""
     request = {
@@ -469,8 +480,7 @@ def _start_rsync(source: str, destination: str, config: SetupConfig | RuntimeCon
         'mounts': configured_storage_mounts(config),
         'smb_mounts': [spec[0] for spec in getattr(config, 'smb_mounts', None) or []],
         'scrub_specs': [list(spec) for spec in getattr(config, 'scrub_specs', None) or []],
-        'setup_username': config.username if initial_setup else None,
-        'backup_destinations': [spec[1] for spec in getattr(config, 'backup_specs', None) or []],
+        'completed_before': completed_before,
         'excluded_paths': excluded_paths, 'copy_new_only': copy_new_only,
         'check_integrity': check_integrity,
         'keep': options.keep, 'include_git': options.include_git,
@@ -497,7 +507,7 @@ def run_rsync_with_notifications(
     source: str, destination: str, suppress_notifications: bool = False, *,
     excluded_paths: tuple[str, ...] = (), copy_new_only: bool = False,
     config: SetupConfig | RuntimeConfig | None = None,
-    initial_setup: bool = False,
+    completed_before: bool = False,
     check_integrity: bool = False,
     precautions: SyncPrecautions | None = None,
     options: BackupOptions = BackupOptions(),
@@ -511,7 +521,7 @@ def run_rsync_with_notifications(
         excluded_paths: Literal paths relative to the mirror root to preserve on both sides
         copy_new_only: Add new files without replacing or deleting existing destination data
         config: Current declarations for setup/runtime; None strictly loads saved state
-        initial_setup: Prepare directories and probe SMB within the private namespace
+        completed_before: Refuse a missing destination, which usually means a detached disk
         check_integrity: Read scrub findings inside the supervised private worker
         precautions: Optional collector for worker warnings and incomplete mount coverage
         options: Restore points to keep and whether to copy ``.git``
@@ -564,7 +574,7 @@ def run_rsync_with_notifications(
         validate_sync_paths(source, destination, resolve=False)
         report = tempfile.TemporaryFile()
         process = _start_rsync(source, destination, config, excluded_paths, copy_new_only,
-                               initial_setup, check_integrity, options, report)
+                               completed_before, check_integrity, options, report)
         
         # Collect output for stats parsing
         stdout_lines = deque(maxlen=4096)

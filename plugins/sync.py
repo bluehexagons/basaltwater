@@ -18,9 +18,7 @@ PLUGIN = PluginDefinition(
     dependencies=("core",),
     custom_steps=(
         "install_rsync",
-        "create_sync_service",
         "install_par2",
-        "create_scrub_service",
         "setup_syncthing",
     ),
     custom_step_provider="plugins.sync:get_custom_step_functions",
@@ -32,14 +30,12 @@ PLUGIN = PluginDefinition(
 def get_custom_step_functions() -> Mapping[str, StepFunc]:
     """Return plugin-owned custom step functions exported by the sync capability."""
 
-    from sync.steps import create_scrub_service, create_sync_service, install_par2, install_rsync
+    from sync.steps import install_par2, install_rsync
     from sync.syncthing_steps import setup_syncthing
 
     return {
         "install_rsync": install_rsync,
-        "create_sync_service": create_sync_service,
         "install_par2": install_par2,
-        "create_scrub_service": create_scrub_service,
         "setup_syncthing": setup_syncthing,
     }
 

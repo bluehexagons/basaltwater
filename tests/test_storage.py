@@ -375,35 +375,23 @@ class TestJobDirectories(unittest.TestCase):
     def setUp(self):
         self.root = os.path.realpath(self.enterContext(tempfile.TemporaryDirectory()))
         self.path = os.path.join(self.root, "backups")
-        self.owners: dict[str, int] = {}
-        stat, lstat = os.stat, os.lstat
-
-        def owned(real):
-            def read(path, *args, **kwargs):
-                info = real(path, *args, **kwargs)
-                fields = list(info)
-                fields[4] = self.owners.get(os.fspath(path), info.st_uid) if isinstance(path, (str, os.PathLike)) else info.st_uid
-                return os.stat_result(fields)
-            return read
-
-        self.enterContext(patch.object(tu.os, "stat", owned(stat)))
-        self.enterContext(patch.object(tu.os, "lstat", owned(lstat)))
-        self.chown = self.enterContext(patch.object(tu.os, "chown"))
-        self.enterContext(patch.object(tu.pwd, "getpwnam", return_value=SimpleNamespace(pw_uid=4242)))
 
     def test_new_directories_belong_to_the_owner_of_the_one_above(self):
-        tu.create_directory(os.path.join(self.path, "nested"))
-        self.assertTrue(os.path.isdir(os.path.join(self.path, "nested")))
-        self.chown.assert_not_called()
-
-        self.owners[self.root] = 4242
-        self.chown.side_effect = PermissionError  # Some network filesystems choose the owner.
-        tu.create_directory(os.path.join(self.root, "mine", "nested") + "/")
-        self.assertEqual([call.args[:2] for call in self.chown.call_args_list],
-                         [(os.path.join(self.root, "mine"), 4242), (os.path.join(self.root, "mine/nested"), 4242)])
-        self.chown.reset_mock()
-        tu.create_directory(self.path)
-        self.chown.assert_not_called()
+        given = []
+        # Jobs from the web panel run with a private umask.
+        self.addCleanup(os.umask, os.umask(0o077))
+        with patch.object(tu.os, "fchown", side_effect=lambda descriptor, uid, gid: given.append(
+                (os.readlink(f"/proc/self/fd/{descriptor}"), uid))):
+            tu.create_directory(os.path.join(self.path, "nested") + "/")
+            self.assertEqual(given, [])
+            for path in (self.path, os.path.join(self.path, "nested")):
+                self.assertEqual(os.stat(path).st_mode & 0o777, 0o755)
+            stat = os.stat
+            with patch.object(tu.os, "stat", side_effect=lambda path: SimpleNamespace(
+                    st_uid=4242, st_gid=4242, st_mode=stat(path).st_mode)):
+                tu.create_directory(os.path.join(self.root, "mine/nested"))
+                tu.create_directory(self.path)
+        self.assertEqual(given, [(os.path.join(self.root, "mine"), 4242), (os.path.join(self.root, "mine/nested"), 4242)])
 
     def test_a_file_in_the_way_is_refused(self):
         Path(self.path).write_text("content")
@@ -411,30 +399,26 @@ class TestJobDirectories(unittest.TestCase):
             with self.assertRaises(NotADirectoryError):
                 tu.create_directory(path)
 
-    def test_only_a_directory_of_backups_returns_to_root(self):
-        destination, mirror = os.path.join(self.path, "repos"), os.path.join(self.path, "site")
-        os.makedirs(destination)
-        self.owners[self.path] = 4242
+    def test_every_account_on_a_chain_of_links_needs_access(self):
+        real, middle, link = (os.path.join(self.root, name) for name in ("real", "middle", "link"))
+        os.mkdir(real)
+        os.symlink("real", middle)
+        os.symlink(middle, link)
+        lstat = os.lstat
 
-        def returned(destinations=(destination, mirror), username="agent"):
-            self.chown.reset_mock()
-            result = tu.return_backup_parent(destination, destinations, username)
-            self.assertEqual(self.chown.called, result)
-            return result
+        def owned(path):
+            info = lstat(path)
+            return SimpleNamespace(st_mode=info.st_mode, st_uid={middle: 4242, self.root: 65534}.get(path, 0))
 
-        self.assertTrue(returned())
-        self.chown.assert_called_once_with(self.path, os.geteuid(), os.getegid(), follow_symlinks=False)
-        self.assertFalse(returned(destinations=[mirror]), "a sync destination is not a backup")
-        self.assertFalse(returned(username="backups"), "the login user's own directory")
-        os.mkdir(os.path.join(self.path, "notes"))
-        self.assertFalse(returned(), "it holds other files")
-        os.rmdir(os.path.join(self.path, "notes"))
-        for owners in ({}, {self.path: 4243}, {self.path: 4242, self.root: 4242}):
-            self.owners = owners
-            self.assertFalse(returned(), owners)
-        self.owners = {self.path: 4242}
-        os.chmod(self.root, 0o777)
-        self.assertFalse(returned(), "anyone can replace it")
+        with patch.object(tu.os, "lstat", owned), patch.object(tu, "account_may", return_value=True) as may:
+            tu.refuse_foreign_links(link, real, "x")
+            may.assert_called_once_with("x", real, 4242)
+            may.reset_mock(return_value=True)
+            tu.refuse_foreign_links(real, real, "x")
+            may.assert_not_called()
+            may.return_value = False
+            with self.assertRaisesRegex(PermissionError, "Name the real directory"):
+                tu.refuse_foreign_links(link, real, "w")
 
 
 # ---------------------------------------------------------------------------

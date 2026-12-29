@@ -153,8 +153,7 @@ def _save(store, saved: dict, value: dict) -> None:
         if updated != saved:
             write_json_atomic(SETUP_CONFIG_FILE, updated, mode=0o600, uid=0, gid=0)
         store.transition(record.operation_id, "activating_timer")
-        # Install/refresh only fixed service units. Never call setup's initial
-        # sync or parity builders here, and never start storage-ops.service.
+        # Install/refresh only fixed units. Never start storage-ops.service here.
         create_storage_ops_service(SimpleNamespace(**{
             field: updated.get(field) or [] for field in SPEC_FIELDS.values()}))
         store.complete(record.operation_id)

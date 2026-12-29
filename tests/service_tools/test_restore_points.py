@@ -218,7 +218,7 @@ class RsyncRestorePointTests(RestorePointFixture):
             with sync_rsync._rsync_command(str(self.source), target, excluded, False,
                                            include_git=include_git, links=links) as (command, filters):
                 return subprocess.run(["rsync", *command[1:]], stdin=filters or subprocess.DEVNULL,
-                                      stdout=subprocess.DEVNULL, check=False).returncode
+                                      stdout=subprocess.DEVNULL, cwd=self.source, check=False).returncode
         return copy
 
     def test_changed_attributes_do_not_reach_earlier_restore_points(self) -> None:

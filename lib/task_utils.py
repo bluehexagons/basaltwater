@@ -4,6 +4,8 @@ from __future__ import annotations
 import os
 import pwd
 import re
+import stat
+import subprocess
 from collections.abc import Sequence
 from contextlib import suppress
 from dataclasses import dataclass
@@ -174,33 +176,63 @@ def create_directory(path: str) -> None:
     holder = os.stat(path)
     for directory in reversed(missing):
         os.mkdir(directory, mode=0o755)
-        info = os.lstat(directory)
-        if (info.st_uid, info.st_gid) != (holder.st_uid, holder.st_gid):
-            # Network filesystems can set owners themselves.
+        descriptor = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        try:
+            # Jobs from the web panel run with a private umask. Network
+            # filesystems can set owners and permissions themselves.
             with suppress(OSError):
-                os.chown(directory, holder.st_uid, holder.st_gid, follow_symlinks=False)
+                os.fchmod(descriptor, 0o755)
+            info = os.fstat(descriptor)
+            if (info.st_uid, info.st_gid) != (holder.st_uid, holder.st_gid):
+                with suppress(OSError):
+                    os.fchown(descriptor, holder.st_uid, holder.st_gid)
+        finally:
+            os.close(descriptor)
 
 
-def return_backup_parent(destination: str, destinations: Sequence[str], username: str) -> bool:
-    """Give the directory above a backup back to root if setup once gave it away.
+# Containers show this owner for directories of the host, which no account inside controls.
+_UNMAPPED_ID = 65534
 
-    Earlier versions made the login user its owner. Leave it alone when it holds
-    anything except backups, or when the login user controls the way to it.
+
+def account_may(permission: str, path: str, uid: int) -> bool:
+    """Return whether an account has a permission on a path: ``r``, ``w`` or ``x``."""
+    try:
+        account = pwd.getpwuid(uid)
+        gid, groups = account.pw_gid, os.getgrouplist(account.pw_name, account.pw_gid)
+    except KeyError:
+        gid, groups = _UNMAPPED_ID, []
+    return subprocess.run(
+        ["/usr/bin/test", f"-{permission}", path], user=uid, group=gid, extra_groups=groups,
+        cwd="/", env={}, stdin=subprocess.DEVNULL, timeout=5, check=False,
+    ).returncode == 0
+
+
+def refuse_foreign_links(path: str, resolved: str, permission: str) -> None:
+    """Stop root from following a link to a directory that its owner may not use.
+
+    An account that controls part of ``path`` can point it anywhere. Following
+    it would let that account read or change files through a job run by root.
     """
-    destination = os.path.abspath(destination)
-    parent = os.path.dirname(destination)
-    backups = {os.path.basename(path) for path in map(os.path.abspath, destinations)
-               if os.path.dirname(path) == parent}
-    if (os.path.basename(destination) not in backups or os.path.basename(parent) == username
-            or not os.path.isdir(parent) or os.path.islink(parent)):
-        return False
-    login, root = pwd.getpwnam(username).pw_uid, os.geteuid()
-    above = os.stat(os.path.dirname(parent))
-    if (login == root or os.stat(parent).st_uid != login or above.st_uid != root or above.st_mode & 0o022
-            or not backups.issuperset(os.listdir(parent))):
-        return False
-    os.chown(parent, root, os.getegid(), follow_symlinks=False)
-    return True
+    path = os.path.abspath(path)
+    if resolved == path:
+        return
+    owners: set[int] = set()
+    seen: set[str] = set()
+    pending = [path]
+    while pending:
+        current = pending.pop()
+        while current not in seen:
+            seen.add(current)
+            info = os.lstat(current)
+            owners.add(info.st_uid)
+            parent = os.path.dirname(current)
+            if stat.S_ISLNK(info.st_mode):
+                pending.append(os.path.normpath(os.path.join(os.path.realpath(parent), os.readlink(current))))
+            current = parent
+    for uid in sorted(owners - {0, os.geteuid(), _UNMAPPED_ID}):
+        if not account_may(permission, resolved, uid):
+            raise PermissionError(f"{path} leads to {resolved}, which the account that controls the link may not use. "
+                                  "Name the real directory instead")
 
 
 def get_all_storage_paths(config: "SetupConfig | RuntimeConfig") -> list[str]:
