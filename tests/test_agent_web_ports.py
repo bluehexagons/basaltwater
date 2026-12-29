@@ -181,7 +181,7 @@ class TestAgentWebPortConfig(unittest.TestCase):
 class TestAgentWebPortFirewall(unittest.TestCase):
     def test_t3_only_ca_download_follows_the_lan_client_without_changing_other_ports(self) -> None:
         config = SetupConfig(
-            "agent-vm", "agent", "agent_vm_lite", agent_tools=["codex"], web_ports=[8082],
+            "agent-vm", "agent", "agent_vm_lite", machine_type="vm", agent_tools=["codex"], web_ports=[8082],
             web_interfaces=["t3code"], web_interface_sources=["192.168.1.42"],
         )
         active = SimpleNamespace(returncode=0, stdout="Status: active\nDefault: deny (incoming)\n")
