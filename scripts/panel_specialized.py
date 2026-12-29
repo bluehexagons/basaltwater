@@ -224,6 +224,8 @@ def create_app(directory: Path, settings: dict, stack: ExitStack) -> web.Applica
     else:
         app = web.Application(client_max_size=body_limit("/secrets/import"))
         if surface == "pairing":
+            # Exercise the manual pairing path without running a host encoder.
+            stack.enter_context(patch.object(pairing, "_qr_code", return_value=""))
             backend = http_backend(pairing.PairingRequestHandler, stack)
             backend.pairing_state = pairing.PairingState(scenario.providers())
         else:

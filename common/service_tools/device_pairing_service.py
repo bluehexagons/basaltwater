@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import shutil
 import socketserver
 import stat
 import subprocess
@@ -21,7 +22,7 @@ from http import HTTPStatus
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler
 from typing import Any
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 if __name__ == "__main__" and not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -54,7 +55,23 @@ _HOSTNAME_RE = re.compile(
     r"^(?=.{1,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)*"
     r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$"
 )
-_PAGE_STYLE = """
+T3_LAN_HELP = (
+    '<p>To enable LAN access, run this on the controller with the VM name, service user '
+    'and client IP. Repeat the source option for each allowed device.</p>'
+    '<pre><code>basaltw patch HOST USER --web-interface-source CLIENT_IP</code></pre>'
+)
+T3_APP_PAIRING_STYLE = """
+.t3-pairing-code { width:min(100%, 16rem); margin:12px 0; padding:8px; background:#fff; border-radius:8px; }
+.t3-pairing-code svg { display:block; width:100%; height:auto; }
+.t3-phone-link { display:none; }
+@media (pointer:coarse) { .t3-phone-link { display:block; } }
+.t3-phone-link a { display:block; padding:12px 14px; text-align:center; text-decoration:none;
+  color:var(--panel, #fff); background:var(--accent, #155eef); border-radius:8px; }
+#t3-pairing-link { display:block; box-sizing:border-box; width:100%; max-width:42rem; margin:6px 0;
+  padding:8px; font:inherit; color:var(--text, #172033); background:var(--panel, #fff);
+  border:1px solid var(--line, #667085); border-radius:8px; overflow-wrap:anywhere; }
+"""
+_PAGE_STYLE = T3_APP_PAIRING_STYLE + """
 :root {
   color-scheme: light;
   font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
@@ -74,15 +91,14 @@ h2 { margin: 0; font-size: 1.25rem; }
 h3 { margin: 0; font-size: 1rem; }
 p { line-height: 1.55; }
 .lead { margin: .6rem 0 0; color: #475467; font-size: 1.05rem; }
-.muted { color: #667085; }
+.muted { color: #52647d; }
 .card { margin-top: 1.25rem; padding: 1.35rem; border: 1px solid #d9e1ec;
-  border-radius: .9rem; background: #fff; box-shadow: 0 8px 24px rgba(16,24,40,.05); }
+  border-radius: .9rem; overflow-wrap: anywhere; background: #fff; box-shadow: 0 8px 24px rgba(16,24,40,.05); }
 .card-heading { margin-bottom: 1rem; }
 .card-heading p { margin: .45rem 0 0; }
-.action-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: .8rem; }
-.action-card { display: flex; flex-direction: column; gap: .55rem; padding: 1rem;
-  border: 1px solid #d9e1ec; border-radius: .7rem; background: #fbfcfe; }
-.action-card p { margin: 0; font-size: .9rem; }
+.action-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: 1.3rem; }
+.action-grid p { margin: .5rem 0 0; font-size: .95rem; }
+.action-grid pre { margin-top: .6rem; }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; margin-top: 1rem; }
 form { margin: 0; }
 button, a.button { display: inline-flex; align-items: center; justify-content: center; min-height: 2.7rem;
@@ -91,8 +107,8 @@ button, a.button { display: inline-flex; align-items: center; justify-content: c
 button:hover, a.button:hover { background: #004eeb; }
 button.secondary, a.button.secondary { border-color: #b7c4d6; background: #fff; color: #344054; }
 button.secondary:hover, a.button.secondary:hover { background: #f2f4f7; }
-button:focus-visible, a.button:focus-visible, a.text-link:focus-visible, input:focus-visible, summary:focus-visible {
-  outline: 3px solid #84adff; outline-offset: 2px; }
+button:focus-visible, a:focus-visible, textarea:focus-visible, summary:focus-visible {
+  outline: 3px solid #155eef; outline-offset: 3px; }
 .notice { margin: 1rem 0; padding: .85rem 1rem; border: 1px solid #cbd5e1;
   border-radius: .65rem; background: #f8fafc; }
 .notice p { margin: .3rem 0 0; }
@@ -100,8 +116,6 @@ button:focus-visible, a.button:focus-visible, a.text-link:focus-visible, input:f
 pre { max-height: 20rem; margin: 0; padding: .9rem 1rem; overflow: auto; border-top: 1px solid #e4e7ec;
   background: #101828; color: #e6edf7; font: .9rem/1.6 ui-monospace, SFMono-Regular, Menlo, monospace;
   white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; }
-.link-box { margin: 1rem 0; padding: .8rem; border: 1px solid #d9e1ec; border-radius: .6rem; background: #f8fafc; }
-.link-box code { display: block; margin-top: .35rem; overflow-wrap: anywhere; }
 .footer-nav { margin-top: 1.25rem; }
 a.text-link { color: #155eef; font-weight: 650; text-decoration: none; }
 a.text-link:hover { text-decoration: underline; }
@@ -116,6 +130,38 @@ a.text-link:hover { text-decoration: underline; }
 
 class PairingError(RuntimeError):
     """A safe provider failure that may be shown without secret output."""
+
+
+def _qr_code(url: str) -> str:
+    """Draw a link that carries a one-time credential; it leaves only by stdin."""
+    command = shutil.which("qrencode")
+    if command is None:
+        return ""
+    try:
+        result = subprocess.run([command, "--type=SVG", "--output=-", "--margin=4", "--svg-path"], input=url.encode(),
+                                capture_output=True, timeout=5, check=True)
+        image = result.stdout.decode("ascii")
+        return image[image.index("<svg "):image.index("</svg>") + len("</svg>")]
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return ""
+
+
+def render_app_pairing(url: str) -> str:
+    """Share a native pairing link without opening it in the issuing browser."""
+    deep_link = "t3code://connections/new?" + urlencode({"pairingUrl": url})
+    code = _qr_code(url)
+    scan = (
+        '<p>Scan this code in the T3 Code app or paste the link below.</p>'
+        f'<div class="t3-pairing-code" role="img" aria-label="QR code of the pairing link">{code}</div>'
+        if code else '<p>Paste this link into the T3 Code app on the device you want to pair.</p>'
+    )
+    return (
+        f'<p class="t3-phone-link"><a href="{html.escape(deep_link, quote=True)}" '
+        'rel="noreferrer">Open in the T3 Code app on this phone</a></p>'
+        '<p>In T3 Code, choose <strong>Settings → Environments → Add environment</strong>.</p>'
+        + scan + '<label for="t3-pairing-link">One-time pairing link</label>'
+        f'<textarea id="t3-pairing-link" rows="3" readonly>{html.escape(url)}</textarea>'
+    )
 
 
 def _load_provider_config(path: str) -> dict[str, dict[str, Any]]:
@@ -157,6 +203,14 @@ def _load_provider_config(path: str) -> dict[str, dict[str, Any]]:
             or not 1024 <= https_public_port <= 65535
         ):
             raise ValueError(f"Provider {name} has an invalid HTTPS public port")
+        identities = raw_provider.get("identities")
+        if identities is not None and (
+            not isinstance(identities, list) or not identities
+            or not all(isinstance(value, str) and value for value in identities)
+        ):
+            raise ValueError(f"Provider {name} has invalid host identities")
+        if not isinstance(raw_provider.get("host_only", False), bool):
+            raise ValueError(f"Provider {name} has invalid host scope")
         providers[name] = raw_provider
     return providers
 
@@ -176,8 +230,9 @@ def _normalized_host(value: str) -> str:
 
 def _public_base_url(
     handler: BaseHTTPRequestHandler,
-    port: int,
-    https_port: int | None = None,
+    provider: dict[str, Any],
+    *,
+    other_device: bool = False,
 ) -> str:
     scheme = (handler.headers.get("X-Forwarded-Proto") or "http").strip().lower()
     if scheme not in {"http", "https"}:
@@ -185,10 +240,27 @@ def _public_base_url(
     forwarded_host = handler.headers.get("X-Forwarded-Host") or ""
     try:
         parsed_host = urlsplit(f"//{forwarded_host}")
-        host = _normalized_host(parsed_host.hostname or "")
+        if (parsed_host.username is not None or parsed_host.path or parsed_host.query or parsed_host.fragment
+                or parsed_host.port == 0 or any(c.isspace() for c in forwarded_host)):
+            raise ValueError("Invalid proxy authority")
+        host = _normalized_host((parsed_host.hostname or "").rstrip("."))
     except ValueError as exc:
         raise PairingError("The requested public host is invalid") from exc
-    effective_port = https_port if scheme == "https" and https_port else port
+    identities = provider.get("identities")
+    if identities is not None and host.strip("[]") not in identities:
+        raise PairingError("Open the pairing page at a configured VM address")
+    if other_device:
+        if provider.get("host_only"):
+            raise PairingError("Enable LAN access before pairing another device")
+        if identities and host in {"localhost", "127.0.0.1", "[::1]"}:
+            # A phone scanning a QR code cannot use the issuing browser's loopback.
+            host = next((_normalized_host(name) for name in identities
+                         if name not in {"localhost", "127.0.0.1", "::1"}), "")
+            if not host:
+                raise PairingError("Open the pairing page at a reachable VM address")
+    effective_port = provider.get("https_public_port") if scheme == "https" else provider["public_port"]
+    if not effective_port:
+        raise PairingError("The T3 HTTPS route is not ready. Finish setup and retry.")
     default_port = 443 if scheme == "https" else 80
     suffix = "" if effective_port == default_port else f":{effective_port}"
     return f"{scheme}://{host}{suffix}"
@@ -387,9 +459,7 @@ class PairingRequestHandler(BaseHTTPRequestHandler):
     def _open_browser(self, provider_name: str, provider: dict[str, Any]) -> None:
         """Submit a same-origin, nonce-protected login after Basic Auth."""
         try:
-            origin = _public_base_url(
-                self, provider["public_port"], provider.get("https_public_port")
-            )
+            origin = _public_base_url(self, provider)
         except PairingError:
             self.send_error(HTTPStatus.BAD_REQUEST, "The requested public origin is invalid")
             return
@@ -442,9 +512,7 @@ class PairingRequestHandler(BaseHTTPRequestHandler):
     def _t3_connect_section(self, provider: dict[str, Any]) -> str:
         """Hand off to native controls without issuing credentials or running a CLI."""
         try:
-            origin = _public_base_url(
-                self, provider["public_port"], provider.get("https_public_port")
-            )
+            origin = _public_base_url(self, provider)
             destination = (
                 f'<p><a class="button" href="{html.escape(origin, quote=True)}/" '
                 'target="_blank" rel="noopener noreferrer">Open T3 Code ↗</a></p>'
@@ -457,7 +525,7 @@ class PairingRequestHandler(BaseHTTPRequestHandler):
         return (
             '<section class="card" aria-labelledby="t3-connect-heading">'
             '<div class="card-heading"><h2 id="t3-connect-heading">T3 Connect</h2>'
-            '<p>Use T3 Code for account linking, remote access and device approval.</p></div>'
+            '<p>Use T3 Code to link your account and approve devices.</p></div>'
             + destination
             + T3_CONNECT_GUIDANCE + '</section>'
         )
@@ -486,25 +554,26 @@ class PairingRequestHandler(BaseHTTPRequestHandler):
             escaped_name = html.escape(name, quote=True)
             escaped_nonce = html.escape(nonce, quote=True)
             escaped_label = html.escape(provider["label"])
+            form = (f'<form method="post" action="/pair/{escaped_name}">'
+                    f'<input type="hidden" name="nonce" value="{escaped_nonce}">')
             buttons.append(
-                '<div class="action-card">'
-                f'<form method="post" action="/pair/{escaped_name}">'
-                f'<input type="hidden" name="nonce" value="{escaped_nonce}">'
-                '<input type="hidden" name="intent" value="current">'
-                f'<button type="submit">Pair this browser</button>'
-                f'<p class="muted">Open an authenticated T3 session here.</p></form>'
-                f'<form method="post" action="/pair/{escaped_name}">'
-                f'<input type="hidden" name="nonce" value="{escaped_nonce}">'
-                '<input type="hidden" name="intent" value="other">'
-                f'<button class="secondary" type="submit">Pair another {escaped_label} client</button>'
-                f'<p class="muted">Create a link to copy into the desktop or mobile app.</p></form>'
-                '</div>'
+                form + '<input type="hidden" name="intent" value="current">'
+                '<button type="submit">Pair this browser</button>'
+                f'<p class="muted">Open {escaped_label} here. Bookmark the workspace after signing in.</p></form>'
             )
+            if provider.get("host_only"):
+                buttons.append('<div><strong>Host-only access</strong>' + T3_LAN_HELP + '</div>')
+            else:
+                buttons.append(
+                    form + '<input type="hidden" name="intent" value="other">'
+                    f'<button class="secondary" type="submit">Pair another {escaped_label} client</button>'
+                    '<p class="muted">Scan a QR code or copy a link into the app. '
+                    'The device must reach the VM and trust its certificate.</p></form>'
+                )
         body = (
             '<section class="card"><div class="card-heading">'
-            '<p class="eyebrow">Device enrollment</p><h2>Pair a device</h2>'
-            '<p class="muted">Create a short-lived, one-time T3 Code link. '
-            'Each browser or app should use its own link.</p></div>'
+            '<h2>Pair a device</h2>'
+            '<p class="muted">Create a separate one-time link for each browser or app.</p></div>'
             '<div class="action-grid">'
             + "".join(buttons)
             + "</div><p class=\"muted\">Never share a pairing link. It grants access "
@@ -579,11 +648,7 @@ class PairingRequestHandler(BaseHTTPRequestHandler):
             self.send_error(HTTPStatus.NOT_FOUND)
             return
         try:
-            base_url = _public_base_url(
-                self,
-                provider["public_port"],
-                provider.get("https_public_port"),
-            )
+            base_url = _public_base_url(self, provider, other_device=intent == "other")
             pair_url, expires = self.state.issue(provider_name, base_url)
         except PairingError as exc:
             self._send_html(
@@ -599,21 +664,15 @@ class PairingRequestHandler(BaseHTTPRequestHandler):
         if intent == "open":
             self._open_environment(pair_url)
             return
-        encoded_url = html.escape(pair_url, quote=True)
-        link_label = (
-            f"Pair this browser with {html.escape(provider['label'])}"
-            if intent == "current"
-            else "Open pairing link"
-        )
+        if intent == "current":
+            action = (f'<p><a class="button" href="{html.escape(pair_url, quote=True)}" rel="noreferrer">'
+                      f"Pair this browser with {html.escape(provider['label'])}</a></p>")
+        else:
+            action = render_app_pairing(pair_url)
         body = (
-            '<section class="card"><p class="eyebrow">One-time link ready</p>'
-            '<h2>Continue in T3 Code</h2>'
-            '<p class="lead">Use this link once to authorize the selected device. '
-            'It expires automatically and cannot be reused.</p>'
-            f'<p><a class="button" href="{encoded_url}">{link_label}</a></p>'
-            '<div class="link-box"><span class="muted">Pairing link</span>'
-            f'<code>{html.escape(pair_url)}</code></div>'
-            f'<p class="muted">Expires {html.escape(expires)}. Keep this link private.</p>'
+            '<section class="card"><h2>Continue in T3 Code</h2>'
+            f'{action}'
+            f'<p class="muted">Keep this link private. It works once and expires {html.escape(expires)}.</p>'
             '<nav class="footer-nav"><a class="text-link" href="/devices">'
             '← Back to device pairing</a></nav></section>'
         )

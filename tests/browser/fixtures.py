@@ -207,6 +207,7 @@ class FixtureEnvironment:
         try:
             self.certificates = create_certificates(self.directory)
             # Fail closed for every unexpected external command from a handler.
+            self.stack.enter_context(patch.object(pairing, "_qr_code", return_value=""))
             self.stack.enter_context(patch.object(subprocess, "run", side_effect=self.provider_command))
             self.stack.enter_context(patch.object(subprocess, "Popen", side_effect=AssertionError("No processes in browser fixtures")))
             self.stack.enter_context(patch.object(web_panel_headscale, "exchange", side_effect=self.headscale_broker))

@@ -1,5 +1,10 @@
 # T3 Code device pairing
 
+For LAN access on a Debian VM, [allow the client addresses](../agents/t3-network.md#connect-a-browser-or-app-over-the-lan)
+of both the browser and the device receiving the link. If the VM uses a local
+certificate authority, [verify and trust it](client-ca-trust.md) on each device.
+The T3 and pairing backends can stay on loopback.
+
 Sign in to the HTTPS Basaltwater web panel. On the dashboard or under
 **Agents → T3 Code**, choose **Pair a device**. For a host-only route, the
 action is labeled **T3 access**.
@@ -19,8 +24,13 @@ enroll a local browser. For other devices, configure a trusted T3 access
 source or use [T3 Connect](#t3-connect-management).
 T3 issues and manages each resulting session. See [web panel setup](web-panel-setup.md#install-and-sign-in).
 
-For a low-memory host without the main panel, setup can install an optional
-standalone enrollment portal with its own password. The standalone flow is:
+An HTTP panel can link to the standalone HTTPS portal from **Agents → T3 Code**
+when it finds a live portal on the T3 host. The HTTP panel itself cannot issue
+a link. Without either enrollment page, use `basaltw agent web pair HOST USER`
+on the controller.
+
+The optional standalone portal uses its own password and works without the
+main panel. Each device signs in through the same gateway.
 
 ```text
 browser or app
@@ -73,8 +83,8 @@ basaltw setup workstation_dev 192.168.0.41 agent \
 
 The portal defaults to port `3774`; T3 defaults to `3773`. Override only the
 portal with `--device-pairing-port PORT`. The two ports must differ. The portal
-inherits the web-interface bind address and source CIDRs, and Basaltwater adds
-matching managed UFW rules for both ports.
+inherits the web-interface bind address and source CIDRs. The default loopback
+bind keeps these two HTTP ports local. Use the printed HTTPS ports from the LAN.
 
 When T3 Code web setup is installed, Basaltwater also configures the shared
 internal HTTPS gateway and publishes the T3 web service and pairing page through
@@ -124,8 +134,14 @@ endpoint. It retains the manual portal actions:
 - **Pair this browser** creates a one-time credential, then shows
   a button that opens T3's pairing page on the primary T3 HTTPS endpoint. The
   explicit second click avoids browser-dependent cross-port redirect behavior.
-- **Pair another T3 Code client** displays the short-lived URL so it
-  can be copied into a desktop or mobile T3 Code client.
+- **Pair another T3 Code client** shows a locally generated QR code and a
+  copyable link for **Settings → Environments → Add environment**. On a phone,
+  open the link directly in the app. If the QR encoder is unavailable, paste
+  the link. A host-only route offers local browser pairing and LAN setup help.
+
+Open the HTTPS portal at a VM address or hostname recognized during setup.
+The portal checks that address and uses the primary T3 HTTPS port for links.
+If the VM's addresses change, rerun setup to refresh them.
 
 The broker uses T3's supported administrative-session CLI and authenticated
 pairing API to issue a five-minute link with T3's standard client permissions,

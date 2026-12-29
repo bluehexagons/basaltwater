@@ -12,10 +12,12 @@ import struct
 import subprocess
 import tempfile
 from types import SimpleNamespace
+import time
 import unittest
 from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlencode, urlsplit
 
+from common.service_tools import device_pairing_service as pairing
 from common.service_tools import web_panel_service as panel
 from common.service_tools import web_panel_t3 as t3
 from common.service_tools.web_panel_address import VISITED_HOST
@@ -39,7 +41,7 @@ class PanelT3PairingTests(unittest.TestCase):
         self.url = self.route["url"] + "pair#token=fixture-secret"
         self.result = {"pairUrl": self.url, "expiresAt": "2030-01-01T00:00:00Z"}
         # The native pairing stub returns text. Only the QR test supplies a binary encoder.
-        self.enterContext(patch.object(t3.shutil, "which", return_value=None))
+        self.enterContext(patch.object(pairing.shutil, "which", return_value=None))
         self.native = self.enterContext(patch(
             "common.service_tools.device_pairing_service.subprocess.run",
             return_value=subprocess.CompletedProcess([], 0, json.dumps(self.result), ""),
@@ -166,21 +168,21 @@ class PanelT3PairingTests(unittest.TestCase):
 
     def test_qr_code_receives_the_link_only_on_standard_input(self):
         drawing = b'<?xml version="1.0"?>\n<svg width="1"><path d="M1,1"/></svg>\n'
-        with (patch.object(t3.shutil, "which", return_value="/usr/bin/qrencode"),
-              patch.object(t3.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, drawing, b"")) as draw):
+        with (patch.object(pairing.shutil, "which", return_value="/usr/bin/qrencode"),
+              patch.object(pairing.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, drawing, b"")) as draw):
             # Both modules share subprocess.run; only the drawing is under test here.
-            code = t3._qr_code(self.url)
+            code = pairing._qr_code(self.url)
             self.assertEqual(code, '<svg width="1"><path d="M1,1"/></svg>')
             self.assertEqual(draw.call_args.kwargs["input"], self.url.encode())
             self.assertNotIn("fixture-secret", " ".join(draw.call_args.args[0]))
             for failure in (OSError("missing"), subprocess.CalledProcessError(1, "qrencode"),
                             subprocess.TimeoutExpired("qrencode", 5)):
                 draw.side_effect = failure
-                self.assertEqual(t3._qr_code(self.url), "")
+                self.assertEqual(pairing._qr_code(self.url), "")
             draw.side_effect = None
             draw.return_value = subprocess.CompletedProcess([], 0, b"no drawing", b"")
-            self.assertEqual(t3._qr_code(self.url), "")
-        with patch.object(t3, "_qr_code", return_value="<svg></svg>"):
+            self.assertEqual(pairing._qr_code(self.url), "")
+        with patch.object(pairing, "_qr_code", return_value="<svg></svg>"):
             page = self.request("POST", fields=self.form("other"))
             self.assertIn('aria-label="QR code of the pairing link"><svg></svg></div>', page)
             self.assertIn(self.url, page)
@@ -208,6 +210,7 @@ class PanelT3PairingTests(unittest.TestCase):
             with self.subTest(address=address):
                 response = self.request("GET", **address)
                 self.assertIn("T3 HTTPS route is host-only", response)
+                self.assertIn("basaltw patch HOST USER --web-interface-source CLIENT_IP", response)
                 self.assertNotIn('name="nonce"', response)
                 self.assertNotIn(self.route["url"], response)
                 self.assertIn("403 Forbidden", self.request("POST", fields=self.form(**local), **address))
@@ -261,6 +264,28 @@ class PanelT3PairingTests(unittest.TestCase):
         self.assertIn("Could not create a pairing link", response)
         self.assertNotIn("other.example.test", response)
         self.assertNotIn("token=", response)
+
+    def test_http_workspace_links_to_a_live_https_portal_on_the_vm(self):
+        self.state.manifest["panel_url"] = "http://panel.example.test/"
+        portal = {**self.route, "application": "t3code-pairing", "url": "https://coding.example.test:8460/"}
+        self.discover.return_value = [self.route, portal]
+        page = t3.render_workspace(self.state)
+        self.assertIn('href="https://coding.example.test:8460/devices"', page)
+        self.assertNotIn(t3.PAIRING_PAGE, page)
+        self.native.assert_not_called()
+
+    def test_http_workspace_does_not_link_to_an_unusable_pairing_portal(self):
+        self.state.manifest["panel_url"] = "http://panel.example.test/"
+        portal = {**self.route, "application": "t3code-pairing", "url": "https://coding.example.test:8460/"}
+        for override in ({"description": "not responding"}, {"access_scope": "host"},
+                         {"url": "https://elsewhere.example.test:8460/"}):
+            with self.subTest(override=override):
+                with patch.object(self.state, "web_services", return_value=t3.Reading(
+                    [self.route, {**portal, **override}], time.time(),
+                )):
+                    page = t3.render_workspace(self.state)
+                self.assertNotIn("8460/devices", page)
+                self.assertIn("basaltw agent web pair HOST USER", page)
 
     def test_workspace_links_to_panel_pairing_only_on_https(self):
         self.assertIn(f'href="{t3.PAIRING_PAGE}"', t3.render_workspace(self.state))

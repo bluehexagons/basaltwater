@@ -114,10 +114,10 @@ class T3WorkspaceTest(unittest.TestCase):
             self.assertNotIn("t3-health-heading", panel.render_page(self.state))
         card = page.split('<section aria-labelledby="t3-health-heading">', 1)[1].split("</section>", 1)[0]
         for text in ("Running", "0.1.14", "Upstream responding", "TCP check from this host",
-                     "Host-only address", "Last service check", "Last route check", "Open T3 Code", "T3 service diagnostics"):
+                     "Host-only address", "Last service check", "Last route check", "T3 access help", "T3 service diagnostics"):
             self.assertIn(text, card)
         self.assertIn('href="#t3-health-heading"', page)
-        self.assertIn(f'href="{route}" target="_blank" rel="noopener noreferrer"', card)
+        self.assertNotIn(f'href="{route}"', card)
         self.assertIn('href="/logs?service=t3code.service"', card)
         self.assertNotIn("private fixture", card)
         systemctl.assert_called_once()

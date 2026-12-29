@@ -6,13 +6,13 @@ from datetime import datetime, timezone
 from html import escape
 import ipaddress
 import os
-import shutil
-import subprocess
 import time
 from typing import Any
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import urlsplit
 
-from common.service_tools.device_pairing_service import PairingState, T3_CONNECT_GUIDANCE
+from common.service_tools.device_pairing_service import (
+    PairingState, T3_APP_PAIRING_STYLE, T3_CONNECT_GUIDANCE, T3_LAN_HELP, render_app_pairing,
+)
 from common.service_tools.web_panel_agent_hub import agent_document
 from common.service_tools.web_panel_diagnostics import _bounded_command
 from common.service_tools.web_panel_status import Reading, StatusBusy, StatusCache
@@ -29,11 +29,11 @@ PAIRING_ACTION = "/actions/t3/pair"
 PAIRING_MAX_BYTES = 1024
 
 
-def _workspace_route(services: list[dict[str, Any]]) -> dict[str, Any] | None:
+def _workspace_route(services: list[dict[str, Any]], application: str = "t3code") -> dict[str, Any] | None:
     """Use only an unambiguous, discovered T3 HTTPS root."""
     routes = {}
     for service in services:
-        if service.get("application") != "t3code":
+        if service.get("application") != application:
             continue
         url = service.get("url")
         if not isinstance(url, str) or len(url) > 2048:
@@ -102,15 +102,9 @@ def render_devices(
             action = (f'<a class="refresh-link" href="{url}" rel="noreferrer">'
                       'Open and pair T3 Code ↗</a>')
         else:
-            code = _qr_code(pairing[0])
-            action = (f'<p class="t3-phone-link"><a href="{escape(_phone_app_link(pairing[0]), quote=True)}" '
-                      'rel="noreferrer">Open in the T3 Code app on this phone</a></p>' +
-                      ('<p>Scan this code with a phone, or copy the link into the T3 Code app on the device you want to pair.</p>'
-                       f'<div class="t3-pairing-code" role="img" aria-label="QR code of the pairing link">{code}</div>' if code else
-                       '<p>Copy this link into the T3 Code app on the device you want to pair.</p>') +
-                      ('<p class="agent-help">The device needs Tailscale, joined to your network.</p>' if device == "remote" else "") +
-                      '<label for="t3-pairing-link">One-time pairing link</label>'
-                      f'<textarea id="t3-pairing-link" rows="3" readonly>{url}</textarea>')
+            action = render_app_pairing(pairing[0])
+            if device == "remote":
+                action += '<p class="agent-help">The device needs Tailscale, joined to your network.</p>'
         content = ('<section class="card agent-panel" aria-labelledby="t3-link-heading">'
                    '<h2 id="t3-link-heading">Pairing link ready</h2>' + action +
                    f'<p class="agent-help">Expires {expires}. Use once to grant access to this environment.</p>'
@@ -123,13 +117,13 @@ def render_devices(
                       f'<a href="/logs?service={_UNIT}">T3 service diagnostics</a>, then reload this page.</p>')
         elif not can_open:
             action = ('<p>The T3 HTTPS route is host-only. Open the HTTPS panel at its loopback address '
-                      'on the host to pair a local browser, or use T3 Connect from another device.</p>')
+                      'on the host to pair a local browser, or use T3 Connect from another device.</p>' + T3_LAN_HELP)
         else:
             csrf = escape(state.csrf_token, quote=True)
             nonce = escape(state.t3_pairing.new_nonce(), quote=True)
-            scope = ('<p class="agent-help">This route is reachable from the host only.</p>'
+            scope = ('<p class="agent-help">This route is reachable from the host only.</p>' + T3_LAN_HELP
                      if host_only else ('' if public and host == public else
-                     '<p class="agent-help">The device must reach the T3 HTTPS address and '
+                     f'<p class="agent-help">The device must reach <code>{escape(route["url"])}</code> and '
                      '<a href="/#trust-heading">trust its certificate</a>.</p>') + _address_help(host, remote, public))
             other = ('' if host_only else
                      '<button type="submit" name="device" value="other">Pair another device</button>')
@@ -150,34 +144,22 @@ def render_devices(
                 '<h2 id="t3-connect-heading">T3 Connect</h2>' + destination +
                 T3_CONNECT_GUIDANCE + '</section>')
     return agent_document(
-        state, style + """
+        state, style + T3_APP_PAIRING_STYLE + """
 .t3-pairing-actions { display:flex; flex-wrap:wrap; gap:8px; }
 .t3-pairing-actions button { min-height:44px; max-width:100%; padding:8px 14px; font:inherit;
   color:var(--accent); background:var(--panel); border:1px solid var(--accent); border-radius:8px; }
 .t3-pairing-actions button:first-child { color:var(--panel); background:var(--accent); }
-.t3-pairing-code { width:min(100%, 15rem); margin:12px 0; padding:8px; background:#fff; border-radius:8px; }
-.t3-pairing-code svg { display:block; width:100%; height:auto; }
-.t3-phone-link { display:none; }
-@media (pointer:coarse) { .t3-phone-link { display:block; } }
-.t3-phone-link a { display:block; padding:12px 14px; text-align:center; text-decoration:none;
-  color:var(--panel); background:var(--accent); border-radius:8px; }
-#t3-pairing-link { display:block; width:100%; max-width:42rem; margin:6px 0;
-  padding:8px; font:inherit; color:var(--text); background:var(--panel);
-  border:1px solid var(--line); border-radius:8px; }
+.agent-panel pre, .agent-panel code { white-space:pre-wrap; overflow-wrap:anywhere; }
 """, title="T3 Code devices", current="t3", content=content,
         description="Create a one-time link to enroll a browser or app.",
     )
 
 
-def _phone_app_link(url: str) -> str:
-    """Open the phone app's own pairing form, filled in; its owner still confirms there."""
-    return "t3code://connections/new?" + urlencode({"pairingUrl": url})
-
-
 def _address_help(host: str | None, remote: str | None, public: str | None = None) -> str:
     """Say where links from this page work, once this machine has a Tailscale name."""
     if not remote:
-        return ""
+        return ('<p class="agent-help">For LAN pairing, allow the IP of each browser or app device '
+                'with <code>--web-interface-source</code>.</p>')
     name = f"<code>{escape(remote)}</code>"
     if host == remote:
         return f'<p class="agent-help">Links use {name}. They work on any network, on devices with Tailscale.' + (
@@ -185,20 +167,6 @@ def _address_help(host: str | None, remote: str | None, public: str | None = Non
     return (f'<p class="agent-help">Links use <code>{escape(host or "")}</code> and work on this network. '
             f'“Pair a device with Tailscale” uses {name}, which works everywhere'
             + (" and needs no certificate installation.</p>" if public == remote else ".</p>"))
-
-
-def _qr_code(url: str) -> str:
-    """Draw a link that carries a one-time credential; it leaves only by stdin."""
-    command = shutil.which("qrencode")
-    if command is None:
-        return ""
-    try:
-        result = subprocess.run([command, "--type=SVG", "--output=-", "--margin=2", "--svg-path"], input=url.encode(),
-                                capture_output=True, timeout=5, check=True)
-        image = result.stdout.decode("ascii")
-        return image[image.index("<svg "):image.index("</svg>") + len("</svg>")]
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return ""
 
 
 def _running_version(upstream: str | None) -> str | None:
@@ -275,13 +243,13 @@ def render_dashboard(cache: StatusCache, web: Reading, *, pairing_available: boo
     open_action = (
         f'<a class="refresh-link" href="{escape(route["url"], quote=True)}" '
         'target="_blank" rel="noopener noreferrer">Open T3 Code ↗</a>'
-        if route and not (host_only and pairing_available) else ""
+        if route and not host_only else ""
     )
     help_action = ""
     if pairing_available:
         label = "T3 access" if host_only else "Pair a device"
         help_action = f'<a class="refresh-link" href="{PAIRING_PAGE}">{label}</a>'
-    elif route_tone != "ready":
+    elif host_only or route_tone != "ready":
         help_action = '<a class="refresh-link" href="/agents?view=t3">T3 access help</a>'
     observed = _checked_at("Last service check", health.observed_at) + _checked_at("Last route check", web.observed_at)
     return f'''<section aria-labelledby="t3-health-heading">
@@ -300,20 +268,34 @@ def render_workspace(state: Any, *, compact: bool = False) -> str:
 
     if not state.features().t3:
         return ""
-    route = _fresh_workspace_route(state.web_services())
+    web = state.web_services()
+    route = _fresh_workspace_route(web)
     host_only = route is not None and route.get("access_scope") == "host"
     pairing_available = state.credential_transport_available()
     if route is None:
         action = ('<p class="empty">The T3 HTTPS address is unavailable. Check the gateway routes on the host '
                   'or open your existing T3 Connect connection.</p>')
-    elif host_only and pairing_available:
+    elif host_only:
         action = '<p class="agent-help">The HTTPS route is host-only. Use T3 Connect from another device.</p>'
+        if not pairing_available:
+            action += T3_LAN_HELP
     else:
         action = (f'<a class="refresh-link agent-primary" href="{escape(route["url"], quote=True)}" '
                   'target="_blank" rel="noopener noreferrer">Open T3 Code ↗</a>')
     label = "T3 access" if host_only else "Pair a device"
-    pairing = (f'<a class="refresh-link" href="{PAIRING_PAGE}">{label}</a>' if pairing_available else
-               '<p class="agent-help">Open the panel over HTTPS to pair a device.</p>')
+    if pairing_available:
+        pairing = f'<a class="refresh-link" href="{PAIRING_PAGE}">{label}</a>'
+    elif route and not host_only:
+        portal = _workspace_route(web.value or [], "t3code-pairing")
+        if (portal and portal.get("access_scope") != "host" and portal.get("description") == "live"
+                and urlsplit(portal["url"]).hostname == urlsplit(route["url"]).hostname):
+            pairing = (f'<a class="refresh-link" href="{escape(portal["url"], quote=True)}devices" '
+                       'rel="noreferrer">Pair a device over HTTPS</a>')
+        else:
+            pairing = ('<p class="agent-help">Open the panel over HTTPS to pair a device, or run '
+                       '<code>basaltw agent web pair HOST USER</code> on the controller for a one-time link.</p>')
+    else:
+        pairing = ""
     heading = ('<section class="agent-panel t3-workspace" aria-labelledby="t3-workspace-heading">'
                '<h2 id="t3-workspace-heading">Coding workspace</h2>')
     if compact:

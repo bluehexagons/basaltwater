@@ -384,9 +384,31 @@ class PairingBrokerTest(unittest.TestCase):
         headers["X-Forwarded-Proto"] = "https"
         handler = SimpleNamespace(headers=headers)
         self.assertEqual(
-            _public_base_url(handler, 3773, 8444),
+            _public_base_url(handler, {**self._provider(), "https_public_port": 8444}),
             "https://agent-vm:8444",
         )
+
+    def test_only_configured_vm_addresses_can_receive_managed_links(self) -> None:
+        provider = {
+            **self._provider(), "https_public_port": 8444,
+            "identities": ["192.168.0.41", "agent-vm", "fd00::41", "localhost", "::1"],
+        }
+        handler = SimpleNamespace(headers={"X-Forwarded-Proto": "https"})
+        for authority, expected in (
+            ("agent-vm:8445", "agent-vm"), ("192.168.0.41:8445", "192.168.0.41"),
+            ("[fd00::41]:8445", "[fd00::41]"), ("localhost:8445", "192.168.0.41"),
+        ):
+            handler.headers["X-Forwarded-Host"] = authority
+            self.assertEqual(_public_base_url(handler, provider, other_device=True), f"https://{expected}:8444")
+        self.assertEqual(_public_base_url(handler, provider), "https://localhost:8444")
+        with self.assertRaisesRegex(PairingError, "Enable LAN access"):
+            _public_base_url(handler, {**provider, "host_only": True}, other_device=True)
+        with self.assertRaisesRegex(PairingError, "not ready"):
+            _public_base_url(handler, self._provider())
+        for authority in ("other.example.test", "other@agent-vm", "agent-vm:bad", "agent-vm/path"):
+            handler.headers["X-Forwarded-Host"] = authority
+            with self.subTest(authority=authority), self.assertRaises(PairingError):
+                _public_base_url(handler, provider)
 
     def test_pairing_page_hands_off_to_native_t3_without_issuing_credentials(self) -> None:
         provider = {**self._provider(), "https_public_port": 8444}
@@ -482,7 +504,7 @@ class PairingBrokerTest(unittest.TestCase):
         popen.assert_not_called()
 
     def test_basic_auth_entry_submits_a_nonce_protected_browser_login(self) -> None:
-        state = PairingState({"t3code": self._provider()})
+        state = PairingState({"t3code": {**self._provider(), "https_public_port": 8444}})
         handler = PairingRequestHandler.__new__(PairingRequestHandler)
         handler.server = SimpleNamespace(pairing_state=state)
         handler.path = "/"
@@ -500,7 +522,7 @@ class PairingBrokerTest(unittest.TestCase):
         self.assertIn('action="/pair/t3code"', response)
         self.assertIn('requestSubmit()', response)
         self.assertIn("script-src 'nonce-", response)
-        self.assertIn("form-action 'self' https://agent-vm:3773;", response)
+        self.assertIn("form-action 'self' https://agent-vm:8444;", response)
         self.assertIn("HttpOnly; SameSite=Strict; Secure", response)
         self.assertIn('href="/devices"', response)
         self.assertIn("Cache-Control: no-store", response)
@@ -611,6 +633,36 @@ class PairingBrokerTest(unittest.TestCase):
         self.assertIn("Pair this browser with T3 Code", response)
         issue.assert_called_once_with("t3code", "http://agent-vm:3773")
 
+    def test_host_only_portal_guides_lan_setup_and_rejects_app_forms(self) -> None:
+        state = PairingState({"t3code": {**self._provider(), "https_public_port": 8444,
+                                         "identities": ["localhost"], "host_only": True}})
+        handler = PairingRequestHandler.__new__(PairingRequestHandler)
+        handler.server = SimpleNamespace(pairing_state=state)
+        handler.path = "/devices"
+        handler.command = "GET"
+        handler.request_version = "HTTP/1.1"
+        handler.requestline = "GET /devices HTTP/1.1"
+        handler.headers = {"X-Forwarded-Host": "localhost:8445", "X-Forwarded-Proto": "https"}
+        handler.wfile = BytesIO()
+        handler.do_GET()
+        page = handler.wfile.getvalue().decode()
+        self.assertIn("Pair this browser", page)
+        self.assertIn("basaltw patch HOST USER --web-interface-source CLIENT_IP", page)
+        self.assertNotIn('value="other"', page)
+
+        nonce = state.new_nonce()
+        form = urlencode({"nonce": nonce, "intent": "other"}).encode()
+        handler.headers.update({"Content-Type": "application/x-www-form-urlencoded",
+                                "Content-Length": str(len(form)), "Cookie": f"basaltwater_pairing_nonce={nonce}"})
+        handler.path = "/pair/t3code"
+        handler.command = "POST"
+        handler.requestline = "POST /pair/t3code HTTP/1.1"
+        handler.rfile, handler.wfile = BytesIO(form), BytesIO()
+        with patch.object(state, "issue") as issue:
+            handler.do_POST()
+        self.assertIn("Enable LAN access", handler.wfile.getvalue().decode())
+        issue.assert_not_called()
+
     def test_http_portal_rejects_missing_pairing_intent(self) -> None:
         state = PairingState({"t3code": self._provider()})
         nonce = state.new_nonce()
@@ -668,6 +720,11 @@ class PairingBrokerTest(unittest.TestCase):
 
 
 class DevicePairingRemoteSetupTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.encoder = self.enterContext(patch("common.t3code_steps.install_package", return_value=True))
+        self.enterContext(patch("common.godot_web_steps.discover_local_web_identities",
+                                return_value=["192.168.0.41", "agent-vm.example.test", "fd00::41"]))
+
     def _pairing_setup_paths(self, temporary: str, stack: ExitStack) -> dict[str, str]:
         config_dir = Path(temporary, "config")
         config_dir.mkdir()
@@ -1041,6 +1098,11 @@ class DevicePairingRemoteSetupTest(unittest.TestCase):
                 os.path.join(config_dir, "providers.json"), encoding="utf-8"
             ) as file_obj:
                 providers = json.load(file_obj)
+            self.encoder.assert_called_with("qrencode", "qrencode", "apt-get install -y -qq qrencode")
+            provider = _load_provider_config(constants["DEVICE_PAIRING_PROVIDERS_FILE"])["t3code"]
+            self.assertFalse(provider["host_only"])
+            self.assertIn("192.168.0.41", provider["identities"])
+            self.assertIn("agent-vm", provider["identities"])
             command = providers["providers"]["t3code"]["command"]
             self.assertTrue(any(item.endswith("/t3code_admin_pair.py") for item in command))
             self.assertIn("--t3-binary", command)

@@ -45,7 +45,7 @@ from lib.config import SetupConfig
 from lib.local_http import open_loopback
 from lib.machine_state import can_manage_system_services
 from lib.node_toolchain import SUPPORTED_NODE_RANGE, is_supported_node
-from lib.remote_utils import get_user_home, is_dry_run, missing_packages, run
+from lib.remote_utils import get_user_home, install_package, is_dry_run, missing_packages, run
 from lib.setup_directories import directory_fd
 from lib.ufw_ingress import verify_live_ufw_ingress
 from lib.t3code_runtime import (
@@ -1874,6 +1874,13 @@ def _reconcile_pairing_broker() -> None:
             run(f"systemctl start {DEVICE_PAIRING_SERVICE_NAME}.service")
 
 
+def _has_remote_t3_clients(config: SetupConfig) -> bool:
+    return any(
+        not ipaddress.ip_network(source, strict=False).is_loopback
+        for source in config.effective_web_interface_sources()
+    )
+
+
 def _configure_device_pairing(
     config: SetupConfig,
     home: str,
@@ -1888,9 +1895,15 @@ def _configure_device_pairing(
         raise RuntimeError(
             f"Refusing unsafe T3 Connect state directory: {t3_state_dir}"
         )
+    from common.godot_web_steps import discover_local_web_identities, identities_for_config, validate_web_identities
     from web.web_steps import install_nginx
 
     install_nginx(config)
+    if not install_package("qrencode", "qrencode", "apt-get install -y -qq qrencode"):
+        print("  ⚠ T3 Code pairing links will have no QR code")
+    identities = validate_web_identities([
+        *identities_for_config(config.host, config.system_hostname), *discover_local_web_identities(),
+    ])
     os.makedirs(t3_state_dir, mode=0o700, exist_ok=True)
     os.chmod(t3_state_dir, 0o700)
     account = pwd.getpwnam(config.username)
@@ -1922,6 +1935,8 @@ def _configure_device_pairing(
                 "url_field": "pairUrl",
                 "expires_field": "expiresAt",
                 "public_port": t3_port,
+                "identities": identities,
+                "host_only": not _has_remote_t3_clients(config),
             }
         },
     }
@@ -1976,7 +1991,11 @@ WantedBy=multi-user.target
     )
     _reconcile_pairing_broker()
 
-    nginx_content = f"""# Managed by basaltwater device pairing
+    _install_pairing_nginx(_pairing_nginx_config(host, config.device_pairing_port), auth_changed, previous_auth)
+
+
+def _pairing_nginx_config(host: str, port: int) -> str:
+    return f"""# Managed by basaltwater device pairing
 limit_req_zone $binary_remote_addr zone=basaltwater_device_pairing_auth:10m rate=5r/m;
 
 map $status $basaltwater_device_pairing_auth_failure {{
@@ -2003,7 +2022,7 @@ map "$basaltwater_device_pairing_gateway_request:$http_x_forwarded_host" $basalt
 log_format basaltwater_device_pairing_auth '$remote_addr [$time_local] basaltwater-auth-failure';
 
 server {{
-    listen {_nginx_listen_address(host, config.device_pairing_port)};
+    listen {_nginx_listen_address(host, port)};
     server_name _;
     set_real_ip_from 127.0.0.1;
     set_real_ip_from ::1;
@@ -2032,6 +2051,9 @@ server {{
     }}
 }}
 """
+
+
+def _install_pairing_nginx(nginx_content: str, auth_changed: bool, previous_auth: bytes | None) -> None:
     previous_nginx_content = None
     if os.path.lexists(DEVICE_PAIRING_NGINX_SITE):
         if os.path.islink(DEVICE_PAIRING_NGINX_SITE) or not os.path.isfile(
@@ -2176,8 +2198,8 @@ def _configure_t3_https(
     if os.geteuid() != 0 or not os.path.isfile(
         "/opt/basaltwater/common/service_tools/basaltwater_web.py"
     ):
-        # Target setup is root-owned; keeping this a no-op makes dry unit tests
-        # and installations without the managed gateway side-effect free.
+        if _has_remote_t3_clients(config) and _is_loopback(config.web_interface_host or "127.0.0.1"):
+            raise RuntimeError("T3 LAN access requires the managed HTTPS gateway. Run the full VM setup as root.")
         return {}
 
     from common.godot_web_steps import configure_internal_web_host, identities_for_config
@@ -2228,6 +2250,7 @@ def _configure_t3_https(
             + shlex.quote(f"{_url_host(target_host)}:{target_port}")
             + body_size_argument
             + unit_argument
+            + (" --client" if _has_remote_t3_clients(config) else "")
             + " --lock-timeout 300 --json",
             check=False,
             capture_output=True,
@@ -2454,6 +2477,8 @@ def install_t3code_web(config: SetupConfig) -> None:
         endpoint = https_endpoints.get(name)
         if endpoint is not None:
             print(f"  {label}: {endpoint[0]}")
+            if name == "t3code-pairing" and _has_remote_t3_clients(config):
+                print(f"  T3 Code app pairing: {endpoint[0].rstrip('/')}/devices")
     if https_endpoints:
         print(
             "  T3 Code HTTP compatibility: "
@@ -2465,6 +2490,8 @@ def install_t3code_web(config: SetupConfig) -> None:
             "  Protected device enrollment HTTP compatibility: "
             f"port {config.device_pairing_port} ({host}); use the printed HTTPS endpoint"
         )
+    if not _has_remote_t3_clients(config):
+        print("  Host-only T3 access. Add --web-interface-source CLIENT_IP_OR_CIDR for LAN browsers and apps.")
     if config.t3_panel_pairing:
         print("  Enroll devices from Agents → T3 Code → Pair a device in the HTTPS Basaltwater panel")
     elif not config.device_pairing_providers:

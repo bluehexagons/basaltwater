@@ -563,9 +563,11 @@ class T3CodeWebTest(unittest.TestCase):
         remove_units.assert_not_called()
         run_command.assert_not_called()
 
-    def test_https_gateway_is_optional_when_managed_utility_is_unavailable(self) -> None:
+    def test_missing_gateway_cannot_silently_discard_lan_access(self) -> None:
         with patch("common.t3code_steps.os.path.isfile", return_value=False):
-            self.assertEqual(_configure_t3_https(self._config(), 3773, None), {})
+            with self.assertRaisesRegex(RuntimeError, "LAN access requires the managed HTTPS gateway"):
+                _configure_t3_https(self._config(), 3773, None)
+            self.assertEqual(_configure_t3_https(self._config(web_interface_sources=None), 3773, None), {})
 
     def test_web_setup_without_pairing_preserves_existing_t3_https_endpoint(self) -> None:
         for pairing_installed in (False, True):
@@ -756,6 +758,7 @@ class T3CodeWebTest(unittest.TestCase):
                 ):
                     arguments = shlex.split(call.args[0])
                     self.assertIn(name, arguments)
+                    self.assertIn("--client", arguments)
                     self.assertEqual(arguments[arguments.index("--to") + 1], f"{target}:{port}")
                     self.assertIn(f"--to {shlex.quote(f'{target}:{port}')} ", call.args[0])
                     if name == "t3code":

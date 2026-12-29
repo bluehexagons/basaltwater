@@ -302,8 +302,8 @@ def discover_basaltwater_web_services(*, forwards_only: bool = False) -> list[di
                     description = "Readiness not reported"
                 service = {"label": f"{label_prefix}: {name}", "url": url, "description": description}
                 if collection == "forwards":
-                    if name == "t3code":
-                        service["application"] = "t3code"
+                    if name in {"t3code", "t3code-pairing"}:
+                        service["application"] = name
                     if record.get("host_only") is True:
                         service["access_scope"] = "host"
                     host, port = record.get("target_host"), record.get("target_port")
@@ -672,8 +672,8 @@ def _deduplicate_services(
             continue
         existing = seen.get(url)
         if existing is not None:
-            if record.get("application") == "t3code":
-                existing["application"] = "t3code"
+            if record.get("application") in ("t3code", "t3code-pairing"):
+                existing["application"] = record["application"]
             if record.get("upstream"):
                 existing.update({
                     key: record[key] for key in ("upstream", "project", "unit", "description", "access_scope")
@@ -690,8 +690,8 @@ def _deduplicate_services(
             "url": url,
             "description": description if isinstance(description, str) else "",
         }
-        if record.get("application") == "t3code":
-            service["application"] = "t3code"
+        if record.get("application") in ("t3code", "t3code-pairing"):
+            service["application"] = record["application"]
         service.update({
             key: record[key] for key in ("upstream", "project", "unit", "published_site", "access_scope")
             if key in record
